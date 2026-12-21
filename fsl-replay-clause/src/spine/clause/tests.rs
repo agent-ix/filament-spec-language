@@ -4051,14 +4051,14 @@ fn a_refused_dependency_protocol_precedes_the_importing_units_s3_check() {
          model Spec = {PACKAGE_IDENTITY:?};\n\
          refinement CasTwice using inf abstract Spec::Twice concrete Spec {{}}\n"
     );
-    let refusal = compose(
+    let refusal = compile_result(compose(
         fsl_foundation::SourceIdentity::new("agent-ix", "test:importer"),
         "importer.native",
         unit.as_bytes(),
         &packages,
         &dependencies,
         SpineLimits::default(),
-    )
+    ))
     .expect_err("dependency compilation refuses before the importer is checked");
     let CompileRefusal::Dependency { path, refusal } = *refusal else {
         panic!("the library refusal is wrapped as a dependency: {refusal:?}");
