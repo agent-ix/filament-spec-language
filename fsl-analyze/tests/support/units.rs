@@ -25,6 +25,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::temporal::AtomReading;
 use fsl_package::CheckedPackage;
+use fsl_replay_base::test_support::{FixtureContext, FixtureNumberExt};
 
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
@@ -143,14 +144,13 @@ pub(crate) fn checked_with_mode(
     text: &str,
     mode: CheckMode,
 ) -> Arc<CheckedPackage> {
-    let packages = fsl_eval::simulation::test_route::with_ctx(|ctx| {
-        fsl_model_intake::package_input(
-            [domain.document.as_slice()],
-            ctx.bounds(),
-            ctx.builder(),
-        )
-        .unwrap()
-    });
+    let fixture = FixtureContext::new();
+    let packages = fsl_model_intake::package_input(
+        [domain.document.as_slice()],
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the fixture's domain package admits");
     let declarations = shared_world::declarations(
         text,
         &UnitSource {
@@ -295,14 +295,7 @@ impl World {
 
     pub(crate) fn integer(&self, state: &ModelSimState, object: &str, field: &str) -> i64 {
         match self.field(state, object, field) {
-            Value::Integer(value) => fsl_eval::simulation::test_route::with_ctx(|ctx| {
-                value
-                    .to_decimal_text(ctx.bounds(), ctx.builder())
-                    .expect("the small value fits")
-                    .as_str()
-                    .parse()
-                    .expect("a small value")
-            }),
+            Value::Integer(value) => value.fixture_to_string().parse().expect("a small value"),
             other => panic!("{object}.{field} is not an integer: {other:?}"),
         }
     }

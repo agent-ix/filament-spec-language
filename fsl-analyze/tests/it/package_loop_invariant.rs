@@ -120,7 +120,7 @@ fn literal_loop_invariants_preserve_source_results_after_source_deletion() {
             assert_eq!(package.exit, source.exit, "{}", package.document());
             assert_eq!(
                 package.stdout, source.stdout,
-                "whole serialized result, including accounting"
+                "whole serialized result"
             );
         }
     }
@@ -180,10 +180,11 @@ fn application_invariants_execute_and_bounded_termination_is_inapplicable() {
 #[test]
 fn literal_loop_invariant_source_evaluator_needs_no_value_allowance() {
     use fsl_eval::simulation::model::ModelEvaluator;
+    use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::observation::{admit_trace_snapshot, ObservationLimits};
     for invariant in ["true", "false"] {
-        let ws = Workspace::new(&format!("literal-loop-charges-{invariant}"));
+        let ws = Workspace::new(&format!("literal-loop-values-{invariant}"));
         let path = request(&ws, invariant, "1", "true", "loop-invariant");
         let input = fsl_command::command::prepare_analyze(
             &path,
@@ -215,6 +216,8 @@ fn literal_loop_invariant_source_evaluator_needs_no_value_allowance() {
             &selected,
             ObservationLimits::default(),
             &[],
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("snapshot admits");
         let proof = graph.checked().protocol("P").expect("P").slots().repeats()[0]

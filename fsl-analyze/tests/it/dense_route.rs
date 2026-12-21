@@ -10,6 +10,7 @@ use filament_checked::model::temporal::TimedPropertyForm;
 use fsl_analyze::model_check::manifest as en1;
 use fsl_analyze::zone_check::manifest as en6;
 use fsl_replay::node_occurrence;
+use fsl_replay_base::test_support::prelude::fixture_rational;
 use fsl_route::deadlock::ModelTemporalItem;
 use fsl_route::request::items_from_requirements;
 use fsl_route::request::ItemKind;
@@ -92,9 +93,7 @@ fn timed_items_over_a_dense_subject_route_to_en6_alone() {
         (
             "eventually[0 ms, 3 ms] holds(c.inflight)",
             TimedPropertyForm::BoundedWindow {
-                horizon: filament_exact::Rational::from_integer(filament_exact::Integer::from(
-                    3u64,
-                )),
+                horizon: fixture_rational(3, 1),
             },
         ),
         (
@@ -176,7 +175,11 @@ fn analyzed(
     use fsl_route::reductions::{ObligationReductions, Reductions};
 
     let system = world.system();
-    let exec = crate::route::TestRoot::new().exec();
+    let root = crate::route::TestRoot::with_limits(
+        crate::timed_world::VALUE_LIMITS,
+        &filament_exact::Cancel::new(),
+    );
+    let exec = root.exec();
     let timed = TimedSystem::new(&system, "M", &exec).expect("a timed subject");
     let node = &world.package.checked().temporal_clauses()[0];
     let letters = system.clause_letters(node, &exec).expect("letters");
@@ -219,12 +222,14 @@ fn analyzed(
             node_occurrence(node),
             &[],
         )),
+        value: crate::timed_world::VALUE_LIMITS,
     };
     let mut records = {
         analyze_items(
             &Engines::fsl().expect("the layer-A manifests register"),
             vec![zone_item(fsl_foundation::RequestIndex::new(0), item).expect("a clause run")],
-            &filament_exact::Cancel::new(),
+            root.bounds().cancel(),
+            &exec,
             fsl_replay::CertificationPolicy::AdmitAny,
             output_admission,
         )
@@ -433,7 +438,11 @@ fn an_undefined_timed_evaluation_settles_refuted_through_analyze() {
     };
     assert_eq!(undefined.site.position, 2);
     let item = record
-        .outcome_item(&world.package, &mut output_admission)
+        .outcome_item(
+            &world.package,
+            &crate::route::TestRoot::new().exec(),
+            &mut output_admission,
+        )
         .expect("an item")
         .expect("the counterexample is spelled");
     assert_eq!(item.category(), Category::Violation);

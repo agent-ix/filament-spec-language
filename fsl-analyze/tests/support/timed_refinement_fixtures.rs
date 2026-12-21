@@ -33,7 +33,7 @@ pub(crate) fn obligation(world: &Refining) -> ItemObligation<serde_json::Value> 
     let unrecorded = || {
         filament_semantic_value::provenance::OccurrenceKey::new(
             crate::fixture_ids::node_key([0]),
-            filament_exact::Origin::new(filament_exact::Role::new("declaration"), 0),
+            fsl_replay_base::test_support::fixture_origin("declaration", 0),
         )
     };
     ItemObligation {
@@ -86,13 +86,19 @@ pub(crate) fn free_delay_world(abstract_guard: &str) -> Refining {
 }
 
 /// FR-245's request for checking a certificate of `world`'s one refinement.
-pub(crate) fn certificate_request(world: &Refining) -> ZoneCertificateRequest<'_> {
+pub(crate) fn certificate_request<'a>(
+    world: &'a Refining,
+    provision: &'a fsl_package_base::PackageProvision,
+    abstract_package: fsl_replay::AbstractPackageProvision,
+) -> ZoneCertificateRequest<'a> {
     let concrete = world.concrete_request();
-    let (provision, abstract_package) = refinement_provisions(world);
     ZoneCertificateRequest {
-        identity: fsl_eval::simulation::model::ModelSystem::new(concrete.clone(), &mut crate::route::TestRoot::new().exec())
-            .expect("the original concrete timed model admits")
-            .identity_limits(),
+        identity: fsl_eval::simulation::model::ModelSystem::new(
+            concrete.clone(),
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("the original concrete timed model admits")
+        .identity_limits(),
         subject: fsl_replay::checked_subject(&concrete, Vec::new())
             .expect("the zone subject names its package"),
         package_provision: Ok(Some(provision)),

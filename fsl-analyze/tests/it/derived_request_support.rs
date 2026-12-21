@@ -272,7 +272,8 @@ pub(crate) fn derived_deadlock(item: ModelItem<'_>) -> AnalyzeItem<'_> {
     let (derived, obligation) = {
         let context = subject_context(&item.request.subject);
         let written = written(&item.request.subject, &context, &DerivedLimits::default());
-        let derived = written.items()[1].clone();
+        let derived = written.items()[1].checked_copy(fixture_bounds(), fixture_storage())
+            .expect("bounded derived request item");
         let obligation = model_obligation(
             written.obligation(derived.index()).expect("its obligation"),
             &item.request.subject,

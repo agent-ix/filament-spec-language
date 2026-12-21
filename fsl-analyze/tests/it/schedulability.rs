@@ -5,13 +5,15 @@
 //! acceptance criteria name.
 
 use filament_checked::model::task::{Arrival, Criticality, SchedulingPolicy, Wcet};
-use filament_exact::{Cancel, CancelCause, Integer, Rational};
+use filament_exact::Rational;
 use filament_semantic_value::catalog::Category;
 use fsl_engine_zone::schedulability::{analyze, ScheduleLimits};
 use fsl_engine_zone::task_admission::schedule::{
-    analysis as closed_form_analysis, subject as admit_schedule_subject, task_set as admit_task_set,
+    analysis as closed_form_analysis, subject as admit_schedule_subject,
+    task_set as admit_task_set, Admission,
 };
-use fsl_replay_base::test_support::fixture_integer_value;
+use fsl_foundation::stop_record::{StopCause, StopNeeded, StopUnit};
+use fsl_replay::IncompleteCause;
 use fsl_replay::{
     task_set_refusal_cause, task_set_refusal_code, AmcEvidence, Certification, ClosedFormAnalysis,
     ClosedFormCheck, ClosedFormDisagreement, ClosedFormEvidence, ClosedFormOutcome,
@@ -19,25 +21,34 @@ use fsl_replay::{
     InconclusiveCause, JobIterates, MissEvidence, ProofBasis, QualifiedName, ScheduleSubject,
     TaskFixpoint, TaskSet, TaskSetRefusal, TerminalValue, TimeMember,
 };
-use fsl_replay::{IncompleteCause, ModelCheckLimit};
+use fsl_replay_base::test_support::{fixture_identifier, prelude::*};
 use ix_trace_rs::trace;
 
 mod false_claim;
 
 fn r(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(
-        fixture_integer_value(i128::from(numerator)),
-        fixture_integer_value(i128::from(denominator)),
-    )
-    .expect("a nonzero divisor")
+    fixture_rational(numerator, denominator)
 }
 
 fn n(value: i64) -> Rational {
     r(value, 1)
 }
 
+fn utilization_term(cost: &Rational, period: &Rational) -> Rational {
+    let fixture = FixtureContext::new();
+    match filament_exact::evaluate_rational_arithmetic(
+        filament_exact::RationalArithmetic::Divide(cost, period),
+        None,
+        fixture.bounds(),
+        fixture.storage(),
+    ) {
+        filament_exact::Outcome::Completed(value) => value,
+        filament_exact::Outcome::Stopped(stop) => panic!("positive fixture period: {stop:?}"),
+    }
+}
+
 fn id(name: &str) -> Identifier {
-    Identifier::new(name).expect("an identifier")
+    fixture_identifier(name)
 }
 
 fn set_name(name: &str) -> QualifiedName {
@@ -79,6 +90,7 @@ fn ctl(third: i64) -> TaskSet {
             task("b", 2, 6, 2),
             task("c", third, 12, 3),
         ],
+        &FixtureContext::new().exec(),
     )
     .expect("an admitted task set")
 }
@@ -91,6 +103,7 @@ fn b_set(third: i64, periods: [i64; 3]) -> TaskSet {
             task("t2", 2, periods[1], 2),
             task("t3", third, periods[2], 3),
         ],
+        &FixtureContext::new().exec(),
     )
     .expect("an admitted set")
 }
@@ -105,6 +118,7 @@ fn ctl_microseconds() -> TaskSet {
             task("b", 2000, 6000, 2),
             task("c", 5000, 12_000, 3),
         ],
+        &FixtureContext::new().exec(),
     )
     .expect("an admitted microsecond set")
 }
@@ -140,16 +154,14 @@ fn b_response_time_results(
     for (third, load) in [3, 4].into_iter().zip(loads) {
         let edf = schedulable(b_set(third, periods), SchedulingPolicy::Edf);
         let utilization = edf.task_set().tasks().iter().fold(n(0), |sum, task| {
-            sum.add(
-                &(match &task.wcet {
-                    Wcet::Single(budget) | Wcet::Dual { hi: budget, .. } => budget,
-                })
-                .div(match &task.arrival {
-                    Arrival::Periodic { period } => period,
-                    Arrival::Sporadic { min_interarrival } => min_interarrival,
-                })
-                .expect("positive period"),
-            )
+            let cost = match &task.wcet {
+                Wcet::Single(budget) | Wcet::Dual { hi: budget, .. } => budget,
+            };
+            let period = match &task.arrival {
+                Arrival::Periodic { period } => period,
+                Arrival::Sporadic { min_interarrival } => min_interarrival,
+            };
+            fixture_add(&sum, &utilization_term(cost, period))
         });
         assert_eq!(utilization, load);
         let outcome = run(&edf);
@@ -185,7 +197,14 @@ fn b_reduced_has_the_approved_response_time_results() {
 }
 
 fn subject(set: TaskSet, claim: ClosedFormScheduleClaim) -> ScheduleSubject {
-    admit_schedule_subject(set, claim).expect("an admitted claim")
+    admit_schedule_subject(set, claim, &FixtureContext::new().exec()).expect("an admitted claim")
+}
+
+fn refused(admission: Admission) -> TaskSetRefusal {
+    match admission {
+        Admission::Refused(refusal) => refusal,
+        Admission::Stopped(stop) => panic!("fixture admission stopped: {stop:?}"),
+    }
 }
 
 fn schedulable(set: TaskSet, policy: SchedulingPolicy) -> ScheduleSubject {
@@ -193,16 +212,22 @@ fn schedulable(set: TaskSet, policy: SchedulingPolicy) -> ScheduleSubject {
 }
 
 fn run(subject: &ScheduleSubject) -> ClosedFormOutcome {
-    analyze(subject, &ScheduleLimits::default(), &Cancel::new())
+    analyze(
+        subject,
+        &ScheduleLimits::default(),
+        &FixtureContext::new().exec(),
+    )
 }
 
 fn check(subject: &ScheduleSubject, outcome: &ClosedFormOutcome) -> ClosedFormCheck {
-    crate::schedule_source::checked_schedule(subject).recompute(outcome, &Cancel::new())
+    crate::schedule_source::checked_schedule(subject)
+        .recompute(outcome, &crate::route::TestRoot::new().exec())
 }
 
 fn settled(subject: &ScheduleSubject, outcome: ClosedFormOutcome) -> TerminalValue {
     crate::schedule_source::checked_schedule(subject)
-        .settle(outcome, &Cancel::new())
+        .settle(outcome, &crate::route::TestRoot::new().exec())
+        .expect("the bounded checker settles")
         .into_parts()
         .0
 }
@@ -218,21 +243,9 @@ fn assert_closed_form_fields(actual: &ClosedFormOutcome, expected: &ClosedFormOu
             assert_eq!(actual, expected)
         }
         (
-            ClosedFormOutcome::Stopped(IncompleteCause::LimitReached {
-                limit: actual_limit,
-                value: actual_value,
-                required: actual_required,
-            }),
-            ClosedFormOutcome::Stopped(IncompleteCause::LimitReached {
-                limit: expected_limit,
-                value: expected_value,
-                required: expected_required,
-            }),
-        ) => {
-            assert_eq!(actual_limit, expected_limit);
-            assert_eq!(actual_value, expected_value);
-            assert_eq!(actual_required, expected_required);
-        }
+            ClosedFormOutcome::Stopped(IncompleteCause::Stopped { stop: actual }),
+            ClosedFormOutcome::Stopped(IncompleteCause::Stopped { stop: expected }),
+        ) => assert_eq!(actual, expected),
         _ => panic!("the complete closed-form result fields must match"),
     }
 }
@@ -265,22 +278,27 @@ fn assert_replay_parity(value: TerminalValue, proved: Category, replayed: Catego
     assert_eq!(actual_replayed.category(), replayed);
 }
 
-fn assert_stopped_at_limit(
-    value: ClosedFormOutcome,
-    expected_limit: ModelCheckLimit,
-    expected_value: u64,
-) {
-    let ClosedFormOutcome::Stopped(IncompleteCause::LimitReached {
-        limit,
-        value,
-        required,
-    }) = value
-    else {
+fn assert_stopped_at_limit(value: ClosedFormOutcome, expected_value: u64) {
+    let ClosedFormOutcome::Stopped(IncompleteCause::Stopped { stop }) = value else {
         panic!("the analysis stops at its named limit")
     };
-    assert_eq!(limit, expected_limit);
-    assert_eq!(value, expected_value);
-    assert_eq!(required, None);
+    assert_demand_limit(&stop, expected_value);
+}
+
+fn assert_demand_limit(stop: &fsl_foundation::stop_record::StopRecord, bound: u64) {
+    assert_eq!(stop.cause, StopCause::SearchLimit);
+    assert_eq!(
+        stop.setting,
+        Some(fsl_foundation::Setting::ScheduleMaxDemandPoints.name())
+    );
+    assert_eq!(stop.bound, Some(bound));
+    assert_eq!(
+        stop.needed,
+        Some(StopNeeded {
+            amount: filament_exact::Needed::Exact(bound + 1),
+            unit: StopUnit::Count,
+        })
+    );
 }
 
 /// Each task's job-0 fixpoint, in the evidence's order.
@@ -293,7 +311,7 @@ fn fixpoints(evidence: &[TaskFixpoint]) -> Vec<Rational> {
                 .first()
                 .and_then(JobIterates::last)
                 .expect("a stated fixpoint")
-                .clone()
+                .fixture_copy()
         })
         .collect()
 }
@@ -325,7 +343,12 @@ fn jitter_and_blocking() -> TaskSet {
         blocking: n(3),
         ..task("b", 2, 6, 2)
     };
-    admit_task_set(set_name("Jb"), vec![task("a", 1, 4, 1), b]).expect("an admitted task set")
+    admit_task_set(
+        set_name("Jb"),
+        vec![task("a", 1, 4, 1), b],
+        &FixtureContext::new().exec(),
+    )
+    .expect("an admitted task set")
 }
 
 fn mc(high_budget: i64, low_budget: i64) -> TaskSet {
@@ -335,6 +358,7 @@ fn mc(high_budget: i64, low_budget: i64) -> TaskSet {
             task("a", 1, 4, 1),
             hi_task("b", low_budget, high_budget, 6, 2),
         ],
+        &FixtureContext::new().exec(),
     )
     .expect("an admitted task set")
 }
@@ -363,9 +387,12 @@ fn ctl_is_admitted_under_both_policies_and_its_premises_are_its_identity() {
 #[trace("TC-701", "FR-246-AC-2", "FSpec-TC-372", "FSpec-FR-419-AC-5")]
 #[test]
 fn a_task_set_or_claim_that_breaks_a_rule_is_refused_with_its_code() {
+    let fixture = FixtureContext::new();
+    let exec = fixture.exec();
     let name = || set_name("S");
-    let refusal =
-        |tasks: Vec<ClosedFormTask>| admit_task_set(name(), tasks).expect_err("a refusal");
+    let refusal = |tasks: Vec<ClosedFormTask>| {
+        refused(admit_task_set(name(), tasks, &exec).expect_err("a refusal"))
+    };
 
     let empty = refusal(vec![]);
     assert_eq!(empty, TaskSetRefusal::Empty { task_set: name() });
@@ -457,15 +484,17 @@ fn a_task_set_or_claim_that_breaks_a_rule_is_refused_with_its_code() {
 
     for (tasks, expected, message) in [
         (
-            vec![ClosedFormTask {
-                priority: None,
-                ..task("a", 1, 4, 1)
-            }],
+            (|| {
+                vec![ClosedFormTask {
+                    priority: None,
+                    ..task("a", 1, 4, 1)
+                }]
+            }) as fn() -> Vec<ClosedFormTask>,
             TaskSetRefusal::MissingPriority { task: id("a") },
             "task a states no priority",
         ),
         (
-            vec![task("a", 1, 4, 1), task("b", 1, 5, 1)],
+            || vec![task("a", 1, 4, 1), task("b", 1, 5, 1)],
             TaskSetRefusal::PriorityClash {
                 first: id("a"),
                 second: id("b"),
@@ -474,7 +503,6 @@ fn a_task_set_or_claim_that_breaks_a_rule_is_refused_with_its_code() {
             "tasks a and b share priority 1",
         ),
     ] {
-        let set = admit_task_set(name(), tasks).expect("priorities are the claim's");
         for claim in [
             ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::FixedPriority),
             ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Amc),
@@ -483,8 +511,9 @@ fn a_task_set_or_claim_that_breaks_a_rule_is_refused_with_its_code() {
                 bound: n(4),
             },
         ] {
+            let set = admit_task_set(name(), tasks(), &exec).expect("priorities are the claim's");
             let refused =
-                admit_schedule_subject(set.clone(), claim).expect_err("invalid priorities");
+                refused(admit_schedule_subject(set, claim, &exec).expect_err("invalid priorities"));
             assert_eq!(refused, expected);
             assert_eq!(task_set_refusal_code(&refused), Code::InvalidTimedModel);
             assert_eq!(task_set_refusal_cause(&refused), "invalid-task-set");
@@ -493,6 +522,7 @@ fn a_task_set_or_claim_that_breaks_a_rule_is_refused_with_its_code() {
                 format!("invalid_timed_model/invalid-task-set: {message}")
             );
         }
+        let set = admit_task_set(name(), tasks(), &exec).expect("priorities are the claim's");
         let edf = schedulable(set, SchedulingPolicy::Edf);
         assert!(matches!(run(&edf), ClosedFormOutcome::Schedulable(_)));
     }
@@ -503,13 +533,17 @@ fn a_task_set_or_claim_that_breaks_a_rule_is_refused_with_its_code() {
             deadline: n(5),
             ..task("a", 1, 4, 1)
         }],
+        &exec,
     )
     .expect("deadline above period is policy-dependent");
-    let refused = admit_schedule_subject(
-        beyond,
-        ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Amc),
-    )
-    .expect_err("AMC requires constrained deadlines");
+    let refused = refused(
+        admit_schedule_subject(
+            beyond,
+            ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Amc),
+            &exec,
+        )
+        .expect_err("AMC requires constrained deadlines"),
+    );
     assert_eq!(
         refused,
         TaskSetRefusal::AmcDeadlineBeyondPeriod { task: id("a") }
@@ -518,14 +552,17 @@ fn a_task_set_or_claim_that_breaks_a_rule_is_refused_with_its_code() {
     assert_eq!(task_set_refusal_cause(&refused), "invalid-task-set");
     assert!(refused.to_string().contains("task a"));
 
-    let unknown = admit_schedule_subject(
-        ctl(5),
-        ClosedFormScheduleClaim::Response {
-            task: id("zz"),
-            bound: n(5),
-        },
-    )
-    .expect_err("a task the set lacks");
+    let unknown = self::refused(
+        admit_schedule_subject(
+            ctl(5),
+            ClosedFormScheduleClaim::Response {
+                task: id("zz"),
+                bound: n(5),
+            },
+            &exec,
+        )
+        .expect_err("a task the set lacks"),
+    );
     assert_eq!(task_set_refusal_code(&unknown), Code::MissingDeclaration);
     assert_eq!(task_set_refusal_cause(&unknown), "missing-name");
 }
@@ -660,6 +697,7 @@ fn qpa_stops_at_the_demand_point_limit_naming_it() {
             task("b", 2, 8, 2),
             task("c", 2, 5, 3),
         ],
+        &FixtureContext::new().exec(),
     )
     .expect("an admitted task set");
     let subject = schedulable(set, SchedulingPolicy::Edf);
@@ -673,11 +711,7 @@ fn qpa_stops_at_the_demand_point_limit_naming_it() {
     let limits = ScheduleLimits {
         max_demand_points: 3,
     };
-    assert_stopped_at_limit(
-        analyze(&subject, &limits, &Cancel::new()),
-        ModelCheckLimit::ScheduleMaxDemandPoints,
-        3,
-    );
+    assert_stopped_at_limit(analyze(&subject, &limits, &FixtureContext::new().exec()), 3);
 }
 
 /// FR-247-AC-5: window iterations of the fixed-priority recurrence and of the
@@ -695,11 +729,7 @@ fn recurrence_iterations_stop_at_the_demand_point_limit() {
             matches!(run(&subject), ClosedFormOutcome::Schedulable(_)),
             "{policy:?} decides under the default limit"
         );
-        assert_stopped_at_limit(
-            analyze(&subject, &limits, &Cancel::new()),
-            ModelCheckLimit::ScheduleMaxDemandPoints,
-            1,
-        );
+        assert_stopped_at_limit(analyze(&subject, &limits, &FixtureContext::new().exec()), 1);
     }
 }
 
@@ -708,14 +738,16 @@ fn recurrence_iterations_stop_at_the_demand_point_limit() {
 fn a_cancelled_handle_stops_the_analysis() {
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
+    let fixture = FixtureContext::new().with_cancel(cancel);
     let outcome = analyze(
         &schedulable(ctl(5), SchedulingPolicy::FixedPriority),
         &ScheduleLimits::default(),
-        &cancel,
+        &fixture.exec(),
     );
     assert!(matches!(
         outcome,
-        ClosedFormOutcome::Stopped(IncompleteCause::Cancelled { .. })
+        ClosedFormOutcome::Stopped(IncompleteCause::Stopped { stop })
+            if stop.cause == StopCause::Cancelled && stop.bound.is_none() && stop.needed.is_none()
     ));
 }
 
@@ -745,7 +777,7 @@ fn ctl_settles_proved_with_its_fixpoints_and_a_third_wcet_of_six_settles_refuted
             .iter()
             .fold(n(0), |sum, task| match (&task.wcet, &task.arrival) {
                 (Wcet::Single(c), Arrival::Periodic { period }) => {
-                    sum.add(&c.div(period).expect("a positive period"))
+                    fixture_add(&sum, &utilization_term(c, period))
                 }
                 _ => panic!("Ctl is periodic with single budgets"),
             });
@@ -828,7 +860,12 @@ fn busy_period_set() -> ScheduleSubject {
         ..task("b", 1, 3, 2)
     };
     schedulable(
-        admit_task_set(set_name("Bp"), vec![task("a", 1, 2, 1), b]).expect("an admitted task set"),
+        admit_task_set(
+            set_name("Bp"),
+            vec![task("a", 1, 2, 1), b],
+            &FixtureContext::new().exec(),
+        )
+        .expect("an admitted task set"),
         SchedulingPolicy::FixedPriority,
     )
 }
@@ -880,20 +917,18 @@ fn amc_settles_proved_and_a_failed_sufficient_test_settles_inconclusive() {
 #[test]
 fn a_stopped_analysis_settles_incomplete() {
     let subject = schedulable(ctl(5), SchedulingPolicy::Edf);
-    let cause = IncompleteCause::LimitReached {
-        limit: ModelCheckLimit::ScheduleMaxDemandPoints,
-        value: 3,
-        required: None,
+    let outcome = analyze(
+        &subject,
+        &ScheduleLimits {
+            max_demand_points: 1,
+        },
+        &FixtureContext::new().exec(),
+    );
+    let TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) = settled(&subject, outcome)
+    else {
+        panic!("a bounded schedule run must settle incomplete");
     };
-    let outcome = ClosedFormOutcome::Stopped(cause);
-    assert!(matches!(
-        settled(&subject, outcome),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::ScheduleMaxDemandPoints,
-            value: 3,
-            required: None,
-        })
-    ));
+    assert_demand_limit(&stop, 1);
 }
 
 #[trace("TC-703", "FR-248-AC-2")]
@@ -917,7 +952,7 @@ fn evidence_of_another_analysis_or_for_another_subject_disagrees() {
         panic!("Ctl is schedulable under edf");
     };
     let shortened = ClosedFormOutcome::Schedulable(ClosedFormEvidence::Demand {
-        busy_period: busy_period.clone(),
+        busy_period,
         qpa_sequence: vec![],
     });
     assert!(matches!(
@@ -947,14 +982,18 @@ fn an_edf_claim_refuses_jitter_and_blocking() {
             blocking: n(blocking),
             ..task("t", 1, 2, 1)
         };
-        admit_task_set(set_name("E"), vec![t]).expect("an admitted task set")
+        admit_task_set(set_name("E"), vec![t], &FixtureContext::new().exec())
+            .expect("an admitted task set")
     };
     for (jitter, blocking, member) in [(1, 0, TimeMember::Jitter), (0, 1, TimeMember::Blocking)] {
-        let refused = admit_schedule_subject(
-            with(jitter, blocking),
-            ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Edf),
-        )
-        .expect_err("an edf claim over jitter or blocking");
+        let refused = refused(
+            admit_schedule_subject(
+                with(jitter, blocking),
+                ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Edf),
+                &FixtureContext::new().exec(),
+            )
+            .expect_err("an edf claim over jitter or blocking"),
+        );
         assert_eq!(
             refused,
             TaskSetRefusal::EdfIgnoresTerm {

@@ -9,6 +9,7 @@ use filament_eval::StorageLimits;
 use filament_exact::{Cancel, CancelCause};
 use fsl_analyze::protocol_analysis::{SuppliedTrace, TraceDefect};
 use fsl_engine_protocol::protocol_analysis::finite_replay::TraceReadError;
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -46,9 +47,15 @@ fn trace_admission_stops_before_parsing_and_keeps_the_original_cancel() {
         "byte admission must stop before duplicate detection"
     );
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        let caller = Cancel::new();
-        let root = TestRoot::with_cancel(&caller);
-        caller.cancel(cause);
+        let fixture = match cause {
+            CancelCause::Requested => {
+                let caller = Cancel::new();
+                caller.cancel(CancelCause::Requested);
+                FixtureContext::new().with_cancel(caller)
+            }
+            CancelCause::Deadline => FixtureContext::new().with_deadline(),
+        };
+        let root = TestRoot::with_cancel(fixture.bounds().cancel());
         assert!(
             matches!(SuppliedTrace::read(raw, &root.exec()), Err(TraceReadError::Cancelled(source)) if source == cause)
         );

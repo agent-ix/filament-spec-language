@@ -45,7 +45,7 @@ fn f1_lying_letters_certificate_is_rejected() {
         .checked()
         .temporal_clauses()
         .iter()
-        .find(|node| node.clause() == &honest.clause)
+        .find(|node| node.clause() == honest.clause())
         .expect("the clause is listed in its package graph");
     let system = ModelSystem::new(
         subject(
@@ -60,7 +60,7 @@ fn f1_lying_letters_certificate_is_rejected() {
     .expect("the subject admits");
     let own = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("the package's letters");
     let own_item = ModelCheckItem::Clause {
-        clause: &honest.clause,
+        clause: honest.clause(),
         letters: &own,
     };
     assert!(
@@ -199,7 +199,7 @@ fn v2_a_forged_evaluator_writes_no_accepted_certificate() {
             smt_run: Default::default(),
             reductions: Default::default(),
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     );
     assert!(
         matches!(

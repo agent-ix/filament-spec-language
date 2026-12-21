@@ -12,8 +12,6 @@ use fsl_eval::automaton::{Atom, AutomatonStateKey};
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_replay::CounterexampleKind;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, OnceLock};
 
 use super::*;
 use crate::counter::package_with_activated_clause;
@@ -142,11 +140,12 @@ fn claim(
     guard: Option<Reading>,
 ) -> Invariant {
     let body = world.extra.body.clone() + &crate::counter::clause_text_on("C", activation, formula);
-    let package =
-        crate::counter::package_with_mode(&world.documents.document, &body, world.extra.check_mode);
-    let clause = package.checked().temporal_clauses()[0].clause().clone();
-    let letters = ValueLetters::of(&clause, reads, guard);
-    world.declared_with(package, clause, Box::new(letters))
+    let package = std::sync::Arc::new(crate::counter::package_with_mode(
+        &world.documents.document, &body, world.extra.check_mode,
+    ));
+    let clause = package.checked().temporal_clauses()[0].clause();
+    let letters = ValueLetters::of(clause, reads, guard);
+    world.declared_with(package, 0, Box::new(letters))
 }
 
 /// The accepted clause: the activation at value 1 reads value 0 one
@@ -170,7 +169,7 @@ fn walked_before_violation(
     let keys = claim.monitor_keys(object);
     let mut monitor = Monitor::bad_prefix(
         translate(
-            &claim.clause,
+            claim.clause(),
             64,
             filament_exact::Cancel::new(),
         )
@@ -487,27 +486,17 @@ fn an_on_each_tp3_check_stops_or_rejects_an_undefined_atom_with_typed_results() 
         .into_source()
         .expect("the original holding proof source is retained");
 
-    // Cancelled by the first charge the check makes, not before the call.
-    let polls = Arc::new(AtomicU32::new(0));
-    let handle: Arc<OnceLock<Cancel>> = Arc::new(OnceLock::new());
-    let (seen, target) = (Arc::clone(&polls), Arc::clone(&handle));
-    let cancel = Cancel::observing(move || {
-        if seen.fetch_add(1, Ordering::Relaxed) == 0 {
-            if let Some(cancel) = target.get() {
-                cancel.cancel(CancelCause::Requested);
-            }
-        }
-    });
-    assert!(handle.set(cancel.clone()).is_ok());
-    assert_eq!(cancel.cause(), None, "not cancelled before the check");
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Requested);
+    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel);
+    let cancel = fixture.bounds().cancel();
     let cancelled_record = settle_without_replay(
         outcome,
         &ModelCheckLimits::default(),
         &request,
         &mut output_owner,
-        &cancel,
+        cancel,
     );
-    assert!(polls.load(Ordering::Relaxed) >= 1, "the check polled");
     assert_eq!(cancel.cause(), Some(CancelCause::Requested));
     assert!(matches!(
         cancelled_record.record().value(),

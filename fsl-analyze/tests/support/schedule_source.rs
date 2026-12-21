@@ -12,7 +12,7 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package::CheckedPackage;
 use fsl_replay::{CheckedSchedule, ClosedFormScheduleClaim, ClosedFormTask, ScheduleSubject};
-use fsl_replay_base::test_support::FixtureContext;
+use fsl_replay_base::test_support::{FixtureContext, FixtureNumberExt};
 
 use crate::shared_world::{self, ModelDocuments, OperationClauses, UnitSource};
 
@@ -62,17 +62,12 @@ pub(crate) fn claim_key(package: &CheckedPackage, name: &str) -> OccurrenceKey {
 }
 
 fn quantity(value: &Rational) -> String {
-    let fixture = FixtureContext::new();
-    let text = |integer: &filament_exact::Integer| {
-        integer.to_decimal_text(fixture.bounds(), fixture.storage())
-            .expect("a fixture time magnitude fits bounds")
-    };
-    let denominator = text(value.denominator());
-    let numerator = text(value.numerator());
-    if denominator.as_str() == "1" {
-        format!("{} ms", numerator.as_str())
+    let denominator = value.denominator().fixture_to_string();
+    let numerator = value.numerator().fixture_to_string();
+    if denominator == "1" {
+        format!("{numerator} ms")
     } else {
-        format!("rational({}, {}) ms", numerator.as_str(), denominator.as_str())
+        format!("rational({numerator}, {denominator}) ms")
     }
 }
 
