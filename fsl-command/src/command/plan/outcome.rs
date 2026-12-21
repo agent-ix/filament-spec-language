@@ -377,8 +377,7 @@ fn result_value(
             super::super::model_based_test::result_record(
                 record,
                 package,
-                exec.bounds(),
-                exec.builder(),
+                exec,
             )
             .map_err(|_| {
                 <serde_json::Error as serde::ser::Error>::custom("the run selected no clause node")

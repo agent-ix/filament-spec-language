@@ -57,7 +57,7 @@ pub(in crate::command) fn package_run_cause(
         }
         PackageRunError::Document(error) => document_cause(error),
         PackageRunError::Composition { node, refusal } => {
-            package_composition_cause(&node, &refusal)
+            package_composition_cause(&node, *refusal)
         }
     }
 }

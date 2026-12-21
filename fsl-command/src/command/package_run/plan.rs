@@ -167,7 +167,7 @@ pub(super) fn execute(
     )
     .map_err(|error| {
         super::super::analyze::package_input_refusal(error, bare.package().name(), |stop| {
-            super::super::route_stop(&route_ctx, stop)
+                super::route_stop(&route_ctx, stop)
         })
     })?
     .with_reference_budget(
