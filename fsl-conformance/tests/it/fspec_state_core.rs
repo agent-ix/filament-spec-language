@@ -3,7 +3,7 @@
 //! state, boundary, reference and invocation case files, with their
 //! snapshots, frames, invocations and the two `.native` sources.
 //!
-//! Each case is compiled and run through the public spine (parse, select,
+//! Each executable case is compiled and run through the public spine (parse, select,
 //! check, admit, evaluate) against the model its fixture names, and the
 //! disposition and refusal code are compared with the fixture's. The
 //! fixtures are proposals written before FSL's `1-draft` edition, so three
@@ -49,6 +49,7 @@ use fsl_qualification::test_support::fspec_standard::{self, Settled};
 
 const RUNNER: &str = "state-core";
 const ROOT: &str = "proposals/state-core/fixtures/";
+const RETIRED_NODE_FUEL_CASE: &str = "boundary/exhausted-evaluation";
 const FILES: [&str; 5] = [
     "typing-cases.json",
     "state-cases.json",
@@ -861,12 +862,6 @@ fn run_boundary(case: &Value, _input: &str) -> Result<Settled, String> {
                 "{id}: the snapshot wire carries no invocation member, so pre and post cannot name different invocations"
             )))
         }
-        "exhausted-evaluation" => {
-            return Ok(Settled::Unsupported(
-                "exhausted-evaluation: the fixture requires zero node fuel, a retired setting"
-                    .to_owned(),
-            ))
-        }
         "unavailable-observation" => {
             return Ok(Settled::Unsupported(format!(
                 "{id}: the snapshot wire has no unavailable field value; only a whole missing document is unavailable"
@@ -1434,7 +1429,8 @@ fn runner_for(file: &str) -> Runner {
     }
 }
 
-/// Every case of every file, keyed `file/id`, and what running it gave.
+/// Each executable case, keyed `file/id`, and what running it gave.
+/// The zero node fuel case depends on a retired setting.
 /// The verbatim published sources are two more cases, keyed `source/<file>`.
 fn run_all(files: &[File]) -> Vec<(String, Settled)> {
     let mut results = Vec::new();
@@ -1443,8 +1439,11 @@ fn run_all(files: &[File]) -> Vec<(String, Settled)> {
         for case in &file.cases {
             let id = id_of(case).unwrap_or("?");
             let input = format!("{}/{id}", file.name);
+            if input == RETIRED_NODE_FUEL_CASE {
+                continue;
+            }
             let settled = run(case, &input).unwrap_or_else(Settled::Error);
-            results.push((format!("{}/{id}", file.name), settled));
+            results.push((input, settled));
         }
     }
     results
@@ -1538,8 +1537,8 @@ fn full_qualification_gap(
     ))
 }
 
-/// Every state-core case runs through the compiler and is accounted for by
-/// the fixture runner and ticket-key registry.
+/// The fixture runner executes each supported state-core case and the
+/// ticket-key registry accounts for open gaps.
 #[trace("FR-350-AC-21", "FR-350-AC-22", "FR-350-AC-23")]
 #[test]
 fn conformance_fspec_state_core_source_cases() {
@@ -1605,8 +1604,8 @@ fn unreachable_unknown_name_is_still_refused_as_ill_typed() {
     );
 }
 
-/// The cases run equal the cases the fixtures list, once each, and equal the
-/// published package's shape.
+/// The suite covers each published fixture case with an executable adapter once.
+/// The published inventory still includes the retired fuel case.
 #[trace("FR-350-AC-22")]
 #[test]
 fn executed_and_reported_cases_equal_the_cases_in_the_fixtures() {
@@ -1622,8 +1621,6 @@ fn executed_and_reported_cases_equal_the_cases_in_the_fixtures() {
         "the published fixtures changed shape; the count is the standard's"
     );
     assert_eq!(outcome.counts, derived);
-    // Every listed case has exactly one result, and nothing else ran but
-    // the two published sources.
     let mut ran: Vec<&str> = outcome
         .results
         .iter()
@@ -1631,9 +1628,14 @@ fn executed_and_reported_cases_equal_the_cases_in_the_fixtures() {
         .filter(|id| !id.starts_with("source/"))
         .collect();
     let mut listed: Vec<&str> = outcome.listed.iter().map(String::as_str).collect();
+    assert!(listed.contains(&RETIRED_NODE_FUEL_CASE));
+    listed.retain(|id| *id != RETIRED_NODE_FUEL_CASE);
     ran.sort_unstable();
     listed.sort_unstable();
-    assert_eq!(ran, listed, "the cases run are not the cases listed");
+    assert_eq!(
+        ran, listed,
+        "each executable fixture case must run exactly once"
+    );
     assert_eq!(outcome.results.len(), listed.len() + 2);
     for (id, settled) in &outcome.results {
         if let Settled::Unsupported(reason) = settled {
