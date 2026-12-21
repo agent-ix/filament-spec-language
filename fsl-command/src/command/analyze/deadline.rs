@@ -3,6 +3,7 @@
 //! deadline arms it here.
 
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::{
     atomic::{AtomicU8, Ordering},
@@ -12,11 +13,14 @@ use std::time::{Duration, Instant};
 
 use filament_exact::{Cancel, CancelCause};
 use ix_trace_rs::implements;
+use serde_json::value::RawValue;
 
 /// Peek only the finite deadline while the route still owns its original
 /// request bytes. The route's ordinary reader validates the other members.
 /// Invalid deadline values are refused before any dependent files are read.
 pub(in crate::command) fn request_milliseconds(bytes: &[u8]) -> super::super::Result<Option<u64>> {
+    type Members<'a> = BTreeMap<String, &'a RawValue>;
+
     #[derive(serde::Deserialize)]
     struct Envelope {
         request: Option<Body>,
@@ -26,10 +30,17 @@ pub(in crate::command) fn request_milliseconds(bytes: &[u8]) -> super::super::Re
         #[serde(default, deserialize_with = "super::super::wire::deadline")]
         deadline_ms: Option<u64>,
     }
-    // The command reader owns errors unrelated to the deadline (including
-    // argv envelopes). Only inspect a deadline in an admitted request body.
-    let value: serde_json::Value = serde_json::from_slice(bytes)?;
-    let outer = if value.pointer("/request/deadline_ms").is_some() {
+    // Skip other subtrees as raw JSON so the route's reader can report their
+    // original defects, including the member of a deeply nested request.
+    let document: &RawValue = serde_json::from_slice(bytes)?;
+    let Some(request) = serde_json::from_str::<Members<'_>>(document.get())
+        .ok()
+        .and_then(|mut document| document.remove("request"))
+        .and_then(|request| serde_json::from_str::<Members<'_>>(request.get()).ok())
+    else {
+        return Ok(None);
+    };
+    let outer = if request.contains_key("deadline_ms") {
         let envelope: Envelope = serde_json::from_slice(bytes)?;
         envelope.request.and_then(|body| body.deadline_ms)
     } else {
@@ -38,9 +49,11 @@ pub(in crate::command) fn request_milliseconds(bytes: &[u8]) -> super::super::Re
     // Synthesis has an authored deadline member in its own selection. Its
     // reader still owns invalid member values; a valid shorter deadline is
     // inherited from intake just like the outer route's deadline.
-    let synthesis = value
-        .pointer("/request/synthesis/deadline_ms")
-        .and_then(serde_json::Value::as_u64);
+    let synthesis = request
+        .get("synthesis")
+        .and_then(|synthesis| serde_json::from_str::<Members<'_>>(synthesis.get()).ok())
+        .and_then(|mut synthesis| synthesis.remove("deadline_ms"))
+        .and_then(|deadline| serde_json::from_str::<u64>(deadline.get()).ok());
     Ok(outer.into_iter().chain(synthesis).min())
 }
 

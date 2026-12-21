@@ -201,8 +201,12 @@ fn assert_emitted_vector_key(
     // FR-322 "Operand index segments": an emitted id names each operand node
     // by its index in the node table, so the document supplies the context
     // that resolves it back to the structural key the vector publishes.
-    let graph = fsl_package::wire_id::WireGraph::of_package_value(document)
-        .expect("the emitted document supplies its operand-index context");
+    let graph = fsl_package::wire_id::WireGraph::of_package_value(
+        document,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the emitted document supplies its operand-index context");
     let matches: Vec<_> = document["semantic_graph"]["nodes"]
         .as_array()
         .expect("the emitted semantic graph")
@@ -318,10 +322,14 @@ fn a_collection_bound_adds_minimum_and_maximum_to_the_type_node() {
     let unbounded = emitted(unbounded_graph);
     let bounded = emitted(bounded_graph);
     let key = |document: &serde_json::Value, node: &serde_json::Value| {
-        fsl_package::wire_id::WireGraph::of_package_value(document)
-            .expect("the emitted document supplies its operand-index context")
-            .key_of_value(&node["node_id"])
-            .expect("an emitted structural node id")
+        fsl_package::wire_id::WireGraph::of_package_value(
+            document,
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("the emitted document supplies its operand-index context")
+        .key_of_value(&node["node_id"])
+        .expect("an emitted structural node id")
     };
     let emitted_unbounded_key = key(&unbounded, emitted_type(&unbounded, "set"));
     let emitted_bounded_key = key(&bounded, emitted_type(&bounded, "collection_bounds"));
