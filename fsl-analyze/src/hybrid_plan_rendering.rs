@@ -70,27 +70,39 @@ pub(crate) fn candidate_source(
     schedule: &[ScheduledTransition],
     horizon: &Rational,
     goal: &HybridPlanGoal,
-) -> Option<String> {
-    let start_mode = initial_modes(model)?;
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<String>, filament_exact::Stop> {
+    let Some(start_mode) = initial_modes(model) else {
+        return Ok(None);
+    };
     if start_mode.len() != 1 {
-        return None;
+        return Ok(None);
     }
-    let mut mode = *start_mode.first()?;
+    let Some(&mut_mode) = start_mode.first() else {
+        return Ok(None);
+    };
+    let mut mode = mut_mode;
     for step in schedule {
         if step.source_mode != mode || step.dwell.is_zero() || step.dwell.numerator().is_negative()
         {
-            return None;
+            return Ok(None);
         }
-        let transition = model
-            .modes
-            .get(step.source_mode)?
-            .transitions
-            .get(step.transition)?;
-        mode = adapter::mode_index(model, &transition.target.name)?;
+        let Some(source_mode) = model.modes.get(step.source_mode) else {
+            return Ok(None);
+        };
+        let transition = source_mode.transitions.get(step.transition);
+        let Some(transition) = transition else {
+            return Ok(None);
+        };
+        let Some(target_mode) = adapter::mode_index(model, &transition.target.name) else {
+            return Ok(None);
+        };
+        mode = target_mode;
     }
     let terminal_mode = mode;
     let (clock, elapsed, step_counter, goal_flag, layer_prefix) = adapter::fresh_names(source);
-    let generated = render_model(
+    let Some(generated) = render_model(
         source,
         model,
         schedule,
@@ -105,13 +117,23 @@ pub(crate) fn candidate_source(
                 terminal_mode,
             )) * 2,
         },
-    )?;
-    let mut output = adapter::replace_model(source, model, &generated)?;
+        bounds,
+        storage,
+    )?
+    else {
+        return Ok(None);
+    };
+    let Some(mut output) = adapter::replace_model(source, model, &generated) else {
+        return Ok(None);
+    };
     let name = adapter::fresh_claim_name(&output, &synthesis.name.name);
     let goal_text = match goal {
         HybridPlanGoal::FinalMode { .. } => format!("h.{goal_flag} >= 1"),
         HybridPlanGoal::Continuous(expression) => {
-            checked_term_text(expression, checked_model, checked_graph)?
+            match checked_term_text(expression, checked_model, checked_graph, bounds, storage)? {
+                Some(text) => text,
+                None => return Ok(None),
+            }
         }
     };
     // The selected transition in the generated model carries the authored
@@ -124,13 +146,13 @@ pub(crate) fn candidate_source(
         "(h.{step_counter} = {} implies ({goal_text}))",
         schedule.len()
     );
-    let horizon_bounds = adapter::temporal_interval_bounds(horizon);
+    let horizon_bounds = adapter::temporal_interval_bounds(horizon, bounds, storage)?;
     output.push_str(&format!(
         "\ntemporal {name} using {} over (h: {}) clock \"model-time\" on origin {{ always [{horizon_bounds}] holds({schedule_claim}) and eventually [{horizon_bounds}] holds(h.{step_counter} = {}) }}\n",
         model.profile.alias, model.name.name,
         schedule.len(),
     ));
-    Some(output)
+    Ok(Some(output))
 }
 
 /// Build an FR-652 claim over the original hybrid model as an overapproximation
@@ -225,7 +247,9 @@ fn render_model(
     model: &HybridForm,
     schedule: &[ScheduledTransition],
     names: CandidateModelNames<'_>,
-) -> Option<String> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<String>, filament_exact::Stop> {
     let CandidateModelNames {
         clock,
         elapsed,
@@ -238,17 +262,22 @@ fn render_model(
         "hybrid {} using {} {{\n",
         model.name.name, model.profile.alias
     );
-    let initials = adapter::initial_entries(source, model)?;
+    let Some(initials) = adapter::initial_entries(source, model) else {
+        return Ok(None);
+    };
     let initial_goal_marker = if schedule.is_empty() { goal_marker } else { 0 };
     output.push_str("  initial {\n");
     for (mode_index, condition) in initials {
+        let Some(mode) = model.modes.get(mode_index) else {
+            return Ok(None);
+        };
         output.push_str(&format!(
             "    mode {} when {{ ({condition}) and {clock} = 0 and {elapsed} = 0 and {step_counter} = 0 and {goal_flag} = {initial_goal_marker} }};\n",
             candidate_mode_name(
                 layer_prefix,
                 0,
                 schedule.len(),
-                &model.modes.get(mode_index)?.name.name,
+                &mode.name.name,
             )
         ));
     }
@@ -263,7 +292,9 @@ fn render_model(
         })
         .collect::<std::collections::BTreeSet<_>>();
     for (mode_position, mode) in model.modes.iter().enumerate() {
-        let original_invariant = adapter::source_expression(source, &mode.invariant)?;
+        let Some(original_invariant) = adapter::source_expression(source, &mode.invariant) else {
+            return Ok(None);
+        };
         let source_mode = mode.name.name.as_str();
         for position in 0..=schedule.len() {
             let layer_name =
@@ -277,7 +308,7 @@ fn render_model(
             {
                 invariant.push_str(&format!(
                     " and {clock} <= {}",
-                    adapter::rational_text(&step.dwell)
+                    adapter::rational_text(&step.dwell, bounds, storage)?
                 ));
             }
             output.push_str(&format!(
@@ -293,10 +324,10 @@ fn render_model(
                 continue;
             }
             for equation in &mode.equations {
-                output.push_str(&format!(
-                    "    {}\n",
-                    adapter::source_slice(source, equation.span)?
-                ));
+                let Some(equation_text) = adapter::source_slice(source, equation.span) else {
+                    return Ok(None);
+                };
+                output.push_str(&format!("    {equation_text}\n"));
             }
             output.push_str(&format!(
                 "    {clock}' = 1; {elapsed}' = 1; {step_counter}' = 0; {goal_flag}' = 0;\n  }}\n"
@@ -307,9 +338,15 @@ fn render_model(
             else {
                 continue;
             };
-            let transition = mode.transitions.get(step.transition)?;
-            let guard = adapter::source_expression(source, &transition.guard)?;
-            let reset = adapter::source_expression(source, &transition.reset)?;
+            let Some(transition) = mode.transitions.get(step.transition) else {
+                return Ok(None);
+            };
+            let Some(guard) = adapter::source_expression(source, &transition.guard) else {
+                return Ok(None);
+            };
+            let Some(reset) = adapter::source_expression(source, &transition.reset) else {
+                return Ok(None);
+            };
             let target = candidate_mode_name(
                 layer_prefix,
                 position + 1,
@@ -323,13 +360,13 @@ fn render_model(
             };
             output.push_str(&format!(
                 "  transition to {target} when {{ ({guard}) and {step_counter} = {position} and {clock} = {} }} reset {{ ({reset}) and {clock} = 0 and {step_counter} = {} and {goal_flag} = {reset_goal_marker} }};\n",
-                adapter::rational_text(&step.dwell),
+                adapter::rational_text(&step.dwell, bounds, storage)?,
                 position + 1,
             ));
         }
     }
     output.push_str("}\n");
-    Some(output)
+    Ok(Some(output))
 }
 
 #[implements("FSpec-FR-819-AC-1")]
@@ -364,30 +401,32 @@ fn checked_term_text(
     term: &fsl_semantics::check::HybridTerm,
     model: &fsl_semantics::check::CheckedHybridModel,
     graph: &fsl_semantics::check::SourceCheckedGraph,
-) -> Option<String> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<String>, filament_exact::Stop> {
     use fsl_semantics::check::{ArithmeticOp, CompareOp, HybridTerm, LogicOp};
 
     let binary = |operator: &str, left: &HybridTerm, right: &HybridTerm| {
-        Some(format!(
-            "({} {operator} {})",
-            checked_term_text(left, model, graph)?,
-            checked_term_text(right, model, graph)?,
-        ))
+        let (Some(left), Some(right)) = (
+            checked_term_text(left, model, graph, bounds, storage)?,
+            checked_term_text(right, model, graph, bounds, storage)?,
+        ) else {
+            return Ok(None);
+        };
+        Ok(Some(format!("({} {operator} {})", left, right,)))
     };
     match term {
-        HybridTerm::Variable(index) => Some(format!(
-            "h.{}",
-            model.variables.get(index.get())?.name.as_str()
-        )),
-        HybridTerm::ActivationVariable(_) | HybridTerm::Capture(_) => None,
-        HybridTerm::Constant(value) => Some(adapter::rational_text(value)),
-        HybridTerm::Boolean(value) => Some(value.to_string()),
-        HybridTerm::Negate(inner) => {
-            Some(format!("(-{})", checked_term_text(inner, model, graph)?))
-        }
-        HybridTerm::Not(inner) => {
-            Some(format!("not ({})", checked_term_text(inner, model, graph)?))
-        }
+        HybridTerm::Variable(index) => match model.variables.get(index.get()) {
+            Some(variable) => Ok(Some(format!("h.{}", variable.name.as_str()))),
+            None => Ok(None),
+        },
+        HybridTerm::ActivationVariable(_) | HybridTerm::Capture(_) => Ok(None),
+        HybridTerm::Constant(value) => Ok(Some(adapter::rational_text(value, bounds, storage)?)),
+        HybridTerm::Boolean(value) => Ok(Some(value.to_string())),
+        HybridTerm::Negate(inner) => Ok(checked_term_text(inner, model, graph, bounds, storage)?
+            .map(|inner| format!("(-{inner})"))),
+        HybridTerm::Not(inner) => Ok(checked_term_text(inner, model, graph, bounds, storage)?
+            .map(|inner| format!("not ({inner})"))),
         HybridTerm::Arithmetic(operator, left, right) => binary(
             match operator {
                 ArithmeticOp::Add => "+",
@@ -419,23 +458,29 @@ fn checked_term_text(
             left,
             right,
         ),
-        HybridTerm::Conditional(condition, yes, no) => Some(format!(
-            "if ({}) then ({}) else ({})",
-            checked_term_text(condition, model, graph)?,
-            checked_term_text(yes, model, graph)?,
-            checked_term_text(no, model, graph)?,
-        )),
+        HybridTerm::Conditional(condition, yes, no) => {
+            let (Some(condition), Some(yes), Some(no)) = (
+                checked_term_text(condition, model, graph, bounds, storage)?,
+                checked_term_text(yes, model, graph, bounds, storage)?,
+                checked_term_text(no, model, graph, bounds, storage)?,
+            ) else {
+                return Ok(None);
+            };
+            Ok(Some(format!("if ({condition}) then ({yes}) else ({no})")))
+        }
         HybridTerm::Call(function, arguments) => {
-            let name = graph
-                .checked()
-                .functions()
-                .function_state(function.get())?
-                .name();
+            let Some(function) = graph.checked().functions().function_state(function.get()) else {
+                return Ok(None);
+            };
+            let name = function.name();
             let arguments = arguments
                 .iter()
-                .map(|argument| checked_term_text(argument, model, graph))
-                .collect::<Option<Vec<_>>>()?;
-            Some(format!("{}({})", name, arguments.join(", ")))
+                .map(|argument| checked_term_text(argument, model, graph, bounds, storage))
+                .collect::<Result<Vec<_>, _>>()?;
+            let Some(arguments) = arguments.into_iter().collect::<Option<Vec<_>>>() else {
+                return Ok(None);
+            };
+            Ok(Some(format!("{}({})", name, arguments.join(", "))))
         }
     }
 }

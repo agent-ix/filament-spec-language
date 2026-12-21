@@ -23,13 +23,13 @@ use fsl_foundation::{Source, SourceIdentity};
 use fsl_package::{ClockConfiguration, TemporalClockSelection};
 use fsl_replay::spine::{
     self, run_package_temporal, CallOutcome, CallRefusal, ClauseDisposition, DependencyInput,
-    OverObject, ParseRequest, SpineLimits, StateClauseExecutionPoints,
-    TemporalIndeterminateReason, TemporalVerdict, TimestampedMissingValuation,
-    TimestampedObservation,
+    OverObject, ParseRequest, SpineLimits, StateClauseExecutionPoints, TemporalIndeterminateReason,
+    TemporalVerdict, TimestampedMissingValuation, TimestampedObservation,
 };
-use fsl_replay_spine::spine::{TimestampedWindow, TraceInput};
-use fsl_replay_clause::spine::clause::PackageTemporalRequest;
 use fsl_replay::ItemLabel;
+use fsl_replay_base::test_support::prelude::*;
+use fsl_replay_clause::spine::clause::PackageTemporalRequest;
+use fsl_replay_spine::spine::{TimestampedWindow, TraceInput};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef, ObservationLimits};
 use ix_trace_rs::trace;
@@ -890,7 +890,7 @@ fn a_timestamped_trace_is_authenticated_and_reads_indeterminate() {
 fn timed_trace_uses_its_authenticated_clock_and_through_boundary() {
     let world = world();
     let timed = compile(&world.documents, timed_unit());
-    let integer = |value| Rational::from_integer(Integer::from(value));
+    let integer = |value| fixture_rational(value, 1_i128);
     let sample = |level| spine::sample_position(&format!(r#"{{"level":{{"integer":"{level}"}}}}"#));
     let pending = TraceInput::Timed {
         prefix: vec![spine::TimedObservation {

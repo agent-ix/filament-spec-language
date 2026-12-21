@@ -21,8 +21,8 @@ use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{StorageBox, Value};
-use fsl_eval::context::EvalContext;
 use filament_semantic_value::checking::CheckingLimits;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimulationRequest, ModelSystem, PopulationUniverse,
 };
@@ -722,7 +722,7 @@ impl Unit {
                 &fsl_cst::ParserContext::new(),
                 text,
                 fsl_cst::SyntaxLimits::default(),
-                &filament_exact::Cancel::new(),
+                fixture.bounds().cancel(),
             )
         })
         .expect("the operation clauses parse");
@@ -1024,7 +1024,11 @@ impl<'u> World<'u> {
                                                     &format!("{owner}/{name}"),
                                                 ),
                                                 StorageBox::admitted(
-                                                    value.checked_copy(fixture.bounds(), fixture.storage())
+                                                    value
+                                                        .checked_copy(
+                                                            fixture.bounds(),
+                                                            fixture.storage(),
+                                                        )
                                                         .expect("the fixture field copies"),
                                                     fixture.bounds(),
                                                     fixture.storage(),

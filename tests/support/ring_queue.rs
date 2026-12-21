@@ -15,6 +15,7 @@
 )]
 
 use filament_semantic_value::checking::CheckMode;
+use fsl_replay_base::test_support::prelude::*;
 
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::checking::CheckingLimits;
@@ -25,13 +26,12 @@ use fsl_semantics::model::intake::{admit_unit, meaning, ModelPackageInput};
 use serde_json::{json, Value};
 
 thread_local! {
-    /// One roomy bounds and storage pair per thread, which the fixtures below
-    /// admit every unit and package under.
-    static ROOM: &'static (filament_exact::Bounds, filament_exact::StorageBudget) = {
+    /// One roomy fixture context per thread, which admits every unit and
+    /// package below.
+    static ROOM: &'static FixtureContext = {
         let limit = 1 << 20;
-        Box::leak(Box::new((
-            filament_exact::Bounds::new(
-                filament_exact::ValueLimits {
+        Box::leak(Box::new(FixtureContext::new().with_limits(
+            filament_exact::ValueLimits {
                     integer_bits: limit,
                     decimal_digits: limit,
                     scale_expansion: limit,
@@ -41,19 +41,16 @@ thread_local! {
                     unit_edges: limit,
                     value_occurrences: limit,
                 },
-                filament_exact::Cancel::new(),
-            ),
-            filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 1 << 34),
         )))
     };
 }
 
 fn bounds() -> &'static filament_exact::Bounds {
-    ROOM.with(|room| &room.0)
+    ROOM.with(FixtureContext::bounds)
 }
 
 fn storage() -> &'static filament_exact::StorageBudget {
-    ROOM.with(|room| &room.1)
+    ROOM.with(FixtureContext::storage)
 }
 
 /// The ring fixtures declare no reward, so the checker never asks for one.

@@ -6,6 +6,7 @@
 use filament_eval::StorageLimits;
 use filament_exact::{Bounds, Cancel, ValueLimits};
 use fsl_eval::context::EvalContext;
+use fsl_replay_base::test_support::prelude::FixtureContext;
 
 /// The byte bound of each storage owner of a test route.
 pub(crate) const STORAGE_BYTES: u64 = 256 << 20;
@@ -35,35 +36,41 @@ pub(crate) const fn storage() -> StorageLimits {
 /// The owned bounds of a test route; each [`TestRoot::exec`] is a fresh
 /// route-root context over them.
 pub(crate) struct TestRoot {
-    bounds: Bounds,
+    fixture: FixtureContext,
 }
 
 impl TestRoot {
     /// Generous limits, never cancelled.
     pub(crate) fn new() -> Self {
-        Self::with_cancel(&Cancel::new())
+        Self {
+            fixture: FixtureContext::new(),
+        }
     }
 
     /// Generous limits observing `cancel`.
     pub(crate) fn with_cancel(cancel: &Cancel) -> Self {
-        Self::with_limits(value_limits(), cancel)
+        Self {
+            fixture: FixtureContext::new().with_cancel(cancel.clone()),
+        }
     }
 
     /// The given value limits observing `cancel`.
     pub(crate) fn with_limits(limits: ValueLimits, cancel: &Cancel) -> Self {
         Self {
-            bounds: fsl_replay_spine::route::route_bounds(limits, cancel),
+            fixture: FixtureContext::new()
+                .with_limits(limits)
+                .with_cancel(cancel.clone()),
         }
     }
 
     /// The bounds a route under test shares.
     pub(crate) fn bounds(&self) -> &Bounds {
-        &self.bounds
+        self.fixture.bounds()
     }
 
     /// A fresh route-root context over the bounds, with both storage owners
     /// at [`STORAGE_BYTES`].
     pub(crate) fn exec(&self) -> EvalContext<'_> {
-        fsl_replay_spine::route::route_ctx(&self.bounds, storage())
+        fsl_replay_spine::route::route_ctx(self.fixture.bounds(), storage())
     }
 }

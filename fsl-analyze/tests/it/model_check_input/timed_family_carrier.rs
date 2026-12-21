@@ -8,17 +8,28 @@ use fsl_replay_base::test_support::prelude::*;
 use serde_json::{json, Value};
 
 fn mixed_live_clocks(timed: &TimedSystem<'_, '_>, ctx: &EvalContext<'_>) -> TimedState {
-    let initial = timed.initial(ctx).expect("the original finite initial domain");
+    let initial = timed
+        .initial(ctx)
+        .expect("the original finite initial domain");
     let [initial] = initial.as_slice() else {
         panic!("one original snapshot state");
     };
-    let mut values: Vec<_> = initial.clocks().values().iter()
-        .map(|value| value.checked_copy(ctx.bounds(), ctx.builder())
-            .expect("the original clock value fits fixture limits"))
+    let mut values: Vec<_> = initial
+        .clocks()
+        .values()
+        .iter()
+        .map(|value| {
+            value
+                .checked_copy(ctx.bounds(), ctx.builder())
+                .expect("the original clock value fits fixture limits")
+        })
         .collect();
     let mut selected = Vec::new();
     for (index, place) in timed.places().iter().enumerate() {
-        if timed.live(place, initial.discrete(), ctx).expect("the live-place query fits bounds") {
+        if timed
+            .live(place, initial.discrete(), ctx)
+            .expect("the live-place query fits bounds")
+        {
             let value = match place.slots() {
                 [0] => 3_i64,
                 [1] => 9_i64,
@@ -72,16 +83,19 @@ fn admitted_unbounded_family_preserves_disjunctive_body_at_each_live_slot() {
         source_fixture.bounds(),
         filament_eval::StorageLimits::default(),
     );
-    let source_system = ModelSystem::new(world.request(), &mut source_ctx)
-        .expect("source model system");
+    let source_system =
+        ModelSystem::new(world.request(), &mut source_ctx).expect("source model system");
     let source = TimedSystem::new(&source_system, "M", &source_ctx).expect("source timed family");
     let source_state = mixed_live_clocks(&source, &source_ctx);
     let live = source
         .places()
         .iter()
         .enumerate()
-        .filter(|(_, place)| source.live(place, source_state.discrete(), &source_ctx)
-            .expect("the source live-place query fits bounds"))
+        .filter(|(_, place)| {
+            source
+                .live(place, source_state.discrete(), &source_ctx)
+                .expect("the source live-place query fits bounds")
+        })
         .map(|(index, _)| &source_state.clocks().values()[index])
         .collect::<Vec<_>>();
     let five = fixture_rational(5, 1);
@@ -91,7 +105,9 @@ fn admitted_unbounded_family_preserves_disjunctive_body_at_each_live_slot() {
             && !live.iter().all(|value| fixture_less(&seven, value)),
         "neither uniform alternative holds across the two live clocks"
     );
-    let source_steps = source.steps(&source_state, &mut source_ctx).expect("original family guard");
+    let source_steps = source
+        .steps(&source_state, &mut source_ctx)
+        .expect("original family guard");
     assert_eq!(
         source_steps.len(),
         1,
@@ -105,7 +121,8 @@ fn admitted_unbounded_family_preserves_disjunctive_body_at_each_live_slot() {
         package_fixture.bounds(),
         filament_eval::StorageLimits::default(),
     );
-    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget()
+    let mut budget = fsl_package::V2ReadLimits::fixture()
+        .native_join_budget()
         .with_execution(package_ctx.bounds(), package_ctx.builder());
     let input = PackageModelInput::of(
         &bare,

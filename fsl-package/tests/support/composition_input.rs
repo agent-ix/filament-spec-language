@@ -6,7 +6,6 @@ use std::sync::Arc;
 
 use filament_contract_model::NativeJoinBudget;
 use filament_contract_model::{CheckedOccurrenceRole, CheckedPackageV2};
-use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_package::{
     admit_checked_package_with_dependencies, emit, read_evaluation_emission, read_import_view,
@@ -14,6 +13,7 @@ use fsl_package::{
     DependencyJoinRefusal, Emission, EmitLimits, Import, ReadEqualityRows, ReadIdentityRows,
     SourceWitnessSupplier, V2ReadLimits,
 };
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::{self, ModelPackageInput};
@@ -128,11 +128,8 @@ struct Dependency {
     identity: LibraryName,
 }
 
-fn execution() -> (Bounds, StorageBudget) {
-    (
-        Bounds::new(fsl_replay_spine::route::test_limits(), Cancel::new()),
-        StorageBudget::new(StorageClass::Builder, 1 << 30),
-    )
+fn execution() -> FixtureContext {
+    FixtureContext::new().with_limits(fsl_replay_spine::route::test_limits())
 }
 
 fn compile(
@@ -141,7 +138,9 @@ fn compile(
     documents: &ModelPackageInput,
     dependencies: &[&Dependency],
 ) -> CheckedPackage {
-    let (bounds, storage) = execution();
+    let fixture = execution();
+    let bounds = fixture.bounds();
+    let storage = fixture.storage();
     let parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
         &parser_context,
@@ -264,7 +263,9 @@ fn witnesses(
         equality.source_units().is_empty(),
         emission.selected_source_unit_rows().is_empty()
     );
-    let (bounds, storage) = execution();
+    let fixture = execution();
+    let bounds = fixture.bounds();
+    let storage = fixture.storage();
     let identity_bytes: Arc<[u8]> = identities
         .to_bytes(admitted, &bounds, &storage)
         .unwrap()
@@ -284,7 +285,9 @@ impl AdmittedCompositionFixture {
     /// Compile genuine owners and a root, then independently admit the root bytes.
     pub fn new(case: CompositionCase) -> Self {
         let document = serde_json::to_vec(&model_fixture::document()).unwrap();
-        let (input_bounds, input_storage) = execution();
+        let input_fixture = execution();
+        let input_bounds = input_fixture.bounds();
+        let input_storage = input_fixture.storage();
         let documents =
             fsl_model_intake::package_input([document.as_slice()], &input_bounds, &input_storage)
                 .unwrap();
@@ -552,7 +555,9 @@ mod smoke_tests {
     }
 
     fn assert_artifacts(fixture: &AdmittedCompositionFixture) {
-        let (bounds, storage) = execution();
+        let context = execution();
+        let bounds = context.bounds();
+        let storage = context.storage();
         assert_eq!(fixture.admitted.name(), ROOT);
         assert_eq!(fixture.readback.name(), ROOT);
         assert_eq!(fixture.bytes.as_ref(), fixture.emission.package().bytes());

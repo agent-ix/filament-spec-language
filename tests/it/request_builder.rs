@@ -19,6 +19,7 @@ use fsl_route::request::{
     items_from_requirements, ExtentClassification, RequestWriter, RequirementItem,
 };
 use fsl_route::{BackendDescriptor, Candidate, CandidateOutcome, Mode, ProviderOrigin, Registry};
+use fsl_replay_base::test_support::prelude::*;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{ApplicationTerm, BodyTerm, LeafTerm, MemberTerm, PackageDeclarations};
 use ix_trace_rs::trace;
@@ -119,7 +120,13 @@ fn candidates(item: &RequirementItem) -> &[Candidate] {
 }
 
 fn int(lower: i64, upper: i64) -> ValueType {
-    ValueType::Int(IntegerInterval::new(Integer::from(lower), Integer::from(upper)).unwrap())
+    ValueType::Int(
+        IntegerInterval::new(
+            fixture_integer_value(i128::from(lower)),
+            fixture_integer_value(i128::from(upper)),
+        )
+        .unwrap(),
+    )
 }
 
 /// TC-449 step 1 (FR-075-AC-8), and TC-160 step 10's S4 read: RR-5's three
@@ -206,7 +213,7 @@ fn tc_449_an_unbounded_item_and_its_bounded_follow_up() {
             record.requirements(),
             BTreeMap::from([(
                 n,
-                FiniteBound::integer_range(Integer::from(0_i64), Integer::from(100_i64))
+                FiniteBound::integer_range(fixture_integer_value(0), fixture_integer_value(100))
                     .expect("a nonempty range"),
             )]),
         )

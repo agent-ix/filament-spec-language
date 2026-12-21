@@ -8,6 +8,7 @@
 pub(super) use crate::engine_kernel::on_each_instancing::poll;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use crate::exact_probabilistic::ItemExec;
 use filament_checked::model::probabilistic::CheckedPredicate;
 use filament_checked::model::task::Workload;
 use filament_exact::{Cancel, ObjectReference, Rational};
@@ -57,6 +58,7 @@ impl From<ProbabilityDocumentError> for Built {
 
 /// The execution context and working storage one admission spends.
 pub(super) struct Scope<'a, 'e> {
+    pub(super) item: &'a ItemExec<'e>,
     pub(super) exec: &'a mut EvalContext<'e>,
     pub(super) storage: &'a mut u64,
 }
@@ -170,14 +172,7 @@ pub(super) fn distributions(
         let steps = system
             .weighted_steps_with_budget(state, workload, identity, scope.exec)
             .map_err(|error| super::candidate::expansion_refusal(scope.exec, error))?
-            .map_err(|stop| {
-                unsteppable(
-                    system,
-                    stop,
-                    scope.exec.bounds(),
-                    scope.exec.builder(),
-                )
-            })?;
+            .map_err(|stop| unsteppable(system, stop, scope.exec.bounds(), scope.exec.builder()))?;
         if steps.iter().any(|step| {
             matches!(
                 step.transition,

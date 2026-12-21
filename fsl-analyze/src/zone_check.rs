@@ -89,11 +89,30 @@ fn read_back(
             read.from == built.from
                 && read.to == built.to
                 && read.part == built.part
-                && read.horizon == built.horizon
+                && same_place_constraints(read.horizon.as_deref(), built.horizon.as_deref())
                 && read.silent == built.silent
         })
         && written == wire)
         .then_some((wire, read))
+}
+
+fn same_place_constraints(
+    left: Option<&[fsl_eval::simulation::model::PlaceConstraint]>,
+    right: Option<&[fsl_eval::simulation::model::PlaceConstraint]>,
+) -> bool {
+    match (left, right) {
+        (None, None) => true,
+        (Some(left), Some(right)) => {
+            left.len() == right.len()
+                && left.iter().zip(right).all(|(left, right)| {
+                    left.place() == right.place()
+                        && left.op() == right.op()
+                        && left.bound().numerator() == right.bound().numerator()
+                        && left.bound().denominator() == right.bound().denominator()
+                })
+        }
+        _ => false,
+    }
 }
 
 #[cfg(test)]

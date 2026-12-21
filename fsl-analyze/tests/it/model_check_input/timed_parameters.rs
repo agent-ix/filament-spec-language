@@ -78,19 +78,17 @@ fn admitted_clock_parameters_preserve_each_frame_scoped_instance() {
             &mut fsl_package::V2ReadLimits::fixture().native_join_budget,
         )
         .expect("admitted Clock parameter input");
-        let source = ModelSystem::new(world.request(), &mut crate::route::TestRoot::new().exec())
-            .expect("original source model");
-        let mut request = world.request();
-        request.input = owner.input();
-        let package = ModelSystem::new(request, &mut crate::route::TestRoot::new().exec())
-            .expect("same selected package model");
         let root = crate::route::TestRoot::new();
         let mut exec = root.exec();
+        let source = ModelSystem::new(world.request(), &mut exec).expect("original source model");
+        let mut request = world.request();
+        request.input = owner.input();
+        let package = ModelSystem::new(request, &mut exec).expect("same selected package model");
         let source = TimedSystem::new(&source, "M", &exec).expect("source timed subject");
         let package =
             TimedSystem::new(&package, "test/timed", &exec).expect("package timed subject");
         let outcomes = [&source, &package].map(|timed| {
-            let initial = timed.initial(&mut exec).expect("initial state");
+            let initial = timed.initial(&exec).expect("initial state");
             assert_eq!(initial.len(), 1);
             if !resets {
                 assert!(timed

@@ -383,7 +383,7 @@ fn resolve_named_claim_request<'selection, 'binding>(
         return Err(selection.settlement(resolved, Some(Capability::TemporalSatisfaction)));
     }
     if let Some(resolved) =
-        resolve_schedule_claim(package, subject, index, selection, registry, name)
+        resolve_schedule_claim(package, subject, index, selection, registry, name, exec)
     {
         return Err(selection.settlement(resolved, Some(Capability::Schedulability)));
     }
@@ -403,13 +403,13 @@ fn resolve_named_claim_request<'selection, 'binding>(
         && package.checked().protocol(name).is_none()
     {
         return Err(selection.early_settlement(
-            resolve_derived(package, subject, index, selection, registry, binding, name)
+            resolve_derived(package, subject, index, selection, registry, binding, name, exec)
                 .unwrap_or_else(|| unknown_claim(index, name)),
         ));
     }
     let Some(node) = declarations(package).get(name).cloned() else {
         return Err(selection.early_settlement(
-            resolve_derived(package, subject, index, selection, registry, binding, name)
+            resolve_derived(package, subject, index, selection, registry, binding, name, exec)
                 .unwrap_or_else(|| unknown_claim(index, name)),
         ));
     };

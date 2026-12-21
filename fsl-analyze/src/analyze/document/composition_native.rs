@@ -424,7 +424,6 @@ fn native_record(
             MismatchSettlementRefusal,
         };
         use fsl_replay_base::certificate::subject::vocabulary::SubjectPackage;
-        let mut native_denial = None;
         let issued = match subject.0 {
             SubjectPackage::Source { package, .. } => {
                 settle_source_declared_mismatch(index, backend.clone(), package, claim, output)
@@ -435,18 +434,14 @@ fn native_record(
                     .0
                     .lock()
                     .map_err(|_| AnalyzeDocumentError::Fault)?;
-                let issued = settle_package_declared_mismatch(
+                settle_package_declared_mismatch(
                     index,
                     backend.clone(),
                     input.package(),
                     claim,
                     &mut ledger,
                     output,
-                );
-                if issued.is_err() {
-                    native_denial = fsl_package_base::NativeRowError::from_budget(&ledger);
-                }
-                issued
+                )
             }
         };
         let (record, mismatch) = match issued {
@@ -464,7 +459,7 @@ fn native_record(
             Err(MismatchSettlementRefusal::Package(original)) => {
                 return Err(super::super::AnalyzeRefusal::InterfaceMismatchPackage {
                     original,
-                    denial: native_denial,
+                    denial: None,
                 }
                 .into())
             }
@@ -581,10 +576,9 @@ fn native_record(
                             return Err(AnalyzeDocumentError::OutputAdmission(failure))
                         }
                         Err(ComponentRefutationRefusal::Package(original)) => {
-                            let denial = fsl_package_base::NativeRowError::from_budget(&ledger);
                             return Err(super::super::AnalyzeRefusal::InterfaceMismatchPackage {
                                 original,
-                                denial,
+                                denial: None,
                             }
                             .into());
                         }
