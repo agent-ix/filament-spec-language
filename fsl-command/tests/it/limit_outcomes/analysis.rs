@@ -383,7 +383,9 @@ function entry using v(): Boolean pure { true }
         serde_json::from_str(&command::request_example("native-replay/1", None).unwrap()).unwrap();
     let request = &mut body["request"];
     request["package"] = serde_json::from_slice(&site.package).unwrap();
-    let graph = fsl_replay::WireGraph::of_package_value(&request["package"]).unwrap();
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    let graph =
+        fsl_replay::WireGraph::of_package_value(&request["package"], bounds, storage).unwrap();
     let occurrence = &site.site.declaration;
     let obligation = site.site.obligation_identity();
     request["replay_target"]["occurrence_key"] = json!({

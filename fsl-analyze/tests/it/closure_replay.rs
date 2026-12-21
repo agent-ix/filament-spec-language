@@ -113,6 +113,7 @@ fn system(fixture: &Fixture) -> ModelSystem<'_> {
             &fixture.keys,
         )
         .simulation,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the subject admits")
 }
@@ -123,6 +124,7 @@ fn key_of(system: &ModelSystem<'_>, state: &ModelSimState) -> StateKey {
             .state_key(
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &crate::route::TestRoot::new().exec(),
             )
             .expect("the state encodes")
             .0,
@@ -134,7 +136,7 @@ fn key_of(system: &ModelSystem<'_>, state: &ModelSimState) -> StateKey {
 fn walk(fixture: &Fixture, moves: &[(&str, i64)]) -> (Vec<ModelStep>, StateKey) {
     let system = system(fixture);
     let mut current = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let mut steps = Vec::new();
@@ -146,7 +148,7 @@ fn walk(fixture: &Fixture, moves: &[(&str, i64)]) -> (Vec<ModelStep>, StateKey) 
             .map(|(_, _, text)| text)
             .expect("the operation is declared");
         let (transition, next) = system
-            .successors(&current)
+            .successors(&current, &mut crate::route::TestRoot::new().exec())
             .expect("the state expands")
             .successors
             .into_iter()
@@ -333,7 +335,10 @@ fn the_native_admit_entry_refuses_a_closure_lasso_at_its_alphabet() {
     );
     let system = system(&fixture);
     let letters = system
-        .clause_letters(&fixture.package.checked().temporal_clauses()[0])
+        .clause_letters(
+            &fixture.package.checked().temporal_clauses()[0],
+            &crate::route::TestRoot::new().exec(),
+        )
         .expect("the clause's letters");
     let root = TestRoot::new();
     let Err(ReplayRefusal::ModelTrace(refusal)) = fsl_replay::evaluate_model_trace(

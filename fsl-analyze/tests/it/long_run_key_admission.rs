@@ -152,7 +152,7 @@ fn producer_bounds_larger_candidate_keys_after_a_small_initial_key() {
         )
         .unwrap();
         let initial = system
-            .try_initial()
+            .try_initial(&mut crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")
             .pop()
             .unwrap();
@@ -160,6 +160,7 @@ fn producer_bounds_larger_candidate_keys_after_a_small_initial_key() {
             .state_key(
                 &initial,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &crate::route::TestRoot::new().exec(),
             )
             .unwrap()
             .0
@@ -221,7 +222,7 @@ fn caller_storage_remains_cumulative_across_raw_keys() {
     )
     .unwrap();
     let initial = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .pop()
         .unwrap();
@@ -314,7 +315,7 @@ fn full_product_parse_staging_and_output_share_the_raw_key_storage_scope() {
     )
     .unwrap();
     let initial = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .pop()
         .unwrap();
@@ -351,6 +352,7 @@ fn full_product_parse_staging_and_output_share_the_raw_key_storage_scope() {
         .state_key(
             &initial,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &crate::route::TestRoot::new().exec(),
         )
         .unwrap()
         .0;

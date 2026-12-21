@@ -69,26 +69,30 @@ pub(crate) fn order_steps_for_protocol_with_roles_selecting(
             model: crate::litmus::PACKAGE.to_owned(),
         })
         .collect();
+    let mut exec = crate::route::TestRoot::new().exec();
     let model = ModelSystem::new(
         subject.model.simulation.clone(),
-        &mut crate::route::TestRoot::new().exec(),
+        &mut exec,
     )
     .expect("the subject admits");
-    let system = ProtocolSystem::new(model, &subject, Sc).expect("the protocol system builds");
+    let system = ProtocolSystem::new(model, &subject, Sc, &mut exec)
+        .expect("the protocol system builds");
     let mut state = system
-        .try_initial()
+        .try_initial(&mut exec)
         .expect("initial states settle")
         .remove(0);
     let mut steps = Vec::new();
     for kind in kinds {
         let (transition, post) = system
-            .successors(&state)
+            .successors(&state, &mut exec)
             .expect("the state expands")
             .successors
             .into_iter()
             .find(|(transition, _)| transition.kind() == *kind && select(transition))
             .expect("the step is enabled");
-        let key = system.canonical_state_key(&post).expect("the key encodes");
+        let key = system
+            .canonical_state_key(&post, &exec)
+            .expect("the key encodes");
         let mut step = json!({
             "transition": fsl_replay::shared_wire::protocol_transition_wire(&transition)
                 .expect("the identity is spelled"),
