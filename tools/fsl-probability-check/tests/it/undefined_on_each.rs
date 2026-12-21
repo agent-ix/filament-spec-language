@@ -118,7 +118,7 @@ fn request(guard: &str, target: &str, name: &str) -> Result<Value, filament_exac
         "source": {"authority":"test", "identity":name, "content":source},
         "package_name":"bounded-fixture",
         "item": {
-            "node_id": super::bounded::node_id_json(item.node()),
+            "node_id": super::bounded::node_id_json(item.node())?,
             "model": item.model().map(|model| model.as_str()),
             "ordinal": item.ordinal(),
         },

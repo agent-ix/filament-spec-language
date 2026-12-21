@@ -1344,6 +1344,7 @@ fn the_calls_prepare_code_byte_limit_reaches_the_supplied_backend() {
     ));
     let completed = spine(PrepareLimits {
         code_bytes: nodes * BLOCK_BYTES,
+        ..PrepareLimits::default()
     })
     .expect("at the counts the call completes");
     assert!(
