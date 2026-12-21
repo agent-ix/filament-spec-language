@@ -99,7 +99,6 @@ fn recording<R>(
     }
     let mut caller = CommandLimits::analyze();
     for setting in [
-        Setting::I2WorkUnits,
         Setting::I2NativeJoinStorage,
         Setting::I2ReadStorageBytes,
     ] {

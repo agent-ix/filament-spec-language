@@ -29,7 +29,7 @@ use fsl_semantics::model::observation::ObservationLimits;
 use ix_trace_rs::trace;
 use serde_json::json;
 
-use crate::counter::{document, UNLIMITED};
+use crate::counter::document;
 
 const PATH: &str = "aggregate-rendering.native";
 const EVENT: &str = "filament.temporal.event-position.false-extension/v1";
@@ -282,7 +282,6 @@ fn monitor_samples(
             clause: fsl_replay::spine::CarriedClauseLimits {
                 observation: ObservationLimits::default(),
                 model: ModelNormalizationLimits::default(),
-                accounting: UNLIMITED,
                 max_window_values: 1 << 20,
                 covered_positions: fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
             },
@@ -582,7 +581,6 @@ fn timestamped_duration_aggregate_retains_its_actual_shortage_and_locus() {
         model_limits: ModelNormalizationLimits::default(),
         snapshots: &documents.snapshots,
         observation_limits: ObservationLimits::default(),
-        accounting: UNLIMITED,
         name: "Window",
         trace: &trace,
         over: None,

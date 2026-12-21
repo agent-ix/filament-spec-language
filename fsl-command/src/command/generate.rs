@@ -4136,23 +4136,34 @@ mod tests {
     }
 
     fn package_request(directory: &Path) -> PathBuf {
-        package_request_unit(directory, UNIT)
-    }
+        use crate::checked_handoff::{self, CheckedHandoffRequest, Corpus};
+        use crate::package_inputs::{ClockSelection, Request};
 
-    fn package_request_unit(directory: &Path, unit: &str) -> PathBuf {
-        std::fs::write(directory.join("unit.native"), unit).expect("fixture source");
-        let compile_request = json!({"format":"native-compile/1","request":{
-            "models":[],
-            "program":{"source":{"file":"unit.native","authority":"agent-ix",
-                "identity":"test:requirements","document":"Requirements","formal_revision":1}},
-            "clocks":{"events":{"kind":"event_position","sequence_authority":"events"}},
-            "handoff":{"directory":"handoff","package_name":"test:requirements",
-                "native_join":{"work_units":1099511627776_u64,"storage":16777216_u64}}
-        }});
-        let compile_path = directory.join("compile.json");
-        std::fs::write(&compile_path, compile_request.to_string()).expect("compile request");
-        super::super::compile(&crate::command::CompileRequest::new(&compile_path))
-            .expect("the strict package fixture emits");
+        let source = directory.join("unit.native");
+        std::fs::write(&source, UNIT).expect("fixture source");
+        let limits = fsl_package_base::V2ReadLimits::fixture();
+        checked_handoff::write(
+            &CheckedHandoffRequest {
+                emit: Request {
+                    source,
+                    package_name: "test:requirements".to_owned(),
+                    models: Vec::new(),
+                    libraries: Vec::new(),
+                    execution_points: None,
+                    temporal_selections: vec![ClockSelection {
+                        clause: "Unused".to_owned(),
+                        clock: filament_contract_model::ClockConfiguration::EventPosition {
+                            sequence_authority: "events".into(),
+                        },
+                    }],
+                    out: None,
+                },
+                corpus: Corpus::None,
+                native_join: limits.native_join_limits(),
+            },
+            &directory.join("handoff"),
+        )
+        .expect("the strict package fixture emits");
         let request_path = directory.join("generate.json");
         std::fs::write(&request_path, PACKAGE_REQUEST).expect("generate request");
         request_path
@@ -4336,28 +4347,24 @@ mod tests {
     fn request_generate_limits_use_direct_dotted_members_and_refuse_cli_duplicates() {
         let mut document: Value = serde_json::from_str(REQUEST).unwrap();
         document["request"]["limits"] = json!({
-            "generate.work_units": 7,
             "generate.output_bytes": 99,
         });
         let request = GenerateRequest::admit(document).expect("direct dotted limits are admitted");
         let caller = super::super::limits::CommandLimits::generate();
         assert_eq!(
-            request.effective_limits(&caller).unwrap(),
-            GenerateLimits {
-                work_units: 7,
-                output_bytes: 99,
-            }
+            request.effective_limits(&caller).unwrap().output_bytes,
+            99
         );
 
         let mut caller = super::super::limits::CommandLimits::generate();
         caller
-            .set(fsl_foundation::Setting::GenerateWorkUnits, 8)
+            .set(fsl_foundation::Setting::GenerateOutputBytes, 100)
             .unwrap();
         let duplicate = request.effective_limits(&caller).unwrap_err();
-        assert_eq!(duplicate.pointer, "/request/limits/generate.work_units");
+        assert_eq!(duplicate.pointer, "/request/limits/generate.output_bytes");
 
         let mut nested: Value = serde_json::from_str(REQUEST).unwrap();
-        nested["request"]["limits"] = json!({"generate": {"work_units": 7}});
+        nested["request"]["limits"] = json!({"generate": {"output_bytes": 99}});
         let nested = GenerateRequest::admit(nested).unwrap_err();
         assert_eq!(nested.pointer, "/request/limits/generate");
     }
@@ -4389,7 +4396,7 @@ mod tests {
 
     fn run_fake(
         executor: &mut FakeExecutor<'_>,
-        limits: GenerateLimits,
+        output_bytes: u64,
         output: Option<&Path>,
         cancel: &Cancel,
     ) -> Result<GenerateResult, GenerateRunFailure> {
@@ -4397,16 +4404,7 @@ mod tests {
         let request_path = package_request(directory.path());
         let mut caller_limits = super::super::limits::CommandLimits::generate();
         caller_limits
-            .set(
-                fsl_foundation::Setting::GenerateWorkUnits,
-                limits.work_units,
-            )
-            .expect("valid work limit");
-        caller_limits
-            .set(
-                fsl_foundation::Setting::GenerateOutputBytes,
-                limits.output_bytes,
-            )
+            .set(fsl_foundation::Setting::GenerateOutputBytes, output_bytes)
             .expect("valid byte limit");
         generate_from_path(
             &request_path,
@@ -4491,45 +4489,6 @@ mod tests {
         }
     }
 
-    #[test]
-    #[trace("FR-280-AC-12")]
-    #[trace("FSpec-FR-834-AC-10")]
-    #[trace("FR-286-AC-44")]
-    fn a_one_unit_limit_stops_before_the_second_item_target_call() {
-        let cancel = Cancel::new();
-        let mut executor = FakeExecutor {
-            cancel_in_callback: None,
-            calls: 0,
-        };
-        let result = run_fake(
-            &mut executor,
-            GenerateLimits {
-                work_units: 1,
-                output_bytes: 1024,
-            },
-            None,
-            &cancel,
-        )
-        .expect("the limit is an item settlement");
-        assert_eq!(executor.calls, 1);
-        assert_eq!(result.outcome.operation(), fsl_replay::Operation::Generate);
-        assert_eq!(result.outcome.items().len(), 2);
-        assert_eq!(result.outcome.items()[0]["result"], "generated");
-        assert_eq!(
-            result.outcome.items()[0]["artifacts"]
-                .as_array()
-                .unwrap()
-                .len(),
-            1
-        );
-        assert_eq!(result.outcome.items()[1]["result"], "incomplete");
-        assert!(result.outcome.items()[1]["artifacts"]
-            .as_array()
-            .unwrap()
-            .is_empty());
-        assert!(result.outcome.artifacts().is_empty());
-        assert_eq!(result.exit_code, 22);
-    }
 
     #[test]
     #[trace("FR-280-AC-12")]
@@ -4545,7 +4504,7 @@ mod tests {
         };
         let result = run_fake(
             &mut executor,
-            GenerateLimits::default(),
+            DEFAULT_OUTPUT_BYTES,
             Some(&target),
             &cancel,
         )
@@ -4579,7 +4538,7 @@ mod tests {
         };
         let error = run_fake(
             &mut executor,
-            GenerateLimits::default(),
+            DEFAULT_OUTPUT_BYTES,
             Some(&target),
             &cancel,
         )
@@ -4607,7 +4566,7 @@ mod tests {
             };
             let error = run_fake(
                 &mut executor,
-                GenerateLimits::default(),
+                DEFAULT_OUTPUT_BYTES,
                 Some(&target),
                 &cancel,
             )
@@ -4634,7 +4593,7 @@ mod tests {
         };
         let result = run_fake(
             &mut executor,
-            GenerateLimits::default(),
+            DEFAULT_OUTPUT_BYTES,
             Some(&target),
             &cancel,
         )
@@ -4681,7 +4640,7 @@ mod tests {
         };
         let result = run_fake(
             &mut executor,
-            GenerateLimits::default(),
+            DEFAULT_OUTPUT_BYTES,
             Some(&target),
             &cancel,
         )
@@ -4728,7 +4687,7 @@ mod tests {
             cancel_in_callback: None,
             calls: 0,
         };
-        let result = run_fake(&mut executor, GenerateLimits::default(), None, &cancel)
+        let result = run_fake(&mut executor, DEFAULT_OUTPUT_BYTES, None, &cancel)
             .expect("the generated result is schema-valid");
         for (member, invalid) in [("artifacts", json!([{}])), ("result", json!({}))] {
             let mut document: Value = serde_json::from_slice(&result.bytes).unwrap();
@@ -4769,10 +4728,7 @@ mod tests {
         };
         let result = run_fake(
             &mut executor,
-            GenerateLimits {
-                work_units: 1,
-                output_bytes: 1024,
-            },
+            29,
             Some(&target),
             &cancel,
         )
@@ -4792,10 +4748,7 @@ mod tests {
         };
         let result = run_fake(
             &mut executor,
-            GenerateLimits {
-                work_units: 4,
-                output_bytes: 14,
-            },
+            14,
             None,
             &cancel,
         )
@@ -4890,34 +4843,26 @@ mod tests {
 
     #[test]
     #[trace("FSpec-FR-834-AC-18")]
-    fn generation_limits_preserve_defaults_and_refuse_every_non_safe_positive_kind() {
+    fn generation_output_byte_limit_preserves_default_and_refuses_invalid_values() {
         let original: Value = serde_json::from_str(PACKAGE_REQUEST).unwrap();
         let defaults = GenerateRequest::admit(original.clone())
             .unwrap()
             .effective_limits(&super::super::limits::CommandLimits::generate())
             .unwrap();
-        assert_eq!(
-            defaults,
-            GenerateLimits {
-                work_units: 16777216,
-                output_bytes: 16777216
-            }
-        );
-        for member in ["generate.work_units", "generate.output_bytes"] {
-            for value in [
-                json!(0),
-                json!(-1),
-                json!(1.5),
-                json!("1"),
-                json!(true),
-                Value::Null,
-                json!(9007199254740992_u64),
-            ] {
-                let mut document = original.clone();
-                document["request"]["limits"] = json!({(member): value});
-                let failure = GenerateRequest::admit(document).unwrap_err();
-                assert_eq!(failure.pointer, format!("/request/limits/{member}"));
-            }
+        assert_eq!(defaults.output_bytes, 16_777_216);
+        for value in [
+            json!(0),
+            json!(-1),
+            json!(1.5),
+            json!("1"),
+            json!(true),
+            Value::Null,
+            json!(9007199254740992_u64),
+        ] {
+            let mut document = original.clone();
+            document["request"]["limits"] = json!({"generate.output_bytes": value});
+            let failure = GenerateRequest::admit(document).unwrap_err();
+            assert_eq!(failure.pointer, "/request/limits/generate.output_bytes");
         }
     }
 
@@ -5276,7 +5221,7 @@ mod tests {
         };
         let failure = run_fake(
             &mut executor,
-            GenerateLimits::default(),
+            DEFAULT_OUTPUT_BYTES,
             Some(&target),
             &cancel,
         )
@@ -5402,10 +5347,7 @@ mod tests {
         };
         let complete = run_fake(
             &mut executor,
-            GenerateLimits {
-                work_units: 2,
-                output_bytes: 30,
-            },
+            30,
             None,
             &Cancel::new(),
         )
@@ -5413,10 +5355,7 @@ mod tests {
         assert_eq!(complete.exit_code, 0);
         let stopped = run_fake(
             &mut executor,
-            GenerateLimits {
-                work_units: 2,
-                output_bytes: 29,
-            },
+            29,
             Some(&stopped_output),
             &Cancel::new(),
         )
@@ -5775,7 +5714,7 @@ mod tests {
             .as_array_mut()
             .unwrap()
             .push(third);
-        for mode in 0..5 {
+        for mode in 1..5 {
             let output = directory.path().join(format!("output-{mode}"));
             let mut executor = MixedStops {
                 inner: FakeExecutor {
@@ -5788,9 +5727,6 @@ mod tests {
             };
             let mut limits = super::super::CommandLimits::generate();
             match mode {
-                0 => limits
-                    .set(fsl_foundation::Setting::GenerateWorkUnits, 1)
-                    .unwrap(),
                 1 => limits
                     .set(fsl_foundation::Setting::GenerateOutputBytes, 15)
                     .unwrap(),
@@ -5965,10 +5901,12 @@ mod tests {
                 .expect("the fixture has an admitted occurrence");
             assert!(!rows.requires_hybrid_read(row).unwrap());
             let subject = package.subject().clone();
+            let read_limit = package.limits().read.work;
             let _reserved = storage
                 .reserve(storage.bound() - storage.live())
                 .expect("the test can reserve the remaining projection storage");
-            let Err(error) = package.route_context(row, 0, &subject, 0, &bounds, &storage) else {
+            let Err(error) = package.route_context(row, 0, &subject, read_limit, &bounds, &storage)
+            else {
                 panic!("exhausted live storage must stop the projection");
             };
             let original = error

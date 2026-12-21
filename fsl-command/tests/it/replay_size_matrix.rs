@@ -238,7 +238,6 @@ fn request_wire(
             Setting::I2Edges,
             Setting::I2Occurrences,
             Setting::I2Diagnostics,
-            Setting::I2WorkUnits,
             Setting::I2NativeJoinStorage,
             Setting::ModelDeclarationRecords,
             Setting::ModelDerivationFacts,
