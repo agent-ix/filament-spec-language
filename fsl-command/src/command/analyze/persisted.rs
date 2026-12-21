@@ -928,6 +928,13 @@ fn recording_materialization_error(
     AnalyzeReadError::NativePrefix(error)
 }
 
+/// One candidate's RFC6901-escaped value and its outer item attribution.
+fn recording_read_detail_capacity(bytes: usize) -> Option<usize> {
+    bytes
+        .checked_mul(2)
+        .and_then(|n| n.checked_add(8 + 2 * usize::BITS as usize))
+}
+
 impl<'a> AnalyzeReadContext<'a> {
     /// The read's route bounds: the run's value limits and its cancel handle.
     fn bounds(&self) -> filament_exact::Bounds {
@@ -947,8 +954,14 @@ impl<'a> AnalyzeReadContext<'a> {
             source: filament_contract_model::NativeJoinLocusSource::Package,
             form: "recording_result_read",
         };
-        let document = self.read_bound_recording_shape(bytes, limits, locus)?;
-        self.validate_bound_recording_document(&document, limits, locus)?;
+        let bounds = self.bounds();
+        let ctx = read_ctx(&bounds);
+        let document = self.read_bound_recording_shape(bytes, limits, locus, &ctx)?;
+        self.validate_bound_recording_document(&document, limits, || {
+            self.selection
+                .admit_recording_read_work(&ctx, locus)
+                .map_err(recording_materialization_error)
+        })?;
         Ok(document)
     }
 
@@ -959,7 +972,7 @@ impl<'a> AnalyzeReadContext<'a> {
         &self,
         document: &OutcomeDocumentRead,
         limits: AnalyzeReadLimits,
-        locus: filament_contract_model::NativeJoinLocus,
+        poll: impl Fn() -> Result<(), AnalyzeReadError>,
     ) -> Result<(), AnalyzeReadError> {
         let owner = self
             .session
@@ -971,8 +984,7 @@ impl<'a> AnalyzeReadContext<'a> {
             .as_ref()
             .ok_or(AnalyzeReadError::Context("/owner"))?
             .value();
-        let bounds = self.bounds();
-        let ctx = read_ctx(&bounds);
+        poll()?;
         if document.operation() != Operation::Analyze {
             return Err(AnalyzeReadError::Context("/operation"));
         }
@@ -1011,7 +1023,7 @@ impl<'a> AnalyzeReadContext<'a> {
             if request.get("recording").is_none() {
                 continue;
             }
-            self.selection.admit_recording_read_work(&ctx, locus)?;
+            poll()?;
             if candidate.get("request_index") != original.get("request_index")
                 || candidate.get("request") != original.get("request")
             {
@@ -1111,9 +1123,7 @@ impl<'a> AnalyzeReadContext<'a> {
         // Every RFC6901 escaped source byte takes at most two bytes. The
         // original outer entry attribution has at most usize decimal digits
         // plus its fixed /items/ prefix; 2*usize::BITS bounds those digits.
-        let capacity = bytes
-            .checked_mul(2)
-            .and_then(|n| n.checked_add(8 + 2 * usize::BITS as usize))
+        let capacity = recording_read_detail_capacity(bytes)
             .ok_or_else(|| {
                 AnalyzeReadError::NativePrefix(fsl_replay::NativeProtocolPrefixRefusal::Key(
                     fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
@@ -1162,8 +1172,14 @@ impl<'a> AnalyzeReadContext<'a> {
             source: filament_contract_model::NativeJoinLocusSource::Package,
             form: "recording_result_read",
         };
-        let document = self.read_bound_fresh_recording_shape(result, limits, locus)?;
-        self.validate_bound_recording_document(&document, limits, locus)
+        let bounds = self.bounds();
+        let ctx = read_ctx(&bounds);
+        let document = self.read_bound_fresh_recording_shape(result, limits, locus, &ctx)?;
+        self.validate_bound_recording_document(&document, limits, || {
+            self.selection
+                .admit_recording_read_work(&ctx, locus)
+                .map_err(recording_materialization_error)
+        })
     }
 
     /// Read shape from the actual immutable result. Native contextual admission
@@ -1174,6 +1190,7 @@ impl<'a> AnalyzeReadContext<'a> {
         result: &RunResult,
         limits: AnalyzeReadLimits,
         locus: filament_contract_model::NativeJoinLocus,
+        ctx: &EvalContext<'_>,
     ) -> Result<OutcomeDocumentRead, AnalyzeReadError> {
         if !result
             .value
@@ -1187,9 +1204,7 @@ impl<'a> AnalyzeReadContext<'a> {
             .get()
             .ok_or(AnalyzeReadError::Context("/owner"))?;
         // Stop on the existing original resource owner before encoding allocates.
-        let bounds = self.bounds();
-        let ctx = read_ctx(&bounds);
-        self.selection.admit_recording_read_work(&ctx, locus)?;
+        self.selection.admit_recording_read_work(ctx, locus)?;
         let bytes = result.value.to_bytes()?;
         if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limits.bytes {
             return Err(AnalyzeReadError::Limit {
@@ -1204,10 +1219,10 @@ impl<'a> AnalyzeReadContext<'a> {
         if !std::ptr::eq(result.value.as_value(), original.value()) {
             return Err(AnalyzeReadError::Context("/owner"));
         }
-        self.prepare_recording_read_detail(&ctx, bytes.len(), limits, locus)?;
+        self.prepare_recording_read_detail(ctx, bytes.len(), limits, locus)?;
         let owned = self
             .selection
-            .materialize_recording_read_json(&ctx, &bytes, limits.bytes, original.value(), locus)
+            .materialize_recording_read_json(ctx, &bytes, limits.bytes, original.value(), locus)
             .map_err(recording_materialization_error)?;
         Ok(fsl_replay::outcome::read_outcome_document_owned(owned)?)
     }
@@ -1220,6 +1235,7 @@ impl<'a> AnalyzeReadContext<'a> {
         bytes: &[u8],
         limits: AnalyzeReadLimits,
         locus: filament_contract_model::NativeJoinLocus,
+        ctx: &EvalContext<'_>,
     ) -> Result<OutcomeDocumentRead, AnalyzeReadError> {
         let original = self
             .session
@@ -1227,12 +1243,10 @@ impl<'a> AnalyzeReadContext<'a> {
             .get()
             .and_then(|owner| owner.document.as_ref())
             .ok_or(AnalyzeReadError::Context("/owner"))?;
-        let bounds = self.bounds();
-        let ctx = read_ctx(&bounds);
-        self.prepare_recording_read_detail(&ctx, bytes.len(), limits, locus)?;
+        self.prepare_recording_read_detail(ctx, bytes.len(), limits, locus)?;
         let owned = self
             .selection
-            .materialize_recording_read_json(&ctx, bytes, limits.bytes, original.value(), locus)
+            .materialize_recording_read_json(ctx, bytes, limits.bytes, original.value(), locus)
             .map_err(recording_materialization_error)?;
         Ok(fsl_replay::outcome::read_outcome_document_owned(owned)?)
     }

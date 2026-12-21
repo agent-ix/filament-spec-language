@@ -23,7 +23,8 @@ fn fixture_from(source: &str, model: &[u8]) -> ReplayRequestWire {
 }
 
 fn fixture_with_package(source: &str, model: &[u8]) -> (ReplayRequestWire, Vec<u8>) {
-    let models = fsl_model_intake::package_input([model]).unwrap();
+    let models =
+        fsl_model_intake::package_input([model], fixture_bounds(), fixture_storage()).unwrap();
     let operation = OperationName {
         model: ident("Config"),
         object: ident("ConfigVersion"),
@@ -648,56 +649,46 @@ fn frame_preparation_same_token_cancels_during_measurement_and_native_work() {
 
 #[trace("FR-121-AC-42")]
 #[test]
-fn frame_preparation_native_read_storage_exact_and_one_short_use_actual_charges() {
-    use filament_contract_model::{
-        with_native_budget_observer, NativeBudgetEvent, NativeBudgetResource,
-    };
-    use std::cell::Cell;
-    thread_local! { static PEAK: Cell<u64> = const { Cell::new(0) }; }
-    fn observe(event: NativeBudgetEvent) {
-        if event.resource == NativeBudgetResource::ReadStorage && event.admitted {
-            let reached = event
-                .consumed_before
-                .saturating_add(u64::try_from(event.amount).unwrap());
-            PEAK.with(|peak| peak.set(peak.get().max(reached)));
-        }
-    }
+fn frame_proved_package_read_obeys_exact_live_storage_boundary() {
+    use filament_exact::{StorageBudget, StorageClass};
+    use fsl_package::V2ReadLimits;
+    use fsl_package_read::internal::package_admission::checked_package_evidence;
+
     let wire = fixture();
-    with_native_budget_observer(observe, || {
-        assert!(
-            prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()).is_ok()
-        );
-    });
-    let actual = PEAK.with(Cell::get);
-    assert!(
-        actual > 0,
-        "the original proved read must charge native heap bytes"
-    );
-    let mut caller = CallerLimits::default();
-    caller.spine.imports.read_storage_bytes = actual;
-    assert!(prepare_frame_replay_selection(&wire, &caller, &Cancel::new()).is_ok());
-    caller.spine.imports.read_storage_bytes = actual - 1;
-    match prepare_frame_replay_selection(&wire, &caller, &Cancel::new()) {
-        Err(FrameReplayPreparationRefusal::Native(refusal)) => {
-            let limit = match *refusal {
-                ReplayRefusal::PackageWithIdentity { refusal, .. }
-                | ReplayRefusal::Package(refusal) => refusal
-                    .limit()
-                    .expect("original native read-storage limit payload"),
-                other => panic!("original proved-package read refusal required: {other:?}"),
-            };
-            assert_eq!(limit.setting(), fsl_foundation::Setting::I2ReadStorageBytes);
-            assert_eq!(limit.configured_bound(), actual - 1);
+    let baseline = prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new())
+        .expect("the proved frame package admits under the default route");
+    let evidence = checked_package_evidence(baseline.model_inputs(), &BTreeMap::new())
+        .expect("the proved package has its original domain evidence");
+    let limits = V2ReadLimits::fixture();
+    let admit = |bytes| {
+        let storage = StorageBudget::new(StorageClass::Workspace, bytes);
+        wire.package.admit_bounded(&evidence, limits, fixture_bounds(), &storage)
+    };
+    let (mut lower, mut upper) = (0, limits.read_storage_bytes);
+    assert!(admit(upper).is_ok());
+    while lower < upper {
+        let middle = lower + (upper - lower) / 2;
+        if admit(middle).is_ok() {
+            upper = middle;
+        } else {
+            lower = middle + 1;
         }
-        _ => panic!("the exact native reader's one-short bound must refuse"),
     }
+    assert!(lower > 0);
+    assert!(admit(lower).is_ok());
+    let refusal = admit(lower - 1).expect_err("the proved read needs one more live byte");
+    let limit = refusal.limit().expect("the original native read-storage limit");
+    assert_eq!(limit.setting(), fsl_foundation::Setting::I2ReadStorageBytes);
+    assert_eq!(limit.configured_bound(), lower - 1);
+    assert!(limit.actual() > u128::from(lower - 1));
 }
 
 #[trace("FR-121-AC-42")]
 #[test]
 fn frame_preparation_native_source_check_emit_and_package_read_boundaries() {
     let wire = fixture();
-    let models = fsl_model_intake::package_input([MODEL]).unwrap();
+    let models =
+        fsl_model_intake::package_input([MODEL], fixture_bounds(), fixture_storage()).unwrap();
     let dependencies = DependencyInput::default();
     let exec = fsl_replay_spine::route::route_exec(fixture_bounds());
     let emitted = compile_package(
@@ -776,7 +767,8 @@ fn clocked_fixture(program_clock: &str, dependency_clock: &str) -> (ReplayReques
         BTreeMap::from([(dependency_clock.to_owned(), clock("s"))]),
     )
     .unwrap();
-    let models = fsl_model_intake::package_input([MODEL]).unwrap();
+    let models =
+        fsl_model_intake::package_input([MODEL], fixture_bounds(), fixture_storage()).unwrap();
     let exec = fsl_replay_spine::route::route_exec(fixture_bounds());
     let site = call_site(
         &fsl_cst::ParserContext::new(),

@@ -23,3 +23,21 @@ pub struct UseEmissionBudgetState {
     /// State shared by a retained source-use grant.
     pub retention_grant: Option<Arc<Mutex<UseEmissionBudgetState>>>,
 }
+
+/// The identity of a source operation, without access to its mutable state.
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub struct SourceUseOwnerIdentity(Arc<Mutex<UseEmissionBudgetState>>);
+
+#[cfg(feature = "std")]
+impl SourceUseOwnerIdentity {
+    /// Keep the operation live through the ownership check at link.
+    pub fn of(owner: &Arc<Mutex<UseEmissionBudgetState>>) -> Self {
+        Self(Arc::clone(owner))
+    }
+
+    /// Check that the package retained the original source operation.
+    pub fn matches(&self, owner: &Arc<Mutex<UseEmissionBudgetState>>) -> bool {
+        Arc::ptr_eq(&self.0, owner)
+    }
+}

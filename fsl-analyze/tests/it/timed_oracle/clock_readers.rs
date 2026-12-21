@@ -12,7 +12,7 @@
 //! window start, the run end and the idle-tail rules are the ones that ship.
 //! The expected values are the step 2 design note's, derived by hand.
 
-use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::temporal::{CheckedFormula, CheckedInterval, FormulaNode};
 use filament_checked::model::timed::CheckedClockConstraint;
 use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 
@@ -354,6 +354,62 @@ fn fraction<'w>(world: &'w World, name: &str, predicate: CheckedPredicate) -> Re
     with_form(base, form)
 }
 
+fn copy_formula(formula: &CheckedFormula) -> CheckedFormula {
+    use filament_semantic_value::bound::TimedInterval;
+    let copy_interval = |interval: &CheckedInterval| match interval {
+        CheckedInterval::Steps(interval) => CheckedInterval::Steps(*interval),
+        CheckedInterval::Timed(interval) => {
+            let lower = interval.lower().fixture_copy();
+            let copied = match interval.upper() {
+                Some(upper) => TimedInterval::new(
+                    lower,
+                    interval.lower_closed(),
+                    upper.fixture_copy(),
+                    interval.upper_closed(),
+                    fixture_bounds(),
+                    fixture_storage(),
+                ),
+                None => TimedInterval::unbounded(lower, interval.lower_closed(), fixture_bounds()),
+            };
+            CheckedInterval::Timed(copied.expect("the checked fixture interval copies"))
+        }
+    };
+    let nodes = formula
+        .nodes()
+        .iter()
+        .map(|node| match node {
+            FormulaNode::Constant(value) => FormulaNode::Constant(*value),
+            FormulaNode::Holds => FormulaNode::Holds,
+            FormulaNode::Aggregate => FormulaNode::Aggregate,
+            FormulaNode::Not(operand) => FormulaNode::Not(*operand),
+            FormulaNode::And(left, right) => FormulaNode::And(*left, *right),
+            FormulaNode::Or(left, right) => FormulaNode::Or(*left, *right),
+            FormulaNode::Implies(left, right) => FormulaNode::Implies(*left, *right),
+            FormulaNode::Unary {
+                operator,
+                interval,
+                operand,
+            } => FormulaNode::Unary {
+                operator: *operator,
+                interval: interval.as_ref().map(copy_interval),
+                operand: *operand,
+            },
+            FormulaNode::Binary {
+                operator,
+                interval,
+                left,
+                right,
+            } => FormulaNode::Binary {
+                operator: *operator,
+                interval: interval.as_ref().map(copy_interval),
+                left: *left,
+                right: *right,
+            },
+        })
+        .collect();
+    filament_checked::construct::checked_formula(nodes, formula.root())
+}
+
 /// The template `name`'s formula with its one `holds` atom replaced by
 /// `atom`, and its other atoms kept.
 fn formula<'w>(world: &'w World, name: &str, atom: CheckedPredicate) -> Rebuilt<'w> {
@@ -391,10 +447,7 @@ fn formula<'w>(world: &'w World, name: &str, atom: CheckedPredicate) -> Rebuilt<
         bound: copy_bound(bound),
         event: Event::Formula {
             formula: filament_checked::construct::checked_probabilistic_temporal_formula(
-                formula
-                    .formula()
-                    .checked_copy(fixture_bounds(), fixture_storage())
-                    .expect("fixture formula fits"),
+                copy_formula(formula.formula()),
                 conditions,
             ),
             horizon: *horizon,
