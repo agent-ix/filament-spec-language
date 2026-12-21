@@ -6,7 +6,6 @@
 
 use crate::command_harness::{compile_file, run_file, Output};
 use filament_exact::ValueLimits;
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::SourceIdentity;
 use fsl_inspect::{render_outcome, RenderForm};
 use fsl_replay::settle::replay_result_function_json;
@@ -360,15 +359,11 @@ impl Fixture {
             ReplayLimits::default(),
         )
         .expect("the in-process replay settles");
-        let mut output_owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
-        });
         let context = FixtureContext::new();
         let wire_limits =
             fsl_foundation::identity_text::WireLimits::new(context.bounds(), context.storage());
         let expected: Value = serde_json::from_str(
-            &replay_result_function_json(&expected, Some(&mut output_owner), &wire_limits)
+            &replay_result_function_json(&expected, None, &wire_limits)
                 .expect("the in-process replay result serializes"),
         )
         .unwrap();
@@ -1104,15 +1099,11 @@ fn replay_with_limits_applies_the_callers_settings() {
         ReplayLimits::default(),
     )
     .unwrap();
-    let mut output_owner = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 10_000_000,
-        output_bytes: 16_777_216,
-    });
     let context = FixtureContext::new();
     let wire_limits =
         fsl_foundation::identity_text::WireLimits::new(context.bounds(), context.storage());
     let expected: Value = serde_json::from_str(
-        &replay_result_function_json(&expected, Some(&mut output_owner), &wire_limits)
+        &replay_result_function_json(&expected, None, &wire_limits)
             .expect("the in-process replay result serializes"),
     )
     .unwrap();

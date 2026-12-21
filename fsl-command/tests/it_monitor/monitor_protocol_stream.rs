@@ -186,7 +186,7 @@ fn finite(case: &Case, records: &[Value]) -> (Value, u8) {
         "program": {"source": {"file": "program.fsl", "authority": "test",
             "identity": "analyze-unit", "document": "AnalyzeUnit", "formal_revision": 1}},
         "handoff": {"directory": "handoff", "package_name": "analyze-unit",
-            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}});
+            "native_join": {"storage": 1_u64 << 24}}}});
     let path = case.write("compile.json", compile.to_string().as_bytes());
     command::compile(&command::CompileRequest::new(&path)).expect("the program compiles");
     case.write(

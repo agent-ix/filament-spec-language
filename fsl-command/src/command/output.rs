@@ -23,7 +23,10 @@ pub struct NativeResult(NativeResultDocument, #[serde(skip)] Option<std::rc::Rc<
 /// Storage allocated under the original read owner before computation begins.
 /// Its unique preparation handle cannot be cloned or publicly constructed.
 #[derive(Debug)]
-pub(in crate::command) struct PreparedAnalyzeDocument(std::rc::Rc<OriginalAnalyzeDocument>);
+pub(in crate::command) struct PreparedAnalyzeDocument {
+    document: std::rc::Rc<OriginalAnalyzeDocument>,
+    _storage: filament_exact::StorageLease,
+}
 
 /// The original produced JSON is immutable and shared only after its one move.
 /// Native evidence remains on the separate protected typed completion.
@@ -37,16 +40,19 @@ impl OriginalAnalyzeDocument {
 impl PreparedAnalyzeDocument {
     pub(in crate::command) fn prepare(
         selection: &fsl_analyze::analyze::document::AnalyzeSelection<'_>,
+        ctx: &fsl_eval::context::EvalContext<'_>,
         locus: filament_contract_model::NativeJoinLocus,
     ) -> Result<Self, fsl_replay::NativeProtocolPrefixRefusal> {
-        selection.admit_recording_read(
-            filament_contract_model::NativeJoinChargeKind::Storage,
-            (std::mem::size_of::<OriginalAnalyzeDocument>() + 2 * std::mem::size_of::<usize>())
-                as u128,
+        let _storage = selection.reserve_recording_read(
+            ctx,
+            std::mem::size_of::<OriginalAnalyzeDocument>() + 2 * std::mem::size_of::<usize>(),
             locus,
         )?;
         // No result, terminal or proof is present during preparation.
-        Ok(Self(std::rc::Rc::new(OriginalAnalyzeDocument(Value::Null))))
+        Ok(Self {
+            document: std::rc::Rc::new(OriginalAnalyzeDocument(Value::Null)),
+            _storage,
+        })
     }
 
     pub(in crate::command) fn finish(
@@ -54,10 +60,10 @@ impl PreparedAnalyzeDocument {
         document: Value,
     ) -> std::rc::Rc<OriginalAnalyzeDocument> {
         // This preparation type exposes no handle or Clone implementation.
-        std::rc::Rc::get_mut(&mut self.0)
+        std::rc::Rc::get_mut(&mut self.document)
             .expect("unshared private result preparation")
             .0 = document;
-        self.0
+        self.document
     }
 }
 impl Drop for OriginalAnalyzeDocument {
@@ -1029,7 +1035,7 @@ fn project_clause_incomplete(
         _ => None,
     };
     if let Some(cause) = cause {
-        let bounds = super::package_run::route_bounds(limits, cancel);
+        let bounds = fsl_replay_spine::route::route_bounds(limits, cancel);
         let ctx =
             fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         cause
@@ -2456,7 +2462,7 @@ mod tests {
             let call = spine::Call::new(
                 "never-called".to_owned(),
                 Vec::new(),
-                filament_exact::ValueLimits::default(),
+                fsl_replay_base::limits::default_value_limits(),
                 filament_semantic_value::supplied_stop::SuppliedLimits::default(),
             );
             let spine::RunRefusal::Compile(refusal) = *spine::run(fsl_replay::RunRequest::new(

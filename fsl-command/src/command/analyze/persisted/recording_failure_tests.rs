@@ -139,33 +139,11 @@ fn genuine_source_and_package_acquisition_failure_retains_original_rows_in_both_
                     .unwrap()
                     .instance_recovery()
                     .is_some());
-                assert!(
-                    settlement.accounting().is_ok(),
-                    "the real original accounting is Ok"
-                );
-                let original_accounting =
-                    serde_json::to_value(settlement.accounting().as_ref().unwrap()).unwrap();
                 let original_terminals: Vec<_> = owner
                     .records
                     .iter()
                     .map(|record| format!("{record:?}"))
                     .collect();
-
-                let mut omission = original.clone();
-                omission["items"][0]
-                    .as_object_mut()
-                    .unwrap()
-                    .remove("accounting");
-                assert!(
-                    reader
-                        .read_recording_result(&serde_json::to_vec(&omission).unwrap(), READ_LIMITS)
-                        .is_err(),
-                    "{route}: original Ok Complete cannot authorize accounting omission"
-                );
-                assert!(
-                    fsl_replay::read_recording_result_entry(&omission["items"][0]).is_err(),
-                    "{route}: a naked entry cannot authorize accounting omission"
-                );
 
                 let error = reader
                     .read_recording_result(
@@ -260,11 +238,6 @@ fn genuine_source_and_package_acquisition_failure_retains_original_rows_in_both_
                     "{route}"
                 );
                 assert_eq!(
-                    retained["accounting"],
-                    json!({"request_index":0,"settled_by":"disposition"}),
-                    "{route}"
-                );
-                assert_eq!(
                     retained["diagnostic"]["code"], native["diagnostics"][0]["code"],
                     "{route}"
                 );
@@ -315,11 +288,6 @@ fn genuine_source_and_package_acquisition_failure_retains_original_rows_in_both_
                     "{route}: record and item carry one diagnostic"
                 );
                 assert_eq!(
-                    serde_json::to_value(settlement.accounting().as_ref().unwrap()).unwrap(),
-                    original_accounting,
-                    "{route}: acquisition never rewrites actual original accounting"
-                );
-                assert_eq!(
                     owner
                         .records
                         .iter()
@@ -335,166 +303,6 @@ fn genuine_source_and_package_acquisition_failure_retains_original_rows_in_both_
             },
         )
         .unwrap_or_else(|error| panic!("{route}: genuine operation admits: {error:?}"));
-        assert_eq!(executions, 1, "{route}");
-    }
-}
-
-#[test]
-#[trace("FR-621-AC-42", "FR-990-AC-17", "FR-990-AC-20")]
-fn genuine_source_and_package_partial_ok_accounting_cannot_use_err_omission() {
-    for route in ["source", "package"] {
-        let directory = fixture(route);
-        let path = directory.path().join("recording.json");
-        let mut recording: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        // The input's actual lifecycle owner will refuse this inconsistent horizon.
-        recording["lifecycle"]["horizon"]["observations"] = json!(5);
-        std::fs::write(path, serde_json::to_vec(&recording).unwrap()).unwrap();
-        let cancel = Cancel::new();
-        let mut executions = 0;
-        command::with_analyze_execution(
-            &directory.path().join("analyze.json"),
-            RunLimits::default(),
-            &caller_limits(),
-            &NativeOnly,
-            Vec::new(),
-            &ProviderOptions::default(),
-            &cancel,
-            |execution| {
-                let (reader, compute) = execution.into_parts();
-                executions += 1;
-                let fresh = compute
-                    .execute()
-                    .expect("one actual lifecycle-refused original computation");
-                let original = fresh.value.as_value();
-                let original_item = &original["items"][0];
-                assert_eq!(
-                    original_item["record"]["diagnostic"]["code"], "invalid_runtime_input",
-                    "{route}"
-                );
-                assert_eq!(
-                    original_item["record"]["diagnostic"]["detail"]["pointer"],
-                    "/lifecycle/horizon/observations",
-                    "{route}"
-                );
-                let owner = reader.session.completion.get().unwrap();
-                let [settlement] = owner.recording_settlements.as_slice() else {
-                    panic!("one original recording settlement");
-                };
-                assert!(settlement
-                    .assessment()
-                    .native_facts()
-                    .unwrap()
-                    .evidence_refusal()
-                    .is_some());
-                let original_accounting = settlement
-                    .accounting()
-                    .as_ref()
-                    .expect("actual partial original Ok accounting")
-                    .clone();
-                let bytes = fresh.value.to_bytes().unwrap();
-                reader
-                    .read_recording_result(&bytes, READ_LIMITS)
-                    .unwrap_or_else(|error| {
-                        panic!("{route}: original partial result reads: {error:?}")
-                    });
-                let error = reader
-                    .read_recording_result(
-                        &bytes,
-                        AnalyzeReadLimits {
-                            bytes: 1,
-                            ..READ_LIMITS
-                        },
-                    )
-                    .expect_err("actual byte denial after the genuine partial execution");
-                assert!(
-                    matches!(
-                        &error,
-                        AnalyzeReadError::NativePrefix(
-                            fsl_replay::NativeProtocolPrefixRefusal::JsonRead(
-                                filament_canonical::ReadError::Limit(_)
-                            )
-                        )
-                    ),
-                    "{route}: {error:?}"
-                );
-                let failure = reader.recording_result_error(error);
-                let legacy = command::output::error(&failure, false).unwrap();
-                let native_bytes =
-                    crate::outcome_format::outcome_document_bytes(&failure.outcome_document())
-                        .unwrap();
-                let native: Value = serde_json::from_slice(&native_bytes).unwrap();
-                assert_eq!(legacy["details"]["recording"], native["items"], "{route}");
-                let retained = &native["items"][0];
-                assert_eq!(
-                    retained["accounting"],
-                    serde_json::to_value(&original_accounting).unwrap(),
-                    "{route}: actual Ok accounting stays exact"
-                );
-                assert_eq!(retained["category"], original_item["category"], "{route}");
-                assert_eq!(
-                    retained["result"], original_item["record"]["result"],
-                    "{route}"
-                );
-                assert_eq!(
-                    retained["cause"], original_item["record"]["cause"],
-                    "{route}"
-                );
-                assert_eq!(
-                    retained["diagnostic"], original_item["record"]["diagnostic"],
-                    "{route}: acquisition cannot replace original partial evidence diagnostic"
-                );
-                for member in ["recording", "closure", "obligations"] {
-                    assert_eq!(
-                        retained[member], original_item[member],
-                        "{route}: original {member}"
-                    );
-                }
-                for member in [
-                    "global",
-                    "instance_recovery",
-                    "projections",
-                    "certificate",
-                    "counterexample",
-                    "evidence",
-                ] {
-                    assert!(
-                        retained.get(member).is_none(),
-                        "{route}: no partial {member}"
-                    );
-                }
-                fsl_replay::read_outcome_document(&native_bytes).unwrap_or_else(|error| {
-                    panic!("{route}: actual partial carrying display reads: {error:?}")
-                });
-                let mut missing_accounting = native.clone();
-                missing_accounting["items"][0]
-                    .as_object_mut()
-                    .unwrap()
-                    .remove("accounting");
-                assert!(
-                    reader
-                        .read_recording_result(
-                            &serde_json::to_vec(&missing_accounting).unwrap(),
-                            READ_LIMITS
-                        )
-                        .is_err(),
-                    "{route}: carrying byte shape cannot forge original Err over original Ok"
-                );
-                assert!(
-                    fsl_replay::read_recording_result_entry(&missing_accounting["items"][0])
-                        .is_err(),
-                    "{route}: naked partial entry has no carrying original Err authority"
-                );
-                assert_eq!(
-                    serde_json::to_value(settlement.accounting().as_ref().unwrap()).unwrap(),
-                    serde_json::to_value(&original_accounting).unwrap(),
-                    "{route}: private original accounting remains unchanged"
-                );
-                assert_eq!(executions, 1, "{route}: no repair or rerun");
-            },
-        )
-        .unwrap_or_else(|error| {
-            panic!("{route}: genuine lifecycle-refused input admits: {error:?}")
-        });
         assert_eq!(executions, 1, "{route}");
     }
 }

@@ -530,6 +530,10 @@ pub(super) fn command_limits(
         base.set(*setting, *bound)
             .map_err(|_| unapplied(route, setting.name()))?;
     }
+    for (setting, bound) in overrides.accounting.into_iter().flatten() {
+        base.set(*setting, *bound)
+            .map_err(|_| unapplied(route, setting.name()))?;
+    }
     Ok(base)
 }
 

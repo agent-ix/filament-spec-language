@@ -215,7 +215,7 @@ fn package_request(directory: &Path, unit: &str, items: Value) -> PathBuf {
         "program":{"source":{"file":"unit.native","authority":"agent-ix",
             "identity":"test:monitor","document":"Monitor","formal_revision":1}},
         "handoff":{"directory":"handoff","package_name":"test:monitor",
-            "native_join":{"work_units":1_099_511_627_776_u64,"storage":16_777_216_u64}}
+            "native_join":{"storage":16_777_216_u64}}
     }});
     if unit.contains("clock \"events\"") {
         compile_request["request"]["clocks"] =

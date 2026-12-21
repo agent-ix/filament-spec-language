@@ -205,10 +205,9 @@ impl PlanRequest {
                     let path = format!("/accounting/{}", escape(name));
                     // Only the value dimensions are bounded; `work_units`,
                     // `result_units` and `projection_bytes` bound nothing.
-                    let setting_name = format!("value.{name}");
-                    let Some(setting) = Setting::from_name(&setting_name).filter(|setting| {
-                        fsl_foundation::setting::VALUE_SETTINGS.contains(setting)
-                    }) else {
+                    let Some(setting) = Setting::from_name(&format!("value.{name}"))
+                        .filter(|setting| fsl_foundation::VALUE_SETTINGS.contains(setting))
+                    else {
                         return Err(refuse(&path, PlanRequestCause::UnknownMember).into());
                     };
                     accounting.insert(
@@ -666,7 +665,7 @@ fn cause_member(
             family_incomplete_member(&cause, output_owner.as_deref_mut(), ctx)?
         }
         PlanStopCause::RetainedFamilySemanticIncomplete(cause) => {
-            family_incomplete_member(cause.cause(), output_owner)?
+            family_incomplete_member(cause.cause(), output_owner, ctx)?
         }
         PlanStopCause::Inconclusive(cause) => json!({"type": cause.as_str()}),
     })

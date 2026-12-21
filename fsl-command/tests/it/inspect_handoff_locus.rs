@@ -266,7 +266,7 @@ fn compile_handoff(directory: &Path, unit_identity: &str) -> PathBuf {
         "program": {"source": label("unit.native", unit_identity)},
         "libraries": [{"identity": "test/a", "source": label("lib.native", "test:lib:a")}],
         "handoff": {"directory": "handoff", "package_name": "inspect-handoff",
-            "native_join": {"work_units": 1_000_000, "storage": 1_000_000}}
+            "native_join": {"storage": 1_000_000}}
     });
     let path = directory.join("compile.json");
     std::fs::write(

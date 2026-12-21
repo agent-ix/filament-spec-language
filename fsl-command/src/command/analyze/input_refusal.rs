@@ -196,6 +196,9 @@ pub(in crate::command) fn package_input_refusal(
                     let catalog = fault.catalog_code();
                     (fsl_foundation::Code::RuntimeInvariant, catalog.cause())
                 }
+                Err(fsl_package::SlotSelectionFailure::Stopped(stop)) => {
+                    return super::bare_stop(stop);
+                }
                 Err(
                     fsl_package::SlotSelectionFailure::MissingNode(_)
                     | fsl_package::SlotSelectionFailure::MalformedNode(_)
