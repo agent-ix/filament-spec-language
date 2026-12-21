@@ -164,7 +164,8 @@ fn check(source: &Source, dependencies: &[Dependency]) -> Result<CheckedUnit, St
             &models,
             &input,
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .map(|staged| staged.into_value())

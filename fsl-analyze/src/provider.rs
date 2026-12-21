@@ -61,6 +61,10 @@ pub struct ProviderResults {
     pub counterexamples: Vec<ItemCounterexample>,
     /// Diagnostics admitted from provider results, associated with their item indices.
     pub diagnostics: Vec<(RequestIndex, fsl_replay::OutcomeDiagnostic)>,
+    /// The request's value bounds for each later result-projection route.
+    value_limits: filament_exact::ValueLimits,
+    /// The request's cancellation handle, observed by result-projection routes.
+    cancel: Cancel,
     /// One request-scoped output owner shared by repeated document projections.
     output_admission: std::cell::RefCell<fsl_foundation::budget::OutputAdmission>,
 }
@@ -127,7 +131,10 @@ impl ProviderResults {
             return Ok(None);
         };
         let mut output_admission = self.output_admission.borrow_mut();
-        crate::analyze::analyze_item(record, &self.counterexamples, &mut output_admission).map(Some)
+        let route = crate::analyze::RouteRoot::new(self.value_limits, &self.cancel);
+        let exec = route.exec();
+        crate::analyze::analyze_item(record, &self.counterexamples, &exec, &mut output_admission)
+            .map(Some)
     }
 
     /// The FR-286 document of these results: the one [`crate::analyze::analyze_document`]
@@ -140,9 +147,12 @@ impl ProviderResults {
         &mut self,
     ) -> Result<fsl_replay::OutcomeDocument, fsl_replay::OutcomeItemError> {
         let mut output_admission = self.output_admission.borrow_mut();
+        let route = crate::analyze::RouteRoot::new(self.value_limits, &self.cancel);
+        let exec = route.exec();
         crate::analyze::analyze_document(
             &mut self.records,
             &self.counterexamples,
+            &exec,
             &mut output_admission,
         )
         .map(|document| {
@@ -218,6 +228,8 @@ pub fn run(
                 records: outcome.records,
                 counterexamples: outcome.counterexamples,
                 diagnostics: outcome.diagnostics,
+                value_limits: limits.value,
+                cancel: cancel.clone(),
                 output_admission: std::cell::RefCell::new(
                     fsl_foundation::budget::OutputAdmission::new(
                         fsl_foundation::budget::OutputAdmissionLimits {
@@ -293,6 +305,8 @@ pub fn run(
                 records,
                 counterexamples: Vec::new(),
                 diagnostics: Vec::new(),
+                value_limits: limits.value,
+                cancel: cancel.clone(),
                 output_admission: std::cell::RefCell::new(
                     fsl_foundation::budget::OutputAdmission::new(
                         fsl_foundation::budget::OutputAdmissionLimits {
@@ -3859,6 +3873,8 @@ mod item_projection_tests {
             )],
             counterexamples: vec![],
             diagnostics: vec![],
+            value_limits: fsl_replay_base::limits::default_value_limits(),
+            cancel: Cancel::new(),
             output_admission: std::cell::RefCell::new(OutputAdmission::new(
                 OutputAdmissionLimits {
                     work_units: 100_000,
