@@ -13,7 +13,7 @@ use crate::fill::CellStarts as _;
 use std::collections::{BTreeSet, VecDeque};
 
 use filament_contract_model::ClockConfiguration;
-use filament_exact::{Cancel, FieldValue, Value};
+use filament_exact::{FieldValue, Value};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_analyze::model_check::{check_protocol, ModelCheckRefusal, ProtocolCheckRequest};
@@ -30,6 +30,7 @@ use fsl_replay::{
     ModelCheckOutcome, ModelStep, ModelTraceObservation, ReachedLimit, ResultLabel,
     TemporalCounterexample,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::FixtureNumberExt};
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
@@ -212,7 +213,8 @@ pub(crate) fn explore(body: &str, check: impl FnOnce(&ProtocolSystem<'_, Sc>, &E
 
 /// The JSON of `state`'s key.
 pub(crate) fn key_json(system: &ProtocolSystem<'_, Sc>, state: &Reached) -> Json {
-    let (bytes, _) = SubjectSystem::state_key(system, &state.state).expect("a key");
+    let (bytes, _) = SubjectSystem::state_key(system, &state.state, &crate::route::TestRoot::new().exec())
+        .expect("a key");
     json_of(&bytes)
 }
 
@@ -952,8 +954,9 @@ fn a_closed_compensation_attempt_can_expire() {
             })
             .expect("the root joins after the commit while compensation is at its first attempt");
         assert_eq!(kinds(reached, at), [StepKind::CExpire]);
-        let blocked =
-            SubjectSystem::blocked(system, &reached[at].state, &[]).expect("blocked threads");
+        let blocked = SubjectSystem::blocked(
+            system, &reached[at].state, &[], &mut crate::route::TestRoot::new().exec(),
+        ).expect("blocked threads");
         let [root] = blocked.as_slice() else {
             panic!("the root alone waits, got {blocked:?}");
         };
@@ -1015,7 +1018,7 @@ fn a_prefix_through_a_compensation_replays() {
         .collect();
     assert!(kinds(&reached, ended).is_empty());
     let transitions: Vec<_> = prefix.iter().map(|step| &step.transition).collect();
-    let blocked = SubjectSystem::blocked(&system, &reached[ended].state, &transitions)
+    let blocked = SubjectSystem::blocked(&system, &reached[ended].state, &transitions, &mut crate::route::TestRoot::new().exec())
         .expect("blocked threads");
     let [root] = blocked.as_slice() else {
         panic!("the root alone waits, got {blocked:?}");
@@ -1499,7 +1502,7 @@ fn a_recovery_predicate_over_the_recovery_view_is_evaluated() {
             limits: stop_limits,
             ignore_memory_constraints: false,
         },
-        &filament_exact::Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the bounded protocol check is admitted");
     assert!(
@@ -1537,7 +1540,7 @@ fn a_recovery_predicate_over_the_recovery_view_is_evaluated() {
                 limits,
                 ignore_memory_constraints: false,
             },
-            &filament_exact::Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the limited protocol check is admitted")
     };
@@ -1572,10 +1575,11 @@ fn a_recovery_predicate_over_the_recovery_view_is_evaluated() {
             let [FieldValue::Present(Value::Integer(balance))] = record.slots() else {
                 panic!("recovery record contains its balance: {record:?}");
             };
-            let (bytes, _) = SubjectSystem::state_key(&system, next).expect("a state key");
+            let (bytes, _) = SubjectSystem::state_key(&system, next, &crate::route::TestRoot::new().exec())
+                .expect("a state key");
             let status = statuses(&json_of(&bytes));
             assert_eq!(status.len(), 1, "one registration status: {status:?}");
-            (balance.to_string(), status[0].clone())
+            (balance.fixture_to_string(), status[0].clone())
         })
         .collect();
     assert_eq!(
@@ -1590,10 +1594,10 @@ fn a_recovery_predicate_over_the_recovery_view_is_evaluated() {
         .find(|(transition, _)| {
             transition
                 .binder_record()
-                .is_some_and(|value| matches!(value, Value::Composite(record) if matches!(record.slots(), [FieldValue::Present(Value::Integer(balance))] if balance.to_string() == "1")))
+                .is_some_and(|value| matches!(value, Value::Composite(record) if matches!(record.slots(), [FieldValue::Present(Value::Integer(balance))] if balance.fixture_to_string() == "1")))
         })
         .expect("bal 1 produces the unrecovered successor");
-    let (bytes, _) = SubjectSystem::state_key(&system, &unrecovered.1)
+    let (bytes, _) = SubjectSystem::state_key(&system, &unrecovered.1, &crate::route::TestRoot::new().exec())
         .expect("the unrecovered successor has a state key");
     let status = statuses(&json_of(&bytes));
     assert_eq!(
@@ -1903,7 +1907,7 @@ fn requires_bound(attempts: &str) -> Vec<(Vec<u32>, DomainKind)> {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     );
     match refused {
         Err(ModelCheckRefusal::RequiresBound(bound)) => bound
@@ -1975,7 +1979,8 @@ fn an_attempt_type_is_bound_at_its_own_templates_node() {
         protocol.obligations().compensations()[0].attempt_type(),
         protocol.obligations().compensations()[1].attempt_type()
     );
-    let domains = protocol_domains(protocol, &checked);
+    let domains = protocol_domains(protocol, &checked, fixture_bounds(), fixture_storage())
+        .expect("the fixture protocol domains fit");
     for (node, template) in [(&zeta, 0), (&alpha, 1)] {
         let attempt_type = protocol.obligations().compensations()[template].attempt_type();
         assert!(
@@ -2003,7 +2008,7 @@ fn an_attempt_type_is_bound_at_its_own_templates_node() {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     );
     let Err(ModelCheckRefusal::RequiresBound(bound)) = refused else {
         panic!("an unenumerable attempt type requires a bound: {refused:?}");

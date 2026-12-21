@@ -59,7 +59,7 @@ pub(crate) fn commuting_pairs<M: MemoryModel>(
         // A footprint is read once per step, not once per pair it is in, and the
         // state's access classification once for all of them.
         let footprints = system
-            .footprints(&state.state, &identities)
+            .footprints(&state.state, &identities, &mut crate::route::TestRoot::new().exec())
             .expect("footprints");
         for (index, first) in identities.iter().enumerate() {
             for (offset, second) in identities[index + 1..].iter().enumerate() {

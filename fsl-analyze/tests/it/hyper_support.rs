@@ -61,7 +61,8 @@ pub(crate) fn positions(
     counterexample: &HyperCounterexample,
     trace: usize,
 ) -> Vec<(i64, i64)> {
-    let mut exec = crate::route::TestRoot::new().exec();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let system = ModelSystem::new(
         world.subject().simulation,
         &mut exec,

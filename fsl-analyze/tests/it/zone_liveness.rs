@@ -498,7 +498,6 @@ fn settled_non_zeno(
             },
             fsl_replay::CertificateCheckLimits::default(),
             fsl_eval::simulation::ExplorationLimits::default(),
-            &cancel,
         ),
         output_admission,
         &mut ctx,
@@ -614,14 +613,14 @@ fn a_liveness_certificate_states_its_non_zeno() {
     }
 }
 
-/// QSL-4271 FND-007: a cancel that fires while the liveness claim's position
-/// automaton is translated stops the run as `Stopped(Cancelled)`, not as a
-/// refusal. No owning AC: FR-239 states the stop, this asserts only the route.
+/// QSL-4271 FND-007: the bounded liveness route reports an interrupted
+/// request as `Stopped(Cancelled)`.
 #[test]
-fn a_cancel_during_the_liveness_translation_stops_the_run() {
+fn a_cancelled_liveness_request_stops_the_run() {
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
-    let outcome = claim(&response(4, ""), ZoneCheckLimits::default(), &cancel);
+    let fixture = FixtureContext::new().with_cancel(cancel);
+    let outcome = claim(&response(4, ""), ZoneCheckLimits::default(), fixture.bounds().cancel());
     assert!(
         matches!(
             outcome,

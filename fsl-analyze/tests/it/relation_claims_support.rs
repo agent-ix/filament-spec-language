@@ -100,7 +100,12 @@ pub(crate) fn initial_world(
     DocumentProvision,
     Vec<DocumentRef>,
 ) {
-    let packages = fsl_model_intake::package_input([document]).expect("the package input admits");
+    let packages = fsl_model_intake::package_input(
+        [document],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the package input admits");
     let mut snapshots = DocumentProvision::default();
     let initial = vec![
         hyper_world::snapshot(&mut snapshots, "zero", &[("v", (0, 0))], None, None),

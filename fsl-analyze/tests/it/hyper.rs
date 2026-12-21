@@ -564,8 +564,9 @@ fn the_products_limits_and_cancellation_stop_the_run() {
 
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
+    let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new().with_cancel(cancel);
     let HyperOutcome::Stopped { cause, limit, .. } = world
-        .run(ModelCheckLimits::default(), &cancel)
+        .run(ModelCheckLimits::default(), fixture.bounds().cancel())
         .expect("the run is not refused")
     else {
         panic!("expected the run to be cancelled");
