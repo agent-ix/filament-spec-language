@@ -904,8 +904,12 @@ fn run_hybrid_plan(
                         .into_iter()
                         .map(|step: fsl_analyze::hybrid_plan_adapter::HybridPlanStep| {
                             let (operation, delay) = step.into_parts();
-                            let numerator = delay.numerator().to_decimal_text(ctx.bounds(), ctx.builder())?;
-                            let denominator = delay.denominator().to_decimal_text(ctx.bounds(), ctx.builder())?;
+                            let numerator = delay
+                                .numerator()
+                                .to_decimal_text(ctx.bounds(), ctx.builder())?;
+                            let denominator = delay
+                                .denominator()
+                                .to_decimal_text(ctx.bounds(), ctx.builder())?;
                             Ok::<_, Stop>(RenderedStep {
                                 operation,
                                 arguments: Vec::new(),
@@ -917,13 +921,6 @@ fn run_hybrid_plan(
                                     "denominator": denominator.as_str(),
                                 })),
                             })
-                            .collect::<Result<Vec<_>, RunCause>>()?;
-                        Ok::<_, RunCause>(RenderedPlan {
-                            steps,
-                            states: vec![
-                                json!({"mode": initial_mode}),
-                                json!({"mode": target_mode}),
-                            ],
                         })
                         .collect::<Result<Vec<_>, Stop>>()?;
                     Ok::<_, Stop>(RenderedPlan {
@@ -931,7 +928,9 @@ fn run_hybrid_plan(
                         states: vec![json!({"mode": initial_mode}), json!({"mode": target_mode})],
                     })
                 },
-            ).transpose().map_err(|stop| super::package_run::route_stop(&ctx, stop))?;
+            )
+            .transpose()
+            .map_err(|stop| super::ctx_stop(&ctx, stop))?;
             let output_admission = if matches!(
                 result.cause,
                 Some(fsl_analyze::plan_search::PlanStopCause::Cancelled(_))
