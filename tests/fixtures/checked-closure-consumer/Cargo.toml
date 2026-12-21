@@ -7,7 +7,9 @@ publish = false
 description = "Compile fixture: a codegen-shaped consumer that enters FSL only through the fsl-replay facade."
 
 [dependencies]
+filament-contract-model = { workspace = true }
 fsl-replay = { path = "../../../fsl-replay" }
+fsl-foundation = { path = "../../../fsl-foundation" }
 fsl-cst = { path = "../../../fsl-cst" }
 fsl-eval = { path = "../../../fsl-eval" }
 filament-eval = { workspace = true }

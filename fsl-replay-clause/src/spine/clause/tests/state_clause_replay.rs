@@ -387,6 +387,7 @@ fn case_targeting_with_witness(
         witness,
     };
     let (clause_node, occurrence_key) = identity;
+    let fixture = FixtureContext::new();
     let envelope = WitnessEnvelope::reconstruct(
         packet(
             &unit.bytes,
@@ -397,6 +398,8 @@ fn case_targeting_with_witness(
             envelope_target,
         ),
         fsl_replay_base::bounds::ReplayLimits::default(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("a complete packet reconstructs");
     Case {

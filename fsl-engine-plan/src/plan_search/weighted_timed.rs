@@ -387,7 +387,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                     next,
                     (
                         self.ops
-                            .copy_step_key(self.ctx, &key)
+                            .copy_step_key(&*self.rules, self.ctx, &key)
                             .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop, self.ctx)))?,
                         None,
                     ),

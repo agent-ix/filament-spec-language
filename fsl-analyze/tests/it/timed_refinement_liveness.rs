@@ -4,7 +4,7 @@
 //! concrete behaviours (ADR-026 TS-4), so only a loop with positive total
 //! delay refutes (EZ-6).
 
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Cancel, Rational};
 use fsl_analyze::zone_check::{
     check_timed_refinement, TimedLivenessHalf, TimedLivenessOutcome, TimedRefinementOutcome,
     TimedRefinementUndecided, TimedSafetyOutcome, ZoneUndecided,
@@ -13,6 +13,7 @@ use fsl_replay::{
     replay_timed_refinement_trace, Lasso, ModelTraceRefusal, RefinementFailure,
     RefinementTraceSettlement, ReplayRefusal, TemporalCounterexample,
 };
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 use crate::timed_refinement::{
@@ -96,13 +97,13 @@ fn a_positive_delay_loop_that_never_takes_an_enabled_abstract_class_refutes() {
         .map(|step| {
             (
                 step.transition.operation().contains("/Call/poll\""),
-                step.delay.clone(),
+                step.delay.as_ref().map(FixtureCheckedCopy::fixture_copy),
             )
         })
         .collect();
     assert_eq!(
         loop_steps,
-        [(true, Some(Rational::from_integer(Integer::one())))]
+        [(true, Some(fixture_rational(1, 1)))]
     );
     let [facts] = world.package.checker_record().refinement_facts() else {
         panic!("one refinement's facts");
@@ -141,7 +142,7 @@ fn a_refinement_lasso_with_no_loop_delay_is_refused_at_replay() {
         panic!("the liveness half is violated");
     };
     let mut forged = *counterexample;
-    forged.prefix[0].delay = Some(Rational::from_integer(Integer::zero()));
+    forged.prefix[0].delay = Some(fixture_rational(0, 1));
     let refusal = replay_timed_refinement_trace(
         &crate::timed_refinement::replay_request(
             &world,
@@ -150,6 +151,7 @@ fn a_refinement_lasso_with_no_loop_delay_is_refused_at_replay() {
         ),
         &forged,
         fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect_err("a zero-delay loop is refused");
     assert!(
@@ -653,7 +655,7 @@ fn timed_hidden_false_initial_has_replayable_positive_delay_unfair_lasso() {
     assert_eq!(names(&counterexample), ["poll"]);
     assert_eq!(
         counterexample.prefix[0].delay,
-        Some(Rational::from_integer(Integer::one()))
+        Some(fixture_rational(1, 1))
     );
     assert!(matches!(
         counterexample.refinement,
@@ -737,7 +739,7 @@ fn timed_hidden_naming_takes_the_first_constraint_every_candidate_cycle_violates
         }
     ));
     let idle = world_constraint(&world, "idle");
-    let mut renamed = counterexample.clone();
+    let mut renamed = counterexample.fixture_copy();
     renamed.refinement = Some(RefinementFailure::HiddenUnfair { constraint: idle });
     assert!(
         !matches!(
@@ -770,7 +772,7 @@ fn timed_hidden_naming_falls_back_to_the_least_unsatisfiable_prefix() {
         }
     ));
     let send = world_constraint(&world, "send");
-    let mut renamed = counterexample.clone();
+    let mut renamed = counterexample.fixture_copy();
     renamed.refinement = Some(RefinementFailure::HiddenUnfair { constraint: send });
     assert!(
         !matches!(
@@ -833,7 +835,7 @@ fn timed_abstract_enabledness_is_read_over_the_positive_delay_loop() {
         .any(|step| {
             step.delay
                 .as_ref()
-                .is_some_and(|delay| delay > &Rational::from_integer(Integer::zero()))
+                .is_some_and(|delay| fixture_less(&fixture_rational(0, 1), delay))
         }));
     assert!(matches!(
         replay(&world, &counterexample),
@@ -937,7 +939,8 @@ fn the_item_settles_from_its_liveness_half_once_safety_is_proved() {
     let checked = fsl_replay::check_zone_certificate(
         certificate_request(&violated),
         &obligation(&violated),
-        &fsl_replay::read_stored_certificate(certificate).expect("a stored zone matrix"),
+        &fsl_replay::read_stored_certificate(certificate, &crate::route::TestRoot::new().exec())
+            .expect("a stored zone matrix"),
         fsl_replay::CertificateCheckLimits::default(),
         &Cancel::new(),
     );
@@ -968,13 +971,13 @@ fn the_item_settles_from_its_liveness_half_once_safety_is_proved() {
         .map(|step| {
             (
                 step.transition.operation().contains("/Call/poll\""),
-                step.delay.clone(),
+                step.delay.as_ref().map(FixtureCheckedCopy::fixture_copy),
             )
         })
         .collect();
     assert_eq!(
         loop_steps,
-        [(true, Some(Rational::from_integer(Integer::one())))]
+        [(true, Some(fixture_rational(1, 1)))]
     );
     let [facts] = violated.package.checker_record().refinement_facts() else {
         panic!("one refinement's facts");
@@ -1041,6 +1044,7 @@ fn the_item_keeps_the_safety_record_unless_safety_is_proved() {
         &outcome,
         crate::timed_refinement::settlement_request(&world, &replay),
         &mut output_admission,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds");
     let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
@@ -1350,15 +1354,15 @@ fn a_fair_loop_of_a_timed_component_does_not_hide_an_unfair_one() {
     assert!(!lasso.terminal_stutter, "{lasso:?}");
     let loop_steps = &counterexample.prefix[lasso.entry..];
     assert!(!loop_steps.is_empty());
-    let one = Rational::from_integer(Integer::one());
-    let mut total = Rational::from_integer(Integer::zero());
+    let one = fixture_rational(1, 1);
+    let mut total = fixture_rational(0, 1);
     for step in loop_steps {
         if let Some(delay) = &step.delay {
-            assert!(delay <= &one, "{delay:?}");
-            total = total.add(delay);
+            assert!(!fixture_less(&one, delay), "{delay:?}");
+            total = fixture_add(&total, delay);
         }
     }
-    assert!(total > Rational::from_integer(Integer::zero()), "{total:?}");
+    assert!(fixture_less(&fixture_rational(0, 1), &total), "{total:?}");
     assert_eq!(hidden_unfair_name(&counterexample), "idle");
     assert!(matches!(
         replay(&world, &counterexample),

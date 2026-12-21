@@ -17,6 +17,7 @@ use filament_checked::model::temporal::FormulaNode;
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
+use crate::route::TestRoot;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::Cancel;
 use filament_semantic_value::bound::DomainKey;
@@ -26,7 +27,7 @@ use fsl_analyze::model_check::{
     check_model, check_single_existential, check_state_graph, ModelCheckRefusal, ModelCheckRequest,
     SingleExistentialRequest, StateGraphItem, StateGraphRequest,
 };
-use crate::route::TestRoot;
+use fsl_eval::context::EvalContext;
 use fsl_eval::hyper::{CheckedHyperLetters, HyperLetters, ParameterBinding};
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters, ModelSubject};
 use fsl_eval::simulation::model::{
@@ -37,7 +38,6 @@ use fsl_eval::simulation::{NotSimulated, RequiresBound};
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::Code;
-use fsl_eval::context::EvalContext;
 use fsl_package::CheckedPackage;
 use fsl_replay::{check_closure, ClosureCertificate, ClosureRefusal};
 use fsl_replay::{settle_existential, ProductClosureRequest, ResultLabel, StateGraphMethod};
@@ -286,9 +286,12 @@ impl World {
         universes: Vec<PopulationUniverse>,
     ) -> Result<Vec<ModelInstance>, NotSimulated> {
         let (_, clause) = self.clause(over);
-        ModelSystem::new(self.subject(&self.package, universes).simulation)
-            .expect("the subject admits")
-            .instances(&clause.over().1)
+        ModelSystem::new(
+            self.subject(&self.package, universes).simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("the subject admits")
+        .instances(&clause.over().1)
     }
 
     /// EN-1's run of `over`'s clause under `universes`, its atom read as
@@ -602,8 +605,11 @@ fn excluded_keys_are_initially_unadmitted_and_deduplicated_in_instance_order() {
         ("P1", &["d", "u", "w"]),
     ]);
     let package = world.formula("Thing", "always holds(true)");
-    let system = ModelSystem::new(world.subject(&package, universes).simulation)
-        .expect("the bounded subject admits");
+    let system = ModelSystem::new(
+        world.subject(&package, universes).simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the bounded subject admits");
     let [clause] = package.checked().temporal_clauses() else {
         panic!("one temporal clause");
     };
@@ -730,8 +736,11 @@ fn hyper_parameters_read_the_held_most_specific_type_or_absent_key() {
         .unwrap_or_else(|refusals| panic!("hyper clauses check: {refusals:?}"));
     let package = CheckedPackage::link(graph);
     let universe = universes(&[("P1", &["l", "s"])]);
-    let system =
-        ModelSystem::new(world.subject(&package, universe).simulation).expect("the subject admits");
+    let system = ModelSystem::new(
+        world.subject(&package, universe).simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the subject admits");
     let state = &system
         .initial_states()
         .expect("the fixture native initial domain constructs")[0];
@@ -1346,8 +1355,11 @@ impl World {
         instances: &[ModelInstance],
     ) -> Vec<AtomReading> {
         let package = self.clause_text(&format!("M::{over}"), activation, "always holds(true)");
-        let system = ModelSystem::new(self.subject(&package, universes).simulation)
-            .expect("the subject admits");
+        let system = ModelSystem::new(
+            self.subject(&package, universes).simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("the subject admits");
         let node = &package.checked().temporal_clauses()[0];
         let letters = system.clause_letters(node).expect("a clause");
         let start = system
@@ -1374,8 +1386,11 @@ impl World {
         instances: &[ModelInstance],
     ) -> Vec<Vec<AtomReading>> {
         let package = self.formula(over, formula);
-        let system = ModelSystem::new(self.subject(&package, universes).simulation)
-            .expect("the subject admits");
+        let system = ModelSystem::new(
+            self.subject(&package, universes).simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("the subject admits");
         let node = &package.checked().temporal_clauses()[0];
         let letters = system.clause_letters(node).expect("an unguarded clause");
         let start = system
@@ -1651,8 +1666,16 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
         let mut bytes = world.subject(&package, bounded());
         bytes.simulation.input = input.input();
         assert!(bytes.simulation.source_package().is_none());
-        let source_system = ModelSystem::new(source.simulation.clone()).expect("source admits");
-        let bytes_system = ModelSystem::new(bytes.simulation.clone()).expect("package admits");
+        let source_system = ModelSystem::new(
+            source.simulation.clone(),
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("source admits");
+        let bytes_system = ModelSystem::new(
+            bytes.simulation.clone(),
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("package admits");
         let node = &package.checked().temporal_clauses()[0];
         let key = node.identity();
         let (package_source_clause, _) = input
@@ -2034,7 +2057,11 @@ fn absent_key_guard_provenance_flows_through_let_aliases_and_helpers() {
     let check = |formula: &str| {
         let package = package_for(formula);
         let subject = world.subject(&package, bounded.clone());
-        let system = ModelSystem::new(subject.simulation.clone()).expect("the subject admits");
+        let system = ModelSystem::new(
+            subject.simulation.clone(),
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("the subject admits");
         let node = &package.checked().temporal_clauses()[0];
         let letters = system.clause_letters(node).expect("an unguarded clause");
         check_model(
@@ -2759,7 +2786,7 @@ fn given_initial_states_write_the_admitted_member_type() {
         .collect();
     let mut request = world.subject(&package, held()).simulation;
     request.initial = Vec::new();
-    let given = ModelSystem::new(request)
+    let given = ModelSystem::new(request, &mut crate::route::TestRoot::new().exec())
         .expect("a subject with no initial snapshot admits")
         .with_initial_states(states)
         .expect("the given states admit");

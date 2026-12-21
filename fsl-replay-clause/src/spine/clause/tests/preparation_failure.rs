@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::super::*;
 use fsl_package::input_preparation::{InputPreparation, InputPreparationFailure};
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 #[test]

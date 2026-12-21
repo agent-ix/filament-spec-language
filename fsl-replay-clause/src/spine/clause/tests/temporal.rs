@@ -3265,7 +3265,7 @@ fn a_position_of_another_identity_inside_the_retained_extent_is_refused() {
 /// the request supplied, equal to it: a watermark regression returns the
 /// retained ledger, and a request that outgrows `progress.covered_positions`
 /// returns the empty ledger it carried. A request that supplied no ledger and
-/// is stopped (here by an exhausted evaluation meter) returns none.
+/// is stopped (here by `value.integer_bits = 0`) returns none.
 #[trace("FR-502-AC-11", "TC-1296")]
 #[test]
 fn a_refused_request_returns_the_ledger_it_supplied() {

@@ -356,11 +356,13 @@ dependencies = [
 name = "checked-closure-consumer"
 version = "0.1.0"
 dependencies = [
+ "filament-contract-model",
  "filament-eval",
  "filament-exact",
  "filament-semantic-value",
  "fsl-cst",
  "fsl-eval",
+ "fsl-foundation",
  "fsl-replay",
  "ix-trace-rs",
 ]
@@ -999,7 +1001,7 @@ dependencies = [
 [[package]]
 name = "filament-exact"
 version = "0.3.1"
-source = "git+https://github.com/agent-ix/filament-exact?branch=track%2Fbounded-exec#4644a3cb2d104e3249d31efddb55c198aaa31841"
+source = "git+https://github.com/agent-ix/filament-exact?branch=track%2Fbounded-exec#d0a2c1f7510eb858a4ec30fad388fb4d628eb9e1"
 dependencies = [
  "allocator-api2",
  "arrayvec",
@@ -2699,6 +2701,7 @@ name = "hyper-query-consumer"
 version = "0.1.0"
 dependencies = [
  "filament-exact",
+ "fsl-eval",
  "fsl-replay",
  "ix-trace-rs",
 ]
@@ -4034,6 +4037,7 @@ checksum = "b9be42f50aa861c555654aa3a37f52f4b1074bacf4e48fe0ef7fa584e80f1f0f"
 name = "smt-proof-consumer"
 version = "0.1.0"
 dependencies = [
+ "fsl-eval",
  "fsl-replay",
 ]
 

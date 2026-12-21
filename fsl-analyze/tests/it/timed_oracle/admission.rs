@@ -4,8 +4,9 @@
 //! hand (FR-921-AC-5), and the TC-374 subjects whose integer-time reading
 //! gives a false verdict.
 
+use fsl_replay_base::test_support::prelude::*;
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Cancel, Rational};
 use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, AnalyzeRecord, Engines};
 use fsl_analyze::exact_probabilistic::{ExactProbLimits, ProductRequest};
@@ -111,7 +112,7 @@ fn unbounded(name: &str, scheduler: &str, form: &str) -> String {
 }
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+    fixture_rational(numerator, denominator)
 }
 
 fn settle(world: &World, claim: &str) -> (AnalyzeRecord, fsl_foundation::budget::OutputAdmission) {

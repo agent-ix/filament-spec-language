@@ -9,12 +9,12 @@ use ix_trace_rs::implements;
 
 #[implements("FR-201-AC-81", "FR-201-AC-82", "FR-202-AC-3", "FR-204-AC-22")]
 #[implements("FR-1042-AC-11")]
-pub(super) fn refute(
+pub(super) fn refute<'exec>(
     product: &ProbProduct,
     targets: &[bool],
     request: &chain_search::Refutation<'_, '_, '_>,
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
-    exec: &ItemExec<'_>,
+    exec: &'exec ItemExec<'exec>,
 ) -> Option<EngineReport> {
     let ProbForm::MeanTime {
         bound: Bound::AtMost(threshold),

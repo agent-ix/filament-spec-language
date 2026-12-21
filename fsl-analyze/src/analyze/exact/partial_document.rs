@@ -56,13 +56,13 @@ test_support_public!(pub(super),
     "FR-203-AC-38",
     "FR-203-AC-39"
     )]
-fn partial_lower_proof_document(
+fn partial_lower_proof_document<'exec>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     certificate: &ExactProbabilityCertificate,
     limits: ProbabilityDocumentLimits,
-    exec: &ItemExec<'_>,
+    exec: &'exec ItemExec<'exec>,
 ) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
     // Both attempts share one execution context and storage ledger.
     let mut cx = Cx::new(limits, exec);
@@ -190,7 +190,7 @@ fn partial_lower_proof_document(
 fn named_progress(
     graph: &Graph,
     rows: &[ExactProbabilityValue],
-    cx: &mut Cx<'_, '_>,
+    cx: &mut Cx<'_>,
 ) -> Result<BTreeMap<Vec<u8>, u64>, ProbabilityDocumentError> {
     let mut reverse = BTreeMap::<&[u8], Vec<&[u8]>>::new();
     let mut distances = BTreeMap::<&[u8], u64>::new();

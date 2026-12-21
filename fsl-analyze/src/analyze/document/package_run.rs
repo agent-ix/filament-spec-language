@@ -3734,6 +3734,8 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
                     "model-relation-body",
                     serde_json::json!(declaration),
                     &failure,
+                    bounds,
+                    storage,
                 );
                 let Some(record) = model_relation_refusal_record(index, refused) else {
                     return Ok(malformed());

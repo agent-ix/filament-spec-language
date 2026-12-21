@@ -359,7 +359,10 @@ fn a_pre_check_that_cannot_classify_the_subject_fails_the_item() {
         "NoSuchProtocol",
         &mut output_admission,
     );
-    assert!(matches!(failed.value().native_value(), TerminalValue::Failed));
+    assert!(matches!(
+        failed.value().native_value(),
+        TerminalValue::Failed
+    ));
     assert_eq!(failed.label(), ResultLabel::Failed);
     assert_eq!(failed.execution(), Execution::Failed);
     assert_eq!(failed.truth(), Truth::Unavailable);
@@ -704,8 +707,11 @@ fn assert_shapes_with_source_work(
         let package_input = input.input();
         let program = PackageProtocolProgram::new(&package_input, "SB", &selected)
             .expect("package protocol program");
-        let model =
-            ModelSystem::new(package_subject.model.simulation.clone()).expect("package model");
+        let model = ModelSystem::new(
+            package_subject.model.simulation.clone(),
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("package model");
         let capacities = Capacities::admit_input(&package_input, "SB", &subject.capacities)
             .expect("package capacities");
         let package_accesses = classify_package_accesses(
@@ -872,8 +878,8 @@ fn load_buffering_warning_payloads_obey_the_envelope_input_bound() {
     use filament_semantic_value::model_transition::ModelTransition;
     use fsl_foundation::{BackendId, RequestIndex};
     use fsl_replay::{
-        read_backend_provider_envelope, BoundExceeded, ProofResultRefusal,
-        RecordedWarning, ReplayLimits,
+        read_backend_provider_envelope, BoundExceeded, ProofResultRefusal, RecordedWarning,
+        ReplayLimits,
     };
 
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
@@ -967,10 +973,14 @@ fn load_buffering_warning_payloads_obey_the_envelope_input_bound() {
         BackendId::new("en-1"),
         &mut output_admission,
         |diagnostics| {
-            assert!(diagnostics.is_none(), "this warning route has no diagnostic stream");
+            assert!(
+                diagnostics.is_none(),
+                "this warning route has no diagnostic stream"
+            );
             None::<fsl_replay::RecordedDiagnosticStream>
         },
-    ).expect("the actual native proof retains its original value");
+    )
+    .expect("the actual native proof retains its original value");
     let mut original_value = terminal.into_value();
     for (index, (warnings, extra)) in candidates.into_iter().enumerate() {
         // Altered warning payloads exercise readback only. Their storage is
@@ -981,7 +991,9 @@ fn load_buffering_warning_payloads_obey_the_envelope_input_bound() {
             .expect("the same original owner admits this warning observation");
         original_value = returned;
         let mut terminal = fsl_replay_base::proof_result::TerminalRecord::decoded_observation(
-            RequestIndex::new(0), BackendId::new("en-1"), value,
+            RequestIndex::new(0),
+            BackendId::new("en-1"),
+            value,
         );
         if let Some(source) = source {
             terminal = terminal.with_retained_warnings(source);

@@ -30,7 +30,6 @@ use fsl_replay::{
 use ix_trace_rs::implements;
 
 use super::candidate::NativeProbabilityAdmission;
-use super::model_graph::poll;
 
 test_support_public!(pub(super),
 /// Whether `claim` is one of the fair profiles a fairness set may ride on:
@@ -99,11 +98,11 @@ fn admit_fair_profile(
 /// As `fair_records`.
 #[cfg(feature = "test-support")]
 #[implements("FR-201-AC-48")]
-pub fn fairness_records<'a>(
+pub fn fairness_records<'item, 'exec>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
-    exec: &'a ItemExec<'a>,
+    exec: &'item ItemExec<'exec>,
 ) -> Result<Vec<Vec<u8>>, ProbabilityDocumentError> {
     Ok(rows(system, claim, limits, exec)?
         .into_iter()
@@ -120,11 +119,11 @@ pub fn fairness_records<'a>(
 /// owner's storage or stop refusal; the byte ceiling; or the cancellation
 /// cause.
 #[implements("FR-201-AC-48")]
-pub(super) fn fair_records<'a>(
+pub(super) fn fair_records<'item, 'exec>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
-    exec: &'a ItemExec<'a>,
+    exec: &'item ItemExec<'exec>,
 ) -> Result<Vec<FairnessRecord>, ProbabilityDocumentError> {
     Ok(rows(system, claim, limits, exec)?
         .into_iter()
@@ -136,17 +135,18 @@ pub(super) fn fair_records<'a>(
 /// octets, ascending by those octets. The derivation polls cancellation per
 /// constraint, declaration-key, identity and encoding step and per row
 /// comparison, and charges the retained rows' and records' storage.
-fn rows<'a>(
+fn rows<'item, 'exec>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
-    exec: &'a ItemExec<'a>,
+    exec: &'item ItemExec<'exec>,
 ) -> Result<Vec<(Vec<u8>, FairnessRecord)>, ProbabilityDocumentError> {
     let admission = NativeProbabilityAdmission::new(exec);
     let mut cx = Charges {
         limits,
         exec,
         admission,
+        retained: 0,
     };
     let mut rows: Vec<(Vec<u8>, FairnessRecord)> = Vec::new();
     for constraint in claim.fairness() {
@@ -216,12 +216,12 @@ test_support_public!(pub(super),
 /// or a claim with no fairness; `Unsupported` for a claim outside the fair
 /// profiles; the records' refusal; or the writer's refusal.
 #[implements("FR-201-AC-48")]
-fn write_timed_fair_document<'a>(
+fn write_timed_fair_document<'item, 'exec>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     document: &fsl_replay::ProbabilityCertificateDocument,
     limits: ProbabilityDocumentLimits,
-    exec: &'a ItemExec<'a>,
+    exec: &'item ItemExec<'exec>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     if !matches!(
         document.timed.as_ref().map(|timed| timed.form),
@@ -275,21 +275,38 @@ impl Encode for RecordOctets<'_> {
 }
 
 /// The item's storage, admitted under the route's execution context.
-struct Charges<'a> {
+struct Charges<'item, 'exec> {
     limits: ProbabilityDocumentLimits,
-    exec: &'a ItemExec<'a>,
-    admission: NativeProbabilityAdmission<'a>,
+    exec: &'item ItemExec<'exec>,
+    admission: NativeProbabilityAdmission<'item, 'exec>,
+    retained: u64,
 }
 
-impl Charges<'_> {
+impl Charges<'_, '_> {
     fn poll(&mut self) -> Result<(), ProbabilityDocumentError> {
-        poll(self.exec.cancel())
+        self.exec
+            .poll()
+            .map_err(ProbabilityDocumentError::Stopped)
     }
 
     fn reserve(&mut self, bytes: usize) -> Result<(), ProbabilityDocumentError> {
+        let bytes = u64::try_from(bytes).map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?;
+        let actual = self
+            .retained
+            .checked_add(bytes)
+            .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+        if actual > self.limits.storage_bytes {
+            return Err(ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::StorageBytes,
+                bound: self.limits.storage_bytes,
+                actual,
+            });
+        }
         self.admission
-            .reserve(bytes)
-            .map_err(|_| self.admission.denied())
+            .reserve(usize::try_from(bytes).map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?)
+            .map_err(|_| self.admission.denied())?;
+        self.retained = actual;
+        Ok(())
     }
 
     /// The operation's name, admitted under the route's text and storage
@@ -348,7 +365,7 @@ impl Charges<'_> {
     }
 }
 
-impl NodeIdentitySink for Charges<'_> {
+impl NodeIdentitySink for Charges<'_, '_> {
     type Error = ProbabilityDocumentError;
     fn visit(&mut self) -> Result<(), Self::Error> {
         self.poll()

@@ -8,6 +8,7 @@ description = "Compile fixture: a consumer that names the hyper query types and 
 
 [dependencies]
 fsl-replay = { path = "../../../fsl-replay" }
+fsl-eval = { path = "../../../fsl-eval" }
 filament-exact = { workspace = true }
 
 [dev-dependencies]

@@ -73,7 +73,11 @@ fn encoded(key: &ProbabilityProductKey) -> String {
 /// The complete product keys of the initial state and of the other model
 /// state, reached by one call.
 fn keys(world: &World, name: &str) -> (ProbabilityProductKey, ProbabilityProductKey) {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let binding = claim_binding(&system, world.claim(name)).unwrap().unwrap();
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
         let raw = system
@@ -104,7 +108,11 @@ fn keys(world: &World, name: &str) -> (ProbabilityProductKey, ProbabilityProduct
 
 /// The scheduled identity of `call(ok)` at the initial state.
 fn call(world: &World, ok: bool) -> ProductAction {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let initial = &system
         .try_initial()
         .expect("the fixture native initial domain constructs")[0];
@@ -139,7 +147,11 @@ fn call(world: &World, ok: bool) -> ProductAction {
 
 /// Resolve a named operation in the reachable, one-step `Avail2` chain.
 fn call_named(world: &World, name: &str) -> ProductAction {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let mut states = system
         .try_initial()
         .expect("the fixture native initial domain constructs")
@@ -192,13 +204,17 @@ fn call_named(world: &World, name: &str) -> ProductAction {
 }
 
 fn fast_avail2_witness(world: &World) -> ProbabilisticCounterexample {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let item = claim_identity(world.claim("AtLeast")).unwrap();
     let binding = claim_binding(&system, world.claim("AtLeast"))
         .unwrap()
         .unwrap();
     let (up, down) = keys(world, "AtLeast");
-    let rational = |n: i64, d: i64| Rational::new(Integer::from(n), Integer::from(d)).unwrap();
+    let rational = |n: i64, d: i64| fixture_rational(n, d);
     let row = |state: &ProbabilityProductKey, value: Rational| fsl_replay::ExactProbabilityValue {
         state: state.clone(),
         value,
@@ -457,7 +473,6 @@ fn certificate_rejected(
     assert_eq!(actual.as_bytes(), at.as_bytes());
     assert!(record.probabilistic_counterexample.is_none());
 }
-
 
 #[trace("TC-3156", "FR-202-AC-31")]
 #[test]
@@ -944,7 +959,11 @@ fn event_avoidance_derives_the_event_free_bottom_component_itself() {
     let found = evidence(&record);
     let doc = document(&found);
     let s = found.initial_key.clone();
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let binding = claim_binding(&system, world.claim("Event"))
         .unwrap()
         .unwrap();
@@ -1168,11 +1187,10 @@ fn reidentified(
 ) -> ProbabilisticCounterexample {
     let doc = document(found);
     let rational = |value: &Value| {
-        Rational::new(
-            value["numerator"].as_str().unwrap().parse().unwrap(),
-            value["denominator"].as_str().unwrap().parse().unwrap(),
-        )
-        .unwrap()
+        let numerator = fixture_integer(value["numerator"].as_str().unwrap());
+        let denominator = fixture_integer(value["denominator"].as_str().unwrap());
+        Rational::from_parts(&numerator, &denominator, fixture_bounds(), fixture_storage())
+            .expect("fixture rational is admissible")
     };
     let values = doc["values"]
         .as_array()
@@ -1323,10 +1341,14 @@ fn scheduled_long_run(
     // The evidence of the chain that stays up (value 1) rather than down (0).
     stays_up: bool,
 ) -> ProbabilisticCounterexample {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let item = claim_identity(world.claim(name)).unwrap();
     let (down, up) = keys(world, name);
-    let rational = |n: i64| Rational::new(Integer::from(n), Integer::from(1i64)).unwrap();
+    let rational = |n: i64| fixture_rational(n, 1);
     let row = |state: &ProbabilityProductKey, value: Rational| fsl_replay::ExactProbabilityValue {
         state: state.clone(),
         value,
@@ -1418,7 +1440,11 @@ fn scheduled_long_run(
 
 /// The scheduled identity of the call that keeps the up state up.
 fn call_staying_up(world: &World) -> ProductAction {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let initial = &system
         .try_initial()
         .expect("the fixture native initial domain constructs")[0];
@@ -1538,7 +1564,7 @@ fn an_every_scheduler_long_run_refutation_is_replayed_over_the_chain_its_policy_
 
     // A randomised row, a choice naming no action and a missing row for a
     // reachable undecided state are each malformed at `policy`.
-    let half = Rational::new(Integer::from(1i64), Integer::from(2i64)).unwrap();
+    let half = fixture_rational(1, 2);
     policy_malformed(replay(
         &world,
         &scheduled_long_run(
@@ -1608,7 +1634,11 @@ fn take(
     state: &fsl_eval::simulation::model::ModelSimState,
     op: &str,
 ) -> (ProductAction, fsl_eval::simulation::model::ModelSimState) {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let action = system
         .actions(state)
         .unwrap()
@@ -1626,7 +1656,11 @@ fn take(
 /// A scheduler witness that fails the service at once and forever: one
 /// component, the down state, of value 0.
 fn failing_witness(world: &World, name: &str) -> ProbabilisticCounterexample {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let item = claim_identity(world.claim(name)).unwrap();
     let binding = claim_binding(&system, world.claim(name)).unwrap().unwrap();
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
@@ -1646,7 +1680,7 @@ fn failing_witness(world: &World, name: &str) -> ProbabilisticCounterexample {
     let (fail_at_start, down) = take(world, &start, "fail");
     let (fail_at_down, _) = take(world, &down, "fail");
     let (up_key, down_key) = (key(&start), key(&down));
-    let zero = Rational::new(Integer::from(0i64), Integer::from(1i64)).unwrap();
+    let zero = fixture_rational(0, 1);
     let row = |state: &ProbabilityProductKey| fsl_replay::ExactProbabilityValue {
         state: state.clone(),
         value: zero.clone(),
@@ -1720,7 +1754,11 @@ fn a_fairness_set_accepts_a_deterministic_witness_only_when_every_bottom_compone
     // bottom component and never taken: the induced chain is unfair, so the
     // witness is rejected at the initial state.
     let (up, _) = {
-        let system = ModelSystem::new(world.subject().simulation).unwrap();
+        let system = ModelSystem::new(
+            world.subject().simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .unwrap();
         let binding = claim_binding(&system, world.claim("Weak"))
             .unwrap()
             .unwrap();
@@ -1749,7 +1787,11 @@ fn a_fairness_set_accepts_a_deterministic_witness_only_when_every_bottom_compone
     // value (1/4) is below 1/2 (k = 1 gives exactly 1/2).
     let record = refuted(&world, "Weak");
     let found = evidence(&record);
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let binding = claim_binding(&system, world.claim("Weak"))
         .unwrap()
         .unwrap();
@@ -1791,7 +1833,7 @@ fn a_fairness_set_accepts_a_deterministic_witness_only_when_every_bottom_compone
 /// probability 3/4 and the one action it leaves out 1/4.
 fn mixed(optimum: ProductAction, omitted: ProductAction) -> ProbabilisticSchedulerChoice {
     let quarters =
-        |numerator: i64| Rational::new(Integer::from(numerator), Integer::from(4_i64)).unwrap();
+        |numerator: i64| fixture_rational(numerator, 4);
     ProbabilisticSchedulerChoice::Randomized(vec![(optimum, quarters(3)), (omitted, quarters(1))])
 }
 
@@ -1985,11 +2027,11 @@ fn avail2_every_scheduler_long_run_refutations_replay_their_induced_chains() {
     slow_row.1 = ProbabilisticSchedulerChoice::Randomized(vec![
         (
             call_named(&world, "repair_slow"),
-            Rational::new(Integer::from(1i64), Integer::from(2i64)).unwrap(),
+            fixture_rational(1, 2),
         ),
         (
             call_named(&world, "repair_fast"),
-            Rational::new(Integer::from(1i64), Integer::from(2i64)).unwrap(),
+            fixture_rational(1, 2),
         ),
     ]);
     assert!(!matches!(

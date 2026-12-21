@@ -7,15 +7,12 @@
 //! target region. Replay never reads it as authority: the checker recomputes
 //! the run from the stated delays (FR-921, ruling Q20).
 
-use crate::exact_probabilistic::ProductAction;
+use crate::exact_probabilistic::{Fail, ItemExec, ProductAction, ProductRefusal, Q};
 use filament_exact::{Integer, Rational};
-use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ClockValuation, ModelSimState, ModelSystem, TimedSystem};
 use fsl_eval::simulation::StateKeyError;
 use fsl_replay::ClockPlace;
 use ix_trace_rs::implements;
-use num_bigint::BigInt;
-use num_integer::Integer as _;
 use serde_json::{json, Value as JsonValue};
 
 /// The places a region key names: the model clocks in
@@ -27,6 +24,33 @@ pub(super) struct KeyPlaces {
     pub(super) places: Vec<ClockPlace>,
     pub(super) caps: Vec<u64>,
     pub(super) scale: u64,
+}
+
+/// Failure while reconstructing a timed region witness. Arithmetic stops and
+/// expansion stops remain explicit so callers never treat them as a verdict.
+#[derive(Debug)]
+pub(super) enum WalkFailure {
+    Expansion(fsl_eval::simulation::ExpansionStop),
+    Product(ProductRefusal),
+    Arithmetic(Fail),
+}
+
+fn arithmetic<T>(result: Result<T, Fail>) -> Result<T, WalkFailure> {
+    result.map_err(WalkFailure::Arithmetic)
+}
+
+fn owned(item: &ItemExec<'_>, value: &Rational) -> Result<Rational, WalkFailure> {
+    arithmetic(super::arithmetic::owned_copy(item, value))
+}
+
+fn owned_q(item: &ItemExec<'_>, value: Result<Q, Fail>) -> Result<Rational, WalkFailure> {
+    let value = arithmetic(value)?;
+    owned(item, &value)
+}
+
+fn whole(item: &ItemExec<'_>, value: u64) -> Result<Rational, WalkFailure> {
+    let boxed = arithmetic(super::arithmetic::from_integer(item, &Integer::from(value)))?;
+    owned(item, &boxed)
 }
 
 fn number(value: &JsonValue) -> Option<u64> {
@@ -72,23 +96,37 @@ pub(super) fn region_key_places(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     key: &fsl_replay::ProbabilityProductKey,
-    exec: &EvalContext<'_>,
-) -> Option<KeyPlaces> {
-    let root: JsonValue = serde_json::from_slice(key.as_bytes()).ok()?;
-    let keyed = root.get(4)?.get(1)?;
+    exec: &ItemExec<'_>,
+) -> Result<Option<KeyPlaces>, WalkFailure> {
+    let root: JsonValue = match serde_json::from_slice(key.as_bytes()) {
+        Ok(root) => root,
+        Err(_) => return Ok(None),
+    };
+    let Some(keyed) = root.get(4).and_then(|state| state.get(1)) else {
+        return Ok(None);
+    };
     if !is_region_model(keyed) {
-        return None;
+        return Ok(None);
     }
-    let scale = number(keyed.get(3)?)?;
-    let listed = keyed.get(4)?.as_array()?;
-    let timed = TimedSystem::for_subject(system, claim.subject(), exec).ok()?;
+    let Some(scale) = keyed.get(3).and_then(number) else {
+        return Ok(None);
+    };
+    let Some(listed) = keyed.get(4).and_then(JsonValue::as_array) else {
+        return Ok(None);
+    };
+    let timed = match TimedSystem::for_subject(system, claim.subject(), &exec.ctx()) {
+        Ok(timed) => timed,
+        Err(_) => return Ok(None),
+    };
     if listed.len() != timed.places().len() {
-        return None;
+        return Ok(None);
     }
     let mut places = Vec::with_capacity(listed.len() + 1);
     let mut caps = Vec::with_capacity(listed.len() + 1);
     for clock_place in timed.places() {
-        let field = timed.model().clock(clock_place.clock())?;
+        let Some(field) = timed.model().clock(clock_place.clock()) else {
+            return Ok(None);
+        };
         let owner = field.owner();
         let owner = owner.original();
         let declaring = fsl_semantics::model::key::model_node_key(
@@ -96,22 +134,51 @@ pub(super) fn region_key_places(
             "model",
             "object_type",
             owner.node(),
-        )
-        .ok()?;
-        let declaring = fsl_foundation::node_wire::node_key_to_json(&declaring).ok()?;
+            exec.bounds(),
+            exec.storage(),
+        );
+        let declaring = match declaring {
+            Ok(key) => key,
+            Err(stop) => return Err(WalkFailure::Arithmetic(exec.fail(stop))),
+        };
+        let declaring = match fsl_foundation::node_wire::node_key_to_json(
+            &declaring,
+            exec.bounds(),
+            exec.storage(),
+        ) {
+            Ok(value) => value,
+            Err(stop) => return Err(WalkFailure::Arithmetic(exec.fail(stop))),
+        };
         let receiver =
-            fsl_eval::simulation::model::reference_canonical_text(clock_place.object()).ok()?;
-        let receiver: JsonValue = serde_json::from_str(&receiver).ok()?;
+            match fsl_eval::simulation::model::reference_canonical_text(clock_place.object()) {
+                Ok(value) => value,
+                Err(_) => return Ok(None),
+            };
+        let Ok(receiver) = serde_json::from_str(&receiver) else {
+            return Ok(None);
+        };
         let identity = json!([declaring, field.name(), receiver]);
         let mut matching = listed
             .iter()
             .filter(|clock| clock.get(0) == Some(&identity));
-        let clock = matching.next()?;
+        let Some(clock) = matching.next() else {
+            return Ok(None);
+        };
         if matching.next().is_some() {
-            return None;
+            return Ok(None);
         }
-        let cap = number(clock.get(2)?)?;
-        places.push(place(number(clock.get(1)?)?, cap, number(clock.get(3)?)?)?);
+        let Some(cap) = clock.get(2).and_then(number) else {
+            return Ok(None);
+        };
+        let (Some(integer), Some(class)) =
+            (clock.get(1).and_then(number), clock.get(3).and_then(number))
+        else {
+            return Ok(None);
+        };
+        let Some(place) = place(integer, cap, class) else {
+            return Ok(None);
+        };
+        places.push(place);
         caps.push(cap);
     }
     // An elapsed measure's clock is `null` before activation and has no place.
@@ -119,20 +186,27 @@ pub(super) fn region_key_places(
         .get(5)
         .filter(|value| value.get(2).is_some_and(|integer| !integer.is_null()));
     if let Some(deadline) = claim_clock {
-        let limit = number(deadline.get(1)?)?;
-        let cap = limit.checked_add(1)?;
-        places.push(place(
-            number(deadline.get(2)?)?,
-            cap,
-            number(deadline.get(3)?)?,
-        )?);
+        let (Some(limit), Some(integer), Some(class)) = (
+            deadline.get(1).and_then(number),
+            deadline.get(2).and_then(number),
+            deadline.get(3).and_then(number),
+        ) else {
+            return Ok(None);
+        };
+        let Some(cap) = limit.checked_add(1) else {
+            return Ok(None);
+        };
+        let Some(place) = place(integer, cap, class) else {
+            return Ok(None);
+        };
+        places.push(place);
         caps.push(cap);
     }
-    Some(KeyPlaces {
+    Ok(Some(KeyPlaces {
         places,
         caps,
         scale,
-    })
+    }))
 }
 
 /// The concrete valuation threaded through a region path (D-001): the model
@@ -171,10 +245,14 @@ fn holds_claim_clock(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     key: &fsl_replay::ProbabilityProductKey,
-    exec: &EvalContext<'_>,
-) -> Option<bool> {
-    let timed = TimedSystem::for_subject(system, claim.subject(), exec).ok()?;
-    Some(region_key_places(system, claim, key, exec)?.places.len() > timed.places().len())
+    exec: &ItemExec<'_>,
+) -> Result<Option<bool>, WalkFailure> {
+    let timed = match TimedSystem::for_subject(system, claim.subject(), &exec.ctx()) {
+        Ok(timed) => timed,
+        Err(_) => return Ok(None),
+    };
+    Ok(region_key_places(system, claim, key, exec)?
+        .map(|places| places.places.len() > timed.places().len()))
 }
 
 /// The raw key of a model state: `None` for one with no encoding, the stop
@@ -183,9 +261,9 @@ fn raw_state_key(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
     limits: filament_semantic_value::identity_limits::IdentityLimits,
-    exec: &EvalContext<'_>,
+    exec: &ItemExec<'_>,
 ) -> Result<Option<Vec<u8>>, fsl_eval::simulation::ExpansionStop> {
-    match system.state_key(state, limits, exec) {
+    match system.state_key(state, limits, &exec.ctx()) {
         Ok(key) => Ok(Some(key.0)),
         Err(StateKeyError::Encoding(_)) => Ok(None),
         Err(StateKeyError::Stopped(stop)) => Err(stop.into()),
@@ -199,22 +277,26 @@ pub(super) fn initial_walk(
     claim: fsl_replay::ClaimRef<'_>,
     key: &fsl_replay::ProbabilityProductKey,
     selected: &ModelSimState,
-    exec: &EvalContext<'_>,
-) -> Result<Option<Walk>, fsl_eval::simulation::ExpansionStop> {
-    let Ok(timed) = TimedSystem::for_subject(system, claim.subject(), exec) else {
-        return Ok(None);
+    exec: &ItemExec<'_>,
+) -> Result<Option<Walk>, WalkFailure> {
+    let timed = match TimedSystem::for_subject(system, claim.subject(), &exec.ctx()) {
+        Ok(timed) => timed,
+        Err(_) => return Ok(None),
     };
     let limits = filament_semantic_value::identity_limits::IdentityLimits::default();
-    let Some(selected_key) = raw_state_key(system, selected, limits, exec)? else {
+    let Some(selected_key) =
+        raw_state_key(system, selected, limits, exec).map_err(WalkFailure::Expansion)?
+    else {
         return Ok(None);
     };
     // Timed initial enumeration may expand and reorder collection counts;
     // select by concrete identity rather than an ordinal in that enumeration.
     let mut found = None;
-    for initial in timed.initial(exec)? {
+    for initial in timed.initial(&exec.ctx()).map_err(WalkFailure::Expansion)? {
         if initial.discrete().anchor() == selected.anchor()
             && initial.discrete().reached_by() == selected.reached_by()
-            && raw_state_key(system, initial.discrete(), limits, exec)?
+            && raw_state_key(system, initial.discrete(), limits, exec)
+                .map_err(WalkFailure::Expansion)?
                 .is_some_and(|key| key == selected_key)
         {
             found = Some(initial);
@@ -226,7 +308,7 @@ pub(super) fn initial_walk(
     };
     let window = match window_member(key) {
         Some(member) => {
-            let Some(places) = region_key_places(system, claim, key, exec) else {
+            let Some(places) = region_key_places(system, claim, key, exec)? else {
                 return Ok(None);
             };
             let Some(window) = crate::exact_probabilistic::window_run(
@@ -235,7 +317,10 @@ pub(super) fn initial_walk(
                 claim,
                 &member,
                 &classes(&places.places),
-            ) else {
+                exec,
+            )
+            .map_err(WalkFailure::Product)?
+            else {
                 return Ok(None);
             };
             Some(window)
@@ -243,12 +328,16 @@ pub(super) fn initial_walk(
         None => None,
     };
     let clocks = initial.clocks().clone();
-    let Some(holds_clock) = holds_claim_clock(system, claim, key, exec) else {
+    let Some(holds_clock) = holds_claim_clock(system, claim, key, exec)? else {
         return Ok(None);
     };
     Ok(Some(Walk {
         clocks,
-        z: holds_clock.then(|| whole(0)),
+        z: if holds_clock {
+            Some(whole(exec, 0)?)
+        } else {
+            None
+        },
         window,
     }))
 }
@@ -267,28 +356,49 @@ impl Walk {
         action: &ProductAction,
         post: &fsl_replay::ProbabilityProductKey,
         stated: &Rational,
-        exec: &mut EvalContext<'_>,
-    ) -> Option<Rational> {
+        exec: &ItemExec<'_>,
+    ) -> Result<Option<Rational>, WalkFailure> {
         match action {
-            ProductAction::EnterIdleTail => Some(whole(0)),
+            ProductAction::EnterIdleTail => Ok(Some(whole(exec, 0)?)),
             ProductAction::UnitDelay | ProductAction::EnterIdleDelay | ProductAction::IdleDelay => {
-                let target = region_key_places(system, claim, post, exec)?;
-                let mut values = self.clocks.values().to_vec();
+                let Some(target) = region_key_places(system, claim, post, exec)? else {
+                    return Ok(None);
+                };
+                let mut values = Vec::new();
+                for value in self.clocks.values() {
+                    values.push(owned(exec, value)?);
+                }
                 if target.places.len() == values.len() + 1 {
-                    values.push(self.z.clone()?);
+                    let Some(z) = &self.z else { return Ok(None) };
+                    values.push(owned(exec, z)?);
                 }
                 if target.places.len() != values.len() {
-                    return None;
+                    return Ok(None);
                 }
                 // The key counts in ticks; the valuation and the stated delay
                 // are in the model's base unit.
-                let scale = whole(target.scale);
-                let ticks: Vec<Rational> = values.iter().map(|value| value.mul(&scale)).collect();
+                let scale = whole(exec, target.scale)?;
+                let mut ticks = Vec::with_capacity(values.len());
+                let mut ticks_q = Vec::with_capacity(values.len());
+                for value in &values {
+                    let tick = arithmetic(super::arithmetic::mul(exec, value, &scale))?;
+                    ticks.push(owned(exec, &tick)?);
+                    ticks_q.push(tick);
+                }
                 match &self.window {
-                    Some(run) => run
-                        .delay_into(&ticks, &target.caps, &target.places, &window_member(post)?)?
-                        .div(&scale),
-                    None => realise_delay(&ticks, &target.caps, &target.places)?.div(&scale),
+                    Some(run) => {
+                        let Some(member) = window_member(post) else {
+                            return Ok(None);
+                        };
+                        let delay = run
+                            .delay_into(&ticks_q, &target.caps, &target.places, &member, exec)
+                            .map_err(WalkFailure::Arithmetic)?;
+                        let Some(delay) = delay else { return Ok(None) };
+                        Ok(arithmetic(exec.div(&delay, &scale))?
+                            .map(|value| owned(exec, &value))
+                            .transpose()?)
+                    }
+                    None => realise_delay(exec, &ticks, &target.caps, &target.places),
                 }
             }
             ProductAction::FreeDelays(rows)
@@ -299,11 +409,11 @@ impl Walk {
                 }) =>
             {
                 let [row] = rows.as_slice() else {
-                    return None;
+                    return Ok(None);
                 };
                 self.race_elapsed(system, claim, source, row, post, exec)
             }
-            _ => Some(stated.clone()),
+            _ => Ok(Some(owned(exec, stated)?)),
         }
     }
 
@@ -315,27 +425,36 @@ impl Walk {
         source: &ModelSimState,
         row: &fsl_replay::FreeDelayRow,
         post: &fsl_replay::ProbabilityProductKey,
-        exec: &mut EvalContext<'_>,
-    ) -> Option<Rational> {
-        let keyed = region_key_places(system, claim, post, exec)?;
-        let scale = whole(keyed.scale);
-        let mut values: Vec<_> = self
-            .clocks
-            .values()
-            .iter()
-            .map(|clock| clock.mul(&scale))
-            .collect();
+        exec: &ItemExec<'_>,
+    ) -> Result<Option<Rational>, WalkFailure> {
+        let Some(keyed) = region_key_places(system, claim, post, exec)? else {
+            return Ok(None);
+        };
+        let scale = whole(exec, keyed.scale)?;
+        let mut values = Vec::new();
+        for clock in self.clocks.values() {
+            values.push(owned_q(exec, super::arithmetic::mul(exec, clock, &scale))?);
+        }
         let mut caps = keyed.caps[..values.len()].to_vec();
         if let Some(window) = &self.window {
-            for (value, cap) in window.race_clocks()? {
-                values.push(value);
+            let Some(clocks) = window.race_clocks() else {
+                return Ok(None);
+            };
+            for (value, cap) in clocks {
+                values.push(owned_q(exec, Ok(value))?);
                 caps.push(cap);
             }
         } else if let Some(clock) = &self.z {
-            values.push(clock.mul(&scale));
-            caps.push(*keyed.caps.last()?);
+            values.push(owned_q(exec, super::arithmetic::mul(exec, clock, &scale))?);
+            let Some(cap) = keyed.caps.last() else {
+                return Ok(None);
+            };
+            caps.push(*cap);
         }
-        let enabled = system.actions(source, exec).ok()?.ok()?;
+        let enabled = system
+            .actions(source, &exec.ctx())
+            .map_err(WalkFailure::Expansion)
+            .and_then(|value| value.map_err(WalkFailure::Expansion))?;
         let mut max_draw = 0;
         for action in enabled {
             let distribution = system.input().probabilistic.delays().iter().find(|delay| {
@@ -348,16 +467,20 @@ impl Walk {
             )) = distribution.map(|delay| delay.distribution())
             {
                 for (delay, _) in support {
-                    let scaled = delay.mul(&scale);
-                    let ticks = u64::try_from(scaled.numerator().as_big()).ok()?;
+                    let scaled = arithmetic(super::arithmetic::mul(exec, delay, &scale))?;
+                    let Some(ticks) = scaled.numerator().to_u64() else {
+                        return Ok(None);
+                    };
                     if *scaled.denominator() != Integer::from(1_u64) {
-                        return None;
+                        return Ok(None);
                     }
                     max_draw = max_draw.max(ticks);
                 }
             }
         }
-        let timer_cap = max_draw.checked_add(1)?;
+        let Some(timer_cap) = max_draw.checked_add(1) else {
+            return Ok(None);
+        };
         let class = row
             .free
             .iter()
@@ -365,10 +488,16 @@ impl Walk {
                 fsl_replay::FreeDelay::Class(class) => Some(*class),
                 _ => None,
             })
-            .min()?;
-        let places = places_of(&values, &caps)?;
-        let target =
-            crate::exact_probabilistic::race_class_target(&caps, &places, timer_cap, class.steps)?;
+            .min();
+        let Some(class) = class else { return Ok(None) };
+        let Some(places) = places_of(exec, &values, &caps)? else {
+            return Ok(None);
+        };
+        let Some(target) =
+            crate::exact_probabilistic::race_class_target(&caps, &places, timer_cap, class.steps)
+        else {
+            return Ok(None);
+        };
         let drawn = row.given.iter().map(|(_, delay)| *delay).min();
         let given_wins = drawn.is_some_and(|draw| match target.last() {
             Some(ClockPlace::Integer(value)) => draw < *value,
@@ -376,14 +505,22 @@ impl Walk {
             Some(ClockPlace::Saturated) | None => true,
         });
         if given_wins {
-            return whole(drawn?).div(&scale);
+            let Some(drawn) = drawn else { return Ok(None) };
+            return Ok(arithmetic(exec.div(&whole(exec, drawn)?, &scale))?
+                .map(|v| owned(exec, &v))
+                .transpose()?);
         }
         if class.steps == 0 {
-            return Some(whole(0));
+            return Ok(Some(whole(exec, 0)?));
         }
-        values.push(whole(0));
+        values.push(whole(exec, 0)?);
         caps.push(timer_cap);
-        realise_delay(&values, &caps, &target)?.div(&scale)
+        let Some(delay) = realise_delay(exec, &values, &caps, &target)? else {
+            return Ok(None);
+        };
+        Ok(arithmetic(exec.div(&delay, &scale))?
+            .map(|v| owned(exec, &v))
+            .transpose()?)
     }
 
     /// The walk after a step of `elapsed` into `post`: the valuation the
@@ -398,84 +535,156 @@ impl Walk {
         elapsed: &Rational,
         stepped: Option<ClockValuation>,
         post: &fsl_replay::ProbabilityProductKey,
-        exec: &EvalContext<'_>,
-    ) -> Option<()> {
-        self.z = holds_claim_clock(system, claim, post, exec)?.then(|| {
-            self.z
-                .as_ref()
-                .map_or_else(|| whole(0), |clock| clock.add(elapsed))
-        });
-        self.clocks = stepped.unwrap_or_else(|| self.clocks.delayed(elapsed));
-        let Some(run) = self.window.as_mut() else {
-            return Some(());
+        exec: &ItemExec<'_>,
+    ) -> Result<Option<()>, WalkFailure> {
+        let Some(holds) = holds_claim_clock(system, claim, post, exec)? else {
+            return Ok(None);
         };
-        let target = region_key_places(system, claim, post, exec)?;
-        let scale = whole(target.scale);
-        let ticks: Vec<Rational> = self
-            .clocks
-            .values()
-            .iter()
-            .map(|value| value.mul(&scale))
-            .collect();
-        if target.places.len() != ticks.len() {
-            return None;
+        self.z = if holds {
+            Some(match &self.z {
+                Some(clock) => owned_q(exec, super::arithmetic::add(exec, clock, elapsed))?,
+                None => whole(exec, 0)?,
+            })
+        } else {
+            None
+        };
+        self.clocks = match stepped {
+            Some(value) => value,
+            None => {
+                let mut values = Vec::new();
+                for value in self.clocks.values() {
+                    values.push(owned_q(exec, super::arithmetic::add(exec, value, elapsed))?);
+                }
+                ClockValuation::new(values, exec.bounds(), exec.storage())
+                    .map_err(|stop| WalkFailure::Arithmetic(exec.fail(stop)))?
+            }
+        };
+        let Some(run) = self.window.as_mut() else {
+            return Ok(Some(()));
+        };
+        let Some(target) = region_key_places(system, claim, post, exec)? else {
+            return Ok(None);
+        };
+        let scale = whole(exec, target.scale)?;
+        let mut ticks = Vec::new();
+        let mut ticks_q = Vec::new();
+        for value in self.clocks.values() {
+            let tick = arithmetic(super::arithmetic::mul(exec, value, &scale))?;
+            ticks.push(owned(exec, &tick)?);
+            ticks_q.push(tick);
         }
+        if target.places.len() != ticks.len() {
+            return Ok(None);
+        }
+        let Some(member) = window_member(post) else {
+            return Ok(None);
+        };
         run.after_step(
-            &elapsed.mul(&scale),
-            &ticks,
+            &owned_q(exec, super::arithmetic::mul(exec, elapsed, &scale))?,
+            &ticks_q,
             &target.caps,
             &target.places,
-            &window_member(post)?,
+            &member,
+            exec,
         )
+        .map_err(WalkFailure::Arithmetic)
     }
-}
-
-fn whole(value: u64) -> Rational {
-    Rational::from_integer(Integer::from_big(BigInt::from(value)))
-}
-
-fn floor(value: &Rational) -> BigInt {
-    value
-        .numerator()
-        .as_big()
-        .div_floor(value.denominator().as_big())
 }
 
 /// The region of `values` under `caps` by the producer's own reading: a clock
 /// above its largest constant `cap - 1` is saturated; the others sit at an
 /// integer or in an open class ranked by fraction among the unsaturated
 /// clocks' distinct nonzero fractions.
-pub(super) fn places_of(values: &[Rational], caps: &[u64]) -> Option<Vec<ClockPlace>> {
+fn places_of(
+    exec: &ItemExec<'_>,
+    values: &[Rational],
+    caps: &[u64],
+) -> Result<Option<Vec<ClockPlace>>, WalkFailure> {
     let mut fractions: Vec<Rational> = Vec::new();
     let mut parts: Vec<Option<(u64, Rational)>> = Vec::with_capacity(values.len());
     for (value, cap) in values.iter().zip(caps) {
-        if *value > whole(cap.checked_sub(1)?) {
+        let Some(top) = cap.checked_sub(1) else {
+            return Ok(None);
+        };
+        if arithmetic(super::arithmetic::compare(exec, value, &whole(exec, top)?))
+            == std::cmp::Ordering::Greater
+        {
             parts.push(None);
             continue;
         }
-        let integer = floor(value);
-        let fraction = value.sub(&Rational::from_integer(Integer::from_big(integer.clone())));
-        let integer = u64::try_from(integer).ok()?;
-        if fraction != whole(0) && !fractions.contains(&fraction) {
-            fractions.push(fraction.clone());
+        let (integer, _) = exec
+            .floor_div_mod(value.numerator(), value.denominator())
+            .map_err(WalkFailure::Arithmetic)?;
+        let Some(integer) = integer.to_u64() else {
+            return Ok(None);
+        };
+        let base = whole(exec, integer)?;
+        let fraction = owned_q(exec, super::arithmetic::sub(exec, value, &base))?;
+        if arithmetic(super::arithmetic::compare(
+            exec,
+            &fraction,
+            &whole(exec, 0)?,
+        ))? != std::cmp::Ordering::Equal
+        {
+            let mut seen = false;
+            for known in &fractions {
+                if arithmetic(super::arithmetic::compare(exec, known, &fraction))?
+                    == std::cmp::Ordering::Equal
+                {
+                    seen = true;
+                    break;
+                }
+            }
+            if !seen {
+                fractions.push(owned(exec, &fraction)?);
+            }
         }
         parts.push(Some((integer, fraction)));
     }
-    fractions.sort_by(|left, right| left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal));
-    parts
-        .into_iter()
-        .map(|part| match part {
-            None => Some(ClockPlace::Saturated),
-            Some((integer, fraction)) if fraction == whole(0) => Some(ClockPlace::Integer(integer)),
-            Some((integer, fraction)) => {
-                let class = fractions.iter().position(|known| *known == fraction)? + 1;
-                Some(ClockPlace::Open {
-                    integer,
-                    class: u32::try_from(class).ok()?,
-                })
+    for index in 1..fractions.len() {
+        let mut cursor = index;
+        while cursor > 0
+            && arithmetic(super::arithmetic::compare(
+                exec,
+                &fractions[cursor - 1],
+                &fractions[cursor],
+            ))? == std::cmp::Ordering::Greater
+        {
+            fractions.swap(cursor - 1, cursor);
+            cursor -= 1;
+        }
+    }
+    let mut result = Vec::with_capacity(parts.len());
+    for part in parts {
+        match part {
+            None => result.push(ClockPlace::Saturated),
+            Some((integer, fraction))
+                if arithmetic(super::arithmetic::compare(
+                    exec,
+                    &fraction,
+                    &whole(exec, 0)?,
+                ))? == std::cmp::Ordering::Equal =>
+            {
+                result.push(ClockPlace::Integer(integer))
             }
-        })
-        .collect()
+            Some((integer, fraction)) => {
+                let mut class = None;
+                for (index, known) in fractions.iter().enumerate() {
+                    if arithmetic(super::arithmetic::compare(exec, known, &fraction))?
+                        == std::cmp::Ordering::Equal
+                    {
+                        class = Some(index + 1);
+                        break;
+                    }
+                }
+                let Some(class) = class.and_then(|class| u32::try_from(class).ok()) else {
+                    return Ok(None);
+                };
+                result.push(ClockPlace::Open { integer, class });
+            }
+        }
+    }
+    Ok(Some(result))
 }
 
 /// A delay `d > 0` after which `values + d` lies in `target`, chosen as the
@@ -484,38 +693,88 @@ pub(super) fn places_of(values: &[Rational], caps: &[u64]) -> Option<Vec<ClockPl
 /// the delays that bring a clock to an integer, so the candidates are those
 /// delays and the midpoints between them; an unbounded target takes one tick
 /// (`1/scale`) past the last, `values` and `caps` counting in ticks.
-pub(super) fn realise_delay(
+fn realise_delay(
+    exec: &ItemExec<'_>,
     values: &[Rational],
     caps: &[u64],
     target: &[ClockPlace],
-) -> Option<Rational> {
+) -> Result<Option<Rational>, WalkFailure> {
     let mut breaks: Vec<Rational> = Vec::new();
     for (value, cap) in values.iter().zip(caps) {
-        let top = cap.checked_sub(1)?;
-        let start = floor(value) + 1;
-        let mut integer = u64::try_from(start).ok()?;
+        let Some(top) = cap.checked_sub(1) else {
+            return Ok(None);
+        };
+        let (start, _) = exec
+            .floor_div_mod(value.numerator(), value.denominator())
+            .map_err(WalkFailure::Arithmetic)?;
+        let Some(floor) = start.to_u64() else {
+            return Ok(None);
+        };
+        let Some(mut integer) = floor.checked_add(1) else {
+            return Ok(None);
+        };
         while integer <= top {
-            let delay = whole(integer).sub(value);
-            if !breaks.contains(&delay) {
-                breaks.push(delay);
+            let delay = owned_q(
+                exec,
+                super::arithmetic::sub(exec, &whole(exec, integer)?, value),
+            )?;
+            let mut seen = false;
+            for known in &breaks {
+                if arithmetic(super::arithmetic::compare(exec, known, &delay))?
+                    == std::cmp::Ordering::Equal
+                {
+                    seen = true;
+                    break;
+                }
             }
-            integer += 1;
+            if !seen {
+                breaks.push(owned(exec, &delay)?);
+            }
+            let Some(next) = integer.checked_add(1) else {
+                break;
+            };
+            integer = next;
         }
     }
-    breaks.sort_by(|left, right| left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal));
-    let two = whole(2);
-    let mut candidates: Vec<Rational> = Vec::new();
-    let mut before = whole(0);
-    for point in &breaks {
-        candidates.push(before.add(point).div(&two)?);
-        candidates.push(point.clone());
-        before = point.clone();
+    for index in 1..breaks.len() {
+        let mut cursor = index;
+        while cursor > 0
+            && arithmetic(super::arithmetic::compare(
+                exec,
+                &breaks[cursor - 1],
+                &breaks[cursor],
+            ))? == std::cmp::Ordering::Greater
+        {
+            breaks.swap(cursor - 1, cursor);
+            cursor -= 1;
+        }
     }
-    candidates.push(before.add(&whole(1)));
-    candidates.into_iter().find(|delay| {
-        let moved: Vec<Rational> = values.iter().map(|value| value.add(delay)).collect();
-        places_of(&moved, caps).is_some_and(|places| places == target)
-    })
+    let two = whole(exec, 2)?;
+    let mut candidates: Vec<Rational> = Vec::new();
+    let mut before = whole(exec, 0)?;
+    for point in &breaks {
+        let sum = owned_q(exec, super::arithmetic::add(exec, &before, point))?;
+        let Some(mid) = arithmetic(exec.div(&sum, &two))? else {
+            continue;
+        };
+        candidates.push(owned_q(exec, Ok(mid))?);
+        candidates.push(owned(exec, point)?);
+        before = owned(exec, point)?;
+    }
+    candidates.push(owned_q(
+        exec,
+        super::arithmetic::add(exec, &before, &whole(exec, 1)?),
+    )?);
+    for delay in candidates {
+        let mut moved = Vec::with_capacity(values.len());
+        for value in values {
+            moved.push(owned_q(exec, super::arithmetic::add(exec, value, &delay))?);
+        }
+        if places_of(exec, &moved, caps)?.is_some_and(|places| places == target) {
+            return Ok(Some(delay));
+        }
+    }
+    Ok(None)
 }
 
 #[cfg(test)]

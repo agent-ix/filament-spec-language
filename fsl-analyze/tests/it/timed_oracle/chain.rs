@@ -8,7 +8,8 @@
 //! of a reset, so the expected elapsed time is `E = t + E/2 = 2t`. `t = 49/25`
 //! gives `98/25` ms, above 3.9 ms; `t = 3/2` gives 3 ms, below it.
 
-use filament_exact::{Cancel, Integer, Rational};
+use fsl_replay_base::test_support::prelude::*;
+use filament_exact::{Cancel, Rational};
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
 use fsl_analyze::exact_probabilistic::{ExactProbLimits, ProductRequest};
 use fsl_eval::model_subject::ModelSubject;
@@ -28,7 +29,7 @@ use super::models::{self, every};
 use crate::timed_world::World;
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+    fixture_rational(numerator, denominator)
 }
 
 fn claim(bound: &str) -> String {

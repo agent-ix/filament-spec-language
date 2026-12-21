@@ -1281,7 +1281,11 @@ fn protocol_successor_retained_bytes_include_component_and_instances() {
         + "temporal WorkerClaim using t0 over (k: M::Cell) clock \"model-steps\" on origin { always true }\n";
     let world = World::new(&body, &["c"], &[0]);
     let subject = world.subject();
-    let model = ModelSystem::new(subject.model.simulation.clone()).expect("the model admits");
+    let model = ModelSystem::new(
+        subject.model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the model admits");
     let system = ProtocolSystem::new(model, &subject, Tso::default()).expect("the protocol builds");
     let state = system
         .try_initial()
@@ -2495,7 +2499,9 @@ fn an_undecided_protocol_capture_is_a_finding_on_each() {
     assert_eq!(record.execution(), Execution::Completed);
     assert_eq!(record.truth(), Truth::Violated);
     assert_ne!(record.label(), ResultLabel::Unsupported);
-    let counterexample = record.into_counterexample().expect("a replayed counterexample");
+    let counterexample = record
+        .into_counterexample()
+        .expect("a replayed counterexample");
     assert_eq!(
         counterexample
             .prefix
@@ -2538,7 +2544,11 @@ fn an_undecided_initial_choice_guard_is_a_finding_on_origin_and_each() {
     };
     let origin = World::with_kernel_functions(&protocol(ORIGIN), &["c"], &[0]);
     let subject = origin.subject();
-    let model = ModelSystem::new(subject.model.simulation.clone()).expect("the subject admits");
+    let model = ModelSystem::new(
+        subject.model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the subject admits");
     let system = ProtocolSystem::new(model, &subject, Sc)
         .unwrap_or_else(|refusal| panic!("the system is built: {refusal:?}"));
     let reached = reachable(&system);
@@ -2563,7 +2573,9 @@ fn an_undecided_initial_choice_guard_is_a_finding_on_origin_and_each() {
     assert_eq!(record.execution(), Execution::Completed);
     assert_eq!(record.truth(), Truth::Violated);
     assert_ne!(record.label(), ResultLabel::Unsupported);
-    let counterexample = record.into_counterexample().expect("a replayed counterexample");
+    let counterexample = record
+        .into_counterexample()
+        .expect("a replayed counterexample");
     assert!(counterexample.prefix.is_empty(), "{counterexample:?}");
     let CounterexampleKind::UndefinedEvaluation(undefined) = counterexample.kind else {
         panic!("{counterexample:?}");
@@ -2598,7 +2610,9 @@ fn an_undecided_initial_choice_guard_is_a_finding_on_origin_and_each() {
     assert_eq!(record.execution(), Execution::Completed);
     assert_eq!(record.truth(), Truth::Violated);
     assert_ne!(record.label(), ResultLabel::Unsupported);
-    let counterexample = record.into_counterexample().expect("a replayed counterexample");
+    let counterexample = record
+        .into_counterexample()
+        .expect("a replayed counterexample");
     assert_eq!(
         counterexample
             .prefix
@@ -2689,7 +2703,11 @@ fn a_non_object_over_ranges_over_each_finite_value() {
     let text = unit(ORIGIN, "", "", run).replace("over (k: M::Cell)", "over (k: Int[0, 3])");
     let world = World::new(&text, &["c"], &[0]);
     let subject = world.subject();
-    let model = ModelSystem::new(subject.model.simulation.clone()).expect("the subject admits");
+    let model = ModelSystem::new(
+        subject.model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the subject admits");
     let system = ProtocolSystem::new(model, &subject, Sc)
         .unwrap_or_else(|refusal| panic!("the system is built: {refusal:?}"));
     assert_eq!(
@@ -2727,7 +2745,11 @@ fn a_non_object_over_ranges_over_each_finite_value() {
     let text = unit(ORIGIN, "", "", run).replace("over (k: M::Cell)", "over (k: Boolean)");
     let world = World::new(&text, &["c"], &[0]);
     let subject = world.subject();
-    let model = ModelSystem::new(subject.model.simulation.clone()).expect("the subject admits");
+    let model = ModelSystem::new(
+        subject.model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the subject admits");
     let system = ProtocolSystem::new(model, &subject, Sc)
         .unwrap_or_else(|refusal| panic!("the system is built: {refusal:?}"));
     assert_eq!(
@@ -2773,7 +2795,11 @@ fn an_attempt_binder_is_bound() {
     );
     let world = World::new(&text, &["c"], &[0]);
     let subject = world.subject();
-    let model = ModelSystem::new(subject.model.simulation.clone()).expect("the subject admits");
+    let model = ModelSystem::new(
+        subject.model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the subject admits");
     let system = ProtocolSystem::new(model, &subject, Sc)
         .unwrap_or_else(|refusal| panic!("the system is built: {refusal:?}"));
     let reached = reachable(&system);
@@ -2818,7 +2844,11 @@ fn an_effect_enables_whatever_the_binder_type() {
     ] {
         let world = World::new(&unit(ORIGIN, "", "", run), &["c"], &[0]);
         let subject = world.subject();
-        let model = ModelSystem::new(subject.model.simulation.clone()).expect("the subject admits");
+        let model = ModelSystem::new(
+            subject.model.simulation.clone(),
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("the subject admits");
         let system = ProtocolSystem::new(model, &subject, Sc)
             .unwrap_or_else(|refusal| panic!("the system is built: {refusal:?}"));
         assert!(
@@ -2865,8 +2895,11 @@ fn no_required_construct_settles_unsupported() {
                             [FlagPre, FlagPost] as (t: Boolean) { true }; }";
                 let world = World::new(&unit(ORIGIN, "", "", run), &["c"], &[0]);
                 let subject = world.subject();
-                let model =
-                    ModelSystem::new(subject.model.simulation.clone()).expect("the subject admits");
+                let model = ModelSystem::new(
+                    subject.model.simulation.clone(),
+                    &mut crate::route::TestRoot::new().exec(),
+                )
+                .expect("the subject admits");
                 ProtocolSystem::new(model, &subject, Sc).is_ok()
             }
             Unsupported::PackageControl(_)

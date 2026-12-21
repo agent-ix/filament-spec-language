@@ -47,7 +47,6 @@ use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::UnaryTemporal;
 use std::collections::BTreeSet;
 
-use crate::exact_probabilistic::{decide_reachability, decide_until};
 use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
 use filament_checked::model::probabilistic::Bound;
@@ -1313,7 +1312,12 @@ fn run_timed(
     };
     let region = match region_of(decided, &system, &timed, claim, &limits, exec, accounting) {
         Ok(region) => region,
-        Err(stop) => return settled(stop_issue(stop), subject),
+        Err(stop) => {
+            return match stop_issue(stop) {
+                Ok(issue) => settled(issue, subject),
+                Err(record) => stopped(&record),
+            };
+        }
     };
     // FR-204 "Time-window measures", pending QSL-3683: only the digital
     // product is decided here, and under a workload only with every delay
@@ -1965,8 +1969,15 @@ pub(super) fn on_each_window_document(
     };
     let post_value = values
         .get(initial.index())
-        .cloned()
-        .ok_or(ProbabilityDocumentError::Malformed)?;
+        .ok_or(ProbabilityDocumentError::Malformed)
+        .and_then(|value| {
+            arithmetic::copy_boxed(exec, value).map_err(|fail| match fail {
+                crate::exact_probabilistic::Fail::Stopped(record) => {
+                    ProbabilityDocumentError::Stopped(record)
+                }
+                crate::exact_probabilistic::Fail::Kernel(_) => ProbabilityDocumentError::Malformed,
+            })
+        })?;
     let mut targets = if mean {
         Vec::new()
     } else {
@@ -1987,12 +1998,21 @@ pub(super) fn on_each_window_document(
             state
                 .certificate_state
                 .clone()
-                .map(|key| ExactProbabilityValue {
-                    state: key,
-                    value: value.clone(),
+                .map(|key| (key, value))
+        })
+        .map(|(key, value)| {
+            arithmetic::copy_boxed(exec, value)
+                .map(|value| ExactProbabilityValue { state: key, value })
+                .map_err(|fail| match fail {
+                    crate::exact_probabilistic::Fail::Stopped(record) => {
+                        ProbabilityDocumentError::Stopped(record)
+                    }
+                    crate::exact_probabilistic::Fail::Kernel(_) => {
+                        ProbabilityDocumentError::Malformed
+                    }
                 })
         })
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>, _>>()?;
     value_rows.sort_by(|left, right| left.state.cmp(&right.state));
     if value_rows
         .windows(2)
@@ -2958,8 +2978,12 @@ fn timed_mean_configuration(
     accounting: &mut accounting::Capture,
     subject: SubjectLimits<'_>,
 ) -> Result<(bool, u64), EngineReport> {
-    let region = region_of(decided, system, timed, claim, limits, exec, accounting)
-        .map_err(|stop| settled(stop_issue(stop), subject))?;
+    let region = region_of(decided, system, timed, claim, limits, exec, accounting).map_err(
+        |stop| match stop_issue(stop) {
+            Ok(issue) => settled(issue, subject),
+            Err(record) => stopped(&record),
+        },
+    )?;
     let scale = crate::exact_probabilistic::timed_certificate_scale(system, timed, claim, region)
         .map_err(|refusal| build_refusal(refusal, subject))?;
     Ok((region, scale))
@@ -3049,12 +3073,18 @@ fn region_not_built(
                 Some(TimedRoute::RegionNotBuilt(cause)) => {
                     ExactProbBuildIssue::RegionNotBuilt(cause)
                 }
-                Some(TimedRoute::Stopped(stop)) => stop_issue(stop),
+                Some(TimedRoute::Stopped(stop)) => match stop_issue(stop) {
+                    Ok(issue) => issue,
+                    Err(record) => return Err(Box::new(stopped(&record))),
+                },
             }
         }
         Some(TimedRoute::Product { region }) => return Ok(Some(region)),
         Some(TimedRoute::RegionNotBuilt(cause)) => ExactProbBuildIssue::RegionNotBuilt(cause),
-        Some(TimedRoute::Stopped(stop)) => stop_issue(stop),
+        Some(TimedRoute::Stopped(stop)) => match stop_issue(stop) {
+            Ok(issue) => issue,
+            Err(record) => return Err(Box::new(stopped(&record))),
+        },
     };
     Err(Box::new(settled(issue, subject)))
 }
@@ -3077,11 +3107,14 @@ fn region_of(
 }
 
 /// The issue a stopped time-lock search settles.
-fn stop_issue(stop: ProductStop) -> ExactProbBuildIssue {
+fn stop_issue(
+    stop: ProductStop,
+) -> Result<ExactProbBuildIssue, Box<fsl_foundation::stop_record::StopRecord>> {
     match stop {
-        ProductStop::NativeConstruction(stop) => ExactProbBuildIssue::Expansion(stop),
-        ProductStop::Limit { limit, value } => ExactProbBuildIssue::Limit { limit, value },
-        ProductStop::Cancelled(cause) => ExactProbBuildIssue::Cancelled(cause),
+        ProductStop::NativeConstruction(stop) => Ok(ExactProbBuildIssue::Expansion(stop)),
+        ProductStop::Limit { limit, value } => Ok(ExactProbBuildIssue::Limit { limit, value }),
+        ProductStop::Record(record) => Err(record),
+        ProductStop::Cancelled(cause) => Ok(ExactProbBuildIssue::Cancelled(cause)),
     }
 }
 
@@ -4807,7 +4840,7 @@ fn settle_fair_proved(
                     values.push(ExtRational::Finite(value));
                 }
                 let certificate =
-                    candidate::values(product, bindings, &values, candidate_budget, &exec.ctx())?;
+                    candidate::values(product, bindings, &values, candidate_budget, exec)?;
                 let document = proof_document::probability_proof_document(
                     system,
                     claim,
@@ -4868,7 +4901,7 @@ fn settle_fair_proved(
             bindings,
             values,
             candidate_budget,
-            &exec.ctx(),
+            exec,
         )
         {
             Ok(certificate) => certificate,
@@ -5340,7 +5373,7 @@ fn settle_certificate(
             &exec.ctx(),
         ),
         (None, _, Some(budget)) => {
-            candidate::values(product, bindings, values, budget, &exec.ctx())
+            candidate::values(product, bindings, values, budget, exec)
         }
         (None, _, None) => certificate_of(
             product,
@@ -5377,7 +5410,7 @@ fn settle_certificate(
             bindings,
             values,
             budget,
-            &exec.ctx(),
+            exec,
         ) {
             Ok(values) => values,
             Err(error) => return document_failure_at_claim(error, subject, claim),
@@ -5397,7 +5430,7 @@ fn settle_certificate(
                 &certificate,
                 accounting::document(accounting, document_limits),
                 cancel,
-                &mut exec.ctx_mut(),
+                exec,
             )?,
             None => {
                 let mut cx = proof_document::Cx::new(document_limits, cancel, exec);
@@ -6861,7 +6894,7 @@ fn replay_fair_refutation(
             cancel,
             subject,
             tamper,
-            producer_storage,
+            producer_storage: 0,
             accounting,
         },
         exec,
@@ -7701,10 +7734,10 @@ fn replay_timed_paths(
         let mut previous_key = initial_key.clone();
         let mut state = initial_model.clone();
         let mut walk = if region {
-            match initial_walk(system, claim, &initial_key, &initial_model, &exec.ctx()) {
+            match initial_walk(system, claim, &initial_key, &initial_model, exec) {
                 Ok(Some(walk)) => Some(walk),
                 Ok(None) => return not_yet(NOT_YET),
-                Err(stop) => return EngineReport::Refused(super::items::native_construction(stop)),
+                Err(failure) => return region_walk_failure(failure, subject, claim),
             }
         } else {
             None
@@ -7742,10 +7775,11 @@ fn replay_timed_paths(
                     realised_action,
                     &post_key,
                     &step.elapsed,
-                    &mut exec.ctx_mut(),
+                    exec,
                 ) {
-                    Some(elapsed) => step.elapsed = elapsed,
-                    None => return not_yet(NOT_YET),
+                    Ok(Some(elapsed)) => step.elapsed = elapsed,
+                    Ok(None) => return not_yet(NOT_YET),
+                    Err(failure) => return region_walk_failure(failure, subject, claim),
                 }
             }
             let mut stepped = None;
@@ -7870,18 +7904,17 @@ fn replay_timed_paths(
                 _ => (None, None, None, state.clone(), state.clone()),
             };
             if let Some(walk) = walk.as_mut() {
-                if walk
-                    .advance(
+                match walk.advance(
                         system,
                         claim,
                         &step.elapsed,
                         stepped,
                         &post_key,
-                        &mut exec.ctx_mut(),
-                    )
-                    .is_none()
-                {
-                    return not_yet(NOT_YET);
+                        exec,
+                    ) {
+                    Ok(Some(())) => {}
+                    Ok(None) => return not_yet(NOT_YET),
+                    Err(failure) => return region_walk_failure(failure, subject, claim),
                 }
             }
             let next_key = post_key.clone();
@@ -7988,6 +8021,23 @@ fn replay_timed_paths(
         cancel,
         exec,
     )
+}
+
+fn region_walk_failure(
+    failure: region_walk::WalkFailure,
+    subject: SubjectLimits<'_>,
+    claim: fsl_replay::ClaimRef<'_>,
+) -> EngineReport {
+    match failure {
+        region_walk::WalkFailure::Expansion(stop) => {
+            EngineReport::Refused(super::items::native_construction(stop))
+        }
+        region_walk::WalkFailure::Product(refusal) => build_refusal(refusal, subject),
+        region_walk::WalkFailure::Arithmetic(Fail::Stopped(record)) => {
+            document_failure_at_claim(ProbabilityDocumentError::Stopped(record), subject, claim)
+        }
+        region_walk::WalkFailure::Arithmetic(Fail::Kernel(_)) => broken(),
+    }
 }
 
 /// Recover the `on each` object named by the product root for its witness.

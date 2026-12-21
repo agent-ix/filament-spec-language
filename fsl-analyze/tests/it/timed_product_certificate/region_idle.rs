@@ -1,3 +1,4 @@
+use fsl_replay_base::test_support::prelude::*;
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! QSL-3443: the region product has the idle tail of a quiescent state, so a
 //! stutter position can fall in any later region (FR-921, FR-922).
@@ -304,7 +305,7 @@ fn through_the_tail(witness: &mut fsl_replay::ProbabilisticCounterexample) {
     step.choice = fsl_replay::ProductAction::EnterIdleTail;
     step.post = witness.initial.clone();
     step.post_key = post_key;
-    step.elapsed = filament_exact::Rational::from_integer(0_i64.into());
+    step.elapsed = fixture_rational(0_i64, 1_i64);
     witness.scheduler = vec![(
         witness.initial_key.clone(),
         fsl_replay::ProbabilisticSchedulerChoice::Deterministic(

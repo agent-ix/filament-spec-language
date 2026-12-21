@@ -2,7 +2,6 @@
 //! QSL-1879 coverage for the QSL-owned planner request/result envelope.
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Integer, Rational};
 use fsl_eval::simulation::SymmetryClass;
 use fsl_foundation::canonical_json::encode_value;
 use fsl_replay::planner::{PairFreshness, PlannerResultPair, PAIR_FORMAT};
@@ -10,6 +9,7 @@ use fsl_replay::{
     AppliedReduction, BoundsExploration, BoundsMethod, ExactBound, ExactEntry, ExactOrBounds,
     ExactRational, Extremum, ProofBasis, Proviso, WitnessSource,
 };
+use fsl_replay_base::test_support::prelude::fixture_rational;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::sync::OnceLock;
@@ -252,9 +252,7 @@ fn proof_not_certified_accepts_absent_or_retained_writer_basis() {
     retained_basis["result"]["cause"]["basis"] = json!({"type": "bounded-complete", "depth": 3});
     assert!(PlannerResultPair::read(retained_basis).is_ok());
 
-    let rational = ExactRational::new(
-        Rational::new(Integer::from(1_i64), Integer::from(3_i64)).expect("valid rational"),
-    );
+    let rational = ExactRational::new(fixture_rational(1, 3));
     let exact_value = ProofBasis::ExactValue {
         value: rational.clone(),
         entries: vec![ExactEntry {

@@ -2234,7 +2234,13 @@ impl<'a> PackageProtocolWork<'a> {
                         failure,
                     }) => {
                         return Ok(EngineReport::Refused(
-                            super::items::package_parameter_type_refusal(&package, &node, &failure),
+                            super::items::package_parameter_type_refusal(
+                                &package,
+                                &node,
+                                &failure,
+                                exec.bounds(),
+                                exec.builder(),
+                            ),
                         ));
                     }
                     Err(_) => {

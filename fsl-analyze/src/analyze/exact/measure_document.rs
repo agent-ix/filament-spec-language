@@ -309,7 +309,7 @@ test_support_public!(pub(super),
 ///
 /// # Errors
 /// Noncanonical model bytes, a control or reward that is not the measure's,
-/// the storage refusal, the identity byte ceiling, or the
+/// the storage refusal, the document byte ceiling, or the
 /// cancellation cause.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-196-AC-6", "FR-196-AC-9")]
@@ -363,7 +363,8 @@ fn measure_product_key<'a>(
     };
     // An integer the key writer could not render under the route's bounds
     // reaches the encoder as a denied reservation; its stop is the refusal.
-    result.map_err(|error| match key_budget_adapter.take_stop() {
+    let key_stop = key_budget_adapter.take_stop();
+    result.map_err(|error| match key_stop {
         Some(stop) => super::candidate::stop_error(&context, stop),
         None => error,
     })
@@ -371,9 +372,11 @@ fn measure_product_key<'a>(
 );
 
 /// A reservation charged to the item's shared admission.
-struct Charged<'a, 'b, 'c>(&'a RefCell<&'b mut NativeProbabilityAdmission<'c>>);
+struct Charged<'a, 'b, 'c, 'd>(
+    &'a RefCell<&'b mut NativeProbabilityAdmission<'c, 'd>>,
+);
 
-impl Reservation for Charged<'_, '_, '_> {
+impl Reservation for Charged<'_, '_, '_, '_> {
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
         self.0
             .borrow_mut()
@@ -385,7 +388,7 @@ impl Reservation for Charged<'_, '_, '_> {
 fn parse(
     bytes: &[u8],
     identity: IdentityLimits,
-    budget: &RefCell<&mut NativeProbabilityAdmission<'_>>,
+    budget: &RefCell<&mut NativeProbabilityAdmission<'_, '_>>,
 ) -> Result<filament_canonical::Document, ProbabilityDocumentError> {
     filament_canonical::read_with_reservation(bytes, identity.input_bytes, &mut Charged(budget))
         .map_err(|error| match error {
@@ -407,7 +410,7 @@ fn parse(
 fn encode(
     value: &impl filament_canonical::Encode,
     identity: IdentityLimits,
-    budget: &RefCell<&mut NativeProbabilityAdmission<'_>>,
+    budget: &RefCell<&mut NativeProbabilityAdmission<'_, '_>>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     super::keys::encode_charged(value, identity.input_bytes, &mut Charged(budget)).map_err(
         |error| match error {

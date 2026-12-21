@@ -78,8 +78,8 @@ fn equal_task_set_labels_keep_each_admitted_claims_own_tasks_and_releases() {
         .expect("the admitted RPC timed model");
     let mut request = source.clone();
     request.input = input.clone();
-    let system =
-        ModelSystem::new(request).expect("package model uses the original selected owners");
+    let system = ModelSystem::new(request, &mut crate::route::TestRoot::new().exec())
+        .expect("package model uses the original selected owners");
     let timed = TimedSystem::in_package(
         &system,
         timed_model.model(),
