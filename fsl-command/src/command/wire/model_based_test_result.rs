@@ -1273,13 +1273,13 @@ mod typed_error_tests {
             member: "operations",
             beside: None,
         };
+        assert_eq!(missing.to_string(), "missing member `operations`");
         assert_eq!(
-            missing.clone().beside(StateModelBeside::Present),
+            missing.beside(StateModelBeside::Present),
             PresenceError::Missing {
                 member: "operations",
                 beside: Some(StateModelBeside::Present),
             }
         );
-        assert_eq!(missing.to_string(), "missing member `operations`");
     }
 }
