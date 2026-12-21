@@ -151,7 +151,13 @@ fn front_end(failure: fsl_replay::spine::FrontEndFailure) -> PlanRootRefusal {
             refusal,
             pointer: None,
         },
-        Err(fault) => ReplayRefusal::Fault(fault),
+        Err(fsl_replay::spine::FrontEndStop::Cancelled(cause)) => {
+            ReplayRefusal::ValueMaterialization(Stop::Cancelled { cause })
+        }
+        Err(fsl_replay::spine::FrontEndStop::Kernel(stop)) => {
+            ReplayRefusal::ValueMaterialization(stop)
+        }
+        Err(fsl_replay::spine::FrontEndStop::Fault(fault)) => ReplayRefusal::Fault(fault),
     }))
 }
 

@@ -21,7 +21,7 @@ use std::num::{NonZeroU32, NonZeroU64};
 use crate::protocol_analysis::recording_workflow_bindings::RecordingWorkflowBindings;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::capability::Capability;
-use filament_exact::{Cancel, NodeKey};
+use filament_exact::{Cancel, NodeKey, Stop};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, Category};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::context::EvalContext;
@@ -6377,6 +6377,10 @@ fn analysis_failure(
             AnalyzeDocumentError::from(refusal)
         }
         fsl_foundation::diagnostic::StageFailure::Stopped(stop) => stopped(exec, stop),
+        fsl_foundation::diagnostic::StageFailure::Cancelled(cause) => {
+            stopped(exec, Stop::Cancelled { cause })
+        }
+        fsl_foundation::diagnostic::StageFailure::Fault(_) => AnalyzeDocumentError::Fault,
         _ => AnalyzeDocumentError::Fault,
     }
 }
