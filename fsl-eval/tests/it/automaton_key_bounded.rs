@@ -447,7 +447,7 @@ fn an_each_key_has_a_clock_without_a_remaining_distance() {
     );
 }
 
-/// The bounded safety and bounded policy facade preserves the shared
+/// The safety and bounded policy facades preserve the shared
 /// canonical identities, rather than introducing search-local state numbers
 /// or another key namespace. Compact source monitors are checked
 /// separately.
