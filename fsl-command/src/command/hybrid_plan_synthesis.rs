@@ -350,6 +350,7 @@ fn provider_validates_final_mode_candidate(
     authored_model: &HybridForm,
     schedule: &[ScheduledTransition],
     goal: &HybridPlanGoal,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> super::Result<FinalModeCandidate> {
     let GeneratedClaimContext {
         directory,
@@ -409,6 +410,7 @@ fn provider_validates_final_mode_candidate(
                 cause: "invalid-result",
             }
         }
+        adapter::HybridCandidateValidationFailure::Stopped(stop) => super::ctx_stop(ctx, stop),
     })
 }
 
@@ -480,21 +482,23 @@ fn stopped_result(
     counts: fsl_analyze::hybrid_plan_adapter::HybridCandidateCounts,
     stop: SearchStop,
     sources: crate::Sources,
-) -> super::RunResult {
+    ctx: &fsl_eval::context::EvalContext<'_>,
+) -> super::Result<super::RunResult> {
     let cause = match stop {
         SearchStop::Limit { limit, value } => IncompleteCause::Limit { limit, value },
         SearchStop::Deadline => IncompleteCause::Deadline,
         SearchStop::Cancelled(cause) => IncompleteCause::Cancelled(cause),
         SearchStop::GridExhausted(grid) => IncompleteCause::GridExhausted(grid),
+        SearchStop::Stopped(stop) => return Err(super::ctx_stop(ctx, stop)),
     };
-    incomplete_result(IncompleteResultInput {
+    Ok(incomplete_result(IncompleteResultInput {
         package,
         declaration,
         request,
         sources,
         counts,
         cause,
-    })
+    }))
 }
 
 #[implements("FR-1021-AC-1")]
@@ -602,7 +606,7 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
             grid,
             limits: &request.limits,
             deadline_ms: remaining_deadline_ms(request.deadline_ms, started.elapsed()),
-            cancel: settle.cancel,
+            exec: &ctx,
         },
         |candidate, claim, schedule| {
             if matches!(synthesis.goal(), HybridPlanGoal::FinalMode { .. }) {
@@ -625,6 +629,7 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
                     model,
                     schedule,
                     synthesis.goal(),
+                    &ctx,
                 )? {
                     FinalModeCandidate::Validated | FinalModeCandidate::NotApplicable => {}
                     FinalModeCandidate::Rejected => {
@@ -693,14 +698,15 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
             }));
         }
         HybridCandidateSearch::Stopped { counts, cause } => {
-            return Ok(stopped_result(
+            return stopped_result(
                 package,
                 synthesis.name(),
                 &request,
                 counts,
                 cause,
                 make_sources(),
-            ));
+                &ctx,
+            );
         }
         HybridCandidateSearch::Exhausted { counts } => counts,
     };
