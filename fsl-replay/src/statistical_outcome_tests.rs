@@ -131,6 +131,7 @@ fn shared_measured_value_keeps_its_decision_and_terminal_storage() {
         panic!("the fixture must exercise admitted shared measured storage");
     };
     let prefix = storage.live();
+    assert!(prefix > 0);
     assert_eq!(record.measured(), Some(Decision::Rejected));
     assert_eq!(record.category(), Category::Violation);
     let terminal =

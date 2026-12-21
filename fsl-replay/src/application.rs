@@ -1883,6 +1883,8 @@ mod tests {
                         member.clone()
                     })
                     .collect(),
+                fixture_bounds(),
+                fixture_storage(),
             )
             .expect("the retained union bindings seal the declared union");
         assert_eq!(

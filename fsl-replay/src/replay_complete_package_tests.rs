@@ -477,7 +477,6 @@ fn graph_preflight_refuses_a_second_genuine_compilation_before_reading_the_claim
         &second,
         &packages,
         &caller,
-        &[],
         &FixtureContext::new().exec(),
     )
     .expect("second source recompiles");
@@ -514,7 +513,6 @@ fn graph_preflight_refuses_a_second_genuine_compilation_before_reading_the_claim
         request,
         &packages,
         limits,
-        &[],
         &FixtureContext::new().exec(),
     )
     .expect("matching compilation");
@@ -600,7 +598,6 @@ fn trace_preflights_refuse_a_second_genuine_compilation_before_reading_the_claim
         &second,
         &packages,
         &caller,
-        &[],
         &FixtureContext::new().exec(),
     )
     .expect("second source recompiles");
