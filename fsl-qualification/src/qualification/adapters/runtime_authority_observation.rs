@@ -195,7 +195,7 @@ fn refusal(value: &OwnerRefusal) -> Result<(&'static str, Value), Failure> {
                     "read-incomplete",
                     json!({"limit_kind":limit(error.limit_kind),"limit":error.limit,"consumed":error.consumed,"path":error.path}),
                 ),
-                PlanAuthorityRefusal::Stopped { stop, .. } => {
+                PlanAuthorityRefusal::Stopped(stop) => {
                     ("stopped", json!({"stop":format!("{stop:?}")}))
                 }
                 PlanAuthorityRefusal::ClockRead(error) => (
@@ -204,10 +204,6 @@ fn refusal(value: &OwnerRefusal) -> Result<(&'static str, Value), Failure> {
                 ),
                 PlanAuthorityRefusal::Order(_)
                 | PlanAuthorityRefusal::ReadCatalogUnavailable(_)
-                | PlanAuthorityRefusal::ReadHostAllocationFailed(_)
-                | PlanAuthorityRefusal::ReadBudgetIncomplete(_)
-                | PlanAuthorityRefusal::ReadExhausted(_)
-                | PlanAuthorityRefusal::Budget { .. }
                 | PlanAuthorityRefusal::Allocation(_) => return Err(unmapped()),
             };
             Ok((variant, payload))

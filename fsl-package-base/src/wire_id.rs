@@ -244,6 +244,122 @@ pub fn try_structural_id(
     materialize_id(key, &mut HashMap::new(), &mut provision)
 }
 
+/// Materialize one structural identity under the caller's value and storage
+/// owners. The storage lease remains live through the complete conversion.
+pub fn try_structural_id_bounded(
+    key: &NodeKey,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<CheckedNodeId, BoundedStructuralIdError> {
+    let mut provision = BoundedMaterialization {
+        bounds,
+        storage,
+        held: None,
+    };
+    provision.storage(UNIT)?;
+    materialize_id(key, &mut HashMap::new(), &mut provision)
+}
+
+/// A bounded structural identity conversion stopped or could not grow a
+/// paid temporary container.
+#[derive(Debug, thiserror::Error)]
+pub enum BoundedStructuralIdError {
+    /// Bounds or the storage owner stopped the conversion.
+    #[error(transparent)]
+    Stopped(Stop),
+    /// A paid temporary container could not allocate.
+    #[error(transparent)]
+    Allocation(#[from] TryReserveError),
+}
+
+struct BoundedMaterialization<'a> {
+    bounds: &'a filament_exact::Bounds,
+    storage: &'a filament_exact::StorageBudget,
+    held: Option<filament_exact::StorageLease>,
+}
+
+impl Materialization for BoundedMaterialization<'_> {
+    type Error = BoundedStructuralIdError;
+
+    fn work(&mut self, _amount: u128) -> Result<(), Self::Error> {
+        self.bounds.poll().map_err(BoundedStructuralIdError::Stopped)
+    }
+
+    fn storage(&mut self, amount: u128) -> Result<(), Self::Error> {
+        self.bounds.poll().map_err(BoundedStructuralIdError::Stopped)?;
+        let amount = u64::try_from(amount).map_err(|_| {
+            BoundedStructuralIdError::Stopped(Stop::Physical(
+                filament_exact::PhysicalStop::Capacity {
+                    requested: filament_exact::Needed::Unrepresentable,
+                },
+            ))
+        })?;
+        match self.held.as_mut() {
+            Some(lease) => {
+                let total = lease.bytes().checked_add(amount).ok_or_else(|| {
+                    BoundedStructuralIdError::Stopped(Stop::Physical(
+                        filament_exact::PhysicalStop::Capacity {
+                            requested: filament_exact::Needed::Unrepresentable,
+                        },
+                    ))
+                })?;
+                lease
+                    .resize(total)
+                    .map_err(BoundedStructuralIdError::Stopped)
+            }
+            None => {
+                self.held = Some(
+                    self.storage
+                        .reserve(amount)
+                        .map_err(BoundedStructuralIdError::Stopped)?,
+                );
+                Ok(())
+            }
+        }
+    }
+
+    fn room<T>(&mut self, list: &mut Vec<T>, additional: usize) -> Result<(), Self::Error> {
+        self.bounds.poll().map_err(BoundedStructuralIdError::Stopped)?;
+        let needed = list.len().checked_add(additional).ok_or_else(|| {
+            BoundedStructuralIdError::Stopped(Stop::Physical(
+                filament_exact::PhysicalStop::Capacity {
+                    requested: filament_exact::Needed::Unrepresentable,
+                },
+            ))
+        })?;
+        if needed > list.capacity() {
+            let target = needed.max(list.capacity().saturating_mul(2));
+            self.storage(
+                (target.saturating_sub(list.capacity()) as u128)
+                    .saturating_mul(core::mem::size_of::<T>() as u128),
+            )?;
+            list.try_reserve_exact(target.saturating_sub(list.len()))?;
+        }
+        Ok(())
+    }
+
+    fn text(&mut self, text: &str) -> Result<Arc<str>, Self::Error> {
+        self.bounds.poll().map_err(BoundedStructuralIdError::Stopped)?;
+        Ok(Arc::from(text))
+    }
+
+    fn cache_room(
+        &mut self,
+        cache: &mut HashMap<NodeKey, Arc<CheckedNodeId>>,
+    ) -> Result<(), Self::Error> {
+        self.bounds.poll().map_err(BoundedStructuralIdError::Stopped)?;
+        if cache.len() == cache.capacity() {
+            let target = cache.len().saturating_add(1).max(cache.capacity().saturating_mul(2));
+            self.storage(
+                (target.saturating_sub(cache.capacity()) as u128)
+                    .saturating_mul(core::mem::size_of::<(NodeKey, Arc<CheckedNodeId>)>() as u128),
+            )?;
+            cache.try_reserve(target.saturating_sub(cache.len()))?;
+        }
+        Ok(())
+    }
+}
+
 trait Materialization {
     type Error;
 
