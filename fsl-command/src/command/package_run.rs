@@ -1581,15 +1581,37 @@ fn admit_core<'d>(
             super::handoff::supply_extension_definitions(&mut evidence, &definition_catalog)
                 .map_err(super::handoff::AdmissionFailure::for_run)?;
             let budget = run_join_budget(intake.bounds(), intake.storage());
+            let read_storage = filament_exact::StorageBudget::new(
+                filament_exact::StorageClass::Builder,
+                limits.read_storage_bytes,
+            );
             let admitted = fsl_package::admit_checked_package_with_catalog(
                 &bytes,
                 &evidence,
                 &definition_catalog,
                 limits,
                 budget.bounds(),
-                budget.storage(),
+                &read_storage,
             )
-            .map_err(package_refusal)?;
+            .map_err(|failure| {
+                if let Some(fsl_package::PackageAdmissionReaderFailure::Stopped(stop)) =
+                    failure.reader_failure.as_deref()
+                {
+                    if matches!(
+                        stop,
+                        filament_exact::Stop::Physical(
+                            filament_exact::PhysicalStop::WorkspaceLimit { .. }
+                        )
+                    ) {
+                        return super::package_read_stop_cause(
+                            stop.clone(),
+                            budget.bounds(),
+                            read_storage.clone(),
+                        );
+                    }
+                }
+                package_refusal(failure)
+            })?;
             for (index, identity) in supplied.keys().enumerate() {
                 if !admitted
                     .selected_model_packages()

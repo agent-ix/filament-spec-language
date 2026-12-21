@@ -187,6 +187,28 @@ fn package_failure(
     }
 }
 
+fn package_read_failure(
+    intake: &Intake<'_>,
+    file: &str,
+    error: fsl_package::PackageAdmissionRefusal,
+    bounds: &filament_exact::Bounds,
+    read_storage: &filament_exact::StorageBudget,
+) -> RunCause {
+    if let Some(fsl_package::PackageAdmissionReaderFailure::Stopped(stop)) =
+        error.reader_failure.as_deref()
+    {
+        if matches!(
+            stop,
+            filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::WorkspaceLimit { .. }
+            )
+        ) {
+            return super::package_read_stop_cause(stop.clone(), bounds, read_storage.clone());
+        }
+    }
+    package_failure(intake, file, error)
+}
+
 fn identities(
     bytes: &[u8],
     package: &CheckedPackageV2,
@@ -327,6 +349,10 @@ pub(super) fn admit(
     definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog,
     limits: fsl_package_base::V2ReadLimits,
 ) -> std::result::Result<Admitted, AdmissionFailure> {
+    let read_storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        limits.read_storage_bytes,
+    );
     let manifest_bytes = read_file(intake, directory, "dependencies.json", true)?;
     let manifest = Manifest::read(&manifest_bytes).map_err(|error| {
         refusal(
@@ -479,9 +505,11 @@ pub(super) fn admit(
             definition_catalog,
             limits,
             budget.bounds(),
-            budget.storage(),
+            &read_storage,
         )
-        .map_err(|error| package_failure(intake, &file, error))?;
+        .map_err(|error| {
+            package_read_failure(intake, &file, error, budget.bounds(), &read_storage)
+        })?;
         if read.package().name() != package.identity {
             return Err(refusal(&file, "conflicting-definition", None, &package.identity).into());
         }
@@ -533,9 +561,17 @@ pub(super) fn admit(
         definition_catalog,
         limits,
         budget.bounds(),
-        budget.storage(),
+        &read_storage,
     )
-    .map_err(|error| package_failure(intake, "checked-package.json", error))?;
+    .map_err(|error| {
+        package_read_failure(
+            intake,
+            "checked-package.json",
+            error,
+            budget.bounds(),
+            &read_storage,
+        )
+    })?;
     let mut reachable = BTreeSet::new();
     let mut selected: Vec<_> = package.direct_dependencies().collect();
     while let Some(dependency) = selected.pop() {
