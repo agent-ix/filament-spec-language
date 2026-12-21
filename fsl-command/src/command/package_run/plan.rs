@@ -31,7 +31,7 @@ pub(super) fn prepare(
         plan_refusal,
         request::{read, Route},
     };
-    let route_bounds = super::super::route_bounds(
+    let route_bounds = fsl_replay_spine::route::route_bounds(
         overrides.accounting_over(fsl_replay_base::limits::default_value_limits()),
         cancel,
     );

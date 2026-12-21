@@ -9,6 +9,27 @@ use fsl_replay::spine::NativeRunResultError;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
+/// A typed bounded stop while rendering a plan result, or a report encoding
+/// failure that retains the native result error.
+pub(super) enum OutcomeFailure {
+    /// The bounded model based test result projection stopped or was refused.
+    Cause(super::super::RunCause),
+    /// A native result record could not be encoded.
+    Native(Box<NativeRunResultError>),
+}
+
+impl From<NativeRunResultError> for OutcomeFailure {
+    fn from(error: NativeRunResultError) -> Self {
+        Self::Native(Box::new(error))
+    }
+}
+
+impl From<Box<NativeRunResultError>> for OutcomeFailure {
+    fn from(error: Box<NativeRunResultError>) -> Self {
+        Self::Native(error)
+    }
+}
+
 /// The decision of a `measured` step (FSpec FR-409).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Decision {
@@ -256,7 +277,7 @@ pub fn dispositions(
     outcome: fsl_analyze::plan::PlanOutcome,
     package: &str,
     route_ctx: &fsl_eval::context::EvalContext<'_>,
-) -> Result<Vec<StepDisposition>, Box<NativeRunResultError>> {
+) -> Result<Vec<StepDisposition>, OutcomeFailure> {
     let mut output_owner = outcome.output_admission;
     outcome
         .dispositions
@@ -310,7 +331,7 @@ fn result_value(
     package: &str,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
     route_ctx: &fsl_eval::context::EvalContext<'_>,
-) -> Result<Value, Box<NativeRunResultError>> {
+) -> Result<Value, OutcomeFailure> {
     Ok(match result {
         PlanResult::PackageRefused {
             request_index,
@@ -373,16 +394,16 @@ fn result_value(
             json!({"refusal": {"code":code.code(), "cause":code.cause(),
                 "pointer":error.pointer(), "message":error.to_string()}})
         }
-        PlanResult::ModelBasedTest(record) => serde_json::to_value(
-            super::super::model_based_test::result_record(record, package)
-                .map_err(|_| {
-                    <serde_json::Error as serde::ser::Error>::custom(
-                        "the run selected no clause node",
-                    )
-                })
-                .map_err(NativeRunResultError::from)?,
-        )
-        .map_err(NativeRunResultError::from)?,
+        PlanResult::ModelBasedTest(record) => {
+            let projected = super::super::model_based_test::result_record(
+                record,
+                package,
+                route_ctx.bounds(),
+                route_ctx.builder(),
+            )
+            .map_err(OutcomeFailure::Cause)?;
+            serde_json::to_value(projected).map_err(NativeRunResultError::from)?
+        }
         PlanResult::NotRun {
             code,
             cause,

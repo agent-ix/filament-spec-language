@@ -415,7 +415,9 @@ impl RunError {
                     OutcomeDiagnostic::new(
                         Some(limit.kind().catalog_cause()),
                         Code::StageLimitExceeded.as_str(),
-                        limit.locus().map(OutcomeLocus::from),
+                        limit
+                            .locus()
+                            .map(|locus| OutcomeLocus::from(locus.clone())),
                         self.outcome_message(),
                     )
                     .with_details(Some(package_read_limit_details(limit, None))),

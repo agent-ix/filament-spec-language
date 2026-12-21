@@ -311,10 +311,11 @@ pub(super) fn run(
         catalog,
         &routed,
         settle,
+        &route_ctx,
         read,
         |run, _| {
             let package_name = run.package.package().name().to_owned();
-            let streamed = with_admitted_package_protocol_monitor(
+            let streamed: Result<MonitorSummary> = with_admitted_package_protocol_monitor(
                 run,
                 settle.negotiate,
                 settle.cancel,

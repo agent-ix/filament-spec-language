@@ -956,6 +956,7 @@ fn source_failure(
         }
         PlanReaderError::UnsupportedForm { location, .. } => location,
         PlanReaderError::UnsupportedResultDomain { location, .. } => location,
+        PlanReaderError::Stopped(stop) => return super::ctx_stop(ctx, stop.clone()),
         PlanReaderError::NotAPlan(_)
         | PlanReaderError::UnknownOperation(_)
         | PlanReaderError::PackageInput(_)

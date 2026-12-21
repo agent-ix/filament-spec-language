@@ -2,7 +2,7 @@
 //! FSpec FR-819: source-derived hybrid models for native plan proofs.
 
 use filament_checked::model::capability::Capability;
-use filament_exact::{CancelCause, Rational};
+use filament_exact::{CancelCause, Integer, Rational};
 use fsl_analyze::analyze::document::{ItemSelection, SettledRun, SubjectSelection};
 use fsl_analyze::hybrid_plan_adapter as adapter;
 use fsl_analyze::hybrid_plan_rendering::{self as rendering, ScheduledTransition};

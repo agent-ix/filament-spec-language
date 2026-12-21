@@ -380,7 +380,10 @@ pub(super) fn run_selected(
         .into_value();
         Some(
             outcome::dispositions(outcome, plan.package.as_str(), route_ctx)
-                .map_err(RunCause::clause_output)?,
+                .map_err(|error| match error {
+                    outcome::OutcomeFailure::Cause(cause) => cause,
+                    outcome::OutcomeFailure::Native(error) => RunCause::clause_output(*error),
+                })?,
         )
     } else {
         None

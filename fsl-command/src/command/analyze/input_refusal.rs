@@ -213,7 +213,7 @@ pub(in crate::command) fn package_input_refusal(
                     (fsl_foundation::Code::RuntimeInvariant, catalog.cause())
                 }
                 Err(fsl_package::SlotSelectionFailure::Stopped(stop)) => {
-                    return super::ctx_stop(route_ctx, stop);
+                    return crate::command::ctx_stop(route_ctx, stop);
                 }
                 Err(
                     fsl_package::SlotSelectionFailure::MissingNode(_)
@@ -398,7 +398,7 @@ pub(in crate::command) fn input_stop_cause(
         }
         Stop::ValueLimit { limit, bound, needed } => RunCause::AnalyzePackage {
             code: fsl_foundation::Code::StageLimitExceeded,
-            cause: Some(limit.catalog_cause().to_owned()),
+            cause: Some(limit.kind().catalog_cause().to_owned()),
             pointer: None,
             message: format!(
                 "stage_limit_exceeded: {} bound {bound} requires {needed:?}",
