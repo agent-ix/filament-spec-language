@@ -293,7 +293,7 @@ fn source_capacity_growth_remains_geometric_and_preserves_legacy_none<
     drop(admission);
     let mut legacy: Vec<u64> = Vec::new();
     assert!(reserve_source_capacity(
-        None::<&Rc<RefCell<<S::Operations as ProbabilityOperations>::Admission<'_>>>>,
+        None::<&Rc<RefCell<<S::Operations as ProbabilityOperations>::Admission<'_, 'static>>>>,
         &mut legacy,
         64
     )
