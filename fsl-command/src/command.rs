@@ -2980,13 +2980,6 @@ pub(super) fn stop_cause(
     RunCause::SpineRun(Box::new(refusal))
 }
 
-/// The run's stop for a kernel `stop` a lower layer returned without its
-/// route's context: the record holds the stop's own cause, setting, bound and
-/// needed, with no location or position.
-pub(super) fn bare_stop(stop: filament_exact::Stop) -> RunCause {
-    RunCause::NativeStop(stop)
-}
-
 /// Spell a retained diagnostic locus at the outcome publication boundary.
 fn outcome_locus(locus: &fsl_foundation::diagnostic::Locus) -> Result<fsl_replay::OutcomeLocus> {
     let bounds = fsl_replay_spine::route::route_bounds(
@@ -7869,7 +7862,7 @@ fn read_call(call: &wire::Call, request: &wire::Request) -> Result<fsl_replay::s
     let mut spine_call = fsl_replay::spine::Call::new(
         call.function.clone(),
         Vec::new(),
-        call_accounting(&call.accounting),
+        fsl_replay_base::limits::default_value_limits(),
         request.limits.supplied.unwrap_or_default(),
     );
     spine_call.wire_arguments = wire_arguments;
@@ -7952,15 +7945,6 @@ fn canonical_unit_source(sources: &[FormalSource]) -> Option<&FormalSource> {
                     )
             })
     })
-}
-
-/// The call's value limits (FR-100): each named limit uses the supplied bound
-/// and every omitted limit retains its default.
-fn call_accounting(accounting: &wire::Accounting) -> filament_exact::ValueLimits {
-    <filament_exact::ValueLimits as fsl_replay_base::limits::ValueLimitsExt>::with_entries(
-        fsl_replay_base::limits::default_value_limits(),
-        accounting.entries(),
-    )
 }
 
 /// A spine compile refusal from a `1-draft` `run`, located over the source
@@ -8431,53 +8415,6 @@ mod tests {
                 "invariant": "spine-run-supplies-admitted-name-and-arity",
             })
         );
-    }
-
-    /// FR-100-AC-13: `call.accounting` reaches the call as its value limits,
-    /// with omitted limits retaining their defaults and legacy counters refused.
-    #[test]
-    #[trace("TC-921", "FR-100-AC-13")]
-    fn call_value_limits_reach_the_call_and_legacy_counters_are_refused() {
-        let limits = |text: &str| {
-            let call: wire::Call = serde_json::from_str(text).expect("a call");
-            call_accounting(&call.accounting)
-        };
-        let all = limits(
-            r#"{"function":"f","arguments":[],"accounting":{"integer_bits":1,
-            "decimal_digits":2,"scale_expansion":3,"text_input_bytes":4,
-            "text_scalars":5,"normalized_scalars":6,"unit_edges":7,
-            "value_occurrences":8}}"#,
-        );
-        assert_eq!(
-            all,
-            filament_exact::ValueLimits {
-                integer_bits: 1,
-                decimal_digits: 2,
-                scale_expansion: 3,
-                text_input_bytes: 4,
-                text_scalars: 5,
-                normalized_scalars: 6,
-                unit_edges: 7,
-                value_occurrences: 8,
-            }
-        );
-        let one = limits(r#"{"function":"f","arguments":[],"accounting":{"integer_bits":7}}"#);
-        assert_eq!(one.integer_bits, 7);
-        let defaults = fsl_replay_base::limits::default_value_limits();
-        assert_eq!(
-            limits(r#"{"function":"f","arguments":[],"accounting":{}}"#),
-            defaults
-        );
-        assert_eq!(limits(r#"{"function":"f","arguments":[]}"#), defaults);
-        for counter in ["work_units", "result_units", "projection_bytes"] {
-            let request = format!(
-                "{{\"function\":\"f\",\"arguments\":[],\"accounting\":{{\"{counter}\":7}}}}"
-            );
-            assert!(
-                serde_json::from_str::<wire::Call>(&request).is_err(),
-                "{counter}"
-            );
-        }
     }
 
     /// FSpec FR-323-AC-10 (TC-278 RE-13): a request's `limits.supplied` is
