@@ -804,10 +804,10 @@ impl World {
         let fixture = FixtureContext::new();
         let clause = clause
             .checked_copy(fixture.bounds(), fixture.storage())
-            .expect("the hyper clause copies within fixture bounds");
+            .expect("the checked clause copies within route bounds");
         let evaluator_clause = clause
             .checked_copy(fixture.bounds(), fixture.storage())
-            .expect("the evaluator hyper clause copies within fixture bounds");
+            .expect("the evaluator clause copies within route bounds");
         let mut snapshots = BTreeMap::new();
         let initial = starts
             .iter()

@@ -951,6 +951,8 @@ fn assert_mapped_composite_refinement(
     ));
     assert_eq!(settled.record.label(), ResultLabel::Proved);
 
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let systems = open_systems(
         &subject.refinement,
         &subject.concrete,

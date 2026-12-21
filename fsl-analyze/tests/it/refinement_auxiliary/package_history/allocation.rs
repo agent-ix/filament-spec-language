@@ -97,8 +97,10 @@ fn assert_route(
     ));
     assert!(record.counterexample().is_none());
 
+    let checker_root = crate::route::TestRoot::new();
+    let mut checker_exec = checker_root.exec();
     let (checked, checker_denied) = fail_allocation(|| {
-        check_simulation_certificate(&replay.subject, certificate, &limits, &cancel)
+        check_simulation_certificate(&replay.subject, certificate, &limits, &mut checker_exec)
     });
     assert_eq!(checker_denied, denied);
     let checked = checked.expect("the independent checker reads the certificate");
@@ -167,7 +169,7 @@ fn assert_delivered_analysis(unit: &Unit, world: &World<'_>, body: &str, denied:
     let compile = json!({"format": "native-compile/1", "request": {
         "program": source["program"], "models": source["models"],
         "handoff": {"directory": HANDOFF, "package_name": "analyze-unit",
-            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}
+            "native_join": {"storage": 1_u64 << 24}}
     }});
     let compile = write("compile.json", compile.to_string().as_bytes());
     fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&compile))

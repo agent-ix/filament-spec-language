@@ -6,9 +6,9 @@ use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass};
 use filament_checked::model::capability::Capability;
 use filament_checked::model::state_clause::CheckedStateClause;
+use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass};
 #[cfg(test)]
 use fsl_analyze::analyze::Engines;
 use fsl_cst::token::Kind;
@@ -566,8 +566,7 @@ pub fn compile_unit(input: &UnitInput) -> Compilation {
         input.packages.iter().map(Vec::as_slice),
         &bounds,
         &storage,
-    )
-    else {
+    ) else {
         return Compilation::classified(RefinementClass::ToolFailure, Vec::new());
     };
     let parsed = match spine::parse(
@@ -582,13 +581,7 @@ pub fn compile_unit(input: &UnitInput) -> Compilation {
         Ok(parsed) => parsed.into_value(),
         Err(failure) => return classify_failure(failure),
     };
-    let models = match spine::select(
-        &parsed,
-        &packages,
-        Default::default(),
-        &bounds,
-        &storage,
-    ) {
+    let models = match spine::select(&parsed, &packages, Default::default(), &bounds, &storage) {
         Ok(models) => models.into_value(),
         Err(failure) => return classify_failure(failure),
     };

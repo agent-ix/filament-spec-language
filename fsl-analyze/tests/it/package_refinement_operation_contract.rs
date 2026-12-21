@@ -1020,15 +1020,13 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
     let fsl_analyze::contract_check::ContractOutcome::Refuted(_, wire) = outcome else {
         panic!("the initial mapping violation is refuted: {outcome:?}");
     };
-    let document: ContractCounterexampleDocument = serde_json::from_value(
-        wire.as_ref()
-            .as_ref()
-            .expect("the source-native counterexample serializes")
-            .clone(),
-    )
-    .expect("the source-native result carries a real contract document");
-    assert_eq!(document.obligation, ContractObligation::SimulationInitial);
-    assert_eq!(document.executions.len(), 1);
+    let document = wire
+        .as_ref()
+        .as_ref()
+        .expect("the source-native counterexample serializes");
+    assert_eq!(document["type"], "contract-counterexample");
+    assert_eq!(document["obligation"], ContractObligation::SimulationInitial.as_str());
+    assert_eq!(document["executions"].as_array().map(Vec::len), Some(1));
 
     // Both mappings and initial snapshots are genuine checked inputs. The
     // explicit data would replace the source bridge's required initial zero.
@@ -1687,12 +1685,11 @@ fn package_initial_contract<'a>(
     else {
         panic!("the package-only initial mapping violation stays refuted: {package_outcome:?}");
     };
-    serde_json::from_value::<ContractCounterexampleDocument>(
-        package_wire
-            .as_ref()
-            .as_ref()
-            .expect("the actual package counterexample wire")
-            .clone(),
-    )
-    .expect("the package's typed counterexample")
+    let document = package_wire
+        .as_ref()
+        .as_ref()
+        .expect("the actual package counterexample wire");
+    assert_eq!(document["type"], "contract-counterexample");
+    assert_eq!(document["obligation"], ContractObligation::SimulationInitial.as_str());
+    assert_eq!(document["executions"].as_array().map(Vec::len), Some(1));
 }
