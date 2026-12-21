@@ -41,7 +41,7 @@ fn ratio(item: &ItemExec<'_>, n: i64, d: i64) -> Q {
 fn built<'i, 'model, S: Scenario<'model>>(
     scenario: &mut S,
     index: usize,
-    item: &'i ItemExec<'i>,
+    item: &'i mut ItemExec<'i>,
 ) -> (ProbProduct, Option<Analysis>, ExactProbLimits) {
     let (request, claim, _) = scenario.fixture(index);
     let system = crate::exact_probabilistic::admit_in_scope(request, item, item.cancel())

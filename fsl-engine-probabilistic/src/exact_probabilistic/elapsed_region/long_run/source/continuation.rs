@@ -17,14 +17,14 @@ impl Source {
         reason = "Borrow the existing physical source, grid and original caller accounting owners."
     )]
     #[implements("FR-204-AC-44", "FR-204-AC-45", "FR-921-AC-33")]
-    pub fn mark_ready_source_locks<'i, N: ProbabilityOperations>(
+    pub fn mark_ready_source_locks<N: ProbabilityOperations>(
         &mut self,
         timed: &TimedSystem<'_, '_>,
         claim: fsl_semantics::source::ClaimRef<'_>,
         grid: &super::super::Grid,
         needed: &[bool],
         limits: &crate::exact_probabilistic::ExactProbLimits,
-        item: &'i ItemExec<'i>,
+        item: &mut ItemExec<'_>,
         operations: N,
     ) -> Result<bool, Error> {
         if needed.len() != self.positions.len() {

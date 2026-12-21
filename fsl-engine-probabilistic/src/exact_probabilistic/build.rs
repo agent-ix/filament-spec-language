@@ -9,7 +9,7 @@ use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError, Undecid
 use std::collections::{BTreeMap, VecDeque};
 
 use super::item::ItemExec;
-use super::route::ProbabilityOperations;
+use super::route::{ProbabilityFunding, ProbabilityOperations};
 use filament_checked::model::probabilistic::CheckedPredicate;
 use filament_checked::model::task::Workload;
 use filament_exact::{Cancel, Identifier, ObjectReference, Value, ValueType};
@@ -65,9 +65,9 @@ use crate::model_check::graph::{ProductStateId, RetainedGraph};
     "FR-196-AC-13"
 )]
 #[implements("FR-203-AC-29")]
-pub fn build_product<'i, N: ProbabilityOperations>(
+pub fn build_product<N: ProbabilityOperations>(
     request: ProductRequest<'_>,
-    item: &'i ItemExec<'i>,
+    item: &mut ItemExec<'_>,
     cancel: &Cancel,
     operations: N,
 ) -> Result<ProbBuild, ProductRefusal> {
@@ -76,9 +76,9 @@ pub fn build_product<'i, N: ProbabilityOperations>(
 
 /// Build a timed product through the region construction for route comparisons.
 #[cfg(feature = "test-support")]
-pub fn build_product_with_region_route<'i, N: ProbabilityOperations>(
+pub fn build_product_with_region_route<N: ProbabilityOperations>(
     request: ProductRequest<'_>,
-    item: &'i ItemExec<'i>,
+    item: &mut ItemExec<'_>,
     cancel: &Cancel,
     operations: N,
 ) -> Result<ProbBuild, ProductRefusal> {
@@ -96,9 +96,9 @@ pub fn build_product_with_region_route<'i, N: ProbabilityOperations>(
 /// The build spends the item's one state and edge visit count, so a later
 /// reading of the same item spends only what the build left (FR-203).
 #[implements("FR-203-AC-29")]
-pub fn build_retaining_monitor_in_scope<'i, N: ProbabilityOperations>(
+pub fn build_retaining_monitor_in_scope<N: ProbabilityOperations>(
     request: ProductRequest<'_>,
-    item: &'i ItemExec<'i>,
+    item: &mut ItemExec<'_>,
     cancel: &Cancel,
     operations: N,
 ) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), ProductRefusal> {
@@ -111,12 +111,77 @@ pub fn build_retaining_monitor_in_scope<'i, N: ProbabilityOperations>(
     }
 }
 
+/// Build a timed product through the caller's already admitted native owner.
+/// The same admission remains available to the caller after this synchronous
+/// build completes, including its spent visits and retained refusal state.
+#[implements("FR-203-AC-29")]
+pub fn build_retaining_monitor_with_admission<'call, 'owner, 'ctx, N: ProbabilityOperations>(
+    request: ProductRequest<'_>,
+    _identity: IdentityLimits,
+    admission: &'call mut N::Admission<'owner, 'ctx>,
+    operations: N,
+) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), BudgetedProductError>
+where
+    'ctx: 'owner,
+    'owner: 'call,
+    N: 'owner,
+{
+    let ProductRequest {
+        subject,
+        claim,
+        limits,
+    } = request;
+    let cancel = admission.cancel();
+    let system = {
+        let item = admission.item_mut();
+        admit_in_scope(subject.simulation, item, cancel)
+    }?;
+    let timed = TimedSystem::for_subject(&system, claim.subject(), &admission.item().ctx());
+    let timed = match timed {
+        Ok(timed) => timed,
+        Err(TimedSubjectRefusal::NoTimedModel { .. }) => {
+            return Err(crate::exact_probabilistic::product_fault(
+                "funded-admission-route-requires-timed-subject",
+            )
+            .into());
+        }
+        Err(TimedSubjectRefusal::Construction(stop)) => {
+            return Err(ProductRefusal::Expansion(stop).into());
+        }
+        Err(TimedSubjectRefusal::Cancelled(source)) => {
+            return Err(ProductRefusal::Stopped(
+                crate::exact_probabilistic::ProductStop::Cancelled(source),
+            )
+            .into());
+        }
+        Err(TimedSubjectRefusal::NotSimulated(refusal)) => {
+            return Err(ProductRefusal::NotSimulated(refusal).into());
+        }
+        Err(TimedSubjectRefusal::Unbounded { .. }) => {
+            return Err(crate::exact_probabilistic::product_fault(
+                "timed-clock-owners-have-universes",
+            )
+            .into());
+        }
+    };
+    let build = super::digital::build_with_admission(
+        &system,
+        timed,
+        claim,
+        &limits,
+        admission,
+        None,
+        operations,
+    )?;
+    Ok((build, None))
+}
+
 /// [`build_retaining_monitor_in_scope`] over a route the caller has already
 /// read (`region`), so that the time-lock search runs once per claim.
 #[implements("FR-203-AC-29")]
-pub fn build_retaining_monitor_routed<'i, N: ProbabilityOperations>(
+pub fn build_retaining_monitor_routed<N: ProbabilityOperations>(
     request: ProductRequest<'_>,
-    item: &'i ItemExec<'i>,
+    item: &mut ItemExec<'_>,
     region: bool,
     cancel: &Cancel,
     operations: N,
@@ -155,10 +220,10 @@ struct KeyPolicy {
 /// Retain the semantic monitor while every key is built under the item's
 /// bounds and builder storage.
 #[implements("FR-203-AC-29")]
-pub fn build_retaining_monitor_with_budget_in_scope<'i, N: ProbabilityOperations>(
+pub fn build_retaining_monitor_with_budget_in_scope<N: ProbabilityOperations>(
     request: ProductRequest<'_>,
     identity: IdentityLimits,
-    item: &'i ItemExec<'i>,
+    item: &mut ItemExec<'_>,
     cancel: &Cancel,
     operations: N,
 ) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), BudgetedProductError> {
@@ -168,10 +233,10 @@ pub fn build_retaining_monitor_with_budget_in_scope<'i, N: ProbabilityOperations
 
 /// Exercise the production budgeted builder without changing public requests.
 #[cfg(feature = "test-support")]
-pub fn build_product_with_key_budget<'i, N: ProbabilityOperations>(
+pub fn build_product_with_key_budget<N: ProbabilityOperations>(
     request: ProductRequest<'_>,
     identity: IdentityLimits,
-    item: &'i ItemExec<'i>,
+    item: &mut ItemExec<'_>,
     cancel: &Cancel,
     operations: N,
 ) -> Result<ProbBuild, BudgetedProductError> {
@@ -187,11 +252,14 @@ pub fn build_product_with_key_budget<'i, N: ProbabilityOperations>(
 /// admit, or the allowance cannot pay a reading admission makes.
 pub fn admit_in_scope<'a>(
     simulation: ModelSimulationRequest<'a>,
-    item: &ItemExec<'_>,
+    item: &mut ItemExec<'_>,
     cancel: &Cancel,
 ) -> Result<ModelSystem<'a>, ProductRefusal> {
     // The exclusive context borrow ends before a stop is recorded.
-    let admitted = ModelSystem::new_probability(simulation, &mut item.ctx_mut());
+    let admitted = {
+        let context = item.ctx_mut();
+        ModelSystem::new_probability(simulation, context)
+    };
     admitted.map_err(|failure| {
         if let Some(cause) = cancel.tripped() {
             return ProductRefusal::Stopped(ProductStop::Cancelled(cause));
@@ -659,7 +727,7 @@ struct Builder<'r, 'i, 'c, 'p> {
     plan: Plan<'c>,
     /// The horizon of a bounded event: the last position it reads.
     event_horizon: Option<u64>,
-    item: &'r ItemExec<'i>,
+    item: &'r mut ItemExec<'i>,
     reads: Reads<'c>,
     /// Each `over` binding, with the reference its predicates are read for.
     bindings: Vec<(Option<ModelInstance>, Option<ObjectReference>)>,
@@ -728,7 +796,7 @@ pub(super) fn lower_completion(
     product: &ProbProduct,
     omitted: Vec<(usize, OmittedEdge)>,
     observed_goals: &[usize],
-    item: &ItemExec<'_>,
+    sink_values: Option<(Q, Q, Rewards)>,
 ) -> Result<ProbProduct, Fail> {
     let mut completed = product.clone();
     if omitted.is_empty() && observed_goals.is_empty() {
@@ -790,16 +858,18 @@ pub(super) fn lower_completion(
     // when no source action is enabled. Bounded sinks already have decided
     // control and keep the acyclic representation used by backward induction.
     if unbounded {
-        completed.edges.push(ProbEdge {
-            from: ProbStateId(sink),
-            choice: ProductAction::TerminalStutter,
-            action: None,
-            draw: None,
-            to: ProbStateId(sink),
-            probability: item.one()?,
-            elapsed: item.zero()?,
-            rewards: item.boxed(Vec::new())?,
-        });
+        if let Some((one, zero, rewards)) = sink_values {
+            completed.edges.push(ProbEdge {
+                from: ProbStateId(sink),
+                choice: ProductAction::TerminalStutter,
+                action: None,
+                draw: None,
+                to: ProbStateId(sink),
+                probability: one,
+                elapsed: zero,
+                rewards,
+            });
+        }
     }
     Ok(completed)
 }
@@ -811,11 +881,28 @@ impl Builder<'_, '_, '_, '_> {
         match self.explore() {
             Ok(initial) => {
                 let partial = self.partial;
-                let item = self.item;
                 let omitted = std::mem::take(&mut self.omitted);
+                let lower_values = if partial
+                    && !omitted.is_empty()
+                    && matches!(&self.plan, Plan::Labels)
+                {
+                    Some((
+                        self.item
+                            .one()
+                            .map_err(|fail| BudgetedProductError::Product(fail.into()))?,
+                        self.item
+                            .zero()
+                            .map_err(|fail| BudgetedProductError::Product(fail.into()))?,
+                        self.item
+                            .boxed(Vec::new())
+                            .map_err(|fail| BudgetedProductError::Product(fail.into()))?,
+                    ))
+                } else {
+                    None
+                };
                 let (product, monitor) = self.finish(initial);
                 let build = if partial {
-                    let lower_product = lower_completion(&product, omitted, &[], item)
+                    let lower_product = lower_completion(&product, omitted, &[], lower_values)
                         .map_err(|fail| BudgetedProductError::Product(fail.into()))?;
                     ProbBuild::Partial {
                         product,
@@ -849,7 +936,7 @@ impl Builder<'_, '_, '_, '_> {
         let mut starts = Vec::new();
         let initial = self
             .system
-            .try_initial(&mut self.item.ctx_mut())
+            .try_initial(self.item.ctx_mut())
             .map_err(ProductRefusal::Expansion)?;
         for (position, state) in initial.into_iter().enumerate() {
             let at = u32::try_from(position)
@@ -1033,7 +1120,7 @@ impl Builder<'_, '_, '_, '_> {
             .collect();
         let readings = self
             .system
-            .state_predicates(state, &predicates, &mut self.item.ctx_mut());
+            .state_predicates(state, &predicates, self.item.ctx_mut());
         self.poll()?;
         let readings = readings.map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop)))?;
         let mut truths = Vec::with_capacity(readings.len());
@@ -1694,12 +1781,12 @@ impl Builder<'_, '_, '_, '_> {
                             model,
                             workload,
                             policy.identity,
-                            &mut self.item.ctx_mut(),
+                            self.item.ctx_mut(),
                         )
                         .map_err(Self::expansion_error),
                     None => self
                         .system
-                        .weighted_steps(model, workload, &mut self.item.ctx_mut())
+                        .weighted_steps(model, workload, self.item.ctx_mut())
                         .map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop))),
                 };
                 self.poll().map_err(SweptStop::Halt)?;
@@ -1728,11 +1815,11 @@ impl Builder<'_, '_, '_, '_> {
                 let result = match self.key_policy {
                     Some(policy) => self
                         .system
-                        .actions_with_budget(model, policy.identity, &mut self.item.ctx_mut())
+                        .actions_with_budget(model, policy.identity, self.item.ctx_mut())
                         .map_err(Self::expansion_error),
                     None => self
                         .system
-                        .actions(model, &mut self.item.ctx_mut())
+                        .actions(model, self.item.ctx_mut())
                         .map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop))),
                 };
                 self.poll().map_err(SweptStop::Halt)?;
@@ -1859,12 +1946,12 @@ impl Builder<'_, '_, '_, '_> {
                     model,
                     workload,
                     policy.identity,
-                    &mut self.item.ctx_mut(),
+                    self.item.ctx_mut(),
                 )
                 .map_err(Self::expansion_error),
             None => self
                 .system
-                .weighted_steps(model, workload, &mut self.item.ctx_mut())
+                .weighted_steps(model, workload, self.item.ctx_mut())
                 .map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop))),
         };
         self.poll()?;
@@ -1922,11 +2009,11 @@ impl Builder<'_, '_, '_, '_> {
         let result = match self.key_policy {
             Some(policy) => self
                 .system
-                .actions_with_budget(model, policy.identity, &mut self.item.ctx_mut())
+                .actions_with_budget(model, policy.identity, self.item.ctx_mut())
                 .map_err(Self::expansion_error),
             None => self
                 .system
-                .actions(model, &mut self.item.ctx_mut())
+                .actions(model, self.item.ctx_mut())
                 .map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop))),
         };
         self.poll()?;
@@ -2150,11 +2237,11 @@ impl Builder<'_, '_, '_, '_> {
 ///
 /// [`ProductRefusal`] when the subject does not admit or is not timed.
 #[cfg(feature = "test-support")]
-pub fn probe_deep_window_keys<'i, N: ProbabilityOperations>(
+pub fn probe_deep_window_keys<N: ProbabilityOperations>(
     request: ProductRequest<'_>,
     depth: usize,
     sorted: bool,
-    item: &'i ItemExec<'i>,
+    item: &mut ItemExec<'_>,
     cancel: &Cancel,
     operations: N,
 ) -> Result<super::digital::WindowKeyProbe, ProductRefusal> {

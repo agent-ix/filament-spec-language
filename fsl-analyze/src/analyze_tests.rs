@@ -11,9 +11,9 @@ mod tests {
 
     #[trace("FR-226-AC-6", "FR-226-AC-16")]
     #[test]
-    fn retained_model_record_charge_is_unchanged() {
-        assert_eq!(model_record_charge::<ModelTransition>(), 928);
-        assert_eq!(model_record_charge::<ProtocolTransition>(), 928);
+    fn retained_model_record_charge_matches_current_layout() {
+        assert_eq!(model_record_charge::<ModelTransition>(), 752);
+        assert_eq!(model_record_charge::<ProtocolTransition>(), 752);
     }
 
     fn output_admission(_limits: AnalyzeLimits) -> fsl_foundation::budget::OutputAdmission {

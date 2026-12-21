@@ -47,7 +47,7 @@ fn long_run_document(
     components: Vec<LongRunProbabilityComponent>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &ItemExec<'_>,
+    exec: &mut ItemExec<'_>,
 ) -> Result<LongRunProbabilityDocument, ProbabilityDocumentError> {
     let (document, weight) = document(
         system, claim, item, values, components, limits, cancel, exec,
@@ -76,7 +76,7 @@ fn weighted_long_run_document(
     components: Vec<LongRunProbabilityComponent>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &ItemExec<'_>,
+    exec: &mut ItemExec<'_>,
 ) -> Result<WeightedLongRunProbabilityDocument, ProbabilityDocumentError> {
     let (certificate, weight) = document(
         system, claim, item, values, components, limits, cancel, exec,
@@ -110,7 +110,7 @@ fn document(
     components: Vec<LongRunProbabilityComponent>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &ItemExec<'_>,
+    exec: &mut ItemExec<'_>,
 ) -> Result<
     (
         LongRunProbabilityDocument,
@@ -154,7 +154,6 @@ fn document(
         cancel,
         &mut Scope {
             item: exec,
-            exec: &mut exec.ctx_mut(),
             storage: &mut storage,
         },
     )?;
@@ -255,7 +254,7 @@ impl Reading for Keys<'_, '_> {
         binding: Option<&ObjectReference>,
     ) -> Result<Vec<u8>, ProbabilityDocumentError> {
         model_graph::poll(self.cancel)?;
-        let exec: &EvalContext<'_> = scope.exec;
+        let exec = scope.item.ctx();
         let key = self
             .system
             .state_key_bytes_with_budget(state, self.identity, exec)

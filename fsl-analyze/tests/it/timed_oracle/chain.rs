@@ -219,7 +219,7 @@ fn qsl4565_given_numeric_values_preserve_the_delay_law() {
         let cancel = Cancel::new();
         let root = crate::route::TestRoot::with_cancel(&cancel);
         let limits = ExactProbLimits::default();
-        let item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(
+        let mut item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(
             root.exec(),
             limits.max_state_edge_visits,
         );
@@ -232,7 +232,7 @@ fn qsl4565_given_numeric_values_preserve_the_delay_law() {
                 claim: crate::claims::claim_ref(world.package.checker_record(), "Late"),
                 limits,
             },
-            &item,
+            &mut item,
             &cancel,
             crate::prob_world::native_operations::NativeProbabilityOperations,
         )
@@ -647,7 +647,7 @@ fn qsl4600_given_race_charges_storage_in_the_checker() {
     let stopped = rebuilt(least_storage - 1);
     assert!(
         matches!(
-            stopped,
+            &stopped,
             Err(ProbabilityDocumentError::Stopped(record))
                 if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
                     && record.setting == Some("exact_prob.storage_bytes")

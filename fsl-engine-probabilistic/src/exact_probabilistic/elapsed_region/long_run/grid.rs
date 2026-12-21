@@ -56,7 +56,6 @@ pub fn derive<'fund>(
     limits: &ExactProbLimits,
     budget: &mut impl ProbabilityFunding<'fund>,
 ) -> Result<Grid, Error> {
-    let item = budget.item();
     let ProbForm::LongRunFraction {
         predicate,
         weight: Some(Weighting::Delay),
@@ -71,8 +70,14 @@ pub fn derive<'fund>(
             limits.max_clocks,
         ));
     }
-    let compared = timed.compared_constraints_with_budget(&item.ctx());
-    let mut constraints = compared.map_err(|error| budget.refusal(error))?;
+    let compared = {
+        let item = budget.item();
+        timed.compared_constraints_with_budget(&item.ctx())
+    };
+    let mut constraints = match compared {
+        Ok(constraints) => constraints,
+        Err(error) => return Err(Error::Document(budget.refusal(error))),
+    };
     for part in predicate.clock_parts().into_iter().flatten() {
         budget.poll().map_err(|_| denied(budget))?;
         budget
@@ -102,7 +107,10 @@ pub fn derive<'fund>(
                 limits.max_rational_bits,
             ));
         }
-        scale = lcm(item, &scale, value.denominator())?;
+        scale = {
+            let item = budget.item();
+            lcm(item, &scale, value.denominator())?
+        };
         if scale
             .to_u64()
             .is_none_or(|factor| factor > limits.max_clock_scale)
@@ -148,15 +156,23 @@ pub fn derive<'fund>(
         if atom.bound().numerator().is_negative() {
             continue;
         }
-        let value = super::super::super::units(item, atom.bound(), scale)?
+        let value = {
+            let item = budget.item();
+            super::super::super::units(item, atom.bound(), scale)?
+        }
             .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
         let target = largest
             .get_mut(atom.clock().index())
             .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
         *target = (*target).max(value);
     }
-    let raised = timed.raise_clock_caps_with_budget(&mut largest, &item.ctx());
-    raised.map_err(|error| budget.refusal(error))?;
+    let raised = {
+        let item = budget.item();
+        timed.raise_clock_caps_with_budget(&mut largest, &item.ctx())
+    };
+    if let Err(error) = raised {
+        return Err(Error::Document(budget.refusal(error)));
+    }
     budget
         .reserve_storage(super::super::storage_bytes(
             timed

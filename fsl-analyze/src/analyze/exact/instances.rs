@@ -39,13 +39,16 @@ use super::{
 #[implements("FR-204-AC-46", "FSpec-FR-411-AC-12")]
 #[implements("FR-204-AC-59")]
 #[implements("FR-621-AC-37")]
-pub(super) fn run<'a>(
+pub(super) fn run<'borrow, 'ctx>(
     request: ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &'a ItemExec<'a>,
+    exec: &'borrow mut ItemExec<'ctx>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
-) -> EngineReport {
+) -> EngineReport
+where
+    'ctx: 'borrow,
+{
     let claim = request.claim;
     let simulation = request.subject.simulation.clone();
     let source_probabilistic = simulation.input.source_probabilistic;
@@ -82,7 +85,7 @@ pub(super) fn run<'a>(
     let admitted = if delay_window {
         crate::exact_probabilistic::admit_in_scope(simulation, exec, cancel)
     } else {
-        ModelSystem::new(simulation, &mut exec.ctx_mut()).map_err(ProductRefusal::Admission)
+        ModelSystem::new(simulation, exec.ctx_mut()).map_err(ProductRefusal::Admission)
     };
     if let Some(cause) = cancel.tripped() {
         return settled(ExactProbBuildIssue::Cancelled(cause), subject, exec);
@@ -135,14 +138,6 @@ pub(super) fn run<'a>(
     };
     let claims = source_probabilistic.claims();
     if crate::exact_probabilistic::is_window_claim(claim) {
-        let window_failure = |error| {
-            if delay_window && matches!(&error, fsl_replay::ProbabilityDocumentError::Limit { .. })
-            {
-                build_refusal(ProductRefusal::Document(Box::new(error)), subject, exec)
-            } else {
-                failure(error, &limits, subject, exec)
-            }
-        };
         let generated = match on_each_window_document(
             &system,
             claim,
@@ -158,7 +153,13 @@ pub(super) fn run<'a>(
                 return build_refusal(refusal, subject, exec);
             }
             Err(WindowDocumentFailure::Document(error)) => {
-                return window_failure(error);
+                return if delay_window
+                    && matches!(&error, fsl_replay::ProbabilityDocumentError::Limit { .. })
+                {
+                    build_refusal(ProductRefusal::Document(Box::new(error)), subject, exec)
+                } else {
+                    failure(error, &limits, subject, exec)
+                };
             }
         };
         let checked = checker.check_document_as(
@@ -169,6 +170,15 @@ pub(super) fn run<'a>(
             accounting::document(accounting, document_limits),
             cancel,
         );
+        let window_failure = |error| {
+            if delay_window
+                && matches!(&error, fsl_replay::ProbabilityDocumentError::Limit { .. })
+            {
+                build_refusal(ProductRefusal::Document(Box::new(error)), subject, exec)
+            } else {
+                failure(error, &limits, subject, exec)
+            }
+        };
         let checked = match checked {
             Err(error @ fsl_replay::ProbabilityDocumentError::Limit { .. }) if delay_window => {
                 return window_failure(error);
@@ -690,16 +700,19 @@ fn reset_certificate(
     reason = "each parameter is a distinct input of this one call; a bundling struct would only rename them"
 )]
 #[implements("FR-204-AC-57", "FR-286-AC-31", "FR-621-AC-33", "FR-621-AC-37")]
-fn on_each_window_document<'a>(
+fn on_each_window_document<'borrow, 'ctx>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     item: &fsl_package_base::ObligationIdentity,
     limits: &crate::exact_probabilistic::ExactProbLimits,
     document_limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &'a ItemExec<'a>,
+    exec: &'borrow mut ItemExec<'ctx>,
     accounting: &mut accounting::Capture,
-) -> Result<WindowDocument, WindowDocumentFailure> {
+) -> Result<WindowDocument, WindowDocumentFailure>
+where
+    'ctx: 'borrow,
+{
     let Some(value_type) = claim.activation().value_type() else {
         return Err(WindowDocumentFailure::Document(
             fsl_replay::ProbabilityDocumentError::Unsupported,
@@ -747,7 +760,7 @@ fn on_each_window_document<'a>(
     let mut roots = Vec::new();
     let mut witness_roots = Vec::new();
     let initials = timed
-        .initial(&mut exec.ctx_mut())
+        .initial(exec.ctx_mut())
         .map_err(|stop| WindowDocumentFailure::Product(ProductRefusal::Expansion(stop)))?;
     for (initial_index, initial) in initials.into_iter().enumerate() {
         let initial_index = u32::try_from(initial_index).map_err(|_| {

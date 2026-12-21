@@ -1342,10 +1342,10 @@ fn probabilistic_on_each_product_preserves_multi_initial_keys() {
     let origin_world = World::new(&prob_world::link(EVENTUALLY));
     let root = TestRoot::with_cancel(&cancel);
     let limits = ExactProbLimits::default();
-    let origin_exec = ItemExec::new(root.exec(), limits.max_state_edge_visits);
+    let mut origin_exec = ItemExec::new(root.exec(), limits.max_state_edge_visits);
     let origin_product = match build_product(
         origin_world.request("Eventually", ModelCheckLimits::default()),
-        &origin_exec,
+        &mut origin_exec,
         &cancel,
         crate::prob_world::native_operations::NativeProbabilityOperations,
     ) {

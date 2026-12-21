@@ -121,16 +121,21 @@ pub struct Analysis {
 
 /// Build the symbolic elapsed product and its complete source continuation.
 #[implements("FR-877-AC-7", "FR-877-AC-8", "FR-877-AC-14")]
-pub fn build<'s, 'a, 'i, N: ProbabilityOperations>(
+pub fn build<'s, 'a, 'borrow, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
     claim: fsl_semantics::source::ClaimRef<'_>,
     limits: &ExactProbLimits,
     region: bool,
     operations: N,
-    item: &'i ItemExec<'i>,
-) -> Result<(ProbBuild, Option<Analysis>), ProductRefusal> {
-    match configured(system, timed, claim, limits, item, Some(region), operations)?.run_symbolic() {
+    item: &'borrow mut ItemExec<'_>,
+) -> Result<(ProbBuild, Option<Analysis>), ProductRefusal>
+where
+    N: 'borrow,
+{
+    let result = configured(system, timed, claim, limits, item, Some(region), operations)?
+        .run_symbolic();
+    match result {
         Err(shape @ ProductRefusal::TimedFormShape { .. }) => {
             match lattice_undefined(system, claim, limits, item, Some(region), operations)? {
                 Some(undefined) => Ok((undefined, None)),
@@ -694,10 +699,17 @@ fn traversal_sorted_find<'fund>(
     Ok(Err(lower))
 }
 
-impl<'r, 'a, 'c, 'fund, N: ProbabilityOperations> Builder<'r, 'a, 'c, 'fund, N> {
+impl<'r, 'a, 'c, 'setup, 'call, 'owner, 'ctx, N: ProbabilityOperations + 'owner>
+    Builder<'r, 'a, 'c, 'setup, 'call, 'owner, 'ctx, N>
+where
+    'call: 'setup,
+    'owner: 'call,
+    'ctx: 'setup,
+    'ctx: 'owner,
+{
     #[implements("FR-877-AC-7", "FR-877-AC-8", "FR-877-AC-10", "FR-877-AC-20")]
     pub(super) fn run_symbolic(mut self) -> Result<(ProbBuild, Option<Analysis>), ProductRefusal> {
-        let source = match SourceGraph::build(&self) {
+        let source = match SourceGraph::build(&mut self) {
             Ok(source) => Rc::new(source),
             Err(Halt::Refusal(refusal)) => return Err(refusal),
             Err(Halt::Undefined(path)) => return Ok((ProbBuild::Undefined(*path), None)),
@@ -755,26 +767,32 @@ impl<'r, 'a, 'c, 'fund, N: ProbabilityOperations> Builder<'r, 'a, 'c, 'fund, N> 
         let state = &packed;
         let region = self.region_of(state)?.reset(self.caps.len(), 0);
         let target = self.state_in(&region, state)?;
-        let item = self.item;
-        let taken = TraceStep {
-            choice_source: None,
-            choice: Some(ProductAction::TerminalStutter),
-            action: None,
-            draw: None,
-            probability: item.one()?,
-            elapsed_ticks: 0,
-            chain: Vec::new(),
+        let taken = {
+            let item = self.item();
+            TraceStep {
+                choice_source: None,
+                choice: Some(ProductAction::TerminalStutter),
+                action: None,
+                draw: None,
+                probability: item.one()?,
+                elapsed_ticks: 0,
+                chain: Vec::new(),
+            }
         };
         let target = self.arrive(at, target, 0, &[], Some(&taken), planned, |_| false)?;
         crate::exact_probabilistic::observe_edge_construction();
-        let zero_rewards = item.kernel(self.system.zero_rewards(&item.ctx()))?;
+        let (probability, rewards) = {
+            let item = self.item();
+            let zero_rewards = item.kernel(self.system.zero_rewards(&item.ctx()))?;
+            (item.one()?, item.boxed(zero_rewards)?)
+        };
         Ok(Planned {
             choice: ProductAction::TerminalStutter,
             action: None,
             draw: None,
             target,
-            probability: item.one()?,
-            rewards: item.boxed(zero_rewards)?,
+            probability,
+            rewards,
             elapsed_ticks: 0,
             step: Some(taken),
             zero_delay: true,
@@ -793,7 +811,7 @@ impl<'r, 'a, 'c, 'fund, N: ProbabilityOperations> Builder<'r, 'a, 'c, 'fund, N> 
         }
         let mut moved = self.reset_source_clock(at, state, planned)?;
         moved.choice = ProductAction::PostState(Box::new(moved.target.key.clone()));
-        super::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
+        super::reserve_source_capacity(super::item_owner_admission(&self.owner), planned, 1)?;
         planned.push(moved);
         Ok(())
     }
@@ -879,7 +897,7 @@ mod scenario_support {
 
     /// An item whose builder storage holds at most `bytes`, so any growth a
     /// view asks for beyond it is a storage stop naming that bound.
-    pub(super) fn limited(bytes: u64, cancel: Cancel) -> &'static ItemExec<'static> {
+    pub(super) fn limited(bytes: u64, cancel: Cancel) -> &'static mut ItemExec<'static> {
         let bounds: &'static Bounds = Box::leak(Box::new(Bounds::new(fixture::LIMITS, cancel)));
         Box::leak(Box::new(ItemExec::new(
             EvalContext::route_root(

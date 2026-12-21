@@ -10,24 +10,24 @@ use fsl_replay::{
 
 #[implements("FR-196-AC-15", "FR-204-AC-46", "FSpec-FR-725-AC-15")]
 #[implements("FR-204-AC-45")]
-fn denominator<'item: 'exec, 'exec>(
+fn denominator(
     part: &mut ConditionalPart,
     identity: fsl_package_base::ObligationIdentity,
     timed: &TimedSystem<'_, '_>,
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
-    candidate: &mut CandidateBudget<'item, 'exec>,
-    exec: &'item ItemExec<'exec>,
+    candidate: &mut CandidateBudget,
+    exec: &mut ItemExec<'_>,
 ) -> Result<ProbabilityCertificateDocument, Failure> {
     let count = part.post.states.len();
-    candidate.reserve(count.saturating_mul(std::mem::size_of::<Option<Rational>>()))?;
+    candidate.reserve(exec, count.saturating_mul(std::mem::size_of::<Option<Rational>>()))?;
     let mut terminal = std::iter::repeat_with(|| None)
         .take(count)
         .collect::<Vec<_>>();
-    let mut committed = filled_mask(count, false, candidate)?;
+    let mut committed = filled_mask(count, false, candidate, exec)?;
     let mut targets = Vec::new();
     for (at, original) in part.original.iter().copied().enumerate() {
-        candidate.poll()?;
+        candidate.poll(exec).map_err(|_| candidate.denied())?;
         let active = part.source.active(state(&part.source.product, original)?);
         if active || !part.can_activate[original] {
             terminal[at] = Some(match if active { exec.one() } else { exec.zero() } {
@@ -46,8 +46,10 @@ fn denominator<'item: 'exec, 'exec>(
                 .certificate_state
                 .as_ref()
                 .ok_or(ProbabilityDocumentError::Malformed)?;
-            candidate
-                .reserve(key.as_bytes().len() + std::mem::size_of::<ProbabilityProductKey>())?;
+            candidate.reserve(
+                exec,
+                key.as_bytes().len() + std::mem::size_of::<ProbabilityProductKey>(),
+            )?;
             targets.push(key.clone());
         }
     }
@@ -78,19 +80,20 @@ fn denominator<'item: 'exec, 'exec>(
     );
     part.post.decided = decided;
     let ranks = ranks?;
-    candidate.reserve(count.saturating_mul(
+    candidate.reserve(exec, count.saturating_mul(
         std::mem::size_of::<ExactProbabilityValue>()
             + std::mem::size_of::<(ProbabilityProductKey, u64)>(),
     ))?;
     let mut values = Vec::with_capacity(count);
     let mut ranking = Vec::with_capacity(count);
     for at in part.post.ids() {
-        candidate.poll()?;
+        candidate.poll(exec).map_err(|_| candidate.denied())?;
         let ExtRational::Finite(value) = &solved.values[at.index()] else {
             return Err(ProbabilityDocumentError::Malformed.into());
         };
         let row = document::value_row(&part.post, at, value, candidate, exec)?;
         candidate.reserve(
+            exec,
             row.state.as_bytes().len() + std::mem::size_of::<(ProbabilityProductKey, u64)>(),
         )?;
         ranking.push((
@@ -134,7 +137,7 @@ fn denominator<'item: 'exec, 'exec>(
 #[implements("FR-196-AC-15", "FR-204-AC-46", "FSpec-FR-725-AC-15")]
 #[implements("FSpec-FR-421-AC-19")]
 #[implements("FR-204-AC-45")]
-pub(super) fn prepare<'item: 'exec, 'exec>(
+pub(super) fn prepare(
     originals: Vec<(kernel::Source, Option<ObjectReference>, ObjectReference)>,
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -142,8 +145,8 @@ pub(super) fn prepare<'item: 'exec, 'exec>(
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
     document_limits: ProbabilityDocumentLimits,
-    candidate: &mut CandidateBudget<'item, 'exec>,
-    exec: &'item ItemExec<'exec>,
+    candidate: &mut CandidateBudget,
+    exec: &mut ItemExec<'_>,
     accounting: &mut accounting::Capture,
 ) -> Result<(Vec<ConditionalPart>, GeneralLongRunDocument), Failure> {
     let identity = crate::engine_kernel::claim_identity::claim_identity(claim)
@@ -173,14 +176,14 @@ pub(super) fn prepare<'item: 'exec, 'exec>(
             objective,
             accounting,
         )?;
-        let active = phase_mask(&source, candidate)?;
-        let can_activate = predecessors(&source.product, active, candidate)?;
+        let active = phase_mask(&source, candidate, exec)?;
+        let can_activate = predecessors(&source.product, active, candidate, exec)?;
         if source.residual_choice {
             return Err(Failure::Unavailable);
         }
-        let all = filled_mask(source.product.states.len(), true, candidate)?;
-        let (post, original, mapped) = project(&source.product, &all, candidate)?;
-        candidate.reserve(std::mem::size_of::<ConditionalPart>())?;
+        let all = filled_mask(source.product.states.len(), true, candidate, exec)?;
+        let (post, original, mapped) = project(&source.product, &all, candidate, exec)?;
+        candidate.reserve(exec, std::mem::size_of::<ConditionalPart>())?;
         let mut part = ConditionalPart {
             source,
             reference,
@@ -203,7 +206,7 @@ pub(super) fn prepare<'item: 'exec, 'exec>(
             exec,
         )?;
         for (_, _, root) in &part.source.product.initial {
-            candidate.poll()?;
+            candidate.poll(exec).map_err(|_| candidate.denied())?;
             let original = part.mapped[root.index()].ok_or(ProbabilityDocumentError::Malformed)?;
             let key = part.post.states[original]
                 .certificate_state
@@ -232,6 +235,7 @@ pub(super) fn prepare<'item: 'exec, 'exec>(
                 return Err(UnboundedError::MaxRationalBits.into());
             }
             candidate.reserve(
+                exec,
                 std::mem::size_of::<(ProbStateId, Rational)>()
                     + crate::analyze::exact::candidate::rational_bytes(&quotient),
             )?;
@@ -272,8 +276,10 @@ pub(super) fn prepare<'item: 'exec, 'exec>(
                     .certificate_state
                     .as_ref()
                     .ok_or(ProbabilityDocumentError::Malformed)?;
-                candidate
-                    .reserve(key.as_bytes().len() + std::mem::size_of::<ProbabilityProductKey>())?;
+                candidate.reserve(
+                    exec,
+                    key.as_bytes().len() + std::mem::size_of::<ProbabilityProductKey>(),
+                )?;
                 outer.certificate.predicate_states.push(key.clone());
             }
         }
@@ -301,7 +307,7 @@ pub(super) fn prepare<'item: 'exec, 'exec>(
         outer.conditional = Some(ProbabilityConditional::Vacuous);
         return Ok((parts, outer));
     }
-    let mut borrowed = scalar_buffer(parts.len(), candidate)?;
+    let mut borrowed = scalar_buffer(parts.len(), candidate, exec)?;
     for part in &parts {
         borrowed.push((
             &part.post,

@@ -566,13 +566,13 @@ fn a_storage_stop_while_reading_the_cyclic_subject_names_the_storage_budget() {
     request.limits.document.storage_bytes = short;
     let limits = request.limits;
     let root = TestRoot::new();
-    let item_exec = fsl_analyze::exact_probabilistic::ItemExec::new(
+    let mut item_exec = fsl_analyze::exact_probabilistic::ItemExec::new(
         root.exec(),
         limits.max_state_edge_visits,
     );
     let ProbBuild::Built(product) = build_product(
         request,
-        &item_exec,
+        &mut item_exec,
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     )
