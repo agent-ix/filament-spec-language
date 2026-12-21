@@ -17,9 +17,7 @@ use fsl_replay::spine::{
     RouteResult,
 };
 use ix_trace_rs::implements;
-use serde::de::Error as _;
-use serde::ser::Error as _;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
 /// The marker of [`WireFormat::RefinementTransferResult`].
@@ -31,8 +29,7 @@ impl FormatMarker for RefinementTransferMarker {
 }
 
 /// The `native-refinement-transfer-result/1` document.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RefinementTransferDocument {
     /// The document's catalog label.
     pub format: Label<RefinementTransferMarker>,
@@ -44,25 +41,12 @@ impl Labelled for RefinementTransferDocument {
     const FORMAT: WireFormat = WireFormat::RefinementTransferResult;
 }
 
-fn write_node<S: Serializer>(node: &NodeKey, serializer: S) -> Result<S::Ok, S::Error> {
-    node_key_to_json(node)
-        .map_err(S::Error::custom)?
-        .serialize(serializer)
-}
-
-fn read_node<'de, D: Deserializer<'de>>(decoder: D) -> Result<NodeKey, D::Error> {
-    let value = serde_json::Value::deserialize(decoder)?;
-    node_key_from_json(&value).map_err(D::Error::custom)
-}
-
 /// The refinement the transfers follow from.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RefinementFact {
     /// The refinement's name.
     pub name: String,
     /// The refinement declaration node.
-    #[serde(serialize_with = "write_node", deserialize_with = "read_node")]
     pub node: NodeKey,
     /// FSpec FR-820's step-for-step fact.
     pub step_for_step: StepForStep,
@@ -136,6 +120,65 @@ pub struct RefinementTransferRecord {
     pub refinement: RefinementFact,
     /// The transfers, in selection order.
     pub transfers: Vec<Transfer>,
+}
+
+/// A bounded wire conversion failure. Kernel Stops stay typed across the
+/// document boundary; JSON encoding failures remain distinct.
+#[derive(Debug, thiserror::Error)]
+pub enum BoundedWireError {
+    /// The bounded node projection stopped.
+    #[error("bounded wire conversion stopped")]
+    Stopped(#[source] filament_exact::Stop),
+    /// The private DTO could not be encoded as JSON.
+    #[error("wire DTO could not be encoded: {0}")]
+    Json(#[from] serde_json::Error),
+}
+
+#[derive(Serialize)]
+#[serde(deny_unknown_fields)]
+struct RefinementTransferDto<'a> {
+    format: &'a Label<RefinementTransferMarker>,
+    refinement_transfer: RefinementTransferRecordDto<'a>,
+}
+
+#[derive(Serialize)]
+#[serde(deny_unknown_fields)]
+struct RefinementTransferRecordDto<'a> {
+    refinement: RefinementFactDto<'a>,
+    transfers: &'a [Transfer],
+}
+
+#[derive(Serialize)]
+#[serde(deny_unknown_fields)]
+struct RefinementFactDto<'a> {
+    name: &'a str,
+    node: &'a serde_json::Value,
+    step_for_step: &'a StepForStep,
+}
+
+impl RefinementTransferDocument {
+    /// Build the result JSON while projecting the structural node key under
+    /// the caller's bounded context.
+    pub fn to_json_bounded(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<serde_json::Value, BoundedWireError> {
+        let node = node_key_to_json(&self.refinement_transfer.refinement.node, bounds, storage)
+            .map_err(BoundedWireError::Stopped)?;
+        serde_json::to_value(RefinementTransferDto {
+            format: &self.format,
+            refinement_transfer: RefinementTransferRecordDto {
+                refinement: RefinementFactDto {
+                    name: &self.refinement_transfer.refinement.name,
+                    node: &node,
+                    step_for_step: &self.refinement_transfer.refinement.step_for_step,
+                },
+                transfers: &self.refinement_transfer.transfers,
+            },
+        })
+        .map_err(BoundedWireError::Json)
+    }
 }
 
 /// Read the result of a refinement-transfer run: its own document, or the
