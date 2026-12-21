@@ -773,9 +773,14 @@ fn an_exhausted_integer_bit_bound_propagates_stop() {
     let failure = match refusal {
         MonitorRefusal::Admission { position: 0, failure } => failure,
         MonitorRefusal::Admission {
-            failure: fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
+            failure,
             ..
-        } => std::panic::panic_any(stop),
+        } => match *failure {
+            fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
+                std::panic::panic_any(stop)
+            }
+            other => panic!("the first position carries the value-limit stop: {other:?}"),
+        },
         other => panic!("the first position carries the value-limit stop: {other:?}"),
     };
     assert!(matches!(
