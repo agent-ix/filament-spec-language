@@ -405,6 +405,7 @@ impl PackageSourceMap {
     /// This is the allocation-bounded counterpart to [`Self::regions`]. The
     /// structural key is compared iteratively, and the traversal stack is
     /// charged to `storage` before it grows.
+    #[implements("FR-095-AC-3")]
     pub fn regions_by_view(
         &self,
         node: NodeKeyView<'_>,
