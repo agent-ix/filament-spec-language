@@ -159,7 +159,7 @@ pub(super) fn refute(
     // undecided bottom component it reaches realizes the extreme. Under a
     // fairness set the caller's policy is already the checked fair one
     // (FR-200), and another value-preserving action may be unfair.
-    let region = |extreme: i64| -> Result<Vec<bool>, Fail> {
+    let region = |extreme: i64, item: &mut ItemExec<'_>| -> Result<Vec<bool>, Fail> {
         let extreme =
             super::arithmetic::from_integer(item, &filament_exact::Integer::from(extreme))?;
         values
@@ -184,7 +184,7 @@ pub(super) fn refute(
                 && claim.fairness().is_empty()
                 && boundary.accepting == boundary.undecided_accepts =>
         {
-            let region = match region(i64::from(boundary.accepting)) {
+            let region = match region(i64::from(boundary.accepting), item) {
                 Ok(region) => region,
                 Err(Fail::Stopped(record)) => return stopped(&record),
                 Err(Fail::Kernel(_)) => return broken(),
