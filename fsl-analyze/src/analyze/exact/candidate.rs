@@ -941,7 +941,7 @@ pub(super) fn arithmetic_error(
 
 #[implements("FR-203-AC-29", "FR-204-AC-45")]
 pub(super) fn build_product(
-    cx: &mut ProductCx<'_>,
+    cx: &mut ProductCx<'_, '_>,
     mut request: ProductRequest<'_>,
     accounting: &mut accounting::Capture,
 ) -> Step<(ProbBuild, Option<PropertyMonitor>)> {
@@ -952,8 +952,9 @@ pub(super) fn build_product(
     let claim = cx.claim;
     let limits = cx.limits;
     let cancel = cx.cancel;
-    let simulation = &cx.simulation;
-    let subject = cx.subject();
+    let simulation = cx.simulation.clone();
+    let subject_meter = cx.item().ctx().bounds().limits().clone();
+    let subject = cx.subject(&subject_meter);
     let built = if let Some(budget) = cx.candidate_mut() {
             let identity = budget.identity;
             let proof_bounds = std::mem::take(&mut request.subject.proof_bounds);

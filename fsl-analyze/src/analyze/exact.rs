@@ -745,7 +745,7 @@ fn try_early_bounded_always_refutation(
         cancel,
         subject,
         tamper,
-        owner: Some(ProductOwner::Plain(exec)),
+        exec,
     } = request;
     let ProbForm::Probability {
         bound: Bound::AtLeast(threshold),
@@ -1347,10 +1347,10 @@ fn settled(
 #[implements("FR-940-AC-39")]
 #[implements("FR-621-AC-37")]
 #[implements("FR-197-AC-4", "FR-203-AC-23")]
-fn run_timed<'a>(
+fn run_timed<'a, 'ctx>(
     request: ProductRequest<'a>,
     cancel: &'a Cancel,
-    exec: &'a mut ItemExec<'a>,
+    exec: &'a mut ItemExec<'ctx>,
     decided: Option<bool>,
     tamper: Option<&'a dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
@@ -2048,7 +2048,7 @@ fn run_timed<'a>(
     reason = "each parameter is a distinct input of this one call; a bundling struct would only rename them"
 )]
 #[implements("FR-621-AC-37")]
-pub(super) fn on_each_window_document<'item>(
+pub(super) fn on_each_window_document<'item, 'ctx>(
     system: &ModelSystem<'_>,
     timed: TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
@@ -2056,7 +2056,7 @@ pub(super) fn on_each_window_document<'item>(
     limits: &crate::exact_probabilistic::ExactProbLimits,
     document_limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &'item ItemExec<'item>,
+    exec: &'item mut ItemExec<'ctx>,
     start: fsl_eval::simulation::model::TimedState,
     binding: (fsl_eval::model_subject::ModelInstance, ObjectReference),
     accounting: &mut accounting::Capture,
@@ -2399,7 +2399,7 @@ struct RefuteWindowSubsystem<'a, 'model> {
 #[implements("FR-621-AC-37")]
 fn refute_window_subsystem(
     request: RefuteWindowSubsystem<'_, '_>,
-    exec: &ItemExec<'_>,
+    exec: &mut ItemExec<'_>,
 ) -> EngineReport {
     let RefuteWindowSubsystem {
         system,
@@ -2675,10 +2675,10 @@ fn mean_time_reachable_before_target(product: &ProbProduct, targets: &[bool]) ->
 #[implements("FR-201-AC-81", "FR-201-AC-82", "FR-202-AC-3")]
 #[implements("FR-922-AC-15")]
 #[implements("FR-621-AC-37")]
-fn run_timed_mean<'a>(
+fn run_timed_mean<'a, 'ctx>(
     request: ProductRequest<'a>,
     cancel: &'a Cancel,
-    exec: &'a mut ItemExec<'a>,
+    exec: &'a mut ItemExec<'ctx>,
     decided: Option<bool>,
     tamper: Option<&'a dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_chain: Option<&'a dyn Fn(&mut fsl_replay::TimedChain)>,
@@ -3265,10 +3265,10 @@ fn timed_mean_configuration(
     "FR-940-AC-39"
 )]
 #[implements("FR-204-AC-45", "FR-204-AC-60")]
-fn region_not_built<'i>(
+fn region_not_built<'i, 'ctx>(
     request: &ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &'i mut ItemExec<'i>,
+    exec: &'i mut ItemExec<'ctx>,
     _accounting: &mut accounting::Capture,
 ) -> Result<Option<bool>, Box<EngineReport>> {
     // Long-run fractions own their source-specific routing. In particular,
@@ -3360,7 +3360,7 @@ fn region_of(
     timed: &TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
     limits: &crate::exact_probabilistic::ExactProbLimits,
-    exec: &ItemExec<'_>,
+    exec: &mut ItemExec<'_>,
     _accounting: &mut accounting::Capture,
 ) -> Result<bool, ProductStop> {
     match decided {
@@ -3475,10 +3475,10 @@ fn instancing_stop(request: &ProductRequest<'_>, exec: &mut ItemExec<'_>) -> Opt
 #[implements("FR-201-AC-62")]
 #[implements("FR-1041-AC-1", "FR-1041-AC-3", "FR-1041-AC-8", "FR-1041-AC-9")]
 #[implements("FR-621-AC-37")]
-fn run<'item>(
+fn run<'item, 'ctx>(
     request: ProductRequest<'item>,
     cancel: &'item Cancel,
-    exec: &'item mut ItemExec<'item>,
+    exec: &'item mut ItemExec<'ctx>,
     tamper: Option<&'item dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&'item dyn Fn(&mut ProbabilisticCounterexample)>,
     tamper_chain: Option<&'item dyn Fn(&mut fsl_replay::TimedChain)>,
@@ -3699,10 +3699,10 @@ fn run<'item>(
 #[implements("FR-201-AC-44", "FSpec-FR-412-AC-45")]
 #[implements("FR-1041-AC-1", "FR-1041-AC-3", "FR-1041-AC-8", "FR-1041-AC-9")]
 #[implements("FR-621-AC-37")]
-fn run_product<'a>(
+fn run_product<'a, 'ctx>(
     request: ProductRequest<'a>,
     cancel: &'a Cancel,
-    exec: &'a mut ItemExec<'a>,
+    exec: &'a mut ItemExec<'ctx>,
     tamper: Option<&'a dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
@@ -3818,39 +3818,39 @@ type PropertyMonitor = fsl_eval::automaton::Monitor<fsl_eval::automaton::Propert
 
 /// What every stage of the product route reads. It also retains the one item
 /// execution context shared by every product and evidence operation.
-struct ProductCx<'a> {
+struct ProductCx<'a, 'ctx> {
     claim: fsl_replay::ClaimRef<'a>,
     claims: &'a [CheckedProbabilisticClaim],
     limits: crate::exact_probabilistic::ExactProbLimits,
     simulation: ModelSimulationRequest<'a>,
     policy_budget: Budget,
     cancel: &'a Cancel,
-    owner: Option<ProductOwner<'a>>,
+    owner: Option<ProductOwner<'a, 'ctx>>,
     tamper: Option<&'a dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
 }
 
-enum ProductOwner<'a> {
-    Plain(&'a mut ItemExec<'a>),
-    Funded(candidate::CandidateBudget<'a, 'a>),
+enum ProductOwner<'a, 'ctx> {
+    Plain(&'a mut ItemExec<'ctx>),
+    Funded(candidate::CandidateBudget<'a, 'ctx>),
 }
 
-impl ProductCx<'_> {
-    fn item(&self) -> &ItemExec<'_> {
+impl<'a, 'ctx> ProductCx<'a, 'ctx> {
+    fn item(&self) -> &ItemExec<'ctx> {
         match self.owner.as_ref().expect("product owner is present") {
             ProductOwner::Plain(item) => item,
             ProductOwner::Funded(candidate) => candidate.item(),
         }
     }
 
-    fn item_mut(&mut self) -> &mut ItemExec<'_> {
+    fn item_mut(&mut self) -> &mut ItemExec<'ctx> {
         match self.owner.as_mut().expect("product owner is present") {
             ProductOwner::Plain(item) => item,
             ProductOwner::Funded(candidate) => candidate.item_mut(),
         }
     }
 
-    fn candidate_mut(&mut self) -> Option<&mut candidate::CandidateBudget<'_, '_>> {
+    fn candidate_mut(&mut self) -> Option<&mut candidate::CandidateBudget<'a, 'ctx>> {
         match self.owner.as_mut().expect("product owner is present") {
             ProductOwner::Plain(_) => None,
             ProductOwner::Funded(candidate) => Some(candidate),
@@ -3865,10 +3865,10 @@ impl ProductCx<'_> {
         });
     }
 
-    fn subject(&self) -> SubjectLimits<'_> {
+    fn subject<'meter>(&self, meter: &'meter ValueLimits) -> SubjectLimits<'meter> {
         SubjectLimits {
             expansion: self.simulation.limits.expansion,
-            meter: self.item().ctx().bounds().limits(),
+            meter,
         }
     }
 }
@@ -3892,7 +3892,7 @@ struct Shape<'a> {
 impl<'a> Shape<'a> {
     /// Read the claim's form into the route's flags, and refuse the forms
     /// this route does not serve.
-    fn of(cx: &ProductCx<'a>) -> Step<Self> {
+    fn of(cx: &ProductCx<'a, '_>) -> Step<Self> {
         let claim = cx.claim.claim();
         let limits = cx.limits;
         let (bound, event_formula) = match &claim.form() {
@@ -4029,14 +4029,15 @@ fn temporal_profile_of(
 /// refuse a bounded formula the qualified monitor does not observe.
 #[implements("FR-201-AC-62", "FR-203-AC-23")]
 fn admit_subjects<'a>(
-    cx: &mut ProductCx<'a>,
+    cx: &mut ProductCx<'a, '_>,
     shape: &Shape<'_>,
 ) -> Step<Admitted<'a>> {
     let claim = cx.claim;
     let limits = cx.limits;
     let cancel = cx.cancel;
-    let simulation = &cx.simulation;
-    let subject = cx.subject();
+    let simulation = cx.simulation.clone();
+    let subject_meter = cx.item().ctx().bounds().limits().clone();
+    let subject = cx.subject(&subject_meter);
     let document_limits = shape.document_limits;
     let expected_reward = shape.expected_reward;
     let state_predicate = shape.state_predicate;
@@ -4172,7 +4173,7 @@ struct Built {
 /// frontier, an undefined read, or a partial product no refutation covers.
 #[implements("FR-1042-AC-11", "FSpec-FR-411-AC-8")]
 fn resolve_build(
-    cx: &mut ProductCx<'_>,
+    cx: &mut ProductCx<'_, '_>,
     shape: &Shape<'_>,
     admitted_stopped: Option<ProbabilityDocumentError>,
     built: (ProbBuild, Option<PropertyMonitor>),
@@ -4181,8 +4182,9 @@ fn resolve_build(
     let claim = cx.claim;
     let limits = cx.limits;
     let cancel = cx.cancel;
-    let simulation = &cx.simulation;
-    let subject = cx.subject();
+    let simulation = cx.simulation.clone();
+    let subject_meter = cx.item().ctx().bounds().limits().clone();
+    let subject = cx.subject(&subject_meter);
     let bounded_formula = shape.bounded_formula;
     let tamper_witness = cx.tamper_witness;
     let reward_subject_stopped = admitted_stopped;
@@ -4223,7 +4225,7 @@ fn resolve_build(
                             cancel,
                             subject,
                             tamper: tamper_witness,
-                            cx.item(),
+                            exec: cx.item_mut(),
                         },
                         accounting,
                     ) {
@@ -4242,7 +4244,7 @@ fn resolve_build(
                 monitor,
                 &cx.limits,
                 cx.cancel,
-                cx.subject(),
+                subject,
                 cx.tamper_witness,
                 cx.item_mut(),
                 accounting,
@@ -4276,13 +4278,14 @@ impl Prepared {
 
 /// Check the built product against the claim's form and label its targets.
 fn prepare(
-    cx: &ProductCx<'_>,
+    cx: &ProductCx<'_, '_>,
     shape: &Shape<'_>,
     undefined: Option<ProbabilityDocumentError>,
     built: Built,
 ) -> Step<(Prepared, Option<PropertyMonitor>)> {
     let claim = cx.claim;
-    let subject = cx.subject();
+    let subject_meter = cx.item().ctx().bounds().limits().clone();
+    let subject = cx.subject(&subject_meter);
     let bounded_formula = shape.bounded_formula;
     let expected_reward = shape.expected_reward;
     let Built {
@@ -4353,7 +4356,7 @@ struct Solution {
 /// Solve the claim's objective over the prepared product by its form: the fair
 /// minimum, the bounded formula, or the unbounded reachability family.
 fn solve(
-    cx: &mut ProductCx<'_>,
+    cx: &mut ProductCx<'_, '_>,
     shape: &Shape<'_>,
     prep: &Prepared,
     accounting: &mut accounting::Capture,
@@ -4374,14 +4377,15 @@ fn solve(
 /// The fair-minimum solve of an unbounded eventual claim (FR-200, FR-1041).
 #[implements("FR-1041-AC-1", "FR-1041-AC-3", "FR-1041-AC-8", "FR-1041-AC-9")]
 fn solve_fair(
-    cx: &mut ProductCx<'_>,
+    cx: &mut ProductCx<'_, '_>,
     shape: &Shape<'_>,
     prep: &Prepared,
     accounting: &mut accounting::Capture,
 ) -> Step<Solution> {
     let limits = cx.limits;
     let cancel = cx.cancel;
-    let subject = cx.subject();
+    let subject_meter = cx.item().ctx().bounds().limits().clone();
+    let subject = cx.subject(&subject_meter);
     let objective = shape.objective;
     let solve_product = prep.solve_product();
     let target = &prep.target;
@@ -4452,14 +4456,15 @@ fn solve_fair(
 /// The finite-horizon solve of a bounded-formula claim (FR-1042).
 #[implements("FR-197-AC-4", "FR-203-AC-23")]
 fn solve_bounded(
-    cx: &mut ProductCx<'_>,
+    cx: &mut ProductCx<'_, '_>,
     shape: &Shape<'_>,
     prep: &Prepared,
     accounting: &mut accounting::Capture,
 ) -> Step<Solution> {
     let limits = cx.limits;
     let cancel = cx.cancel;
-    let subject = cx.subject();
+    let subject_meter = cx.item().ctx().bounds().limits().clone();
+    let subject = cx.subject(&subject_meter);
     let bound = shape.bound;
     let bounded_fair = shape.bounded_fair;
     let product = &prep.product;
@@ -4532,7 +4537,7 @@ fn solve_bounded(
 /// The unbounded reachability, until, always and expected-reward solve; a
 /// solve that outgrows the rational budget falls back to interval iteration.
 fn solve_unbounded(
-    cx: &mut ProductCx<'_>,
+    cx: &mut ProductCx<'_, '_>,
     shape: &Shape<'_>,
     prep: &Prepared,
     accounting: &mut accounting::Capture,
@@ -4540,7 +4545,8 @@ fn solve_unbounded(
     let claim = cx.claim;
     let limits = cx.limits;
     let cancel = cx.cancel;
-    let subject = cx.subject();
+    let subject_meter = cx.item().ctx().bounds().limits().clone();
+    let subject = cx.subject(&subject_meter);
     let objective = shape.objective;
     let solve_product = prep.solve_product();
     let target = &prep.target;
@@ -4619,7 +4625,7 @@ fn solve_unbounded(
 /// threshold by interval iteration (FR-1042) where the subject allows one.
 #[implements("FR-198-AC-8", "FR-198-AC-10", "FR-203-AC-23", "FR-203-AC-24")]
 fn solve_cyclic_interval(
-    cx: &mut ProductCx<'_>,
+    cx: &mut ProductCx<'_, '_>,
     shape: &Shape<'_>,
     prep: &Prepared,
     interval: &mut Option<Interval>,
@@ -4628,7 +4634,8 @@ fn solve_cyclic_interval(
     let claim = cx.claim;
     let limits = cx.limits;
     let cancel = cx.cancel;
-    let subject = cx.subject();
+    let subject_meter = cx.item().ctx().bounds().limits().clone();
+    let subject = cx.subject(&subject_meter);
     let bound = shape.bound;
     let objective = shape.objective;
     let state_predicate = shape.state_predicate;
@@ -5003,12 +5010,13 @@ fn claim_ends(
 #[implements("FR-203-AC-23", "FR-203-AC-24")]
 #[implements("FR-203-AC-23", "FR-203-AC-24")]
 fn verdict(
-    cx: &mut ProductCx<'_>,
+    cx: &mut ProductCx<'_, '_>,
     shape: &Shape<'_>,
     prep: &Prepared,
     solution: &Solution,
 ) -> Step<(crate::exact_probabilistic::ProbStateId, bool)> {
-    let subject = cx.subject();
+    let subject_meter = cx.item().ctx().bounds().limits().clone();
+    let subject = cx.subject(&subject_meter);
     let bound = shape.bound;
     let expected_reward = shape.expected_reward;
     let fair_eventual = shape.fair_eventual;
@@ -5175,13 +5183,14 @@ fn verdict(
 /// The qualified bounded monitor of a formula claim, over the monitor its
 /// product kept (FR-1042), or the report of why the claim has none.
 fn qualified_monitor(
-    cx: &ProductCx<'_>,
+    cx: &ProductCx<'_, '_>,
     formula: &filament_checked::model::probabilistic::CheckedTemporalFormula,
     monitor: PropertyMonitor,
     reference: Option<&ObjectReference>,
 ) -> Step<fsl_eval::automaton::QualifiedBoundedMonitor> {
     let claim = cx.claim;
-    let subject = cx.subject();
+    let subject_meter = cx.item().ctx().bounds().limits().clone();
+    let subject = cx.subject(&subject_meter);
     let context = match claim_subject::monitor_context(claim, reference) {
         Ok(context) => context,
         Err(error) => {
@@ -5190,7 +5199,7 @@ fn qualified_monitor(
                 &cx.limits,
                 subject,
                 Some(claim),
-                cx.item_mut(),
+                cx.item(),
             ))
         }
     };
@@ -5209,7 +5218,7 @@ fn qualified_monitor(
 /// claim without one, and an engine fault for a formula whose product kept
 /// no monitor.
 fn optional_monitor(
-    cx: &ProductCx<'_>,
+    cx: &ProductCx<'_, '_>,
     formula: Option<&filament_checked::model::probabilistic::CheckedTemporalFormula>,
     monitor: Option<PropertyMonitor>,
     reference: Option<&ObjectReference>,
@@ -5237,14 +5246,15 @@ impl<'a> ClaimSystem<'a> {
     /// Admit the claim's item identity, system, checker and bindings, reusing
     /// the system the form already admitted.
     fn admit(
-        cx: &mut ProductCx<'a>,
+        cx: &mut ProductCx<'a, '_>,
         system: Option<ModelSystem<'a>>,
     ) -> Step<Self> {
         let claim = cx.claim;
         let limits = cx.limits;
         let cancel = cx.cancel;
-        let simulation = &cx.simulation;
-        let subject = cx.subject();
+        let simulation = cx.simulation.clone();
+        let subject_meter = cx.item().ctx().bounds().limits().clone();
+        let subject = cx.subject(&subject_meter);
         let item = match crate::engine_kernel::claim_identity::claim_identity(claim) {
             Ok(item) => item,
             Err(error) => {
@@ -5330,7 +5340,7 @@ impl<'a> ClaimSystem<'a> {
 /// root. Every settlement stage below takes it whole.
 #[derive(Clone, Copy)]
 struct Settling<'s, 'a> {
-    cx: &'s ProductCx<'a>,
+    cx: &'s ProductCx<'a, '_>,
     shape: &'s Shape<'a>,
     prep: &'s Prepared,
     sys: &'s ClaimSystem<'a>,
@@ -5365,7 +5375,8 @@ fn settle_fair_proved<'s, 'exec>(
     let claims = cx.claims;
     let limits = cx.limits;
     let cancel = cx.cancel;
-    let subject = cx.subject();
+    let subject_meter = cx.item().ctx().bounds().limits().clone();
+    let subject = cx.subject(&subject_meter);
     let bound = shape.bound;
     let extremum = shape.extremum;
     let fair_eventual = shape.fair_eventual;
@@ -5549,7 +5560,8 @@ fn settle_partial_lower<'exec>(
     let claims = cx.claims;
     let limits = cx.limits;
     let cancel = cx.cancel;
-    let subject = cx.subject();
+    let subject_meter = cx.item().ctx().bounds().limits().clone();
+    let subject = cx.subject(&subject_meter);
     let bound = shape.bound;
     let extremum = shape.extremum;
     let expected_reward = shape.expected_reward;
@@ -5720,7 +5732,8 @@ fn refute<'item, 'exec>(
     let claim = cx.claim;
     let limits = cx.limits;
     let cancel = cx.cancel;
-    let subject = cx.subject();
+    let subject_meter = cx.item().ctx().bounds().limits().clone();
+    let subject = cx.subject(&subject_meter);
     let bound = shape.bound;
     let bounded_formula = shape.bounded_formula;
     let expected_reward = shape.expected_reward;
@@ -5789,7 +5802,7 @@ fn refute<'item, 'exec>(
             cancel,
             subject,
             budget,
-            cx.exec,
+            cx.item(),
             tamper_witness,
             accounting,
         )
@@ -5801,7 +5814,7 @@ fn refute<'item, 'exec>(
     // unwindowed `eventually`, `always` or `until` there is refuted by
     // the event-avoidance lower certificate for its violation.
     if let ProbForm::Reach { .. } = &claim.form() {
-        match acyclic_subject(cx.simulation.clone(), cx.exec, &limits, cancel, subject) {
+        match acyclic_subject(cx.simulation.clone(), cx.item(), &limits, cancel, subject) {
             Ok(true) => {}
             Ok(false) => return subsystem_refutation(),
             Err(report) => return *report,
@@ -5828,7 +5841,7 @@ fn refute<'item, 'exec>(
             tamper: tamper_witness,
             accounting,
         },
-        cx.exec,
+        cx.item(),
     )
 }
 
@@ -5853,7 +5866,8 @@ fn settle_interval_claim<'exec>(
     let claims = cx.claims;
     let limits = cx.limits;
     let cancel = cx.cancel;
-    let subject = cx.subject();
+    let subject_meter = cx.item().ctx().bounds().limits().clone();
+    let subject = cx.subject(&subject_meter);
     let bound = shape.bound;
     let extremum = shape.extremum;
     let bounded_formula = shape.bounded_formula;
@@ -5946,7 +5960,8 @@ fn settle_certificate<'exec>(
     let claim = cx.claim;
     let claims = cx.claims;
     let cancel = cx.cancel;
-    let subject = cx.subject();
+    let subject_meter = cx.item().ctx().bounds().limits().clone();
+    let subject = cx.subject(&subject_meter);
     let extremum = shape.extremum;
     let bounded_formula = shape.bounded_formula;
     let expected_reward = shape.expected_reward;
@@ -6040,14 +6055,14 @@ fn settle_certificate<'exec>(
                 exec,
             )?,
             None => {
-                let mut cx = proof_document::Cx::new(document_limits, cx.exec);
+                let mut proof_cx = proof_document::Cx::new(document_limits, cx.item());
                 proof_document::probability_proof_document_with_infinite_values(
                     system,
                     claim,
                     item,
                     &certificate,
                     &positive_infinity_values,
-                    &mut cx,
+                    &mut proof_cx,
                 )?
             }
         };
@@ -7301,7 +7316,7 @@ struct ReplayRefutation<'a, 'model> {
 
 #[implements("FR-203-AC-31")]
 #[implements("FR-621-AC-37")]
-fn replay_refutation(request: ReplayRefutation<'_, '_>, exec: &ItemExec<'_>) -> EngineReport {
+fn replay_refutation(request: ReplayRefutation<'_, '_>, exec: &mut ItemExec<'_>) -> EngineReport {
     let ReplayRefutation {
         system,
         checker,
@@ -7550,7 +7565,7 @@ fn reach_accepting(
     product: &ProbProduct,
     bound: &Bound,
     target: &[bool],
-    exec: &ItemExec<'_>,
+    exec: &mut ItemExec<'_>,
 ) -> Result<(Vec<bool>, Rational), Fail> {
     let accepting = match bound {
         Bound::AtMost(_) => target.to_vec(),
@@ -7759,7 +7774,7 @@ fn replay_produced_witness<
     Produced: Into<crate::exact_probabilistic::ProducedRandomizedWitness>,
 >(
     request: ReplayProducedWitness<'_, '_, Produced>,
-    exec: &ItemExec<'_>,
+    exec: &mut ItemExec<'_>,
 ) -> EngineReport {
     let ReplayProducedWitness {
         system,
