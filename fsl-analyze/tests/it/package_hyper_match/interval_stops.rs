@@ -70,10 +70,10 @@ impl HyperLetters for WatchedAtom<'_> {
     }
 }
 
-/// A value limit the interval atom's evaluation cannot stay within.
+/// A value limit that stops before the interval atom can reach its undefined division.
 fn tight() -> ValueLimits {
     ValueLimits {
-        value_occurrences: 1,
+        value_occurrences: 0,
         ..UNLIMITED
     }
 }
@@ -190,7 +190,7 @@ fn check_interval_stops(route: IntervalRoute<'_>) {
     };
     assert_eq!(stop.cause, StopCause::ValueLimit);
     assert_eq!(stop.setting, Some("value.value_occurrences"));
-    assert_eq!(stop.bound, Some(1));
+    assert_eq!(stop.bound, Some(0));
 
     let cancel = Cancel::new();
     let (stopped, visits) = route.produce(UNLIMITED, &cancel, CancelAt::Atom);
@@ -229,11 +229,11 @@ fn check_interval_stops(route: IntervalRoute<'_>) {
         Err(ReplayRefusal::Stopped(stop)) => {
             assert_eq!(stop.cause, StopCause::ValueLimit);
             assert_eq!(stop.setting, Some("value.value_occurrences"));
-            assert_eq!(stop.bound, Some(1));
+            assert_eq!(stop.bound, Some(0));
         }
         Err(ReplayRefusal::Admission(AdmissionFailure::Stopped(Stop::ValueLimit {
             limit: LimitKind::ValueOccurrences,
-            bound: 1,
+            bound: 0,
             ..
         }))) => {}
         other => panic!("the original caller value limit stops replay: {other:?}"),
@@ -258,8 +258,8 @@ fn check_interval_stops(route: IntervalRoute<'_>) {
 fn package_hyper_interval_keeps_the_original_undefined_atom_and_caller_stops() {
     let starts = [(0, 0)];
     let vault = Vault::Secure;
-    // The scalar body is a long sum so that a tight value limit reaches it
-    // on both producer routes.
+    // The ample route reaches this undefined division; the zero-occurrence
+    // route must stop before any scalar value reaches it.
     let divisor = std::iter::repeat_n("x", 24).collect::<Vec<_>>().join(" + ");
     let world = World::new_with_kernel_function(
         vault,

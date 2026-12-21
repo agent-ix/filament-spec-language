@@ -278,8 +278,7 @@ fn producer_native_join_refusal(
 /// };
 /// # let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
 /// #     fsl_foundation::budget::OutputAdmissionLimits {
-/// #         work_units: u64::MAX,
-/// #         output_bytes: u64::MAX,
+/// #         projected_nodes: u64::MAX,
 /// #     },
 /// # );
 /// let replayed = replay(ReplayJob::new(
@@ -381,8 +380,7 @@ fn producer_native_join_refusal(
 /// };
 /// # let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
 /// #     fsl_foundation::budget::OutputAdmissionLimits {
-/// #         work_units: u64::MAX,
-/// #         output_bytes: u64::MAX,
+/// #         projected_nodes: u64::MAX,
 /// #     },
 /// # );
 /// let replayed = replay(ReplayJob::new(

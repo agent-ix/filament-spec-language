@@ -81,7 +81,7 @@ fn compile_as(
     source: &str,
     dependencies: &DependencyInput,
 ) -> Result<ComposedUnit, Box<CompileRefusal>> {
-    compose(
+    match compose(
         SourceIdentity::new("a", identity),
         &format!("{identity}.native"),
         source.as_bytes(),
@@ -485,7 +485,7 @@ fn compile_under(
     libraries: Vec<SuppliedLibrary>,
     dependencies: DependencyLimits,
 ) -> Result<ComposedUnit, Box<CompileRefusal>> {
-    compose(
+    match compose(
         SourceIdentity::new("a", "u"),
         "u.native",
         source.as_bytes(),
