@@ -130,13 +130,8 @@ impl ProviderResults {
         };
         let mut output_admission = self.output_admission.borrow_mut();
         let exec = self.route_root.exec();
-        crate::analyze::analyze_item(
-            record,
-            &self.counterexamples,
-            &exec,
-            &mut output_admission,
-        )
-        .map(Some)
+        crate::analyze::analyze_item(record, &self.counterexamples, &exec, &mut output_admission)
+            .map(Some)
     }
 
     /// The FR-286 document of these results: the one [`crate::analyze::analyze_document`]
@@ -517,19 +512,15 @@ pub struct ProviderRequest<'r> {
     manifest: Vec<&'r BackendDescriptor>,
     descriptor: &'r BackendDescriptor,
     limits: ProviderLimits,
-    /// The node graph of `package`, which writes each node as the
-    /// document-held id those bytes give it (FSpec FR-322 "Operand index
-    /// segments").
-    graph: WireGraph,
     /// The package's dependency closure, each after the dependencies it
     /// imports (FSpec FR-331 `request.dependencies`).
     dependencies: Vec<fsl_replay::HybridProcessDependency>,
-    /// The one native join allowance for this provider request.
-    native: &'r filament_contract_model::NativeJoinBudget,
-    /// The identity text bound used while projecting dependency keys.
-    identity: filament_semantic_value::identity_limits::IdentityLimits,
-    /// The request's shared stop handle.
-    cancel: &'r Cancel,
+    /// The request wire value, fully projected under the route's bounded
+    /// execution context before the provider is called.
+    wire: serde_json::Value,
+    /// Owns the conservative route storage reservation for `wire` until the
+    /// provider returns.
+    _wire_storage: filament_exact::StorageLease,
 }
 
 impl<'r> ProviderRequest<'r> {
@@ -1526,65 +1517,7 @@ impl ProviderTarget<'_> {
 
 impl serde::Serialize for ProviderRequest<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use base64::Engine as _;
-        use serde::ser::{Error as _, SerializeMap as _};
-        let component_graphs: BTreeMap<String, WireGraph> = self
-            .dependencies
-            .iter()
-            .map(|dependency| {
-                Ok((
-                    dependency.identity.clone(),
-                    WireGraph::read_package_bytes_accounted(
-                        &dependency.package,
-                        self.native,
-                        self.identity,
-                        self.cancel,
-                    )
-                    .map_err(S::Error::custom)?,
-                ))
-            })
-            .collect::<Result<_, S::Error>>()?;
-        let items = self
-            .items
-            .iter()
-            .zip(&self.targets)
-            .map(|(item, target)| {
-                request_item_wire(
-                    &self.graph,
-                    &component_graphs,
-                    item,
-                    target,
-                    self.native,
-                    self.identity,
-                    self.cancel,
-                )
-            })
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(S::Error::custom)?;
-        let mut dependencies: Vec<&fsl_replay::HybridProcessDependency> =
-            self.dependencies.iter().collect();
-        dependencies.sort_by(|left, right| left.identity.as_bytes().cmp(right.identity.as_bytes()));
-        let dependencies: Vec<serde_json::Value> = dependencies
-            .into_iter()
-            .map(|dependency| {
-                serde_json::json!({
-                    "identity": dependency.identity,
-                    "package": base64::engine::general_purpose::URL_SAFE_NO_PAD
-                        .encode(&dependency.package),
-                })
-            })
-            .collect();
-        let mut map = serializer.serialize_map(Some(3 + usize::from(!dependencies.is_empty())))?;
-        map.serialize_entry(
-            "package",
-            &base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(self.package.bytes()),
-        )?;
-        if !dependencies.is_empty() {
-            map.serialize_entry("dependencies", &dependencies)?;
-        }
-        map.serialize_entry("deadline_ms", &self.limits.deadline_ms)?;
-        map.serialize_entry("items", &items)?;
-        map.end()
+        self.wire.serialize(serializer)
     }
 }
 
@@ -1653,8 +1586,7 @@ fn proof_bound_wire(
     graph: &WireGraph,
     bound: &ProofBound,
     text: fsl_foundation::identity_text::WireLimits<'_>,
-) -> Result<serde_json::Value, serde_json::Error> {
-    use serde::ser::Error as _;
+) -> Result<serde_json::Value, ProviderWireError> {
     let finite = match bound.bound() {
         FiniteBound::Cardinality { maximum } => {
             serde_json::json!({"type": "cardinality", "maximum": maximum})
@@ -1663,18 +1595,16 @@ fn proof_bound_wire(
             "type": "integer-range",
             "lower": text
                 .integer_text(interval.lower())
-                .map_err(|stop| serde_json::Error::custom(format!("{stop:?}")))?,
+                .map_err(ProviderWireError::Stop)?,
             "upper": text
                 .integer_text(interval.upper())
-                .map_err(|stop| serde_json::Error::custom(format!("{stop:?}")))?,
+                .map_err(ProviderWireError::Stop)?,
         }),
         FiniteBound::Depth { maximum } => {
             serde_json::json!({"type": "depth", "maximum": maximum.get()})
         }
         FiniteBound::Variants { .. } => {
-            return Err(serde_json::Error::custom(
-                "a variants bound is a harness bound, never an FR-331 substitution",
-            ));
+            return Err(ProviderWireError::Wire);
         }
     };
     Ok(serde_json::json!({
@@ -1682,6 +1612,163 @@ fn proof_bound_wire(
         "kind": bound.kind().map(DomainKind::to_wire),
         "bound": finite,
     }))
+}
+
+#[derive(Debug)]
+enum ProviderWireError {
+    Stop(filament_exact::Stop),
+    Graph,
+    Wire,
+}
+
+fn provider_capacity_stop() -> filament_exact::Stop {
+    filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
+        requested: filament_exact::Needed::Unrepresentable,
+    })
+}
+
+fn provider_wire_storage_bound(
+    package: PackageBytes<'_>,
+    dependencies: &[fsl_replay::HybridProcessDependency],
+    items: &[RequirementItem],
+    bounds: &filament_exact::Bounds,
+) -> Result<u64, filament_exact::Stop> {
+    fn add(total: &mut u64, amount: u64) -> Result<(), filament_exact::Stop> {
+        *total = total
+            .checked_add(amount)
+            .ok_or_else(provider_capacity_stop)?;
+        Ok(())
+    }
+    fn scaled(bytes: usize, numerator: u64) -> Result<u64, filament_exact::Stop> {
+        u64::try_from(bytes)
+            .map_err(|_| provider_capacity_stop())?
+            .checked_mul(numerator)
+            .ok_or_else(provider_capacity_stop)
+    }
+
+    let mut total = scaled(package.bytes().len(), 2)?;
+    add(&mut total, 256)?;
+    for dependency in dependencies {
+        // Base64 grows by at most 4/3; factor 2 also covers the JSON string
+        // and temporary encoding storage. Identity escaping can grow sixfold.
+        add(&mut total, scaled(dependency.package.len(), 2)?)?;
+        add(&mut total, scaled(dependency.identity.len(), 6)?)?;
+        add(&mut total, 256)?;
+    }
+    let limits = bounds.limits();
+    let integer_text = limits.integer_bits / 2 + 1;
+    let text_json = limits
+        .text_input_bytes
+        .checked_mul(6)
+        .ok_or_else(provider_capacity_stop)?;
+    for item in items {
+        add(&mut total, 4096)?;
+        add(&mut total, text_json)?;
+        add(&mut total, integer_text)?;
+        let candidate_count = match item.candidates() {
+            CandidateOutcome::Candidates(set) => set.candidates().len(),
+            CandidateOutcome::UnknownBackend(_) => 1,
+        };
+        add(
+            &mut total,
+            u64::try_from(candidate_count)
+                .map_err(|_| provider_capacity_stop())?
+                .checked_mul(128)
+                .ok_or_else(provider_capacity_stop)?,
+        )?;
+        for (key, value) in item.options() {
+            add(&mut total, scaled(key.len(), 6)?)?;
+            add(&mut total, scaled(value.len(), 6)?)?;
+        }
+        let proof_count =
+            u64::try_from(item.proof_bounds().len()).map_err(|_| provider_capacity_stop())?;
+        let per_proof = integer_text
+            .checked_add(text_json)
+            .and_then(|value| value.checked_add(1024))
+            .ok_or_else(provider_capacity_stop)?;
+        add(
+            &mut total,
+            proof_count
+                .checked_mul(per_proof)
+                .ok_or_else(provider_capacity_stop)?,
+        )?;
+    }
+    Ok(total)
+}
+
+impl From<serde_json::Error> for ProviderWireError {
+    fn from(_: serde_json::Error) -> Self {
+        Self::Wire
+    }
+}
+
+fn provider_wire_graph_error(
+    error: fsl_package_base::wire_id::BoundedWireGraphError,
+) -> ProviderWireError {
+    match error {
+        fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
+            ProviderWireError::Stop(stop)
+        }
+        fsl_package_base::wire_id::BoundedWireGraphError::Graph(_) => ProviderWireError::Graph,
+    }
+}
+
+fn provider_request_wire(
+    package: PackageBytes<'_>,
+    dependencies: &[fsl_replay::HybridProcessDependency],
+    graph: &WireGraph,
+    items: &[RequirementItem],
+    targets: &[ProviderTarget<'_>],
+    limits: ProviderLimits,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<serde_json::Value, ProviderWireError> {
+    use base64::Engine as _;
+    let component_graphs: BTreeMap<String, WireGraph> = dependencies
+        .iter()
+        .map(|dependency| {
+            Ok((
+                dependency.identity.clone(),
+                WireGraph::read_package_bytes_bounded(&dependency.package, bounds, storage)
+                    .map_err(provider_wire_graph_error)?,
+            ))
+        })
+        .collect::<Result<_, ProviderWireError>>()?;
+    let items = items
+        .iter()
+        .zip(targets)
+        .map(|(item, target)| {
+            request_item_wire(graph, &component_graphs, item, target, bounds, storage)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut ordered_dependencies: Vec<&fsl_replay::HybridProcessDependency> =
+        dependencies.iter().collect();
+    ordered_dependencies
+        .sort_by(|left, right| left.identity.as_bytes().cmp(right.identity.as_bytes()));
+    let dependencies: Vec<serde_json::Value> = ordered_dependencies
+        .into_iter()
+        .map(|dependency| {
+            serde_json::json!({
+                "identity": dependency.identity,
+                "package": base64::engine::general_purpose::URL_SAFE_NO_PAD
+                    .encode(&dependency.package),
+            })
+        })
+        .collect();
+    let mut wire = serde_json::json!({
+        "package": base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(package.bytes()),
+        "deadline_ms": limits.deadline_ms,
+        "items": items,
+    });
+    if !dependencies.is_empty() {
+        wire.as_object_mut()
+            .expect("provider wire is an object")
+            .insert(
+                "dependencies".to_owned(),
+                serde_json::Value::Array(dependencies),
+            );
+    }
+    Ok(wire)
 }
 
 /// One routed item as FR-331 `RequestItem`. `request_index` is the item's
@@ -1694,29 +1781,11 @@ fn request_item_wire(
     components: &BTreeMap<String, WireGraph>,
     item: &RequirementItem,
     target: &ProviderTarget<'_>,
-    native: &filament_contract_model::NativeJoinBudget,
-    identity: filament_semantic_value::identity_limits::IdentityLimits,
-    cancel: &Cancel,
-) -> Result<serde_json::Value, serde_json::Error> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<serde_json::Value, ProviderWireError> {
     use serde::ser::Error as _;
-    let bounds = filament_exact::Bounds::new(
-        filament_exact::ValueLimits {
-            integer_bits: identity.input_bytes.saturating_mul(4),
-            decimal_digits: identity.input_bytes,
-            scale_expansion: identity.input_bytes,
-            text_input_bytes: identity.input_bytes,
-            text_scalars: identity.input_bytes,
-            normalized_scalars: identity.input_bytes,
-            unit_edges: identity.input_bytes,
-            value_occurrences: identity.input_bytes,
-        },
-        cancel.clone(),
-    );
-    let storage = filament_exact::StorageBudget::new(
-        filament_exact::StorageClass::Builder,
-        identity.input_bytes,
-    );
-    let text = fsl_foundation::identity_text::WireLimits::new(&bounds, &storage);
+    let text = fsl_foundation::identity_text::WireLimits::new(bounds, storage);
     let origin = item.occurrence().origin();
     let extent = match item.extent() {
         ExtentClassification::Bounded => serde_json::json!({
@@ -1779,9 +1848,8 @@ fn request_item_wire(
                     composition.components(),
                     composition.premises(),
                     composition.assumptions(),
-                    native,
-                    identity,
-                    cancel,
+                    bounds,
+                    storage,
                 )?),
             );
             members.insert(
@@ -2348,13 +2416,10 @@ pub fn routed_item<'d>(
     .into_iter()
     .find(|item| item.occurrence() == claim && item.kind() == Capability::ValueValidity);
     if let Some(record) = record {
-        return record
-            .at_index(index, bounds, storage)
-            .map(Some);
+        return record.at_index(index, bounds, storage).map(Some);
     }
-    let Some(extent) = crate::analyze::document::boolean_value_clause_extent(
-        package, claim, bounds, storage,
-    )?
+    let Some(extent) =
+        crate::analyze::document::boolean_value_clause_extent(package, claim, bounds, storage)?
     else {
         return Ok(None);
     };
@@ -2434,13 +2499,10 @@ pub(crate) fn routed_contract_item<'d>(
     .into_iter()
     .find(|item| item.occurrence() == claim && item.kind() == Capability::OperationContract);
     if let Some(record) = record {
-        return record
-            .at_index(index, bounds, storage)
-            .map(Some);
+        return record.at_index(index, bounds, storage).map(Some);
     }
-    let Some(extent) = crate::analyze::document::boolean_value_clause_extent(
-        package, claim, bounds, storage,
-    )?
+    let Some(extent) =
+        crate::analyze::document::boolean_value_clause_extent(package, claim, bounds, storage)?
     else {
         return Ok(None);
     };
@@ -3043,18 +3105,27 @@ pub(crate) fn settle_items(
                 )
             }
         };
-        let mut native = first.read.native_join_budget();
-        let native_storage = native.storage().clone();
-        let native_bounds = filament_exact::Bounds::new(first.read.value_limits(), cancel.clone());
-        let native = native.with_execution(&native_bounds, &native_storage);
-        let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
-        let Ok(graph) =
-            WireGraph::read_package_bytes_accounted(bytes.bytes(), &native, identity, cancel)
-        else {
-            for index in indices {
-                settled.insert(index, Err(Refusal::NotEmitted));
+        let graph = match WireGraph::read_package_bytes_bounded(
+            bytes.bytes(),
+            exec.bounds(),
+            exec.builder(),
+        ) {
+            Ok(graph) => graph,
+            Err(fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop)) => {
+                for index in indices {
+                    settled.insert(
+                        index,
+                        Err(Refusal::Incomplete(incomplete_stop(stop.clone()))),
+                    );
+                }
+                continue;
             }
-            continue;
+            Err(fsl_package_base::wire_id::BoundedWireGraphError::Graph(_)) => {
+                for index in indices {
+                    settled.insert(index, Err(Refusal::NotEmitted));
+                }
+                continue;
+            }
         };
         let Some(dependencies) = dependencies else {
             for index in indices {
@@ -3088,19 +3159,66 @@ pub(crate) fn settle_items(
                 continue;
             }
         };
+        let limits = engines.options().provider_limits;
+        let wire_storage =
+            match provider_wire_storage_bound(bytes, &dependencies, &routed, exec.bounds())
+                .and_then(|bytes| exec.builder().reserve(bytes))
+            {
+                Ok(lease) => lease,
+                Err(stop) => {
+                    for index in indices {
+                        settled.insert(
+                            index,
+                            Err(Refusal::Incomplete(incomplete_stop(stop.clone()))),
+                        );
+                    }
+                    continue;
+                }
+            };
+        let wire = match provider_request_wire(
+            bytes,
+            &dependencies,
+            &graph,
+            &routed,
+            &targets,
+            limits,
+            exec.bounds(),
+            exec.builder(),
+        ) {
+            Ok(wire) => wire,
+            Err(ProviderWireError::Stop(stop)) => {
+                for index in indices {
+                    settled.insert(
+                        index,
+                        Err(Refusal::Incomplete(incomplete_stop(stop.clone()))),
+                    );
+                }
+                continue;
+            }
+            Err(ProviderWireError::Graph) => {
+                for index in indices {
+                    settled.insert(index, Err(Refusal::NotEmitted));
+                }
+                continue;
+            }
+            Err(ProviderWireError::Wire) => {
+                for index in indices {
+                    settled.insert(index, Err(Refusal::NotEmitted));
+                }
+                continue;
+            }
+        };
         let request = ProviderRequest {
             induction,
             dependencies,
-            graph,
             package: bytes,
             items: routed,
             targets,
             manifest: engines.registrations().collect(),
             descriptor: engine.descriptor(),
-            limits: engines.options().provider_limits,
-            native: &native,
-            identity,
-            cancel,
+            limits,
+            wire,
+            _wire_storage: wire_storage,
         };
         let answers = provider.settle(&request, cancel, output_admission)?;
         // Result admission (FR-968 "Result admission"): one answer per routed
@@ -3844,12 +3962,10 @@ fn component_premises(
     packages: &fsl_semantics::check::ComponentPackages,
     premises: &[serde_json::Value],
     assumptions: &[Vec<usize>],
-    native: &filament_contract_model::NativeJoinBudget,
-    identity: filament_semantic_value::identity_limits::IdentityLimits,
-    cancel: &Cancel,
-) -> Result<Vec<serde_json::Value>, serde_json::Error> {
-    use fsl_package_base::wire_id::{component_key_held, key_subject_package};
-    use serde::ser::Error as _;
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Vec<serde_json::Value>, ProviderWireError> {
+    use fsl_package_base::wire_id::{component_key_held_bounded, key_subject_package};
     let mut assumed = assumptions.iter();
     premises
         .iter()
@@ -3862,14 +3978,10 @@ fn component_premises(
             let graph = key_subject_package(&key)
                 .filter(|package| packages.holds_package(package))
                 .and_then(|package| graphs.get(package))
-                .ok_or_else(|| {
-                    serde_json::Error::custom("a component-guarantee key names no dependency")
-                })?;
-            let expected = assumed.next().ok_or_else(|| {
-                serde_json::Error::custom("a component guarantee has no derived assumption vector")
-            })?;
-            premise["key"] = component_key_held(graph, &key, expected, native, identity, cancel)
-                .map_err(serde_json::Error::custom)?;
+                .ok_or(ProviderWireError::Wire)?;
+            let expected = assumed.next().ok_or(ProviderWireError::Wire)?;
+            premise["key"] = component_key_held_bounded(graph, &key, expected, bounds, storage)
+                .map_err(provider_wire_graph_error)?;
             Ok(premise)
         })
         .collect()

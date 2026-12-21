@@ -1859,14 +1859,31 @@ fn work<'a>(
             };
             let selection = match super::document::induction::clause_owner(package, &item.claim) {
                 Some(owner) => select(owner),
-                None => package
-                    .checker_record()
-                    .semantic_graph()
-                    .nodes()
-                    .filter_map(|node| node.declaration())
-                    .filter_map(|name| name.last())
-                    .find_map(|name| select(name.as_str()).ok())
-                    .ok_or(fsl_replay::value_check::ValueCheckSelection::NoForm),
+                None => {
+                    let mut selected = None;
+                    for name in package
+                        .checker_record()
+                        .semantic_graph()
+                        .nodes()
+                        .filter_map(|node| node.declaration())
+                        .filter_map(|name| name.last())
+                    {
+                        match select(name.as_str()) {
+                            Ok(target) => {
+                                selected = Some(Ok(target));
+                                break;
+                            }
+                            Err(fsl_replay::value_check::ValueCheckSelection::Stopped(stop)) => {
+                                return stopped(
+                                    stop,
+                                    crate::value_check::manifest::BACKEND_ID,
+                                );
+                            }
+                            Err(_) => {}
+                        }
+                    }
+                    selected.unwrap_or(Err(fsl_replay::value_check::ValueCheckSelection::NoForm))
+                }
             };
             if let Some(backend) = negotiated.disposition.target().filter(|backend| {
                 engines

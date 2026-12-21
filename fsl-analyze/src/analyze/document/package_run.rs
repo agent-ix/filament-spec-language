@@ -5600,10 +5600,14 @@ fn append_protocol_defaults(
         ));
     }
     let mut has_race_candidate = || {
-        let input =
+        let Ok(input) =
             PackageModelInput::of(view, binding.packages, limits.subject.normalization, budget)
-                .ok()?;
-        let protocol = protocol_binding(subject, &input).ok()??;
+        else {
+            return Ok(None);
+        };
+        let Ok(Some(protocol)) = protocol_binding(subject, &input) else {
+            return Ok(None);
+        };
         super::super::protocol_item::package_race_candidate(
             &input.input(),
             binding,
@@ -5612,9 +5616,15 @@ fn append_protocol_defaults(
             exec,
         )
     };
-    let candidate = has_race_candidate().transpose().map_err(|(stop, bound)| {
-        AnalyzeDocumentError::from(super::super::AnalyzeRefusal::ProtocolSelection { stop, bound })
-    })?;
+    let candidate = has_race_candidate()
+        .map_err(|stop| super::stopped(exec, stop))?
+        .transpose()
+        .map_err(|(stop, bound)| {
+            AnalyzeDocumentError::from(super::super::AnalyzeRefusal::ProtocolSelection {
+                stop,
+                bound,
+            })
+        })?;
     if candidate == Some(true) {
         items.push(derived(
             protocol.to_owned(),
