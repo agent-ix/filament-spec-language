@@ -465,7 +465,7 @@ fn an_e3_refusal_is_the_only_one_reported() {
     ] {
         let (_, compiled) = compile(&[("v", VALUE), ("p", identity)], BODY);
         let refusal = match compiled {
-            Err(crate::composition_fixture::ComposeFailure::Compile(refusal)) => refusal,
+            Err(crate::composition_fixture::ComposeFailure::Compile(refusal)) => *refusal,
             Err(failure) => std::panic::panic_any(failure),
             Ok(_) => panic!("E3 refuses"),
         };
@@ -762,7 +762,7 @@ fn an_abstraction_binding_naming_nothing_refuses_at_the_name() {
     let (unit, compiled) = compile(&[("v", MODEL)], declaration);
     let CompileRefusal::Check { refusals } =
         (match compiled {
-            Err(crate::composition_fixture::ComposeFailure::Compile(refusal)) => refusal,
+            Err(crate::composition_fixture::ComposeFailure::Compile(refusal)) => *refusal,
             Err(failure) => std::panic::panic_any(failure),
             Ok(_) => panic!("the name is absent"),
         }) else {
@@ -942,7 +942,7 @@ fn a_malformed_abstraction_declaration_refuses_invalid_syntax_at_the_token() {
             let (unit, compiled) = compile(&[("v", profile)], declaration);
             let CompileRefusal::Source(diagnostic) =
                 (match compiled {
-                    Err(crate::composition_fixture::ComposeFailure::Compile(refusal)) => refusal,
+                    Err(crate::composition_fixture::ComposeFailure::Compile(refusal)) => *refusal,
                     Err(failure) => std::panic::panic_any(failure),
                     Ok(_) => panic!("the unit refuses"),
                 }) else {
