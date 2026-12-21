@@ -521,8 +521,23 @@ fn package_replay_recomputes_a_preserved_invariant_instead_of_trusting_a_forged_
                             operation: execution.operation.clone(),
                             transition: execution.transition.clone(),
                             subject: execution.subject.as_ref().map(|subject| {
-                                subject.checked_copy(ctx.bounds(), ctx.builder())
-                                    .expect("the fixture subject copies within limits")
+                                filament_exact::ObjectReference::construct(
+                                    subject
+                                        .universe()
+                                        .checked_copy(ctx.bounds(), ctx.builder())
+                                        .expect("the fixture universe copies within limits"),
+                                    subject
+                                        .object_type()
+                                        .checked_copy(ctx.bounds(), ctx.builder())
+                                        .expect("the fixture object type copies within limits"),
+                                    subject
+                                        .object()
+                                        .checked_copy(ctx.bounds(), ctx.builder())
+                                        .expect("the fixture object id copies within limits"),
+                                    ctx.bounds(),
+                                    ctx.builder(),
+                                )
+                                .expect("the fixture subject copies within limits")
                             }),
                             context: execution.context.clone(),
                             abstract_arguments: execution.abstract_arguments.as_ref().map(

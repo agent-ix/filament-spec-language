@@ -485,7 +485,8 @@ fn register_history_shared_expression_retains_each_operation_identity() {
         )
         .expect("the refinement systems open");
         let pre = world.concrete_state(&[("value", int(0))]);
-        let history = initial_history(refinement, &systems.concrete, &pre, &TestRoot::new().exec());
+        let history = initial_history(refinement, &systems.concrete, &pre, &TestRoot::new().exec())
+            .expect("the initial history is bounded");
         let expansion = systems
             .concrete
             .expand_state(&pre, &mut TestRoot::new().exec())
@@ -508,7 +509,10 @@ fn register_history_shared_expression_retains_each_operation_identity() {
                 post,
                 &mut TestRoot::new().exec(),
             );
-            let Err(MappingFailure::Undefined { row, object, cause }) = result else {
+            let Err(fsl_replay::refinement::ExpansionStop::Mapping(
+                MappingFailure::Undefined { row, object, cause },
+            )) = result
+            else {
                 panic!("the shared update is undefined for {operation}: {result:?}");
             };
             assert_eq!(

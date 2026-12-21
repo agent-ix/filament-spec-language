@@ -205,7 +205,7 @@ fn assert_family_read(
     assert_eq!(
         claim_family(package, ItemKind::Formula, claim),
         Some(family),
-        "{claim}"
+        "{claim:?}"
     );
     assert_engine_settled(&settle(package, 0, kind, ItemKind::Formula, claim), 0);
     let schedulability = settle(
@@ -510,7 +510,8 @@ fn derived_items_take_temporal_trace_from_their_item_kind_on_any_anchor() {
             .model_roots()
             .next()
             .expect("a model_root");
-        let anchor = OccurrenceKey::generated(root);
+        let anchor = OccurrenceKey::generated(root, fixture_bounds(), fixture_storage())
+            .expect("the derived anchor fits the route bounds");
         let settled = settle(
             package,
             0,
@@ -586,14 +587,17 @@ fn value_package() -> CheckedPackage {
 fn a_boolean_value_clause_is_read_on_its_expression_node() {
     let package = value_package();
     let graph = package.checker_record();
-    let mut claims = graph.occurrences().filter_map(|(node, origin, _)| {
+    let mut claims = graph
+        .occurrences(fixture_bounds(), fixture_storage())
+        .expect("the package occurrence traversal fits the route bounds")
+        .filter_map(|(node, origin, _)| {
         (origin.role().as_str() == "claim"
             && graph
                 .semantic_graph()
                 .node(node.clone())
                 .is_some_and(|node| node.node_tag() == fsl_semantics::check::NodeTag::Expression))
         .then_some(node)
-    });
+        });
     let clause = claims.next().expect("a Boolean expression claim");
     assert!(claims.next().is_none(), "one Boolean expression claim");
     let expression = graph

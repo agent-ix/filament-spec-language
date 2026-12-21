@@ -1100,6 +1100,8 @@ fn package_until_footprints_read_the_full_universe_and_captured_population() {
         true,
         false,
         |source, package| {
+            let root = crate::route::TestRoot::new();
+            let exec = root.exec();
             let source_graph = crate::fill::reachable(source);
             let objects: BTreeSet<_> = source_graph
                 .iter()
@@ -1134,7 +1136,7 @@ fn package_until_footprints_read_the_full_universe_and_captured_population() {
                         }
                         retires += 1;
                         let footprint = system
-                            .footprint(&state.state, step)
+                            .footprint(&state.state, step, &exec)
                             .expect("until footprint");
                         assert_eq!(footprint.reads, expected);
                         assert_eq!(footprint.enabling, expected);
@@ -3206,6 +3208,8 @@ fn package_channel_send_parallel_combinations_match_both_routes() {
                     .protocol_execution_named("Flow")
                     .expect("native protocol view")
                     .expect("Flow");
+                let root = crate::route::TestRoot::new();
+                let exec = root.exec();
                 let sends = form
                     .controls
                     .iter()
@@ -3216,11 +3220,11 @@ fn package_channel_send_parallel_combinations_match_both_routes() {
                 assert_eq!(sends.len(), 1, "the original fixture has exactly one send");
                 let slot = bare
                     .select_protocol_slot(&ProtocolSlotDescriptor::new(
-                        bare.node_key(&sends[0].node.node_id)
+                        bare.node_key(&sends[0].node.node_id, root.bounds(), exec.builder())
                             .expect("the native send key"),
                         "constraint".to_owned(),
                         None,
-                    ))
+                    ), root.bounds(), exec.builder())
                     .expect("native constraint selection");
                 let origin = if position == "inside" {
                     "protocol Flow run Main Both left Left Only body"
@@ -3232,7 +3236,7 @@ fn package_channel_send_parallel_combinations_match_both_routes() {
                     Some(origin),
                     "the authored branch label remains in the site path"
                 );
-                bare.project_protocol_slot(&slot)
+                bare.project_protocol_slot(&slot, root.bounds(), exec.builder())
                     .expect("the real constraint pairs with its complete origin rows");
                 package_path
             });
@@ -3612,6 +3616,8 @@ fn channel_related_premise(ws: &Workspace, related: bool) {
 /// Compare real states and steps using the same relationship observation as the CLI.
 fn channel_related_graph(ws: &Workspace, path: &std::path::Path, related: bool, receive: bool) {
     use fsl_eval::simulation::protocol::{Sc, StepKind};
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
 
     let snapshot = std::fs::read(ws.path("snapshot-0.json")).expect("the related snapshot");
     let graph = package_protocol_graph_with_snapshot(
@@ -3722,8 +3728,10 @@ fn channel_related_graph(ws: &Workspace, path: &std::path::Path, related: bool, 
             filament_exact::compare_keys(
                 received.binder_record().expect("received payload"),
                 sent.binder_record().expect("sent payload"),
+                exec.bounds(),
+                exec.builder(),
             ),
-            Some(std::cmp::Ordering::Equal),
+            Ok(Some(std::cmp::Ordering::Equal)),
             "receive preserves the exact sent payload"
         );
         assert_eq!(queue_len(*drained), 0, "the receive drains the FIFO queue");
@@ -5456,6 +5464,8 @@ fn package_native_each_effect_commit_unbounded_roots_name_admitted_binders() {
                 model: crate::fill::PACKAGE.to_owned(),
             }];
             let input = &package.model.simulation.input;
+            let root = crate::route::TestRoot::new();
+            let exec = root.exec();
             let ProtocolDefinition::Package(form) = input
                 .protocol_definition("Flow")
                 .expect("native definition")
@@ -5484,7 +5494,8 @@ fn package_native_each_effect_commit_unbounded_roots_name_admitted_binders() {
             };
             let key = input
                 .evaluator
-                .package_node_key(&binder)
+                .package_node_key(&binder, root.bounds(), exec.builder())
+                .expect("bounded binder identity")
                 .expect("admitted binder identity");
             std::fs::remove_file(ws.path("program.fsl"))
                 .expect("no source during package bounds check");

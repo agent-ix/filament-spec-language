@@ -137,7 +137,7 @@ impl ExternalProvider for CheckerCalls {
             self.0.fetch_add(1, Ordering::Relaxed);
             answers(
                 request,
-                vec![ProviderVerdict::Proved; request.items().len()],
+                std::iter::repeat_n(ProviderVerdict::Proved, request.items().len()).collect(),
             )
         })
     }

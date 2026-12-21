@@ -335,10 +335,13 @@ fn an_undefined_items_row_refutes_at_the_first_non_empty_queue() {
             row: row.clone()
         })
     );
+    let root = TestRoot::new();
+    let exec = root.exec();
     let (node, origin, _) = world
         .package()
         .checker_record()
-        .occurrences()
+        .occurrences(exec.bounds(), exec.storage())
+        .expect("the bounded occurrence order is available")
         .next()
         .expect("the package holds an occurrence");
     let claim = filament_semantic_value::provenance::OccurrenceKey::new(node, origin);

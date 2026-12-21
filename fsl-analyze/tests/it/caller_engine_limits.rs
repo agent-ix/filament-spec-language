@@ -238,7 +238,10 @@ fn caller_spill_ceiling_refuses_no_search_before_negotiation() {
 }
 
 fn assert_unsupported_spill(path: &Path) {
-    let recording = Recording::default();
+    let recording = Recording {
+        inspect: |_| {},
+        count: Cell::new(0),
+    };
     let mut caller = fsl_command::command::CommandLimits::analyze();
     let setting = Setting::ModelCheckSpillMemoryCeilingBytes;
     assert!(caller.set_bound(setting, 1));
