@@ -28,7 +28,7 @@ fn ratio(numerator: i64, denominator: i64) -> Rational {
 
 fn boxed(value: Rational) -> StorageBox<Rational> {
     StorageBox::admitted(value, fixture_bounds(), fixture_storage())
-        .expect("bounded rational")
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
 }
 
 fn confidence() -> StatisticalConfidence {
