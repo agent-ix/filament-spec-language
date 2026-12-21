@@ -6,6 +6,7 @@ use crate::timed_world::World;
 use crate::zone_support::exact;
 use filament_exact::Rational;
 use fsl_eval::simulation::model::TimedState;
+use fsl_eval::simulation::model::TimedSubjectRefusal;
 use fsl_eval::simulation::model::TimedSystem;
 use fsl_eval::simulation::ExplorationLimits;
 use fsl_replay::CounterexampleKind;
@@ -206,7 +207,7 @@ pub(crate) fn walk_result(
     let system = world.system();
     let root = TestRoot::new();
     let mut ctx = root.exec();
-    let timed = TimedSystem::new(&system, "M", &ctx).expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &ctx).map_err(WalkFailure::Subject)?;
     let mut state: TimedState = timed
         .initial(&ctx)
         .map_err(WalkFailure::Initial)?
@@ -237,6 +238,7 @@ pub(crate) fn walk_result(
 
 #[derive(Debug)]
 pub(crate) enum WalkFailure {
+    Subject(TimedSubjectRefusal),
     Initial(fsl_eval::simulation::ExpansionStop),
     Delay(fsl_eval::simulation::model::TimedStop),
     Steps(fsl_eval::simulation::model::TimedStop),
@@ -245,6 +247,13 @@ pub(crate) enum WalkFailure {
 
 fn panic_walk_failure(failure: WalkFailure) -> Vec<ModelStep> {
     match failure {
+        WalkFailure::Subject(TimedSubjectRefusal::Construction(stop)) => {
+            std::panic::panic_any(stop)
+        }
+        WalkFailure::Subject(TimedSubjectRefusal::Cancelled(cause)) => {
+            std::panic::panic_any(filament_exact::Stop::Cancelled { cause })
+        }
+        WalkFailure::Subject(refusal) => panic!("timed walk subject failed: {refusal:?}"),
         WalkFailure::Initial(stop) => std::panic::panic_any(stop),
         WalkFailure::Delay(stop) | WalkFailure::Steps(stop) => match stop {
             fsl_eval::simulation::model::TimedStop::PredicateStopped(stop) => {
