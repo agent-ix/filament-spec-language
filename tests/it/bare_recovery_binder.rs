@@ -484,12 +484,14 @@ fn a_supply_for_an_introduced_binder_is_refused_as_unknown() {
         .iter()
         .filter(|node| &*node.semantic_form == "parameter")
         .find(|node| {
-            let key = graph.key(&node.node_id, fixture.bounds(), fixture.storage()).expect("key");
+            let key = graph
+                .key(&node.node_id, fixture.bounds(), fixture.storage())
+                .expect("key");
             let text = format!("{:?}", node.body);
             text.contains("\"receipt\"") && !selected.sources().iter().any(|s| *s.binder() == key)
         })
         .expect("the introduced binder");
-    let binders: Vec<_> = selected
+    let binders = selected
         .sources()
         .iter()
         .map(|source| {
@@ -510,7 +512,9 @@ fn a_supply_for_an_introduced_binder_is_refused_as_unknown() {
     });
     assert!(result.is_ok());
     given.binders.push((
-        graph.key(&introduced.node_id, fixture.bounds(), fixture.storage()).expect("key"),
+        graph
+            .key(&introduced.node_id, fixture.bounds(), fixture.storage())
+            .expect("key"),
         SuppliedValue::Value(int(1)).into(),
     ));
     let result = fsl_eval::simulation::test_route::with_ctx(|ctx| {
@@ -802,7 +806,7 @@ fn assert_case_arm_union(unrelated: &str) {
         assert_eq!(row.members.len(), members.len());
         for (carried, declared) in row.members.iter().zip(members) {
             assert_eq!(Some(&carried.member), declared.member());
-            assert_eq!(carried.payload.as_ref(), declared.positions());
+            assert_eq!(&*carried.payload, declared.positions());
         }
     }
     let world = bare.world(fixture_bounds(), fixture_storage()).expect("the admitted source unions project");
@@ -815,7 +819,7 @@ fn assert_case_arm_union(unrelated: &str) {
                 world
                     .types()
                     .composite(&declaration.key(), fixture_bounds(), fixture_storage())
-                    .expect("the bounded type lookup finishes"),
+                    .expect("the union lookup fits fixture bounds"),
                 Some(declaration),
                 "the original union handle, sealed member identities and payload order survive the bytes route, including an unselected union with an unrepresented payload"
             );

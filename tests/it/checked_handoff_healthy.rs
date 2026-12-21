@@ -122,9 +122,10 @@ fn text(payload: &str) -> Value {
 fn healthy(unit: &CheckedUnit, total: i64) -> bool {
     let package = unit.package();
     let called = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        let function = QualifiedName::unqualified("twoAndThree", ctx.bounds(), ctx.builder())
+            .expect("the function name fits fixture bounds");
         package.call(
-            &QualifiedName::unqualified("twoAndThree", ctx.bounds(), ctx.builder())
-                .expect("an identifier"),
+            &function,
             Vec::new(),
             &ObjectEnvironment::default(),
             ctx,
@@ -228,12 +229,9 @@ fn healthy(unit: &CheckedUnit, total: i64) -> bool {
         deleted: Vec::new(),
     };
     let evaluation = fsl_eval::simulation::test_route::with_ctx(|ctx| {
-        package.evaluate_clause(
-            &QualifiedName::unqualified("Healthy", ctx.bounds(), ctx.builder())
-                .expect("an identifier"),
-            &observations,
-            ctx,
-        )
+        let clause = QualifiedName::unqualified("Healthy", ctx.bounds(), ctx.builder())
+            .expect("the clause name fits fixture bounds");
+        package.evaluate_clause(&clause, &observations, ctx)
     })
     .expect("the clause evaluates");
     match evaluation.evaluation.outcome {
@@ -268,9 +266,14 @@ fn unit_queries_over_duplicate_items_evaluate_on_the_checked_route() {
             .enumerate()
     {
         let called = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            let function = QualifiedName::unqualified(
+                format!("query{index}"),
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .expect("the query name fits fixture bounds");
             unit.package().call(
-                &QualifiedName::unqualified(format!("query{index}"), ctx.bounds(), ctx.builder())
-                    .expect("an identifier"),
+                &function,
                 Vec::new(),
                 &ObjectEnvironment::default(),
                 ctx,

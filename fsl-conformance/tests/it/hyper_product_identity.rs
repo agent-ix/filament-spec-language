@@ -51,7 +51,9 @@ use fsl_replay::SmtQueryKind;
 
 fn facade(request: HyperQueryRequest<'_>, subject: &SubjectIdentity) {
     let _: Option<&SubjectIdentity> = Some(subject);
-    let _: Result<HyperProductIdentity, _> = HyperProductIdentity::of(&request);
+    let _ = |ctx| {
+        let _: Result<HyperProductIdentity, _> = HyperProductIdentity::of(&request, ctx);
+    };
     let _: Result<HyperQuery, _> = encode_hyper_query(
         request,
         SmtQueryKind::InductionBase { depth: 1 },

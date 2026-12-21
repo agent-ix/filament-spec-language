@@ -104,12 +104,20 @@ fn emitted(
 fn artifact(name: &str, declarations: &str) -> DependencyArtifact {
     let (emission, package) = emitted(name, declarations);
     let fixture = FixtureContext::new();
-    let identities =
-        fsl_package_read::source_read::identity_rows(emission.emission(), &package, fixture.bounds(), fixture.storage())
-            .expect("identity rows");
-    let equality =
-        fsl_package_read::source_read::equality_witness(emission.emission(), &package, fixture.bounds(), fixture.storage())
-            .expect("equality rows");
+    let identities = fsl_package_read::source_read::identity_rows(
+        emission.emission(),
+        &package,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("identity rows");
+    let equality = fsl_package_read::source_read::equality_witness(
+        emission.emission(),
+        &package,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("equality rows");
     let identity_bytes = identities
         .to_bytes(&package, fixture.bounds(), fixture.storage())
         .expect("identity bytes");
@@ -459,7 +467,10 @@ fn handoff_join_preserves_the_workspace_stop() {
     let Err(failure) = result else {
         panic!("the empty workspace must refuse the witness join");
     };
-    let original = failure.stop().expect("the storage owner stopped the join").clone();
+    let original = failure
+        .stop()
+        .expect("the storage owner stopped the join")
+        .clone();
     assert!(matches!(
         original,
         Stop::Physical(PhysicalStop::WorkspaceLimit { bound: 0, .. })
@@ -480,17 +491,19 @@ fn handoff_identity_read_preserves_cancellation() {
     let fixture = FixtureContext::new();
     let bounds = fixture.bounds();
     let storage = fixture.storage();
-    let malformed = fsl_package_read::bare::ReadIdentityRows::read(
-        b"{", &artifact.package, bounds, storage,
-    )
-    .expect_err("not JSON");
+    let malformed =
+        fsl_package_read::bare::ReadIdentityRows::read(b"{", &artifact.package, bounds, storage)
+            .expect_err("not JSON");
     let control = handoff_identities_refusal(malformed);
     assert!(matches!(control, ReplayRefusal::Fault(_)), "{control:?}");
 
     let cause = filament_exact::CancelCause::Requested;
     bounds.cancel().cancel(cause);
     let failure = fsl_package_read::bare::ReadIdentityRows::read(
-        &artifact.identity_bytes, &artifact.package, bounds, storage,
+        &artifact.identity_bytes,
+        &artifact.package,
+        bounds,
+        storage,
     )
     .expect_err("reading admitted rows observes cancellation");
     let refusal = handoff_identities_refusal(failure);

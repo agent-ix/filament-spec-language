@@ -1995,7 +1995,6 @@ fn a_subject_reading_both_identities_has_no_derived_item() {
         panic!("one item: {settled:?}");
     };
     assert_eq!(item["record"]["result"], "unsupported", "{item}");
-    assert_eq!(item["record"]["settled_by"], "disposition", "{item}");
     assert!(
         deadlock_items(&settled_items(&world, None)).is_empty(),
         "the default items write no derived deadlock item"

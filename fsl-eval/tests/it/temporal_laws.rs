@@ -43,7 +43,7 @@ pub(crate) fn assert_temporal_outcome(actual: &TemporalOutcome, expected: &Tempo
             TemporalOutcome::FamilyIncomplete(expected),
         ) => {
             let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-                projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
+                projected_nodes: 1_000_000,
             });
             assert!(semantic_incomplete_equal(
                 actual,

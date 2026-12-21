@@ -75,8 +75,8 @@ impl SettleProtocolAnalysis for ProtocolAnalysisSettlement {
                 execution: Execution::Unsupported,
                 truth: Truth::Unavailable,
             },
-            // A run limit or the evaluation meter stopped the analysis
-            // before its method completed: `resource-incomplete` (PA-14).
+            // A run limit stopped analysis before the method completed.
+            // The execution is `resource-incomplete` (PA-14).
             AnalysisOutcome::Failed(limit) => Self {
                 value: TerminalValue::Incomplete(IncompleteCause::LimitReached {
                     limit: limit.limit,

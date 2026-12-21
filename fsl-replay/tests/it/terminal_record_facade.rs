@@ -68,7 +68,10 @@ fn assert_range_violation_replay(actual: Option<&ReplayResult>) {
     assert!(actual.function_parameter_paths().is_empty());
 }
 
-fn native_refutation(index: RequestIndex, backend: BackendId) -> TerminalRecord {
+fn native_refutation(
+    index: RequestIndex,
+    backend: BackendId,
+) -> Result<TerminalRecord, ReplayRefusal> {
     const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.value.complete/v1\";\n\
         function p using v(x: Int[0, 9]): Boolean pure { x < 5 }\n";
@@ -88,8 +91,9 @@ fn native_refutation(index: RequestIndex, backend: BackendId) -> TerminalRecord 
 
 #[trace("TC-773", "FR-289-AC-3", "FR-289-AC-4")]
 #[test]
-fn native_refuted_record_requires_the_original_request_and_backend_evidence() {
-    let record = native_refutation(RequestIndex::new(7), BackendId::new("replay-backend"));
+fn native_refuted_record_requires_the_original_request_and_backend_evidence(
+) -> Result<(), ReplayRefusal> {
+    let record = native_refutation(RequestIndex::new(7), BackendId::new("replay-backend"))?;
     assert!(matches!(record.value(), TerminalValue::Refuted));
     let Some(ReplayResult::Input(original)) = record.replay_result() else {
         panic!("the independently reproduced input must be retained");
@@ -121,6 +125,7 @@ fn native_refuted_record_requires_the_original_request_and_backend_evidence() {
         assert!(actual.stop().is_none());
         assert!(actual.pre_call_limit().is_none());
     }
+    Ok(())
 }
 
 /// Supplied witness observations retain their exact readback data without
@@ -236,8 +241,8 @@ fn violating_input_arm_cannot_refute() {
 /// produced by a different backend.
 #[trace("TC-773", "FR-289-AC-3")]
 #[test]
-fn record_backend_must_match_provider_identity() {
-    let record = native_refutation(RequestIndex::new(4), BackendId::new("record-backend"));
+fn record_backend_must_match_provider_identity() -> Result<(), ReplayRefusal> {
+    let record = native_refutation(RequestIndex::new(4), BackendId::new("record-backend"))?;
     let source = BackendProviderSource {
         backend_identity: "manifest-backend".to_owned(),
         items: vec![record],
@@ -247,6 +252,7 @@ fn record_backend_must_match_provider_identity() {
         result,
         Err(fsl_replay::ProofResultRefusal::BackendIdentityMismatch { .. })
     ));
+    Ok(())
 }
 
 /// TC-177 / FR-069-AC-1: public constructors for non-refuted values remain
