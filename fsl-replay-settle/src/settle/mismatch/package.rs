@@ -279,12 +279,27 @@ impl BoundedWork<'_> {
 
     fn key(
         &mut self,
+        owner: &filament_contract_model::CheckedPackageV2,
         node: &filament_contract_model::CheckedNodeId,
     ) -> Result<NodeKey, PackageMismatchRefusal> {
         self.visit()?;
+        let structural = owner
+            .structural_key(node)
+            .ok_or(PackageMismatchRefusal::Selection)?;
+        let locus = NativeJoinLocus {
+            source: NativeJoinLocusSource::Package,
+            form: "composition_mismatch_facts",
+        };
         self.keys
-            .key(node, self.bounds, self.storage)
-            .map_err(PackageMismatchRefusal::Structural)
+            .try_key(structural, self.bounds, self.storage, locus)
+            .map_err(|failure| match failure {
+                StructuralKeyMaterializationError::Stopped { stop, .. }
+                | StructuralKeyMaterializationError::Wire(
+                    fsl_package_base::wire_id::WireIdError::Stopped(stop),
+                ) => PackageMismatchRefusal::Stopped(stop),
+                StructuralKeyMaterializationError::Wire(failure) => failure.into(),
+                StructuralKeyMaterializationError::Allocation(failure) => failure.into(),
+            })
     }
 }
 
@@ -310,7 +325,7 @@ fn clause_bounded<'a, 'p>(
     let name = reference
         .clause_name()
         .ok_or(PackageMismatchRefusal::Selection)?;
-    let node = work.key(reference.node())?;
+    let node = work.key(reference.owner(), reference.node())?;
     for (position, known) in rows.iter().enumerate() {
         work.visit()?;
         if known.reference.component == target.component.as_ref() && known.reference.node == node {
@@ -379,12 +394,7 @@ pub(super) fn check_bounded(
     }
     let mut selected = None;
     for row in root.claim_names() {
-        work.visit()?;
-        if root
-            .package()
-            .structural_key(&row.declaration)
-            .is_some_and(|key| key == claim.node())
-        {
+        if work.key(root.package(), &row.declaration)? == *claim.node() {
             if selected.is_some_and(|prior| prior != &row.declaration) {
                 return Err(PackageMismatchRefusal::Selection);
             }
