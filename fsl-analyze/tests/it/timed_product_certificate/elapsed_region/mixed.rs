@@ -147,7 +147,8 @@ fn mixed_elapsed_quantile_keeps_distinct_roots_and_refutes_from_the_nonzero_root
     )
     .with_initial_states(&[(2, false, false, false), (0, false, false, false)]);
     let system = world.system();
-    let mut exec = crate::route::TestRoot::new().exec();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let initials = system
         .try_initial(&mut exec)
         .expect("the initial states construct");

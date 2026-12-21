@@ -152,7 +152,8 @@ fn request_proved_over(
         },
         Evidence::Undefined => {
             let system = world.system();
-            let mut exec = crate::route::TestRoot::new().exec();
+            let root = crate::route::TestRoot::new();
+            let mut exec = root.exec();
             let initial = system.try_initial(&mut exec).expect("initial expansion");
             let (_, state_key) = system
                 .state_key(

@@ -272,7 +272,7 @@ fn the_sweep_past_decided_control_keeps_its_undefined_path() {
         let world = world(claim);
         let build = build_product(
             world.request("P", ModelCheckLimits::default()),
-            &crate::exact_probabilistic::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
+            &crate::prob_world::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
             &Cancel::new(),
             crate::prob_world::native_operations::NativeProbabilityOperations,
         )

@@ -349,13 +349,7 @@ fn check_over(
     claim: &str,
     document: &Value,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    check_over_under(
-        world,
-        claims,
-        claim,
-        document,
-        crate::route::value_limits(),
-    )
+    check_over_under(world, claims, claim, document, crate::route::value_limits())
 }
 
 /// [`check_over`] under the caller's explicit value limits.
@@ -436,7 +430,8 @@ fn first_value_altered(document: &Value) -> Value {
 fn set_interior_values(to: Rational) -> impl Fn(&mut ExactProbabilityCertificate) {
     move |certificate| {
         for entry in &mut certificate.values {
-            if fixture_less(&ratio(0, 1), &entry.value) && fixture_less(&entry.value, &ratio(1, 1)) {
+            if fixture_less(&ratio(0, 1), &entry.value) && fixture_less(&entry.value, &ratio(1, 1))
+            {
                 entry.value = to.fixture_copy();
             }
         }
@@ -1397,8 +1392,8 @@ fn altered_timed_witness_is_not_refuted() {
 #[trace("TC-637", "FR-202-AC-47")]
 #[test]
 fn a_timed_witness_with_another_binding_is_refused() {
-    use filament_exact::{ObjectId, ObjectReference};
     use fsl_replay::{ProbabilityWitnessError, ProbabilityWitnessReplay};
+    use fsl_replay_base::test_support::fixture_object_reference;
 
     // `send` draws nothing. A scheduler may take it by 2 ms, so `late` is
     // reached with maximum probability 1 and `<= 0.9999` is refuted. The
@@ -1430,15 +1425,18 @@ fn a_timed_witness_with_another_binding_is_refused() {
         assert_eq!(token.mass().expect("replayed path-set mass"), &ratio(1, 1));
         let refused = |name, altered: &fsl_replay::ProbabilisticCounterexample| {
             let replayed = from_source(altered);
-            assert!(matches!(replayed, Err(ProbabilityWitnessError::Refused)), "{name}: {replayed:?}");
+            assert!(
+                matches!(replayed, Err(ProbabilityWitnessError::Refused)),
+                "{name}: {replayed:?}"
+            );
         };
         let bound = witness.binding.take().expect("the claim binds `c`");
         assert_eq!(bound.object().as_str(), "c");
         refused("unbound", witness);
-        witness.binding = Some(ObjectReference::new(
+        witness.binding = Some(fixture_object_reference(
             bound.universe().clone(),
             bound.object_type().clone(),
-            ObjectId::new("other").expect("an id"),
+            "other",
         ));
         refused("other object", witness);
         witness.binding = Some(bound);
@@ -1468,8 +1466,12 @@ fn a_timed_digital_key_retains_every_clock_and_the_deadline_fact() {
     assert_eq!(doc["objective"]["timed"]["route"], "digital");
     let claim = crate::claims::claim_ref(world.package.checker_record(), "Deadline");
     let system = world.system();
-    let timed = fsl_eval::simulation::model::TimedSystem::new(&system, &claim.subject().alias, &crate::route::TestRoot::new().exec())
-        .expect("a timed subject");
+    let timed = fsl_eval::simulation::model::TimedSystem::new(
+        &system,
+        &claim.subject().alias,
+        &crate::route::TestRoot::new().exec(),
+    )
+    .expect("a timed subject");
     let places: Vec<String> = timed
         .places()
         .iter()
@@ -1571,8 +1573,8 @@ fn settle_witness_tampered(
 
 /// Move a real refuting path-set into the fixture for a different claim.
 fn transplant_witness(world: &World, donor_claim: &str, target_claim: &str) -> AnalyzeRecord {
-    use std::cell::RefCell;
     use fsl_replay::{ProbabilisticCounterexample, ProbabilityWitnessReplay};
+    use std::cell::RefCell;
 
     let captured = RefCell::new(None);
     let source = world.checker();
@@ -1596,7 +1598,10 @@ fn transplant_witness(world: &World, donor_claim: &str, target_claim: &str) -> A
         assert!(captured.borrow_mut().replace(donor).is_none());
     });
     settle_witness_tampered(world, target_claim, |witness| {
-        let mut donor = captured.borrow_mut().take().expect("the donor witness is captured");
+        let mut donor = captured
+            .borrow_mut()
+            .take()
+            .expect("the donor witness is captured");
         donor.item = witness.item.clone();
         *witness = donor;
     })
@@ -1974,7 +1979,10 @@ fn a_bound_between_the_extrema_is_refuted_with_the_recomputed_mass() {
     // The witness scheduler's failing mass, recomputed by the checker, is
     // above the bound's `1 - 0.8` and never above the best a scheduler does.
     let mass = witness_mass(&below);
-    assert!(fixture_less(&ratio(1, 5), &mass) && !fixture_less(&ratio(19, 40), &mass), "{mass:?}");
+    assert!(
+        fixture_less(&ratio(1, 5), &mass) && !fixture_less(&ratio(19, 40), &mass),
+        "{mass:?}"
+    );
     let above = settle(&world, "AtMostBetween");
     assert!(is_refuted(&above), "{above:#?}");
     assert_eq!(witness_mass(&above), ratio(1, 1));
@@ -2267,10 +2275,10 @@ fn timed_dense_working_bytes_limit_settles_incomplete() {
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
         );
         let item = exact_probabilistic_item(
-        RequestIndex::new(0),
-        analysis_request,
-        crate::route::value_limits(),
-    );
+            RequestIndex::new(0),
+            analysis_request,
+            crate::route::value_limits(),
+        );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         let records = analyze_items(
@@ -2438,14 +2446,19 @@ fn elapsed_quantile_checks_every_initial_product_root() {
     let doc = document(&record);
     assert!(accepted(&world, "AtMostTwo", &doc));
 
-    let system = ModelSystem::new(world.request(), &mut crate::route::TestRoot::new().exec()).expect("the timed subject admits");
+    let system = ModelSystem::new(world.request(), &mut crate::route::TestRoot::new().exec())
+        .expect("the timed subject admits");
     let initial_semantics = system
         .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the initial states construct")
         .into_iter()
         .map(|state| {
             let bytes = system
-                .state_key(&state, Default::default(), &crate::route::TestRoot::new().exec())
+                .state_key(
+                    &state,
+                    Default::default(),
+                    &crate::route::TestRoot::new().exec(),
+                )
                 .expect("the initial model state has a key")
                 .0;
             let value: Value = serde_json::from_slice(&bytes).expect("model key JSON");
@@ -2966,7 +2979,10 @@ fn a_timed_deadline_past_the_rational_budget_proves_with_value_bounds() {
     let fsl_replay::ExactBound::Finite(upper) = upper else {
         panic!("complete product interval has a finite upper endpoint");
     };
-    assert!(!fixture_less(&ratio(99, 100), lower.value()) && !fixture_less(upper.value(), &ratio(99, 100)));
+    assert!(
+        !fixture_less(&ratio(99, 100), lower.value())
+            && !fixture_less(upper.value(), &ratio(99, 100))
+    );
     assert!(fixture_less(&ratio(98, 100), lower.value()));
     assert_eq!(entries.len(), 1);
     let kind = |bytes: Option<&[u8]>| {
@@ -3070,10 +3086,10 @@ fn a_cancelled_timed_refutation_settles_incomplete_with_the_cancel_source() {
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
         );
         let item = exact_probabilistic_item(
-        RequestIndex::new(0),
-        analysis_request,
-        crate::route::value_limits(),
-    );
+            RequestIndex::new(0),
+            analysis_request,
+            crate::route::value_limits(),
+        );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         analyze_items(
@@ -3095,7 +3111,11 @@ fn a_cancelled_timed_refutation_settles_incomplete_with_the_cancel_source() {
     let cancelled = Cancel::new();
     cancelled.cancel(cause);
     let fixture = FixtureContext::new().with_cancel(cancelled);
-    match run(fixture.bounds().cancel()).terminal().expect("a terminal record").value() {
+    match run(fixture.bounds().cancel())
+        .terminal()
+        .expect("a terminal record")
+        .value()
+    {
         TerminalValue::Incomplete(fsl_replay::IncompleteCause::Cancelled { source }) => {
             assert_eq!(*source, cause);
         }
@@ -3120,10 +3140,10 @@ fn a_timed_refutation_settles_refuted_or_incomplete_at_every_storage_budget() {
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
         );
         let item = exact_probabilistic_item(
-        RequestIndex::new(0),
-        analysis_request,
-        crate::route::value_limits(),
-    );
+            RequestIndex::new(0),
+            analysis_request,
+            crate::route::value_limits(),
+        );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         let record = analyze_items(

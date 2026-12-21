@@ -406,7 +406,6 @@ fn mixed_clause_and_exact_members_keep_input_order() {
         absent_clause,
         item(&world, 1, one_state()),
     ];
-    let analyzed = direct(&world, items.clone(), &Cancel::new());
     let records = provider::run(
         &world.package,
         &world.binding(),
@@ -418,6 +417,7 @@ fn mixed_clause_and_exact_members_keep_input_order() {
         Default::default(),
     )
     .records;
+    let analyzed = direct(&world, items, &Cancel::new());
     assert_same_records(&records, &analyzed.records, &mut route_comparison_owner());
     assert_eq!(
         records

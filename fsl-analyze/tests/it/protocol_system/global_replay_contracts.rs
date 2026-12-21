@@ -117,6 +117,7 @@ fn diagnostic_global_replay_binds_the_admitted_kind_owner_claim_and_instance_on_
                     replay_counterexample(
                         ConformanceReplaySelection::Protocol(&request),
                         &evidence,
+                        &mut TestRoot::with_cancel(&cancel).exec(),
                     ),
                     Ok(ConformanceReplay::Reproduced)
                 ));
@@ -137,6 +138,7 @@ fn diagnostic_global_replay_binds_the_admitted_kind_owner_claim_and_instance_on_
                     assert!(replay_counterexample(
                         ConformanceReplaySelection::Protocol(&request),
                         &evidence,
+                        &mut TestRoot::with_cancel(&cancel).exec(),
                     )
                     .is_err());
                     for holding in holding_candidates(proof.clone(), stats) {
@@ -156,6 +158,7 @@ fn diagnostic_global_replay_binds_the_admitted_kind_owner_claim_and_instance_on_
                 assert!(replay_counterexample(
                     ConformanceReplaySelection::Protocol(&request),
                     &evidence,
+                    &mut TestRoot::with_cancel(&cancel).exec(),
                 )
                 .is_err());
                 request.claim = &selected.claim;
@@ -176,6 +179,7 @@ fn diagnostic_global_replay_binds_the_admitted_kind_owner_claim_and_instance_on_
                 assert!(replay_counterexample(
                     ConformanceReplaySelection::Protocol(&request),
                     &evidence,
+                    &mut TestRoot::with_cancel(&cancel).exec(),
                 )
                 .is_err());
                 let mut other_native = crate::package_protocol_forms::copied_subject(route);
@@ -204,6 +208,7 @@ fn diagnostic_global_replay_binds_the_admitted_kind_owner_claim_and_instance_on_
                 assert!(replay_counterexample(
                     ConformanceReplaySelection::Protocol(&request),
                     &evidence,
+                    &mut TestRoot::with_cancel(&cancel).exec(),
                 )
                 .is_err());
                 request.subject = &certificate.subject;
@@ -216,6 +221,7 @@ fn diagnostic_global_replay_binds_the_admitted_kind_owner_claim_and_instance_on_
                 assert!(replay_counterexample(
                     ConformanceReplaySelection::Protocol(&request),
                     &recording,
+                    &mut TestRoot::with_cancel(&cancel).exec(),
                 )
                 .is_err());
                 assert!(replay_counterexample(
@@ -227,6 +233,7 @@ fn diagnostic_global_replay_binds_the_admitted_kind_owner_claim_and_instance_on_
                         selected_workflow_bindings: None,
                     },
                     &evidence,
+                    &mut TestRoot::with_cancel(&cancel).exec(),
                 )
                 .is_err());
 
@@ -236,6 +243,7 @@ fn diagnostic_global_replay_binds_the_admitted_kind_owner_claim_and_instance_on_
                     replay_counterexample(
                         ConformanceReplaySelection::Protocol(&request),
                         &ConformanceCounterexample::Protocol(blocked),
+                        &mut TestRoot::with_cancel(&cancel).exec(),
                     ),
                     Ok(ConformanceReplay::ReplayParity { .. })
                 ));
@@ -292,6 +300,7 @@ fn diagnostic_global_replay_keeps_send_shape_and_untimed_delay_positions_on_both
                     let refusal = replay_counterexample(
                         ConformanceReplaySelection::Protocol(&request),
                         &ConformanceCounterexample::Protocol(payload),
+                        &mut TestRoot::with_cancel(&cancel).exec(),
                     )
                     .expect_err("the exact malformed field is refused");
                     assert_eq!(refusal.code().code(), "invalid_runtime_input");
@@ -335,9 +344,12 @@ fn diagnostic_global_replay_preserves_original_cancellation_and_byte_ceiling_on_
                     &Cancel::new(),
                 ));
                 request.replay_limits.input_bytes = 0;
-                let refusal =
-                    replay_counterexample(ConformanceReplaySelection::Protocol(&request), &payload)
-                        .expect_err("the original zero byte ceiling refuses");
+                let refusal = replay_counterexample(
+                    ConformanceReplaySelection::Protocol(&request),
+                    &payload,
+                    &mut TestRoot::new().exec(),
+                )
+                .expect_err("the original zero byte ceiling refuses");
                 assert_eq!(refusal.code().code(), "stage_limit_exceeded");
                 let fields = refusal
                     .catalog_fields()
@@ -556,6 +568,7 @@ fn diagnostic_global_replay_retains_the_first_native_visit_denial_on_both_routes
                         let diagnostic = replay_counterexample(
                             ConformanceReplaySelection::Protocol(&request),
                             &ConformanceCounterexample::Protocol(Box::new(payload.fixture_copy())),
+                            &mut exec,
                         )
                         .expect_err("the wrapper preserves the same visit denial");
                         assert_eq!(diagnostic.catalog_code().code(), "stage_limit_exceeded");
@@ -786,6 +799,7 @@ fn diagnostic_global_replay_keeps_ordinary_deadlock_and_exact_blocked_comparison
                         &ConformanceCounterexample::Protocol(Box::new(
                             counterexample.fixture_copy()
                         )),
+                        &mut TestRoot::with_cancel(&cancel).exec(),
                     ),
                     Ok(ConformanceReplay::Reproduced)
                 ));
@@ -795,6 +809,7 @@ fn diagnostic_global_replay_keeps_ordinary_deadlock_and_exact_blocked_comparison
                     replay_counterexample(
                         ConformanceReplaySelection::Protocol(&request),
                         &ConformanceCounterexample::Protocol(different),
+                        &mut TestRoot::with_cancel(&cancel).exec(),
                     ),
                     Ok(ConformanceReplay::ReplayParity { .. })
                 ));
@@ -1035,17 +1050,19 @@ fn source_protocol_emission_denial_survives_both_settlement_entries_and_the_item
         certificate,
         replay: Ok(case.replay_data("Fill")),
         engines: Default::default(),
-        value: scalar_limits(),
+        value: fsl_foundation::default_value_limits(),
     };
     let records = analyze_items(
         &Engines::fsl().unwrap(),
         vec![derived_protocol_item(derived, obligation, item).expect("the original admitted item")],
         &cancel,
+        &TestRoot::with_cancel(&cancel).exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output,
     )
     .expect("the item returns its original emission disposition");
-    let (records, witnesses) = split_records(records, &case.checked);
+    let (records, witnesses) =
+        split_records(records, &case.checked, &TestRoot::with_cancel(&cancel).exec());
     assert!(witnesses.is_empty());
     let detail = records[0]
         .disposition_detail()

@@ -3,6 +3,7 @@
 
 use fsl_replay::IncompleteCause;
 use fsl_replay::TerminalValue;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 
 // These assertions inspect native fields; they do not supply Eq on runtime carriers.
 pub(crate) fn assert_incomplete_fields(
@@ -12,8 +13,12 @@ pub(crate) fn assert_incomplete_fields(
 ) {
     if let (Some(actual), Some(expected)) = (actual.semantic_cause(), expected.semantic_cause()) {
         assert!(
-            fsl_foundation::runtime_value_path::semantic_incomplete_equal_with_funding(
-                actual, expected, owner
+            fsl_foundation::runtime_value_path::semantic_incomplete_equal(
+                actual,
+                expected,
+                fixture_bounds(),
+                fixture_storage(),
+                owner
             )
             .expect("the same request funds typed cause comparison")
         );
@@ -31,6 +36,10 @@ pub(crate) fn assert_incomplete_fields(
         (
             IncompleteCause::Cancelled { source: actual },
             IncompleteCause::Cancelled { source: expected },
+        ) => assert_eq!(actual, expected),
+        (
+            IncompleteCause::Stopped { stop: actual },
+            IncompleteCause::Stopped { stop: expected },
         ) => assert_eq!(actual, expected),
         (
             IncompleteCause::LimitReached {
@@ -58,20 +67,8 @@ pub(crate) fn assert_incomplete_fields(
                 upper: eu,
             },
         ) => {
-            assert_eq!(
-                al.value()
-                    .compare_with_funding(el.value(), &mut |charge| owner
-                        .admit_value_funding(charge))
-                    .expect("the parent owner admits exact endpoint comparison"),
-                std::cmp::Ordering::Equal
-            );
-            assert_eq!(
-                au.value()
-                    .compare_with_funding(eu.value(), &mut |charge| owner
-                        .admit_value_funding(charge))
-                    .expect("the parent owner admits exact endpoint comparison"),
-                std::cmp::Ordering::Equal
-            );
+            assert_eq!(al.value(), el.value());
+            assert_eq!(au.value(), eu.value());
         }
         (
             IncompleteCause::IdleTailUndecided(actual),

@@ -137,6 +137,7 @@ fn a_dense_subjects_request_carries_its_derived_items_after_the_callers() {
 #[allow(clippy::too_many_arguments)] // one run's subject, check and item
 fn zone_run<'w>(
     world: &'w World,
+    provision: &'w fsl_package::PackageProvision,
     written: &WrittenRequest<'_, SubjectIdentity>,
     timed: &'w TimedSystem<'w, 'w>,
     reductions: &'w Reductions,
@@ -173,10 +174,7 @@ fn zone_run<'w>(
             identity: timed.system().identity_limits(),
             subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                 .expect("the zone subject names its package"),
-            package_provision: Ok(Some(crate::timed_world::package_provision(
-                &world.package,
-                world.request().limits.emit,
-            ))),
+            package_provision: Ok(Some(provision)),
             model: "M",
             max_clocks,
             item: certified,
@@ -238,9 +236,12 @@ fn a_dense_subjects_derived_items_settle_on_en6() {
     let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
         .expect("a timed subject");
     let reductions = Reductions::default();
+    let provision =
+        crate::timed_world::package_provision(&world.package, world.request().limits.emit);
     let run = |at, item, certified, owner: &mut OutputAdmission| {
         zone_run(
             &world,
+            &provision,
             &written,
             &timed,
             &reductions,
@@ -369,9 +370,12 @@ fn a_tick_subjects_derived_items_route_to_en6_alone() {
         .expect("a timed subject");
     let reductions = Reductions::default();
     let mut output_owner = output_owner();
+    let provision =
+        crate::timed_world::package_provision(&world.package, world.request().limits.emit);
     let records = analyzed(
         vec![zone_run(
             &world,
+            &provision,
             &written,
             &timed,
             &reductions,
@@ -404,12 +408,15 @@ fn a_derived_items_caller_limits_reach_en6() {
     };
     let system = world.system();
     let reductions = Reductions::default();
+    let provision =
+        crate::timed_world::package_provision(&world.package, world.request().limits.emit);
     let deadlock = |written: &WrittenRequest<'_, SubjectIdentity>, max_clocks: NonZeroU64| {
         let mut output_owner = output_owner();
         let timed = TimedSystem::with_max_clocks(&system, "M", max_clocks, &TestRoot::new().exec())
             .expect("a timed subject");
         let run = zone_run(
             &world,
+            &provision,
             written,
             &timed,
             &reductions,
@@ -815,6 +822,8 @@ fn a_derived_run_settles_only_through_its_joined_adapter() {
     let native = written_timers
         .obligation(derived.index())
         .expect("its obligation");
+    let provision =
+        crate::timed_world::package_provision(&timers.package, timers.request().limits.emit);
     let zone = TimedItem {
         exploration: fsl_eval::simulation::ExplorationLimits::default(),
         request: ZoneCheckRequest {
@@ -839,10 +848,7 @@ fn a_derived_run_settles_only_through_its_joined_adapter() {
             identity: system.identity_limits(),
             subject: fsl_replay::checked_subject(&(timers.request()), Vec::new())
                 .expect("the zone subject names its package"),
-            package_provision: Ok(Some(crate::timed_world::package_provision(
-                &timers.package,
-                timers.request().limits.emit,
-            ))),
+            package_provision: Ok(Some(&provision)),
             model: "M",
             max_clocks: DEFAULT_MAX_CLOCKS,
             item: CertifiedItem::DeadlockFreedom,
@@ -933,9 +939,14 @@ fn a_timed_deadlock_verdict_is_joined_on_the_run_and_check_packages() {
         },
     });
     let mut output_owner = output_owner();
-    let deadlock = |written, check, timed, reductions, owner: &mut OutputAdmission| {
+    let none_provision =
+        crate::timed_world::package_provision(&none.package, none.request().limits.emit);
+    let when_provision =
+        crate::timed_world::package_provision(&when.package, when.request().limits.emit);
+    let deadlock = |written, check, provision, timed, reductions, owner: &mut OutputAdmission| {
         zone_run(
             check,
+            provision,
             written,
             timed,
             reductions,
@@ -947,12 +958,12 @@ fn a_timed_deadlock_verdict_is_joined_on_the_run_and_check_packages() {
         )
     };
     assert_eq!(
-        deadlock(&written_none, &none, &when_timed, &swap, &mut output_owner).err(),
+        deadlock(&written_none, &none, &none_provision, &when_timed, &swap, &mut output_owner).err(),
         refused,
         "the reduced run's package alone differs"
     );
     assert_eq!(
-        deadlock(&written_none, &when, &none_timed, &plain, &mut output_owner).err(),
+        deadlock(&written_none, &when, &when_provision, &none_timed, &plain, &mut output_owner).err(),
         refused,
         "the certificate's package alone differs"
     );
@@ -972,6 +983,8 @@ fn a_timed_deadlock_verdict_is_joined_on_the_run_and_check_packages() {
         &serde_json::json!({}),
     );
     let elsewhere_system = elsewhere.system();
+    let elsewhere_provision =
+        crate::timed_world::package_provision(&elsewhere.package, elsewhere.request().limits.emit);
     let elsewhere_timed = TimedSystem::new(
         &elsewhere_system,
         "M",
@@ -982,6 +995,7 @@ fn a_timed_deadlock_verdict_is_joined_on_the_run_and_check_packages() {
         deadlock(
             &written_none,
             &elsewhere,
+            &elsewhere_provision,
             &elsewhere_timed,
             &plain,
             &mut output_owner
@@ -995,7 +1009,7 @@ fn a_timed_deadlock_verdict_is_joined_on_the_run_and_check_packages() {
     );
     let records = analyzed(
         vec![
-            deadlock(&written_when, &when, &when_timed, &swap, &mut output_owner)
+            deadlock(&written_when, &when, &when_provision, &when_timed, &swap, &mut output_owner)
                 .expect("the reduced run"),
         ],
         &mut output_owner,
