@@ -1661,16 +1661,20 @@ mod tests {
             EmitLimits::fixture(),
         )
         .expect("strict package emission");
+        let bounds = bounds();
+        let ctx = context(&bounds);
         let identities = fsl_package_read::source_read::identity_rows(
             read.emission(),
             read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            ctx.bounds(),
+            ctx.builder(),
         )
         .expect("original emitted identity rows");
         let equality = fsl_package_read::source_read::equality_witness(
             read.emission(),
             read.admitted(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            ctx.bounds(),
+            ctx.builder(),
         )
         .expect("original emitted equality witness");
         let bare = BarePackage::new(read.admitted())
@@ -1682,15 +1686,14 @@ mod tests {
                 &mut V2ReadLimits::fixture().native_join_budget(),
             )
             .expect("authentic strict package owner");
-        let input = PackageModelInput::of(
+        let input = PackageModelInput::of_bounded(
             &bare,
             world.packages(),
             ModelNormalizationLimits::default(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            ctx.bounds(),
+            ctx.builder(),
         )
         .expect("actual package input");
-        let bounds = bounds();
-        let ctx = context(&bounds);
         let system = world
             .admit_input(input.input(), 1_000_000)
             .expect("package native model");

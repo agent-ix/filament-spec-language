@@ -345,7 +345,7 @@ fn settle_model_item_inner(
                 };
                 record.method = method;
                 super::accounting::update(&mut accounting, |core| {
-                    super::settlement::accounting::model_parameters(core, &record, owner)?;
+                    super::settlement::accounting::model_parameters(core, &record, owner, &exec)?;
                     if let Some(constraint) = &constraint {
                         core.set_constraint(fsl_package_base::wire_id::structural_id(constraint))?;
                     }
@@ -546,7 +546,7 @@ pub(super) fn settle_protocol_item(
     )?;
     if let EngineReport::Protocol(record, _) = &report {
         super::accounting::update(&mut accounting, |core| {
-            super::settlement::accounting::model_parameters(core, record, owner)?;
+            super::settlement::accounting::model_parameters(core, record, owner, &exec)?;
             Ok(())
         });
     }
@@ -986,7 +986,7 @@ where
         if let Some(accounting) = accounting.as_deref_mut() {
             if let EngineReport::Protocol(model, _) = &report {
                 super::accounting::update(accounting, |core| {
-                    super::settlement::accounting::model_parameters(core, model, self.owner)?;
+                    super::settlement::accounting::model_parameters(core, model, self.owner, ctx)?;
                     Ok(())
                 });
             }
@@ -1001,6 +1001,7 @@ where
             self.engine,
             report,
             self.cancel,
+            ctx,
             self.claim.take(),
             self.applicable,
             self.backend
@@ -1015,7 +1016,7 @@ where
                 accounting,
                 Err(fsl_replay::outcome::accounting::AccountingError::Identity),
             );
-            super::settlement::accounting::finish(&mut record, self.engine, self.owner);
+            super::settlement::accounting::finish(&mut record, self.engine, self.owner, ctx);
             *accounting = std::mem::replace(
                 &mut *record.accounting,
                 Err(fsl_replay::outcome::accounting::AccountingError::Identity),

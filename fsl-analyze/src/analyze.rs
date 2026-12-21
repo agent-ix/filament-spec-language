@@ -799,28 +799,29 @@ pub fn subject_bindings<'a>(
         .collect()
 }
 
-/// Copy replay document bytes under the originating request's cumulative owner.
+/// Copy replay document bytes under the originating request's storage owner.
 /// Bytes are copied exactly in the order the supplied iterator yields them.
 ///
 /// # Errors
-/// Returns the first actual work/output denial, checked-size overflow, or host
-/// reservation failure. Debits for an already admitted prefix remain spent.
+/// Returns the actual stop, a checked-size overflow, or a host allocation failure.
 #[implements("FR-128-AC-20")]
 pub fn copy_replay_documents<'a>(
     documents: impl IntoIterator<Item = &'a [u8]>,
-    owner: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<Vec<Vec<u8>>, fsl_replay::ReplayRefusal> {
+    ctx: &EvalContext<'_>,
+) -> Result<(Vec<Vec<u8>>, filament_exact::StorageLease), fsl_replay::ReplayRefusal> {
     let mut output = Vec::new();
+    let mut storage = ctx.builder().reserve(0).map_err(fsl_replay::ReplayRefusal::ValueMaterialization)?;
     for bytes in documents {
-        append_replay_document(&mut output, bytes, owner)?;
+        append_replay_document(&mut output, bytes, &mut storage, ctx)?;
     }
-    Ok(output)
+    Ok((output, storage))
 }
 
 fn reserve_replay_slot(
     output: &mut Vec<Vec<u8>>,
     initialized: usize,
-    owner: &mut fsl_foundation::budget::OutputAdmission,
+    storage: &mut filament_exact::StorageLease,
+    ctx: &EvalContext<'_>,
 ) -> Result<(), fsl_replay::ReplayRefusal> {
     use fsl_replay::ReplayRefusal;
     let requested = output
@@ -828,9 +829,10 @@ fn reserve_replay_slot(
         .checked_add(1)
         .and_then(|len| len.checked_mul(std::mem::size_of::<Vec<u8>>()))
         .ok_or(ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
-    owner
-        .admit_output_materialization(initialized)
-        .map_err(ReplayRefusal::OutputAdmission)?;
+    ctx.bounds().poll().map_err(ReplayRefusal::ValueMaterialization)?;
+    let reserved = storage.bytes().checked_add(filament_exact::length_amount(initialized))
+        .ok_or(ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
+    storage.resize(reserved).map_err(ReplayRefusal::ValueMaterialization)?;
     output
         .try_reserve_exact(1)
         .map_err(|_| ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested })
@@ -839,21 +841,14 @@ fn reserve_replay_slot(
 fn append_replay_document(
     output: &mut Vec<Vec<u8>>,
     bytes: &[u8],
-    owner: &mut fsl_foundation::budget::OutputAdmission,
+    storage: &mut filament_exact::StorageLease,
+    ctx: &EvalContext<'_>,
 ) -> Result<(), fsl_replay::ReplayRefusal> {
     use fsl_replay::ReplayRefusal;
-    owner
-        .admit_work(1)
-        .map_err(ReplayRefusal::OutputAdmission)?;
-    let work = u64::try_from(bytes.len())
-        .map_err(|_| ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
     let initialized = std::mem::size_of::<Vec<u8>>()
         .checked_add(bytes.len())
         .ok_or(ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
-    owner
-        .admit_work(work)
-        .map_err(ReplayRefusal::OutputAdmission)?;
-    reserve_replay_slot(output, initialized, owner)?;
+    reserve_replay_slot(output, initialized, storage, ctx)?;
     let mut document = Vec::new();
     document.try_reserve_exact(bytes.len()).map_err(|_| {
         ReplayRefusal::ReplayMaterializationHostAllocationFailed {
@@ -865,13 +860,19 @@ fn append_replay_document(
     Ok(())
 }
 
-#[derive(Default)]
-struct JsonByteCounter(usize);
+struct JsonByteCounter<'a> {
+    bytes: usize,
+    bounds: &'a filament_exact::Bounds,
+    stop: Option<filament_exact::Stop>,
+}
 
-impl std::io::Write for JsonByteCounter {
+impl std::io::Write for JsonByteCounter<'_> {
     fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
-        self.0 = self
-            .0
+        if let Err(stop) = self.bounds.poll() {
+            self.stop = Some(stop);
+            return Err(std::io::Error::other("replay document measurement stopped"));
+        }
+        self.bytes = self.bytes
             .checked_add(buffer.len())
             .ok_or_else(|| std::io::Error::other("serialized JSON length overflowed usize"))?;
         Ok(buffer.len())
@@ -882,32 +883,31 @@ impl std::io::Write for JsonByteCounter {
     }
 }
 
-fn serialized_json_len(value: &serde_json::Value) -> usize {
-    let mut counter = JsonByteCounter::default();
-    serde_json::to_writer(&mut counter, value)
-        .expect("a JSON value serializes into a counting writer");
-    counter.0
+fn serialized_json_len(
+    value: &serde_json::Value,
+    bounds: &filament_exact::Bounds,
+) -> Result<usize, fsl_replay::ReplayRefusal> {
+    let mut counter = JsonByteCounter { bytes: 0, bounds, stop: None };
+    let encoded = serde_json::to_writer(&mut counter, value);
+    if let Some(stop) = counter.stop {
+        return Err(fsl_replay::ReplayRefusal::ValueMaterialization(stop));
+    }
+    encoded.map_err(|_| fsl_replay::ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
+    Ok(counter.bytes)
 }
 
 fn replay_documents(
     binding: &SubjectBinding<'_>,
-    owner: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<Vec<Vec<u8>>, fsl_replay::ReplayRefusal> {
+    ctx: &EvalContext<'_>,
+) -> Result<(Vec<Vec<u8>>, filament_exact::StorageLease), fsl_replay::ReplayRefusal> {
     let mut output = Vec::new();
+    let mut storage = ctx.builder().reserve(0).map_err(fsl_replay::ReplayRefusal::ValueMaterialization)?;
     for document in binding.packages.values() {
-        owner
-            .admit_work(1)
-            .map_err(fsl_replay::ReplayRefusal::OutputAdmission)?;
-        let byte_len = serialized_json_len(document.tree());
-        let work = u64::try_from(byte_len)
-            .map_err(|_| fsl_replay::ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
-        owner
-            .admit_work(work)
-            .map_err(fsl_replay::ReplayRefusal::OutputAdmission)?;
+        let byte_len = serialized_json_len(document.tree(), ctx.bounds())?;
         let initialized = std::mem::size_of::<Vec<u8>>()
             .checked_add(byte_len)
             .ok_or(fsl_replay::ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
-        reserve_replay_slot(&mut output, initialized, owner)?;
+        reserve_replay_slot(&mut output, initialized, &mut storage, ctx)?;
         let mut bytes = Vec::new();
         bytes.try_reserve_exact(byte_len).map_err(|_| {
             fsl_replay::ReplayRefusal::ReplayMaterializationHostAllocationFailed {
@@ -922,10 +922,10 @@ fn replay_documents(
         if !document::effect_decision::is_receipt(bytes)
             .map_err(document::effect_decision::ReceiptError::into_replay_error)?
         {
-            append_replay_document(&mut output, bytes, owner)?;
+            append_replay_document(&mut output, bytes, &mut storage, ctx)?;
         }
     }
-    Ok(output)
+    Ok((output, storage))
 }
 
 /// Model bounds recorded as exact FR-331 accounting counts. This includes
@@ -1798,12 +1798,12 @@ impl AnalyzeLimits {
 pub(crate) fn apply_certification_policy(
     certification: CertificationPolicy,
     mut records: Vec<AnalyzeRecord>,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    exec: &EvalContext<'_>,
 ) -> Result<Vec<AnalyzeRecord>, AnalyzeRefusal> {
     if certification == CertificationPolicy::RequireCertified {
         for index in 0..records.len() {
             let original = records.swap_remove(index);
-            let result = original.require_certified(output_owner);
+            let result = original.require_certified(exec);
             let (record, failure) = match result {
                 Ok(record) => (record, None),
                 Err((record, failure)) => (*record, Some(failure)),
@@ -2273,6 +2273,15 @@ fn output_retention_document(
     )
 }
 
+fn stopped_retention_document(operation: Operation, failure: &filament_exact::Stop) -> OutcomeDocument {
+    if let Some(requested) = fsl_replay_base::shared_wire::diagnostic::stop_allocation_bytes(failure) {
+        return OutcomeDocument::native_allocation(operation, requested, None);
+    }
+    let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(failure);
+    OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
+        .with_diagnostics(vec![OutcomeDiagnostic::new(Some(cause), code.as_str(), None, "output retention stopped")])
+}
+
 #[implements("FR-255-AC-68")]
 fn replay_materialization_document(
     operation: Operation,
@@ -2333,12 +2342,12 @@ pub enum AnalyzeRefusal {
     #[error("external provider output admission refused: {0:?}")]
     ProviderOutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
     /// Original declaration mismatch retained when its new context is refused.
-    #[error("interface mismatch terminal retention refused: {failure}")]
+    #[error("interface mismatch terminal retention refused: {failure:?}")]
     InterfaceMismatchRetention {
         /// The mismatch independently read from the actual checked declaration.
         original: fsl_replay::planner::InterfaceMismatch,
         /// The original invocation's first unpaid output charge.
-        failure: fsl_foundation::budget::OutputAdmissionFailure,
+        failure: filament_exact::Stop,
     },
     /// The package declaration checker keeps its original owner error and
     /// snapshots the same cumulative ledger's first denial before releasing it.
@@ -2358,8 +2367,11 @@ pub enum AnalyzeRefusal {
     /// The original invocation refused preparing a new native contract input.
     #[error("native contract output admission refused: {0}")]
     ContractOutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
+    /// Preparing the contract inputs stopped under the active request context.
+    #[error("native contract input preparation stopped: {0:?}")]
+    ContractInputStop(filament_exact::Stop),
     /// Preserve the native completion when its terminal context cannot be retained.
-    #[error("native contract terminal retention refused: {failure}")]
+    #[error("native contract terminal retention refused: {failure:?}")]
     ContractTerminalRetention {
         /// The actual native completion, not a caller replacement result.
         outcome: Box<
@@ -2375,7 +2387,7 @@ pub enum AnalyzeRefusal {
         /// The actual executed simulation query part, when present.
         query: Option<fsl_replay_base::proof_result::certificate_locus::QueryPart>,
         /// The original owner's first refusal.
-        failure: fsl_foundation::budget::OutputAdmissionFailure,
+        failure: filament_exact::Stop,
     },
     /// The canonical hyper constructor retained its original native report and refusal.
     #[error("hyper terminal retention refused: {0:?}")]
@@ -2389,7 +2401,7 @@ pub enum AnalyzeRefusal {
         /// The record as it was before the metadata replacement, still unconsumed.
         original: Box<ModelCheckRecord>,
         /// The output owner's denial of the replacement metadata.
-        failure: fsl_foundation::budget::OutputAdmissionFailure,
+        failure: filament_exact::Stop,
     },
     /// Replacement native protocol metadata could not be admitted before consuming its original box.
     #[error("native protocol metadata retention refused: {failure:?}")]
@@ -2397,7 +2409,7 @@ pub enum AnalyzeRefusal {
         /// The record as it was before the metadata replacement, still unconsumed.
         original: Box<ModelCheckRecord<ProtocolTransition>>,
         /// The output owner's denial of the replacement metadata.
-        failure: fsl_foundation::budget::OutputAdmissionFailure,
+        failure: filament_exact::Stop,
     },
     /// A concrete refinement record could not be retained.
     #[error("native refinement metadata retention refused: {failure:?}")]
@@ -2405,7 +2417,7 @@ pub enum AnalyzeRefusal {
         /// Original record with the concrete transition identities.
         original: Box<ModelCheckRecord<fsl_replay::ConcreteTransition>>,
         /// The denial that prevented retention.
-        failure: fsl_foundation::budget::OutputAdmissionFailure,
+        failure: filament_exact::Stop,
     },
     /// The original refinement and terminal retention failure.
     #[error("refinement terminal retention refused: {0:?}")]
@@ -2426,7 +2438,9 @@ pub enum AnalyzeRefusal {
         /// Original claim in its original allocation, including reading and refutation.
         original: Box<crate::protocol_analysis::ClaimReport>,
         /// Original request-owner refusal.
-        failure: fsl_foundation::budget::OutputAdmissionFailure,
+        failure: filament_exact::Stop,
+        /// The execution context's portable record, when the stop has one.
+        record: Option<Box<fsl_foundation::stop_record::StopRecord>>,
     },
     /// An owned finite claim reached its borrowed projection before source retention.
     #[error("finite replay family cause was not retained before terminal projection")]
@@ -2448,7 +2462,7 @@ pub enum AnalyzeRefusal {
             >,
         >,
         /// Original request admission failure.
-        failure: fsl_foundation::budget::OutputAdmissionFailure,
+        failure: filament_exact::Stop,
     },
     /// Retention returned a terminal value that cannot represent a closed-form stop.
     #[error(
@@ -2486,7 +2500,7 @@ pub enum AnalyzeRefusal {
         /// Original records, including the denied record's original terminal allocation.
         records: Vec<AnalyzeRecord>,
         /// The originating request's actual admission refusal.
-        failure: fsl_foundation::budget::OutputAdmissionFailure,
+        failure: filament_exact::Stop,
     },
     /// The original typed refusal of a request-funded protocol witness comparison.
     #[error(transparent)]
@@ -2495,7 +2509,7 @@ pub enum AnalyzeRefusal {
     #[error("task-product stop retention refused: {failure:?}")]
     TaskProofRetention {
         /// The original request admission failure.
-        failure: fsl_foundation::budget::OutputAdmissionFailure,
+        failure: filament_exact::Stop,
         /// The original report, including its proof and all native certificate metadata.
         report: Box<task_product_item::TaskProductReport>,
         /// The original native accounting established before retention was requested.
@@ -2520,7 +2534,7 @@ pub enum AnalyzeRefusal {
         /// The original report in its original allocation, including evidence and native metadata.
         original: Box<GraphReport>,
         /// The originating request's actual admission refusal.
-        failure: fsl_foundation::budget::OutputAdmissionFailure,
+        failure: filament_exact::Stop,
     },
     /// The request could not retain a zone value for both native and terminal output.
     #[error("zone value retention refused: {failure:?}")]
@@ -2528,7 +2542,7 @@ pub enum AnalyzeRefusal {
         /// The original native record, restored before returning the failure.
         original: Box<ZoneCheckRecord>,
         /// The actual originating request admission refusal.
-        failure: fsl_foundation::budget::OutputAdmissionFailure,
+        failure: filament_exact::Stop,
     },
     /// An original provider settlement refusal retained without changing its native source.
     #[error(transparent)]
@@ -2539,7 +2553,7 @@ pub enum AnalyzeRefusal {
         /// The original native rule and locus, moved from the shared provider refusal.
         rejection: fsl_replay::CertificateRejection,
         /// The real cumulative request-owner denial.
-        failure: fsl_foundation::budget::OutputAdmissionFailure,
+        failure: filament_exact::Stop,
     },
     /// The request owner refused retaining an original hybrid certificate rejection.
     #[error("hybrid certificate rejection retention refused: {failure:?}")]
@@ -2547,15 +2561,15 @@ pub enum AnalyzeRefusal {
         /// The original native rule and pointer, moved from the provider refusal.
         rejection: fsl_replay::HybridCertificateRejection,
         /// The real cumulative request-owner denial.
-        failure: fsl_foundation::budget::OutputAdmissionFailure,
+        failure: filament_exact::Stop,
     },
     /// Preserve the native hybrid result when its original context cannot be retained.
-    #[error("hybrid terminal context retention refused: {failure}")]
+    #[error("hybrid terminal context retention refused: {failure:?}")]
     HybridTerminalRetention {
         /// The same native result and its original counterexample/certificate.
         original: Box<fsl_replay::HybridSettlement>,
         /// The actual request owner's typed first refusal.
-        failure: fsl_foundation::budget::OutputAdmissionFailure,
+        failure: filament_exact::Stop,
     },
     /// A request owner refused state-graph settlement; the original native instance survives.
     #[error("state-graph admission refused: {refusal}")]
@@ -2571,7 +2585,7 @@ pub enum AnalyzeRefusal {
         /// The untouched native stop, including its original cause and named limit.
         original: Box<fsl_replay::RunEnd>,
         /// The actual originating request admission refusal.
-        failure: fsl_foundation::budget::OutputAdmissionFailure,
+        failure: filament_exact::Stop,
     },
     /// The caller-supplied invocation reference has an empty label.
     #[error("the caller-selected invocation document reference is malformed")]
@@ -2958,29 +2972,48 @@ impl AnalyzeRefusal {
                         self.to_string(),
                     )])
             }
-            Self::ProviderOutputAdmission(failure)
-            | Self::InterfaceMismatchRetention { failure, .. }
-            | Self::ContractOutputAdmission(failure)
-            | Self::ContractTerminalRetention { failure, .. }
+            Self::FiniteReplayRetention { failure, record, .. } => {
+                if let Some(record) = record {
+                    return OutcomeDocument::from_run_refusal(
+                        operation,
+                        &fsl_replay::spine::RunRefusal::Stopped(record.clone()),
+                    );
+                }
+                if let Some(requested) = fsl_replay_base::shared_wire::diagnostic::stop_allocation_bytes(failure) {
+                    return OutcomeDocument::native_allocation(operation, requested, None);
+                }
+                let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(failure);
+                OutcomeDocument::new(operation, None, code.category())
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(
+                        Some(cause),
+                        code.as_str(),
+                        None,
+                        "finite replay source retention stopped",
+                    )])
+            }
+            Self::ContractInputStop(failure)
+            | Self::ClosedFormRetention { failure, .. }
             | Self::HybridCertificateRetention { failure, .. }
             | Self::HybridTerminalRetention { failure, .. }
+            | Self::CertificateRetention { failure, .. }
+            | Self::CertificationRetention { failure, .. }
+            | Self::ContractTerminalRetention { failure, .. }
+            | Self::InterfaceMismatchRetention { failure, .. }
             | Self::ModelMetadataRetention { failure, .. }
             | Self::RefinementMetadataRetention { failure, .. }
             | Self::ProtocolMetadataRetention { failure, .. }
-            | Self::FiniteReplayRetention { failure, .. }
-            | Self::ClosedFormRetention { failure, .. }
-            | Self::CertificationRetention { failure, .. }
             | Self::TaskProofRetention { failure, .. }
-            | Self::CertificateRetention { failure, .. }
-            | Self::GraphStopRetention { failure, .. }
             | Self::ZoneValueRetention { failure, .. }
-            | Self::GraphValueRetention { failure, .. } => {
+            | Self::GraphValueRetention { failure, .. }
+            | Self::GraphStopRetention { failure, .. } => stopped_retention_document(operation, failure),
+            Self::ProviderOutputAdmission(failure)
+            | Self::ContractOutputAdmission(failure) => {
                 output_retention_document(operation, failure)
             }
             Self::ReplayMaterialization(error) => replay_materialization_document(operation, error),
             Self::HyperTerminalRetention(error) => match error {
                 fsl_replay::HyperTerminalRetentionError::OutputAdmission { failure, .. } => {
-                    output_retention_document(operation, failure)
+                    stopped_retention_document(operation, failure)
                 }
                 fsl_replay::HyperTerminalRetentionError::Terminal { .. } => {
                     retention_invariant_document(operation, self.to_string())
@@ -2989,7 +3022,7 @@ impl AnalyzeRefusal {
             Self::ModelTerminalRetention(error) => match error.as_ref() {
                 fsl_replay::ModelCheckTerminalRetentionError::OutputAdmission {
                     failure, ..
-                } => output_retention_document(operation, failure),
+                } => stopped_retention_document(operation, failure),
                 fsl_replay::ModelCheckTerminalRetentionError::Terminal { .. } => {
                     retention_invariant_document(operation, self.to_string())
                 }
@@ -2997,7 +3030,7 @@ impl AnalyzeRefusal {
             Self::RefinementTerminalRetention(error) => match error.as_ref() {
                 fsl_replay::ModelCheckTerminalRetentionError::OutputAdmission {
                     failure, ..
-                } => output_retention_document(operation, failure),
+                } => stopped_retention_document(operation, failure),
                 fsl_replay::ModelCheckTerminalRetentionError::Terminal { .. } => {
                     retention_invariant_document(operation, self.to_string())
                 }
@@ -3005,7 +3038,7 @@ impl AnalyzeRefusal {
             Self::ProtocolTerminalRetention(error) => match error.as_ref() {
                 fsl_replay::ModelCheckTerminalRetentionError::OutputAdmission {
                     failure, ..
-                } => output_retention_document(operation, failure),
+                } => stopped_retention_document(operation, failure),
                 fsl_replay::ModelCheckTerminalRetentionError::Terminal { .. } => {
                     retention_invariant_document(operation, self.to_string())
                 }
@@ -3018,7 +3051,7 @@ impl AnalyzeRefusal {
                     fsl_replay::ModelCheckSettlementError::OutputAdmission { failure, .. }
                     | fsl_replay::ModelCheckSettlementError::RunEndAdmission { failure }
                     | fsl_replay::ModelCheckSettlementError::ReplayRetention { failure, .. } => {
-                        output_retention_document(operation, failure)
+                        stopped_retention_document(operation, failure)
                     }
                     fsl_replay::ModelCheckSettlementError::NativeConstruction(stop) => {
                         let catalog = if stop.allocation_requested.is_some() {
@@ -3389,7 +3422,7 @@ fn analyze_document_routed_with_precomputed<'a, A>(
         if let Some(stop) = detail.and_then(|detail| detail.readmission_stop.as_deref()) {
             diagnostics.push(task_product_item::readmission_diagnostic(
                 stop,
-                output_admission,
+                exec,
             )?);
         }
         items.push(item.with_outcome_diagnostics(diagnostics));
@@ -3500,11 +3533,12 @@ pub fn analyze_item<A>(
     exec: &EvalContext<'_>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<OutcomeItem, OutcomeItemError> {
+    let limits = fsl_foundation::identity_text::WireLimits::new(exec.bounds(), exec.builder());
     let found = counterexamples
         .iter()
         .find(|found| found.request_index == record.request_index());
     if let Some(Counterexample::StateGraph(graph)) = found.map(|found| &found.counterexample) {
-        let item = OutcomeItem::from_state_graph_using(record, &graph.record, output_admission)?;
+        let item = OutcomeItem::from_state_graph_using(record, &graph.record, output_admission, &limits)?;
         return Ok(
             if graph.backend_instance.is_some()
                 || graph.backend_counterexample.is_some()
@@ -3551,7 +3585,7 @@ pub fn analyze_item<A>(
     }
     let wire = found.map(|found| found.wire.clone()).transpose()?;
     let undefined = found.and_then(|found| found.counterexample.undefined_cause());
-    OutcomeItem::from_analyze_using(record, wire, undefined, output_admission)
+    OutcomeItem::from_analyze_using(record, wire, undefined, output_admission, &limits)
 }
 
 impl Engines {
@@ -4138,7 +4172,7 @@ pub(crate) enum Refusal {
     /// A graph stop whose original source survived refused request admission.
     GraphStopRetention {
         original: Box<fsl_replay::RunEnd>,
-        failure: fsl_foundation::budget::OutputAdmissionFailure,
+        failure: filament_exact::Stop,
     },
     /// The original product reconstruction failure with physical allocation evidence.
     NativeProduct(fsl_replay::ProductClosureRefusal),
@@ -5341,11 +5375,11 @@ impl AnalyzeRecord {
     /// conformance labels it writes beside it.
     fn require_certified(
         mut self,
-        output_owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<Self, (Box<Self>, fsl_foundation::budget::OutputAdmissionFailure)> {
+        exec: &EvalContext<'_>,
+    ) -> Result<Self, (Box<Self>, filament_exact::Stop)> {
         let certified = match self.settlement {
             AnalysisSettlement::Terminal(record) => {
-                let mut record = match record.require_certified(output_owner) {
+                let mut record = match record.require_certified(exec.bounds(), exec.builder()) {
                     Ok(record) => record,
                     Err((original, failure)) => {
                         self.settlement = AnalysisSettlement::Terminal(original);
@@ -5709,6 +5743,7 @@ impl AnalyzeRecord {
             });
         let undefined = undefined_cause(kind, self.value_check.as_deref());
         let wire = self.spell(package, exec).transpose();
+        let limits = fsl_foundation::identity_text::WireLimits::new(exec.bounds(), exec.builder());
         let terminal = match &mut self.settlement {
             AnalysisSettlement::Terminal(terminal) => terminal.as_mut(),
             AnalysisSettlement::Disposed(_) => return None,
@@ -5716,7 +5751,7 @@ impl AnalyzeRecord {
         Some(
             wire.map_err(OutcomeItemError::from)
                 .and_then(|wire| {
-                    OutcomeItem::from_analyze_using(terminal, wire, undefined, output_owner)
+                    OutcomeItem::from_analyze_using(terminal, wire, undefined, output_owner, &limits)
                 })
                 .map(|item| {
                     if let Some(owner) = &self.recording_owner {
@@ -5992,6 +6027,7 @@ fn analyze_items_with_context(
                 engines,
                 item,
                 cancel,
+                exec,
                 &mut settled,
                 diagnostic,
                 output_admission,
@@ -5999,7 +6035,7 @@ fn analyze_items_with_context(
             )
         })
         .collect::<Result<_, _>>()?;
-    apply_certification_policy(certification, records, output_admission)
+    apply_certification_policy(certification, records, exec)
 }
 
 /// The occurrence, request index, temporal form and method of one state-graph
@@ -6389,6 +6425,7 @@ fn run(
     engines: &Engines,
     item: AnalyzeItem<'_>,
     cancel: &Cancel,
+    exec: &EvalContext<'_>,
     settled: &mut crate::provider::Settled,
     diagnostic_execution: Option<DiagnosticExecution<'_>>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
@@ -6508,6 +6545,7 @@ fn run(
             settled.remove(&index),
             cancel,
             engine,
+            exec,
             output_admission,
         )?,
     };
@@ -6536,6 +6574,7 @@ fn run(
         engine,
         report,
         cancel,
+        exec,
         claim,
         diagnostic_route,
         backend,
@@ -6581,6 +6620,7 @@ fn settle_finished_report(
     engine: &Engine,
     report: EngineReport,
     cancel: &Cancel,
+    exec: &EvalContext<'_>,
     claim: Option<OccurrenceKey>,
     diagnostic_route: bool,
     backend: BackendId,
@@ -6589,7 +6629,7 @@ fn settle_finished_report(
     deadline_stop: Option<filament_exact::CancelCause>,
 ) -> Result<AnalyzeRecord, AnalyzeRefusal> {
     if has_replay_materialization_failure(&report) {
-        return settle(index, kind, engine, report, output_admission);
+        return settle(index, kind, engine, report, output_admission, exec);
     }
     let record = |settlement| AnalyzeRecord::of(index, settlement);
     // Protocol settlement captures genuine request cancellation before its
@@ -6610,7 +6650,7 @@ fn settle_finished_report(
         // The engine ran: keep its accounting owner so the incomplete item
         // still reports its limits, warnings and tool (FR-621-AC-37).
         let (terminal_record, owner) = if matches!(report, EngineReport::Provider(_)) {
-            let ran = settle(index, kind, engine, report, output_admission)?;
+            let ran = settle(index, kind, engine, report, output_admission, exec)?;
             (
                 TerminalRecord::incomplete(index, backend, IncompleteCause::Cancelled { source }),
                 Some(*ran.accounting),
@@ -6630,17 +6670,17 @@ fn settle_finished_report(
             }
         }
         if !defer_accounting {
-            settlement::accounting::finish(&mut cancelled, engine, output_admission);
+            settlement::accounting::finish(&mut cancelled, engine, output_admission, exec);
         }
         return Ok(cancelled);
     }
     let mut record = AnalyzeRecord {
         claim,
         diagnostic_route,
-        ..settle(index, kind, engine, report, output_admission)?
+        ..settle(index, kind, engine, report, output_admission, exec)?
     };
     if !defer_accounting {
-        settlement::accounting::finish(&mut record, engine, output_admission);
+        settlement::accounting::finish(&mut record, engine, output_admission, exec);
     }
     Ok(record)
 }
@@ -6767,18 +6807,19 @@ pub(crate) fn finish_protocol_analysis(
         fsl_replay::outcome::accounting::AccountingError,
     >,
     output: &mut fsl_foundation::budget::OutputAdmission,
+    exec: &EvalContext<'_>,
 ) -> EngineReport {
     let mut record = AnalyzeRecord::of(index, terminal(terminal_record));
     record.protocol_analysis = artifact.map(Box::new);
     *record.accounting = accounting;
-    settlement::accounting::finish(&mut record, engine, output);
+    settlement::accounting::finish(&mut record, engine, output, exec);
     EngineReport::Settled(Box::new(record))
 }
 
 enum NativeModelRetention<T: fsl_eval::simulation::SubjectTransition> {
     Metadata {
         original: Box<ModelCheckRecord<T>>,
-        failure: fsl_foundation::budget::OutputAdmissionFailure,
+        failure: filament_exact::Stop,
     },
     Terminal(Box<fsl_replay::ModelCheckTerminalRetentionError<T>>),
 }
@@ -6789,10 +6830,10 @@ fn settle_model_record(
     model: Box<ModelCheckRecord<ModelTransition>>,
     index: RequestIndex,
     backend: BackendId,
-    owner: &mut fsl_foundation::budget::OutputAdmission,
+    exec: &EvalContext<'_>,
 ) -> Result<AnalyzeRecord, AnalyzeRefusal> {
     let (terminal_record, model) =
-        retain_model_record(model, index, backend, owner).map_err(model_retention_refusal)?;
+        retain_model_record(model, index, backend, exec).map_err(model_retention_refusal)?;
     Ok(AnalyzeRecord {
         model_check: Some(model),
         ..AnalyzeRecord::of(index, terminal(terminal_record))
@@ -6825,7 +6866,7 @@ fn retain_model_record<T: fsl_eval::simulation::SubjectTransition>(
     model: Box<ModelCheckRecord<T>>,
     index: RequestIndex,
     backend: BackendId,
-    owner: &mut fsl_foundation::budget::OutputAdmission,
+    exec: &EvalContext<'_>,
 ) -> Result<RetainedModelRecord<T>, NativeModelRetention<T>> {
     // Preserve the canonical evidence-validation precedence over materialization.
     if matches!(model.value().native_value(), TerminalValue::Refuted)
@@ -6838,18 +6879,18 @@ fn retain_model_record<T: fsl_eval::simulation::SubjectTransition>(
             },
         )));
     }
-    if let Err(failure) = owner.admit_output_materialization(model_record_charge::<T>()) {
-        return Err(NativeModelRetention::Metadata {
-            original: model,
-            failure,
-        });
-    }
+    let lease = match exec.bounds().poll().and_then(|()| {
+        exec.builder().reserve(filament_exact::length_amount(model_record_charge::<T>()))
+    }) {
+        Ok(lease) => lease,
+        Err(failure) => return Err(NativeModelRetention::Metadata { original: model, failure }),
+    };
     let (terminal, original) =
-        fsl_replay::retain_model_terminal(*model, index, backend, owner, |stream| {
+        fsl_replay::retain_model_terminal(*model, index, backend, exec.bounds(), exec.builder(), |stream| {
             stream.map(|_| ProtocolDiagnosticSource::Terminal)
         })
         .map_err(|error| NativeModelRetention::Terminal(Box::new(error)))?;
-    Ok((terminal, Box::new(original)))
+    Ok((terminal, original.into_retained_box(lease)))
 }
 
 fn model_retention_refusal(error: NativeModelRetention<ModelTransition>) -> AnalyzeRefusal {
@@ -7001,6 +7042,7 @@ fn settle(
     engine: &Engine,
     report: EngineReport,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    exec: &EvalContext<'_>,
 ) -> Result<AnalyzeRecord, AnalyzeRefusal> {
     // Unwrap report decorators iteratively to avoid one large stack frame per
     // adapter layer.
@@ -7067,7 +7109,8 @@ fn settle(
                 index,
                 backend,
                 hyper,
-                output_admission,
+                exec.bounds(),
+                exec.builder(),
             )
             .map_err(AnalyzeRefusal::HyperTerminalRetention)?;
             Ok::<_, AnalyzeRefusal>(AnalyzeRecord {
@@ -7078,7 +7121,7 @@ fn settle(
         })?,
         EngineReport::Refinement(model, steps, wire, replay) => fallible_arm(|| {
             let (settled, refinement) =
-                retain_model_record(model, index, backend, output_admission).map_err(|error| {
+                retain_model_record(model, index, backend, exec).map_err(|error| {
                     match error {
                         NativeModelRetention::Metadata { original, failure } => {
                             AnalyzeRefusal::RefinementMetadataRetention { original, failure }
@@ -7097,7 +7140,7 @@ fn settle(
             })
         })?,
         EngineReport::Model(model) => {
-            fallible_arm(|| settle_model_record(model, index, backend, output_admission))?
+            fallible_arm(|| settle_model_record(model, index, backend, exec))?
         }
         EngineReport::Value(report) => boxed_arm(|| {
             let (settled_record, counterexample) = settlement::value(*report, index, backend);
@@ -7143,7 +7186,7 @@ fn settle(
         }),
         EngineReport::Protocol(protocol, subject) => fallible_arm(|| {
             let (settled, protocol) =
-                retain_model_record(protocol, index, backend, output_admission)
+                retain_model_record(protocol, index, backend, exec)
                     .map_err(protocol_retention_refusal)?;
             Ok::<_, AnalyzeRefusal>(AnalyzeRecord {
                 protocol_check: Some(protocol),
@@ -7204,13 +7247,15 @@ fn settle(
                 FiniteReplayReport::Claim(mut claim) => {
                     if claim.refuted.is_none() {
                         claim.evaluation = match claim.evaluation {
-                            Ok(outcome) => match outcome.try_share_family(output_admission) {
+                            Ok(outcome) => match outcome.try_share_family(exec.bounds(), exec.builder()) {
                                 Ok(outcome) => Ok(outcome),
                                 Err((original, failure)) => {
                                     claim.evaluation = Ok(original);
+                                    let record = exec.portable_stop(failure.clone(), None).ok();
                                     return Err(AnalyzeRefusal::FiniteReplayRetention {
                                         original: claim,
                                         failure,
+                                        record,
                                     });
                                 }
                             },
@@ -7223,7 +7268,7 @@ fn settle(
                                 refuted.record,
                                 index,
                                 backend,
-                                output_admission,
+                                exec,
                             )
                             .map_err(protocol_retention_refusal)?;
                             protocol_check = Some(native);
@@ -7264,7 +7309,7 @@ fn settle(
                                 _ => None,
                             });
                     let (terminal, native) =
-                        retain_model_record(refuted.record, index, backend, output_admission)
+                        retain_model_record(refuted.record, index, backend, exec)
                             .map_err(protocol_retention_refusal)?;
                     protocol_check = Some(native);
                     protocol_subject = refuted.subject;
@@ -7308,7 +7353,7 @@ fn settle(
                 _ => None,
             };
             let (settled_record, evidence, counterexample) =
-                exact.settle(index, backend, output_admission)?;
+                exact.settle(index, backend, exec)?;
             let mut settled = record(terminal(settled_record), None);
             settled.region_cause = region_cause;
             settled.exact_probabilistic = evidence;
@@ -7367,7 +7412,8 @@ fn settle(
                 index,
                 backend,
                 graph.record,
-                output_admission,
+                exec.bounds(),
+                exec.builder(),
             ) {
                 Ok((terminal_record, original)) => {
                     graph.record = original;
@@ -7389,7 +7435,7 @@ fn settle(
         })?,
         EngineReport::Zone(zone, zone_over, output) => fallible_arm(|| {
             let (zone, terminal_record) = zone
-                .retain_terminal(index, backend, output_admission)
+                .retain_terminal(index, backend, exec.bounds(), exec.builder())
                 .map_err(|(original, failure)| AnalyzeRefusal::ZoneValueRetention {
                     original,
                     failure,
@@ -7543,6 +7589,7 @@ fn settle(
                     engine,
                     EngineReport::Refused(items::native_construction(stop)),
                     output_admission,
+                    exec,
                 )?,
                 Refusal::NativeGraphAllocation {
                     _original: _,
@@ -7556,6 +7603,7 @@ fn settle(
                         engine,
                         EngineReport::Refused(refusal),
                         output_admission,
+                        exec,
                     )?
                 }
                 Refusal::NativeProduct(original) => {
@@ -7583,6 +7631,7 @@ fn settle(
                         engine,
                         EngineReport::Refused(refusal),
                         output_admission,
+                        exec,
                     )?
                 }
                 Refusal::NativeStatistical(issue) => match issue.allocation() {

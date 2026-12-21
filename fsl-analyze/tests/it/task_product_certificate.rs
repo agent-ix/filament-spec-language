@@ -268,7 +268,8 @@ fn producer_member(
     )
     .expect("a bounded fixture scale");
     let diagonals = automaton
-        .diagonals()
+        .diagonals(&exec)
+        .expect("the automaton diagonals fit the fixture bounds")
         .iter()
         .map(|diagonal| {
             let scaled = fixture_mul(&diagonal.constant, &scale);
@@ -1370,8 +1371,8 @@ fn forged_no_release_certificate(world: &World, claim_name: &str) -> Certificate
         obligation: occurrence_of(world, claim_name),
         scale: fixture_integer_value(1),
         lu_bounds: fsl_replay::LuBounds {
-            lower: vec![None; source_clocks],
-            upper: vec![None; source_clocks],
+            lower: (0..source_clocks).map(|_| None).collect(),
+            upper: (0..source_clocks).map(|_| None).collect(),
         },
         nodes: vec![CertNode {
             state_key: location.source_key().clone(),
@@ -1666,7 +1667,8 @@ pub(crate) fn forged_deadline_miss_certificate(world: &World, claim_name: &str) 
         })
         .collect();
     let diagonals = automaton
-        .diagonals()
+        .diagonals(&exec)
+        .expect("the automaton diagonals fit the fixture bounds")
         .iter()
         .map(|diagonal| {
             assert_eq!(diagonal.constant.denominator(), &fixture_integer_value(1));

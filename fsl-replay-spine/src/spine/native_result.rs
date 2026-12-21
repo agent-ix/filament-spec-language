@@ -2841,7 +2841,8 @@ pub trait NativeClauseRun {
         selection: Option<&super::ClauseRunSelection>,
         extraction: Option<ExtractionRecord>,
         output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
-    ) -> Result<Vec<u8>, NativeRunResultError>;
+        wire: &fsl_foundation::identity_text::WireLimits<'_>,
+    ) -> Result<ClauseResultBytes, NativeRunResultError>;
 
     /// Whether `after` publishes this run's disposition and basis.
     fn same_native_disposition(
@@ -2849,6 +2850,26 @@ pub trait NativeClauseRun {
         after: &Self,
         selection: Option<&super::ClauseRunSelection>,
     ) -> Result<bool, NativeRunResultError>;
+}
+
+/// Canonical native result bytes held under the invocation that issued them.
+#[doc(hidden)]
+pub struct ClauseResultBytes {
+    bytes: Vec<u8>,
+    _storage: filament_exact::StorageLease,
+}
+
+impl ClauseResultBytes {
+    #[doc(hidden)]
+    pub fn from_reserved(bytes: Vec<u8>, storage: filament_exact::StorageLease) -> Self {
+        Self { bytes, _storage: storage }
+    }
+}
+
+impl AsRef<[u8]> for ClauseResultBytes {
+    fn as_ref(&self) -> &[u8] {
+        &self.bytes
+    }
 }
 
 /// Compare the published disposition and basis of two reports through the native writer.
@@ -2890,20 +2911,22 @@ pub fn write_clause_run_result_for_with_extraction<R: NativeClauseRun>(
     selection: Option<&super::ClauseRunSelection>,
     extraction: Option<ExtractionRecord>,
 ) -> Result<Vec<u8>, NativeRunResultError> {
-    report.write_native(selection, extraction, None)
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    let wire = fsl_foundation::identity_text::WireLimits::new(bounds, storage);
+    report.write_native(selection, extraction, None, &wire).map(|result| result.bytes)
 }
 
 /// Write a clause result at its originating request's funded output boundary.
 ///
-/// The caller supplies the request-scoped owner shared with field projection;
-/// this function charges canonical path and document bytes to that same owner.
+/// The caller supplies the request's projected-node owner and live storage.
 pub fn write_clause_run_result_for_with_admission<R: NativeClauseRun>(
     report: &R,
     selection: Option<&super::ClauseRunSelection>,
     extraction: Option<ExtractionRecord>,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<Vec<u8>, NativeRunResultError> {
-    report.write_native(selection, extraction, Some(output_owner))
+    wire: &fsl_foundation::identity_text::WireLimits<'_>,
+) -> Result<ClauseResultBytes, NativeRunResultError> {
+    report.write_native(selection, extraction, Some(output_owner), wire)
 }
 
 #[cfg(test)]

@@ -62,16 +62,14 @@ impl VisitFunding for InputPreparation<'_> {
 
 /// Structural keys converted under the native caller's original owner, whose
 /// cache is shared across every visit of one projection.
-pub(crate) struct NativeKeys<'o> {
+pub(crate) struct NativeKeys {
     keys: StructuralKeys,
-    owner: &'o NativeJoinBudget,
 }
 
-impl<'o> NativeKeys<'o> {
-    pub(crate) fn new(owner: &'o NativeJoinBudget) -> Self {
+impl NativeKeys {
+    pub(crate) fn new() -> Self {
         Self {
             keys: StructuralKeys::default(),
-            owner,
         }
     }
 }
@@ -88,19 +86,19 @@ pub(crate) trait VisitKeys<B: VisitFunding> {
     ) -> Result<NodeKey, B::Failure>;
 }
 
-impl VisitKeys<NativeLedger<'_>> for NativeKeys<'_> {
+impl VisitKeys<NativeLedger<'_>> for NativeKeys {
     #[implements("FR-531-AC-69")]
     fn application_key(
         &mut self,
         package: &CheckedPackageV2,
         application: &CheckedNodeId,
-        _budget: &mut NativeLedger<'_>,
+        budget: &mut NativeLedger<'_>,
         locus: NativeJoinLocus,
     ) -> Result<NodeKey, UseSourceRefusal> {
         let structural = package
             .structural_key(application)
             .ok_or(OccurrenceSourceRefusal::UnknownNode)?;
-        Ok(self.keys.try_key(structural, self.owner, locus)?)
+        Ok(self.keys.try_key(structural, budget.bounds(), budget.owner(), locus)?)
     }
 }
 

@@ -356,7 +356,7 @@ fn a_capture_initializer_joins_the_activation_footprint() {
                 .expect("the captures read");
             assert_eq!(reading, CaptureReading::Fixed);
         }
-        let reads = letters.activation_reads().expect("a footprint");
+        let reads = letters.activation_reads(&TestRoot::new().exec()).expect("a footprint");
         (reads, world.extra.domain.key("Counter/value"))
     };
     let (none, _) = reads("");
@@ -501,7 +501,13 @@ fn the_closure_checker_reads_the_captures_and_rejects_an_undefined_one() {
         let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("the clause has letters");
         let claim = fsl_replay::node_occurrence(node);
         let request = fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-            fsl_analyze::analyze::checked_model_subject,
+            |subject| {
+                fsl_analyze::analyze::checked_model_subject(
+                    subject,
+                    &crate::route::TestRoot::new().exec(),
+                )
+                .expect("the fixture proof bounds fit")
+            },
             &world.subject(&["c"]),
             &[],
             &ModelCheckItem::Clause {
@@ -689,14 +695,14 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
         let bytes_letters = bytes_system.package_clause_letters_for_use(&clause, &claim, &bytes_exec)
             .expect("package letters");
         assert_eq!(bytes_letters.captured_read(), source_letters.captured_read());
-        let expected_reads = source_letters.activation_reads().expect("source reads");
+        let expected_reads = source_letters.activation_reads(&bytes_exec).expect("source reads");
         assert_eq!(expected_reads, std::collections::BTreeSet::from([
             SymbolicLocation::Field {
                 object: FootprintObject::Receiver,
                 field: world.extra.domain.key("Counter/value"),
             },
         ]), "initializer and earlier capture reads use the over receiver");
-        assert_eq!(bytes_letters.activation_reads().expect("package reads"), expected_reads,
+        assert_eq!(bytes_letters.activation_reads(&bytes_exec).expect("package reads"), expected_reads,
             "{activation} {captures}");
         let instance = ModelInstance { population: world.extra.domain.key(world.extra.domain.population),
             key: "c".to_owned() };
@@ -768,9 +774,11 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
         let denied = bytes_letters.captures(&instance, bytes_state, &mut bytes_exec);
         assert!(denied.is_err(), "capture selection must stop when original native storage is full");
         let failure = bytes_letters.take_use_failure().expect("the native consuming-use refusal survives the letter boundary");
-        assert!(matches!(failure.stop(), Some(filament_exact::Stop::Physical(
-            filament_exact::PhysicalStop::WorkspaceLimit { bound: actual, .. }
-        )) if *actual == bound), "{failure:?}");
+        let diagnostic = format!("{failure:?}");
+        assert!(
+            diagnostic.contains("WorkspaceLimit") && diagnostic.contains(&bound.to_string()),
+            "{diagnostic}"
+        );
         drop(held);
     }
 }
@@ -926,7 +934,13 @@ fn check_capture_closure(
     let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("clause letters");
     let claim = fsl_replay::node_occurrence(node);
     let request = ModelCheckRequest::certificate_request_over(
-        fsl_analyze::analyze::checked_model_subject,
+        |subject| {
+            fsl_analyze::analyze::checked_model_subject(
+                subject,
+                &crate::route::TestRoot::new().exec(),
+            )
+            .expect("the fixture proof bounds fit")
+        },
         &subject,
         &[],
         &ModelCheckItem::Clause {

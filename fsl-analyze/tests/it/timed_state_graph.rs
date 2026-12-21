@@ -729,7 +729,7 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
                 .values()
                 .flat_map(|objects| objects.values())
                 .flat_map(|object| object.fields.values())
-                .any(|value| matches!(value, filament_exact::Value::Integer(value) if value.fixture_to_string() == "2"))
+                .any(|value| matches!(&**value, filament_exact::Value::Integer(value) if value.fixture_to_string() == "2"))
         })
         .expect("phase 2 is explored");
     let clocks = fsl_eval::simulation::model::ClockValuation::new(
@@ -765,7 +765,7 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
                 .values()
                 .flat_map(|objects| objects.values())
                 .flat_map(|object| object.fields.values())
-                .any(|value| matches!(value, filament_exact::Value::Integer(value) if value.fixture_to_string() == "2"))
+                .any(|value| matches!(&**value, filament_exact::Value::Integer(value) if value.fixture_to_string() == "2"))
         }),
         "phase 2 is explored: {zones:?}"
     );
@@ -789,7 +789,7 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
                 .values()
                 .flat_map(|objects| objects.values())
                 .flat_map(|object| object.fields.values())
-                .any(|value| matches!(value, filament_exact::Value::Integer(value) if value.fixture_to_string() == "2"))
+                .any(|value| matches!(&**value, filament_exact::Value::Integer(value) if value.fixture_to_string() == "2"))
         }),
         "phase 2 is explored: {digital:?}"
     );
@@ -978,9 +978,14 @@ fn timed_state_graph_routes_refute_an_undefined_state_constraint() {
         &mut crate::route::TestRoot::new().exec(),
     )
     .expect("decide the selected constraint");
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let expected_locus = system
+        .state_clause_locus("C", &exec)
+        .expect("the source locus fits");
     assert!(
         matches!(&decision, fsl_analyze::zone_check::TimedStateGraphDecision::Undefined { reading, .. }
-            if reading.locus == system.state_clause_locus("C")
+            if reading.locus == expected_locus
                 && format!("{:?}", reading.cause).contains("DivisionByZero")),
         "{decision:?}"
     );
@@ -988,12 +993,12 @@ fn timed_state_graph_routes_refute_an_undefined_state_constraint() {
         &timed,
         10_000,
         100_000,
-        &mut crate::route::TestRoot::new().exec(),
+        &mut exec,
     )
     .expect("digital exploration reaches the undefined constraint state");
     assert!(digital.nodes.iter().any(|node| {
         matches!(
-            system.constraint_value(node.discrete(), "C"),
+            system.constraint_value(node.discrete(), "C", &mut exec),
             Ok(fsl_eval::simulation::ConstraintValue::Undefined { .. })
         )
     }));
@@ -1300,6 +1305,8 @@ fn settle_over_base_with(
     }
     let selections = vec![item];
     let source = world.package.checker_record().source().clone();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let items = resolve_items(
         &world.package,
         &SubjectSelection::default_over(&snapshots),
@@ -1308,6 +1315,7 @@ fn settle_over_base_with(
         std::slice::from_ref(&source),
         &binding,
         &limits,
+        &mut exec,
     );
     analyze_document(
         AnalyzeRun {
@@ -2841,6 +2849,8 @@ fn fr852_gap_analyze(_name: &str, source: &str, items: Value) -> Fr852GapRun {
     let provision = SourceProvision::single(source_ref, &world.extra.unit);
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut output_admission = crate::analyze_cli_support::output_admission_for_limits(&limits);
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let engines = Engines::fsl().expect("the layer-A engines register");
     let selections = items
         .as_array()
@@ -2859,7 +2869,11 @@ fn fr852_gap_analyze(_name: &str, source: &str, items: Value) -> Fr852GapRun {
                 .expect("the checked package contains the selected claim");
             let occurrence = claim.occurrence().expect("the claim has an occurrence");
             json!({
-                "node": fsl_foundation::node_wire::node_key_to_json(occurrence.node())
+                "node": fsl_foundation::node_wire::node_key_to_json(
+                    occurrence.node(),
+                    exec.bounds(),
+                    exec.builder(),
+                )
                     .expect("the claim node has an FR-364 wire spelling"),
                 "occurrence": {
                     "role": occurrence.origin().role().as_str(),
@@ -2902,6 +2916,7 @@ fn fr852_gap_analyze(_name: &str, source: &str, items: Value) -> Fr852GapRun {
                     method,
                 },
                 &Cancel::new(),
+                &exec,
                 &mut output_admission,
             )
             .expect("the state-graph analysis request admits its output")
@@ -2933,12 +2948,13 @@ fn fr852_gap_analyze(_name: &str, source: &str, items: Value) -> Fr852GapRun {
                         counterexample: fsl_analyze::analyze::Counterexample::StateGraph(graph),
                         wire: Ok(Value::Null),
                     }],
+                    &exec,
                     &mut output_admission,
                 )
                 .expect("the analyzed graph writes FR-286 and FR-393 evidence")
             } else {
                 record
-                    .outcome_item(package, &mut output_admission)
+                    .outcome_item(package, &exec, &mut output_admission)
                     .expect("the analyzed claim writes an outcome")
                     .unwrap_or_else(|error| {
                         panic!("the outcome carries FR-286 and FR-393 evidence: {error}; {facts:?}")
@@ -3301,7 +3317,9 @@ fn fr852_gap_zone_decision_distinguishes_terminal_and_constraint_loci() {
                 .with_ordinal(terminal.ordinal);
                 system.terminal_locus(&model)
             }
-            "constraint" => system.state_clause_locus("C"),
+            "constraint" => system
+                .state_clause_locus("C", &crate::route::TestRoot::new().exec())
+                .expect("the source locus fits"),
             _ => panic!("known source locus: {source_locus}"),
         };
         if source_locus == "terminal" {

@@ -84,7 +84,11 @@ fn r50_a_lasso_forged_for_a_true_claim_is_not_reproduced_from_the_package_bytes(
         },
     )
     .expect("the package emits");
-    let packages = fsl_model_intake::package_input([fixture.documents.document.as_slice()])
+    let packages = fsl_model_intake::package_input(
+        [fixture.documents.document.as_slice()],
+        crate::route::TestRoot::new().exec().bounds(),
+        crate::route::TestRoot::new().exec().builder(),
+    )
         .expect("the domain document admits");
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),

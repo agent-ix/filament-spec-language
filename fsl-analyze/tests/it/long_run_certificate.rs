@@ -943,6 +943,7 @@ fn conflicting_identity_precedes_source_provision_and_compilation() {
                 expansion: fsl_eval::simulation::model::ExpansionLimits {
                     max_candidates: 100_000,
                 },
+                scalar: crate::route::value_limits(),
                 document: limits(),
             },
             &Cancel::new(),
@@ -1203,7 +1204,7 @@ fn product_key(
     let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let fixture = FixtureContext::new();
     let claim = world.claim(name);
-    let (_, over) = claim.over().expect("the claim binds one reference");
+    let (_, over, _) = claim.over().expect("the claim binds one reference");
     let filament_exact::ValueType::Reference(object) = over else {
         panic!("the claim binds a reference type");
     };
@@ -1213,7 +1214,7 @@ fn product_key(
     let [instance] = instances.as_slice() else {
         panic!("the fixture binds one instance");
     };
-    let binding = prob_world::fixture_written_reference(&system, object, instance, &fixture);
+    let binding = prob_world::fixture_written_reference(&system, &object, instance, &fixture);
     let raw = system
         .state_key(
             state,

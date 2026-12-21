@@ -156,7 +156,6 @@ pub fn replay_value_parity(
     value_claim: ValueClaim,
     replay_limits: ReplayLimits,
     cancel: &Cancel,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> ValueParityReport {
     let claim = ValueIdentity::sent(&wire, value_claim);
     let settled = fsl_replay_certificate_check::request::decoder::decode(wire, replay_limits)
@@ -172,7 +171,6 @@ pub fn replay_value_parity(
                 packages,
                 &claim,
                 replay_limits,
-                output_owner,
                 &mut ctx,
             )
         });
@@ -249,7 +247,6 @@ fn settle(
     packages: &ModelPackageInput,
     claim: &ValueIdentity,
     replay_limits: ReplayLimits,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ValueParityResult, ReplayRefusal> {
     ctx.poll().map_err(ReplayRefusal::Stopped)?;
@@ -270,7 +267,7 @@ fn settle(
         &request,
         limits.observation,
         ctx,
-        output_owner,
+        ctx.builder(),
     )?;
     let compiled =
         recompile::<fsl_package::UseEmissionBudget>(&request, packages, &limits, ctx.route())?;

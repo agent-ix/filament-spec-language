@@ -646,6 +646,7 @@ fn assert_actual_refutation(world: &World, name: &str, expected: i64) {
         vec![exact_probabilistic_item(
             fsl_foundation::RequestIndex::new(0),
             world.request(name, fsl_replay::ModelCheckLimits::default()),
+            crate::route::value_limits(),
         )],
         analysis_root.bounds().cancel(),
         &analysis_root.exec(),

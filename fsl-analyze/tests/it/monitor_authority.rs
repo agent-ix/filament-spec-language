@@ -283,7 +283,7 @@ fn retained_tick_plan_context_drives_native_join_and_type_closure() {
 
     let emission = context.root().emission();
     let package = context.admitted_package();
-    let identity_rows = fsl_package::identity_rows(&emission, package, &mut budget)
+    let identity_rows = fsl_package::identity_rows(&emission, package, budget.bounds(), budget.storage())
         .expect("the final emission supplies its original identity rows");
     assert_eq!(
         identity_rows.declarations(),
@@ -318,7 +318,12 @@ fn retained_tick_plan_context_drives_native_join_and_type_closure() {
     }
 
     let mut type_budget = budget;
-    let equality = fsl_package::equality_witness(&emission, package, &mut type_budget)
+    let equality = fsl_package::equality_witness(
+        &emission,
+        package,
+        type_budget.bounds(),
+        type_budget.storage(),
+    )
         .expect("the same emission supplies its equality rows");
     let source_enums =
         fsl_package::test_support::selected_source_enum_rows(&emission, &mut type_budget)
@@ -333,7 +338,8 @@ fn retained_tick_plan_context_drives_native_join_and_type_closure() {
         .map(|(index, row)| {
             fsl_package::test_support::selected_source_collection_row_to_ir(
                 row,
-                &mut type_budget,
+                type_budget.bounds(),
+                type_budget.storage(),
                 filament_contract_model::NativeJoinLocus {
                     source: filament_contract_model::NativeJoinLocusSource::AdapterRow(index),
                     form: "monitor_source_collection_row",

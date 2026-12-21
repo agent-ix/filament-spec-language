@@ -740,7 +740,7 @@ fn p95_quantity_ratio_is_accepted_from_its_emitted_package_and_two_ms_refutes() 
     let mut writer =
         filament_canonical::Writer::new(&mut unit_bytes, filament_canonical::Limits::new(4096));
     fsl_foundation::scalar_wire::unit(Some(unit), &mut writer, |integer, writer| {
-        fsl_foundation::scalar_wire::integer(integer, 4096, None, writer)
+        writer.string(&integer.fixture_to_string())
     })
     .unwrap();
     drop(writer);
@@ -944,6 +944,8 @@ fn assert_vacuity_result_carrier(world: &World, name: &str, certificate: &Value)
     let binding = world.binding();
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let units = [world.package.checker_record().source().clone()];
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let items = resolve_items(
         &world.package,
         &SubjectSelection::default(),
@@ -952,6 +954,7 @@ fn assert_vacuity_result_carrier(world: &World, name: &str, certificate: &Value)
         &units,
         &binding,
         &limits,
+        &mut exec,
     );
     let run = settle_run(
         AnalyzeRun {
@@ -994,10 +997,18 @@ fn assert_vacuity_result_carrier(world: &World, name: &str, certificate: &Value)
         &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
     )
     .expect("the package emits");
-    let graph = fsl_package::wire_id::WireGraph::read_package_bytes(emission.package().bytes())
-        .expect("the emitted package has a graph");
+    let graph = fsl_package::wire_id::WireGraph::read_package_bytes_bounded(
+        emission.package().bytes(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the emitted package has a graph");
     let mut resolved = graph
-        .structural_value(&carrier["document"])
+        .structural_value_bounded(
+            &carrier["document"],
+            fixture_bounds(),
+            fixture_storage(),
+        )
         .expect("the held ids resolve");
     assert_eq!(resolved["identity"]["model"], "test/retry");
     resolved["identity"]["model"] = serde_json::Value::Null;
@@ -1712,8 +1723,10 @@ fn bounded_mean_refutation_roles_accept_upper_minimum_and_partial_lower_maximum(
             };
             if lower {
                 assert!(
-                    checked.mass().expect("checked path-set mass")
-                        <= token.mass().expect("producer path-set mass"),
+                    !fixture_less(
+                            token.mass().expect("producer path-set mass"),
+                            checked.mass().expect("checked path-set mass"),
+                        ),
                     "a partial lower is bounded by the independently checked full optimum"
                 );
             }
@@ -2805,8 +2818,8 @@ fn a_live_mean_bound_checker_limit_or_cancellation_cannot_produce_a_token() {
         matches!(
             stopped,
             Err(fsl_replay::ProbabilityWitnessError::Graph(
-                fsl_replay::ExactProbabilityGraphError::Stopped(ref record)
-            )) if record.cause == StopCause::Deadline
+                fsl_replay::ExactProbabilityGraphError::Cancelled(CancelCause::Deadline)
+            ))
         ),
         "{stopped:?}"
     );

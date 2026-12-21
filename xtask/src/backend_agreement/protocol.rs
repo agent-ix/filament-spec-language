@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-448: the gate's independent replay of a protocol refutation.
 
-use super::{CandidateRecord, Item, Recheck};
+use super::{model::from_refusal, CandidateRecord, Item, Recheck};
+use filament_exact::{Bounds, Cancel};
 use fsl_analyze::analyze::TemporalItem;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{
@@ -39,18 +40,6 @@ fn over_instance(
         population: declaration,
         key: key.clone(),
     })
-}
-
-fn from_refusal(refusal: &ReplayRefusal) -> Recheck {
-    match refusal {
-        ReplayRefusal::Fault(fault) => Recheck::Fault {
-            detail: format!("{fault:?}"),
-        },
-        other => Recheck::Refused {
-            code: other.code().as_str().to_owned(),
-            cause: other.cause().unwrap_or("replay-refused").to_owned(),
-        },
-    }
 }
 
 /// Independently replay a protocol counterexample against the checked source
@@ -104,6 +93,8 @@ pub(super) fn recheck_protocol(
         stutter_closure: false,
     };
     let limits = item.limits;
+    let bounds = Bounds::new(limits.value, Cancel::new());
+    let mut context = super::driver::agreement_context(&bounds, limits);
     let simulation = ModelSimulationRequest {
         input: ModelCheckInput::source(package),
         packages: item.packages,
@@ -117,12 +108,16 @@ pub(super) fn recheck_protocol(
             emit: limits.spine.package.emit(),
         },
     };
-    let _system = match ModelSystem::new(simulation.clone()) {
+    let _system = match ModelSystem::new(simulation.clone(), &mut context) {
         Ok(system) => system,
         Err(failure) => return from_refusal(&ReplayRefusal::Admission(failure)),
     };
-    let Ok(wire) = read_protocol_counterexample(counterexample) else {
-        return Recheck::Inconclusive;
+    let wire = match read_protocol_counterexample(counterexample) {
+        Ok(wire) => wire,
+        Err(fsl_replay::outcome::TemporalCounterexampleReadRefusal::Stopped(stop)) => {
+            return super::driver::recheck_kernel_stop(stop);
+        }
+        Err(_) => return Recheck::Inconclusive,
     };
     let Some(over_binding) = protocol_binding.over.as_ref() else {
         return refused("evaluator_unsupported", "protocol-over-not-bound");
@@ -137,15 +132,20 @@ pub(super) fn recheck_protocol(
     let Some(over) = over_instance(&binding, over_binding) else {
         return refused("evaluator_unsupported", "protocol-over-not-in-subject");
     };
-    let Some(over_reference) = fsl_eval::simulation::protocol::over_reference(
+    let over_reference = match fsl_eval::simulation::protocol::over_reference(
         simulation.clone(),
         &protocol_binding.protocol,
         &over,
-    ) else {
-        return refused(
-            "evaluator_unsupported",
-            "protocol-over-reference-not-resolved",
-        );
+        &mut context,
+    ) {
+        Ok(Some(reference)) => reference,
+        Ok(None) => {
+            return refused(
+                "evaluator_unsupported",
+                "protocol-over-reference-not-resolved",
+            )
+        }
+        Err(stop) => return from_refusal(&ReplayRefusal::NativeExpansion(stop)),
     };
     let expected_wire = ProtocolWire {
         protocol: protocol_binding.protocol.clone(),
@@ -196,6 +196,9 @@ pub(super) fn recheck_protocol(
         Some(key),
     ) {
         Ok(document) => document,
+        Err(fsl_replay::outcome::CounterexampleWireError::Stopped(stop)) => {
+            return super::driver::recheck_kernel_stop(stop);
+        }
         Err(_) => {
             return Recheck::Fault {
                 detail: "protocol-subject-wire".to_owned(),
@@ -226,7 +229,7 @@ pub(super) fn recheck_protocol(
     // `ReplayRefusal::ConsumingUse` and is recorded by `from_refusal` under
     // the failure's own catalog code and cause, not as the former
     // `consuming-use-source-projection` refusal.
-    let replayed = replay_protocol_wire(&source, &trace_subject, &wire, key);
+    let replayed = replay_protocol_wire(&source, &trace_subject, &wire, key, &mut context);
     match replayed {
         Ok(result) => match result.into_observations().0 {
             ModelTraceObservation::Reproduced { .. } => Recheck::ReproducedWithEvaluatedWitness,

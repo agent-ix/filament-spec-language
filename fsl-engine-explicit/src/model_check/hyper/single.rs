@@ -45,8 +45,6 @@ use filament_checked::model::hyper::CheckedHyperClause;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use fsl_foundation::budget::OutputAdmission;
-
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Stop};
@@ -181,7 +179,7 @@ pub struct SingleExistentialRun {
 
 /// Decide an HP-5 item (FR-181).
 ///
-/// `output_owner` funds shared run ends retained across instance decisions.
+/// The execution context funds shared run ends retained across instance decisions.
 ///
 /// # Errors
 ///
@@ -191,17 +189,15 @@ pub struct SingleExistentialRun {
 #[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35")]
 pub fn check_single_existential(
     request: SingleExistentialRequest<'_>,
-    output_owner: &mut OutputAdmission,
     ctx: &mut EvalContext<'_>,
 ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
-    check_single_existential_capturing(request, output_owner, None, ctx)
+    check_single_existential_capturing(request, None, ctx)
 }
 
 #[implements("FR-621-AC-37", "FR-173-AC-6")]
 #[doc(hidden)]
 pub fn check_single_existential_capturing(
     request: SingleExistentialRequest<'_>,
-    output_owner: &mut OutputAdmission,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
@@ -255,15 +251,7 @@ pub fn check_single_existential_capturing(
         });
     }
     if clause.profile() == TemporalProfile::EventPositionFalseExtension {
-        return decide_closed(
-            &request,
-            &system,
-            &bindings,
-            seed,
-            budgets,
-            output_owner,
-            ctx,
-        );
+        return decide_closed(&request, &system, &bindings, seed, budgets, ctx);
     }
     let mut run = Run {
         request: &request,
@@ -271,7 +259,6 @@ pub fn check_single_existential_capturing(
         budgets,
         seed,
         cancel,
-        output_owner: RefCell::new(output_owner),
         walks: WalkMemo::new(),
         phase0_started: false,
         accounting: accounting.map(RefCell::new),
@@ -373,8 +360,6 @@ struct Run<'r, 'a, 'capture> {
     budgets: Budgets,
     seed: u64,
     cancel: &'r Cancel,
-    // Sequential retention operations borrow the same request owner only for the admission.
-    output_owner: RefCell<&'r mut OutputAdmission>,
     /// The expansions phase 0's walks share: each state is expanded once.
     walks: WalkMemo,
     phase0_started: bool,
@@ -392,7 +377,7 @@ impl<'a> Run<'_, 'a, '_> {
             Ok(sampled) => sampled,
             Err(halt) => {
                 // Phase 0 stopped before any exploration: nothing is decided.
-                let end = halt.into_end(&mut self.output_owner.borrow_mut())?;
+                let end = halt.into_end(ctx)?;
                 return Ok(SingleExistentialRun {
                     phase0_started: self.phase0_started,
                     instances: bindings
@@ -890,11 +875,11 @@ impl<'a> Run<'_, 'a, '_> {
             Err(fsl_eval::automaton::AutomatonError::StateLimit { limit }) => {
                 return Ok(Explored::Halted(
                     stopped(ModelCheckLimit::MaxAutomatonStates, limit)
-                        .into_end(&mut self.output_owner.borrow_mut())?,
+                        .into_end(ctx)?,
                 ))
             }
             Err(fsl_eval::automaton::AutomatonError::Cancelled(_)) => {
-                return Ok(Explored::Halted(self.cancelled_end(None)?))
+                return Ok(Explored::Halted(self.cancelled_end(None, ctx)?))
             }
             Err(other) => return Err(HyperRefusal::Automaton(other).into()),
         };
@@ -912,7 +897,7 @@ impl<'a> Run<'_, 'a, '_> {
             Err(bytes) => {
                 return Ok(Explored::Halted(
                     stopped(ModelCheckLimit::SpillMemoryBytes, bytes)
-                        .into_end(&mut self.output_owner.borrow_mut())?,
+                        .into_end(ctx)?,
                 ))
             }
         };
@@ -976,11 +961,11 @@ impl<'a> Run<'_, 'a, '_> {
                     false,
                 )
             }
-            Outcome::Cancelled { .. } => (self.cancelled_end(None)?, false),
+            Outcome::Cancelled { .. } => (self.cancelled_end(None, ctx)?, false),
             Outcome::Stopped { .. } => (self.halt_end(&product, ctx)?, false),
         };
         let end = end
-            .try_into_shared(&mut self.output_owner.borrow_mut())
+            .try_into_shared(ctx.bounds(), ctx.builder())
             .map_err(
                 |(original, failure)| ModelCheckRefusal::GraphStopRetention {
                     original: Box::new(original),
@@ -1001,13 +986,17 @@ impl<'a> Run<'_, 'a, '_> {
     /// Fairness can observe the graph's cancellation again. Reuse that
     /// admitted cause only if the caller and retained end agree.
     #[implements("FR-181-AC-16")]
-    fn cancelled_end(&self, prior: Option<&RunEnd>) -> Result<RunEnd, ModelCheckRefusal> {
+    fn cancelled_end(
+        &self,
+        prior: Option<&RunEnd>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<RunEnd, ModelCheckRefusal> {
         let source = self
             .cancel
             .cause()
             .ok_or_else(|| fault("a-cancelled-run-has-a-cause"))?;
         if let Some(end @ RunEnd::StoppedShared { cause, limit: None }) = prior {
-            if matches!(cause.as_ref(), IncompleteCause::Cancelled { source: held } if *held == source)
+            if matches!(cause.as_ref().as_ref(), IncompleteCause::Cancelled { source: held } if *held == source)
             {
                 return retained_end(end);
             }
@@ -1016,7 +1005,7 @@ impl<'a> Run<'_, 'a, '_> {
             cause: IncompleteCause::Cancelled { source },
             limit: None,
         }
-        .into_end(&mut self.output_owner.borrow_mut())
+        .into_end(ctx)
     }
 
     /// The end a product's recorded halt settles.
@@ -1057,7 +1046,7 @@ impl<'a> Run<'_, 'a, '_> {
                 return Err(fault("a-single-trace-selects-no-state-constraint"))
             }
         };
-        halt.into_end(&mut self.output_owner.borrow_mut())
+        halt.into_end(ctx)
     }
 
     /// The product states the run did not fully expand (ADR-022 GM-6).
@@ -1139,7 +1128,7 @@ impl<'a> Decision<'_, '_, '_, 'a, '_> {
         let mut trap: Option<(usize, usize)> = None;
         let fair = self.fair_model(ctx)?;
         let analyses = if wanted.iter().any(Option::is_none) {
-            match self.analyses(&fair)? {
+            match self.analyses(&fair, ctx)? {
                 Ok(analyses) => analyses,
                 Err(end) => {
                     return Ok(ExistentialOutcome::NoDecision {
@@ -1438,6 +1427,7 @@ impl<'a> Decision<'_, '_, '_, 'a, '_> {
     fn analyses(
         &self,
         fair: &FairModel,
+        ctx: &EvalContext<'_>,
     ) -> Result<Result<Vec<Analysis>, RunEnd>, ModelCheckRefusal> {
         let graph = &self.product.graph;
         let vertices: Vec<Vertex> = fair.graph.vertices().collect();
@@ -1457,7 +1447,7 @@ impl<'a> Decision<'_, '_, '_, 'a, '_> {
         }
         match analyze(&fair.graph, &within, &fair.constraints, self.run.cancel) {
             Ok(analyses) => Ok(Ok(analyses)),
-            Err(FairnessError::Cancelled) => Ok(Err(self.run.cancelled_end(Some(self.end))?)),
+            Err(FairnessError::Cancelled) => Ok(Err(self.run.cancelled_end(Some(self.end), ctx)?)),
             Err(FairnessError::UnknownVertex { .. } | FairnessError::EmptyLoop) => {
                 Err(fault("the-fairness-graph-is-built-from-retained-states"))
             }
@@ -1709,7 +1699,6 @@ fn decide_closed(
     bindings: &[Vec<ParameterBinding>],
     seed: u64,
     budgets: Budgets,
-    output_owner: &mut OutputAdmission,
     ctx: &mut EvalContext<'_>,
 ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
     use fsl_eval::hyper::{
@@ -1797,7 +1786,7 @@ fn decide_closed(
                 ),
                 ClosedStop::Encoding(refusal) => return Err(ModelCheckRefusal::Encoding(refusal)),
                 ClosedStop::Cancelled(stop) => match exec::record(ctx, stop) {
-                    Ok(record) => (halt_of(record).into_end(output_owner)?, BTreeSet::new()),
+                    Ok(record) => (halt_of(record).into_end(ctx)?, BTreeSet::new()),
                     Err(other) => return Err(stopped_refusal(other)),
                 },
                 ClosedStop::Executions { limit } => (
@@ -1811,12 +1800,12 @@ fn decide_closed(
                     BTreeSet::new(),
                 ),
                 ClosedStop::Expansion(stop) => (
-                    expansion_stop(stop, budgets, ctx)?.into_end(output_owner)?,
+                    expansion_stop(stop, budgets, ctx)?.into_end(ctx)?,
                     BTreeSet::new(),
                 ),
             };
             let end = end
-                .try_into_shared(output_owner)
+                .try_into_shared(ctx.bounds(), ctx.builder())
                 .map_err(
                     |(original, failure)| ModelCheckRefusal::GraphStopRetention {
                         original: Box::new(original),

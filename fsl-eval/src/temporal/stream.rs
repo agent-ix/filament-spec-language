@@ -312,12 +312,21 @@ pub enum StreamStop {
     NativeConstruction(Box<crate::simulation::model::ClauseOutcome>),
     /// The execution context stopped at a bound or the caller cancelled.
     Incomplete(Box<StopRecord>),
+    /// Sharing the terminal source stopped and the stream did not advance.
+    FamilyRetention {
+        /// The unshared cause from the attempted step.
+        original: Box<crate::semantic_incomplete::SemanticIncomplete>,
+        /// The original kernel stop.
+        stop: filament_exact::Stop,
+        /// The route's portable stop record when one exists.
+        record: Option<Box<StopRecord>>,
+    },
 }
 
 /// The outcome a read that stopped fixes for every longer prefix.
 #[derive(Clone, Debug)]
 enum Ended {
-    FamilyIncomplete(std::sync::Arc<crate::semantic_incomplete::SemanticIncomplete>),
+    FamilyIncomplete(fsl_foundation::semantic_incomplete::SharedSemanticIncomplete),
     WindowLimit(WindowLimitReached),
     Window(WindowRefusal),
     Encoding(fsl_foundation::diagnostic::EncodingRefusal),
@@ -524,15 +533,21 @@ impl ClauseStream {
             }
             Err(Stop::Incomplete(incomplete)) => Err(StreamStop::Incomplete(incomplete)),
             Err(Stop::FamilyIncomplete(cause)) => {
-                self.ended = Some(Ended::FamilyIncomplete(std::sync::Arc::from(cause)));
+                let shared = fsl_foundation::semantic_incomplete::RetainedSemanticIncomplete::admit(
+                    cause,
+                    ctx.bounds(),
+                    ctx.builder(),
+                )
+                .map_err(|(original, stop)| {
+                    let record = ctx.portable_stop(stop.clone(), None).ok();
+                    StreamStop::FamilyRetention { original, stop, record }
+                })?;
+                self.ended = Some(Ended::FamilyIncomplete(shared));
                 self.len = self.len.saturating_add(1);
                 Ok(())
             }
             Err(stop) => {
                 self.ended = Some(match stop {
-                    Stop::FamilyIncomplete(cause) => {
-                        Ended::FamilyIncomplete(std::sync::Arc::from(cause))
-                    }
                     Stop::NativeConstruction(outcome) => {
                         return Err(StreamStop::NativeConstruction(outcome))
                     }
@@ -543,7 +558,7 @@ impl ClauseStream {
                     Stop::Window(refusal) => Ended::Window(refusal),
                     Stop::Encoding(error) => Ended::Encoding(error),
                     Stop::Fault(internal) => Ended::Fault(internal),
-                    Stop::Incomplete(_) | Stop::ConditionRefused(_) => {
+                    Stop::Incomplete(_) | Stop::ConditionRefused(_) | Stop::FamilyIncomplete(_) => {
                         Ended::Fault(fault("stream-read-stops-at-a-reading"))
                     }
                 });

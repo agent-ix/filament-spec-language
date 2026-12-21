@@ -28,12 +28,17 @@ use fsl_eval::smt::{ExpressionLocus, Measure, Refusal, SmtEncodingLimits, SmtEnc
 #[derive(Clone)]
 pub struct ScalarSmtQuery {
     function: String,
-    bytes: Arc<[u8]>,
+    bytes: filament_exact::StorageBox<QueryBytes>,
     claim: OccurrenceKey,
     parameters: Arc<[NodeKey]>,
     operation: ScalarSmtOperation,
     binding: Arc<()>,
     target_binding: Arc<()>,
+}
+
+struct QueryBytes {
+    bytes: Vec<u8>,
+    _storage: filament_exact::StorageLease,
 }
 
 /// The authentic integer operation at a scalar query's selected occurrence.
@@ -50,7 +55,7 @@ pub enum ScalarSmtOperation {
 impl ScalarSmtQuery {
     /// The exact canonical UTF-8 SMT-LIB bytes for this query.
     pub fn bytes(&self) -> &[u8] {
-        &self.bytes
+        &self.bytes.bytes
     }
 
     /// The selected source occurrence whose definedness this query checks.
@@ -96,7 +101,7 @@ pub enum ScalarSmtEncodingRefusal {
     /// total-linear div/rem/mod fragment.
     #[error(transparent)]
     Unsupported(#[from] SmtEncodingRefusal),
-    /// The original request owner refused encoding work or retained bytes.
+    /// The request owner refused the projected query.
     #[error("output admission refused: {0:?}")]
     OutputAdmission(OutputAdmissionFailure),
     /// The kernel stopped encoding under the route's bounds: a cancellation,
@@ -150,9 +155,6 @@ pub fn encode_scalar_smt_query(
         ctx.bounds()
             .poll()
             .map_err(ScalarSmtEncodingRefusal::Stopped)?;
-        owner
-            .admit_work(1)
-            .map_err(ScalarSmtEncodingRefusal::OutputAdmission)?;
         let exact_node = graph.node_key(node) == Some(target.claim().node())
             && node.location() == occurrence_location;
         if exact_node {
@@ -195,7 +197,7 @@ pub fn encode_scalar_smt_query(
             division.id().index(),
         ));
     }
-    validate_fragment(root, division, target, owner, ctx)?;
+    validate_fragment(root, division, target, ctx)?;
     let parameters = target.parameters();
     let parameter_count = u64::try_from(parameters.len()).unwrap_or(u64::MAX);
     if parameter_count > limits.max_constants {
@@ -214,9 +216,6 @@ pub fn encode_scalar_smt_query(
         ctx.bounds()
             .poll()
             .map_err(ScalarSmtEncodingRefusal::Stopped)?;
-        owner
-            .admit_work(1)
-            .map_err(ScalarSmtEncodingRefusal::OutputAdmission)?;
         match parameter.domain() {
             ParameterDomain::Boolean => script.declare(&format!("p{index}"), Sort::Bool),
             ParameterDomain::Unbounded => script.declare(&format!("p{index}"), Sort::Int),
@@ -421,12 +420,21 @@ pub fn encode_scalar_smt_query(
         ));
     }
     owner
-        .admit_output_bytes(script.rendered_len())
+        .admit_projected_nodes(1)
         .map_err(ScalarSmtEncodingRefusal::OutputAdmission)?;
     ctx.bounds()
         .poll()
         .map_err(ScalarSmtEncodingRefusal::Stopped)?;
-    let bytes: Arc<[u8]> = Arc::from(script.render());
+    let held = ctx
+        .builder()
+        .reserve(filament_exact::length_amount(script.rendered_len()))
+        .map_err(ScalarSmtEncodingRefusal::Stopped)?;
+    let bytes = filament_exact::StorageBox::admitted(
+        QueryBytes { bytes: script.render(), _storage: held },
+        ctx.bounds(),
+        ctx.builder(),
+    )
+    .map_err(ScalarSmtEncodingRefusal::Stopped)?;
     let parameter_nodes: Arc<[NodeKey]> = parameters
         .iter()
         .map(|parameter| parameter.node())
@@ -458,7 +466,6 @@ fn validate_fragment(
     root: CheckedNode<'_>,
     selected: CheckedNode<'_>,
     target: &ValueTarget<'_>,
-    owner: &mut OutputAdmission,
     ctx: &EvalContext<'_>,
 ) -> Result<(), ScalarSmtEncodingRefusal> {
     let mut pending = vec![root];
@@ -466,9 +473,6 @@ fn validate_fragment(
         ctx.bounds()
             .poll()
             .map_err(ScalarSmtEncodingRefusal::Stopped)?;
-        owner
-            .admit_work(1)
-            .map_err(ScalarSmtEncodingRefusal::OutputAdmission)?;
         let allowed = match node.kind() {
             NodeKind::Literal(_)
             | NodeKind::Local(_)

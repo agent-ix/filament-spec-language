@@ -430,6 +430,9 @@ pub enum Error {
     /// FR-353: corpus preflight or invocation refused before any vector ran.
     #[error("qualify: {0}")]
     QualificationRefusal(String),
+    /// A bounded qualification route stopped before making a decision.
+    #[error("qualification stopped: {0:?}")]
+    QualificationStopped(Box<filament_exact::Stop>),
     /// A qualification product error, retaining its original display and exit contract.
     #[error(transparent)]
     Qualification(#[from] fsl_qualification::error::Error),
@@ -487,7 +490,9 @@ impl Error {
             | Self::RefinementLayeringCorpus { .. }
             | Self::RefinementRegistryBuild { .. }
             | Self::LayeringUnexpectedRun { .. } => Code::Refinement,
-            Self::QualificationRefusal(_) | Self::Qualification(_) => Code::Qualification,
+            Self::QualificationRefusal(_)
+            | Self::QualificationStopped(_)
+            | Self::Qualification(_) => Code::Qualification,
             Self::ExamplesCheckUnset { .. } | Self::ExamplesCheckMissing { .. } => {
                 Code::ExamplesCheckInput
             }

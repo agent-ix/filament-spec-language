@@ -27,7 +27,7 @@ use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use ix_trace_rs::trace;
 use std::num::NonZeroU64;
-use std::sync::atomic::Ordering;
+use std::sync::{atomic::Ordering, Arc};
 
 use crate::prob_world::{self, World};
 
@@ -1436,7 +1436,10 @@ fn undefined_replay_preserves_limits_and_cancellation_at_the_final_poll() {
         };
         let settled = fsl_replay::settle_exact_prob_build_issue(
             *issue,
-            fsl_replay::statistical::SubjectLimits { expansion },
+            fsl_replay::statistical::SubjectLimits {
+                expansion,
+                meter: fixture_bounds().limits(),
+            },
             &FixtureContext::new().exec(),
         )
         .expect("the fixture native construction succeeds");
@@ -2348,7 +2351,8 @@ fn a_refutation_settles_refuted_or_incomplete_under_storage_bounds_and_cancellat
         );
         let item =
             exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits());
-        let mut context = crate::route::TestRoot::with_cancel(cancel).exec();
+        let root = crate::route::TestRoot::with_cancel(cancel);
+        let mut context = root.exec();
         if let Some(step) = stop_at {
             context = context.stopping_at(StopAtStep {
                 step: NonZeroU64::new(step).expect("dispatch steps are one-based"),

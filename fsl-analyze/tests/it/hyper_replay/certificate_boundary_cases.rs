@@ -19,13 +19,13 @@ fn genuine_refuting_traces_do_not_authorize_a_foreign_or_missing_instance() {
         }
     ));
     assert_eq!(original.instance.len(), 1, "one declared object parameter");
-    let mut foreign_key = original.clone();
+    let mut foreign_key = refuted(&world);
     foreign_key.instance[0].1 = "outside-vault-universe".to_owned();
-    let mut foreign_parameter = original.clone();
+    let mut foreign_parameter = refuted(&world);
     foreign_parameter.instance[0].0 = "undeclared".to_owned();
-    let mut missing = original.clone();
+    let mut missing = refuted(&world);
     missing.instance.clear();
-    let mut duplicate = original.clone();
+    let mut duplicate = refuted(&world);
     duplicate.instance.push(duplicate.instance[0].clone());
     for changed in [foreign_key, foreign_parameter, missing, duplicate] {
         assert_eq!(

@@ -194,7 +194,7 @@ fn exact_value_is_inside_the_statistical_interval() {
         let (lower, upper, _) = statistical_interval(&statistical_world, case.seed);
         assert!(
             interval_contains(&lower, &upper, &value),
-            "EN-5 value {value} for {} lies outside EN-4 interval [{lower}, {upper}]",
+            "EN-5 value {value:?} for {} lies outside EN-4 interval [{lower:?}, {upper:?}]",
             case.name
         );
     }
@@ -218,12 +218,12 @@ fn exact_and_statistical_agree_on_threshold_claims() {
         let (lower, upper, decision) = statistical_interval(&exact_world, case.seed);
         assert!(
             interval_contains(&lower, &upper, &value),
-            "EN-5 value {value} for {} lies outside EN-4 interval [{lower}, {upper}]",
+            "EN-5 value {value:?} for {} lies outside EN-4 interval [{lower:?}, {upper:?}]",
             case.name
         );
         assert_eq!(
             decision, exact_decision,
-            "far-from-threshold decision differs for {} at exact value {value}",
+            "far-from-threshold decision differs for {} at exact value {value:?}",
             case.name
         );
     }

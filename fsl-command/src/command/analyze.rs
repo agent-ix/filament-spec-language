@@ -73,6 +73,9 @@ fn invalid(member: &str, reason: impl Into<String>) -> RunCause {
 
 #[implements("FR-940-AC-61")]
 pub(super) fn reference_output_cause(error: Box<fsl_replay::ReferenceOutputError>) -> RunCause {
+    if let Some(stop) = error.stop() {
+        return RunCause::NativeStop(stop.clone());
+    }
     let catalog = error.catalog_code();
     RunCause::AnalyzePackage {
         code: fsl_foundation::Code::from_code(catalog.code())
@@ -722,7 +725,7 @@ fn run_package_with<R>(
                         package_run_cause(failure, package.package().name(), &route_ctx)
                     })
                     .and_then(|settled| {
-                        normalize_then_bind(settled, operation, &items, &documents, &request)
+                        normalize_then_bind(settled, operation, &items, &documents, &request, &route_ctx)
                             .map_err(document_cause)
                     })
             }),
@@ -772,12 +775,6 @@ fn package_clause_refusal(
     use fsl_semantics::source::PackageClauseRefusal;
     let message = format!("the selected package clause at {node:?} could not rebuild: {refusal:?}");
     let (code, cause) = match refusal {
-        PackageClauseRefusal::Stopped(stop) => {
-            return RunCause::AnalyzeOutcomeRead(AnalyzeReadError::Stopped(stop));
-        }
-        PackageClauseRefusal::Domains(fsl_semantics::family::ClassifyFailure::Stopped(stop)) => {
-            return RunCause::NativeStop(stop)
-        }
         PackageClauseRefusal::Profile(_) => {
             return RunCause::AnalyzeNotYetImplemented {
                 member: "package",
@@ -795,11 +792,9 @@ fn package_clause_refusal(
             fsl_foundation::Code::RuntimeInvariant,
             fault.catalog_code().cause(),
         ),
-        PackageClauseRefusal::Domains(fsl_semantics::family::ClassifyFailure::Stopped(stop)) => {
+        PackageClauseRefusal::Stopped(stop)
+        | PackageClauseRefusal::Domains(fsl_semantics::family::ClassifyFailure::Stopped(stop)) => {
             return super::ctx_stop(exec, stop);
-        }
-        PackageClauseRefusal::Stopped(stop) => {
-            return super::stop_cause(stop, |stop| exec.route().stop_record(stop));
         }
         PackageClauseRefusal::Arena
         | PackageClauseRefusal::Shape
@@ -2756,6 +2751,7 @@ fn settle_over_admitted_package<R>(
                             .bind_effect_decisions(
                                 routed.items.as_deref().unwrap_or_default(),
                                 &routed.documents,
+                                route_ctx,
                             )
                             .map_err(document_cause)?;
                         settled.bind_run(&routed.request).map_err(document_cause)?;
@@ -2808,15 +2804,15 @@ pub(super) fn over_admitted_package<R>(
         Ok(ordinals) => ordinals,
         Err(stop) => return AdmittedAttempt::Settled(Err(super::ctx_stop(route_ctx, stop))),
     };
-    let mut budget = routed.limits.read.native_join_budget();
-    let supply = match fsl_package::source_supply(&read, &mut budget) {
+    let supply = match fsl_package::source_supply(&read, route_ctx.bounds(), route_ctx.builder()) {
         Ok(supply) => supply,
         Err(refusal) => return AdmittedAttempt::Settled(Err(super::settle::supply_cause(refusal))),
     };
-    let equality = match supply.equality_bytes(&read, &budget) {
+    let equality = match supply.equality_bytes(&read, route_ctx.bounds(), route_ctx.builder()) {
         Ok(bytes) => bytes,
         Err(refusal) => return AdmittedAttempt::Settled(Err(super::settle::supply_cause(refusal))),
     };
+    let mut budget = routed.limits.read.native_join_budget();
     let bare = match supply.bare(&read, &mut budget) {
         Ok(bare) => bare,
         Err(refusal) => return AdmittedAttempt::Settled(Err(dependency_join_cause(refusal))),
@@ -3146,6 +3142,7 @@ fn with_settled_items<'u, R>(
             .bind_effect_decisions(
                 routed.items.as_deref().unwrap_or_default(),
                 &routed.documents,
+                &route_ctx,
             )
             .map_err(document_cause)?;
         settled.bind_run(&routed.request).map_err(document_cause)?;
@@ -3164,6 +3161,7 @@ fn with_settled_items<'u, R>(
                     .bind_effect_decisions(
                         routed.items.as_deref().unwrap_or_default(),
                         &routed.documents,
+                        &route_ctx,
                     )
                     .map_err(document_cause)?;
                 settled.bind_run(&routed.request).map_err(document_cause)?;

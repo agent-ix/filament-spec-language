@@ -4,14 +4,15 @@
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
+use filament_exact::{length_amount, Needed, PhysicalStop, Stop, StorageLease};
 use filament_semantic_value::value_path::{
     ObservationIdentity, RuntimeValuePath, ValuePathSubject,
 };
 use fsl_engine_protocol::protocol_analysis::ProtocolAnalysisResult;
 use fsl_eval::context::EvalContext;
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, VerdictCancellation};
+use fsl_foundation::budget::VerdictCancellation;
 use fsl_foundation::{BackendId, RequestIndex};
-use fsl_replay_base::proof_result::TerminalValue;
+use fsl_replay_base::proof_result::{RetainedOutput, SharedOutput, TerminalValue};
 use fsl_replay_base::protocol_analysis::refusal::{
     ProjectionOutcome, ProjectionRefusal, RealizabilityOutcome, RealizabilityRefusal,
 };
@@ -167,9 +168,10 @@ enum Observations {
 #[derive(Debug)]
 #[implements("FR-289-AC-3")]
 pub struct ProtocolAnalysisArtifact {
-    key: Arc<ProtocolAnalysisKey>,
+    key: SharedOutput<ProtocolAnalysisKey>,
     observations: Observations,
     settlement: ProtocolAnalysisSettlement,
+    _storage: StorageLease,
 }
 
 impl ProtocolAnalysisArtifact {
@@ -244,7 +246,7 @@ impl ProtocolAnalysisArtifact {
         storage: &filament_exact::StorageBudget,
     ) -> Result<ProtocolAnalysisRecord, ProtocolRecordError> {
         ProtocolAnalysisRecord::new(
-            self.key.as_ref().clone(),
+            self.key.as_ref().as_ref().clone(),
             &self.settlement,
             self.separating_witness(),
             bounds,
@@ -307,13 +309,13 @@ pub fn settle_protocol_projection(
         ProjectionRefusal,
     >,
     budget: Option<RunBudget>,
-    output: &mut OutputAdmission,
+    ctx: &EvalContext<'_>,
 ) -> (ProjectionSettled, RunControls) {
     let completed = match completed {
         Ok(completed) => completed,
         Err(error) => return (Err((None, error)), (budget, None)),
     };
-    finish_projection(index, backend, completed, budget, output)
+    finish_projection(index, backend, completed, budget, ctx)
 }
 
 /// Settle a completed native projection under its original owner: a
@@ -325,7 +327,7 @@ pub fn finish_projection(
     backend: BackendId,
     completed: ProtocolAnalysisResult<'_, '_, ProjectionWitness, ProjectionCounterexample>,
     budget: Option<RunBudget>,
-    output: &mut OutputAdmission,
+    ctx: &EvalContext<'_>,
 ) -> (ProjectionSettled, RunControls) {
     let reached = reached(completed.outcome());
     let cancellation = VerdictCancellation::capture(completed.cancel());
@@ -344,7 +346,7 @@ pub fn finish_projection(
         Observations::Projection(outcome),
         settlement,
         cancellation,
-        output,
+        ctx,
     )
     .map_err(|failure| {
         let (key, observations, error) = *failure;
@@ -379,13 +381,13 @@ pub fn settle_protocol_realizability<'p>(
         RealizabilityRefusal<ReplayRefusal>,
     >,
     budget: Option<RunBudget>,
-    output: &mut OutputAdmission,
+    ctx: &EvalContext<'_>,
 ) -> (RealizabilitySettled, RunControls) {
     let completed = match completed {
         Ok(completed) => completed,
         Err(error) => return (Err((None, error)), (budget, None)),
     };
-    finish_realizability(index, backend, completed, budget, output)
+    finish_realizability(index, backend, completed, budget, ctx)
 }
 
 /// Settle a completed native realizability search under its original owner:
@@ -397,7 +399,7 @@ pub fn finish_realizability(
     backend: BackendId,
     completed: ProtocolAnalysisResult<'_, '_, RealizabilityWitness, RealizabilityCounterexample>,
     budget: Option<RunBudget>,
-    output: &mut OutputAdmission,
+    ctx: &EvalContext<'_>,
 ) -> (RealizabilitySettled, RunControls) {
     let reached = reached(completed.outcome());
     let cancellation = VerdictCancellation::capture(completed.cancel());
@@ -416,7 +418,7 @@ pub fn finish_realizability(
         Observations::Realizability(outcome),
         settlement,
         cancellation,
-        output,
+        ctx,
     )
     .map_err(|failure| {
         let (key, observations, error) = *failure;
@@ -477,17 +479,11 @@ fn publish(
     observations: Observations,
     mut settlement: ProtocolAnalysisSettlement,
     cancellation: VerdictCancellation,
-    output: &mut OutputAdmission,
+    ctx: &EvalContext<'_>,
 ) -> Result<(TerminalRecord, ProtocolAnalysisArtifact), PublishRefusal> {
     let retained = (|| {
-        output.admit_work(1).map_err(retention_stop)?;
-        output
-            .admit_output_materialization(
-                std::mem::size_of::<ProtocolAnalysisArtifact>()
-                    + std::mem::size_of::<ProtocolAnalysisKey>()
-                    + 2 * std::mem::size_of::<usize>(),
-            )
-            .map_err(retention_stop)?;
+        let key = RetainedOutput::<ProtocolAnalysisKey>::reserve(ctx.bounds(), ctx.builder())?;
+        let artifact = ctx.builder().reserve(length_amount(std::mem::size_of::<ProtocolAnalysisArtifact>()))?;
         let witness = match &observations {
             Observations::Projection(AnalysisOutcome::Refuted(found)) => {
                 Some(&found.separating_witness)
@@ -497,22 +493,21 @@ fn publish(
             }
             _ => None,
         };
-        witness
-            .map(|witness| copy_root(&witness.value_path, output))
-            .transpose()
+        let root = witness.map(|witness| copy_root(&witness.value_path, ctx)).transpose()?;
+        Ok::<_, Stop>((key, artifact, root))
     })();
-    let root = match retained {
-        Ok(root) => root,
+    let (key_storage, artifact_storage, root) = match retained {
+        Ok(retained) => retained,
         Err(error) => return Err(Box::new((key, observations, error))),
     };
-    let (native, terminal) = match settlement.value.try_split_for_retention(output) {
+    let (native, terminal) = match settlement.value.try_split_for_retention(ctx.bounds(), ctx.builder()) {
         Ok(values) => values,
         Err((_original, error)) => {
-            return Err(Box::new((key, observations, retention_stop(error))))
+            return Err(Box::new((key, observations, error)))
         }
     };
     settlement.value = native;
-    let key = Arc::new(key);
+    let key = RetainedOutput::from_reserved(key, key_storage);
     let terminal = crate::settling::checked_record_value(index, backend, terminal);
     let terminal = crate::settling::protocol_metadata(terminal, Arc::clone(&key), root);
     let terminal = crate::settling::record_provenance(
@@ -528,41 +523,16 @@ fn publish(
             key,
             observations,
             settlement,
+            _storage: artifact_storage,
         },
     ))
-}
-
-/// The output owner's refusal as the stop of the retained copy it refused:
-/// output bytes are retained storage, preparation work is workspace.
-#[implements("FSpec-FR-331-AC-87")]
-fn retention_stop(failure: OutputAdmissionFailure) -> filament_exact::Stop {
-    use filament_exact::{Needed, PhysicalStop, Stop, StorageClass};
-    let (class, limit, consumed, requested) = match failure {
-        OutputAdmissionFailure::Work {
-            limit,
-            consumed,
-            requested,
-        } => (StorageClass::Workspace, limit, consumed, requested),
-        OutputAdmissionFailure::OutputBytes {
-            limit,
-            consumed,
-            requested,
-        } => (StorageClass::Retained, limit, consumed, requested),
-    };
-    Stop::Physical(PhysicalStop::WorkspaceLimit {
-        class,
-        bound: limit,
-        requested: consumed
-            .checked_add(requested)
-            .map_or(Needed::Unrepresentable, Needed::Exact),
-    })
 }
 
 #[implements("FSpec-FR-331-AC-87")]
 fn copy_root(
     path: &RuntimeValuePath,
-    output: &mut OutputAdmission,
-) -> Result<RuntimeValuePath, filament_exact::Stop> {
+    ctx: &EvalContext<'_>,
+) -> Result<(RuntimeValuePath, StorageLease), Stop> {
     let ValuePathSubject::Object(object) = &path.subject else {
         unreachable!("the native assessed root is an object")
     };
@@ -570,13 +540,12 @@ fn copy_root(
         path.steps.is_empty(),
         "native assessed roots have no traversal steps"
     );
-    let mut text = |value: &str| {
-        output
-            .admit_work(value.len() as u64)
-            .map_err(retention_stop)?;
-        output
-            .admit_output_materialization(value.len())
-            .map_err(retention_stop)?;
+    ctx.bounds().poll()?;
+    let bytes = path.observation.authority.len().checked_add(path.observation.identity.len())
+        .ok_or(Stop::Physical(PhysicalStop::Capacity { requested: Needed::Unrepresentable }))?;
+    let storage = ctx.builder().reserve(length_amount(bytes))?;
+    let text = |value: &str| {
+        ctx.bounds().poll()?;
         let mut copied = String::new();
         copied.try_reserve_exact(value.len()).map_err(|_| {
             filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
@@ -591,9 +560,9 @@ fn copy_root(
         identity: text(&path.observation.identity)?,
     };
     let object = object.clone();
-    Ok(RuntimeValuePath {
+    Ok((RuntimeValuePath {
         observation,
         subject: ValuePathSubject::Object(object),
         steps: Vec::new(),
-    })
+    }, storage))
 }

@@ -24,7 +24,8 @@ pub(super) fn check(
     ctx: &mut EvalContext<'_>,
     output: &mut OutputAdmission,
 ) -> Result<Option<RefinementTraceSettlement>, ReplayRefusal> {
-    for clause in selected(package, refinement, ctx, output)? {
+    let (clauses, _held) = selected(package, refinement, ctx, output)?;
+    for clause in clauses {
         super::super::replay::poll_cancel(ctx)?;
         match system.constraint_value_at(state, clause.identity(), ctx) {
             Ok(ConstraintValue::Holds) => {}
@@ -52,38 +53,27 @@ fn selected<'a>(
     refinement: &CheckedRefinement,
     ctx: &EvalContext<'_>,
     output: &mut OutputAdmission,
-) -> Result<Vec<&'a CheckedStateClause>, ReplayRefusal> {
+) -> Result<(Vec<&'a CheckedStateClause>, filament_exact::StorageLease), ReplayRefusal> {
+    use super::super::replay::{reserve_scratch, stop_refusal};
     let mut rows: Vec<&CheckedStateClause> = Vec::new();
+    let mut held = ctx.builder().reserve(0).map_err(|stop| stop_refusal(ctx, stop))?;
     let contexts = refinement.concrete_object_types();
     for clause in package.checked().state_clauses() {
         super::super::replay::poll_cancel(ctx)?;
-        output
-            .admit_work(1_u64.saturating_add(u64::try_from(contexts.len()).unwrap_or(u64::MAX)))
-            .map_err(ReplayRefusal::OutputAdmission)?;
         if !clause.is_invariant() || !contexts.contains(clause.context()) {
             continue;
         }
-        let requested = rows
-            .len()
-            .checked_add(1)
-            .and_then(|length| length.checked_mul(std::mem::size_of::<&CheckedStateClause>()))
-            .ok_or(ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
+        let requested = std::mem::size_of::<&CheckedStateClause>();
         output
-            .admit_output_materialization(requested)
+            .admit_projected_nodes(1)
             .map_err(ReplayRefusal::OutputAdmission)?;
+        reserve_scratch(ctx, &mut held, requested)?;
         rows.try_reserve_exact(1)
             .map_err(|_| ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested })?;
         rows.push(clause);
         let mut at = rows.len() - 1;
         while at > 0 {
             super::super::replay::poll_cancel(ctx)?;
-            let units = u64::try_from(rows[at - 1].name().len())
-                .unwrap_or(u64::MAX)
-                .saturating_add(u64::try_from(rows[at].name().len()).unwrap_or(u64::MAX))
-                .saturating_add(1);
-            output
-                .admit_work(units)
-                .map_err(ReplayRefusal::OutputAdmission)?;
             if rows[at - 1].name() <= rows[at].name() {
                 break;
             }
@@ -91,7 +81,7 @@ fn selected<'a>(
             at -= 1;
         }
     }
-    Ok(rows)
+    Ok((rows, held))
 }
 
 /// Preserve the first native refusal before observing a later cancellation.

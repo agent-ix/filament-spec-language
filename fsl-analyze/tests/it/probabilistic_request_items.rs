@@ -127,7 +127,7 @@ fn summary(
 #[test]
 fn the_request_builder_names_the_evidence_kind_of_each_probabilistic_item() {
     let world = World::new(&prob_world::service(CLAIMS));
-    let records: RequirementMap = [
+    let records = RequirementMap::from_records([
         (key(1), record(&world, "P95", 1)),
         (key(2), record(&world, "FairTerminates", 2)),
         (key(3), record(&world, "Reach", 3)),
@@ -141,9 +141,8 @@ fn the_request_builder_names_the_evidence_kind_of_each_probabilistic_item() {
             )
             .expect("bounded requirement record"),
         ),
-    ]
-    .into_iter()
-    .collect();
+    ], fixture_bounds(), fixture_storage())
+    .expect("bounded requirement map");
     let registry = registry();
     let en4 = vec!["en-4".to_owned()];
     let en5 = vec!["en-5".to_owned()];

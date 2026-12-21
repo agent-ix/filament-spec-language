@@ -472,11 +472,10 @@ impl ProtocolWitnessWire {
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<bool, CauseCodecError> {
-        use crate::result::identity_admission::{
-            effective_matches_node, identity_document, text_equal,
-        };
+        use crate::result::identity_admission::{effective_matches_node, identity_document};
+        bounds.poll()?;
         owner
-            .admit_work(1)
+            .admit_projected_nodes(1)
             .map_err(CauseCodecError::OutputAdmission)?;
         let DecidingElement::Protocol(node) = &record.deciding_element else {
             return Err(CauseCodecError::Shape("deciding_element"));
@@ -496,22 +495,16 @@ impl ProtocolWitnessWire {
         if path.object_identity.is_empty() {
             return Err(CauseCodecError::Empty("object_identity"));
         }
-        let left_node = read_protocol_node(&self.deciding_element, owner, bounds, storage)?;
-        let right_node = read_protocol_node(node, owner, bounds, storage)?;
+        let left_node = read_protocol_node(&self.deciding_element, bounds, storage)?;
+        let right_node = read_protocol_node(node, bounds, storage)?;
         bounds.poll()?;
         let node_equal = left_node == right_node;
         let position_equal = match (&self.trace_position, &record.trace_position) {
             (Some(wire), Some(native)) => {
-                owner
-                    .admit_work(
-                        u64::try_from(wire.len())
-                            .map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)?,
-                    )
-                    .map_err(CauseCodecError::OutputAdmission)?;
                 if canonical_decimal(wire).is_none() {
                     return Err(CauseCodecError::Shape("trace_position"));
                 }
-                text_equal(wire, native.as_str(), owner)?
+                wire == native.as_str()
             }
             (None, None) => true,
             _ => false,
@@ -519,13 +512,14 @@ impl ProtocolWitnessWire {
         let universe = read_protocol_universe(path.universe, bounds, storage)?;
         bounds.poll().map_err(CauseCodecError::IdentityComparison)?;
         let universe_equal = universe == *object.universe().root_type();
-        let effective = identity_document(path.object_type, owner, false, bounds, storage)?;
+        let effective = identity_document(path.object_type, false, bounds, storage)?;
         let effective_equal =
-            effective_matches_node(effective.root(), object.object_type(), owner)?;
+            effective_matches_node(effective.root(), object.object_type(), owner, bounds)?;
         let observation = &record.value_path.observation;
-        let authority_equal = text_equal(path.authority, &observation.authority, owner)?;
-        let observation_equal = text_equal(path.identity, &observation.identity, owner)?;
-        let object_equal = text_equal(path.object_identity, object.object().as_str(), owner)?;
+        bounds.poll()?;
+        let authority_equal = path.authority == observation.authority;
+        let observation_equal = path.identity == observation.identity;
+        let object_equal = path.object_identity == object.object().as_str();
         Ok(node_equal
             && position_equal
             && universe_equal
@@ -551,19 +545,18 @@ impl ProtocolWitnessWire {
 #[implements("FSpec-FR-331-AC-87")]
 fn read_protocol_node(
     text: &str,
-    owner: &mut fsl_foundation::budget::OutputAdmission,
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<filament_contract_model::CheckedOwnedNodeId, CauseCodecError> {
     let document =
-        crate::result::identity_admission::identity_document(text, owner, true, bounds, storage)?;
+        crate::result::identity_admission::identity_document(text, true, bounds, storage)?;
     let locus = filament_contract_model::NativeJoinLocus {
         source: filament_contract_model::NativeJoinLocusSource::PreparationSelection(0),
         form: "protocol_witness_node",
     };
     filament_contract_model::read_checked_node_id_with_budget(
         document.root(),
-        &mut crate::result::identity_admission::IdentityAdmission::new(owner, bounds, storage),
+        &mut crate::result::identity_admission::IdentityAdmission::new(bounds, storage)?,
         locus,
     )?
     .ok_or(CauseCodecError::Shape("deciding_element"))

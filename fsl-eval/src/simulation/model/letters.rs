@@ -61,7 +61,7 @@ pub enum LettersRefusal {
     NativeJoinBudgetUnavailable,
     /// The actual selected clause's native preparation or consuming use refused.
     #[error(transparent)]
-    PackagePlanProjection(#[from] fsl_package_read::BareUseProjectionRefusal),
+    PackagePlanProjection(fsl_package_read::BareUseProjectionRefusal),
     /// A package capture or holds projection has no readable footprint.
     #[error(transparent)]
     PackageCaptureReads(#[from] FootprintRefusal),
@@ -111,6 +111,15 @@ pub enum LettersRefusal {
 impl From<Stop> for LettersRefusal {
     fn from(stop: Stop) -> Self {
         Self::Stopped(stop)
+    }
+}
+
+impl From<fsl_package_read::BareUseProjectionRefusal> for LettersRefusal {
+    fn from(failure: fsl_package_read::BareUseProjectionRefusal) -> Self {
+        match failure.stop() {
+            Some(stop) => Self::Stopped(stop.clone()),
+            None => Self::PackagePlanProjection(failure),
+        }
     }
 }
 
@@ -406,13 +415,6 @@ impl<'a> ModelSystem<'a> {
                     .package_owner()
                     .ok_or(LettersRefusal::NativeJoinBudgetUnavailable)?
                     .package();
-                let (ledger, _) = self
-                    .input()
-                    .reference_budget()
-                    .ok_or(LettersRefusal::NativeJoinBudgetUnavailable)?;
-                let Ok(mut native) = ledger.lock() else {
-                    return Err(LettersRefusal::NativeJoinBudgetUnavailable.into());
-                };
                 let mut literals = Vec::new();
                 for (position, node) in clause.formula().nodes().iter().enumerate() {
                     budget.work(1)?;
@@ -420,7 +422,7 @@ impl<'a> ModelSystem<'a> {
                         continue;
                     }
                     let term = package
-                        .project_holds_for_use(claim, position, &mut native)
+                        .project_holds_for_use(claim, position, budget.bounds(), budget.storage())
                         .map_err(LettersRefusal::from)?;
                     let mut captures = false;
                     for &(_, binder) in term.binders() {
@@ -440,18 +442,17 @@ impl<'a> ModelSystem<'a> {
                     retain_policy_literals(&term, &mut literals, &budget)?;
                 }
                 if let Some(term) = package
-                    .project_guard_for_use(claim, &mut native)
+                    .project_guard_for_use(claim, budget.bounds(), budget.storage())
                     .map_err(LettersRefusal::from)?
                 {
                     retain_policy_literals(&term, &mut literals, &budget)?;
                 }
                 for index in 0..clause.captures().len() {
                     let term = package
-                        .project_capture_for_use(claim, index, &mut native)
+                        .project_capture_for_use(claim, index, budget.bounds(), budget.storage())
                         .map_err(LettersRefusal::from)?;
                     retain_policy_literals(&term, &mut literals, &budget)?;
                 }
-                drop(native);
                 std::borrow::Cow::Owned(self.reference_bindings.with_policy_literals(
                     literals,
                     super::reference_bindings::ReferenceLiteralContext {

@@ -334,11 +334,9 @@ pub(crate) fn assert_graph_fields(
                             assert_eq!(actual, expected)
                         }
                         (
-                            ClauseOutcome::Incomplete(actual),
-                            ClauseOutcome::Incomplete(expected),
-                        ) => {
-                            assert_eq!(actual, expected)
-                        }
+                            ClauseOutcome::KernelStopped(actual),
+                            ClauseOutcome::KernelStopped(expected),
+                        ) => assert_eq!(actual, expected),
                         (ClauseOutcome::NotBoolean, ClauseOutcome::NotBoolean) => {}
                         (
                             ClauseOutcome::FamilyIncomplete(actual),
@@ -3659,9 +3657,13 @@ fn an_undefined_operation_guard_is_reported_at_its_contract_site() {
         assert_eq!(versions, vec![0, 1, 2], "{claim}");
         assert_eq!(undefined.state_key, stem.steps[1].post_state);
         assert_eq!(undefined.predicate, None);
+        let route = crate::route::TestRoot::new();
+        let exec = route.exec();
         assert_eq!(
             undefined.locus,
-            system(&world, &["a"]).state_clause_locus("Guard")
+            system(&world, &["a"])
+                .state_clause_locus("Guard", &exec)
+                .expect("the state clause location is bounded")
         );
         assert!(undefined.locus.is_some());
         assert_eq!(undefined.transition, Some(stem.steps[1].transition.clone()));
@@ -4361,10 +4363,10 @@ fn an_explored_witness_descends_toward_the_target_not_an_open_node() {
 }
 
 /// The bound object of each instance of item `index`, in instance order.
-fn bound(result: &StateGraphRun, index: usize) -> Vec<Option<ObjectReference>> {
+fn bound<'a>(result: &'a StateGraphRun, index: usize) -> Vec<Option<&'a ObjectReference>> {
     result.items[index]
         .iter()
-        .map(|instance| copy_bound_reference(&instance.over))
+        .map(|instance| instance.over.as_ref())
         .collect()
 }
 
@@ -4407,14 +4409,16 @@ fn a_state_graph_claim_is_instanced_over_the_subjects_universe() {
         run(request, &mut graph_output_owner)
     };
     let result = over(AB, 0, &["ReachesTwo", "ReachesThree", "Anything"]);
-    let both = vec![Some(world.reference("a")), Some(world.reference("b"))];
+    let both_owned = vec![world.reference("a"), world.reference("b")];
+    let both = both_owned.iter().map(Some).collect::<Vec<_>>();
     assert_eq!(bound(&result, 0), both);
     assert_eq!(bound(&result, 1), both);
     assert_eq!(bound(&result, 2), vec![None]);
 
     // The same checked claim over a subject whose universe is `{a}`.
     let result = over(&["a"], 1, &["ReachesTwo"]);
-    assert_eq!(bound(&result, 0), vec![Some(world.reference("a"))]);
+    let reference = world.reference("a");
+    assert_eq!(bound(&result, 0), vec![Some(&reference)]);
 
     // An empty universe over an empty snapshot.
 

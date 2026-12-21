@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Typed checked-subject replay and EN-5 refutation integration.
-use fsl_replay_base::test_support::prelude::*;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use crate::prob_world::{self, World};
 use crate::provider_schema_support::{assert_valid, provider_definition};
 use crate::source_value_support::source_color;
@@ -127,8 +127,12 @@ fn a_refuted_exact_probabilistic_item_is_spelled_and_its_path_set_replays() {
         &mut output_admission,
     )
     .expect("the explicit analysis request admits its output");
-    let (mut terminals, counterexamples) =
-        fsl_analyze::analyze::split_records(records, &world.package);
+    let split_root = crate::route::TestRoot::new();
+    let (mut terminals, counterexamples) = fsl_analyze::analyze::split_records(
+        records,
+        &world.package,
+        &split_root.exec(),
+    );
     let [item] = counterexamples.as_slice() else {
         panic!("one refuted item");
     };
@@ -1385,13 +1389,12 @@ fn source_enum_draws_and_arguments_are_spelled_in_probabilistic_counterexamples(
             .ok()
             .map(|(_, key)| key)
     };
-    let bound =
-        fsl_replay::shared_wire::ProbabilisticBound::from(&fsl_replay::statistical::VerdictBound {
+    let bound = fsl_replay::shared_wire::ProbabilisticBound::of_verdict(&fsl_replay::statistical::VerdictBound {
             form: fsl_replay::statistical::ClaimForm::Probability,
             comparison: fsl_replay::statistical::BoundComparison::LessOrEqual,
             threshold: ratio(1, 2),
             level: None,
-        });
+        }, fixture_bounds(), fixture_storage()).expect("bounded claim bound");
     let scope = world.package.checked().scope();
     let color = |member: &str| {
         json!({"type": "enum", "name": r#"{"node":"Color","package":"package"}"#,

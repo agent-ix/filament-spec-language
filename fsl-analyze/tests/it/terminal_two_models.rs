@@ -889,7 +889,7 @@ fn an_undefined_terminal_of_two_models_runs_and_replays_as_on_the_source_route()
             &counterexample,
             item.stutter_closure,
             &mut graph_output_owner,
-            &replay_cancel,
+            &mut crate::route::TestRoot::with_cancel(&replay_cancel).exec(),
         )
     };
     let source_replay = replay(source_item()).expect("the source replays");
@@ -1063,6 +1063,7 @@ fn two_aliases_of_one_identity_keep_their_terminals_apart() {
         TestRoot::new().bounds(),
         TestRoot::new().exec().builder(),
     )
+    .expect("the terminal rows are returned")
     .expect("the terminal rows read");
     let [first_row, second_row] = &rows[..] else {
         panic!("two terminal rows: {rows:?}");
@@ -1079,7 +1080,7 @@ fn two_aliases_of_one_identity_keep_their_terminals_apart() {
             TestRoot::new().bounds(),
             TestRoot::new().exec().builder()
         ),
-        Ok(second_row.declaration.clone())
+        Ok(Ok(second_row.declaration.clone()))
     );
     assert_ne!(first_row.declaration, second_row.declaration);
 }
@@ -1492,7 +1493,13 @@ fn a_subject_reads_only_the_terminals_of_its_own_identities() {
                 identity == "test/vault"
             });
         assert!(!reading.opted_out(), "{terminals}");
-        assert!(reading.anchor().is_ok(), "{terminals}");
+        assert!(
+            reading
+                .anchor(fixture_bounds(), fixture_storage())
+                .expect("the selected identity anchor is bounded")
+                .is_ok(),
+            "{terminals}"
+        );
     }
 }
 
@@ -1607,12 +1614,17 @@ fn the_deadlock_item_is_written_for_the_subjects_own_identities() {
     let other = two_models(&format!("{UNDEFINED_WHEN}{OTHER_ANY}"));
     let reading = fsl_route::deadlock::SubjectReading::read(other.package.checker_record(), vault);
     assert!(!reading.opted_out(), "Halt any on N still writes the item");
-    assert!(reading.anchor().is_ok());
+    assert!(
+        reading
+            .anchor(fixture_bounds(), fixture_storage())
+            .expect("the selected identity anchor is bounded")
+            .is_ok()
+    );
     let both = fsl_route::deadlock::SubjectReading::read(other.package.checker_record(), |_| true);
     assert!(
         matches!(
-            both.anchor(),
-            Err(fsl_route::deadlock::NoAnchor::SeveralSelections { rows: 2 })
+            both.anchor(fixture_bounds(), fixture_storage()),
+            Ok(Err(fsl_route::deadlock::NoAnchor::SeveralSelections { rows: 2 }))
         ),
         "a subject reading both identities has no item"
     );

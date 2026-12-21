@@ -28,19 +28,21 @@ impl StepSimulationRecords {
     /// parent's selected safety source. The output codec remains above Settle.
     pub fn into_outcome_items(
         mut self,
+        ctx: &EvalContext<'_>,
     ) -> Result<
         (Vec<serde_json::Value>, fsl_replay::StepSimulationSettlement),
         fsl_replay::CauseCodecError,
     > {
         let (records, owner) = self.inner.output_parts();
+        let wire = fsl_foundation::identity_text::WireLimits::new(ctx.bounds(), ctx.builder());
         let items = records
             .iter()
             .map(|record| match (record.native(), record.supplied()) {
                 (Some(native), None) => {
-                    fsl_replay::OutcomeItem::wire_from_terminal_using(native, owner)
+                    fsl_replay::OutcomeItem::wire_from_terminal_using(native, owner, &wire)
                 }
                 (None, Some(supplied)) => {
-                    fsl_replay::OutcomeItem::wire_from_terminal_using(supplied, owner)
+                    fsl_replay::OutcomeItem::wire_from_terminal_using(supplied, owner, &wire)
                 }
                 _ => unreachable!(
                     "a settled row retains exactly its native or supplied storage owner"

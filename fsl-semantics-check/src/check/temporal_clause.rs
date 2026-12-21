@@ -69,9 +69,8 @@ use filament_checked::model::temporal::UnaryTemporal;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::check::fault::temporal_clause as fault;
-use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
-use filament_exact::NodeKey;
-use filament_exact::{Integer, Needed, Rational, Stop, StorageLease, ValueType};
+use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
+use filament_exact::{Bounds, Integer, Needed, NodeKey, Rational, Stop, StorageBudget, StorageLease, ValueType};
 use filament_semantic_value::bound::{
     DomainKey, TemporalInterval, TemporalUpper, TimedInterval, TimedIntervalError,
 };
@@ -2258,14 +2257,6 @@ pub enum PackagePropertyRefusal {
     /// The original package formula refusal, without changing its condition.
     #[error(transparent)]
     Form(#[from] PackageClauseRefusal),
-    /// The caller's discrete visit limit was exhausted.
-    #[error("native property visit limit {limit} exhausted at {locus:?}")]
-    Visits {
-        /// The caller's configured visit limit.
-        limit: u64,
-        /// The step that needed the refused visit.
-        locus: NativeJoinLocus,
-    },
     /// The caller's live storage owner refused a reservation.
     #[error("native property storage refused: {stop:?} at {locus:?}")]
     Storage {
@@ -2277,13 +2268,12 @@ pub enum PackagePropertyRefusal {
     /// A prepaid working vector could not reserve storage.
     #[error(transparent)]
     Allocation(#[from] std::collections::TryReserveError),
-    /// The kernel stopped copying an interval bound under the ledger's
-    /// bounds and storage.
-    #[error("native property copy stopped: {stop:?} at {locus:?}")]
+    /// The kernel stopped traversal or interval copying.
+    #[error("native property classification stopped: {stop:?} at {locus:?}")]
     Stopped {
         /// The kernel's stop.
         stop: Stop,
-        /// The step whose copy stopped.
+        /// The step that stopped.
         locus: NativeJoinLocus,
     },
 }
@@ -2292,7 +2282,7 @@ impl PackageClauseForm {
     /// Classify the package formula with the source property's classifier.
     ///
     /// Arena conversion, interval copies, classification visits and polarity
-    /// storage use the caller's cumulative native ledger. This reads no type
+    /// storage use the caller's bounds and live storage owner. This reads no type
     /// environment, domains, horizon, clock binding, or executable clause.
     /// After the existing profile/fairness check, non-model subjects and
     /// fixed-sample, timestamped and timed profiles retain the classifier's
@@ -2300,14 +2290,18 @@ impl PackageClauseForm {
     ///
     /// # Errors
     ///
-    /// The original profile/fairness or arena refusal, native denial, or paid
-    /// reservation failure.
-    /// The ledger is never resumed or replaced, including after an earlier denial.
-    pub fn property_form_with_budget(
+    /// The original profile/fairness or arena refusal, a kernel stop, or an
+    /// allocation failure.
+    pub fn property_form_bounded(
         &self,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Option<PropertyForm>, PackagePropertyRefusal> {
-        let mut provision = MeteredProperty::new(budget);
+        let mut provision = BoundedProperty {
+            bounds,
+            storage,
+            held: None,
+        };
         provision.work(None)?;
         check_package_fairness(self.profile, &self.fairness)?;
         let (formula, _) = package::package_formula_with_provision(&self.formula, &mut provision)?;
@@ -2416,21 +2410,13 @@ impl From<TimedIntervalError> for PackageClauseRefusal {
     }
 }
 
-struct MeteredProperty<'a> {
-    budget: &'a mut NativeJoinBudget,
-    visits: u64,
-    storage: Option<StorageLease>,
+struct BoundedProperty<'a> {
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
+    held: Option<StorageLease>,
 }
 
-impl<'a> MeteredProperty<'a> {
-    fn new(budget: &'a mut NativeJoinBudget) -> Self {
-        Self {
-            budget,
-            visits: 0,
-            storage: None,
-        }
-    }
-
+impl BoundedProperty<'_> {
     fn locus(row: Option<usize>) -> NativeJoinLocus {
         NativeJoinLocus {
             source: row.map_or(
@@ -2443,38 +2429,31 @@ impl<'a> MeteredProperty<'a> {
 
     fn reserve(&mut self, bytes: u128, row: Option<usize>) -> Result<(), PackagePropertyRefusal> {
         let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
-        let lease = self.budget.storage().reserve(bytes).map_err(|stop| {
+        let lease = self.storage.reserve(bytes).map_err(|stop| {
             PackagePropertyRefusal::Storage {
                 stop,
                 locus: Self::locus(row),
             }
         })?;
-        match &mut self.storage {
+        match &mut self.held {
             Some(held) => held
                 .merge(lease)
                 .expect("one storage owner backs the property walk"),
-            None => self.storage = Some(lease),
+            None => self.held = Some(lease),
         }
         Ok(())
     }
 
 }
 
-impl PropertyProvision for MeteredProperty<'_> {
+impl PropertyProvision for BoundedProperty<'_> {
     type Error = PackagePropertyRefusal;
 
     fn work(&mut self, row: Option<usize>) -> Result<(), Self::Error> {
-        let limit = self.budget.visit_limit();
-        match self.visits.checked_add(1).filter(|visits| *visits <= limit) {
-            Some(visits) => {
-                self.visits = visits;
-                Ok(())
-            }
-            None => Err(PackagePropertyRefusal::Visits {
-                limit,
-                locus: Self::locus(row),
-            }),
-        }
+        self.bounds.poll().map_err(|stop| PackagePropertyRefusal::Stopped {
+            stop,
+            locus: Self::locus(row),
+        })
     }
     fn room<T>(
         &mut self,
@@ -2492,9 +2471,7 @@ impl PropertyProvision for MeteredProperty<'_> {
     }
 }
 
-impl FormulaProvision for MeteredProperty<'_> {
-    /// A copy of `interval`, charged to the caller's ledger: a visit per
-    /// timed bound, and the bounds' storage to the ledger's own owner.
+impl FormulaProvision for BoundedProperty<'_> {
     fn interval(
         &mut self,
         interval: Option<&CheckedInterval>,
@@ -2503,12 +2480,8 @@ impl FormulaProvision for MeteredProperty<'_> {
         let Some(interval) = interval else {
             return Ok(None);
         };
-        if let CheckedInterval::Timed(timed) = interval {
-            for _ in std::iter::once(timed.lower()).chain(timed.upper()) {
-                self.work(Some(row))?;
-            }
-        }
-        let exact = Exact::new(self.budget.bounds(), self.budget.storage());
+        self.work(Some(row))?;
+        let exact = Exact::new(self.bounds, self.storage);
         copy_interval(interval, exact)
             .map(Some)
             .map_err(|error| match error {
