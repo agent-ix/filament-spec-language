@@ -287,12 +287,15 @@ pub(super) fn lower(
     valuation: &TemporalValuation,
     _source: &str,
     lowering: &TlLowering,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<TlRecord> {
     fsl_analyze::tl_adapter::lower_valuation(
         valuation,
         lowering.correspondence,
         &AtomMapping::default(),
         trace_form(lowering),
+        ctx.bounds(),
+        ctx.builder(),
     )
     .map_err(tl_cause)
 }
