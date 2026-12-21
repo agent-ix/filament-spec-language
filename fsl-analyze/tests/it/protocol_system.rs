@@ -1957,7 +1957,12 @@ fn an_undefined_or_exhausted_predicate_is_never_read_as_false() {
         },
         &filament_exact::Cancel::new(),
     );
-    let Err(stop) = sc_system(&tight).successors(&reached[at].state, &mut root.exec()) else {
+    let mut exec = root.exec();
+    let model = ModelSystem::new(tight.model.simulation.clone(), &mut exec)
+        .expect("the same model builds under the value-bounded route");
+    let system = ProtocolSystem::new(model, &tight, Sc, &mut exec)
+        .expect("the same protocol builds under the value-bounded route");
+    let Err(stop) = system.successors(&reached[at].state, &mut exec) else {
         panic!("the value bound stops the join's evaluation");
     };
     assert_eq!(stop.cause.code(), "resource_exhausted");

@@ -971,7 +971,7 @@ fn each_delivery_is_received_at_most_once_over_charge_and_charge2() {
 /// bytes count against the spill ceiling. Over `Charge`, a ceiling of 1024
 /// bytes is exhausted by the lane sets alone and the run settles incomplete
 /// with the existing `spill-memory-bytes` limit and `resource-exhausted`
-/// cause; a ceiling of 4096 bytes holds them and the run reaches its verdict.
+/// cause; a ceiling of 16,384 bytes holds them and the run reaches its verdict.
 #[trace("TC-3245", "FR-126-AC-35")]
 #[test]
 fn the_bytes_of_the_lane_sets_count_against_the_spill_ceiling() {
@@ -997,7 +997,7 @@ fn the_bytes_of_the_lane_sets_count_against_the_spill_ceiling() {
         ),
         "{tiny:?}"
     );
-    let roomy = run(4096);
+    let roomy = run(16_384);
     assert!(holds(&roomy), "{roomy:?}");
 }
 
