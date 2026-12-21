@@ -33,6 +33,16 @@ fn hyper(fairness: &str, body: &str) -> String {
     )
 }
 
+#[track_caller]
+fn expect_front_end<T>(result: Result<T, front_end::FrontEndFailure>, context: &str) -> T {
+    match result {
+        Ok(value) => value,
+        Err(StageFailure::Cancelled(cause)) => std::panic::panic_any(cause),
+        Err(StageFailure::Stopped(stop)) => std::panic::panic_any(stop),
+        Err(other) => panic!("{context}: {other:?}"),
+    }
+}
+
 /// `declarations` checked and linked through the spine under the temporal
 /// profile `profile`.
 fn produce(
@@ -82,7 +92,7 @@ fn produce_under(
     );
     let cancel = Cancel::new();
     let identity = fsl_foundation::SourceIdentity::new("test", "tc-1026");
-    let parsed = super::expect_front_end(
+    let parsed = expect_front_end(
         parse(
             &ParseRequest {
                 source: &identity,
@@ -96,7 +106,7 @@ fn produce_under(
     )
     .into_value();
     let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
-    let models = super::expect_front_end(
+    let models = expect_front_end(
         select(
             &parsed,
             &packages,

@@ -1,12 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native clause-result projections that build clause-rank reports.
 
+fn write(report: &crate::spine::clause::ClauseRunReport) -> Vec<u8> {
+    fsl_replay_spine::spine::write_clause_run_result(report).unwrap_or_else(|error| match error {
+        fsl_replay_spine::spine::NativeRunResultError::Stopped(stop) => {
+            std::panic::panic_any(stop)
+        }
+        other => panic!("the fixture clause report is writable: {other:?}"),
+    })
+}
+
 #[cfg(test)]
 mod family_incomplete_call_wire_tests {
+    use super::write;
     use fsl_replay_base::proof_result::SettlementBasis;
     use crate::spine::clause::{ClauseRunReport, ClauseDisposition, ClauseRunUsage};
     use fsl_replay_spine::spine::{
-        read_native_run_result, write_clause_run_result, NativeRunOutcome, NativeRunResult,
+        read_native_run_result, NativeRunOutcome, NativeRunResult,
     };
     use fsl_replay_spine::spine::{
         CallIncomplete, CallOutcome, CallRefusal,
@@ -32,15 +42,6 @@ mod family_incomplete_call_wire_tests {
             authenticated_temporal_selection: None,
             refused_at: None,
         }
-    }
-
-    fn write(report: &ClauseRunReport) -> Vec<u8> {
-        write_clause_run_result(report).unwrap_or_else(|error| match error {
-            fsl_replay_spine::spine::NativeRunResultError::Stopped(stop) => {
-                std::panic::panic_any(stop)
-            }
-            other => panic!("the fixture clause report is writable: {other:?}"),
-        })
     }
 
     #[test]
@@ -302,6 +303,7 @@ mod family_incomplete_call_wire_tests {
 }
 
 mod execution_refusal_tests {
+    use super::write;
     use crate::call_location_fixture::location;
     use fsl_replay_spine::spine::RunRefusal;
     use filament_eval::{
