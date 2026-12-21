@@ -221,6 +221,7 @@ pub(crate) type Object<'a> = (&'a str, &'a [(&'a str, i64)]);
 /// What this file holds next to the shared world.
 pub(crate) struct GraphExtra {
     pub(crate) model: Model,
+    cancel: filament_exact::Cancel,
     source: Vec<u8>,
     replay_storage: std::cell::RefCell<Vec<filament_exact::StorageLease>>,
 }
@@ -313,14 +314,20 @@ impl World {
             )
             .expect("the division profile admits"),
         );
-        let graph = declarations
-            .check(
+        let cancel = filament_exact::Cancel::new();
+        let mut owner =
+            fsl_package::UseEmissionBudget::new(fsl_package::EmitLimits::fixture(), &cancel);
+        let graph = owner
+            .check_source(
+                declarations,
                 mode,
                 CheckingLimits::default(),
                 &fsl_eval::value::S6aRewardEvaluator,
+                false,
             )
-            .unwrap_or_else(|refusals| panic!("{body}: the unit checks: {refusals:?}"));
-        let package = CheckedPackage::link(graph);
+            .unwrap_or_else(|refusal| panic!("{body}: the unit checks: {refusal:?}"));
+        let package = fsl_package::link_prepared(graph, owner)
+            .expect("the original source-use owner links");
         let mut world = Self {
             package: std::sync::Arc::new(package),
             documents: ModelDocuments {
@@ -331,6 +338,7 @@ impl World {
             initial: Vec::new(),
             extra: GraphExtra {
                 model,
+                cancel,
                 source: text.into_bytes(),
                 replay_storage: std::cell::RefCell::new(Vec::new()),
             },
@@ -834,14 +842,15 @@ impl World {
             &fsl_package::EmitRequest {
                 temporal_selections: Some(&temporal_clock_selections),
                 ..fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
-            },
+            }
+            .through_original_operation(),
         )
         .unwrap_or_else(|error| std::panic::panic_any(error));
         let package_provision = fsl_package::provide_package(
             &self.package,
             &temporal_clock_selections,
             fsl_package::EmitLimits::fixture(),
-            &filament_exact::Cancel::new(),
+            &self.extra.cancel,
         )
         .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
         match &package_provision.emission {
