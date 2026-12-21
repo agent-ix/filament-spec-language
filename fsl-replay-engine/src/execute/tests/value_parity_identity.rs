@@ -464,7 +464,7 @@ fn tc_1252_the_input_arm_packet_round_trips_and_replays() {
     }
 }
 
-/// FR-484-AC-10: A, H and B are bound into the claim; a B below a bounded
+/// FR-484-AC-10: B is bound into the claim; a B below a bounded
 /// operand's bit length stops before the call as `PreCallIncomplete`, and an
 /// unbounded `Integer` has no value-in-domain comparison for B to limit.
 #[trace("TC-1252", "FR-484-AC-10")]
@@ -509,14 +509,6 @@ fn tc_1252_the_supplied_ceilings_bind_into_the_claim() {
         .same_as(&wide_claim.generated, &wire_limits)
         .expect("bounded comparison"));
     assert_ne!(starved_claim.supplied, wide_claim.supplied);
-    assert_eq!(
-        starved_claim.supplied.admission_work_units(),
-        wide_claim.supplied.admission_work_units()
-    );
-    assert_eq!(
-        starved_claim.supplied.conversion_work_units(),
-        wide_claim.supplied.conversion_work_units()
-    );
     assert_eq!(starved_claim.supplied.numeric_magnitude_bits(), 40);
     let omitted = with("wide", m, None);
     assert!(
@@ -525,13 +517,6 @@ fn tc_1252_the_supplied_ceilings_bind_into_the_claim() {
     );
     let grow = with("grow", m, b(40));
     assert_eq!(value_kind(grow.result()), "agrees");
-
-    let a = Some(SuppliedLimits::default().with_admission_work_units(16_777_217));
-    let h = Some(SuppliedLimits::default().with_conversion_work_units(16_777_217));
-    let (a, h) = (with("wide", m, a), with("wide", m, h));
-    assert_ne!(a.claim().supplied, omitted.claim().supplied);
-    assert_ne!(h.claim().supplied, omitted.claim().supplied);
-    assert_ne!(a.claim().supplied, h.claim().supplied);
 }
 
 /// Replace the request's one source with bytes no recompile admits, keeping

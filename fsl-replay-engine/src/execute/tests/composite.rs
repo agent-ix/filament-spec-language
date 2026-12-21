@@ -621,7 +621,7 @@ fn tc_736_a_100000_term_source_is_refused_at_the_default_stage_limits() {
 /// request whose source holds a function with a 100,000-term sum over a
 /// recursive list parameter, whose assignment (and witness entry) carries a
 /// 100,000-long recursive list, whose `stage_limits` carries raised `s1.*`,
-/// `s3.*`, `i2.*` and `emit.output_bytes` settings, and whose
+/// `s3.*` and `i2.*` input-admission settings, and whose
 /// `replay.input_bytes` is raised to fit, replays to the proving run's
 /// verdict.
 #[trace("TC-736", "FR-263-AC-1")]
@@ -637,16 +637,12 @@ fn tc_736_a_100000_term_source_and_list_replay_to_the_proving_verdict() {
                 "s1.input_bytes",
                 "s1.tokens",
                 "s1.nodes",
-                "s1.work_units",
                 "s3.nodes",
                 "s3.input_bytes",
-                "s3.work_units",
-                "emit.output_bytes",
                 "i2.input_bytes",
                 "i2.nodes",
                 "i2.edges",
                 "i2.occurrences",
-                "i2.work_units",
             ]
             .map(|name| {
                 let bound = if name == "s1.input_bytes" {
