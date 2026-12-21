@@ -730,6 +730,8 @@ mod tests {
     #[trace("TC-3037", "FR-750-AC-12")]
     #[test]
     fn each_replay_refusal_settles_by_its_row() {
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
         let broken = CatalogCode::new("runtime_invariant", "established-invariant-broken");
         for (refusal, invariant) in [
             (
@@ -749,16 +751,20 @@ mod tests {
         ] {
             let context = format!("{refusal:?}");
             let (code, detail) = failed(
-                fault_of(refusal).expect("the ordinary refusal keeps its original settlement"),
+                fault_of(refusal, &exec)
+                    .expect("the ordinary refusal keeps its original settlement"),
             );
             assert_eq!(code, broken, "{context}");
             assert_eq!(detail["invariant"], invariant, "{context}");
         }
         let (code, detail) = failed(
-            fault_of(HybridReplayRefusal::Trace(TraceRefusal {
-                pointer: "/loop".parse().expect("a pointer"),
-                fault: TraceFault::LoopNotBeforeLast,
-            }))
+            fault_of(
+                HybridReplayRefusal::Trace(TraceRefusal {
+                    pointer: "/loop".parse().expect("a pointer"),
+                    fault: TraceFault::LoopNotBeforeLast,
+                }),
+                &exec,
+            )
             .expect("the ordinary refusal keeps its original settlement"),
         );
         assert_eq!(code, CatalogCode::new("invalid_result", "invalid-value"));
@@ -779,7 +785,12 @@ mod tests {
                 position: None,
                 steps: None,
             };
-            let stopped = fault_of(HybridReplayRefusal::Stopped(Box::new(record)))
+            let stopped = fault_of(
+                HybridReplayRefusal::Stopped {
+                    stop: Box::new(record),
+                },
+                &exec,
+            )
                 .expect("a stop keeps its original settlement");
             let EngineReport::Refused(Refusal::Incomplete(found)) = stopped else {
                 panic!("a stopped replay is incomplete, never a verdict");

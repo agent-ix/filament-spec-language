@@ -560,7 +560,7 @@ mod tests {
         let rebound = model_state_key(Some(&other), MODEL.as_bytes(), limits(), &cancel).unwrap();
         assert_ne!(bound, rebound);
         let formula = formula_state_key_with_budget(
-            Some(&reference),
+            Some(&other),
             MODEL.as_bytes(),
             &monitor(),
             IdentityLimits::default(),
@@ -569,7 +569,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             formula.as_bytes(),
-            bound_vector(&reference, Some(MONITOR)).as_bytes()
+            bound_vector(&other, Some(MONITOR)).as_bytes()
         );
     }
 

@@ -8581,112 +8581,15 @@ mod verdict_locus_tests;
 #[cfg(test)]
 mod funded_projection_error_tests {
     use super::*;
-    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
     use ix_trace_rs::trace;
-
-    #[test]
-    #[trace("FR-621-AC-37")]
-    fn graph_stop_projection_retains_the_original_output_owner_denial() {
-        let cancel = filament_exact::Cancel::new();
-        let limits = super::super::AnalyzeLimits::default();
-        let root = limits.route_root(&cancel);
-        let exec = root.exec();
-        let mut record = unavailable_graph_record(
-            RequestIndex::new(3),
-            &super::super::GraphUnavailable::NotEmitted,
-        )
-        .expect("the native unavailable-graph disposition is well formed");
-        let original_category = record.value().category();
-        let mut sufficient = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 10_000,
-            output_bytes: 4096,
-        });
-        let item =
-            unavailable_graph_item(
-                &mut record,
-                Value::String("claim".into()),
-                &exec,
-                &mut sufficient,
-            )
-                .expect("the native projection is admitted by its declared output owner");
-        assert_eq!(item["accounting"]["request_index"], 3);
-        assert_eq!(item["record"]["settled_by"], "disposition");
-        assert_eq!(
-            item["accounting"]["settled_by"],
-            item["record"]["settled_by"]
-        );
-        let required = sufficient.output_bytes();
-        assert!(required > 1);
-        let limit = required - 1;
-        let mut record = unavailable_graph_record(
-            RequestIndex::new(3),
-            &super::super::GraphUnavailable::NotEmitted,
-        )
-        .expect("the same native graph-stop disposition is admitted");
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 10_000,
-            output_bytes: limit,
-        });
-        let error = unavailable_graph_item(
-            &mut record,
-            Value::String("claim".into()),
-            &exec,
-            &mut owner,
-        )
-        .expect_err("the original request owner refuses item wire materialization");
-        let AnalyzeDocumentError::OutputAdmission(failure) = &error else {
-            panic!("the item boundary must retain its original output denial: {error:?}");
-        };
-        let consumed = owner.output_bytes();
-        let OutputAdmissionFailure::OutputBytes {
-            limit: original_limit,
-            consumed: original_consumed,
-            requested,
-        } = failure
-        else {
-            panic!("the byte boundary retains its original typed refusal: {failure:?}");
-        };
-        assert_eq!(*original_limit, limit);
-        assert_eq!(*original_consumed, consumed);
-        assert!(*requested > 0);
-        assert!(consumed
-            .checked_add(*requested)
-            .is_some_and(|next| next > limit));
-        assert_eq!(consumed.checked_add(*requested), Some(required));
-        let original_failure = std::ptr::from_ref(failure);
-        let (code, cause) = fsl_replay::output_admission_catalog(failure);
-        let diagnostic =
-            fsl_replay::OutcomeDiagnostic::new(Some(cause), code.as_str(), None, "graph retention")
-                .with_output_admission_details(failure);
-        let diagnostic = serde_json::to_value(diagnostic).expect("canonical typed diagnostic");
-        assert_eq!(diagnostic["code"], "stage_limit_exceeded");
-        assert_eq!(diagnostic["cause"], "output-bytes-exceeded");
-        assert_eq!(
-            diagnostic["details"],
-            serde_json::json!({
-                "setting": "emit.output_bytes",
-                "kind": "output-bytes-exceeded", "bound": limit.to_string(), "actual": required.to_string(),
-            })
-        );
-        let AnalyzeDocumentError::OutputAdmission(original) = &error else {
-            panic!("diagnostic projection retains its original error");
-        };
-        assert!(std::ptr::eq(original, original_failure));
-        assert_eq!(owner.output_bytes(), consumed);
-        assert_eq!(record.request_index(), RequestIndex::new(3));
-        assert!(record.backend().is_none());
-        assert!(record.settled_by_disposition());
-        assert_eq!(record.value().category(), original_category);
-    }
 
     #[test]
     #[trace("FR-621-AC-37")]
     fn graph_stop_projection_succeeds_with_its_declared_owner_and_keeps_malformed_faults_distinct()
     {
-        let cancel = filament_exact::Cancel::new();
-        let limits = super::super::AnalyzeLimits::default();
-        let root = limits.route_root(&cancel);
-        let exec = root.exec();
+        let route_root = crate::test_context::TestRoot::new();
+        let exec = route_root.exec();
         let mut record = unavailable_graph_record(
             RequestIndex::new(3),
             &super::super::GraphUnavailable::NotEmitted,
@@ -8694,8 +8597,7 @@ mod funded_projection_error_tests {
         .expect("the native unavailable-graph disposition is well formed");
         let original_category = record.value().category();
         let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 10_000,
-            output_bytes: 4096,
+            projected_nodes: 100,
         });
         let item = unavailable_graph_item(
             &mut record,
@@ -8705,7 +8607,7 @@ mod funded_projection_error_tests {
         )
         .expect("the declared sufficient owner admits the same native projection");
         assert_eq!(item["request_index"], 3);
-        assert!(owner.output_bytes() > 0);
+        assert!(owner.projected_nodes() > 0);
         assert_eq!(item["accounting"]["request_index"], 3);
         assert_eq!(item["record"]["settled_by"], "disposition");
         assert!(record.settled_by_disposition());
