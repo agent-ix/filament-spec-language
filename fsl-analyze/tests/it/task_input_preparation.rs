@@ -141,10 +141,12 @@ fn task_occurrence_lookup_matches_the_original_occurrence_only() {
         let selected = input.task_sets_for(&occurrence).expect("the original task occurrence");
         assert_eq!(selected.claims()[0].name(), "TaskClaim");
         let missing = OccurrenceKey::new(
-            occurrence
-                .node()
-                .checked_copy(fixture.bounds(), fixture.storage())
-                .expect("the missing occurrence copies within fixture bounds"),
+            fsl_foundation::node_wire::node_key_from_view(
+                occurrence.node().view(),
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .expect("the missing occurrence copies within fixture bounds"),
             fixture_origin("claim", row.occurrence.ordinal + 1),
         );
         assert!(input.task_sets_for(&missing).is_none());

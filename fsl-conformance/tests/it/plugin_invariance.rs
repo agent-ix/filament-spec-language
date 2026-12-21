@@ -178,12 +178,15 @@ fn guarded_package() -> CheckedPackage {
     )
     .expect("S1 reads the unit");
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
     let mut declarations = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "package".to_owned(),
         unit,
         SelectedModels::default(),
         Vec::new(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the assembler builds the declarations");
     declarations.integer_division = Some(

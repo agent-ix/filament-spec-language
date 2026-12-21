@@ -4239,8 +4239,8 @@ pub fn normalize(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> NormalizeOutcome {
-    let (body, _meter) = normalize_body(domain_package, limits, bounds, storage);
-    into_outcome(body, || Arc::new(domain_package.clone()))
+    let (body, meter) = normalize_body(domain_package, limits, bounds, storage);
+    into_outcome(body, &meter, || Arc::new(domain_package.clone()))
 }
 
 /// [`normalize`] over a package the caller already shares: a completed view
@@ -4251,8 +4251,8 @@ pub fn normalize_shared(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> NormalizeOutcome {
-    let (body, _meter) = normalize_body(&domain_package, limits, bounds, storage);
-    into_outcome(body, || domain_package)
+    let (body, meter) = normalize_body(&domain_package, limits, bounds, storage);
+    into_outcome(body, &meter, || domain_package)
 }
 
 /// [`normalize`], also returning the meter that ran `domain_package` under
@@ -4269,7 +4269,7 @@ pub fn normalize_with_meter(
 ) -> (NormalizeOutcome, NormalizationMeter) {
     let (body, meter) = normalize_body(domain_package, limits, bounds, storage);
     (
-        into_outcome(body, || Arc::new(domain_package.clone())),
+        into_outcome(body, &meter, || Arc::new(domain_package.clone())),
         meter,
     )
 }
@@ -4320,18 +4320,23 @@ pub fn normalize_on(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> NormalizeOutcome {
-    into_outcome(build(domain_package, meter, bounds, storage), || {
-        Arc::new(domain_package.clone())
-    })
+    let body = build(domain_package, meter, bounds, storage);
+    into_outcome(body, meter, || Arc::new(domain_package.clone()))
 }
 
 fn into_outcome(
     body: Result<(ViewBody, RecordIndex), Denial>,
+    meter: &NormalizationMeter,
     package: impl FnOnce() -> Arc<DomainPackage>,
 ) -> NormalizeOutcome {
     match body {
         Ok(body) => NormalizeOutcome::Completed(completed_view(body, package())),
-        Err(Denial::Incomplete(incomplete)) => NormalizeOutcome::Incomplete(incomplete),
+        // A charge interrupted by the caller's cancellation carries its
+        // observed cause on the meter. It is a kernel stop, not a denied bound.
+        Err(Denial::Incomplete(incomplete)) => match meter.cancelled() {
+            Some(cause) => NormalizeOutcome::Stopped(Stop::Cancelled { cause }),
+            None => NormalizeOutcome::Incomplete(incomplete),
+        },
         // `Denial::Refused` already carries `Refusals` (L1
         // finding, PR #228 round 2 review): every raise site builds it
         // directly from an already-checked non-empty source, so there is

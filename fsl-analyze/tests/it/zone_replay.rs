@@ -249,14 +249,14 @@ fn a_timed_request_selecting_the_flag_still_refuses_a_closure_step() {
             &bounds,
             &storage,
         )
-        .expect("fixture claim role copies within bounds");
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
         let origin = filament_exact::Origin::construct(
             role,
             node.claim().ordinal(),
             &bounds,
             &storage,
         )
-        .expect("fixture claim origin copies within bounds");
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
         let refused = crate::model_intake_support::replay_model_trace(
             crate::model_settle_support::request(
                 &world.package,
@@ -1446,7 +1446,7 @@ fn malformed_timed_counterexamples_are_refused() {
     let reached = TimedState::new(
         go.post().clone(),
         go.reset(delayed.clocks(), fixture_bounds(), fixture_storage())
-            .expect("the fixture reset fits"),
+            .unwrap_or_else(|stop| std::panic::panic_any(stop)),
     );
     let late = payload(
         &world,

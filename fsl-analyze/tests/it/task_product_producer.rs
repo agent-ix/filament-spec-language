@@ -29,8 +29,8 @@ use serde_json::{json, Value};
 
 use crate::route::TestRoot;
 use crate::task_product_certificate::{
-    accounted_verdict, checked, claim_of, no_release, over_utilised, preempting, rejected,
-    releasable, solo, tied, verdict, world_for, Certificate, Stored,
+    accounted_verdict, checked, claim_of, fixture_zone_result, no_release, over_utilised,
+    preempting, rejected, releasable, solo, tied, verdict, world_for, Certificate, Stored,
 };
 use crate::timed_world::{document, world, World, DENSE};
 use crate::zone_search::TIMED;
@@ -482,8 +482,7 @@ fn zone_cells(zone: &Zone) -> Cells {
     for i in 0..zone.dim() {
         for j in 0..zone.dim() {
             cells.push(
-                zone.bound(i, j, &exec)
-                    .expect("a bound")
+                fixture_zone_result(zone.bound(i, j, &exec), "a bound")
                     .map(|(value, strict)| (value.fixture_to_string(), strict)),
             );
         }
