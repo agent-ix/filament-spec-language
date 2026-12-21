@@ -46,10 +46,19 @@ const fn under(cell: MatrixCell, parameters: RequestParameters) -> MatrixCell {
     }
 }
 
-/// FR-283-AC-12: a value limit no value fits, so the first value built is refused.
+/// A value limit no value fits, so the first value built is refused.
 const NO_VALUE_ROOM: RequestParameters = RequestParameters {
     accounting: ValueLimits {
         value_occurrences: 0,
+        ..AMPLE
+    },
+    ..PARAMETERS
+};
+
+/// A scalar snapshot value fits, but the predicate's sequence does not.
+const MONITOR_ONE_VALUE_OCCURRENCE: RequestParameters = RequestParameters {
+    accounting: ValueLimits {
+        value_occurrences: 1,
         ..AMPLE
     },
     ..PARAMETERS
@@ -113,6 +122,17 @@ const REPEAT_NO_PROGRESS: Input = input(
 const COUNTER_MONITOR: Input = input(
     "counter-monitor.native",
     include_bytes!("../../fsl-conformance/cases/counter-monitor.native"),
+);
+
+const COUNTER_MONITOR_VALUE_LIMIT: Input = input(
+    "counter-monitor-value-limit.native",
+    br#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+profile t0 = "filament.temporal.infinite-trace/v1";
+model M = "test/counter";
+function pairFits using v(x: Integer): Boolean pure { size(sequence[x, x]) = 2 }
+temporal P using t0 over (c: M::Counter) clock "model-steps" on origin { always holds(pairFits(c.value)) }
+"#,
 );
 
 /// The Counter subject (FR-564 "The analyze fixtures"): `model M =
@@ -641,12 +661,15 @@ static MATRIX: &[MatrixCell] = &[
         case(
             Verb::Monitor,
             OutcomeKind::Incomplete,
-            CaseInput::Monitor(monitor_input(TRACE_FINITE, &["P"])),
+            CaseInput::Monitor(MonitorInput {
+                unit: COUNTER_MONITOR_VALUE_LIMIT,
+                ..monitor_input(TRACE_FINITE, &["P"])
+            }),
             Cancellation::None,
             Category::Incomplete,
             22,
         ),
-        NO_VALUE_ROOM,
+        MONITOR_ONE_VALUE_OCCURRENCE,
     ),
     not_applicable(Verb::Monitor, OutcomeKind::ToolFailure, NO_BACKEND),
     // prove (FSL half)
