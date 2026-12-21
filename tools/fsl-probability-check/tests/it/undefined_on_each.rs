@@ -74,8 +74,7 @@ fn request(guard: &str, target: &str, name: &str) -> Value {
     };
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: u64::MAX,
-            output_bytes: simulation.limits.emit.output_bytes,
+            projected_nodes: simulation.limits.emit.projected_nodes,
         },
     );
     let record = analyze_items(
