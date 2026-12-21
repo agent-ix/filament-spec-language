@@ -3,7 +3,7 @@
 
 use super::*;
 use filament_exact::{Bounds, Cancel, CancelCause, StorageBudget, StorageClass};
-use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
+use filament_semantic_value::supplied_stop::{SuppliedCause, SuppliedLimits, SuppliedRun};
 use ix_trace_rs::trace;
 use std::sync::Mutex;
 
@@ -139,6 +139,20 @@ fn convert(
     } else {
         forms.canonical_input(form, ty, &mut Path::new(), &mut position)
     };
+    if cancelled {
+        assert!(
+            matches!(
+                &result,
+                Err(ReadStop::Refusal(refusal))
+                    if matches!(
+                        refusal.as_ref(),
+                        super::super::super::RunRefusal::Supplied(stop)
+                            if stop.cause == SuppliedCause::Cancelled(CancelCause::Requested)
+                    )
+            ),
+            "conversion must report the caller cancellation: {result:?}"
+        );
+    }
     result.map_err(|stop| format!("{stop:?}"))
 }
 
