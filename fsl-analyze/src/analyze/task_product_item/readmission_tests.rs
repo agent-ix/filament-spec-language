@@ -77,12 +77,19 @@ fn candidate(
         serde_json::Value,
     ),
 ) {
+    let product_root = TestRoot::new();
+    let product_exec = product_root.exec();
     let claim = fsl_semantics::source::schedule_claim_occurrence(
         &world.package.checked().task_sets().claims()[0],
-    )
-    .unwrap();
+        product_exec.bounds(),
+        product_exec.builder(),
+    );
+    let claim = match claim {
+        Ok(Some(claim)) => claim,
+        Ok(None) => panic!("the fixture has a schedule claim occurrence"),
+        Err(stop) => std::panic::panic_any(stop),
+    };
     let system = world.system();
-    let product_root = TestRoot::new();
     let mut product_exec = product_root.exec();
     let product = TaskProductSystem::new(
         TimedSystem::new(&system, "M", &product_exec).unwrap(),
@@ -90,9 +97,12 @@ fn candidate(
         &product_exec,
     )
     .unwrap();
+    let check_root = TestRoot::new();
+    let mut check_exec = check_root.exec();
     let outcome = crate::zone_check::check_task_product(
         &product,
         crate::zone_check::TaskProductSearchLimits { max_work: 4096 },
+        &mut check_exec,
     )
     .unwrap();
     let crate::zone_check::TaskProductSearchOutcome::Refuted(refutation) = outcome else {
@@ -128,7 +138,7 @@ fn public_refusal(refusal: Refusal) -> super::super::AnalyzeRefusal {
 #[test]
 fn task_readmission_executes_the_public_native_replay_refusal_variant() {
     let world = world();
-    let (claim, candidate) = candidate(&world);
+    let (claim, _) = candidate(&world);
     let subject = fsl_replay::checked_subject(&world.request(), Vec::new()).unwrap();
     let system = world.system();
     let product_root = TestRoot::new();
@@ -142,6 +152,7 @@ fn task_readmission_executes_the_public_native_replay_refusal_variant() {
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
     for cancelled in [false, true] {
+        let (_, candidate) = candidate(&world);
         let root = if cancelled {
             TestRoot::with_cancel(&cancel)
         } else {
@@ -153,7 +164,7 @@ fn task_readmission_executes_the_public_native_replay_refusal_variant() {
             &product,
             &subject,
             &claim,
-            Some(candidate.clone()),
+            Some(candidate),
             &mut fsl_replay::TaskReplayResources {
                 exec: &mut exec,
                 identity: system.identity_limits(),
@@ -294,7 +305,7 @@ fn task_readmission_executes_the_public_native_wire_refusal_variant() {
 fn a_readmission_bound_stop_keeps_the_index_native_limit_and_entered_stage() {
     use super::super as analysis;
     let world = world();
-    let (claim, candidate) = candidate(&world);
+    let (claim, _) = candidate(&world);
     let subject = fsl_replay::checked_subject(&world.request(), Vec::new()).unwrap();
     let system = world.system();
     let product_root = TestRoot::new();
@@ -306,9 +317,13 @@ fn a_readmission_bound_stop_keeps_the_index_native_limit_and_entered_stage() {
     )
     .unwrap();
     let invoke = || {
+        let (_, candidate) = candidate(&world);
+        let check_root = TestRoot::new();
+        let mut check_exec = check_root.exec();
         let outcome = crate::zone_check::check_task_product(
             &product,
             crate::zone_check::TaskProductSearchLimits { max_work: 4096 },
+            &mut check_exec,
         )
         .unwrap();
         let root = TestRoot::new();
@@ -318,7 +333,7 @@ fn a_readmission_bound_stop_keeps_the_index_native_limit_and_entered_stage() {
             &product,
             &subject,
             &claim,
-            Some(candidate.clone()),
+            Some(candidate),
             &mut fsl_replay::TaskReplayResources {
                 exec: &mut exec,
                 identity: system.identity_limits(),
@@ -328,9 +343,12 @@ fn a_readmission_bound_stop_keeps_the_index_native_limit_and_entered_stage() {
         )
     };
     let pre_entry = || {
+        let check_root = TestRoot::new();
+        let mut check_exec = check_root.exec();
         let outcome = crate::zone_check::check_task_product(
             &product,
             crate::zone_check::TaskProductSearchLimits { max_work: 0 },
+            &mut check_exec,
         )
         .unwrap();
         assert!(matches!(

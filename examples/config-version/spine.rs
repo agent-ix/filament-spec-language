@@ -19,8 +19,8 @@
 
 use super::cases::{Case, Input, Row};
 use fsl_replay::spine::{
-    default_accounting, ClauseArgument, ClauseArgumentValue, ClauseRunRequest,
-    ClauseRunSource, DependencyInput, SpineLimits,
+    ClauseArgument, ClauseArgumentValue, ClauseRunRequest, ClauseRunSource, DependencyInput,
+    SpineLimits,
 };
 use fsl_replay_spine::spine::ClauseRunSelection;
 use fsl_semantics::model::observation::{
@@ -358,7 +358,8 @@ pub fn request(directory: &Path, case: Case) -> io::Result<ClauseRunRequest> {
     // leaves `models` empty in `request.json`.
     let packages = if case.spec().include_model {
         let package = std::fs::read(directory.join("spine-model.semantic-ir.json"))?;
-        fsl_model_intake::package_input([package.as_slice()])
+        let context = fsl_replay_base::test_support::FixtureContext::new();
+        fsl_model_intake::package_input([package.as_slice()], context.bounds(), context.storage())
             .map_err(|refusal| io::Error::other(format!("{refusal:?}")))?
     } else {
         fsl_semantics::model::intake::ModelPackageInput::new()
@@ -388,8 +389,9 @@ pub fn request(directory: &Path, case: Case) -> io::Result<ClauseRunRequest> {
             integer_bits: case
                 .spec()
                 .integer_bits
-                .unwrap_or(default_accounting().integer_bits),
-            ..default_accounting()
+                .unwrap_or_else(|| fsl_replay_base::limits::default_value_limits().integer_bits),
+            ..fsl_replay_base::limits::default_value_limits()
         },
+        cancel: filament_exact::Cancel::new(),
     })
 }

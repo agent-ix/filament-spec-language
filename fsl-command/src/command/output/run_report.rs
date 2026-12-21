@@ -16,11 +16,10 @@ pub(super) fn spine_run_document(
     backend: Option<filament_eval::ExecutionBackendChoice>,
     settled: Option<fsl_analyze::analyze::document::SettledRun>,
     mut output_admission: Option<&mut fsl_foundation::budget::OutputAdmission>,
-    route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> super::super::Result<RunResult> {
     use fsl_replay::spine::{CallOutcome, CallRefusal};
     let call_category = outcome.category();
-    let wire = fsl_foundation::identity_text::WireLimits::new(route_ctx.bounds(), route_ctx.builder());
+    let wire = fsl_foundation::identity_text::WireLimits::new(exec.bounds(), exec.storage().budget());
     let lifecycle = fsl_replay::OutcomeDocument::from_call(
         &mut outcome,
         output_admission.as_deref_mut().map(|owner| (owner, &wire)),
@@ -74,7 +73,7 @@ pub(super) fn spine_run_document(
     let outcome = match outcome {
         CallOutcome::Completed(value) => types::SpineOutcome::Completed {
             value: value
-                .form(route_ctx.bounds(), route_ctx.builder())
+                .form(exec.bounds(), exec.storage().budget())
                 .map_err(RunCause::NativeStop)?,
         },
         CallOutcome::Refused(CallRefusal::Record {

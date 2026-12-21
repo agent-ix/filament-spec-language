@@ -83,17 +83,15 @@ fn checked_source(digital: bool) -> (fsl_replay::spine::CheckedUnit, progress::C
     .into_value();
     assert_eq!(unit.package().checker_record().time_sources().len(), 1);
     let clause = &unit.package().checker_record().checked().temporal_clauses()[0];
-    (
-        unit,
-        progress::ClaimOccurrence::new(
-            progress::NodeIdentity::from_key(
-                clause.identity().clone(),
-                filament_observation::authority::Limits::owner_max(),
-            )
-            .unwrap(),
-            clause.claim(),
-        ),
-    )
+    let claim = progress::ClaimOccurrence::new(
+        progress::NodeIdentity::from_key(
+            clause.identity().clone(),
+            filament_observation::authority::Limits::owner_max(),
+        )
+        .unwrap(),
+        clause.claim(),
+    );
+    (unit, claim)
 }
 
 fn row(source: &ModelTimeSource, claim: progress::ClaimOccurrence) -> progress::AssociationRow {

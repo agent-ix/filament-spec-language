@@ -1528,7 +1528,6 @@ pub(super) fn spine_run_result(
     backend: Option<filament_eval::ExecutionBackendChoice>,
     settled: Option<fsl_analyze::analyze::document::SettledRun>,
     output_admission: Option<fsl_foundation::budget::OutputAdmission>,
-    route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> super::Result<RunResult> {
     spine_run_result_for_source(
         exec,
@@ -1538,7 +1537,6 @@ pub(super) fn spine_run_result(
         backend,
         settled,
         output_admission,
-        route_ctx,
     )
 }
 
@@ -1597,7 +1595,6 @@ pub(super) fn spine_run_result_for_source(
     backend: Option<filament_eval::ExecutionBackendChoice>,
     settled: Option<fsl_analyze::analyze::document::SettledRun>,
     mut output_admission: Option<fsl_foundation::budget::OutputAdmission>,
-    route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> super::Result<RunResult> {
     let mut result = run_report::spine_run_document(
         exec,
@@ -1610,7 +1607,6 @@ pub(super) fn spine_run_result_for_source(
         backend,
         settled,
         output_admission.as_mut(),
-        route_ctx,
     )?;
     result.sources = crate::Sources::from_sources([source.clone()]);
     Ok(result)
@@ -1626,7 +1622,6 @@ pub(super) fn spine_run_result_for_package(
     function: &str,
     outcome: fsl_replay::spine::CallOutcome,
     mut output_admission: Option<fsl_foundation::budget::OutputAdmission>,
-    route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> super::Result<RunResult> {
     run_report::spine_run_document(
         exec,
@@ -1636,7 +1631,6 @@ pub(super) fn spine_run_result_for_package(
         None,
         None,
         output_admission.as_mut(),
-        route_ctx,
     )
 }
 
@@ -1648,7 +1642,6 @@ pub(super) fn spine_run_result_for_package_with_items(
     outcome: fsl_replay::spine::CallOutcome,
     settled: Option<fsl_analyze::analyze::document::SettledRun>,
     mut output_admission: Option<fsl_foundation::budget::OutputAdmission>,
-    route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> super::Result<RunResult> {
     run_report::spine_run_document(
         exec,
@@ -1658,7 +1651,6 @@ pub(super) fn spine_run_result_for_package_with_items(
         Some(filament_eval::ExecutionBackendChoice::Interpreter),
         settled,
         output_admission.as_mut(),
-        route_ctx,
     )
 }
 

@@ -1398,12 +1398,13 @@ fn canonical_function_selection_retains_the_prepared_cancellation_handle() {
         panic!("a clause request");
     };
     let request = *prepared.into_request();
-    let fsl_replay_spine::spine::ClauseRunSelection::CanonicalFunction { cancel, .. } =
-        &request.selection
-    else {
-        panic!("a canonical function selection");
-    };
-    cancel.cancel(filament_exact::CancelCause::Requested);
+    assert!(matches!(
+        &request.selection,
+        fsl_replay_spine::spine::ClauseRunSelection::CanonicalFunction { .. }
+    ));
+    request
+        .cancel
+        .cancel(filament_exact::CancelCause::Requested);
     let report = fsl_replay::spine::run_clause(request).unwrap();
     assert_eq!(report.disposition.category().exit_code(), 22);
     assert!(report.disposition.truth().is_none());
@@ -1541,12 +1542,11 @@ fn context_selection_matches_in_process_for_pre_and_post() {
             fsl_command::command::read_clause_run_request(&directory.path().join("request.json"))
                 .expect("context request decodes for in-process parity");
         let cancel = in_process_request.cancel.clone();
-        let (report, selection) =
-            fsl_replay_clause::spine::clause::run_clause_retaining_selection(
-                in_process_request,
-                &cancel,
-            )
-            .expect("context request is non-empty");
+        let (report, selection) = fsl_replay_clause::spine::clause::run_clause_retaining_selection(
+            in_process_request,
+            &cancel,
+        )
+        .expect("context request is non-empty");
         let in_process = fsl_replay::spine::write_clause_run_result_for(&report, Some(&selection))
             .expect("in-process result serializes");
         let command_document: Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -1603,12 +1603,11 @@ fn state_machine_context_runs_pre_post_and_checks_post_frame() {
             fsl_command::command::read_clause_run_request(&directory.path().join("request.json"))
                 .expect("the state-machine context request decodes");
         let cancel = in_process_request.cancel.clone();
-        let (report, selection) =
-            fsl_replay_clause::spine::clause::run_clause_retaining_selection(
-                in_process_request,
-                &cancel,
-            )
-            .expect("the context run is non-empty");
+        let (report, selection) = fsl_replay_clause::spine::clause::run_clause_retaining_selection(
+            in_process_request,
+            &cancel,
+        )
+        .expect("the context run is non-empty");
         let in_process = fsl_replay::spine::write_clause_run_result_for(&report, Some(&selection))
             .expect("the in-process context result serializes");
         let direct: Value = serde_json::from_slice(&in_process).unwrap();

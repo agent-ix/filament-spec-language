@@ -490,9 +490,15 @@ fn package_run(
     let parsed = spine::parse(unit, limits.source, &cancel)
         .unwrap()
         .into_value();
-    let models = spine::select(&parsed, packages, limits.model, context.bounds(), context.storage())
-        .unwrap()
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        packages,
+        limits.model,
+        context.bounds(),
+        context.storage(),
+    )
+    .unwrap()
+    .into_value();
     let checked = spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -506,22 +512,25 @@ fn package_run(
     )
     .unwrap()
     .into_value();
-    let report = spine::run_package_temporal(&fsl_replay_clause::spine::clause::PackageTemporalRequest {
-        bounds: Default::default(),
+    let request = fsl_replay_clause::spine::clause::PackageTemporalRequest {
         package: checked.package(),
         packages,
         model_limits: limits.model,
         snapshots,
         observation_limits: Default::default(),
-        accounting: *context.bounds().limits(),
         name,
         trace,
         over,
         ledger: None,
         sources: &[],
         authentication: None,
-        cancel: &cancel,
-    });
+        bounds: Default::default(),
+    };
+    let mut eval_context = fsl_replay_spine::route::route_ctx(
+        context.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
+    let report = spine::run_package_temporal(&request, &mut eval_context);
     serde_json::from_slice(&spine::write_clause_run_result(&report).unwrap()).unwrap()
 }
 

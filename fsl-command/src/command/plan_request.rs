@@ -726,8 +726,14 @@ mod tests {
 
     fn refusal(member: Value) -> (String, &'static str) {
         let fixture = FixtureContext::new();
-        let failure =
-            PlanRequest::read(&member, "/request/synthesis", &route(&fixture)).unwrap_err();
+        let ctx = route(&fixture);
+        let failure = PlanRequest::read(
+            &member,
+            "/request/synthesis",
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .unwrap_err();
         let PlanRequestError::Refusal(refusal) = failure else {
             panic!("expected request refusal, got {failure:?}");
         };
@@ -946,10 +952,12 @@ mod tests {
     #[test]
     fn a_limit_override_replaces_only_its_member() {
         let fixture = FixtureContext::new();
+        let ctx = route(&fixture);
         let request = PlanRequest::read(
             &json!({"declaration": "Reach", "initial": "s.json", "limits": {"max_states": 500}}),
             "/request/synthesis",
-            &route(&fixture),
+            ctx.bounds(),
+            ctx.builder(),
         )
         .unwrap();
         let limits = request.limits.by_setting();
@@ -968,7 +976,13 @@ mod tests {
         let ctx = route(&fixture);
         let member = json!({"declaration": "Reach",
             "dwell_grid": {"type": "rational", "numerator": "1", "denominator": "2"}});
-        let hybrid = PlanRequest::read(&member, "/request/synthesis", &ctx).unwrap();
+        let hybrid = PlanRequest::read(
+            &member,
+            "/request/synthesis",
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .unwrap();
         assert_eq!(hybrid.dwell_grid, Some(fixture_rational(1, 2)));
         assert!(hybrid.check_grammar(true, "/request/synthesis").is_ok());
         assert_eq!(
@@ -982,7 +996,8 @@ mod tests {
             &json!({"declaration": "Reach", "initial": "s.json",
                 "dwell_grid": {"type": "decimal", "coefficient": "5", "scale": "1"}}),
             "/request/synthesis",
-            &ctx,
+            ctx.bounds(),
+            ctx.builder(),
         )
         .unwrap();
         let refusal = with_initial
@@ -995,8 +1010,14 @@ mod tests {
             integer_bits: 1,
             ..scalar_limits()
         });
-        let failure = PlanRequest::read(&member, "/request/synthesis", &route(&tight))
-            .expect_err("the denominator requires more than one integer bit");
+        let tight_ctx = route(&tight);
+        let failure = PlanRequest::read(
+            &member,
+            "/request/synthesis",
+            tight_ctx.bounds(),
+            tight_ctx.builder(),
+        )
+        .expect_err("the denominator requires more than one integer bit");
         assert!(
             matches!(
                 failure,

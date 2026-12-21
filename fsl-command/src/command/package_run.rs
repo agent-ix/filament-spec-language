@@ -2064,8 +2064,8 @@ fn execute_inner(
         }
     };
     let output_bounds = route_bounds(call.accounting, execution_cancel);
-    let output_exec = fsl_replay_spine::route::route_exec(&output_bounds);
     let output_ctx = fsl_replay_spine::route::route_ctx(&output_bounds, call.storage);
+    let output_exec = output_ctx.route();
     let (objects, snapshot_views, admission_usage) = if let Some(snapshot) = &call.snapshot {
         let provision = std::collections::BTreeMap::from([(
             snapshot.observation.reference.clone(),
@@ -2214,12 +2214,11 @@ fn execute_inner(
                 fsl_replay::spine::relationship_call_outcome(admission, &producer)
             {
                 let mut result = output::spine_run_result_for_package(
-                    &output_exec,
+                    output_exec,
                     &selection,
                     &call.function,
                     outcome,
                     Some(output_owner()),
-                    &output_ctx,
                 )?;
                 result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
                 return Ok(result);
@@ -2290,13 +2289,12 @@ fn execute_inner(
         None
     };
     let mut result = output::spine_run_result_for_package_with_items(
-        &output_exec,
+        output_exec,
         &selection,
         &call.function,
         outcome,
         settled,
         Some(output_owner()),
-        &output_ctx,
     )?;
     result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
     Ok(result)

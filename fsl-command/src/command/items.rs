@@ -121,6 +121,25 @@ pub(super) fn run_bytes(
         .get("observations")
         .cloned()
         .unwrap_or_else(|| json!({}));
+    let observation_files = observations
+        .as_object()
+        .map(|observations| {
+            observations
+                .values()
+                .filter_map(Value::as_str)
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+        })
+        .unwrap_or(0);
+    let mut intake = super::intake_with_bytes(
+        directory,
+        super::FileCounts {
+            observations: observation_files,
+            ..super::FileCounts::default()
+        },
+        limits.dependent_bytes,
+    )?
+    .with_cancel(settle.cancel);
     let mut normalized = Vec::with_capacity(selections.len());
     for (index, selection) in selections.iter().enumerate() {
         let Some(selection) = selection.as_object() else {
@@ -256,7 +275,7 @@ pub(super) fn run_bytes(
                 .get(key)
                 .and_then(Value::as_str)
                 .ok_or_else(|| refused(key, "observation key is not present"))?;
-            let bytes = super::read_file(&directory.join(file), limits.dependent_bytes)?;
+            let bytes = super::handoff::read_file(&mut intake, "", file, false)?;
             let document: Value = serde_json::from_slice(&bytes).map_err(RunCause::Json)?;
             if document.get("format").and_then(Value::as_str) != Some(expected) {
                 return Err(refused(member, format!("expected a {expected} document")));
@@ -303,7 +322,7 @@ pub(super) fn run_bytes(
                 .get(observation_key)
                 .and_then(Value::as_str)
                 .ok_or_else(|| refused(observation_key, "observation key is not present"))?;
-            let bytes = super::read_file(&directory.join(file), limits.dependent_bytes)?;
+            let bytes = super::handoff::read_file(&mut intake, "", file, false)?;
             let snapshot: Value = serde_json::from_slice(&bytes).map_err(RunCause::Json)?;
             let population_entry = snapshot
                 .get("populations")
@@ -716,7 +735,6 @@ pub(super) fn run_bytes(
                                 execution.backend,
                                 settled,
                                 Some(call_output.output_admission),
-                                &route_ctx,
                             )
                         },
                     )))
@@ -1578,6 +1596,15 @@ mod tests {
 
     const LABEL: &str = fsl_foundation::wire_format::WireFormat::RunResult.as_str();
 
+    fn route(
+        fixture: &fsl_replay_base::test_support::FixtureContext,
+    ) -> fsl_eval::context::EvalContext<'_> {
+        fsl_replay_spine::route::route_ctx(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+        )
+    }
+
     fn read_clause(value: &serde_json::Value) -> fsl_replay::spine::ClauseRunRecord {
         let bytes = fsl_foundation::canonical_json::encode(value).expect("canonical bytes");
         match fsl_replay::spine::read_native_run_result(&bytes) {
@@ -1607,12 +1634,13 @@ mod tests {
     #[test]
     fn the_production_admit_refusal_item_is_the_fr_352_refusal_form() {
         use fsl_semantics::model::observation::AdmissionFailure;
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let failure =
             fsl_replay::spine::ValueInvariantsBatchFailure::Admission(AdmissionFailure::Refused(
                 admission_record("invalid_runtime_input", "wrong-role-mapping"),
             ));
-        let (items, exit) =
-            value_invariant_items(Err(failure), None, None).expect("an admit refusal item");
+        let (items, exit) = value_invariant_items(Err(failure), None, None, &route(&fixture))
+            .expect("an admit refusal item");
         assert_eq!(exit, 20);
         let expected = json!({
             "format": LABEL,
@@ -1653,14 +1681,15 @@ mod tests {
     #[test]
     fn the_production_incomplete_admit_item_reads_as_an_incomplete_clause_run() {
         use fsl_semantics::model::observation::AdmissionFailure;
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let failure = fsl_replay::spine::ValueInvariantsBatchFailure::Admission(
             AdmissionFailure::Incomplete(admission_record(
                 "incomplete_population",
                 "incomplete-scope",
             )),
         );
-        let (items, exit) =
-            value_invariant_items(Err(failure), None, None).expect("an incomplete item");
+        let (items, exit) = value_invariant_items(Err(failure), None, None, &route(&fixture))
+            .expect("an incomplete item");
         assert_eq!(exit, 22);
         let document = items[0]["result"].clone();
         assert_eq!(document["disposition"]["category"], "incomplete");
@@ -1781,10 +1810,12 @@ mod tests {
     #[trace("TC-3019", "FR-1039-AC-21")]
     #[test]
     fn an_absent_type_invariant_table_refuses_the_selection_typed() {
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let refusal = value_invariant_items(
             Err(fsl_replay::spine::ValueInvariantsBatchFailure::TypeInvariantsUnavailable),
             None,
             None,
+            &route(&fixture),
         )
         .expect_err("an absent table is a refusal");
         let RunCause::AnalyzePackage {
@@ -1812,6 +1843,9 @@ mod tests {
         for cancelled in [false, true] {
             let mut original = filament_contract_model::NativeJoinBudget::new(3, 100);
             let cancel = filament_exact::Cancel::new();
+            let fixture =
+                fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
+            let route_ctx = route(&fixture);
             let mut input = InputPreparation::new(
                 Some(&mut original),
                 &cancel,
@@ -1839,6 +1873,7 @@ mod tests {
                 )),
                 None,
                 None,
+                &route_ctx,
             )
             .unwrap_err();
             assert_eq!(original.consumed(), paid);
@@ -1872,12 +1907,14 @@ mod tests {
         let direct = InputPreparationFailure::Stop(InputPreparationStop::Cancelled(
             filament_exact::CancelCause::Requested,
         ));
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let error = value_invariant_items(
             Err(fsl_replay::spine::ValueInvariantsBatchFailure::Preparation(
                 direct,
             )),
             None,
             None,
+            &route(&fixture),
         )
         .unwrap_err();
         assert!(matches!(error, RunCause::SpineRun(stop)
@@ -1886,11 +1923,13 @@ mod tests {
     #[test]
     #[trace("FR-940-AC-67")]
     fn value_invariant_items_preserve_the_timed_reader_invariant_class() {
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let original = fsl_package::TimedModelError::ClockPlaceReferenceHasWrongForm;
         let error = value_invariant_items(
             Err(fsl_replay::spine::ValueInvariantsBatchFailure::TimedProjection(original)),
             None,
             None,
+            &route(&fixture),
         )
         .unwrap_err();
         let RunCause::AnalyzePackage {

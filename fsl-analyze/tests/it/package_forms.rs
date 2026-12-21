@@ -88,9 +88,13 @@ fn package_union_function_call_matches_source() {
         )
         .expect("the package identity supply joins");
     let source = compiled.checked();
-    let name = |function: &str| QualifiedName::unqualified(function).expect("function name");
     let objects = ObjectEnvironment::default();
     let root = TestRoot::new();
+    let name_exec = root.exec();
+    let name = |function: &str| {
+        QualifiedName::unqualified(function, name_exec.bounds(), name_exec.builder())
+            .expect("function name")
+    };
     let mut exec = root.exec();
 
     for (constructor, expected) in [("shape", true), ("emptyShape", false)] {
@@ -145,9 +149,12 @@ fn source_and_package_enum_members_preserve_order() {
         .expect("the authentic enum rows join");
     let source = handoff.compiled.checked();
     let objects = ObjectEnvironment::default();
-    let name = |function: &str| QualifiedName::unqualified(function).unwrap();
     let mut members = Vec::new();
     let root = TestRoot::new();
+    let name_exec = root.exec();
+    let name = |function: &str| {
+        QualifiedName::unqualified(function, name_exec.bounds(), name_exec.builder()).unwrap()
+    };
     let mut exec = root.exec();
     for function in ["pickFirst", "pickSecond", "firstOrdered", "secondOrdered"] {
         let source_result = source
@@ -223,7 +230,7 @@ fn a_model_union_tuple_payload_has_source_invariant_and_state_graph_parity() {
     let root = TestRoot::new();
     let mut exec = root.exec();
     for (function, expected) in [("tupleFirst", 1_i64), ("tupleSecond", 2_i64)] {
-        let function = QualifiedName::unqualified(function).unwrap();
+        let function = QualifiedName::unqualified(function, exec.bounds(), exec.builder()).unwrap();
         let arguments = vec![Value::Integer(fixture_integer_value(1))];
         let source = compiled
             .checked()
@@ -343,7 +350,7 @@ fn source_tuple_positions_have_source_values() {
     let root = TestRoot::new();
     let mut exec = root.exec();
     for function in ["sourceFirst", "sourceFlag"] {
-        let name = QualifiedName::unqualified(function).unwrap();
+        let name = QualifiedName::unqualified(function, exec.bounds(), exec.builder()).unwrap();
         let arguments = vec![Value::Integer(fixture_integer_value(1))];
         let source = handoff
             .compiled
@@ -530,13 +537,35 @@ fn objects(handoff: &Handoff, value: i64) -> ObjectEnvironment {
 }
 
 fn counter(objects: &ObjectEnvironment) -> filament_exact::ObjectReference {
-    objects
+    let reference = objects
         .references()
         .iter()
         .find(|reference| reference.object().as_str() == "a")
-        .expect("counter a")
-        .checked_copy(fixture_bounds(), fixture_storage())
-        .expect("bounded fixture reference")
+        .expect("counter a");
+    copy_reference(reference)
+}
+
+fn copy_reference(reference: &filament_exact::ObjectReference) -> filament_exact::ObjectReference {
+    let bounds = fixture_bounds();
+    let storage = fixture_storage();
+    let universe = filament_exact::UniverseId::construct(
+        reference.universe().root_type().clone(),
+        bounds,
+        storage,
+    )
+    .expect("the fixture universe fits route bounds");
+    let object_type = reference
+        .object_type()
+        .checked_copy(bounds, storage)
+        .expect("the fixture object type fits route bounds");
+    let object = filament_exact::ObjectId::construct(
+        reference.object().as_str().to_owned(),
+        bounds,
+        storage,
+    )
+    .expect("the fixture object identity fits route bounds");
+    filament_exact::ObjectReference::construct(universe, object_type, object, bounds, storage)
+        .expect("the fixture object reference fits route bounds")
 }
 
 fn copy_value(value: &Value) -> Value {
@@ -603,7 +632,9 @@ fn boolean(evaluation: &filament_eval::Evaluation) -> bool {
 /// The truth of a completed Boolean, `None` for an undefined reading.
 fn reading(evaluation: &filament_eval::Evaluation) -> Option<bool> {
     match &evaluation.outcome {
-        filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Undefined(_)) => None,
+        filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Stopped(
+            filament_exact::Stop::Semantic(filament_exact::SemanticStop::Undefined(_)),
+        )) => None,
         _ => Some(boolean(evaluation)),
     }
 }
@@ -1170,7 +1201,7 @@ fn package_holds_equals_source_holds_where_undefined() {
     for value in [1, 2, 3] {
         let objects = admitted_objects(graph, &domain, value);
         let reference = counter(&objects);
-        let over = Value::Reference(reference.checked_copy(fixture_bounds(), fixture_storage()).expect("bounded fixture reference"));
+        let over = Value::Reference(copy_reference(&reference));
         let from_source = source
             .evaluate_holds(&atom, copy_value(&over), &[], &objects, &mut exec)
             .expect("the source form evaluates");
@@ -1398,7 +1429,8 @@ fn package_state_clauses_equal_their_source_forms() {
     let root = TestRoot::new();
     let mut exec = root.exec();
     for (name, observations) in &cases {
-        let qualified = QualifiedName::unqualified(*name).expect("a clause name");
+        let qualified = QualifiedName::unqualified(*name, exec.bounds(), exec.builder())
+            .expect("a clause name");
         let from_source = source
             .evaluate_clause(&qualified, observations, &mut exec)
             .expect("the source clause evaluates");
@@ -1420,13 +1452,13 @@ fn package_state_clauses_equal_their_source_forms() {
         let pre_obs = &cases[precondition].1;
         let post_obs = &cases[postcondition].1;
         let set = [
-            (QualifiedName::unqualified("Inc").expect("a name"), post_obs),
+            (QualifiedName::unqualified("Inc", exec.bounds(), exec.builder()).expect("a name"), post_obs),
             (
-                QualifiedName::unqualified("CanInc").expect("a name"),
+                QualifiedName::unqualified("CanInc", exec.bounds(), exec.builder()).expect("a name"),
                 pre_obs,
             ),
             (
-                QualifiedName::unqualified("NotAboveThree").expect("a name"),
+                QualifiedName::unqualified("NotAboveThree", exec.bounds(), exec.builder()).expect("a name"),
                 &cases[0].1,
             ),
         ];

@@ -88,7 +88,7 @@ fn kernel_world(clauses: &[(&str, &str, &str)]) -> World {
 fn bounded_world(clauses: &[(&str, &str, &str)]) -> World {
     let document = document(false);
     World {
-        package: bounded_package_with_clauses(&document, clauses),
+        package: std::sync::Arc::new(bounded_package_with_clauses(&document, clauses)),
         documents: ModelDocuments::new(document),
         initial: Vec::new(),
         extra: MonitorExtra,
@@ -694,6 +694,8 @@ fn replayed(world: &World, name: &str, formula: &str, trace: TraceInput) -> Clau
         },
         limits: SpineLimits::default(),
         observation_limits: ObservationLimits::default(),
+        accounting: UNLIMITED,
+        cancel: Cancel::new(),
     })
     .expect("a report")
 }
@@ -778,7 +780,7 @@ fn an_exhausted_integer_bit_bound_is_incomplete() {
     else {
         panic!("an incomplete verdict");
     };
-    assert_eq!(incomplete.limit_kind.setting().name(), "value.integer_bits");
+    assert_eq!(incomplete.setting, Some("value.integer_bits"));
 }
 /// FR-275: a cancelled request stops with its cause and no record.
 #[test]

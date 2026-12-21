@@ -1812,7 +1812,7 @@ pub(crate) fn identity_cause(
         fsl_analyze::analyze::document::HeldIdentityError::NoGraph(cause) => {
             RunCause::AnalyzeEmission(cause)
         }
-        fsl_analyze::analyze::document::HeldIdentityError::Stopped(stop) => bare_stop(stop),
+        fsl_analyze::analyze::document::HeldIdentityError::Stopped(stop) => return Err(stop),
         fsl_analyze::analyze::document::HeldIdentityError::NotInGraph(_) => RunCause::AnalyzeFault,
     })
 }
@@ -2938,10 +2938,6 @@ fn check_source_read_ceiling(s1_source_bytes: usize) -> usize {
     TOTAL_BYTES.max(s1_source_bytes)
 }
 
-fn read_file(path: &Path, limit: usize) -> Result<Vec<u8>> {
-    read_file_with_cancel(path, limit, &filament_exact::Cancel::new())
-}
-
 /// The run's stop for a kernel stop that ended a route: a cancellation or
 /// deadline as [`fsl_replay::spine::RunRefusal::Cancelled`], a value,
 /// storage, search or live-frame bound as the portable record `record`
@@ -3003,18 +2999,6 @@ pub(super) fn ctx_stop(
     stop: filament_exact::Stop,
 ) -> RunCause {
     stop_cause(stop, |stop| ctx.portable_stop(stop, None))
-}
-
-/// Record a stop produced by a reader whose API does not carry its route
-/// context alongside the refusal. The read has already stopped, so this
-/// creates a bounded route root solely to preserve the portable stop shape.
-pub(super) fn bare_stop(stop: filament_exact::Stop) -> RunCause {
-    let bounds = fsl_replay_spine::route::route_bounds(
-        fsl_replay_base::limits::default_value_limits(),
-        &filament_exact::Cancel::new(),
-    );
-    let exec = fsl_replay_spine::route::route_exec(&bounds);
-    stop_cause(stop, |stop| exec.stop_record(stop))
 }
 
 fn poll_cancel(cancel: &filament_exact::Cancel) -> Result<()> {
@@ -4023,7 +4007,7 @@ fn check_argv(
     };
     let extensions = match extensions_file {
         Some(set_path) => {
-            let set_bytes = read_file(&directory.join(set_path), TOTAL_BYTES)?;
+            let set_bytes = read_file_with_cancel(&directory.join(set_path), TOTAL_BYTES, cancel)?;
             let set: ExtensionSetFile = serde_json::from_slice(&set_bytes)?;
             if set.format != "filament.extension-set/v1" {
                 return Err(RunCause::ClauseRequest {
@@ -4160,7 +4144,7 @@ fn fence_check(
                 reason: format!("artifact path {path:?} must stay under --root"),
             });
         }
-        let bytes = read_file(&root.join(relative), TOTAL_BYTES)?;
+        let bytes = read_file_with_cancel(&root.join(relative), TOTAL_BYTES, cancel)?;
         loaded.push(LoadedArtifact {
             path: relative.to_string_lossy().into_owned(),
             bytes,
@@ -7793,8 +7777,6 @@ fn execute_prepared(
         )
     };
     let bounds = fsl_replay_spine::route::route_bounds(prepared.call.accounting, settle.cancel);
-    let route_ctx =
-        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let exec = fsl_replay_spine::route::route_exec(&bounds);
     let Some(selection) = &prepared.requirements else {
         // FR-960: a call without `requirements` settles no item, and its run
@@ -7808,7 +7790,6 @@ fn execute_prepared(
             outcome.backend,
             None,
             Some(package_run::output_owner()),
-            &route_ctx,
         )?;
         result.sources = crate::Sources::from_sources(
             std::iter::once(source.source().clone())
@@ -7853,7 +7834,6 @@ fn execute_prepared(
         backend,
         Some(settled?),
         Some(package_run::output_owner()),
-        &route_ctx,
     )?;
     result.sources = crate::Sources::from_sources(
         std::iter::once(source.source().clone())
@@ -8294,17 +8274,26 @@ mod tests {
                     2,
                 ),
             )),
-        )));
+        )))
+        .expect("NoGraph retains an emission cause without a route stop");
         assert!(matches!(
             cause,
             RunCause::AnalyzeEmission(GraphUnavailable::EmitRefused(_))
         ));
         assert_eq!(cause.code(), Code::StageLimitExceeded);
+        let stop = filament_exact::Stop::Cancelled {
+            cause: filament_exact::CancelCause::Requested,
+        };
+        assert!(matches!(
+            identity_cause(HeldIdentityError::Stopped(stop.clone())),
+            Err(actual) if actual == stop
+        ));
         let clock = RunError::new(
             fsl_replay::Operation::Analyze,
             identity_cause(HeldIdentityError::NoGraph(GraphUnavailable::EmitRefused(
                 Box::new(fsl_package::clock_claim_unnamed()),
-            ))),
+            )))
+            .expect("NoGraph retains a clock cause without a route stop"),
             crate::Sources::default(),
         );
         let clock_document = clock.outcome_document();
@@ -8319,7 +8308,8 @@ mod tests {
             filament_semantic_value::catalog::Category::InternalFailure
         );
         assert!(matches!(
-            identity_cause(HeldIdentityError::NotInGraph(String::new())),
+            identity_cause(HeldIdentityError::NotInGraph(String::new()))
+                .expect("NotInGraph does not carry a route stop"),
             RunCause::AnalyzeFault
         ));
     }
