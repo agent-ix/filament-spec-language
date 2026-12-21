@@ -574,6 +574,7 @@ impl AdmittedPackageRead<'_> {
     #[implements("FR-640-AC-17")]
     pub fn evaluation_view(
         &self,
+        bounds: &filament_exact::Bounds,
     ) -> Result<
         crate::evaluation_view::AdmittedEvaluationView<'_>,
         crate::evaluation_view::ViewFailure,
@@ -588,7 +589,7 @@ impl AdmittedPackageRead<'_> {
             .map(|node| node.key())
             .collect();
         let limits = self.read.effective_limits;
-        let mut budget = limits.native_join_budget();
+        let mut budget = limits.native_join_budget(bounds);
         let fault = || {
             ViewFailure::Fault(InternalFault::new(
                 "FR-390",

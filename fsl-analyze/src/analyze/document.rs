@@ -5796,7 +5796,9 @@ fn with_settlement<'a, R>(
     analysis.invocation = invocation.clone();
     analysis.source_observation = source_observation.clone();
     let reference_budget = (
-        std::sync::Arc::new(std::sync::Mutex::new(limits.read.native_join_budget())),
+        std::sync::Arc::new(std::sync::Mutex::new(
+            limits.read.native_join_budget(exec.bounds()),
+        )),
         super::reference_output::identity_limits(&limits),
     );
     analysis.model = analysis

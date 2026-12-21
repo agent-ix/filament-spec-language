@@ -532,12 +532,13 @@ pub fn admit_candidate(
     package_bytes: &[u8],
     model_documents: &fsl_semantics::model::intake::ModelPackageInput,
     read_limits: fsl_package_base::V2ReadLimits,
+    bounds: &filament_exact::Bounds,
 ) -> Result<(), HybridCandidateAdmissionFailure> {
     let evidence =
         fsl_package::checked_package_evidence(model_documents, &std::collections::BTreeMap::new())
             .map_err(|_| HybridCandidateAdmissionFailure::Evidence)?;
     let definition_catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
-    let mut budget = read_limits.native_join_budget();
+    let mut budget = read_limits.native_join_budget(bounds);
     fsl_package::admit_checked_package_with_catalog(
         package_bytes,
         &evidence,
@@ -602,7 +603,7 @@ pub fn validate_final_mode_candidate(
         filament_exact::StorageClass::Builder,
         read_limits.read_storage_bytes,
     );
-    admit_candidate(package_bytes, model_documents, read_limits)
+    admit_candidate(package_bytes, model_documents, read_limits, &bounds)
         .map_err(|_| HybridCandidateValidationFailure::Admission)?;
     let Some(model) = graph.hybrid_models().get(synthesis.model().get()) else {
         return Ok(FinalModeCandidateValidation::NotApplicable);
@@ -662,9 +663,8 @@ pub fn validate_final_mode_candidate(
     else {
         return Ok(FinalModeCandidateValidation::NotApplicable);
     };
-    let native = read_limits.native_join_budget();
+    let native = read_limits.native_join_budget(&bounds);
     let storage = native.storage().clone();
-    let bounds = filament_exact::Bounds::new(read_limits.value_limits(), cancel.clone());
     let native = native.with_execution(&bounds, &storage);
     let Ok(wire) = fsl_package_base::wire_id::WireGraph::read_package_bytes_accounted(
         package_bytes,
