@@ -673,13 +673,18 @@ impl Costs<'_, '_, '_, '_> {
                         self.item.storage(),
                     )
                 })?;
-            poll(cancel)?;
-            if steps.iter().any(|step| {
-                matches!(
+            let mut stutter = false;
+            for step in &steps {
+                scope
+                    .item
+                    .poll()
+                    .map_err(ProbabilityDocumentError::Stopped)?;
+                stutter |= matches!(
                     step.transition,
                     fsl_eval::simulation::model::TransitionId::Stutter
-                )
-            }) {
+                );
+            }
+            if stutter {
                 return if steps.len() == 1 {
                     Ok(Vec::new())
                 } else {
@@ -841,8 +846,7 @@ pub(super) fn progress_ranks(
     let zero = arithmetic::from_integer(item, &filament_exact::Integer::from(0_i64))
         .map_err(arithmetic_error)?;
     for (key, node) in &graph.states {
-        poll(cancel)?;
-        poll(cancel)?;
+        item.poll().map_err(ProbabilityDocumentError::Stopped)?;
         charge(
             scope.storage,
             limits.storage_bytes,
@@ -857,7 +861,7 @@ pub(super) fn progress_ranks(
             pending.push_back(key.as_slice());
         }
         for edge in node.choices.iter().flatten() {
-            poll(cancel)?;
+            item.poll().map_err(ProbabilityDocumentError::Stopped)?;
             if arithmetic::compare(item, &edge.probability, &zero).map_err(arithmetic_error)?
                 == std::cmp::Ordering::Greater
             {
@@ -876,7 +880,7 @@ pub(super) fn progress_ranks(
     }
     let mut seen = BTreeSet::new();
     while let Some(key) = pending.pop_front() {
-        poll(cancel)?;
+        item.poll().map_err(ProbabilityDocumentError::Stopped)?;
         let next = ranks
             .get(key)
             .copied()
@@ -885,7 +889,7 @@ pub(super) fn progress_ranks(
             .filter(|rank| *rank <= MAX_RANK)
             .ok_or_else(rank_limit)?;
         for previous in reverse.get(key).into_iter().flatten() {
-            poll(cancel)?;
+            item.poll().map_err(ProbabilityDocumentError::Stopped)?;
             if graph
                 .states
                 .get(*previous)
@@ -915,7 +919,10 @@ fn reserve_order(
 ) -> Result<(), ProbabilityDocumentError> {
     let label = std::mem::size_of::<fsl_replay::ProbabilityProductKey>() as u64;
     for key in graph.states.keys() {
-        poll(cancel)?;
+        scope
+            .item
+            .poll()
+            .map_err(ProbabilityDocumentError::Stopped)?;
         let bytes = (key.len() as u64)
             .saturating_mul(3)
             .saturating_add(
@@ -939,18 +946,26 @@ fn acyclic_ranks(
 ) -> Result<RewardSubject, ProbabilityDocumentError> {
     let label = std::mem::size_of::<fsl_replay::ProbabilityProductKey>() as u64;
     reserve_order(&graph, scope, limits.storage_bytes, cancel)?;
-    model_graph::topological_order(&graph, cancel)?;
+    model_graph::topological_order(&graph, scope.item)?;
     // A state a partial product leaves unexpanded has no choices to read, so
     // only an expanded one can be a non-target terminal.
-    if graph.states.iter().any(|(key, node)| {
-        expand.is_none_or(|named| named.contains(key))
+    for (key, node) in &graph.states {
+        scope
+            .item
+            .poll()
+            .map_err(ProbabilityDocumentError::Stopped)?;
+        if expand.is_none_or(|named| named.contains(key))
             && node.choices.is_empty()
             && node.terminal != Some(true)
-    }) {
-        return Err(ProbabilityDocumentError::Unsupported);
+        {
+            return Err(ProbabilityDocumentError::Unsupported);
+        }
     }
     for key in graph.states.keys() {
-        poll(cancel)?;
+        scope
+            .item
+            .poll()
+            .map_err(ProbabilityDocumentError::Stopped)?;
         let bytes = (key.len() as u64)
             .saturating_mul(2)
             .saturating_add(label)
@@ -966,7 +981,10 @@ fn acyclic_ranks(
     let mut queued = graph.initials.iter().cloned().collect::<BTreeSet<_>>();
     let mut stopped = BTreeMap::new();
     while let Some(key) = pending.pop_front() {
-        poll(cancel)?;
+        scope
+            .item
+            .poll()
+            .map_err(ProbabilityDocumentError::Stopped)?;
         if stopped.contains_key(&key) {
             continue;
         }
@@ -989,7 +1007,10 @@ fn acyclic_ranks(
     graph.states = stopped;
     reserve_order(&graph, scope, limits.storage_bytes, cancel)?;
     for key in graph.states.keys() {
-        poll(cancel)?;
+        scope
+            .item
+            .poll()
+            .map_err(ProbabilityDocumentError::Stopped)?;
         charge(
             scope.storage,
             limits.storage_bytes,
@@ -1000,17 +1021,24 @@ fn acyclic_ranks(
         )?;
     }
     let mut ranks = BTreeMap::<Vec<u8>, u64>::new();
-    for key in model_graph::topological_order(&graph, cancel)?
+    for key in model_graph::topological_order(&graph, scope.item)?
         .into_iter()
         .rev()
     {
-        poll(cancel)?;
+        scope
+            .item
+            .poll()
+            .map_err(ProbabilityDocumentError::Stopped)?;
         let node = graph
             .states
             .get(&key)
             .ok_or(ProbabilityDocumentError::Malformed)?;
         let mut rank = 0_u64;
         for edge in node.choices.iter().flatten() {
+            scope
+                .item
+                .poll()
+                .map_err(ProbabilityDocumentError::Stopped)?;
             let successor = ranks
                 .get(&edge.target)
                 .ok_or(ProbabilityDocumentError::Malformed)?;
