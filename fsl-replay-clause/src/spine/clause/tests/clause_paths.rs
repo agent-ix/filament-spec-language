@@ -7,6 +7,7 @@ use super::clause_set::{admit, documents, Documents};
 use super::frame_replay::{config_version_unit, unit_for, Unit};
 use super::*;
 use crate::clause_request_fixture::at_most_one;
+use crate::composition_fixture::ComposeFailure;
 use crate::spine::clause::ClauseRunReport;
 use filament_semantic_value::value_path::{
     ObservationIdentity, RuntimeValuePath, ValuePathStep, ValuePathSubject,
@@ -336,14 +337,16 @@ fn count_out_of_domain_names_its_cause() {
             SpineLimits::default(),
         )
     };
-    let refusal = compile("Int[0, 1]").expect_err("the count can reach 2, outside Int[0, 1]");
+    let failure = compile("Int[0, 1]").expect_err("the count can reach 2, outside Int[0, 1]");
+    let refusal = match failure {
+        ComposeFailure::Compile(refusal) => refusal,
+        ComposeFailure::Stopped(stop) => std::panic::panic_any(stop),
+        other => panic!("expected a compile refusal: {other:?}"),
+    };
     assert_eq!(refusal.code().as_str(), "undefined_expression");
     assert_eq!(refusal.cause(), Some("unproved-range"));
     assert_eq!(refusal.code().category().exit_code(), 20);
-    assert!(
-        compile("Int[0, 2]").is_ok(),
-        "a domain holding [0, 2] proves the count"
-    );
+    compile("Int[0, 2]").expect("a domain holding [0, 2] proves the count");
 }
 
 fn assert_path_option(

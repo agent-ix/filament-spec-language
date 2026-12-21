@@ -1280,7 +1280,7 @@ fn the_node_limit_stops_at_a_later_declared_precondition_before_any_postconditio
         fixture.storage(),
     )
     .unwrap();
-    let refused = compose(
+    let failure = compose(
         source(),
         "bank.native",
         text.as_bytes(),
@@ -1289,6 +1289,11 @@ fn the_node_limit_stops_at_a_later_declared_precondition_before_any_postconditio
         limits,
     )
     .expect_err("the unit is refused");
+    let refused = match failure {
+        ComposeFailure::Compile(refusal) => refusal,
+        ComposeFailure::Stopped(stop) => std::panic::panic_any(stop),
+        other => panic!("expected a compile refusal: {other:?}"),
+    };
     let fsl_replay_spine::spine::CompileRefusal::Limit(limit) = &*refused else {
         panic!("expected the stage limit, got {refused:?}");
     };

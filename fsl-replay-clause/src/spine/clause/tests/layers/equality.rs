@@ -92,7 +92,7 @@ fn document() -> Vec<u8> {
 fn equality_compile(
     layer: &str,
     body: &str,
-) -> (String, Result<ComposedUnit, Box<CompileRefusal>>) {
+) -> (String, Result<ComposedUnit, ComposeFailure>) {
     model_compile(
         layer,
         &format!("invariant Equal using v on M::Node at current {{ {body} }}"),
@@ -102,7 +102,7 @@ fn equality_compile(
 fn model_compile(
     layer: &str,
     declarations: &str,
-) -> (String, Result<ComposedUnit, Box<CompileRefusal>>) {
+) -> (String, Result<ComposedUnit, ComposeFailure>) {
     let document = document();
     let fixture = fsl_replay_base::test_support::FixtureContext::new();
     let packages =
@@ -130,7 +130,7 @@ fn refuses(layer: &str, operand: &str, required: HeaderLayer) {
         let Err(refusal) = compiled else {
             panic!("{layer} admitted {operand} {operator} {operand}");
         };
-        let refusal = *refusal;
+        let refusal = *compile_refusal(refusal);
         let message = refusal.to_string();
         assert!(message.contains(layer), "{message}");
         assert!(message.contains(required.identity()), "{message}");
@@ -245,7 +245,7 @@ fn admitted_families_compile_under_each_layer() {
 #[test]
 fn ill_typed_equality_keeps_its_type_refusal() {
     let (_, compiled) = equality_compile(CORE, "self.pair = 1");
-    let refusal = compiled.expect_err("record and integer are different types");
+    let refusal = compile_refusal(compiled.expect_err("record and integer are different types"));
     let CompileRefusal::Check { refusals } = *refusal else {
         panic!("{refusal:?}")
     };
@@ -307,7 +307,7 @@ fn tuple_union_and_collection_kinds_are_whole_values() {
                 let Err(refusal) = compiled else {
                     panic!("{layer} admitted whole {ty} equality")
                 };
-                let CompileRefusal::Check { refusals } = *refusal else {
+                let CompileRefusal::Check { refusals } = *compile_refusal(refusal) else {
                     panic!("typed layer refusal")
                 };
                 assert_eq!(refusals.len(), 1);
@@ -345,7 +345,7 @@ fn function_equalities_use_their_selected_layer() {
             compiled.expect("model closure admits reference equality");
         } else {
             let CompileRefusal::Check { refusals } =
-                *compiled.expect_err("value layer refuses reference equality")
+                *compile_refusal(compiled.expect_err("value layer refuses reference equality"))
             else {
                 panic!("check-stage refusal")
             };
@@ -367,7 +367,9 @@ fn an_ineligible_equality_keeps_its_operator_refusal() {
         &[("v", QUERIES)],
         "predicate f using v(a: Population<M::Node>[1], b: Population<M::Node>[1]): Boolean { a = b }",
     );
-    let CompileRefusal::Check { refusals } = *compiled.expect_err("unequal types refuse") else {
+    let CompileRefusal::Check { refusals } =
+        *compile_refusal(compiled.expect_err("unequal types refuse"))
+    else {
         panic!("check-stage refusal")
     };
     assert_eq!(refusals.len(), 1);
@@ -390,7 +392,7 @@ fn option_presence_and_nested_scalar_equality_remain_core() {
     .expect("presence does not compare the option");
     let (_, compiled) = equality_compile(CORE, "true and (self.optional != self.optional)");
     assert!(matches!(
-        *compiled.expect_err("nested option equality refuses"),
+        *compile_refusal(compiled.expect_err("nested option equality refuses")),
         CompileRefusal::Check { .. }
     ));
 }
@@ -406,6 +408,7 @@ fn state_graph_predicates_keep_their_selected_equality_layer() {
         let Err(refusal) = compiled else {
             panic!("{layer} admitted record equality in a claim")
         };
+        let refusal = compile_refusal(refusal);
         assert_eq!(refusal.code(), Code::UnsupportedConstruct);
         assert_eq!(refusal.cause(), Some("expression-form"));
         let message = refusal.to_string();

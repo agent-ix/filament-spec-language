@@ -25,7 +25,7 @@ use crate::clause_request_fixture::{
     config_version_current_selection, config_version_objects, config_version_request,
     config_version_request_for, config_version_snapshot, document_identity_json, source,
 };
-use crate::composition_fixture::ComposedUnit;
+use crate::composition_fixture::{ComposeFailure, ComposedUnit};
 use crate::config_version_fixture::{
     config_version_domain_document, config_version_domain_document_with_operations,
     config_version_population_identity, config_version_type, config_version_unit_and_packages,
@@ -4040,7 +4040,7 @@ fn a_refused_dependency_protocol_precedes_the_importing_units_s3_check() {
          model Spec = {PACKAGE_IDENTITY:?};\n\
          refinement CasTwice using inf abstract Spec::Twice concrete Spec {{}}\n"
     );
-    let refusal = compose(
+    let failure = compose(
         fsl_foundation::SourceIdentity::new("agent-ix", "test:importer"),
         "importer.native",
         unit.as_bytes(),
@@ -4049,6 +4049,11 @@ fn a_refused_dependency_protocol_precedes_the_importing_units_s3_check() {
         SpineLimits::default(),
     )
     .expect_err("dependency compilation refuses before the importer is checked");
+    let refusal = match failure {
+        ComposeFailure::Compile(refusal) => refusal,
+        ComposeFailure::Stopped(stop) => std::panic::panic_any(stop),
+        other => panic!("expected a compile refusal: {other:?}"),
+    };
     let CompileRefusal::Dependency { path, refusal } = *refusal else {
         panic!("the library refusal is wrapped as a dependency: {refusal:?}");
     };

@@ -11578,11 +11578,6 @@ mod tests {
         use filament_eval::{PrepareLimitReached, PrepareSetting};
         for (setting, name, cause) in [
             (
-                PrepareSetting::CompileWorkUnits,
-                "prepare.compile_work_units",
-                "work-budget-exceeded",
-            ),
-            (
                 PrepareSetting::CodeBytes,
                 "prepare.code_bytes",
                 "input-bytes-exceeded",
