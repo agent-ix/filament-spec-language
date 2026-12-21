@@ -403,7 +403,9 @@ fn requests_for(
     .unwrap();
     let subject = checker(package, &simulation);
     let binding = with_item_exec(&cancel, exact.max_state_edge_visits, |execution| {
-        claim_binding(&system, claim, execution).map_err(|_| ())
+        claim_binding(&system, claim, execution)
+            .map(|binding| binding.map(|binding| (binding.reference, binding.instance.key)))
+            .map_err(|_| ())
     })
     .unwrap_or_else(|_| panic!("the fixture claim binding resolves"));
     if let Some(over) = claim.over() {
@@ -414,10 +416,10 @@ fn requests_for(
             let binding = binding
                 .as_ref()
                 .expect("a probability claim names its over instance");
-            let context = monitor_context(claim, Some(&binding.reference)).unwrap();
+            let context = monitor_context(claim, Some(&binding.0)).unwrap();
             assert_eq!(context.binding[0].parameter, *over.2.unwrap());
             assert!(
-                matches!(&context.binding[0].value, fsl_eval::automaton::ContextBindingValue::Instance(key) if key == &binding.instance.key)
+                matches!(&context.binding[0].value, fsl_eval::automaton::ContextBindingValue::Instance(key) if key == &binding.1)
             );
         }
     }
@@ -1862,7 +1864,11 @@ fn replace_source_and_rebind_with_mode(
         let binding = with_item_exec(
             &cancel,
             fsl_replay::ExactProbLimits::default().max_state_edge_visits,
-            |execution| claim_binding(&system, claim, execution).map_err(|_| ()),
+            |execution| {
+                claim_binding(&system, claim, execution)
+                    .map(|binding| binding.map(|binding| binding.reference))
+                    .map_err(|_| ())
+            },
         )
         .unwrap_or_else(|_| panic!("the fixture claim binding resolves"))
         .unwrap();
