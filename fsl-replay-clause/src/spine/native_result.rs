@@ -22,11 +22,12 @@ use std::collections::BTreeMap;
 
 mod clause_report;
 
-/// The writer has no caller route: an occurrence locus is spelled under the
-/// fixed serde wire limits, and a stop is carried, never written as a locus.
-fn outcome_locus(locus: &Locus) -> Result<OutcomeLocus, NativeRunResultError> {
-    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
-    OutcomeLocus::of(locus, bounds, storage).map_err(NativeRunResultError::Stopped)
+/// An occurrence locus is spelled under the originating wire limits.
+fn outcome_locus(
+    locus: &Locus,
+    wire: &fsl_foundation::identity_text::WireLimits<'_>,
+) -> Result<OutcomeLocus, NativeRunResultError> {
+    OutcomeLocus::of(locus, wire.bounds, wire.storage).map_err(NativeRunResultError::Stopped)
 }
 
 /// The writer's fixed wire limits: it has no caller route.
@@ -42,6 +43,7 @@ trait ClauseDispositionWire: Sized {
         selection: Option<&fsl_replay_spine::spine::ClauseRunSelection>,
         refused_at: Option<u64>,
         output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+        wire: &fsl_foundation::identity_text::WireLimits<'_>,
     ) -> Result<Self, NativeRunResultError>;
 }
 
@@ -79,6 +81,7 @@ impl ClauseDispositionWire for Disposition {
         selection: Option<&fsl_replay_spine::spine::ClauseRunSelection>,
         refused_at: Option<u64>,
         mut output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+        wire: &fsl_foundation::identity_text::WireLimits<'_>,
     ) -> Result<Self, NativeRunResultError> {
         let mut result = Disposition::new(value.stage(), Category::of(value.category()), None);
         result.truth = value.truth();
@@ -105,7 +108,7 @@ impl ClauseDispositionWire for Disposition {
                 if let CompileRefusal::Limit(limit) = source {
                     record.locus = limit
                         .locus()
-                        .map(outcome_locus)
+                        .map(|locus| outcome_locus(locus, wire))
                         .transpose()?
                         .map(RefusalLocus::from);
                 }
@@ -559,7 +562,7 @@ impl ClauseDispositionWire for Disposition {
                             let owner = output_owner
                                 .as_deref_mut()
                                 .ok_or(fsl_replay_base::result::CauseCodecError::OutputAdmissionUnavailable)?;
-                            fsl_replay_base::result::projected_fields_json(fields, owner, &wire_limits())
+                            fsl_replay_base::result::projected_fields_json(fields, owner, wire)
                         })
                         .transpose()
                         .map_err(NativeRunResultError::Witness)?;
@@ -569,7 +572,7 @@ impl ClauseDispositionWire for Disposition {
                             fsl_replay_base::result::runtime_value_path_json(
                                 path,
                                 output_owner.as_deref_mut(),
-                                &wire_limits(),
+                                wire,
                             )
                         })
                         .transpose()?;
@@ -612,7 +615,7 @@ impl ClauseDispositionWire for Disposition {
             }
             ClauseDisposition::Temporal(verdict) => {
                 let (wire, outcome) =
-                    temporal::verdict_wire(verdict, counterexample, output_owner, wire_limits())?;
+                    temporal::verdict_wire(verdict, counterexample, output_owner, *wire)?;
                 // FR-267: an `Undefined` that is a violation does not hold.
                 if matches!(wire, TemporalWire::Undefined { .. }) {
                     result.truth = Some(false);

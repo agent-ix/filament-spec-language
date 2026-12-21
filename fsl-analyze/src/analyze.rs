@@ -799,28 +799,29 @@ pub fn subject_bindings<'a>(
         .collect()
 }
 
-/// Copy replay document bytes under the originating request's cumulative owner.
+/// Copy replay document bytes under the originating request's storage owner.
 /// Bytes are copied exactly in the order the supplied iterator yields them.
 ///
 /// # Errors
-/// Returns the first actual work/output denial, checked-size overflow, or host
-/// reservation failure. Debits for an already admitted prefix remain spent.
+/// Returns the actual stop, a checked-size overflow, or a host allocation failure.
 #[implements("FR-128-AC-20")]
 pub fn copy_replay_documents<'a>(
     documents: impl IntoIterator<Item = &'a [u8]>,
-    owner: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<Vec<Vec<u8>>, fsl_replay::ReplayRefusal> {
+    ctx: &EvalContext<'_>,
+) -> Result<(Vec<Vec<u8>>, filament_exact::StorageLease), fsl_replay::ReplayRefusal> {
     let mut output = Vec::new();
+    let mut storage = ctx.builder().reserve(0).map_err(fsl_replay::ReplayRefusal::ValueMaterialization)?;
     for bytes in documents {
-        append_replay_document(&mut output, bytes, owner)?;
+        append_replay_document(&mut output, bytes, &mut storage, ctx)?;
     }
-    Ok(output)
+    Ok((output, storage))
 }
 
 fn reserve_replay_slot(
     output: &mut Vec<Vec<u8>>,
     initialized: usize,
-    owner: &mut fsl_foundation::budget::OutputAdmission,
+    storage: &mut filament_exact::StorageLease,
+    ctx: &EvalContext<'_>,
 ) -> Result<(), fsl_replay::ReplayRefusal> {
     use fsl_replay::ReplayRefusal;
     let requested = output
@@ -828,9 +829,10 @@ fn reserve_replay_slot(
         .checked_add(1)
         .and_then(|len| len.checked_mul(std::mem::size_of::<Vec<u8>>()))
         .ok_or(ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
-    owner
-        .admit_output_materialization(initialized)
-        .map_err(ReplayRefusal::OutputAdmission)?;
+    ctx.bounds().poll().map_err(ReplayRefusal::ValueMaterialization)?;
+    let reserved = storage.bytes().checked_add(filament_exact::length_amount(initialized))
+        .ok_or(ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
+    storage.resize(reserved).map_err(ReplayRefusal::ValueMaterialization)?;
     output
         .try_reserve_exact(1)
         .map_err(|_| ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested })
@@ -839,21 +841,14 @@ fn reserve_replay_slot(
 fn append_replay_document(
     output: &mut Vec<Vec<u8>>,
     bytes: &[u8],
-    owner: &mut fsl_foundation::budget::OutputAdmission,
+    storage: &mut filament_exact::StorageLease,
+    ctx: &EvalContext<'_>,
 ) -> Result<(), fsl_replay::ReplayRefusal> {
     use fsl_replay::ReplayRefusal;
-    owner
-        .admit_work(1)
-        .map_err(ReplayRefusal::OutputAdmission)?;
-    let work = u64::try_from(bytes.len())
-        .map_err(|_| ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
     let initialized = std::mem::size_of::<Vec<u8>>()
         .checked_add(bytes.len())
         .ok_or(ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
-    owner
-        .admit_work(work)
-        .map_err(ReplayRefusal::OutputAdmission)?;
-    reserve_replay_slot(output, initialized, owner)?;
+    reserve_replay_slot(output, initialized, storage, ctx)?;
     let mut document = Vec::new();
     document.try_reserve_exact(bytes.len()).map_err(|_| {
         ReplayRefusal::ReplayMaterializationHostAllocationFailed {
@@ -865,13 +860,19 @@ fn append_replay_document(
     Ok(())
 }
 
-#[derive(Default)]
-struct JsonByteCounter(usize);
+struct JsonByteCounter<'a> {
+    bytes: usize,
+    bounds: &'a filament_exact::Bounds,
+    stop: Option<filament_exact::Stop>,
+}
 
-impl std::io::Write for JsonByteCounter {
+impl std::io::Write for JsonByteCounter<'_> {
     fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
-        self.0 = self
-            .0
+        if let Err(stop) = self.bounds.poll() {
+            self.stop = Some(stop);
+            return Err(std::io::Error::other("replay document measurement stopped"));
+        }
+        self.bytes = self.bytes
             .checked_add(buffer.len())
             .ok_or_else(|| std::io::Error::other("serialized JSON length overflowed usize"))?;
         Ok(buffer.len())
@@ -882,32 +883,31 @@ impl std::io::Write for JsonByteCounter {
     }
 }
 
-fn serialized_json_len(value: &serde_json::Value) -> usize {
-    let mut counter = JsonByteCounter::default();
-    serde_json::to_writer(&mut counter, value)
-        .expect("a JSON value serializes into a counting writer");
-    counter.0
+fn serialized_json_len(
+    value: &serde_json::Value,
+    bounds: &filament_exact::Bounds,
+) -> Result<usize, fsl_replay::ReplayRefusal> {
+    let mut counter = JsonByteCounter { bytes: 0, bounds, stop: None };
+    let encoded = serde_json::to_writer(&mut counter, value);
+    if let Some(stop) = counter.stop {
+        return Err(fsl_replay::ReplayRefusal::ValueMaterialization(stop));
+    }
+    encoded.map_err(|_| fsl_replay::ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
+    Ok(counter.bytes)
 }
 
 fn replay_documents(
     binding: &SubjectBinding<'_>,
-    owner: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<Vec<Vec<u8>>, fsl_replay::ReplayRefusal> {
+    ctx: &EvalContext<'_>,
+) -> Result<(Vec<Vec<u8>>, filament_exact::StorageLease), fsl_replay::ReplayRefusal> {
     let mut output = Vec::new();
+    let mut storage = ctx.builder().reserve(0).map_err(fsl_replay::ReplayRefusal::ValueMaterialization)?;
     for document in binding.packages.values() {
-        owner
-            .admit_work(1)
-            .map_err(fsl_replay::ReplayRefusal::OutputAdmission)?;
-        let byte_len = serialized_json_len(document.tree());
-        let work = u64::try_from(byte_len)
-            .map_err(|_| fsl_replay::ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
-        owner
-            .admit_work(work)
-            .map_err(fsl_replay::ReplayRefusal::OutputAdmission)?;
+        let byte_len = serialized_json_len(document.tree(), ctx.bounds())?;
         let initialized = std::mem::size_of::<Vec<u8>>()
             .checked_add(byte_len)
             .ok_or(fsl_replay::ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
-        reserve_replay_slot(&mut output, initialized, owner)?;
+        reserve_replay_slot(&mut output, initialized, &mut storage, ctx)?;
         let mut bytes = Vec::new();
         bytes.try_reserve_exact(byte_len).map_err(|_| {
             fsl_replay::ReplayRefusal::ReplayMaterializationHostAllocationFailed {
@@ -922,10 +922,10 @@ fn replay_documents(
         if !document::effect_decision::is_receipt(bytes)
             .map_err(document::effect_decision::ReceiptError::into_replay_error)?
         {
-            append_replay_document(&mut output, bytes, owner)?;
+            append_replay_document(&mut output, bytes, &mut storage, ctx)?;
         }
     }
-    Ok(output)
+    Ok((output, storage))
 }
 
 /// Model bounds recorded as exact FR-331 accounting counts. This includes
@@ -2342,7 +2342,7 @@ pub enum AnalyzeRefusal {
     #[error("external provider output admission refused: {0:?}")]
     ProviderOutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
     /// Original declaration mismatch retained when its new context is refused.
-    #[error("interface mismatch terminal retention refused: {failure}")]
+    #[error("interface mismatch terminal retention refused: {failure:?}")]
     InterfaceMismatchRetention {
         /// The mismatch independently read from the actual checked declaration.
         original: fsl_replay::planner::InterfaceMismatch,
@@ -2368,10 +2368,10 @@ pub enum AnalyzeRefusal {
     #[error("native contract output admission refused: {0}")]
     ContractOutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
     /// Preparing the contract inputs stopped under the active request context.
-    #[error("native contract input preparation stopped: {0}")]
+    #[error("native contract input preparation stopped: {0:?}")]
     ContractInputStop(filament_exact::Stop),
     /// Preserve the native completion when its terminal context cannot be retained.
-    #[error("native contract terminal retention refused: {failure}")]
+    #[error("native contract terminal retention refused: {failure:?}")]
     ContractTerminalRetention {
         /// The actual native completion, not a caller replacement result.
         outcome: Box<
@@ -2509,7 +2509,7 @@ pub enum AnalyzeRefusal {
     #[error("task-product stop retention refused: {failure:?}")]
     TaskProofRetention {
         /// The original request admission failure.
-        failure: fsl_foundation::budget::OutputAdmissionFailure,
+        failure: filament_exact::Stop,
         /// The original report, including its proof and all native certificate metadata.
         report: Box<task_product_item::TaskProductReport>,
         /// The original native accounting established before retention was requested.
@@ -2564,7 +2564,7 @@ pub enum AnalyzeRefusal {
         failure: filament_exact::Stop,
     },
     /// Preserve the native hybrid result when its original context cannot be retained.
-    #[error("hybrid terminal context retention refused: {failure}")]
+    #[error("hybrid terminal context retention refused: {failure:?}")]
     HybridTerminalRetention {
         /// The same native result and its original counterexample/certificate.
         original: Box<fsl_replay::HybridSettlement>,
@@ -3002,12 +3002,12 @@ impl AnalyzeRefusal {
             | Self::ModelMetadataRetention { failure, .. }
             | Self::RefinementMetadataRetention { failure, .. }
             | Self::ProtocolMetadataRetention { failure, .. }
+            | Self::TaskProofRetention { failure, .. }
             | Self::ZoneValueRetention { failure, .. }
             | Self::GraphValueRetention { failure, .. }
             | Self::GraphStopRetention { failure, .. } => stopped_retention_document(operation, failure),
             Self::ProviderOutputAdmission(failure)
-            | Self::ContractOutputAdmission(failure)
-            | Self::TaskProofRetention { failure, .. } => {
+            | Self::ContractOutputAdmission(failure) => {
                 output_retention_document(operation, failure)
             }
             Self::ReplayMaterialization(error) => replay_materialization_document(operation, error),
@@ -3422,7 +3422,7 @@ fn analyze_document_routed_with_precomputed<'a, A>(
         if let Some(stop) = detail.and_then(|detail| detail.readmission_stop.as_deref()) {
             diagnostics.push(task_product_item::readmission_diagnostic(
                 stop,
-                output_admission,
+                exec,
             )?);
         }
         items.push(item.with_outcome_diagnostics(diagnostics));
@@ -6670,7 +6670,7 @@ fn settle_finished_report(
             }
         }
         if !defer_accounting {
-            settlement::accounting::finish(&mut cancelled, engine, output_admission);
+            settlement::accounting::finish(&mut cancelled, engine, output_admission, exec);
         }
         return Ok(cancelled);
     }
@@ -6680,7 +6680,7 @@ fn settle_finished_report(
         ..settle(index, kind, engine, report, output_admission, exec)?
     };
     if !defer_accounting {
-        settlement::accounting::finish(&mut record, engine, output_admission);
+        settlement::accounting::finish(&mut record, engine, output_admission, exec);
     }
     Ok(record)
 }
@@ -6807,11 +6807,12 @@ pub(crate) fn finish_protocol_analysis(
         fsl_replay::outcome::accounting::AccountingError,
     >,
     output: &mut fsl_foundation::budget::OutputAdmission,
+    exec: &EvalContext<'_>,
 ) -> EngineReport {
     let mut record = AnalyzeRecord::of(index, terminal(terminal_record));
     record.protocol_analysis = artifact.map(Box::new);
     *record.accounting = accounting;
-    settlement::accounting::finish(&mut record, engine, output);
+    settlement::accounting::finish(&mut record, engine, output, exec);
     EngineReport::Settled(Box::new(record))
 }
 

@@ -328,6 +328,10 @@ pub(super) fn run_bytes(
     })?;
     poll()?;
     caller.apply_to_replay(&mut request.stage_limits, &mut request.value_limits);
+    let replay_bounds = fsl_replay_spine::route::route_bounds(request.value_limits, cancel);
+    let mut replay_ctx =
+        fsl_replay_spine::route::route_ctx(&replay_bounds, filament_eval::StorageLimits::default());
+    let replay_storage = replay_ctx.builder().clone();
     let mut output_owner = super::package_run::output_owner();
     let request = fsl_replay::decode_replay_request(request, limits);
     poll()?;
@@ -335,8 +339,9 @@ pub(super) fn run_bytes(
         request,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         limits,
-        cancel,
+        &mut replay_ctx,
         &mut output_owner,
+        &replay_storage,
     ));
     match result {
         Ok(result) => {

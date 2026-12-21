@@ -415,8 +415,10 @@ pub(crate) fn checked_record_value(
 #[implements("FR-289-AC-3")]
 pub(crate) fn protocol_metadata(
     mut record: TerminalRecord,
-    key: std::sync::Arc<fsl_replay_base::proof_result::protocol_key::ProtocolAnalysisKey>,
-    root: Option<filament_semantic_value::value_path::RuntimeValuePath>,
+    key: fsl_replay_base::proof_result::SharedOutput<
+        fsl_replay_base::proof_result::protocol_key::ProtocolAnalysisKey,
+    >,
+    root: Option<(filament_semantic_value::value_path::RuntimeValuePath, filament_exact::StorageLease)>,
 ) -> TerminalRecord {
     record.write_settlement(Authority(()), SettlementWrite::ProtocolMetadata(key, root));
     record

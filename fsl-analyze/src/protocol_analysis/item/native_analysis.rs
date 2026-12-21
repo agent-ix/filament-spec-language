@@ -99,6 +99,7 @@ fn finished(
     artifact: Option<ProtocolAnalysisArtifact>,
     controls: (Option<RunBudget>, Option<RunLimit>),
     output: &mut OutputAdmission,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> EngineReport {
     crate::analyze::finish_protocol_analysis(
         index,
@@ -107,6 +108,7 @@ fn finished(
         artifact,
         accounting(index, controls),
         output,
+        ctx,
     )
 }
 
@@ -127,11 +129,11 @@ fn projection(
         package, request, premises, cancel, &wire,
     );
     let (result, controls) =
-        settle_protocol_projection(index, engine.id().clone(), completed, budget, output);
+        settle_protocol_projection(index, engine.id().clone(), completed, budget, &exec);
     let report = match result {
         Ok((terminal, artifact)) => {
             return Ok(finished(
-                index, engine, terminal, artifact, controls, output,
+                index, engine, terminal, artifact, controls, output, &exec,
             ))
         }
         Err((_observations, ProjectionRefusal::Retention(error))) => {
@@ -179,11 +181,11 @@ fn realizability<'p>(
         &mut exec,
     );
     let (result, controls) =
-        settle_protocol_realizability(index, engine.id().clone(), completed, budget, output);
+        settle_protocol_realizability(index, engine.id().clone(), completed, budget, &exec);
     let report = match result {
         Ok((terminal, artifact)) => {
             return Ok(finished(
-                index, engine, terminal, artifact, controls, output,
+                index, engine, terminal, artifact, controls, output, &exec,
             ))
         }
         Err((_observations, RealizabilityRefusal::Comparison(error))) => {

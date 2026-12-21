@@ -19,6 +19,21 @@ use fsl_replay_base::result::{InputSettlement, ReplayResult, WitnessSettlement};
 
 mod arms;
 
+/// A serialized replay result row funded by its invocation.
+#[derive(Debug)]
+pub struct ReplayResultJson {
+    text: String,
+    _storage: filament_exact::StorageLease,
+}
+
+impl std::ops::Deref for ReplayResultJson {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.text
+    }
+}
+
 #[derive(Serialize)]
 struct ReplayWire {
     arm: &'static str,
@@ -36,17 +51,17 @@ struct ReplayWire {
 }
 
 /// Serialize a replay's complete typed result as its FSpec FR-323 `results`
-/// row. This reads the settled owner value and runs no evaluation or
-/// admission.
+/// row. The serialized row retains its storage reservation.
 ///
 /// # Errors
 ///
 /// [`CauseCodecError`] for a value the strict witness codec cannot encode.
 pub fn replay_result_function_json(
     result: &ReplayResult,
-    mut owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+    owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
     w: &fsl_foundation::identity_text::WireLimits<'_>,
-) -> Result<String, CauseCodecError> {
+) -> Result<ReplayResultJson, CauseCodecError> {
+    w.bounds.poll()?;
     let row_category = result.category().as_str();
     let (arm, settlement, value, regions, record) = match result {
         ReplayResult::Input(result) => (
@@ -72,24 +87,16 @@ pub fn replay_result_function_json(
             result.record(),
         ),
         ReplayResult::ObservedTemporal(result) => {
-            let encoded = arms::observed(row_category, result, owner.as_deref_mut(), w)?;
-            admit_replay_output(owner.as_deref_mut(), encoded.len())?;
-            return Ok(encoded);
+            return retain_replay_output(arms::observed(row_category, result, owner, w)?, w);
         }
         ReplayResult::ModelGraph(result) => {
-            let encoded = arms::model_graph(row_category, result, w)?;
-            admit_replay_output(owner.as_deref_mut(), encoded.len())?;
-            return Ok(encoded);
+            return retain_replay_output(arms::model_graph(row_category, result, w)?, w);
         }
         ReplayResult::ProtocolAnalysis(result) => {
-            let encoded = arms::protocol_analysis(row_category, result)?;
-            admit_replay_output(owner.as_deref_mut(), encoded.len())?;
-            return Ok(encoded);
+            return retain_replay_output(arms::protocol_analysis(row_category, result)?, w);
         }
         ReplayResult::Hybrid(result) => {
-            let encoded = arms::hybrid(result)?;
-            admit_replay_output(owner.as_deref_mut(), encoded.len())?;
-            return Ok(encoded);
+            return retain_replay_output(arms::hybrid(result)?, w);
         }
     };
     let wire = ReplayWire {
@@ -109,21 +116,16 @@ pub fn replay_result_function_json(
         limit: result.stop().map(limit_wire),
         supplied: result.pre_call_limit().map(SuppliedWire::from),
     };
-    let encoded = serde_json::to_string(&wire)?;
-    admit_replay_output(owner, encoded.len())?;
-    Ok(encoded)
+    retain_replay_output(serde_json::to_string(&wire)?, w)
 }
 
-fn admit_replay_output(
-    owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
-    bytes: usize,
-) -> Result<(), CauseCodecError> {
-    if let Some(owner) = owner {
-        owner
-            .admit_output_bytes(bytes)
-            .map_err(CauseCodecError::OutputAdmission)?;
-    }
-    Ok(())
+fn retain_replay_output(
+    text: String,
+    wire: &fsl_foundation::identity_text::WireLimits<'_>,
+) -> Result<ReplayResultJson, CauseCodecError> {
+    wire.bounds.poll()?;
+    let storage = wire.storage.reserve(filament_exact::length_amount(text.capacity()))?;
+    Ok(ReplayResultJson { text, _storage: storage })
 }
 
 /// The `limit` member of a row a bound stopped: the stop record's cause, the

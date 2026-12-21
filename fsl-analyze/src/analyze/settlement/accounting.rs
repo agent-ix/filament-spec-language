@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Read terminal outcomes for accounting in the analyzer adapter.
 
+use fsl_eval::context::EvalContext;
 use fsl_foundation::budget::OutputAdmission;
 use fsl_replay::outcome::accounting::{
     AccountingError, AccountingMethod, AccountingSettlement, ItemAccounting,
@@ -16,9 +17,10 @@ pub(crate) fn finish(
     record: &mut AnalyzeRecord,
     engine: &Engine,
     output_owner: &mut OutputAdmission,
+    ctx: &EvalContext<'_>,
 ) {
     let previous = std::mem::replace(&mut *record.accounting, Err(AccountingError::Identity));
-    *record.accounting = capture(record, engine, previous, output_owner);
+    *record.accounting = capture(record, engine, previous, output_owner, ctx);
 }
 
 #[implements("FR-621-AC-37")]
@@ -27,6 +29,7 @@ fn capture(
     engine: &Engine,
     previous: Result<ItemAccounting, AccountingError>,
     output_owner: &mut OutputAdmission,
+    ctx: &EvalContext<'_>,
 ) -> Result<ItemAccounting, AccountingError> {
     let terminal = match &record.settlement {
         AnalysisSettlement::Disposed(_) => None,
@@ -38,34 +41,24 @@ fn capture(
     let mut accounting = previous?;
     accounting.validate_identity(record.request_index, AccountingSettlement::Result)?;
     if let Some(model) = record.model_check.as_deref() {
-        model_parameters(&mut accounting, model, output_owner)?;
+        model_parameters(&mut accounting, model, output_owner, ctx)?;
     }
     if let Some(refinement) = record.refinement_check.as_deref() {
-        model_parameters(&mut accounting, refinement, output_owner)?;
+        model_parameters(&mut accounting, refinement, output_owner, ctx)?;
     }
     if let Some(protocol) = record.protocol_check.as_deref() {
-        model_parameters(&mut accounting, protocol, output_owner)?;
+        model_parameters(&mut accounting, protocol, output_owner, ctx)?;
     }
     if let Some(zone) = record.zone_check.as_deref() {
         super::super::accounting::reached(&mut accounting, zone.limit_reached())?;
     }
     if let Some(terminal) = terminal {
         record_fingerprint_collision(&mut accounting, terminal)?;
-        let warning_bytes = terminal.warning_copy_bytes();
-        if warning_bytes != 0 {
-            let work = u64::try_from(warning_bytes)
-                .map_err(|_| AccountingError::WarningStorageOverflow)?;
-            let bytes = usize::try_from(warning_bytes)
-                .map_err(|_| AccountingError::WarningStorageOverflow)?;
-            output_owner
-                .admit_work(work)
-                .map_err(AccountingError::OutputAdmission)?;
-            output_owner
-                .admit_output_materialization(bytes)
-                .map_err(AccountingError::OutputAdmission)?;
-        }
+        let bytes = u64::try_from(terminal.warning_copy_bytes())
+            .map_err(|_| AccountingError::WarningStorageOverflow)?;
+        let _copied = ctx.builder().reserve(bytes).map_err(AccountingError::Stopped)?;
         for warning in terminal.warnings() {
-            accounting.push_warning_once(warning, output_owner)?;
+            accounting.push_warning_once(warning, output_owner, ctx.bounds(), ctx.builder())?;
         }
     }
     if engine.provider.is_none() && accounting.tool().is_none() {
@@ -179,6 +172,7 @@ pub(crate) fn model_parameters<T: fsl_eval::simulation::SubjectTransition, D>(
     accounting: &mut ItemAccounting,
     model: &fsl_replay::ModelCheckRecord<T, D>,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    ctx: &EvalContext<'_>,
 ) -> Result<(), AccountingError> {
     for (limit, value) in &model.limits() {
         accounting.set_limit(limit.as_str(), *value)?;
@@ -188,7 +182,7 @@ pub(crate) fn model_parameters<T: fsl_eval::simulation::SubjectTransition, D>(
     } else {
         exploration_method(model.value())
     };
-    model_metadata(accounting, model, method, output_owner)
+    model_metadata(accounting, model, method, output_owner, ctx)
 }
 
 /// Account for a graph result with its adapter-side terminal-value reading.
@@ -308,6 +302,7 @@ pub(crate) fn model_metadata<T: fsl_eval::simulation::SubjectTransition, D>(
     model: &fsl_replay::ModelCheckRecord<T, D>,
     method: AccountingMethod,
     output_owner: &mut OutputAdmission,
+    ctx: &EvalContext<'_>,
 ) -> Result<(), AccountingError> {
     accounting.set_method(method, model.depth())?;
     if let Some(reached) = model.limit_reached() {
@@ -329,6 +324,8 @@ pub(crate) fn model_metadata<T: fsl_eval::simulation::SubjectTransition, D>(
         accounting.push_warning_once(
             fsl_replay::RecordedWarning::StrongFairnessWouldExclude(hint.clone()),
             output_owner,
+            ctx.bounds(),
+            ctx.builder(),
         )?;
     }
     Ok(())

@@ -1299,6 +1299,7 @@ impl ReplayEnvelope<'_, '_> {
             fsl_foundation::BackendId::new(manifest::BACKEND_ID),
             document,
         );
+        let (documents, _documents_storage) = super::replay_documents(self.binding, exec)?;
         let wire = ReplayRequestWire {
             certificate: None,
             package,
@@ -1318,7 +1319,7 @@ impl ReplayEnvelope<'_, '_> {
             object_environment: None,
             declared_domains: Vec::new(),
             byte_provision: self.provision.wire_entries(),
-            documents: super::replay_documents(self.binding, output_owner)?,
+            documents,
         };
         let subject = ModelTraceSubject {
             timed: None,

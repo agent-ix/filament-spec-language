@@ -41,8 +41,8 @@ pub enum SettlementWrite {
     CrossCheck(CrossCheckRun),
     /// The completed native protocol's shared structural key and decisive root.
     ProtocolMetadata(
-        std::sync::Arc<super::protocol_key::ProtocolAnalysisKey>,
-        Option<filament_semantic_value::value_path::RuntimeValuePath>,
+        super::SharedOutput<super::protocol_key::ProtocolAnalysisKey>,
+        Option<(filament_semantic_value::value_path::RuntimeValuePath, filament_exact::StorageLease)>,
     ),
     /// Original checked transfer premise and its unchanged settlement value.
     TransferContext(std::sync::Arc<super::transfer_context::TransferContextInput>),

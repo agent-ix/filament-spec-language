@@ -1938,8 +1938,8 @@ pub struct TerminalStorage<A, D = RecordedDiagnosticStream> {
     verdict_cancellation: Option<fsl_foundation::budget::VerdictCancellation>,
     replay: Option<ReplayResult>,
     protocol_analysis_key:
-        Option<std::sync::Arc<crate::proof_result::protocol_key::ProtocolAnalysisKey>>,
-    protocol_analysis_root: Option<RuntimeValuePath>,
+        Option<SharedOutput<crate::proof_result::protocol_key::ProtocolAnalysisKey>>,
+    protocol_analysis_root: Option<(RuntimeValuePath, filament_exact::StorageLease)>,
     transfer_context: Option<transfer_context::TransferCustody<A>>,
     /// The one diagnostic a `failed` record carries, when its settlement
     /// names one (FR-192: an internal failure's
@@ -1981,8 +1981,8 @@ pub struct TerminalStorageParts<A, D = RecordedDiagnosticStream> {
     verdict_cancellation: Option<fsl_foundation::budget::VerdictCancellation>,
     replay: Option<ReplayResult>,
     protocol_analysis_key:
-        Option<std::sync::Arc<crate::proof_result::protocol_key::ProtocolAnalysisKey>>,
-    protocol_analysis_root: Option<RuntimeValuePath>,
+        Option<SharedOutput<crate::proof_result::protocol_key::ProtocolAnalysisKey>>,
+    protocol_analysis_root: Option<(RuntimeValuePath, filament_exact::StorageLease)>,
     transfer_context: Option<transfer_context::TransferCustody<A>>,
     diagnostic: Option<CatalogCode>,
     recording_diagnostic: Option<crate::outcome::RecordingDiagnostic>,
@@ -3266,12 +3266,12 @@ impl<A> TerminalStorage<A> {
     pub fn protocol_analysis_key(
         &self,
     ) -> Option<&crate::proof_result::protocol_key::ProtocolAnalysisKey> {
-        self.protocol_analysis_key.as_deref()
+        self.protocol_analysis_key.as_deref().map(AsRef::as_ref)
     }
 
     /// The assessed root retained from the original decisive protocol witness.
     pub fn protocol_analysis_root(&self) -> Option<&RuntimeValuePath> {
-        self.protocol_analysis_root.as_ref()
+        self.protocol_analysis_root.as_ref().map(|(root, _)| root)
     }
 
     /// The certificate accepted for this exact probabilistic proof, if any.

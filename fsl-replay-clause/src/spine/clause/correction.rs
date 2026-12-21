@@ -373,25 +373,21 @@ impl Serialize for LedgerRowsProjection<'_> {
 
 #[implements("FSpec-FR-331-AC-87")]
 /// Count the borrowed wire representation while retaining its exact owner denial.
-fn serialized_work(
+pub(super) fn serialized_len(
     value: &impl Serialize,
-    owner: &mut OutputAdmission,
+    bounds: &Bounds,
 ) -> Result<usize, NativeRunResultError> {
     struct Counter<'a> {
-        owner: &'a mut OutputAdmission,
+        bounds: &'a Bounds,
         bytes: usize,
-        denial: Option<fsl_foundation::budget::OutputAdmissionFailure>,
+        denial: Option<filament_exact::Stop>,
         overflow: bool,
     }
     impl std::io::Write for Counter<'_> {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            let Some(work) = u64::try_from(bytes.len()).ok() else {
-                self.overflow = true;
-                return Err(std::io::Error::other("correction work size overflow"));
-            };
-            if let Err(denial) = self.owner.admit_work(work) {
+            if let Err(denial) = self.bounds.poll() {
                 self.denial = Some(denial);
-                return Err(std::io::Error::other("correction work admission stopped"));
+                return Err(std::io::Error::other("correction projection stopped"));
             }
             let Some(next) = self.bytes.checked_add(bytes.len()) else {
                 self.overflow = true;
@@ -406,14 +402,14 @@ fn serialized_work(
         }
     }
     let mut counter = Counter {
-        owner,
+        bounds,
         bytes: 0,
         denial: None,
         overflow: false,
     };
     let result = serde_json::to_writer(&mut counter, value);
     if let Some(denial) = counter.denial {
-        return Err(fsl_replay_base::result::CauseCodecError::OutputAdmission(denial).into());
+        return Err(NativeRunResultError::Stopped(denial));
     }
     if counter.overflow {
         return Err(fsl_replay_base::result::CauseCodecError::PathAdmissionSizeOverflow.into());
@@ -422,43 +418,16 @@ fn serialized_work(
     Ok(counter.bytes)
 }
 
-#[implements("FSpec-FR-331-AC-87")]
-fn admit_identity_work(
-    input: &str,
-    relation: &RunRelation,
-    owner: &mut OutputAdmission,
-) -> Result<(), NativeRunResultError> {
-    let preimage = (
-        "filament.fsl.finite-window-correction/v1",
-        input,
-        relation.kind(),
-        relation.predecessor(),
-    );
-    let bytes = serialized_work(&preimage, owner)?;
-    let work = u64::try_from(bytes)
-        .ok()
-        .and_then(|bytes| bytes.checked_add(7 + 2 * 32))
-        .ok_or(fsl_replay_base::result::CauseCodecError::PathAdmissionSizeOverflow)?;
-    owner
-        .admit_work(work)
-        .map_err(fsl_replay_base::result::CauseCodecError::OutputAdmission)?;
-    Ok(())
-}
-
 #[implements("FR-526-AC-3", "FSpec-FR-331-AC-87")]
 fn materialize_ledger(
     projected: &LedgerProjection<'_>,
-    owner: &mut OutputAdmission,
+    bounds: &Bounds,
+    storage: &mut StorageLease,
 ) -> Result<serde_json::Value, NativeRunResultError> {
-    let bytes = serialized_work(projected, owner)?;
-    let work =
-        u64::try_from(bytes).map_err(|_| fsl_replay_base::result::CauseCodecError::PathAdmissionSizeOverflow)?;
-    owner
-        .admit_work(work)
-        .map_err(fsl_replay_base::result::CauseCodecError::OutputAdmission)?;
-    owner
-        .admit_output_materialization(bytes)
-        .map_err(fsl_replay_base::result::CauseCodecError::OutputAdmission)?;
+    let bytes = serialized_len(projected, bounds)?;
+    let retained = storage.bytes().checked_add(length_amount(bytes))
+        .ok_or(fsl_replay_base::result::CauseCodecError::PathAdmissionSizeOverflow)?;
+    storage.resize(retained).map_err(NativeRunResultError::Stopped)?;
     Ok(serde_json::to_value(projected)?)
 }
 

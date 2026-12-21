@@ -867,7 +867,7 @@ fn execute_clause(
         _ => return Err(not_read("this clause selection is not temporal".to_owned())),
     };
     let bounds = route_bounds(fsl_replay_base::limits::default_value_limits(), cancel);
-    let ctx =
+    let mut ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let model = if matches!(trace, &fsl_replay_spine::spine::TraceInput::Timed { .. }) {
         fsl_eval::simulation::model::PackageModelInput::of_timed_trace(

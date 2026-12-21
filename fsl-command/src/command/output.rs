@@ -8,6 +8,7 @@ mod types;
 
 use super::{IntakeLimitKind, RunCause, RunError, RunResult};
 use crate::formal_source::FormalSource;
+use fsl_foundation::identity_text::WireLimits;
 use fsl_foundation::source::SourceReadCause;
 use fsl_foundation::Diagnostic;
 use fsl_replay::spine::NativeRunResultError;
@@ -78,12 +79,16 @@ impl Drop for OriginalAnalyzeDocument {
 #[derive(Debug)]
 enum NativeResultDocument {
     Ordinary(Value),
+    Bounded {
+        value: Value,
+        _storage: filament_exact::StorageLease,
+    },
     Original(std::rc::Rc<OriginalAnalyzeDocument>),
 }
 impl NativeResultDocument {
     fn value(&self) -> &Value {
         match self {
-            Self::Ordinary(value) => value,
+            Self::Ordinary(value) | Self::Bounded { value, .. } => value,
             Self::Original(value) => value.value(),
         }
     }
@@ -92,7 +97,7 @@ impl NativeResultDocument {
     fn ordinary_mut(&mut self) -> &mut Value {
         match self {
             Self::Ordinary(value) => value,
-            Self::Original(_) => {
+            Self::Bounded { .. } | Self::Original(_) => {
                 unreachable!("ordinary output adapter received protected recording output")
             }
         }
@@ -105,7 +110,7 @@ impl serde::Serialize for NativeResultDocument {
 }
 impl Drop for NativeResultDocument {
     fn drop(&mut self) {
-        if let Self::Ordinary(value) = self {
+        if let Self::Ordinary(value) | Self::Bounded { value, .. } = self {
             fsl_foundation::node_wire::discard_node_json(std::mem::take(value));
         }
     }
@@ -1067,23 +1072,26 @@ pub(super) fn clause_report(
     limits: filament_exact::ValueLimits,
     cancel: &filament_exact::Cancel,
 ) -> super::Result<RunResult> {
-    project_clause_incomplete(&mut report, output_owner, limits, cancel)?;
-    settle_correction(&mut report, selection, output_owner)?;
+    let bounds = fsl_replay_spine::route::route_bounds(limits, cancel);
+    let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let wire = WireLimits::new(ctx.bounds(), ctx.builder());
+    project_clause_incomplete(&mut report, output_owner, &wire)?;
+    settle_correction(&mut report, selection, &wire)?;
     let bytes = fsl_replay::spine::write_clause_run_result_for_with_admission(
         &report,
         Some(selection),
         None,
         output_owner,
+        &wire,
     )
     .map_err(RunCause::clause_output)?;
-    clause_result(&report, selection, &bytes)
+    clause_result(&report, selection, bytes.as_ref(), &wire)
 }
 
 fn project_clause_incomplete(
     report: &mut fsl_replay_clause::spine::clause::ClauseRunReport,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
-    limits: filament_exact::ValueLimits,
-    cancel: &filament_exact::Cancel,
+    wire: &WireLimits<'_>,
 ) -> super::Result<()> {
     let cause = match &mut report.disposition {
         fsl_replay::spine::ClauseDisposition::Evaluate(
@@ -1098,11 +1106,8 @@ fn project_clause_incomplete(
         output_owner
             .admit_projected_nodes(1)
             .map_err(RunCause::PlanOutputAdmission)?;
-        let bounds = fsl_replay_spine::route::route_bounds(limits, cancel);
-        let ctx =
-            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         cause
-            .project_fields(ctx.bounds(), ctx.builder(), &mut |_| {
+            .project_fields(wire.bounds, wire.storage, &mut |_| {
                 Ok::<(), fsl_replay::CauseCodecError>(())
             })
             .map_err(|failure| {
@@ -1148,10 +1153,13 @@ pub(super) fn clause_report_with_extraction(
     limits: filament_exact::ValueLimits,
     cancel: &filament_exact::Cancel,
 ) -> super::Result<RunResult> {
-    project_clause_incomplete(&mut report, output_owner, limits, cancel)?;
-    settle_correction(&mut report, selection, output_owner)?;
+    let bounds = fsl_replay_spine::route::route_bounds(limits, cancel);
+    let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let wire = WireLimits::new(ctx.bounds(), ctx.builder());
+    project_clause_incomplete(&mut report, output_owner, &wire)?;
+    settle_correction(&mut report, selection, &wire)?;
     if let Some(regions) =
-        extraction_original_regions(&report, selection, &extraction, map, output_owner)?
+        extraction_original_regions(&report, selection, &extraction, map, output_owner, &wire)?
     {
         extraction.original_regions = Some(regions);
     }
@@ -1160,9 +1168,10 @@ pub(super) fn clause_report_with_extraction(
         Some(selection),
         Some(extraction),
         output_owner,
+        &wire,
     )
     .map_err(RunCause::clause_output)?;
-    clause_result(&report, selection, &bytes)
+    clause_result(&report, selection, bytes.as_ref(), &wire)
 }
 
 /// FR-526: a timestamped run settles its correction relation before any
@@ -1171,9 +1180,9 @@ pub(super) fn clause_report_with_extraction(
 fn settle_correction(
     report: &mut fsl_replay_clause::spine::clause::ClauseRunReport,
     selection: &fsl_replay_spine::spine::ClauseRunSelection,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    wire: &WireLimits<'_>,
 ) -> super::Result<()> {
-    fsl_replay::spine::settle_run_correction(report, selection, output_owner).map_err(
+    fsl_replay::spine::settle_run_correction(report, selection, wire).map_err(
         |failure| match failure {
             NativeRunResultError::Correction(refusal) => RunCause::TemporalCorrection(refusal),
             other => RunCause::clause_output(other),
@@ -1187,13 +1196,17 @@ fn clause_result(
     report: &fsl_replay_clause::spine::clause::ClauseRunReport,
     selection: &fsl_replay_spine::spine::ClauseRunSelection,
     bytes: &[u8],
+    wire: &WireLimits<'_>,
 ) -> super::Result<RunResult> {
     let outcome = monitor_outcome(std::iter::once((&selection.clause_name()[..], report)));
+    let storage = wire.bounds.poll()
+        .and_then(|()| wire.storage.reserve(filament_exact::length_amount(bytes.len())))
+        .map_err(|stop| RunCause::clause_output(NativeRunResultError::Stopped(stop)))?;
     let value = serde_json::from_slice(bytes).map_err(RunCause::Output)?;
     Ok(RunResult {
         // FR-285: a finite-window `pending` exits 0 and `indeterminate` 11.
         exit_code: report.disposition.exit_code(),
-        value: NativeResult::ordinary(value),
+        value: NativeResult(NativeResultDocument::Bounded { value, _storage: storage }, None),
         outcome: Some(outcome),
         requirements: None,
         sources: crate::Sources::default(),
@@ -1207,15 +1220,19 @@ fn extraction_original_regions(
     record: &fsl_replay::spine::ExtractionRecord,
     map: &fsl_foundation::source_map::SourceMap,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    wire: &WireLimits<'_>,
 ) -> super::Result<Option<Vec<fsl_replay::spine::ExtractionRegion>>> {
     let bytes = fsl_replay::spine::write_clause_run_result_for_with_admission(
         report,
         Some(selection),
         None,
         output_owner,
+        wire,
     )
     .map_err(RunCause::clause_output)?;
-    let document: Value = serde_json::from_slice(&bytes).map_err(RunCause::Output)?;
+    let _storage = wire.storage.reserve(filament_exact::length_amount(bytes.as_ref().len()))
+        .map_err(|stop| RunCause::clause_output(NativeRunResultError::Stopped(stop)))?;
+    let document: Value = serde_json::from_slice(bytes.as_ref()).map_err(RunCause::Output)?;
     let Some(locus) = document.pointer("/disposition/refusal/locus").cloned() else {
         return Ok(None);
     };

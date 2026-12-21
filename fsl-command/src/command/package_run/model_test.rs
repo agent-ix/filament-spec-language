@@ -315,6 +315,7 @@ pub(super) fn execute(
     .map_err(|error| super::super::model_based_test::model_input_error(error, &ctx))?;
     let result =
         super::super::model_based_test::result_record(&record, bare.package().name(), &ctx)?;
+    let mut projected = super::output_owner();
     Ok(RunResult {
         exit_code: record.exit_code(),
         value: super::super::NativeResult::model_based_test_document(
@@ -322,8 +323,9 @@ pub(super) fn execute(
                 format: fsl_replay::spine::Label::new(),
                 model_based_test: result,
             },
-        )
-        .map_err(RunCause::Output)?,
+            &ctx,
+            &mut projected,
+        )?,
         outcome: None,
         requirements: None,
         sources: crate::Sources::default(),

@@ -58,6 +58,41 @@ pub enum PackageMismatchRefusal {
     Stopped(Stop),
 }
 
+impl PackageMismatchRefusal {
+    fn propagate_stop(self) -> Self {
+        use fsl_package::occurrence_source::OccurrenceSourceRefusal;
+        use fsl_package::{
+            BareClauseFormRefusal as Form, BareClauseRefusal as Clause,
+            CompositionModelContextRefusal as Context, CompositionViewRefusal as View,
+        };
+        use fsl_package_base::wire_id::WireIdError;
+
+        let stop = match &self {
+            Self::View(View::Native(failure))
+            | Self::Context(Context::Native(failure))
+            | Self::Form(Form::Native(failure)) => failure.stop(),
+            Self::Context(Context::Selection(failure))
+            | Self::Fairness(fsl_package::BareFairnessRefusal::Clause(Clause::Selection(failure)))
+            | Self::Form(Form::Form(Clause::Selection(failure))) => failure.stop(),
+            Self::Form(Form::Use(failure)) => failure.stop(),
+            Self::Form(Form::Form(Clause::Stopped(stop)))
+            | Self::View(View::Source(OccurrenceSourceRefusal::Stopped(stop)))
+            | Self::View(View::Source(OccurrenceSourceRefusal::Use(
+                filament_contract_model::CheckedUseLocationReadError::Stopped(stop),
+            )))
+            | Self::View(View::StructuralKey(WireIdError::Stopped(stop)))
+            | Self::Context(Context::Structural(WireIdError::Stopped(stop)))
+            | Self::Structural(WireIdError::Stopped(stop))
+            | Self::Mismatch(MismatchRefusal::Stopped(stop)) => Some(stop),
+            _ => None,
+        };
+        match stop {
+            Some(stop) => Self::Stopped(stop.clone()),
+            None => self,
+        }
+    }
+}
+
 impl From<fsl_package::BareFairnessRefusal> for PackageMismatchRefusal {
     fn from(failure: fsl_package::BareFairnessRefusal) -> Self {
         match failure.stop() {
@@ -382,6 +417,15 @@ pub(super) fn check_bounded(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Option<InterfaceMismatch>, PackageMismatchRefusal> {
+    read_bounded(root, claim, bounds, storage).map_err(PackageMismatchRefusal::propagate_stop)
+}
+
+fn read_bounded(
+    root: &BarePackage<'_>,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<InterfaceMismatch>, PackageMismatchRefusal> {
     let mut work = BoundedWork {
         bounds,
         storage,
@@ -617,7 +661,7 @@ pub(in crate::settle) fn component<'a, 'p>(
     slot: usize,
     budget: &mut NativeJoinBudget,
 ) -> Result<Result<ComponentFacts<'a>, InterfaceMismatch>, PackageMismatchRefusal> {
-    let read = read(root, claim, budget, Some(slot))?;
+    let read = read(root, claim, budget, Some(slot)).map_err(PackageMismatchRefusal::propagate_stop)?;
     match read.mismatch {
         Some(mismatch) => Ok(Err(mismatch)),
         None => read
