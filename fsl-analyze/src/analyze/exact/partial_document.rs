@@ -199,12 +199,8 @@ fn named_progress(
     for row in rows {
         let positive = match super::arithmetic::compare(cx.exec, &row.value, &zero) {
             Ok(ordering) => ordering == std::cmp::Ordering::Greater,
-            Err(Fail::Stopped(record)) => {
-                return Err(ProbabilityDocumentError::Stopped(record))
-            }
-            Err(Fail::Kernel(_)) => {
-                return Err(ProbabilityDocumentError::Malformed)
-            }
+            Err(Fail::Stopped(record)) => return Err(ProbabilityDocumentError::Stopped(record)),
+            Err(Fail::Kernel(_)) => return Err(ProbabilityDocumentError::Malformed),
         };
         if !positive {
             continue;

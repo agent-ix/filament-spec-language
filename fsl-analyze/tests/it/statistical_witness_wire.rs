@@ -2,7 +2,7 @@
 //! The sampled witnesses a `measured` item writes (FSpec FR-410 "Sampled
 //! witness"; FSL FR-193 "Keeping witnesses"; FSL FR-621 "Item notes").
 
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Cancel, Rational};
 use fsl_analyze::statistical::provider::{serve_items, RoutedItem};
 use fsl_analyze::statistical::StatisticalRequest;
 use fsl_eval::model_subject::ModelSubject;
@@ -11,6 +11,7 @@ use fsl_replay::statistical::{
     StatisticalMethod, TimedSampling, VerdictBound,
 };
 use fsl_replay::OutcomeItem;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -111,7 +112,7 @@ fn boolean(value: bool) -> Value {
 }
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+    fixture_rational(numerator, denominator)
 }
 
 fn rational_of(value: &Value) -> Rational {
@@ -184,7 +185,8 @@ fn a_verdict_writes_its_retained_witnesses() {
         verdict,
         "the written verdict",
     );
-    let read = read_statistical_verdict(verdict, &bound).expect("the strict reader admits it");
+    let read = read_statistical_verdict(verdict, &bound, fixture_bounds(), fixture_storage())
+        .expect("the strict reader admits it");
     assert_eq!(read.decision(), Decision::Rejected);
 
     // The one object, `s`, is the `over` binding and every step's receiver.
@@ -223,7 +225,7 @@ fn a_verdict_writes_its_retained_witnesses() {
                 .expect("`d` is in its support");
             let ok_weight = if random[1] == boolean(true) { 98 } else { 2 };
             assert_eq!(random[1], boolean(ok_weight == 98), "{step}");
-            path = path.mul(&ratio(d_weight * ok_weight, 10_000));
+            path = fixture_mul(&path, &ratio(d_weight * ok_weight, 10_000));
             latency += d.parse::<i64>().expect("a number");
             assert_eq!(
                 step["rewards"],
@@ -489,6 +491,7 @@ fn the_verdict_reader_admits_a_hand_built_witnessed_payload() {
         threshold: ratio(1, 2),
         level: None,
     };
-    let read = read_statistical_verdict(&verdict, &bound).expect("the reader admits it");
+    let read = read_statistical_verdict(&verdict, &bound, fixture_bounds(), fixture_storage())
+        .expect("the reader admits it");
     assert_eq!(read.decision(), Decision::Rejected);
 }

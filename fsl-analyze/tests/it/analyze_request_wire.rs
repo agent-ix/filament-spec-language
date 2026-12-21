@@ -416,7 +416,7 @@ fn analyze_defaults_universes_and_limit_names() {
     assert!(message.contains("nowhere"), "{message}");
 
     for (normalization, exit) in [
-        (json!({"work_units": 5_000_000}), 0),
+        (json!({"declaration_records": 100_000}), 0),
         (json!({"bogus": 1}), 20),
     ] {
         let mut request = request_members(Some(json!([{"claim": "Bounded"}])));
@@ -493,8 +493,8 @@ fn an_analyze_request_supplies_the_integer_division_law() {
 fn hashed_bytes_is_not_a_normalization_limit() {
     for (n, (normalization, exit)) in [
         (json!({"hashed_bytes": 1}), 20),
-        (json!({"hashed_bytes": 1, "work_units": 5_000_000}), 20),
-        (json!({"work_units": 5_000_000}), 0),
+        (json!({"hashed_bytes": 1, "declaration_records": 100_000}), 20),
+        (json!({"declaration_records": 100_000}), 0),
     ]
     .into_iter()
     .enumerate()

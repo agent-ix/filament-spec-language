@@ -28,31 +28,24 @@ fn general_workload_initial_lock_preparation_preserves_activation_and_zero_value
             let timed = TimedSystem::for_subject(&system, &original.subject(), &exec).unwrap();
             let limits = ExactProbLimits::default();
             let document_limits = ProbabilityDocumentLimits::for_exact(&limits);
-            let mut candidate = CandidateBudget::new(document_limits, &cancel);
+            let mut candidate = CandidateBudget::new(document_limits, &exec);
             let mut accounting: accounting::Capture =
                 fsl_replay::outcome::accounting::AccountingRecord::new(
                     fsl_foundation::RequestIndex::new(0),
                     fsl_replay::outcome::accounting::AccountingSettlement::Result,
                 );
-            let grid = kernel::derive_grid(
-                &timed,
-                original,
-                &limits,
-                &cancel,
-                &mut candidate.admission(&exec),
-            )
-            .unwrap();
+            let grid =
+                kernel::derive_grid(&timed, original, &limits, &cancel, candidate.admission())
+                    .unwrap();
             let (parts, document) = prepare(
                 (&system, &timed),
                 original,
                 &grid,
-                SolveControl {
-                    limits: &limits,
-                    cancel: &cancel,
-                },
+                &limits,
+                &cancel,
                 document_limits,
                 &mut candidate,
-                &mut exec,
+                &exec,
                 &mut accounting,
             )
             .expect("retain the typed original preparation cause before terminal conversion");
@@ -105,15 +98,9 @@ fn general_source_lock_cover_mask_keeps_exact_prefix_and_document_first_stops() 
         let timed = TimedSystem::for_subject(&system, &claim.subject(), &exec).unwrap();
         let limits = ExactProbLimits::default();
         let document_limits = ProbabilityDocumentLimits::for_exact(&limits);
-        let mut candidate = CandidateBudget::new(document_limits, &cancel);
-        let grid = kernel::derive_grid(
-            &timed,
-            claim,
-            &limits,
-            &cancel,
-            &mut candidate.admission(&exec),
-        )
-        .unwrap();
+        let mut candidate = CandidateBudget::new(document_limits, &exec);
+        let grid =
+            kernel::derive_grid(&timed, claim, &limits, &cancel, candidate.admission()).unwrap();
         let instance = system
             .claim_bindings(&claim.over().unwrap().1)
             .unwrap()
@@ -132,7 +119,7 @@ fn general_source_lock_cover_mask_keeps_exact_prefix_and_document_first_stops() 
             },
             document_limits,
             &cancel,
-            candidate.admission(&exec),
+            candidate.admission(),
         )
         .unwrap();
         let count = source.product.states.len();

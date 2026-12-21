@@ -7,9 +7,9 @@ use crate::shared_world::{self, ModelDocuments, OperationClauses, UnitSource};
 use filament_checked::model::capability::Capability;
 use filament_checked::model::task::CheckedScheduleClaim;
 use filament_checked::model::task::SchedulingPolicy;
-use filament_exact::{Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::schedulability::manifest;
+use fsl_replay_base::test_support::{fixture_identifier, fixture_origin, fixture_rational, FixtureContext};
 use fsl_route::request::items_from_requirements;
 use fsl_route::{CandidateOutcome, ProviderOrigin, Registry};
 use fsl_semantics::check::SourceCheckedGraph;
@@ -40,7 +40,7 @@ fn en_7_registers_and_a_schedulability_claim_routes_to_it() {
         (
             OccurrenceKey::new(
                 crate::fixture_ids::node_key([fill]),
-                Origin::new(Role::new("claim"), 0),
+                fixture_origin("claim", 0),
             ),
             RequirementRecord::model_claim(
                 schedulability_requirements(),
@@ -123,13 +123,17 @@ impl World {
     }
 
     fn claim(&self, name: &str) -> OccurrenceKey {
+        let fixture = FixtureContext::new();
         self.package
             .checked()
             .task_sets()
             .claims()
             .iter()
             .find(|claim| claim.name() == name)
-            .and_then(fsl_semantics::source::schedule_claim_occurrence)
+            .and_then(|claim| {
+                fsl_semantics::source::schedule_claim_occurrence(claim, fixture.bounds(), fixture.storage())
+                    .expect("the claim occurrence fits fixture bounds")
+            })
             .expect("an authored schedulability claim")
     }
 
@@ -252,15 +256,14 @@ fn registry_of(engines: &fsl_analyze::analyze::Engines) -> Registry {
 /// its outcome and FR-248's settlement of it.
 fn direct(bound: i64) -> (fsl_replay::ClosedFormOutcome, fsl_replay::TerminalValue) {
     use filament_checked::model::task::{Arrival, Criticality, Wcet};
-    use filament_exact::{Identifier, Integer, Rational};
     use fsl_engine_zone::task_admission::schedule::{
         subject as admit_schedule_subject, task_set as admit_task_set,
     };
     use fsl_replay::{ClosedFormTask, QualifiedName};
-    let n = |value: i64| {
-        Rational::new(Integer::from(value), Integer::from(1_i64)).expect("a nonzero divisor")
-    };
-    let id = |name: &str| Identifier::new(name).expect("an identifier");
+    let root = crate::route::TestRoot::new();
+    let ctx = root.exec();
+    let n = |value: i64| fixture_rational(value, 1);
+    let id = fixture_identifier;
     let task = |name: &str, wcet: i64, period: i64, priority: u64| ClosedFormTask {
         name: id(name),
         arrival: Arrival::Periodic { period: n(period) },
@@ -274,6 +277,7 @@ fn direct(bound: i64) -> (fsl_replay::ClosedFormOutcome, fsl_replay::TerminalVal
     let set = admit_task_set(
         QualifiedName::new(vec![id("Ctl")]).expect("one segment"),
         vec![task("a", 1, 4, 1), task("b", 2, 6, 2), task("c", 5, 12, 3)],
+        ctx.route(),
     )
     .expect("an admitted task set");
     let subject = admit_schedule_subject(
@@ -282,22 +286,23 @@ fn direct(bound: i64) -> (fsl_replay::ClosedFormOutcome, fsl_replay::TerminalVal
             task: id("c"),
             bound: n(bound),
         },
+        ctx.route(),
     )
     .expect("an admitted claim");
-    let cancel = filament_exact::Cancel::new();
     let outcome = fsl_analyze::schedulability::analyze(
         &subject,
         &fsl_analyze::schedulability::ScheduleLimits::default(),
-        &cancel,
+        ctx.route(),
     );
     let value = crate::schedule_source::checked_schedule(&subject)
-        .settle(outcome, &cancel)
+        .settle(outcome, &ctx)
+        .expect("the checked settlement fits fixture bounds")
         .into_parts()
         .0;
     let outcome = fsl_analyze::schedulability::analyze(
         &subject,
         &fsl_analyze::schedulability::ScheduleLimits::default(),
-        &cancel,
+        ctx.route(),
     );
     (outcome, value)
 }
@@ -442,13 +447,7 @@ fn registry_route_matches_direct_call() {
     assert_eq!(task.as_str(), "c");
     assert_eq!(
         iterates.last(),
-        Some(
-            &filament_exact::Rational::new(
-                filament_exact::Integer::from(12_i64),
-                filament_exact::Integer::from(1_i64)
-            )
-            .expect("a nonzero divisor")
-        ),
+        Some(&fixture_rational(12, 1)),
         "the last iterate, 12, exceeds the bound 11"
     );
 }
@@ -574,10 +573,12 @@ fn three_task_claim_records_and_package_rows_preserve_occurrence_order() {
     );
 
     let records = graph.requirements();
+    let fixture = FixtureContext::new();
     let claim_occurrences = claims
         .iter()
         .map(|claim| {
-            fsl_semantics::source::schedule_claim_occurrence(claim)
+            fsl_semantics::source::schedule_claim_occurrence(claim, fixture.bounds(), fixture.storage())
+                .expect("the occurrence fits fixture bounds")
                 .expect("checked claim occurrence")
         })
         .collect::<Vec<_>>();
@@ -640,7 +641,8 @@ fn three_task_claim_records_and_package_rows_preserve_occurrence_order() {
         filament_contract_model::CheckedPackageV2ReadResult::Admitted(package) => package,
         result => panic!("the compiled package is admitted: {result:?}"),
     };
-    let roots = fsl_package::schedulability_roots(&admitted)
+    let roots = fsl_package::schedulability_roots(&admitted, fixture.bounds(), fixture.storage())
+        .expect("the admitted roots fit fixture bounds")
         .expect("the package exposes admitted claim rows");
     assert_eq!(roots.len(), 3);
     let package_records: RequirementMap = roots
@@ -683,9 +685,13 @@ fn three_task_claim_records_and_package_rows_preserve_occurrence_order() {
 fn schedulability_candidate_sets_ignore_registration_order() {
     let engines = fsl_analyze::analyze::Engines::fsl().expect("the engines register");
     let world = World::new();
+    let fixture = FixtureContext::new();
     let claim = fsl_semantics::source::schedule_claim_occurrence(
         &world.package.checked().task_sets().claims()[0],
+        fixture.bounds(),
+        fixture.storage(),
     )
+    .expect("the occurrence fits fixture bounds")
     .expect("the checked claim has an occurrence");
     let descriptors = engines
         .registrations()

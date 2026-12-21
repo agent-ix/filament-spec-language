@@ -92,8 +92,7 @@ fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
             &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
         )
         .expect("model");
-        let timed =
-            TimedSystem::with_max_clocks(
+        let timed = TimedSystem::with_max_clocks(
             &system,
             alias,
             DEFAULT_MAX_CLOCKS,
@@ -129,7 +128,8 @@ fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
                 item: CertifiedItem::TimeLockFreedom,
             },
             &obligation,
-            &fsl_replay::read_stored_certificate(stored).expect("certificate form"),
+            &fsl_replay::read_stored_certificate(stored, &crate::route::TestRoot::new().exec())
+                .expect("certificate form"),
             fsl_replay::CertificateCheckLimits::default(),
             &mut crate::route::TestRoot::new().exec(),
         )
@@ -463,7 +463,11 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             use fsl_route::reductions::{ObligationReductions, Reductions};
             let mut simulation = request.clone();
             simulation.input = input.input();
-            let system = ModelSystem::new(simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("package system");
+            let system = ModelSystem::new(
+                simulation.clone(),
+                &mut crate::route::TestRoot::new().exec(),
+            )
+            .expect("package system");
             let timed = TimedSystem::new(
                 &system,
                 &package_binding.model(),
@@ -531,9 +535,7 @@ fn package_model_clause_retains_timed_binding_and_classification() {
                 }
             ));
             let mut altered = *counterexample;
-            altered.final_delay = Some(filament_exact::Rational::from_integer(
-                filament_exact::Integer::zero(),
-            ));
+            altered.final_delay = Some(fsl_replay_base::test_support::fixture_rational(0, 1));
             let Err(fsl_replay::ReplayRefusal::ModelTrace(refusal)) =
                 subject.replay_counterexample(&altered, &cancel, &mut output_owner)
             else {
@@ -595,7 +597,11 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             use fsl_route::reductions::ObligationReductions;
             let mut simulation = request.clone();
             simulation.input = input.input();
-            let system = ModelSystem::new(simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("package system");
+            let system = ModelSystem::new(
+                simulation.clone(),
+                &mut crate::route::TestRoot::new().exec(),
+            )
+            .expect("package system");
             let timed = TimedSystem::new(
                 &system,
                 &package_binding.model(),
@@ -646,7 +652,11 @@ fn package_model_clause_retains_timed_binding_and_classification() {
                             item: fsl_replay::CertifiedItem::Clause { claim },
                         },
                         &certificate.obligation,
-                        &fsl_replay::read_stored_certificate(&certificate).expect("a matrix"),
+                        &fsl_replay::read_stored_certificate(
+                            &certificate,
+                            &crate::route::TestRoot::new().exec(),
+                        )
+                        .expect("a matrix"),
                         check_limits,
                         &mut crate::route::TestRoot::new().exec(),
                     )

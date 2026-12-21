@@ -19,11 +19,11 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::automaton::AutomatonStateKey;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::ModelKeyError;
-use fsl_replay_base::product_action::key_scope::ModelKeyScope;
 use fsl_replay::{
     ProbabilityDocumentError, ProbabilityDocumentIoLimits, ProbabilityDocumentLimit,
     ProbabilityProductKey,
 };
+use fsl_replay_base::product_action::key_scope::ModelKeyScope;
 use ix_trace_rs::implements;
 
 const PRODUCT_KEY: &str = "filament.probability-product-key/v1";
@@ -438,8 +438,9 @@ mod tests {
     fn reference(object: &str) -> ObjectReference {
         let bounds = bounds(&Cancel::new());
         let exec = route(&bounds, ROOMY);
-        let object = filament_exact::ObjectId::construct(object.to_owned(), &bounds, exec.builder())
-            .expect("a key");
+        let object =
+            filament_exact::ObjectId::construct(object.to_owned(), &bounds, exec.builder())
+                .expect("a key");
         ObjectReference::construct(
             crate::test_ids::universe_id([1]),
             crate::test_ids::effective_id([2]),
@@ -583,12 +584,7 @@ mod tests {
             Err(ProbabilityDocumentError::Noncanonical)
         ));
         assert!(matches!(
-            model_state_key_with_budget(
-                None,
-                spaced.as_bytes(),
-                IdentityLimits::default(),
-                &exec,
-            ),
+            model_state_key_with_budget(None, spaced.as_bytes(), IdentityLimits::default(), &exec,),
             Err(ModelKeyError::Unsupported("canonical raw model identity"))
         ));
         let spaced_monitor = AutomatonStateKey::imported(MONITOR.replace(',', ", ").into_bytes());
@@ -644,12 +640,7 @@ mod tests {
         );
         let closed = route(&bounds, 0);
         assert!(matches!(
-            model_state_key_with_budget(
-                None,
-                MODEL.as_bytes(),
-                IdentityLimits::default(),
-                &closed,
-            ),
+            model_state_key_with_budget(None, MODEL.as_bytes(), IdentityLimits::default(), &closed,),
             Err(ModelKeyError::Stopped(filament_exact::Stop::Physical(
                 filament_exact::PhysicalStop::WorkspaceLimit { bound: 0, .. }
             )))

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Actual operation-contract row and invariant issuance for simulation controls.
 
-use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::budget::OutputAdmission;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::settle::model_check::step_records::StepRecordResult;
 use fsl_replay::TerminalRecord;
 use fsl_replay_base::outcome::ItemLabel;
+use fsl_replay_base::test_support::prelude::*;
 
 pub(crate) fn issue(
     request: &fsl_eval::smt::RefinementCertificateRequest<'_>,
@@ -35,11 +35,16 @@ pub(crate) fn issue_with_limit(
         abstract_initial: request.abstract_.simulation.initial.clone(),
     };
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
     let report = fsl_engine_arms::contract_check::check_contract_record(
         &native,
         None,
         std::num::NonZeroU64::new(max_cases).unwrap(),
-        &cancel,
+        &mut ctx,
         output,
     )
     .expect("the original native operation-contract request is admitted");

@@ -2,12 +2,13 @@
 //! Statistical interval coverage and replay over models with known exact
 //! probabilities (ADR-024 ST-4, ST-5, ST-7; FR-189-AC-16, FR-193).
 
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Cancel, Rational};
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_analyze::statistical::{check_statistical, StatisticalRequest, DEFAULT_MAX_WITNESSES};
 use fsl_replay::statistical::{
     StatisticalLimits, StatisticalMethod, StatisticalOutcome, StatisticalVerdict,
 };
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 use crate::prob_world::{self, World};
@@ -17,7 +18,7 @@ const CLAIM: &str = "probabilistic CoinGone using ev on M over (c: M::Coin) unde
     { probability >= 0.5 [ eventually[1,1] holds(c.v = 1) ] }";
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+    fixture_rational(numerator, denominator)
 }
 
 fn weighted_coin_probability(success_weight: i64, failure_weight: i64) -> Rational {
@@ -126,7 +127,7 @@ fn clopper_pearson_coverage() {
             .interval
             .as_ref()
             .expect("Clopper–Pearson reports an interval");
-        if lower <= &true_probability && &true_probability <= upper {
+        if !fixture_less(&true_probability, lower) && !fixture_less(upper, &true_probability) {
             covered += 1;
         }
     }
@@ -217,8 +218,8 @@ fn sprt_false_accept_and_false_reject_rates_are_at_most_beta_and_alpha() {
     let low = world_with_weights(&claim("0.05", "0.05"), 1, 3);
     let exact_high = weighted_coin_probability(3, 1);
     let exact_low = weighted_coin_probability(1, 3);
-    assert!(exact_high > ratio(3, 5));
-    assert!(exact_low < ratio(2, 5));
+    assert!(fixture_less(&ratio(3, 5), &exact_high));
+    assert!(fixture_less(&exact_low, &ratio(2, 5)));
 
     let mut false_reject = 0_u64;
     let mut false_accept = 0_u64;
@@ -276,7 +277,7 @@ fn regenerative_estimate_covers_the_exact_value_at_its_confidence_level() {
             .interval
             .as_ref()
             .expect("a decided regenerative test reports an interval");
-        if lower <= &exact_probability && &exact_probability <= upper {
+        if !fixture_less(&exact_probability, lower) && !fixture_less(upper, &exact_probability) {
             covered += 1;
         }
     }

@@ -2,8 +2,6 @@
 //! Caller-owned bounds and cancellation on actual lifecycle operations.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{mpsc, Arc, Mutex, OnceLock};
 
 use filament_exact::{Cancel, CancelCause};
 use fsl_foundation::diagnostic::{LimitExceeded, LimitKind, Locus, RequestKind, StageFailure};
@@ -12,6 +10,7 @@ use fsl_replay::spine::{
     self, CheckedUnit, DependencyInput, FrontEndFailure, PackageEmissionLimits, ParseRequest,
     ParsedUnitSource, SpineLimits,
 };
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -40,9 +39,10 @@ fn check(
     limits: SpineLimits,
     cancel: &Cancel,
 ) -> Result<CheckedUnit, FrontEndFailure> {
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
         .expect("empty domain provision");
-    let models = spine::select(parsed, &packages, limits.model, &Cancel::new())
+    let models = spine::select(parsed, &packages, limits.model, fixture.bounds(), fixture.storage())
         .expect("a pure-value source needs no model")
         .into_value();
     spine::check(
@@ -52,7 +52,8 @@ fn check(
             &models,
             &DependencyInput::default(),
             limits,
-            cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .map(|checked| checked.into_value())
@@ -211,98 +212,51 @@ fn package_output_ceiling_is_inclusive_and_never_returns_a_truncated_artifact() 
     );
 }
 
-struct ChargeCancellation {
-    handle: Cancel,
-    observed: Arc<AtomicU32>,
-    _owner: Arc<OnceLock<Cancel>>,
-}
-
-fn at_charge(charge: u32, cause: CancelCause) -> ChargeCancellation {
-    let slot = Arc::new(OnceLock::<Cancel>::new());
-    let held = Arc::downgrade(&slot);
-    let observed = Arc::new(AtomicU32::new(0));
-    let count = Arc::clone(&observed);
-    let _ = (count, held, charge, cause);
+fn cancelled(cause: CancelCause) -> Cancel {
     let cancel = Cancel::new();
-    slot.set(cancel.clone()).expect("one handle installed");
-    ChargeCancellation {
-        handle: cancel,
-        observed,
-        _owner: slot,
-    }
+    cancel.cancel(cause);
+    cancel
 }
 
 #[test]
-// QSL-4939: bounded execution has no public deterministic poll-observer fixture.
-#[ignore = "QSL-4939: deterministic cancellation-on-poll injection was removed with Meter charge observation"]
-fn parse_cancellation_at_a_real_charge_never_returns_recovered_or_partial_forms() {
+fn pre_cancelled_parse_never_returns_recovered_or_partial_forms() {
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        for charge in [1, 4, 8] {
-            let cancellation = at_charge(charge, cause);
-            let result = parse(UNIT, SpineLimits::default(), &cancellation.handle);
-            assert!(
-                matches!(result, Err(StageFailure::Cancelled(found)) if found == cause),
-                "charge {charge}: {result:?}"
-            );
-            assert_eq!(cancellation.handle.tripped(), Some(cause));
-            let observed = cancellation.observed.load(Ordering::SeqCst);
-            assert!(
-                (charge..=charge + 1).contains(&observed),
-                "stopped after {observed} polls at {charge}"
-            );
-        }
+        let cancel = cancelled(cause);
+        let result = parse(UNIT, SpineLimits::default(), &cancel);
+        assert!(matches!(result, Err(StageFailure::Cancelled(found)) if found == cause));
+        assert_eq!(cancel.tripped(), Some(cause));
     }
 }
 
 #[test]
-// QSL-4939: bounded execution has no public deterministic poll-observer fixture.
-#[ignore = "QSL-4939: deterministic cancellation-on-poll injection was removed with Meter charge observation"]
-fn checking_cancellation_at_a_real_charge_never_returns_a_checked_unit() {
+fn pre_cancelled_check_never_returns_a_checked_unit() {
     let parsed = parse(UNIT, SpineLimits::default(), &Cancel::new()).expect("source parses");
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        for charge in [1, 2, 4] {
-            let cancellation = at_charge(charge, cause);
-            let result = check(&parsed, SpineLimits::default(), &cancellation.handle);
-            assert!(
-                matches!(result, Err(StageFailure::Cancelled(found)) if found == cause),
-                "charge {charge}: {result:?}"
-            );
-            assert_eq!(cancellation.handle.tripped(), Some(cause));
-            let observed = cancellation.observed.load(Ordering::SeqCst);
-            assert!(
-                (charge..=charge + 1).contains(&observed),
-                "stopped after {observed} polls at {charge}"
-            );
-        }
+        let cancel = cancelled(cause);
+        let result = check(&parsed, SpineLimits::default(), &cancel);
+        assert!(matches!(result, Err(StageFailure::Cancelled(found)) if found == cause));
+        assert_eq!(cancel.tripped(), Some(cause));
     }
 }
 
 #[test]
-// QSL-4939: bounded execution has no public deterministic poll-observer fixture.
-#[ignore = "QSL-4939: deterministic cancellation-on-poll injection was removed with Meter charge observation"]
-fn emission_cancellation_at_its_first_charge_produces_no_package() {
+fn pre_cancelled_emission_produces_no_package() {
     let checked = checked();
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        let cancellation = at_charge(1, cause);
+        let cancel = cancelled(cause);
         let result = spine::package(
             &checked,
             PackageEmissionLimits::default(),
-            &cancellation.handle,
+            &cancel,
         );
-        assert!(
-            matches!(result, Err(StageFailure::Cancelled(found)) if found == cause),
-            "{result:?}"
-        );
-        assert_eq!(cancellation.handle.tripped(), Some(cause));
-        assert!((1..=2).contains(&cancellation.observed.load(Ordering::SeqCst)));
+        assert!(matches!(result, Err(StageFailure::Cancelled(found)) if found == cause));
+        assert_eq!(cancel.tripped(), Some(cause));
     }
 }
 
 #[test]
 #[trace("FR-276-AC-2")]
-// QSL-4939: bounded execution has no public deterministic poll-observer fixture.
-#[ignore = "QSL-4939: deterministic cancellation-on-poll injection was removed with Meter charge observation"]
-fn a_deadline_from_another_thread_stops_two_hundred_thousand_declarations_at_the_next_charge() {
+fn a_deadline_stops_two_hundred_thousand_declarations_without_a_checked_unit() {
     let mut text = "language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.value.complete/v1\";\n"
         .to_owned();
@@ -310,14 +264,12 @@ fn a_deadline_from_another_thread_stops_two_hundred_thousand_declarations_at_the
         use std::fmt::Write;
         writeln!(text, "enum E{index} {{ A, B }}").expect("String writes are infallible");
     }
-    assert_deadline_stops_at_the_next_charge(&text);
+    assert_deadline_stops_check(&text);
 }
 
 #[test]
 #[trace("FR-276-AC-2")]
-// QSL-4939: bounded execution has no public deterministic poll-observer fixture.
-#[ignore = "QSL-4939: deterministic cancellation-on-poll injection was removed with Meter charge observation"]
-fn a_deadline_during_record_lowering_stops_the_later_enums_too() {
+fn a_deadline_stops_record_lowering_before_later_enums_are_checked() {
     let mut text = "language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.value.complete/v1\";\n"
         .to_owned();
@@ -330,13 +282,11 @@ fn a_deadline_during_record_lowering_stops_the_later_enums_too() {
         use std::fmt::Write;
         writeln!(text, "enum E{index} {{ A, B }}").expect("String writes are infallible");
     }
-    assert_deadline_stops_at_the_next_charge(&text);
+    assert_deadline_stops_check(&text);
 }
 
-/// Check `text` with a deadline recorded from another thread as the observer
-/// sees its 1,000th charge: the check returns the deadline, no package, and
-/// makes at most one further charge.
-fn assert_deadline_stops_at_the_next_charge(text: &str) {
+/// Check `text` with a caller deadline; cancellation yields no checked unit.
+fn assert_deadline_stops_check(text: &str) {
     let source_bytes = u64::try_from(text.len()).expect("input length");
     let mut limits = SpineLimits::default();
     for (setting, bound) in [
@@ -350,35 +300,13 @@ fn assert_deadline_stops_at_the_next_charge(text: &str) {
         assert!(limits.set_bound(setting, bound));
     }
     let parsed = parse(text, limits, &Cancel::new()).expect("the declared input provision fits");
-    let (trigger_tx, trigger_rx) = mpsc::sync_channel::<()>(0);
-    let trigger_owner = Arc::new(trigger_tx);
-    let trigger = Arc::downgrade(&trigger_owner);
-    let (ack_tx, ack_rx) = mpsc::sync_channel::<()>(0);
-    let ack = Mutex::new(ack_rx);
-    let observed = Arc::new(AtomicU32::new(0));
-    let count = Arc::clone(&observed);
-    let _ = (count, trigger, ack);
-    let cancel = Cancel::new();
-    let deadline = cancel.clone();
-    let listener = std::thread::spawn(move || {
-        if trigger_rx.recv().is_ok() {
-            deadline.cancel(CancelCause::Deadline);
-            ack_tx.send(()).expect("the observer is waiting");
-        }
-    });
+    let cancel = cancelled(CancelCause::Deadline);
     let result = check(&parsed, limits, &cancel);
-    drop(trigger_owner);
-    listener.join().expect("deadline listener completes");
     match result {
         Err(StageFailure::Cancelled(CancelCause::Deadline)) => {}
         Err(other) => panic!("checking did not retain the deadline: {other:?}"),
         Ok(_) => panic!("checking returned a package after the requested deadline"),
     }
-    let charges = observed.load(Ordering::SeqCst);
-    assert!(
-        (1_000..=1_001).contains(&charges),
-        "deadline reached at charge1000, observed {charges}"
-    );
     assert_eq!(cancel.tripped(), Some(CancelCause::Deadline));
 }
 

@@ -15,6 +15,7 @@ use fsl_replay::{
 };
 use fsl_route::request::items_from_requirements;
 use fsl_route::Registry;
+use fsl_replay_base::test_support::prelude::*;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     BindingValue, BodyTerm, LeafTerm, LiteralValue, MemberTerm, NodeTag, PackageDeclarations,
@@ -52,7 +53,13 @@ const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
     function letargif using v(a: Int[0, 100], b: Int[1, 12]): Boolean pure { let r = if a > 0 then a mod b else 0 in accw(r) }\n";
 
 fn interval(lower: i64, upper: i64) -> ValueType {
-    ValueType::Int(IntegerInterval::new(lower.into(), upper.into()).expect("valid interval"))
+    ValueType::Int(
+        IntegerInterval::new(
+            fixture_integer_value(i128::from(lower)),
+            fixture_integer_value(i128::from(upper)),
+        )
+        .expect("valid interval"),
+    )
 }
 
 fn graph_type(graph: &SourceCheckedGraph, key: NodeKey) -> ValueType {
@@ -387,11 +394,11 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
             arguments: vec![
                 CallArgument {
                     parameter: "a".to_owned(),
-                    value: Value::Integer(Integer::from(a)),
+                    value: Value::Integer(fixture_integer_value(i128::from(a))),
                 },
                 CallArgument {
                     parameter: second_name.to_owned(),
-                    value: Value::Integer(Integer::from(b)),
+                    value: Value::Integer(fixture_integer_value(i128::from(b))),
                 },
             ],
             accounting: fsl_replay_base::limits::default_value_limits(),

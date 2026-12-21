@@ -775,23 +775,6 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         Ok(declaration)
     }
 
-    /// Snapshot cumulative counters without exposing mutable authority.
-    #[cfg(feature = "test-support")]
-    pub fn composition_consumed_for_authoring(
-        &self,
-    ) -> Result<filament_contract_model::NativeJoinCharge, CompositionSettlementRefusal> {
-        let original = self
-            .selection
-            .reference_budget
-            .as_ref()
-            .ok_or(CompositionSettlementRefusal::BudgetUnavailable)?;
-        Ok(original
-            .0
-            .lock()
-            .map_err(|_| CompositionSettlementRefusal::BudgetPoisoned)?
-            .consumed())
-    }
-
     /// Admit through the original source factory without executing settlement.
     #[cfg(feature = "test-support")]
     pub fn read_source_composition_for_authoring(

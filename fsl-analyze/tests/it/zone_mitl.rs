@@ -3,9 +3,10 @@
 //! §11's `Settles` (TT-3) over `Rpc`, decided, certified, refuted and
 //! replayed (TC-692, TC-694, TC-697).
 
-use filament_exact::{Cancel, CancelCause, Integer, Rational};
+use filament_exact::{Cancel, CancelCause, Rational};
 use fsl_analyze::zone_check::{ZoneCheckLimit, ZoneCheckLimits, ZoneCheckOutcome, ZoneStop};
 use fsl_replay::{CertificateCheckLimits, ZoneCertificateVerdict};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use ix_trace_rs::trace;
 
@@ -36,7 +37,7 @@ fn decide(world: &World) -> Outcome {
 }
 
 fn whole(value: i64) -> Rational {
-    Rational::from_integer(Integer::from(value))
+    fixture_rational(value, 1)
 }
 
 /// the requirement's TT-3 behaviour: `Settles` is proved over `Rpc` with `T = 3 ms`
@@ -96,7 +97,23 @@ fn settles_stops_at_its_budgets_and_repeats() {
         panic!("a cancelled run stops");
     };
     assert_eq!(cause, ZoneStop::Cancelled);
-    assert_eq!(proved(decide(&world)), proved(decide(&world)));
+    use fsl_replay::ZoneCertificateWire as _;
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
+    let system = world.system();
+    let timed = fsl_eval::simulation::model::TimedSystem::new(&system, "M", &exec)
+        .expect("the original timed subject admits");
+    let identity =
+        fsl_replay::certificate_identity_wire(&crate::zone_search::claim_occurrence(&world), "M")
+            .expect("the claim identity is encoded");
+    let certificate_document = || {
+        let stored = proved(decide(&world));
+        fsl_replay::read_stored_certificate(&stored, &exec)
+            .expect("the stored certificate reads")
+            .to_wire_with_source(identity.clone(), &timed, &exec)
+            .expect("the certificate writes")
+    };
+    assert_eq!(certificate_document(), certificate_document());
     let strict = settles(4, "[0 ms, 3 ms)");
     assert_eq!(violated(decide(&strict)), violated(decide(&strict)));
 }
@@ -149,7 +166,12 @@ fn an_unbounded_root_requires_a_bound() {
     // refuses it before EN-6 is asked.
     let refused = || {
         let system = world.system();
-        fsl_eval::simulation::model::TimedSystem::new(&system, "M").err()
+        fsl_eval::simulation::model::TimedSystem::new(
+            &system,
+            "M",
+            &crate::route::TestRoot::new().exec(),
+        )
+        .err()
     };
     let Some(fsl_eval::simulation::model::TimedSubjectRefusal::NotSimulated(
         fsl_eval::simulation::NotSimulated::RequiresBound(roots),
@@ -476,7 +498,7 @@ temporal NestedIntervals using tt over (c: M::Call) clock \"model-time\" on orig
     fn a_tampered_admission_instance_is_rejected() {
         use fsl_replay::DivergentTarget;
         let world = nested(3);
-        let certificate = proved(decide(&world));
+        let mut certificate = proved(decide(&world));
         let admission: Vec<usize> = certificate
             .nodes
             .iter()
@@ -491,26 +513,40 @@ temporal NestedIntervals using tt over (c: M::Call) clock \"model-time\" on orig
                 Ok(ZoneCertificateVerdict::Rejected(_))
             )
         };
-        let mut moved = certificate.clone();
-        let witness = moved.admitted.as_mut().expect("a witness");
-        witness.start = (0..moved.nodes.len())
-            .find(|node| !moved.initials.contains(node))
+        let false_start = (0..certificate.nodes.len())
+            .find(|node| !certificate.initials.contains(node))
             .expect("a non-initial node");
-        assert!(rejects(&moved));
-        let mut unmet = certificate.clone();
-        let witness = unmet.admitted.as_mut().expect("a witness");
-        witness.target = DivergentTarget::Quiescent(witness.start);
-        assert!(rejects(&unmet));
-        let mut relabelled = certificate.clone();
+        let witness = certificate.admitted.as_mut().expect("a witness");
+        let original_start = std::mem::replace(&mut witness.start, false_start);
+        assert!(rejects(&certificate));
+        let witness = certificate.admitted.as_mut().expect("a witness");
+        witness.start = original_start;
+        let original_target = std::mem::replace(
+            &mut witness.target,
+            DivergentTarget::Quiescent(witness.start),
+        );
+        assert!(rejects(&certificate));
+        certificate.admitted.as_mut().expect("a witness").target = original_target;
+        let mut original_instances = Vec::new();
         for &node in &admission {
-            if let Some(mark) = relabelled.nodes[node].product.as_mut() {
-                mark.instance = 0;
-            }
+            let mark = certificate.nodes[node]
+                .product
+                .as_mut()
+                .expect("an admission product mark");
+            original_instances.push((node, std::mem::replace(&mut mark.instance, 0)));
         }
-        assert!(rejects(&relabelled));
-        let mut dropped = certificate.clone();
-        dropped.initials.retain(|node| !admission.contains(node));
-        assert!(rejects(&dropped));
+        assert!(rejects(&certificate));
+        for (node, instance) in original_instances {
+            certificate.nodes[node]
+                .product
+                .as_mut()
+                .expect("an admission product mark")
+                .instance = instance;
+        }
+        certificate
+            .initials
+            .retain(|node| !admission.contains(node));
+        assert!(rejects(&certificate));
     }
 
     fn nested(c_event: u32) -> World {
@@ -582,7 +618,9 @@ temporal Projection using inf over (c: M::Call) clock \"model-steps\" on origin 
     fn untimed_verdict(world: &World) -> bool {
         let system = world.system();
         let node = &world.package.checked().temporal_clauses()[0];
-        let letters = system.clause_letters(node).expect("actual model letters");
+        let letters = system
+            .clause_letters(node, &crate::route::TestRoot::new().exec())
+            .expect("actual model letters");
         let outcome = check_model(
             ModelCheckRequest {
                 fingerprint: None,
@@ -666,12 +704,18 @@ temporal Projection using inf over (c: M::Call) clock \"model-steps\" on origin 
             .expect("source read");
             assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
             let built = fsl_forms::build_unit(&parsed).expect("interval syntax builds");
-            let packages =
-                fsl_model_intake::package_input([model.as_slice()]).expect("model input");
+            let packages = fsl_model_intake::package_input(
+                [model.as_slice()],
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .expect("model input");
             let models = admit_unit(
                 &built.selections().models,
                 &packages,
                 ModelNormalizationLimits::default(),
+                fixture_bounds(),
+                fixture_storage(),
             )
             .expect("model selection");
             let declarations = PackageDeclarations::assemble(
@@ -680,6 +724,8 @@ temporal Projection using inf over (c: M::Call) clock \"model-steps\" on origin 
                 built,
                 models,
                 Vec::new(),
+                fixture_bounds(),
+                fixture_storage(),
             )
             .expect("package assembly");
             let Err(refusals) = declarations.with_unwritten_timed_members().check(

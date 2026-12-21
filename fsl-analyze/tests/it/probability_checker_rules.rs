@@ -12,14 +12,11 @@ use fsl_replay::{
     ProbabilityCertificateLocus, ProbabilityCertificateRejection, ProbabilityCertificateRule,
     ProofProfile, SubsystemBoundKind,
 };
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 fn ratio(n: i64, d: i64) -> filament_exact::Rational {
-    filament_exact::Rational::new(
-        filament_exact::Integer::from(n),
-        filament_exact::Integer::from(d),
-    )
-    .unwrap()
+    fixture_rational(n, d)
 }
 
 fn weighted_nested(valid_half: bool) -> World {
@@ -65,8 +62,11 @@ fn qsl4565_weighted_nested_zero_actions_keep_their_true_weight() {
         &mut crate::route::TestRoot::new().exec(),
     )
     .unwrap();
-    let state0 = system.try_initial().unwrap().remove(0);
-    let actions0 = system.actions(&state0).unwrap().unwrap();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let item = fsl_analyze::exact_probabilistic::ItemExec::new(root.exec(), limits().state_edge_visits);
+    let state0 = system.try_initial(&mut exec).unwrap().remove(0);
+    let actions0 = system.actions(&state0, &mut exec).unwrap().unwrap();
     let a = actions0
         .iter()
         .find(|action| action.identity.operation.contains("edge_a"))
@@ -76,19 +76,19 @@ fn qsl4565_weighted_nested_zero_actions_keep_their_true_weight() {
         .find(|action| action.identity.operation.contains("edge_d"))
         .unwrap();
     let state1 = a.draws[0].successors[0].1.clone();
-    let actions1 = system.actions(&state1).unwrap().unwrap();
+    let actions1 = system.actions(&state1, &mut exec).unwrap().unwrap();
     let b = actions1
         .iter()
         .find(|action| action.identity.operation.contains("edge_b"))
         .unwrap();
-    let binding = fsl_analyze::analyze::claim_binding(&system, world.claim("False"))
+    let binding = fsl_analyze::analyze::claim_binding(&system, world.claim("False"), &item)
         .unwrap()
         .unwrap()
         .reference;
     let key = |state| {
         fsl_replay::model_state_product_key(
             Some(&binding),
-            &system.state_key(state, Default::default()).unwrap().0,
+            &system.state_key(state, Default::default(), &exec).unwrap().0,
         )
         .unwrap()
     };
@@ -204,7 +204,10 @@ fn qsl4565_weighted_nested_zero_actions_keep_their_true_weight() {
         component.zero_weight = Some(fsl_replay::LongRunClassPair {
             value: ratio(1, 2),
             gain: ratio(0, 1),
-            bias: component.bias.clone(),
+            bias: component.bias.iter().map(|row| fsl_replay::ExactProbabilityValue {
+                state: row.state.clone(),
+                value: row.value.fixture_copy(),
+            }).collect(),
             policy,
         });
         let bytes = fsl_replay::write_weighted_long_run_probability_certificate(
@@ -241,14 +244,17 @@ fn qsl4565_distinct_weighted_and_zero_component_biases_preserve_half() {
         &mut crate::route::TestRoot::new().exec(),
     )
     .unwrap();
-    let initial = system.try_initial().unwrap().remove(0);
-    let binding = fsl_analyze::analyze::claim_binding(&system, world.claim("Low"))
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let item = fsl_analyze::exact_probabilistic::ItemExec::new(root.exec(), limits().state_edge_visits);
+    let initial = system.try_initial(&mut exec).unwrap().remove(0);
+    let binding = fsl_analyze::analyze::claim_binding(&system, world.claim("Low"), &item)
         .unwrap()
         .unwrap()
         .reference;
     let key_a = fsl_replay::model_state_product_key(
         Some(&binding),
-        &system.state_key(&initial, Default::default()).unwrap().0,
+        &system.state_key(&initial, Default::default(), &exec).unwrap().0,
     )
     .unwrap();
     for name in ["Low", "High"] {
@@ -440,7 +446,7 @@ fn qsl4565_deadline_document_cannot_censor_an_elapsed_comparison_at_zero() {
     .unwrap();
     base.timed.as_mut().unwrap().form = fsl_replay::TimedProbabilityForm::Deadline;
     assert!(base.targets.is_empty());
-    assert!(base.values.iter().all(|row| row.value.is_zero()));
+    assert!(base.values.iter().all(|row| row.value == ratio(0, 1)));
     document = assemble_probability_proof_document(base, ProofProfile::Exact, vec![]);
     let forged =
         fsl_replay::write_probability_proof_document(&document, limits(), &Cancel::new()).unwrap();

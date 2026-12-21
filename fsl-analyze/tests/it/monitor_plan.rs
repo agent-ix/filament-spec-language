@@ -4,16 +4,17 @@
 
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::TimeSourceKind;
-use filament_exact::{Integer, Rational};
+use filament_exact::Rational;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::monitor_plan::produce;
 use fsl_foundation::{SourceIdentity, Span};
 use fsl_package::CheckedPackage;
 use fsl_replay::{MonitorPlanRefusal, MonitorTarget, TimingObligation, TimingObligationSettings};
+use fsl_replay_base::test_support::prelude::*;
 use fsl_semantics::check::PackageDeclarations;
-use fsl_semantics::source::ModelTimeSource;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;
+use fsl_semantics::source::ModelTimeSource;
 use ix_trace_rs::trace;
 
 use crate::units::Domain;
@@ -27,7 +28,7 @@ pub(crate) const TIME_UNITS: &str = "dimension Time;\n\
     unit step : Time = rational(1, 1) * s;\n";
 
 pub(crate) fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+    fixture_rational(numerator, denominator)
 }
 
 /// The text of a unit holding one timed clause `C` over a `ConfigVersion`,

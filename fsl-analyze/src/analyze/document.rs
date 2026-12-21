@@ -1838,7 +1838,6 @@ impl ResolvedItem {
 }
 
 /// A resolved claim item with its declared name and its candidate outcome.
-#[derive(Clone)]
 pub struct ResolvedClaim {
     /// The item `analyze` takes.
     pub item: ClaimItem,
@@ -7105,6 +7104,7 @@ fn write_run(
     original: Option<&fsl_eval::simulation::model::ReferenceBudget>,
     exec: Option<&EvalContext<'_>>,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
+    let exec = exec.ok_or(AnalyzeDocumentError::Fault)?;
     let mut output_admission = outcome.output_admission;
     let mut records: Vec<TerminalRecord> = outcome.records;
     let mut details: BTreeMap<_, _> = outcome
@@ -7144,7 +7144,7 @@ fn write_run(
         echoes,
         composition_subject,
         original,
-        exec,
+        Some(exec),
         &mut output_admission,
     )?;
     // The base FR-621 writer turns an unlisted certificate-rejection pair
@@ -7217,15 +7217,15 @@ fn write_run(
             ),
             form: "recording_result_preparation",
         };
-        let admitted = match (original, exec) {
-            (Some(original), Some(exec)) => {
+        let admitted = match original {
+            Some(original) => {
                 fsl_replay_base::proof_result::native_prefix_refusal::admit_recording_read_work(
                     original,
                     exec.bounds().cancel(),
                     at,
                 )
             }
-            _ => Err(fsl_replay::NativeProtocolPrefixRefusal::Fault(
+            None => Err(fsl_replay::NativeProtocolPrefixRefusal::Fault(
                 "original recording result preparation controls are unavailable",
             )),
         };
@@ -7391,14 +7391,15 @@ fn write_run(
                 smt_cross_check_disagreement: smt_cross_check_disagreement_note(record),
             },
             Some(&mut output_admission),
-            exec.map(|exec| {
-                fsl_foundation::identity_text::WireLimits::new(exec.bounds(), exec.builder())
-            }),
+            Some(fsl_foundation::identity_text::WireLimits::new(
+                exec.bounds(),
+                exec.builder(),
+            )),
         )?;
         if let Some(native) = native.get(&index) {
             native.write(&mut item);
         }
-        if let Err(error) = hold_item(&mut item, &outcome.graphs, echo) {
+        if let Err(error) = hold_item(&mut item, &outcome.graphs, echo, exec) {
             let AnalyzeDocumentError::Identity(HeldIdentityError::NoGraph(cause)) = error else {
                 return Err(error);
             };
@@ -7419,7 +7420,7 @@ fn write_run(
     let mut simulated_categories = Vec::with_capacity(simulated.len());
     for (written, category) in simulated {
         let mut item = written.clone();
-        if let Err(error) = hold_item(&mut item, &outcome.graphs, None) {
+        if let Err(error) = hold_item(&mut item, &outcome.graphs, None, exec) {
             let AnalyzeDocumentError::Identity(HeldIdentityError::NoGraph(cause)) = error else {
                 return Err(error);
             };
@@ -7763,6 +7764,7 @@ fn hold_item(
     item: &mut Value,
     graphs: &SettlementGraphs<'_>,
     echo: Option<&Echo>,
+    exec: &EvalContext<'_>,
 ) -> Result<(), AnalyzeDocumentError> {
     let dependency = echo.and_then(|echo| echo.dependency.as_deref());
     if let (Some(identity), Value::Object(members)) = (dependency, &mut *item) {
@@ -7785,7 +7787,11 @@ fn hold_item(
     }
     .map_err(|cause| held_identity::HeldIdentityError::NoGraph(cause.clone()))?;
     if let Some(unavailable) = graphs.unavailable_nodes.get(&dependency.map(str::to_owned)) {
-        held_identity::ensure_available(item, unavailable)?;
+        held_identity::ensure_available(item, unavailable, exec.bounds(), exec.builder())
+            .map_err(|error| match error {
+                held_identity::HeldIdentityError::Stopped(stop) => stopped(exec, stop),
+                error => AnalyzeDocumentError::Identity(error),
+            })?;
     }
     // FSpec FR-322 "Scope": a composition item over the request's own
     // package writes the ids of a component slot in the component's graph
@@ -7803,7 +7809,18 @@ fn hold_item(
             })
         })
         .transpose()?;
-    *item = held_identity::hold(item, graph, scope.as_ref(), model)?;
+    *item = held_identity::hold(
+        item,
+        graph,
+        scope.as_ref(),
+        model,
+        exec.bounds(),
+        exec.builder(),
+    )
+    .map_err(|error| match error {
+        held_identity::HeldIdentityError::Stopped(stop) => stopped(exec, stop),
+        error => AnalyzeDocumentError::Identity(error),
+    })?;
     Ok(())
 }
 

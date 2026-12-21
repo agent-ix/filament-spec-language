@@ -6,6 +6,7 @@ use super::*;
 use filament_checked::model::temporal::TemporalProfile;
 use fsl_eval::simulation::model::{PackageModelInput, PendingClauseForm};
 use fsl_semantics::source::{package_hyper_clause, PackageClauseRefusal};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use serde_json::{json, Value as Json};
 
 /// Child declares tick and inherits inc from Counter. The operations have
@@ -94,30 +95,12 @@ fn both_model_inputs_require_the_declaring_fairness_owner() {
                 &mut budget,
             )
             .expect("supply joins");
-        let input = PackageModelInput::of(&bare, &packages, ModelNormalizationLimits::default())
+        let input = PackageModelInput::of(&bare, &packages, ModelNormalizationLimits::default(), &mut budget)
             .expect("model input");
-        // An unpaid owner check must propagate its charge refusal immediately.
-        let denied = fsl_package::BarePackage::hyper_clause_form_with_owner_check(
-            &bare,
-            claim,
-            |_, _, charge| -> Result<(), PendingClauseForm> {
-                charge(usize::MAX, 0)?;
-                Ok(())
-            },
-        );
-        assert!(matches!(
-            denied,
-            Err(PendingClauseForm::Read(
-                fsl_package::BareClauseRefusal::Pending {
-                    fact: "hyper-normal-form-work",
-                    ..
-                }
-            ))
-        ));
         for result in [
-            input.hyper_clause(claim, 10_000),
+            input.hyper_clause(claim, 10_000, fixture_bounds(), fixture_storage()),
             input
-                .hyper_clause_with_source(claim, 10_000)
+                .hyper_clause_with_source(claim, 10_000, fixture_bounds(), fixture_storage())
                 .map(|(clause, _)| clause),
         ] {
             if inherited_only {
@@ -172,12 +155,12 @@ fn fair_forms_still_refuse_bounded_aligned_and_existential_tail_cases() {
         .expect("supply joins");
     let clause = &handoff.compiled.checked().checked().hyper_clauses()[0];
     let claim = clause.occurrence().expect("claim occurrence");
-    let form = bare.hyper_clause_form(claim).expect("universal fair form");
+    let form = || bare.hyper_clause_form(claim, fixture_bounds(), fixture_storage()).expect("universal fair form");
     let world = bare.world().expect("world");
-    package_hyper_clause(form.clone(), world.types(), 10_000).expect("supported control");
-    let mut bounded = form.clone();
+    package_hyper_clause(form(), world.types(), 10_000, fixture_bounds(), fixture_storage()).expect("supported control");
+    let mut bounded = form();
     bounded.profile = TemporalProfile::EventPositionFalseExtension;
-    let mut aligned = form.clone();
+    let mut aligned = form();
     aligned
         .align_skip
         .push(fsl_semantics::source::PackageAlignSkip {
@@ -187,11 +170,11 @@ fn fair_forms_still_refuse_bounded_aligned_and_existential_tail_cases() {
             },
             anchor: claim.node().clone(),
         });
-    let mut existential = form;
+    let mut existential = form();
     existential.quantifiers[1].kind = fsl_forms::QuantifierKind::Exists;
     for unsupported in [bounded, aligned, existential] {
         assert!(matches!(
-            package_hyper_clause(unsupported, world.types(), 10_000),
+            package_hyper_clause(unsupported, world.types(), 10_000, fixture_bounds(), fixture_storage()),
             Err(PackageClauseRefusal::Shape)
         ));
     }

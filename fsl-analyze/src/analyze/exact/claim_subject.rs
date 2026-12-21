@@ -6,11 +6,11 @@
 //! `ClaimBinding`, `StateContext`).
 
 use filament_exact::ObjectReference;
+use fsl_engine_probabilistic::exact_probabilistic::{Fail, ItemExec};
 use fsl_eval::automaton::{ContextActivation, ContextBinding, ContextRoot, StateContext};
 use fsl_eval::simulation::model::{ModelSystem, NoClaimInstances};
 use fsl_eval::simulation::NotSimulated;
 use fsl_replay::{ClaimBinding, ExactProbabilityGraphError};
-use fsl_engine_probabilistic::exact_probabilistic::{Fail, ItemExec};
 use ix_trace_rs::implements;
 
 pub(super) enum ClaimSubjectError {
@@ -104,12 +104,8 @@ pub(super) fn claim_bindings(
             let reference = system
                 .written_reference(object.clone(), instance, exec.bounds(), exec.storage())
                 .map_err(|stop| match exec.fail(stop) {
-                    Fail::Stopped(record) => {
-                        ClaimSubjectError::Stopped(record)
-                    }
-                    Fail::Kernel(stop) => {
-                        ClaimSubjectError::Kernel(stop)
-                    }
+                    Fail::Stopped(record) => ClaimSubjectError::Stopped(record),
+                    Fail::Kernel(stop) => ClaimSubjectError::Kernel(stop),
                 })?
                 .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
             Ok(ClaimBinding {
@@ -313,6 +309,9 @@ mod tests {
         let occurrence = claim.claim().occurrence().expect("an assembled claim");
         let locus = fsl_replay::claim_locus_wire(occurrence).expect("a wire locus");
         let limits = crate::exact_probabilistic::ExactProbLimits::default();
+        let cancel = filament_exact::Cancel::new();
+        let root = crate::test_context::TestRoot::with_cancel(&cancel);
+        let exec = ItemExec::new(root.exec(), u64::MAX);
         let errors = [
             (ExactProbabilityGraphError::Cycle, "cycle-product"),
             (
@@ -332,7 +331,8 @@ mod tests {
             let subject = super::super::SubjectLimits {
                 expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 },
             };
-            let report = super::super::graph_failure_at_claim(error, &limits, subject, Some(claim));
+            let report =
+                super::super::graph_failure_at_claim(error, &limits, subject, Some(claim), exec);
             let super::super::EngineReport::Refused(super::super::Refusal::UnsupportedWithDetail(
                 code,
                 detail,

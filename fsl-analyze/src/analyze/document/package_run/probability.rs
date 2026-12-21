@@ -87,20 +87,16 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
             fsl_package::ProbabilityReadFailure::Form(
                 fsl_package::BareClauseRefusal::Selection(_),
             ) => fault(),
-            fsl_package::ProbabilityReadFailure::Form(
-                fsl_package::BareClauseRefusal::Stopped(stop),
-            ) => self.stopped(stop),
+            fsl_package::ProbabilityReadFailure::Form(fsl_package::BareClauseRefusal::Stopped(
+                stop,
+            )) => self.stopped(stop),
             fsl_package::ProbabilityReadFailure::Preparation(original) => super::input_refusal(
                 fsl_eval::simulation::model::PendingPackageForm::Preparation(Box::new(original)),
             ),
         };
         if probability.evidence == EvidenceKind::Statistical {
             input
-                .probability_claim_policy(
-                    &occurrence,
-                    self.exec.bounds(),
-                    self.exec.builder(),
-                )
+                .probability_claim_policy(&occurrence, self.exec.bounds(), self.exec.builder())
                 .map_err(read_failure)?;
             return Err(PackageRunError::Pending(Box::new(
                 super::PendingPackageFamily {
@@ -112,11 +108,7 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
             )));
         }
         let prepared = input
-            .prepared_probability_claim(
-                &occurrence,
-                self.exec.bounds(),
-                self.exec.builder(),
-            )
+            .prepared_probability_claim(&occurrence, self.exec.bounds(), self.exec.builder())
             .map_err(|original| {
                 super::input_refusal(
                     fsl_eval::simulation::model::PendingPackageForm::Preparation(Box::new(
@@ -126,11 +118,7 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
             })?;
         if prepared.is_none() {
             input
-                .probability_claim_form(
-                    &occurrence,
-                    self.exec.bounds(),
-                    self.exec.builder(),
-                )
+                .probability_claim_form(&occurrence, self.exec.bounds(), self.exec.builder())
                 .map_err(read_failure)?;
             // A readable form must already have its original prepared pair.
             // Pending forms above keep their existing typed refusal.
