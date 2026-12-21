@@ -49,8 +49,7 @@ fn pending_case() -> Case {
 
 fn owner() -> OutputAdmission {
     OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 10_000_000,
-        output_bytes: 16_777_216,
+        projected_nodes: 10_000_000,
     })
 }
 
@@ -295,10 +294,7 @@ fn global_pending_join_keeps_original_stops_and_first_native_denials() {
     assert!(undecided.counterexample().is_none());
     let original_limits = ModelCheckLimits::default();
     request.limits = &original_limits;
-    let mut denied_owner = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 0,
-        output_bytes: 0,
-    });
+    let mut denied_owner = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 });
     let denied = fsl_replay::settle_global_conformance(
         candidate(),
         &request,
@@ -310,7 +306,7 @@ fn global_pending_join_keeps_original_stops_and_first_native_denials() {
         denied.replay_refusal(),
         Some(ReplayRefusal::OutputAdmission(_))
     ));
-    assert_eq!(denied_owner.output_bytes(), 0);
+    assert_eq!(denied_owner.projected_nodes(), 0);
     let mut expansion_certificate = fsl_analyze::model_check::protocol_certificate_request(
         case.subject("P"),
         &crate::route::TestRoot::with_cancel(&cancel).exec(),

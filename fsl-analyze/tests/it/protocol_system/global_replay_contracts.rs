@@ -910,20 +910,16 @@ fn independent_pending_scan_preserves_positive_state_and_output_limits_on_both_r
                     .prefix
                     .is_empty());
 
-                let mut denied = OutputAdmission::new(OutputAdmissionLimits {
-                    work_units: 1,
-                    output_bytes: 1,
-                });
+                let mut denied = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 1 });
                 assert!(matches!(
                     check_global_conformance_pending(&original, &mut denied, &mut TestRoot::new().exec()),
-                    Err(ReplayRefusal::OutputAdmission(OutputAdmissionFailure::OutputBytes {
+                    Err(ReplayRefusal::OutputAdmission(OutputAdmissionFailure::ProjectedNodes {
                         limit: 1,
                         consumed: 0,
                         requested,
                     })) if requested > 1
                 ));
-                assert_eq!(denied.output_bytes(), 0);
-                assert_eq!(denied.work_units(), 0);
+                assert_eq!(denied.projected_nodes(), 0);
 
                 limits.limits.max_states = 1;
                 let bounded = request(&checked.subject, &selected, &limits);
@@ -944,7 +940,7 @@ fn independent_pending_scan_preserves_positive_state_and_output_limits_on_both_r
                         }),
                     }
                 ));
-                assert_eq!(output.work_units(), 1);
+                assert_eq!(output.projected_nodes(), 1);
             }
         },
     );

@@ -1216,11 +1216,12 @@ fn replay_both(
     )
     .expect("emission");
     let admitted = crate::protocol_projection::admitted(&fixture.checked, PACKAGE, &fixture.model);
+    let budget = V2ReadLimits::fixture().native_join_budget();
     let identities = fsl_package::identity_rows(
         &emission,
         &admitted,
-        fixture_bounds(),
-        fixture_storage(),
+        budget.bounds(),
+        budget.storage(),
     )
     .expect("identity rows")
     .to_bytes(&admitted, fixture_bounds(), fixture_storage())
@@ -1228,8 +1229,8 @@ fn replay_both(
     let equality = fsl_package::equality_witness(
         &emission,
         &admitted,
-        fixture_bounds(),
-        fixture_storage(),
+        budget.bounds(),
+        budget.storage(),
     )
     .expect("equality rows")
     .to_bytes(&admitted, fixture_bounds(), fixture_storage())

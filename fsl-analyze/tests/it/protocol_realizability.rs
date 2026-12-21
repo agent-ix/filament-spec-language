@@ -1843,7 +1843,7 @@ fn realizability_settles_over_activation_on_each() {
     );
     let mut request = fixture.request(64);
     request.strategy_profile = Some("bounded".to_owned());
-    // A generous finite output allowance keeps this activation fixture focused
+    // A generous finite projected-node allowance keeps this activation fixture focused
     // on the arena result.
     let outcome = fixture.decide_needing_output(request, 59_000_000);
     assert!(

@@ -1726,10 +1726,10 @@ mod tests {
         )
         .expect("supplied node key renders within fixture bounds");
         let required_universe =
-            UniverseId::construct(required.clone(), fixture.bounds(), fixture.storage())
+            UniverseId::construct(required, fixture.bounds(), fixture.storage())
                 .expect("the required universe is bounded");
         let supplied_universe =
-            UniverseId::construct(supplied.clone(), fixture.bounds(), fixture.storage())
+            UniverseId::construct(supplied, fixture.bounds(), fixture.storage())
                 .expect("the supplied universe is bounded");
         let refusal = Arc::new(ClauseOutcome::KernelRefused(Refusal::ForeignReference {
             required: required_universe,
