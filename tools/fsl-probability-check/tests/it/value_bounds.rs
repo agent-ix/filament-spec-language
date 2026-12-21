@@ -637,7 +637,9 @@ fn a_partial_lower_checked_over_its_named_states_refuses_a_false_document() {
 fn partial_chain(value: Rational) -> (Vec<Value>, AnalysisSettlement) {
     let mut limits = ExactProbLimits::default();
     limits.model.limits.max_states = 2;
-    let comparison_stop = std::cell::RefCell::new(None);
+    let comparison_stop: std::cell::RefCell<
+        Option<filament_exact::Outcome<std::cmp::Ordering>>,
+    > = std::cell::RefCell::new(None);
     let result = requests_offering(
         &link_under_even(">=", "rational(2,5)"),
         SNAPSHOT,
@@ -1367,7 +1369,9 @@ fn state_predicate_and_bounded_fair_bounds_keep_their_ranking_rules() {
 fn a_partial_lower_the_analyzer_writes_over_a_whole_graph_ranks_its_named_states() {
     let mut limits = ExactProbLimits::default();
     limits.model.limits.max_states = 3;
-    let comparison_stop = std::cell::RefCell::new(None);
+    let comparison_stop: std::cell::RefCell<
+        Option<filament_exact::Outcome<std::cmp::Ordering>>,
+    > = std::cell::RefCell::new(None);
     let (requests, settlement) = requests_offering(
         &acyclic("rational(2,5)", true),
         SNAPSHOT,
