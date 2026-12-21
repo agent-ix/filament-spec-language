@@ -3,7 +3,8 @@
 
 use super::*;
 use crate::{IdentityFileRefusal, NativeRowError, NativeRowErrorCode, ReadIdentityRows};
-use filament_contract_model::{NativeJoinBudget, SelectedExactIdentities};
+use filament_contract_model::SelectedExactIdentities;
+use filament_exact::{Bounds, StorageBudget, StorageClass};
 use filament_semantic_value::checking::CheckMode;
 
 fn fixture() -> (Emission, Arc<filament_contract_model::CheckedPackageV2>) {
@@ -24,12 +25,8 @@ fn fixture() -> (Emission, Arc<filament_contract_model::CheckedPackageV2>) {
     (emission, admitted)
 }
 
-fn ample() -> NativeJoinBudget {
-    NativeJoinBudget::new(1_000_000_000, 1_000_000_000)
-}
-
-fn ledger(owner: &NativeJoinBudget) -> fsl_package_base::NativeLedger<'_> {
-    fsl_package_base::NativeLedger::of(owner).expect("an empty reservation is admitted")
+fn ledger<'a>(bounds: &'a Bounds, storage: &'a StorageBudget) -> fsl_package_base::NativeLedger<'a> {
+    fsl_package_base::NativeLedger::new(bounds, storage).expect("an empty reservation is admitted")
 }
 
 fn adapter_error(error: IdentityFileRefusal) -> NativeRowError {
@@ -44,18 +41,19 @@ fn adapter_error(error: IdentityFileRefusal) -> NativeRowError {
 fn authentic_identity_rows_preserve_native_values() {
     let (bounds, storage) = crate::emit::tests::execution();
     let (emission, package) = fixture();
-    let mut phases = ample();
     let (declarations, fields) =
-        crate::emit::identity_rows::identity_input_rows(&emission, &mut ledger(&phases))
+        crate::emit::identity_rows::identity_input_rows(&emission, &mut ledger(&bounds, &storage))
             .expect("producer inputs");
     let joined =
-        SelectedExactIdentities::from_stage_rows(&package, declarations, fields, &mut phases)
+        SelectedExactIdentities::from_stage_rows_bounded(
+            &package, declarations, fields, &bounds, &storage,
+        )
             .expect("one actual native join");
     let expected = crate::emit::identity_rows::identity_output_rows(
         &emission,
         &package,
         &joined,
-        &mut ledger(&phases),
+        &mut ledger(&bounds, &storage),
     )
     .expect("post-join owned output");
     let actual = crate::emit::identity_rows::identity_rows(&emission, &package, &bounds, &storage)
@@ -121,7 +119,7 @@ fn authentic_identity_rows_preserve_native_values() {
         .expect("native record and union joins");
     for row in actual.source_records() {
         let projected = package
-            .project_exact_type(&row.structural_node, &selected, &mut ample())
+            .project_exact_type_bounded(&row.structural_node, &selected, &bounds, &storage)
             .expect("actual native record projection");
         assert_eq!(projected.source_record_view(), Some(row));
         assert_eq!(
@@ -131,7 +129,7 @@ fn authentic_identity_rows_preserve_native_values() {
     }
     for row in actual.source_unions() {
         let projected = package
-            .project_exact_type(&row.structural_node, &selected, &mut ample())
+            .project_exact_type_bounded(&row.structural_node, &selected, &bounds, &storage)
             .expect("actual native union projection");
         assert_eq!(
             projected.value_type(),
@@ -172,14 +170,17 @@ fn identity_rows_without_storage_refuse_without_allocating() {
 #[trace("TC-1331", "FR-531-AC-33")]
 fn denied_identity_output_copies_do_not_allocate_payloads_or_diagnostics() {
     let (emission, package) = fixture();
+    let (bounds, storage) = execution();
     let (declarations, fields) =
-        crate::emit::identity_rows::identity_input_rows(&emission, &mut ledger(&ample()))
+        crate::emit::identity_rows::identity_input_rows(&emission, &mut ledger(&bounds, &storage))
             .expect("real producer inputs");
     let joined =
-        SelectedExactIdentities::from_stage_rows(&package, declarations, fields, &mut ample())
+        SelectedExactIdentities::from_stage_rows_bounded(
+            &package, declarations, fields, &bounds, &storage,
+        )
             .expect("actual native join");
-    let owner = crate::emit::tests::no_storage();
-    let mut budget = ledger(&owner);
+    let owner = StorageBudget::new(StorageClass::Workspace, 0);
+    let mut budget = ledger(&bounds, &owner);
     let _ = allocation_counter::measure(|| {});
     let mut result = None;
     let observed = allocation_counter::measure(|| {
@@ -492,16 +493,18 @@ fn source_record_and_union_copies_without_storage_refuse_without_allocating() {
     use crate::emit::identity_rows::{copy_source_record, copy_source_union};
     use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
     let (emission, _) = fixture();
+    let (bounds, storage) = execution();
     let locus = NativeJoinLocus {
         source: NativeJoinLocusSource::AdapterRow(0),
         form: "identity_record_output",
     };
     let record = &emission.selected_source_record_rows()[0];
     let union = &emission.selected_source_union_rows()[0];
-    copy_source_record(record, &mut ledger(&ample()), locus).expect("a genuine record copies");
-    copy_source_union(union, &mut ledger(&ample()), locus).expect("a genuine union copies");
-    let owner = crate::emit::tests::no_storage();
-    let mut budget = ledger(&owner);
+    copy_source_record(record, &mut ledger(&bounds, &storage), locus)
+        .expect("a genuine record copies");
+    copy_source_union(union, &mut ledger(&bounds, &storage), locus).expect("a genuine union copies");
+    let owner = StorageBudget::new(StorageClass::Workspace, 0);
+    let mut budget = ledger(&bounds, &owner);
     let _ = allocation_counter::measure(|| {});
     let mut refused = None;
     let observed = allocation_counter::measure(|| {
@@ -524,8 +527,8 @@ fn source_record_and_union_copies_without_storage_refuse_without_allocating() {
 #[test]
 #[trace("TC-1331", "FR-531-AC-31")]
 fn sparse_producer_input_selection_keeps_its_retained_field_index() {
-
     let (mut emission, _) = fixture();
+    let (bounds, storage) = execution();
     let (_, selected_fields) = fsl_package_base::internal::emission_identity_selection(&emission);
     let original_index = selected_fields
         .iter()
@@ -541,14 +544,15 @@ fn sparse_producer_input_selection_keeps_its_retained_field_index() {
         vec![original_index],
     );
     let (declarations, fields) =
-        crate::emit::identity_rows::identity_input_rows(&emission, &mut ledger(&ample()))
+        crate::emit::identity_rows::identity_input_rows(&emission, &mut ledger(&bounds, &storage))
             .expect("the original retained field copies");
     assert!(declarations.is_empty());
     assert_eq!(fields, vec![expected]);
+    let empty = StorageBudget::new(StorageClass::Workspace, 0);
     let refusal = adapter_error(
         crate::emit::identity_rows::identity_input_rows(
             &emission,
-            &mut ledger(&crate::emit::tests::no_storage()),
+            &mut ledger(&bounds, &empty),
         )
         .expect_err("no storage admits no field row"),
     );
