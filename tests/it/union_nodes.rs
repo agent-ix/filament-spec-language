@@ -124,6 +124,8 @@ fn a_claim_inside_a_case_arm_is_requested_as_a_value_validity_item() {
         unit,
         Vec::new(),
         Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the unit assembles")
     .check(

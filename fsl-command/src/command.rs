@@ -6941,8 +6941,10 @@ fn prepare_run_bytes_with_sources(
         tl::decode(member)?;
     }
     if let Some(member) = &request.model_based_test {
-        let bounds =
-            fsl_replay_spine::route::route_bounds(overrides::item_limits(overrides).value, cancel);
+        let bounds = fsl_replay_spine::route::route_bounds(
+            overrides::item_limits(overrides).value,
+            cancel,
+        );
         let ctx =
             fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         model_based_test::decode(member, ctx.bounds(), ctx.builder()).map_err(
@@ -7357,13 +7359,15 @@ fn prepare_complete_run(
                 reason: "call and clause are mutually exclusive".to_owned(),
             });
         }
+        let value_limits =
+            overrides.value_limits_over(fsl_replay_base::limits::default_value_limits());
         let request = clause::read(
             intake,
             request,
             clause,
             source,
             stage_limits,
-            overrides.value_limits_over(fsl_replay_base::limits::default_value_limits()),
+            value_limits,
             observation_override,
         )?;
         let sources = crate::Sources::from_sources(intake.sources.iter().cloned());

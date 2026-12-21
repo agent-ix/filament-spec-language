@@ -200,8 +200,14 @@ mod tests {
         let model = include_bytes!(
             "../../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json"
         );
-        let packages =
-            fsl_model_intake::package_input([model.as_slice()]).expect("the Link model admits");
+        let root = crate::test_context::TestRoot::new();
+        let context = root.exec();
+        let packages = fsl_model_intake::package_input(
+            [model.as_slice()],
+            context.bounds(),
+            context.builder(),
+        )
+        .expect("the Link model admits");
         let text = format!(
             "{}\nprobabilistic Likely using ev on M over (m: M::Msg) under Even on origin \
              {{ probability >= 0.9 [ eventually[0,2] holds(m.delivered) ] }}",
@@ -226,7 +232,7 @@ mod tests {
         )
         .expect("the Link claim parses")
         .into_value();
-        let models = select(&parsed, &packages, spine.model, &cancel)
+        let models = select(&parsed, &packages, spine.model, context.bounds(), context.builder())
             .expect("the Link model is selected")
             .into_value();
         check(
@@ -236,7 +242,8 @@ mod tests {
                 &models,
                 &DependencyInput::default(),
                 spine,
-                &cancel,
+                context.bounds(),
+                context.builder(),
             ),
         )
         .expect("the Link claim checks")
@@ -244,11 +251,22 @@ mod tests {
     }
 
     fn reference(key: &str) -> ObjectReference {
-        ObjectReference::new(
+        let root = crate::test_context::TestRoot::new();
+        let context = root.exec();
+        let object = filament_exact::ObjectId::construct(
+            key.to_owned(),
+            context.bounds(),
+            context.builder(),
+        )
+        .expect("an object key");
+        ObjectReference::construct(
             crate::test_ids::universe_id([1]),
             crate::test_ids::effective_id([2]),
-            filament_exact::ObjectId::new(key).expect("a key"),
+            object,
+            context.bounds(),
+            context.builder(),
         )
+        .expect("a bounded reference")
     }
 
     #[test]
@@ -330,9 +348,10 @@ mod tests {
         for (error, form) in errors {
             let subject = super::super::SubjectLimits {
                 expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 },
+                meter: exec.bounds().limits(),
             };
             let report =
-                super::super::graph_failure_at_claim(error, &limits, subject, Some(claim), exec);
+                super::super::graph_failure_at_claim(error, &limits, subject, Some(claim), &exec);
             let super::super::EngineReport::Refused(super::super::Refusal::UnsupportedWithDetail(
                 code,
                 detail,
@@ -358,8 +377,11 @@ mod tests {
         let claim = *claim;
         let occurrence = claim.claim().occurrence().expect("an assembled claim");
         let locus = fsl_replay::claim_locus_wire(occurrence).expect("a wire locus");
+        let root = crate::test_context::TestRoot::new();
+        let context = root.exec();
         let subject = super::super::SubjectLimits {
             expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 },
+            meter: context.bounds().limits(),
         };
         let report = super::super::bounded_monitor_failure(
             fsl_eval::automaton::QualifiedBoundedError::Translation(
@@ -369,6 +391,7 @@ mod tests {
             ),
             subject,
             claim,
+            &context,
         );
         let super::super::EngineReport::Refused(super::super::Refusal::UnsupportedWithDetail(
             code,

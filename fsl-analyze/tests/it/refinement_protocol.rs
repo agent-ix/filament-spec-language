@@ -676,7 +676,7 @@ fn a_direct_protocol_check_stops_at_the_retained_allowance() {
         Some(4_294_967_296)
     );
     assert_eq!(fsl_replay::value_check::DEFAULT_MAX_CASES, 1_048_576);
-    fsl_replay::refinement::protocol_bound_replay_retained(protocol, 1);
+    fsl_replay::refinement::protocol_bound_replay_retained(protocol, 1, &Cancel::new());
     let initial = systems
         .concrete
         .initial_states(&crate::route::TestRoot::new().exec())
@@ -698,7 +698,7 @@ fn a_direct_protocol_check_stops_at_the_retained_allowance() {
         "{verdict:?}"
     );
     // The replay stores the root it queues, so one byte stops it there.
-    fsl_replay::refinement::protocol_bound_replay_retained(protocol, 1);
+    fsl_replay::refinement::protocol_bound_replay_retained(protocol, 1, &Cancel::new());
     let retained = fsl_replay::refinement::protocol_replay_retained(protocol);
     let bounded_replay_cancel = Cancel::new();
     let bounded_replay_root = TestRoot::with_cancel(&bounded_replay_cancel);
@@ -709,7 +709,11 @@ fn a_direct_protocol_check_stops_at_the_retained_allowance() {
         replay_protocol_assumption_witness(&bounded_replay, witness, &mut bounded_replay_exec).expect("the replay settles"),
         ProtocolAssumptionReplaySettlement::Stopped(actual) if actual == reached
     ));
-    fsl_replay::refinement::protocol_bound_replay_retained(protocol, 4_294_967_296);
+    fsl_replay::refinement::protocol_bound_replay_retained(
+        protocol,
+        4_294_967_296,
+        &Cancel::new(),
+    );
     let retained = fsl_replay::refinement::protocol_replay_retained(protocol);
     let bounded_replay_cancel = Cancel::new();
     let bounded_replay_root = TestRoot::with_cancel(&bounded_replay_cancel);
@@ -815,7 +819,7 @@ fn a_witness_replay_over_a_non_empty_initial_closure_stops_at_the_retained_allow
         value: bound,
     };
     // The root alone is more than one byte.
-    fsl_replay::refinement::protocol_bound_replay_retained(protocol, 1);
+    fsl_replay::refinement::protocol_bound_replay_retained(protocol, 1, &Cancel::new());
     let retained = fsl_replay::refinement::protocol_replay_retained(protocol);
     let bounded_replay_cancel = Cancel::new();
     let bounded_replay_root = TestRoot::with_cancel(&bounded_replay_cancel);
@@ -829,7 +833,7 @@ fn a_witness_replay_over_a_non_empty_initial_closure_stops_at_the_retained_allow
     ));
     // The root fits exactly; the closure's successor does not.
     let allowance = node_bytes(&root_key);
-    fsl_replay::refinement::protocol_bound_replay_retained(protocol, allowance);
+    fsl_replay::refinement::protocol_bound_replay_retained(protocol, allowance, &Cancel::new());
     let retained = fsl_replay::refinement::protocol_replay_retained(protocol);
     let bounded_replay_cancel = Cancel::new();
     let bounded_replay_root = TestRoot::with_cancel(&bounded_replay_cancel);
@@ -847,7 +851,11 @@ fn a_witness_replay_over_a_non_empty_initial_closure_stops_at_the_retained_allow
         Some(allowance)
     );
     // Under the default allowance the closure is stored whole.
-    fsl_replay::refinement::protocol_bound_replay_retained(protocol, 4_294_967_296);
+    fsl_replay::refinement::protocol_bound_replay_retained(
+        protocol,
+        4_294_967_296,
+        &Cancel::new(),
+    );
     let retained = fsl_replay::refinement::protocol_replay_retained(protocol);
     let bounded_replay_cancel = Cancel::new();
     let bounded_replay_root = TestRoot::with_cancel(&bounded_replay_cancel);
@@ -3564,7 +3572,7 @@ fn counter_value(state: &fsl_semantics::model::state::ModelState) -> i64 {
         .next()
         .and_then(|object| object.fields.get(&key(SPEC, "Counter/value")))
         .expect("the abstract counter value is present");
-    match value {
+    match value.as_ref() {
         filament_exact::Value::Integer(value) => value.fixture_to_string().parse().expect("small integer"),
         other => panic!("integer counter value, got {other:?}"),
     }

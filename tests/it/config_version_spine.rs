@@ -278,8 +278,8 @@ fn parent_order_decision_path(
         fixture.bounds(),
         fixture.storage(),
     )
-        .expect("the selected model admits")
-        .into_value();
+    .expect("the selected model admits")
+    .into_value();
     let checked = check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -343,8 +343,12 @@ fn rename_identity(value: &mut Value, old: &str, new: &str) {
 
 fn emitted_model_bytes(document: &Value) -> Vec<u8> {
     let input = serde_json::to_vec(document).expect("the model fixture is JSON");
-    let packages = fsl_model_intake::package_input([input.as_slice()])
-        .expect("the mutated domain package is keyed by its declared identity");
+    let packages = fsl_model_intake::package_input(
+        [input.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the mutated domain package is keyed by its declared identity");
     crate::support::front_end::emitted(
         spine::unit_identity(),
         "spine-unit.native",
@@ -1734,7 +1738,12 @@ fn tc_469_step_6_the_emitted_package_admits_via_i04() {
         spine::unit_identity(),
         "spine-unit.native",
         unit.as_bytes(),
-        &fsl_model_intake::package_input([spine::DOMAIN_PACKAGE.as_bytes()]).unwrap(),
+        &fsl_model_intake::package_input(
+            [spine::DOMAIN_PACKAGE.as_bytes()],
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .unwrap(),
         &fsl_replay::spine::DependencyInput::default(),
     )
     .expect("the FR-108 unit compiles");

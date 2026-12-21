@@ -610,7 +610,12 @@ fn assert_package_only_progressed(ws: &Workspace, source: &Run, trace: &Value) {
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
     let window = fsl_eval::temporal::TimestampedTrace::admit_progressed(
-        &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&evaluator_clause),
+        &fsl_eval::temporal::evidence::ClauseFacts::of_checked(
+            &evaluator_clause,
+            exec.bounds(),
+            exec.builder(),
+        )
+        .expect("the checked clause facts fit the route bounds"),
         observations,
         fsl_eval::temporal::SampleProgress {
             watermark: 3,

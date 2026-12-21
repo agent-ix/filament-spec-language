@@ -32,10 +32,14 @@ fn checked(source_text: &str) -> CheckedPackage {
     .expect("S1 reads the source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the source");
-    let model_packages = fsl_model_intake::package_input([include_bytes!(
-        "../../../fixtures/package-facade/verification-plan-model.semantic-ir.json"
+    let model_packages = fsl_model_intake::package_input(
+        [include_bytes!(
+            "../../../fixtures/package-facade/verification-plan-model.semantic-ir.json"
+        )
+        .as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
-    .as_slice()])
     .expect("the selected model package is admitted");
     let models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
@@ -51,6 +55,8 @@ fn checked(source_text: &str) -> CheckedPackage {
         unit,
         models,
         Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the unit assembles");
     CheckedPackage::link(

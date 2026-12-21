@@ -29,9 +29,18 @@ fn checked(source: &str, package: Option<&[u8]>) -> CheckedPackage {
     assert_eq!(parsed.diagnostics(), []);
     let unit = fsl_forms::build_unit(&parsed).expect("the forms build");
     let packages: ModelPackageInput = match package {
-        Some(bytes) => fsl_model_intake::package_input([bytes]).expect("the model package admits"),
-        None => fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
-            .expect("empty models admit"),
+        Some(bytes) => fsl_model_intake::package_input(
+            [bytes],
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("the model package admits"),
+        None => fsl_model_intake::package_input(
+            std::iter::empty::<&[u8]>(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("empty models admit"),
     };
     let admitted = admit_unit(
         &unit.selections().models,
@@ -47,6 +56,8 @@ fn checked(source: &str, package: Option<&[u8]>) -> CheckedPackage {
         unit,
         admitted,
         Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the package assembles");
     let graph = declarations

@@ -21,12 +21,14 @@ fn integer_text(value: &Integer) -> String {
         .to_owned()
 }
 
-fn checked_source(digital: bool) -> (ModelTimeSource, progress::ClaimOccurrence) {
-    let packages = fsl_model_intake::package_input([include_bytes!(concat!(
+fn checked_source(digital: bool) -> (fsl_replay::spine::CheckedUnit, progress::ClaimOccurrence) {
+    let root = crate::test_context::TestRoot::new();
+    let context = root.exec();
+    let packages = package_input([include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../examples/config-version/model.semantic-ir.json"
     ))
-    .as_slice()])
+    .as_slice()], context.bounds(), context.builder())
     .unwrap();
     let time = if digital {
         "time M tick M::ConfigVersion::attemptUpdate period 2 ms unit ms;"
@@ -61,7 +63,7 @@ fn checked_source(digital: bool) -> (ModelTimeSource, progress::ClaimOccurrence)
     .map_err(|_| "parse")
     .unwrap()
     .into_value();
-    let admitted = select(&parsed, &packages, limits.model, &cancel)
+    let admitted = select(&parsed, &packages, limits.model, context.bounds(), context.builder())
         .map_err(|_| "model admission")
         .unwrap()
         .into_value();
@@ -72,17 +74,17 @@ fn checked_source(digital: bool) -> (ModelTimeSource, progress::ClaimOccurrence)
             &admitted,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            context.bounds(),
+            context.builder(),
         ),
     )
     .map_err(|_| "check")
     .unwrap()
     .into_value();
     assert_eq!(unit.package().checker_record().time_sources().len(), 1);
-    let graph = unit.package().checker_record();
-    let clause = &graph.checked().temporal_clauses()[0];
+    let clause = &unit.package().checker_record().checked().temporal_clauses()[0];
     (
-        graph.time_sources()[0].clone(),
+        unit,
         progress::ClaimOccurrence::new(
             progress::NodeIdentity::from_key(
                 clause.identity().clone(),
@@ -162,7 +164,8 @@ fn source_field_component_checks_use_original_checked_dense_and_tick_facts() {
     let selected_source = Identity::new("source:events");
     let clock = clock::Selection::new(Identity::new("clock:events"), Identity::new("1"));
     for digital in [false, true] {
-        let (source, claim) = checked_source(digital);
+        let (unit, claim) = checked_source(digital);
+        let source = &unit.package().checker_record().time_sources()[0];
         let original = row(&source, claim);
         assert_eq!(
             check_component_labels(&source, &original, &selected_source, &clock),
@@ -220,7 +223,8 @@ fn source_field_component_checks_use_original_checked_dense_and_tick_facts() {
             progress::TimeSource::Dense
         } else {
             {
-                let (source, claim) = checked_source(true);
+                let (unit, claim) = checked_source(true);
+                let source = &unit.package().checker_record().time_sources()[0];
                 row(&source, claim).source
             }
         };

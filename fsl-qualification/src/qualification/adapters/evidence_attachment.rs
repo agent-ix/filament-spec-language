@@ -62,10 +62,7 @@ pub(super) fn execute(
     let source = RawSourceRef::new("qualification", file.path.as_str())
         .map_err(|error| Failure::decode(&file.path, error))?;
     let bounds = fsl_replay_spine::route::route_bounds(limits.value, cancel);
-    let exec = fsl_replay_spine::route::route_ctx(
-        &bounds,
-        filament_eval::StorageLimits::default(),
-    );
+    let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let mut output = OutputAdmission::new(OutputAdmissionLimits {
         work_units: super::OUTPUT_WORK_UNITS,
         output_bytes: fsl_package_base::internal::emit_limit_values(&limits.spine.package.emit()).0,
@@ -132,7 +129,10 @@ pub(super) fn execute(
             }
         },
     )
-    .map_err(|error| Failure::decode(&request.path, error))?
+    .map_err(|error| match error.cause {
+        fsl_command::command::RunCause::NativeStop(stop) => super::kernel_stop_failure(&exec, stop),
+        cause => Failure::decode(&request.path, format!("{cause:?}")),
+    })?
 }
 
 struct Comparison<'a, 'b> {
@@ -149,6 +149,7 @@ impl Comparison<'_, '_> {
             cause: Some(pair.cause()),
             pointer: self.path.to_owned(),
             message: format!("attachment comparison output: {error:?}"),
+            stopped: None,
         }
     }
 
