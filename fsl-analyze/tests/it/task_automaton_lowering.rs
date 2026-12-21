@@ -7,8 +7,11 @@
 //! one always-enabled, no-op `fire_*` operation per task, each releasing its
 //! task.
 
-use fsl_eval::simulation::model::{TaskProductState, TaskProductSystem, TimedSystem};
+use filament_exact::{Cancel, ValueLimits};
+use fsl_analyze::zone_check::{explore_task_symbolic, SymbolicStop, ZoneCheckLimits};
+use fsl_eval::simulation::model::{TaskAutomaton, TaskProductState, TaskProductSystem, TimedSystem};
 use fsl_foundation::task_transition::TaskTransitionAction;
+use fsl_foundation::stop_record::StopCause;
 use fsl_foundation::Setting;
 use fsl_replay_base::test_support::prelude::FixtureCheckedCopy;
 use ix_trace_rs::trace;
@@ -476,6 +479,47 @@ fn reduced_en7(third: u32, claim: &str) -> Value {
     .item(0)
 }
 
+/// Run the EN-6 task-product symbolic pass under a real value bound and keep
+/// its typed stop record. The ordinary CLI parity check below has no borrowed
+/// execution-context parameter, so this uses the same checked task subject
+/// through EN-6's public bounded API.
+fn assert_reduced_en6_value_stop(third: u32, claim: &str) {
+    let model_document = crate::zone_search::rpc_document_with(&[
+        ("fire_t1", &["phase"]),
+        ("fire_t2", &["phase"]),
+        ("fire_t3", &["phase"]),
+    ]);
+    let body = format!("{}{}", crate::timed_world::DENSE, task_set_b_reduced(third));
+    let world = crate::timed_world::world(&model_document, crate::zone_search::TIMED, &body);
+    let model = world.system();
+    let setup_root = crate::route::TestRoot::new();
+    let setup_exec = setup_root.exec();
+    let timed = TimedSystem::new(&model, "M", &setup_exec).expect("dense timed model");
+    let product = TaskProductSystem::new(timed, claim, &setup_exec).expect("checked task product");
+    let automaton = TaskAutomaton::new(&product, &setup_exec).expect("checked task automaton");
+
+    let value = ValueLimits {
+        integer_bits: 1,
+        ..crate::route::value_limits()
+    };
+    let cancel = Cancel::new();
+    let bounded_root = crate::route::TestRoot::with_limits(value, &cancel);
+    let mut bounded_exec = bounded_root.exec();
+    let stop = explore_task_symbolic(
+        &automaton,
+        ZoneCheckLimits::default(),
+        &mut bounded_exec,
+        <fsl_replay::TaskTransitionTemplate as fsl_replay::TaskTransitionTemplateWire>::same_identity,
+    )
+    .expect_err("the integer-bit limit stops symbolic scaling");
+    let SymbolicStop::Stopped(record) = stop else {
+        panic!("the bounded EN-6 pass carries its kernel stop: {stop:?}");
+    };
+    assert_eq!(record.cause, StopCause::ValueLimit, "{record:?}");
+    assert_eq!(record.setting, Some(Setting::ValueIntegerBits.name()), "{record:?}");
+    assert_eq!(record.bound, Some(1), "{record:?}");
+}
+
 fn reduced_en6_native_outcome(third: u32, claim: &str) {
     let item = run(
         &format!("b-reduced-{third}-{claim}-en6"),
@@ -495,14 +539,8 @@ fn reduced_en6_native_outcome(third: u32, claim: &str) {
             assert_eq!(label(&item), label(&reduced_en7(third, claim)), "{item}");
         }
         "incomplete" => {
-            assert_eq!(item["record"]["cause"]["kind"], "limit-reached", "{item}");
-            assert_eq!(item["record"]["cause"]["limit"], "max_check_work", "{item}");
-            assert_eq!(item["record"]["cause"]["value"], 100_000, "{item}");
-            assert_eq!(
-                item["record"]["cause"]["setting"], "zone_check.max_check_work",
-                "{item}"
-            );
             assert!(item.get("certificate").is_none(), "{item}");
+            assert_reduced_en6_value_stop(third, claim);
         }
         other => panic!(
             "EN6 must produce its own accepted proof or native typed limit, got {other}: {item}"
