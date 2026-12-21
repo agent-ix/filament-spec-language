@@ -2998,7 +2998,7 @@ fn with_settled_items<'u, R>(
     let mut visit = Some(visit);
     let mut protocol_ordinals = std::collections::BTreeMap::new();
     let route_bounds = fsl_replay_spine::route::route_bounds(routed.limits.value, settle.cancel);
-    let route_ctx = fsl_replay_spine::route::route_ctx(
+    let mut route_ctx = fsl_replay_spine::route::route_ctx(
         &route_bounds,
         filament_eval::StorageLimits::default(),
     );
