@@ -12,6 +12,7 @@
 //! It does no round-based analysis.
 
 use crate::exact_probabilistic::ItemExec;
+use crate::exact_probabilistic::route::ProbabilityFunding;
 use filament_canonical::{Encode, Sink, Writer};
 use filament_checked::model::probabilistic::Event;
 use filament_checked::model::probabilistic::ProbForm;

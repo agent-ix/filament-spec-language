@@ -50,15 +50,22 @@ pub(super) fn admit<'a>(
         return Err(premise());
     }
     let limits = &request.limits;
-    let source = match kernel::source(
-        system,
-        timed,
-        claim.subject(),
-        limits,
-        cancel,
-        exec,
-        candidate::NativeProbabilityOperations,
-    ) {
+    let source_result = {
+        let operations = candidate::NativeProbabilityOperations;
+        let mut admission = crate::exact_probabilistic::route::ProbabilityOperations::admission(
+            &operations,
+            exec,
+        );
+        kernel::source(
+            system,
+            timed,
+            claim.subject(),
+            limits,
+            &mut admission,
+            operations,
+        )
+    };
+    let source = match source_result {
         Ok(source) => source,
         Err(BuildError::OutsideStage) => return Err(premise()),
         Err(error) => return Err(Box::new(build_error(error, subject, exec))),

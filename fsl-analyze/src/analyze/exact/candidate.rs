@@ -36,13 +36,18 @@ mod private_probability_scenarios;
 pub(super) struct NativeProbabilityOperations;
 
 impl crate::exact_probabilistic::route::ProbabilityOperations for NativeProbabilityOperations {
-    type Admission<'borrow, 'ctx> = NativeProbabilityAdmission<'borrow, 'ctx>;
+    type Admission<'borrow, 'ctx> = NativeProbabilityAdmission<'borrow, 'ctx>
+    where
+        'ctx: 'borrow;
 
     #[implements("FR-204-AC-45")]
     fn admission<'borrow, 'ctx>(
         &self,
         item: &'borrow mut ItemExec<'ctx>,
-    ) -> Self::Admission<'borrow, 'ctx> {
+    ) -> Self::Admission<'borrow, 'ctx>
+    where
+        'ctx: 'borrow,
+    {
         NativeProbabilityAdmission::new(item)
     }
 }
@@ -626,7 +631,7 @@ pub(super) fn values(
             }
         }
     }
-    sort(&mut rows, |row| &row.state, budget.item())?;
+    sort(&mut rows, |row| &row.state, budget.item().cancel())?;
     let mut unique = Vec::with_capacity(rows.len());
     for row in rows {
         if let Some(previous) = unique.last() {
@@ -701,7 +706,7 @@ pub(super) fn positive_infinity_values(
             }
         }
     }
-    sort(&mut keys, |key| key, budget.item())?;
+    sort(&mut keys, |key| key, budget.item().cancel())?;
     let mut unique = Vec::with_capacity(keys.len());
     for key in keys {
         budget.poll()?;
