@@ -1322,34 +1322,22 @@ pub(super) fn run_bytes(
                 )
             })?;
     let definition_catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
-    let read_storage = filament_exact::StorageBudget::new(
-        filament_exact::StorageClass::Builder,
-        read_limits.read_storage_bytes,
-    );
+    let read = super::package_read_exec(intake.bounds(), read_limits);
     let admitted = fsl_package::admit_checked_package_with_catalog(
         compiled.emitted.package().bytes(),
         &evidence,
         &definition_catalog,
         read_limits,
-        intake.bounds(),
-        &read_storage,
+        read.bounds(),
+        read.storage().budget(),
     )
     .map_err(|failure| {
+        if let Some(stopped) = super::package_read_stopped(&failure, &read) {
+            return stopped;
+        }
         if let Some(fsl_package::PackageAdmissionReaderFailure::Stopped(stop)) =
             failure.reader_failure.as_deref()
         {
-            if matches!(
-                stop,
-                filament_exact::Stop::Physical(
-                    filament_exact::PhysicalStop::WorkspaceLimit { .. }
-                )
-            ) {
-                return super::package_read_stop_cause(
-                    stop.clone(),
-                    intake.bounds(),
-                    read_storage.clone(),
-                );
-            }
             return super::RunCause::NativeStop(stop.clone());
         }
         if let Some(limit) = failure.limit {

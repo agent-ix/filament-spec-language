@@ -310,7 +310,9 @@ impl RunCause {
                 _ if refusal.cancelled().is_some() => Code::Cancelled,
                 _ => Code::InvalidRuntimeInput,
             },
-            Self::PackageReadLimit { .. } => Code::StageLimitExceeded,
+            Self::PackageReadLimit { .. } | Self::PackageReadStopped { .. } => {
+                Code::StageLimitExceeded
+            }
             Self::NativeJoinLimit { .. } => Code::StageLimitExceeded,
             Self::AnalyzeNotYetImplemented { .. } => Code::UnsupportedConstruct,
             Self::AnalyzeAmbiguousTimedPrecondition { .. }

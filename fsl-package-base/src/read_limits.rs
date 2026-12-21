@@ -108,7 +108,9 @@ impl V2ReadLimits {
         Self::bounded(1 << 24)
     }
 
-    /// The value bounds and live storage owner of one read and its projection.
+    /// The value bounds and combined live storage owner of a read and its
+    /// projection. A strict read without a projection uses an independent
+    /// workspace owner bounded by [`Self::read_storage_bytes`].
     pub fn execution_resources(
         &self,
         cancel: &filament_exact::Cancel,
@@ -198,9 +200,9 @@ impl V2ReadLimits {
         self
     }
 
-    /// The structural ceilings IR's reader receives, passed through
-    /// unchanged. `CheckedPackageReadLimits` has no storage field; the strict
-    /// read's storage ceiling is enforced by the caller's `StorageBudget`.
+    /// The discrete and input-byte ceilings IR's reader receives. Its strict
+    /// read storage ceiling is supplied separately through the caller's live
+    /// storage owner, bounded by [`Self::read_storage_bytes`].
     #[must_use]
     pub fn for_ir(self) -> CheckedPackageReadLimits {
         CheckedPackageReadLimits {
