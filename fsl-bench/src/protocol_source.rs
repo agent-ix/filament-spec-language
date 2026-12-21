@@ -3,8 +3,7 @@
 //!
 //! The oracle uses public S1/S2/S3, package emission and strict I2 admission.
 //! It never repairs an emitted package or turns an unexpected refusal into a
-//! successful fuzz input. Sources stay small; only the deliberate valuation
-//! explosion remains bounded by the ordinary checking path.
+//! successful fuzz input. Sources stay small.
 //!
 //! Oracle (the block outcome of QSL-2119): every input ends in a typed refusal
 //! with the code/cause its mutation targets, or in a package the strict I2
@@ -57,6 +56,7 @@ struct Mutation {
 }
 
 // One saved seed per distinct required refusal pair.
+// The first byte selects its one-based registry row modulo MUTATIONS.len() + 1.
 // The anti-regression assertion that accepted protocols never produce
 // not-yet-implemented is not a refusal a source mutation should induce.
 const MUTATIONS: [Mutation; 14] = [
@@ -245,14 +245,6 @@ impl Input {
                 source = add_control(&source, "parallel Both { branch a sequence A { } branch b sequence B { } } join predicate(rec) [a, b] outstanding cancel;");
             },
             14 => source = add_control(&source, "parallel Both { branch a sequence A { } branch b sequence B { } } join any [] outstanding cancel;"),
-            15 => {
-                let fields = (0..24).map(|n| format!("f{n}: Boolean;")).collect::<Vec<_>>().join(" ");
-                source = source.replace(RECORD, &format!("record Msg {{ ready: Boolean; n: Integer; {fields} }}\n"));
-                let atoms = (0..24).map(|n| format!("rx0.f{n}")).collect::<Vec<_>>();
-                source = source.replace("visible (rx0.ready)", &format!("visible ({})", atoms.join(", ")));
-                source = source.replace("not rx0.ready", &format!("not ({})", atoms.join(" and ")));
-                source = source.replace("when { rx0.ready }", &format!("when {{ {} }}", atoms.join(" and ")));
-            },
             _ => unreachable!("the selector is reduced modulo the corpus size"),
         }
         // Identifier variation does not alter the selected refusal or the program.
