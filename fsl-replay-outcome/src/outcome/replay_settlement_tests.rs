@@ -59,6 +59,24 @@ fn physical_storage_stop() -> StopRecord {
         .expect("a physical workspace bound becomes an incomplete stop record")
 }
 
+#[test]
+#[trace("FR-276-AC-5", "FR-285-AC-3")]
+fn raw_kernel_stop_is_incomplete_and_keeps_its_catalog_cause() {
+    let stop = Stop::Physical(PhysicalStop::Allocation {
+        requested_bytes: 37,
+    });
+    let document = OutcomeDocument::from_stopped(
+        Operation::Check,
+        fsl_foundation::diagnostic::Stopped::Kernel(stop),
+    );
+
+    assert_eq!(document.category(), Category::Incomplete);
+    assert_eq!(document.last_stage(), None);
+    assert_eq!(document.diagnostics().len(), 1);
+    assert_eq!(document.diagnostics()[0].code(), "resource_exhausted");
+    assert_eq!(document.diagnostics()[0].cause(), Some("allocation-failed"));
+}
+
 const REPRODUCED: &str = "reproduced-with-evaluated-witness";
 const DISAGREED: &str = "inconclusive";
 
