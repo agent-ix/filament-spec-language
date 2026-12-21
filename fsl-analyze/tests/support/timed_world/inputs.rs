@@ -31,6 +31,18 @@ fn fixture_context() -> fsl_eval::context::EvalContext<'static> {
     fsl_replay_spine::route::route_ctx(fixture_bounds(), filament_eval::StorageLimits::default())
 }
 
+fn package_input_or_stop(
+    result: Result<fsl_model_intake::ModelPackageInput, fsl_model_intake::ReadFailure>,
+) -> fsl_model_intake::ModelPackageInput {
+    match result {
+        Ok(packages) => packages,
+        Err(fsl_model_intake::ReadFailure::Refused(refusal)) => {
+            panic!("timed fixture package input is valid: {refusal:?}")
+        }
+        Err(fsl_model_intake::ReadFailure::Stopped(stop)) => std::panic::panic_any(stop),
+    }
+}
+
 pub(crate) fn ident(suffix: &str) -> String {
     format!("ix://{PACKAGE}/{suffix}")
 }
@@ -377,7 +389,11 @@ pub(crate) fn try_refusals(
 ) -> Result<(), Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let packages = {
         let ctx = fixture_context();
-        fsl_model_intake::package_input([document], ctx.bounds(), ctx.builder()).unwrap()
+        package_input_or_stop(fsl_model_intake::package_input(
+            [document],
+            ctx.bounds(),
+            ctx.builder(),
+        ))
     };
     let unit = unit_text(PACKAGE, profiles, body);
     let declarations = unit_declarations(&packages, &unit, true, "fr-239", "package");
@@ -654,8 +670,11 @@ fn world_built_in_with_protocol_selection_and_source(
 ) -> World {
     let packages = {
         let ctx = fixture_context();
-        fsl_model_intake::package_input(documents.iter().copied(), ctx.bounds(), ctx.builder())
-            .unwrap()
+        package_input_or_stop(fsl_model_intake::package_input(
+            documents.iter().copied(),
+            ctx.bounds(),
+            ctx.builder(),
+        ))
     };
     let unit = unit_text(package, profiles, body);
     let declarations = unit_declarations(
@@ -910,12 +929,11 @@ fn refining_from_units(
 ) -> Result<Refining, Vec<(String, String, String)>> {
     let packages = {
         let ctx = fixture_context();
-        fsl_model_intake::package_input(
+        package_input_or_stop(fsl_model_intake::package_input(
             [abstract_document, concrete_document],
             ctx.bounds(),
             ctx.builder(),
-        )
-        .unwrap()
+        ))
     };
     let abstract_package = serde_json::from_slice::<Json>(abstract_document).expect("JSON")
         ["package"]["identity"]
