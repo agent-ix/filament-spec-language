@@ -16,7 +16,7 @@ pub(in crate::command) fn package_run_cause(
 ) -> RunCause {
     match failure {
         PackageRunError::ModelTestPreparation(error) => {
-            crate::command::model_based_test::model_input_error(*error)
+            crate::command::model_based_test::model_input_error(*error, route_ctx)
         }
         PackageRunError::Policy(policy) => RunCause::AnalyzeNotYetImplemented {
             member: "package",
