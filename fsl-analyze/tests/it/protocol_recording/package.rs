@@ -206,10 +206,20 @@ fn with_subject_package_input<R>(
         }
         other => panic!("actual emitted package must admit: {other:?}"),
     };
-    let identities =
-        fsl_package::identity_rows(&emitted, &admitted, &mut original.lock().unwrap()).unwrap();
-    let equality =
-        fsl_package::equality_witness(&emitted, &admitted, &mut original.lock().unwrap()).unwrap();
+    let (identities, equality) = {
+        let original = original.lock().unwrap();
+        (
+            fsl_package::identity_rows(&emitted, &admitted, original.bounds(), original.storage())
+                .unwrap(),
+            fsl_package::equality_witness(
+                &emitted,
+                &admitted,
+                original.bounds(),
+                original.storage(),
+            )
+            .unwrap(),
+        )
+    };
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
