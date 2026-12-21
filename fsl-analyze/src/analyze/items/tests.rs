@@ -499,6 +499,7 @@ fn statistical_refusals_follow_the_table() {
     ));
     assert_eq!(broken.diagnostic(), Some(BROKEN));
 
+    drop(settled);
     let class = |refusal: StatisticalRefusal| match statistical_refusal(refusal, exec.exec_mut()) {
         EngineReport::Refused(refusal) => code(&refusal),
         _ => None,

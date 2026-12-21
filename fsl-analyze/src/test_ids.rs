@@ -11,7 +11,7 @@ use filament_exact::{
 pub(crate) fn node_key(seed: impl AsRef<[u8]>) -> NodeKey {
     let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
     NodeKey::construct(
-        "fixture",
+        "fixture".to_owned(),
         vec![PathSegment::Text(format!("{:?}", seed.as_ref()))],
         0,
         bounds,
