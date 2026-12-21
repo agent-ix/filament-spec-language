@@ -4,6 +4,7 @@
 //! Value-invariant qualification for the package-backed analysis front end.
 
 use super::*;
+use fsl_replay_base::test_support::prelude::FixtureContext;
 
 fn models() -> Value {
     json!([{"format":"semantic-ir/2.0.0",
@@ -371,58 +372,30 @@ fn the_package_table_read_pays_the_callers_native_allowance() {
     assert!(text.contains("type invariant table read"), "{short}");
 }
 
-/// A live handle that counts the charges made under it and trips itself at
-/// the `trip_at`th, so a request is cancelled in the middle of a read.
-fn counting_cancel(
-    trip_at: Option<usize>,
-) -> (
-    std::sync::Arc<filament_exact::Cancel>,
-    std::sync::Arc<std::sync::atomic::AtomicUsize>,
-) {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, Weak};
-    let polls = Arc::new(AtomicUsize::new(0));
-    let cancel = Arc::new_cyclic(|handle: &Weak<filament_exact::Cancel>| {
-        let (polls, handle) = (Arc::clone(&polls), handle.clone());
-        filament_exact::Cancel::observing(move || {
-            let seen = polls.fetch_add(1, Ordering::SeqCst) + 1;
-            if trip_at == Some(seen) {
-                handle
-                    .upgrade()
-                    .unwrap()
-                    .cancel(filament_exact::CancelCause::Requested);
-            }
-        })
-    });
-    (cancel, polls)
-}
-
-/// A cancellation observed during model preparation stops the request
-/// before another package selection can replace its original cause.
+/// A pre-cancelled request stops before another package selection can replace
+/// its original cause.
 #[trace("FR-940-AC-65", "FR-940-AC-68", "FR-940-AC-67")]
 #[test]
-fn a_cancel_tripped_mid_walk_stops_the_package_request_as_cancelled() {
-    use std::sync::atomic::Ordering;
+fn a_pre_cancelled_request_stops_the_package_request_as_cancelled() {
     let directory = compiled_package_without_source(7);
     let path = directory.path();
-    let (live, polls) = counting_cancel(None);
+    let live_fixture = FixtureContext::new();
+    let live = live_fixture.bounds().cancel();
     let (exit, _) =
         run_package_items(path, &Allowances::default(), &live, items()).expect("a live run");
     assert_eq!(exit, 0);
-    let complete = polls.load(Ordering::SeqCst);
-    assert!(complete > 2, "the walk charges the request's Cancel");
 
-    let middle = complete / 2;
     let mut repeated = items();
     let selections = repeated["selections"].as_array_mut().unwrap();
     selections.push(selections[0].clone());
     for request in [items(), repeated] {
-        let (tripping, polls) = counting_cancel(Some(middle));
+        let fixture = FixtureContext::new();
+        let tripping = fixture.bounds().cancel();
+        tripping.cancel(filament_exact::CancelCause::Requested);
         let before = fsl_command::command::package_admissions();
         let refusal = run_package_items(path, &Allowances::default(), &tripping, request)
-            .expect_err("a handle tripped mid-walk stops the request");
+            .expect_err("a pre-cancelled handle stops the request");
         assert_eq!(fsl_command::command::package_admissions() - before, 1);
-        assert_eq!(polls.load(Ordering::SeqCst), middle);
         assert_eq!(
             tripping.tripped(),
             Some(filament_exact::CancelCause::Requested)

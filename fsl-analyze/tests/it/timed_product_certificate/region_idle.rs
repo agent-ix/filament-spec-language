@@ -1,4 +1,3 @@
-use fsl_replay_base::test_support::prelude::*;
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! QSL-3443: the region product has the idle tail of a quiescent state, so a
 //! stutter position can fall in any later region (FR-921, FR-922).
@@ -9,7 +8,9 @@ use fsl_replay_base::test_support::prelude::*;
 //! instant, or never put one.
 
 use fsl_analyze::analyze::AnalyzeRecord;
+use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay::{ProofBasis, TerminalValue};
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 use super::{settle, settle_witness_tampered, PROFILES};
@@ -20,11 +21,7 @@ fn outcome(record: &AnalyzeRecord) -> String {
         Some(TerminalValue::Proved {
             basis: ProofBasis::ExactValue { value, .. },
             ..
-        }) => format!(
-            "proved {}/{}",
-            value.value().numerator().as_big(),
-            value.value().denominator().as_big()
-        ),
+        }) => format!("proved {}", value.value().fixture_to_string()),
         Some(TerminalValue::Refuted) => "refuted".to_owned(),
         Some(value) => format!("{value:?}"),
         None => format!("{record:?}"),
@@ -294,14 +291,17 @@ fn plain_and_non_plain_claims_are_certified_by_the_matching_checker_rule() {
 /// The witness of `High` rewritten as the one-step path through the idle
 /// tail: the scheduler takes `EnterIdleTail` at the initial state, whose
 /// post-key is the initial key at `tail` `"idle-entry"`.
-fn through_the_tail(witness: &mut fsl_replay::ProbabilisticCounterexample) {
+fn through_the_tail(
+    system: &ModelSystem<'_>,
+    witness: &mut fsl_replay::ProbabilisticCounterexample,
+) {
     let mut key: serde_json::Value =
         serde_json::from_slice(witness.initial_key.as_bytes()).expect("a key");
     key[4][1][6] = serde_json::json!("idle-entry");
     let post_key = fsl_replay::ProbabilityProductKey::from_canonical_bytes(
         serde_json::to_vec(&key).expect("bytes"),
     );
-    let mut step = witness.paths[0].steps[0].clone();
+    let mut step = super::witness_run::copy_step(system, &witness.paths[0].steps[0]);
     step.choice = fsl_replay::ProductAction::EnterIdleTail;
     step.post = witness.initial.clone();
     step.post_key = post_key;
@@ -328,7 +328,9 @@ fn a_refutation_through_the_idle_tail_replays() {
         "always[0 ms, 3 ms] holds(not c.late)",
     )];
     let world = one_step(UNFORCED, &claims);
-    let record = settle_witness_tampered(&world, "High", through_the_tail);
+    let system = world.system();
+    let record =
+        settle_witness_tampered(&world, "High", |witness| through_the_tail(&system, witness));
     assert_eq!(outcome(&record), "refuted");
     let witness = record
         .probabilistic_counterexample
@@ -351,8 +353,9 @@ fn a_tail_step_that_does_not_reach_the_idle_entry_key_is_refused() {
         "always[0 ms, 3 ms] holds(not c.late)",
     )];
     let world = one_step(UNFORCED, &claims);
+    let system = world.system();
     let record = settle_witness_tampered(&world, "High", |witness| {
-        through_the_tail(witness);
+        through_the_tail(&system, witness);
         witness.paths[0].steps[0].post_key = witness.initial_key.clone();
     });
     assert_ne!(

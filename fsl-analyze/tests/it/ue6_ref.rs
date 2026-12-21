@@ -3,7 +3,6 @@
 //! refuted as an undefined evaluation (ADR-020 RE-5, ADR-018 UE-6), and a
 //! refused one leaves the refinement undecided (FR-142-AC-9).
 
-use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
 use fsl_eval::model_subject::ModelSubject;
@@ -54,7 +53,7 @@ fn outcome_in(world: &World) -> SafetyOutcome {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the refinement is checked")
     .safety
@@ -76,14 +75,14 @@ fn refuted_with(contracts: &str) -> (u64, String) {
         counterexample.kind
     );
     let Some(RefinementFailure::UndefinedContract { position, clause }) =
-        counterexample.refinement.clone()
+        &counterexample.refinement
     else {
         panic!(
             "the failure is an undefined contract: {:?}",
             counterexample.refinement
         );
     };
-    (position, clause)
+    (*position, clause.clone())
 }
 
 #[trace("TC-554", "FR-142-AC-9")]
@@ -172,7 +171,7 @@ fn ue6_refinement_concrete_guard_settles_refuted_after_replay() {
             concrete: fsl_analyze::analyze::checked_subject(&concrete, Vec::new())
                 .expect("the concrete input names its package"),
             refinement: RefinementRead::name(&world.refinement()).to_owned(),
-            abstract_initial: initials.clone().into(),
+            abstract_initial: initials.into(),
         },
         limits: ModelCheckLimits::default(),
         retained: None,

@@ -98,12 +98,16 @@ fn a_singleton_post_law_cannot_replace_a_one_sided_closure_law() {
         .policy
         .as_mut()
         .expect("complete component policy");
-    let point_post = policy
+    let point_post = &policy
         .iter()
         .find(|row| row.state == point)
         .expect("singleton draw policy")
-        .choice
-        .clone();
+        .choice;
+    let LongRunPolicyChoice::Deterministic(action @ ProductAction::PostState(_)) = point_post
+    else {
+        panic!("the singleton draw chooses its complete post");
+    };
+    let point_post = LongRunPolicyChoice::Deterministic(action.clone());
     let closure_post = policy
         .iter_mut()
         .find(|row| row.state == closure)
@@ -143,13 +147,15 @@ fn a_fixed_witness_at_the_excluded_strict_guard_endpoint_is_rejected() {
     let record = settle(&world, "Lower");
     assert!(is_refuted(&record), "{record:#?}");
     assert_eq!(refuted_ratio_value(&record), ratio(1, 2));
-    let mut witness = record
-        .probabilistic_counterexample
-        .as_ref()
-        .expect("independently replayed epsilon refutation")
-        .found
-        .evidence()
-        .clone();
+    let mut witness = super::super::witness_run::copy_witness(
+        &world.system(),
+        record
+            .probabilistic_counterexample
+            .as_ref()
+            .expect("independently replayed epsilon refutation")
+            .found
+            .evidence(),
+    );
     let honest = world.checker().replay_witness(
         &witness.item,
         &witness,

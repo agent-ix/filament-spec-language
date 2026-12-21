@@ -11,7 +11,7 @@ use filament_checked::construct;
 use filament_checked::model::temporal::{FormulaNode, FormulaNodeId};
 use fsl_analyze::monitor_entries::{render, spec_from_plan, EntrySpec, Expr};
 use fsl_replay::{MonitorProgram, SubformulaId, TimedMonitorPlan};
-use fsl_replay_base::test_support::FixtureContext;
+use fsl_replay_base::test_support::{FixtureCheckedCopy, FixtureContext};
 use ix_trace_rs::trace;
 
 use crate::monitor_entries::deadline_plan;
@@ -100,26 +100,36 @@ fn rebuilt(
     );
     TimedMonitorPlan::new(
         plan.subject().clone(),
-        plan.binding().clone(),
-        plan.uncertainty().clone(),
+        fsl_replay::ClockBindingKey::new(
+            plan.binding().counter(),
+            plan.binding().unit(),
+            plan.binding().unit_seconds().fixture_copy(),
+            plan.binding().width_bits(),
+        ),
+        plan.uncertainty().fixture_copy(),
         plan.max_reading_gap(),
         program,
         plan.intervals()
             .iter()
             .map(|(at, interval)| {
-                (
-                    moved(*at),
-                    interval
-                        .checked_copy(fixture.bounds(), fixture.storage())
-                        .expect("fixture interval copies within bounds"),
-                )
+                let lower = interval.lower().fixture_copy();
+                let copy = match interval.upper() {
+                    Some(upper) => fsl_replay::TickInterval::new(
+                        lower,
+                        interval.lower_closed(),
+                        upper.fixture_copy(),
+                        interval.upper_closed(),
+                    ),
+                    None => fsl_replay::TickInterval::unbounded(lower, interval.lower_closed()),
+                };
+                (moved(*at), copy)
             })
             .collect(),
         plan.buffers()
             .iter()
             .map(|(at, capacity)| (moved(*at), *capacity))
             .collect(),
-        plan.rate_limit().clone(),
+        plan.rate_limit().fixture_copy(),
         plan.activation_capacity(),
     )
 }
@@ -127,7 +137,9 @@ fn rebuilt(
 /// Derive the spec and render it; the spec also clones, compares and
 /// drops on the same stack.
 fn generated(plan: TimedMonitorPlan) -> (EntrySpec, String) {
-    let spec = spec_from_plan(&plan).expect("the deep plan is in the generated fragment");
+    let context = FixtureContext::new();
+    let spec = spec_from_plan(&plan, context.bounds(), context.storage())
+        .expect("the deep plan is in the generated fragment");
     let text = render(&spec);
     let copy = spec.clone();
     assert_eq!(copy, spec);

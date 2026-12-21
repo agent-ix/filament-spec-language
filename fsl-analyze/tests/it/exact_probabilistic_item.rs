@@ -4,8 +4,8 @@
 //! adapter, which builds the product, solves it exactly, has the core's
 //! checker accept the certificate and only then settles `proved`.
 //!
-use filament_exact::{Cancel, CancelCause, Integer, Rational};
-use fsl_replay_base::test_support::prelude::*;
+use filament_exact::{Cancel, CancelCause, Rational};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use fsl_analyze::analyze::{
     analyze_items, exact_probabilistic_item, exact_probabilistic_item_tampered, Engines,
 };
@@ -647,7 +647,7 @@ fn unsorted_reachable_typed_values_reject_at_the_values_member() {
         .as_ref()
         .unwrap()
         .certificate
-        .checked_copy(FixtureContext::new().bounds(), FixtureContext::new().storage())
+        .checked_copy(fixture_bounds(), fixture_storage())
         .expect("the certificate copies within fixture limits");
     assert!(certificate.values.len() > 1);
     let subject = world.checker();
@@ -707,7 +707,7 @@ fn missing_document_values_reject_but_identity_and_objective_mismatches_refuse()
                 states: 128,
                 edges: 1024,
                 scalar_bits: 128,
-                state_edge_visits: u64::MAX,
+                state_edge_visits: fsl_analyze::exact_probabilistic::ExactProbLimits::default().max_state_edge_visits,
             },
             &Cancel::new(),
         )
@@ -1366,7 +1366,7 @@ fn undefined_replay_preserves_limits_and_cancellation_at_the_final_poll() {
         let replay_subject = fsl_replay::ProbabilityCheckSubject::from_checked(
             &world.package,
             input,
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("limited replay subject admits without rebuilding evidence");
         let error = replay_subject
@@ -1378,6 +1378,7 @@ fn undefined_replay_preserves_limits_and_cancellation_at_the_final_poll() {
         let settled = fsl_replay::settle_exact_prob_build_issue(
             *issue,
             fsl_replay::statistical::SubjectLimits { expansion },
+            &FixtureContext::new().exec(),
         )
         .expect("the fixture native construction succeeds");
         assert!(
@@ -1498,7 +1499,7 @@ fn rekey_undefined(
             &witness.path.paths[0].steps[position - 1].post
         };
         let readings = system
-            .state_predicates_with_cancel(state, &[(predicate, reference)], &Cancel::new())
+            .state_predicates(state, &[(predicate, reference)], &mut crate::route::TestRoot::new().exec())
             .unwrap();
         match readings.as_slice() {
             [PredicateReading::True] | [PredicateReading::False] => {
@@ -1768,7 +1769,7 @@ fn external_always_probability_certificate_is_accepted_and_a_tampered_one_reject
         states: 100,
         edges: 100,
         scalar_bits: 256,
-        state_edge_visits: u64::MAX,
+        state_edge_visits: fsl_analyze::exact_probabilistic::ExactProbLimits::default().max_state_edge_visits,
     };
     let bytes = fsl_replay::write_probability_certificate(
         &document,

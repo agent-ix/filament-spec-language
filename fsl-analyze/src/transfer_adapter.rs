@@ -910,7 +910,7 @@ pub fn execute_transfer(
             }
         })
         .collect::<Vec<_>>();
-    let mut claim_premises = resolve(abstract_subject, &abstract_binding, &claim_selections)?;
+    let claim_premises = resolve(abstract_subject, &abstract_binding, &claim_selections)?;
 
     let supplied_refinement = supplied_refinement
         .map(|supplied| {
