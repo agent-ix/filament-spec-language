@@ -1340,6 +1340,8 @@ pub(super) fn run_bytes(
         overrides,
     )?
     .value;
+    let value_bounds = fsl_replay_spine::route::route_bounds(value, settle.cancel);
+    let ctx = route_ctx(&value_bounds);
     if checked.slot_names().len() != 1 {
         return Err(refused(
             "/request/synthesis/declaration",
@@ -1465,7 +1467,7 @@ fn run_package_synthesis(
     dependent_bytes: usize,
     overrides: &super::RequestOverrides<'_>,
     cancel: &filament_exact::Cancel,
-    ctx: EvalContext<'_>,
+    mut ctx: EvalContext<'_>,
     #[cfg(feature = "test-support")] plan_fault: Option<&fsl_analyze::plan_search::PlanFault>,
 ) -> super::Result<super::RunResult> {
     let route = if requested.has_initial() {
@@ -1554,6 +1556,8 @@ fn run_package_synthesis(
         overrides,
     )?
     .value;
+    let value_bounds = fsl_replay_spine::route::route_bounds(value, cancel);
+    let ctx = route_ctx(&value_bounds);
     let (world, projected) = read_value_synthesis(&bare, &claim.declaration, &ctx)?;
     let (check_world, check_projected) = read_value_synthesis(&bare, &claim.declaration, &ctx)?;
     let package_name = admitted.package.name().to_owned();
