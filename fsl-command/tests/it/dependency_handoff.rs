@@ -55,7 +55,7 @@ fn prepare_with(directory: &Path, diamond: bool, label: impl Fn(&str) -> Value) 
         .map(|(identity, file, _)| json!({"identity": identity, "source": label(file)}))
         .collect();
     let request = json!({"models": [], "program": {"source": source("unit.native")}, "libraries": libraries,
-        "handoff": {"directory": "handoff", "package_name": "dependency-root", "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}});
+        "handoff": {"directory": "handoff", "package_name": "dependency-root", "native_join": {"storage": 1_u64 << 24}}});
     let path = directory.join("compile.json");
     std::fs::write(
         &path,
@@ -947,7 +947,7 @@ fn closure_expansion_shares_the_sixty_four_selected_file_limit_with_runtime_inpu
         format!("{HEADER}{imports}function answer using v(): Integer pure {{ l00::answer() }}\n"),
     )
     .unwrap();
-    let request = json!({"program": {"source": source("unit.native")}, "models": [], "libraries": libraries, "handoff": {"directory": "handoff", "package_name": "root", "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 26}}});
+    let request = json!({"program": {"source": source("unit.native")}, "models": [], "libraries": libraries, "handoff": {"directory": "handoff", "package_name": "root", "native_join": {"storage": 1_u64 << 26}}});
     let path = directory.path().join("compile.json");
     std::fs::write(
         &path,

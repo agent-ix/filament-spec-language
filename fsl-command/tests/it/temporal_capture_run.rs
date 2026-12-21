@@ -124,7 +124,7 @@ fn run_kernel_package(directory: &Path, name: &str, trace: Value) -> Output {
             "clocks": clocks(),
             "output": {"package": "package.json"},
             "handoff": {"directory": "handoff", "package_name": "test:temporal-capture",
-                "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}}))
+                "native_join": {"storage": 1_u64 << 24}}}}))
         .unwrap(),
     )
     .unwrap();

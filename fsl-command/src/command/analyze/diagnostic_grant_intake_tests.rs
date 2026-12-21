@@ -67,7 +67,7 @@ fn source_and_package_request_readers_retain_explicit_exact_diagnostic_caps() {
 fn malformed_diagnostic_caps_refuse_before_source_or_package_intake() {
     // A grant that still names a counter that bounds no value refuses too.
     let mut removed = grant(1);
-    removed["scalar_limits"]["work_units"] = json!("1");
+    removed["scalar_limits"]["unknown_setting"] = json!("1");
     for package in [false, true] {
         for (pointer, bad, member) in [
             ("/scalar_limits/value_occurrences", json!(0), "value_occurrences"),
@@ -77,7 +77,7 @@ fn malformed_diagnostic_caps_refuse_before_source_or_package_intake() {
                 json!("18446744073709551616"),
                 "max_candidates",
             ),
-            ("", removed.clone(), "work_units"),
+            ("", removed.clone(), "unknown_setting"),
         ] {
             let mut value = grant(1);
             *value.pointer_mut(pointer).unwrap() = bad;

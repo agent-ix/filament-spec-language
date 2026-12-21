@@ -107,7 +107,7 @@ fn compile(directory: &Path) -> Value {
                 "models":models(), "program":{"source":source("unit.native", "Unit")},
                 "output":{"package":"package.json"},
                 "handoff":{"directory":"handoff", "package_name":"shared-invariant-unit",
-                    "native_join":{"work_units":1_u64 << 40,"storage":1_u64 << 24}}
+                    "native_join":{"storage":1_u64 << 24}}
             }
         }))
         .unwrap(),

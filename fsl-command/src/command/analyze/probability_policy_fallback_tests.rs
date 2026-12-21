@@ -48,7 +48,7 @@ fn an_original_policy_preparation_stop_never_requests_source_completion() {
         }
         let failure = PackageRunError::Input(
             fsl_eval::simulation::model::PendingPackageForm::Preparation(Box::new(
-                InputPreparationFailure::from(stop.clone()),
+                InputPreparationFailure::from(stop),
             )),
         );
         assert!(!admitted_forms_do_not_cover(&failure));
@@ -58,6 +58,13 @@ fn an_original_policy_preparation_stop_never_requests_source_completion() {
         else {
             panic!("the original preparation owner")
         };
-        assert_eq!(retained.stop(), Some(&stop));
+        match (cancelled, retained.stop()) {
+            (true, Some(Stop::Cancelled { cause: CancelCause::Deadline })) => {}
+            (
+                false,
+                Some(Stop::Physical(PhysicalStop::WorkspaceLimit { bound: 0, .. })),
+            ) => {}
+            (_, actual) => panic!("the original Stop is retained: {actual:?}"),
+        }
     }
 }

@@ -39,7 +39,9 @@ fn run_under(
 /// storage stop comes from the final supply join.
 fn supply(emission: &Emission, limits: V2ReadLimits, bound: u64) -> Result<(), NativeJoinFailure> {
     let context = FixtureContext::new();
-    let mut budget = limits.native_join_budget();
+    let mut budget = limits
+        .native_join_budget()
+        .with_execution(context.bounds(), context.storage());
     let evidence = fsl_package::checked_package_evidence(&Default::default(), &BTreeMap::new())
         .expect("no dependencies");
     let bytes = emission.package().bytes();
@@ -180,7 +182,9 @@ fn tuple_and_union_member_types_project_under_bounded_storage() {
         limits: V2ReadLimits,
     ) -> Result<(), NativeJoinFailure> {
         let context = FixtureContext::new();
-        let mut budget = limits.native_join_budget();
+        let mut budget = limits
+            .native_join_budget()
+            .with_execution(context.bounds(), context.storage());
         let mut evidence = emission.evidence().clone();
         evidence
             .insert_domain_package_document("test/orders", model)
@@ -212,10 +216,12 @@ fn tuple_and_union_member_types_project_under_bounded_storage() {
             )?;
         let union_node = identities.model_unions()[0].structural_node.clone();
         assert!(
-            bare.exact_type_projections().values().any(|projection| {
-                projection
-                    .as_ref()
-                    .is_ok_and(|projection| projection.type_node() == &union_node)
+            bare.exact_type_projections().values().any(|projection| match projection {
+                Ok(projection) => projection.type_node() == &union_node,
+                Err(refusal) => {
+                    assert!(refusal.stop.is_none(), "type projection stopped: {refusal:?}");
+                    false
+                }
             }),
             "the selected Shape node resolves through project_exact_type"
         );

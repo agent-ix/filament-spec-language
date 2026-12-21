@@ -257,7 +257,6 @@ fn replay_outcome() -> JsonValue {
     };
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             output_bytes: wire
                 .stage_limits
                 .get(fsl_foundation::setting::Setting::EmitOutputBytes.name())

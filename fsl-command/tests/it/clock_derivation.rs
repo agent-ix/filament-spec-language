@@ -712,7 +712,7 @@ fn compile_with_handoff(directory: &Path, unit: &str) -> crate::command_harness:
                 "source": source("model-0.json", "test:clocks-model-0")}],
             "program": {"source": source("unit.native", "test:clocks-unit")},
             "handoff": {"directory": "handoff", "package_name": "clocks",
-                "native_join": {"work_units": 1_000_000, "storage": 1_000_000}}}}),
+                "native_join": {"storage": 1_000_000}}}}),
     )
 }
 
