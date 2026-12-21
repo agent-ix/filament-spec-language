@@ -23,7 +23,7 @@ use fsl_replay::{
 use ix_trace_rs::implements;
 
 use super::model_graph::{poll, Graph};
-use super::proof_document::{charged_members, proof_base, rational, subject, Cx};
+use super::proof_document::{charged_members, proof_base, subject, Cx};
 
 /// The first `cyclic_dtmc` flag a partial product's `lower` document tries:
 /// the cyclic chain for an `eventually`, the acyclic profile for an expected

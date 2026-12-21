@@ -19,9 +19,9 @@ use filament_checked::model::probabilistic::ReachTarget;
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::UnaryTemporal;
-use filament_exact::{Cancel, Identifier, NodeKey, NodePathIter};
+use filament_exact::{Identifier, NodeKey, NodePathIter};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
-use fsl_eval::context::EvalContext;
+use crate::exact_probabilistic::ItemExec;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
 use fsl_replay::{
@@ -99,15 +99,13 @@ fn admit_fair_profile(
 /// As `fair_records`.
 #[cfg(feature = "test-support")]
 #[implements("FR-201-AC-48")]
-pub fn fairness_records(
+pub fn fairness_records<'a>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    exec: &EvalContext<'_>,
-    storage: &mut u64,
+    exec: &'a ItemExec<'a>,
 ) -> Result<Vec<Vec<u8>>, ProbabilityDocumentError> {
-    Ok(rows(system, claim, limits, cancel, exec, storage)?
+    Ok(rows(system, claim, limits, exec)?
         .into_iter()
         .map(|(octets, _)| octets)
         .collect())
@@ -122,15 +120,13 @@ pub fn fairness_records(
 /// owner's storage or stop refusal; the byte ceiling; or the cancellation
 /// cause.
 #[implements("FR-201-AC-48")]
-pub(super) fn fair_records(
+pub(super) fn fair_records<'a>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    exec: &EvalContext<'_>,
-    storage: &mut u64,
+    exec: &'a ItemExec<'a>,
 ) -> Result<Vec<FairnessRecord>, ProbabilityDocumentError> {
-    Ok(rows(system, claim, limits, cancel, exec, storage)?
+    Ok(rows(system, claim, limits, exec)?
         .into_iter()
         .map(|(_, record)| record)
         .collect())
@@ -140,19 +136,17 @@ pub(super) fn fair_records(
 /// octets, ascending by those octets. The derivation polls cancellation per
 /// constraint, declaration-key, identity and encoding step and per row
 /// comparison, and charges the retained rows' and records' storage.
-fn rows(
+fn rows<'a>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    exec: &EvalContext<'_>,
-    storage: &mut u64,
+    exec: &'a ItemExec<'a>,
 ) -> Result<Vec<(Vec<u8>, FairnessRecord)>, ProbabilityDocumentError> {
+    let admission = NativeProbabilityAdmission::new(exec);
     let mut cx = Charges {
         limits,
-        cancel,
         exec,
-        storage,
+        admission,
     };
     let mut rows: Vec<(Vec<u8>, FairnessRecord)> = Vec::new();
     for constraint in claim.fairness() {
@@ -222,13 +216,12 @@ test_support_public!(pub(super),
 /// or a claim with no fairness; `Unsupported` for a claim outside the fair
 /// profiles; the records' refusal; or the writer's refusal.
 #[implements("FR-201-AC-48")]
-fn write_timed_fair_document(
+fn write_timed_fair_document<'a>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     document: &fsl_replay::ProbabilityCertificateDocument,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    exec: &EvalContext<'_>,
+    exec: &'a ItemExec<'a>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     if !matches!(
         document.timed.as_ref().map(|timed| timed.form),
@@ -238,9 +231,8 @@ fn write_timed_fair_document(
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
     admit_fair_profile(claim)?;
-    let mut storage = 0;
-    let records = fair_records(system, claim, limits, cancel, exec, &mut storage)?;
-    fsl_replay::write_fair_probability_certificate(document, &records, limits, cancel)
+    let records = fair_records(system, claim, limits, exec)?;
+    fsl_replay::write_fair_probability_certificate(document, &records, limits, exec.cancel())
 }
 );
 
@@ -283,37 +275,33 @@ impl Encode for RecordOctets<'_> {
 }
 
 /// The item's storage, admitted under the route's execution context.
-struct Charges<'a, 'e> {
+struct Charges<'a> {
     limits: ProbabilityDocumentLimits,
-    cancel: &'a Cancel,
-    exec: &'a EvalContext<'e>,
-    storage: &'a mut u64,
+    exec: &'a ItemExec<'a>,
+    admission: NativeProbabilityAdmission<'a>,
 }
 
-impl Charges<'_, '_> {
-    fn admission(&mut self) -> NativeProbabilityAdmission<'_> {
-        NativeProbabilityAdmission::new(self.exec, self.storage, self.limits.storage_bytes)
-    }
-
+impl Charges<'_> {
     fn poll(&mut self) -> Result<(), ProbabilityDocumentError> {
-        poll(self.cancel)
+        poll(self.exec.cancel())
     }
 
     fn reserve(&mut self, bytes: usize) -> Result<(), ProbabilityDocumentError> {
-        let mut admission = self.admission();
-        admission.reserve(bytes).map_err(|_| admission.denied())
+        self.admission
+            .reserve(bytes)
+            .map_err(|_| self.admission.denied())
     }
 
     /// The operation's name, admitted under the route's text and storage
     /// limits.
     fn identifier(&mut self, name: &str) -> Result<Identifier, ProbabilityDocumentError> {
         self.reserve(name.len())?;
-        Identifier::construct(name.to_owned(), self.exec.bounds(), self.exec.builder()).map_err(
+        Identifier::construct(name.to_owned(), self.exec.bounds(), self.exec.storage()).map_err(
             |stop| match stop {
                 filament_exact::Stop::Semantic(_) => {
                     ProbabilityDocumentError::MalformedMember("objective")
                 }
-                other => super::candidate::stop_error(self.exec, other),
+                other => super::candidate::stop_error(&self.exec.ctx(), other),
             },
         )
     }
@@ -333,12 +321,12 @@ impl Charges<'_, '_> {
     }
 
     fn declaration(&mut self, text: &str) -> Result<NodeKey, ProbabilityDocumentError> {
-        fsl_foundation::node_wire::node_key_from_text(text, self.exec.bounds(), self.exec.builder())
+        fsl_foundation::node_wire::node_key_from_text(text, self.exec.bounds(), self.exec.storage())
             .map_err(|stop| match stop {
                 filament_exact::Stop::Semantic(_) => {
                     ProbabilityDocumentError::MalformedMember("objective")
                 }
-                other => super::candidate::stop_error(self.exec, other),
+                other => super::candidate::stop_error(&self.exec.ctx(), other),
             })
     }
 
@@ -346,10 +334,9 @@ impl Charges<'_, '_> {
     /// storage.
     fn encoded(&mut self, value: &impl Encode) -> Result<Vec<u8>, ProbabilityDocumentError> {
         let bytes = self.limits.bytes;
-        let mut admission = self.admission();
-        super::keys::encode_charged(value, bytes, &mut admission).map_err(|error| {
+        super::keys::encode_charged(value, bytes, &mut self.admission).map_err(|error| {
             match error {
-                filament_canonical::Error::ReservationDenied { .. } => admission.denied(),
+                filament_canonical::Error::ReservationDenied { .. } => self.admission.denied(),
                 filament_canonical::Error::Limit(limit) => ProbabilityDocumentError::Limit {
                     limit: ProbabilityDocumentLimit::Bytes,
                     bound: limit.bound,
@@ -361,7 +348,7 @@ impl Charges<'_, '_> {
     }
 }
 
-impl NodeIdentitySink for Charges<'_, '_> {
+impl NodeIdentitySink for Charges<'_> {
     type Error = ProbabilityDocumentError;
     fn visit(&mut self) -> Result<(), Self::Error> {
         self.poll()

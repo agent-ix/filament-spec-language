@@ -19,7 +19,7 @@ use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::ProbScheduler;
 use filament_checked::model::task::Workload;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::{Cancel, Identifier, ObjectReference, Rational, Value, ValueType};
+use filament_exact::{Cancel, Identifier, ObjectReference, Value, ValueType};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
@@ -668,7 +668,6 @@ impl Costs<'_, '_, '_, '_> {
                     model_graph::unsteppable(
                         self.system,
                         stop,
-                        cancel,
                         self.item.bounds(),
                         self.item.storage(),
                     )
