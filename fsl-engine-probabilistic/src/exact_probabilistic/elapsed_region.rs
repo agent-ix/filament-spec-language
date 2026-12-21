@@ -687,12 +687,13 @@ fn traversal_sorted_find<'fund>(
     Ok(Err(lower))
 }
 
-impl<'r, 'a, 'c, 'call, 'owner, 'ctx, N: ProbabilityOperations>
-    Builder<'r, 'a, 'c, 'call, 'owner, 'ctx, N>
+impl<'r, 'a, 'c, 'setup, 'call, 'owner, 'ctx, N: ProbabilityOperations>
+    Builder<'r, 'a, 'c, 'setup, 'call, 'owner, 'ctx, N>
 where
-    'ctx: 'call,
-    'ctx: 'owner,
+    'call: 'setup,
     'owner: 'call,
+    'ctx: 'setup,
+    'ctx: 'owner,
 {
     #[implements("FR-877-AC-7", "FR-877-AC-8", "FR-877-AC-10", "FR-877-AC-20")]
     pub(super) fn run_symbolic(mut self) -> Result<(ProbBuild, Option<Analysis>), ProductRefusal> {

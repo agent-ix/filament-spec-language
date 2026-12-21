@@ -103,13 +103,13 @@ pub fn expanded_shape(source: &Source) -> Option<(usize, usize)> {
 /// independently derived places/control; it never reconstructs the graph.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-196-AC-25", "FR-204-AC-41", "FR-204-AC-44")]
-pub fn expand(
+pub fn expand<'ctx>(
     source: &Source,
     held: &[bool],
     binding: Option<ModelInstance>,
     make_key: &mut dyn FnMut(usize, Stage<'_>) -> BuildResult<ProbabilityProductKey>,
     limits: &ExactProbLimits,
-    item: &mut crate::exact_probabilistic::item::ItemExec<'_>,
+    funding: &mut impl crate::exact_probabilistic::route::ProbabilityFundingCore<'ctx>,
 ) -> BuildResult<Expanded> {
     if held.len() != source.states.len() {
         // every actual position needs one held truth.
@@ -117,12 +117,12 @@ pub fn expand(
     }
     let mut budget = Admission {
         limits,
-        item,
+        funding,
         retained: 0,
     };
-    let zero = budget.item.zero()?;
-    let one = budget.item.one()?;
-    let no_rewards = budget.item.boxed(Vec::new())?;
+    let zero = budget.item().zero()?;
+    let one = budget.item().one()?;
+    let no_rewards = budget.item().boxed(Vec::new())?;
     let mut product = ProbProduct {
         states: Vec::new(),
         kind: ProductKind::Mdp,

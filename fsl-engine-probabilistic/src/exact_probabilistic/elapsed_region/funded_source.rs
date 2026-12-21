@@ -17,7 +17,7 @@ impl SourceGraph {
         reason = "Borrow the existing source and original accounting owners directly."
     )]
     #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
-    pub fn build_admitted<'borrow, 'ctx, N: ProbabilityOperations>(
+    pub fn build_admitted<'borrow, 'ctx, N: ProbabilityOperations + 'borrow>(
         system: &ModelSystem<'_>,
         claim: fsl_semantics::source::ClaimRef<'_>,
         limits: &ExactProbLimits,
@@ -34,7 +34,7 @@ impl SourceGraph {
         admission
             .reserve_storage(
                 u64::try_from(
-                    std::mem::size_of::<Builder<'_, '_, '_, '_, '_, '_, N>>()
+                    std::mem::size_of::<Builder<'_, '_, '_, '_, '_, '_, '_, N>>()
                         + std::mem::size_of::<SourceGraph>()
                         + std::mem::size_of::<RefCell<N::Admission<'_, '_>>>()
                         + 2 * std::mem::size_of::<usize>(),
@@ -206,7 +206,7 @@ impl SourceGraph {
 
     #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-877-AC-21")]
     pub(super) fn build<N: ProbabilityOperations>(
-        builder: &mut Builder<'_, '_, '_, '_, '_, '_, N>,
+        builder: &mut Builder<'_, '_, '_, '_, '_, '_, '_, N>,
     ) -> super::super::Step<Self> {
         builder.ensure_funded()?;
         let timed =
@@ -252,7 +252,7 @@ impl SourceGraph {
         reason = "Initialize the one existing source builder for both admission paths."
     )]
     #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
-    pub(super) fn source<'r, 'a, 'c, 'call, 'owner, 'ctx, N: ProbabilityOperations>(
+    pub(super) fn source<'r, 'a, 'c, 'call, 'owner, 'ctx, N: ProbabilityOperations + 'owner>(
         system: &'r ModelSystem<'a>,
         timed: TimedSystem<'r, 'a>,
         claim: fsl_semantics::source::ClaimRef<'c>,
@@ -269,7 +269,7 @@ impl SourceGraph {
         max_working_bytes: u64,
         admission: Rc<RefCell<AdmissionOwner<'call, 'owner, 'ctx, N>>>,
         operations: N,
-    ) -> super::super::Step<Builder<'r, 'a, 'c, 'call, 'owner, 'ctx, N>>
+    ) -> super::super::Step<Builder<'r, 'a, 'c, 'call, 'call, 'owner, 'ctx, N>>
     where
         'ctx: 'call,
         'ctx: 'owner,
@@ -391,7 +391,7 @@ impl SourceGraph {
 
     #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-877-AC-21", "FR-204-AC-45")]
     pub(super) fn finish_source<N: ProbabilityOperations>(
-        mut source: Builder<'_, '_, '_, '_, '_, '_, N>,
+        mut source: Builder<'_, '_, '_, '_, '_, '_, '_, N>,
     ) -> super::super::Step<Self> {
         let lattice_elapsed = source.lattice_elapsed;
         source.explore()?;
@@ -468,7 +468,7 @@ impl SourceGraph {
         // kernels. Legacy mixed sources retain the original row evaluation.
         let evaluation = if source.caller_admission().is_none() {
             Some(
-                crate::exact_probabilistic::rows::Evaluation::of(&product, source.item())
+                crate::exact_probabilistic::rows::Evaluation::of(&product, &source.item())
                     .map_err(|error| super::rows_refusal(error, "elapsed-source-row-kernels"))?,
             )
         } else {

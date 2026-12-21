@@ -22,7 +22,7 @@ use fsl_eval::simulation::model::{
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
 use super::item::ItemExec;
-use super::route::{ProbabilityFunding, ProbabilityFundingCore, ProbabilityOperations};
+use super::route::{ProbabilityFundingCore, ProbabilityOperations};
 use super::{ExactProbLimits, ProductRefusal, ProductStop};
 
 mod expand;
@@ -140,12 +140,12 @@ fn stopped(record: Box<fsl_foundation::stop_record::StopRecord>) -> BuildError {
     ProductRefusal::Stopped(ProductStop::Record(record)).into()
 }
 
-impl Admission<'_, '_> {
-    fn item(&self) -> &ItemExec<'_> {
+impl<'borrow, 'ctx> Admission<'borrow, 'ctx> {
+    fn item(&self) -> &ItemExec<'ctx> {
         self.funding.item()
     }
 
-    fn item_mut(&mut self) -> &mut ItemExec<'_> {
+    fn item_mut(&mut self) -> &mut ItemExec<'ctx> {
         self.funding.item_mut()
     }
 
@@ -278,16 +278,17 @@ fn insert_point(points: &mut Vec<Q>, value: Q, item: &ItemExec<'_>) -> Result<()
 #[implements("FR-204-AC-42", "FR-204-AC-43", "FR-204-AC-44", "FR-204-AC-45")]
 #[implements("FR-480-AC-22")]
 #[implements("FR-204-AC-48")]
-pub fn source<'borrow, 'ctx, N: ProbabilityOperations>(
+pub fn source<'call, 'owner, 'ctx, N: ProbabilityOperations + 'owner>(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     subject: &filament_checked::model::probabilistic::ModelSubjectRef,
     limits: &ExactProbLimits,
-    budget_owner: &'borrow mut N::Admission<'borrow, 'ctx>,
+    budget_owner: &'call mut N::Admission<'owner, 'ctx>,
     operations: N,
 ) -> BuildResult<Source>
 where
-    'ctx: 'borrow,
+    'ctx: 'owner,
+    'owner: 'call,
 {
     if timed.timed_model().is_none() {
         // a declared timed model is required.
@@ -916,7 +917,7 @@ fn law_at<N: ProbabilityOperations>(
         }
         budget.reserve(std::mem::size_of::<Draw>())?;
         let random = budget
-            .item
+            .item()
             .boxed(copy_values(&*budget.item(), &draw.random)?)?;
         result.push(Draw {
             random,
