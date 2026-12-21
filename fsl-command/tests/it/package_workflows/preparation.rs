@@ -48,12 +48,9 @@ pub(super) fn with_input<T>(
     )
     .unwrap();
     let context = FixtureContext::new();
-    let mut budget = limits
-        .native_join_budget()
-        .with_execution(context.bounds(), context.storage());
     let supply = fsl_package::source_supply(&read, context.bounds(), context.storage())
         .expect("the source witness supply admits");
-    let bare = supply.bare(&read, &mut budget).unwrap();
+    let bare = supply.bare(&read, context.bounds(), context.storage()).unwrap();
     let analyze = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
@@ -63,11 +60,15 @@ pub(super) fn with_input<T>(
         &[],
         compiled.packages(),
         analyze.subject.normalization,
-        &mut budget,
+        context.bounds(),
+        context.storage(),
     )
     .unwrap()
     .with_reference_budget(
-        std::sync::Arc::new(std::sync::Mutex::new(budget)),
+        std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+            context.bounds(),
+            context.storage(),
+        )),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     run(&owner, &analyze)

@@ -14,6 +14,7 @@ use fsl_foundation::{
     wire_format::WireFormat,
     RequestIndex,
 };
+use filament_exact::StorageLease;
 use fsl_route::{routing::RouteDisposition, CandidateOutcome};
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
@@ -341,7 +342,6 @@ mod tests {
             super::super::Schemas::new(fspec.path(), &serde_json::from_slice(corpus).unwrap())
                 .unwrap();
         let limits = [
-            "i2.work_units=1000000000",
             "i2.native_join_storage=1000000000",
             "i2.read_storage_bytes=1000000000",
         ];
@@ -388,27 +388,27 @@ mod tests {
             *accepted.actual,
             serde_json::from_slice::<Value>(wire).unwrap()
         );
-        let mut product_only = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 1 << 20,
-            output_bytes: 1 << 20,
-        });
+        let product_limits = fsl_replay::CallerLimits::from_operands(Vec::<String>::new())
+            .expect("empty fixture operands retain published defaults");
+        let product_bounds = fsl_replay_spine::route::route_bounds(
+            product_limits.value,
+            &fsl_replay::Cancel::new(),
+        );
+        let product_storage = StorageBudget::new(StorageClass::Builder, 1 << 20);
         let product = attach_evidence(
             graph,
             RawSourceRef::new("test", "attachment").unwrap(),
             &[],
             AttachmentBudget {
                 max_input_bytes: 1024,
-                graph: &mut filament_contract_model::NativeJoinBudget::new(1 << 20, 1 << 20),
-                output: &mut product_only,
-                cancel: &fsl_replay::Cancel::new(),
+                bounds: &product_bounds,
+                storage: &product_storage,
             },
         )
-        .expect("product-only allowance measured");
+        .expect("the caller's bounded storage admits the attachment");
         assert_eq!(product.canonical_bytes(), wire);
-        let denial = dispatch(graph, Some(product_only.output_bytes())).unwrap_err();
-        assert_eq!(denial.cause, Some("output-bytes-exceeded"), "{denial:?}");
+        let denial = dispatch(graph, Some(product.canonical_bytes().len() as u64 - 1)).unwrap_err();
+        assert!(denial.stopped.is_some(), "{denial:?}");
         assert_eq!(denial.pointer, "attachment.json");
-        assert!(denial.message.starts_with("attachment comparison output:"));
-        println!("{}", denial.message);
     }
 }

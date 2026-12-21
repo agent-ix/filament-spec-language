@@ -89,7 +89,7 @@ fn canonical(package: &Value) -> ReplayPackage {
 fn request(package: &Value, program: &str) -> ReplayRequestWire {
     let name = package["name"].as_str().expect("a package name").to_owned();
     let selected =
-        QualifiedName::new(vec![filament_exact::Identifier::new("entry").unwrap()]).unwrap();
+        QualifiedName::new(vec![fsl_replay_base::test_support::fixture_identifier("entry")]).unwrap();
     // `call_site` emits with no clock selections, so the site is taken from
     // the same program over the library without its clause: the function's
     // key does not depend on the library's clauses, nor on the program's
@@ -182,19 +182,18 @@ fn clock_selection_cause(refusal: &CompileRefusal) -> Option<ClockSelectionCause
     }
 }
 
-fn refused(package: &Value, program: &str, cause: ClockSelectionCause, pointer: &str) {
-    let wire = request(package, program);
+fn replay_fixture(wire: ReplayRequestWire) -> Result<ReplayResult, ReplayRefusal> {
+    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_limits(wire.value_limits);
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
             projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
     );
-    let fixture = FixtureContext::new();
-    let mut ctx = fsl_replay_spine::route::route_ctx(
-        fixture.bounds(),
-        filament_eval::StorageLimits::default(),
-    );
-    let refusal = replay(fsl_replay::ReplayJob::new(
+    replay(fsl_replay::ReplayJob::new(
         fsl_replay::decode_replay_request(wire, ReplayLimits::default()),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         ReplayLimits::default(),
@@ -202,7 +201,11 @@ fn refused(package: &Value, program: &str, cause: ClockSelectionCause, pointer: 
         &mut output_owner,
         fixture.storage(),
     ))
-    .expect_err("the recorded clocks do not serve the library");
+}
+
+fn refused(package: &Value, program: &str, cause: ClockSelectionCause, pointer: &str) {
+    let refusal = replay_fixture(request(package, program))
+        .expect_err("the recorded clocks do not serve the library");
     let (refusal, actual_pointer) = match refusal {
         ReplayRefusal::Recompile { refusal, pointer } => (refusal, pointer),
         other => panic!("a compile refusal: {other:?}"),
@@ -231,26 +234,8 @@ fn replay_recovers_a_library_only_clock_from_the_proving_package() {
         json!([{"clock_name": "lib-ms",
             "clock": {"kind": "timestamped_event", "timestamp_unit": "ms"}}])
     );
-    let wire = request(&package, PROGRAM);
-    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-        },
-    );
-    let fixture = FixtureContext::new();
-    let mut ctx = fsl_replay_spine::route::route_ctx(
-        fixture.bounds(),
-        filament_eval::StorageLimits::default(),
-    );
-    let result = replay(fsl_replay::ReplayJob::new(
-        fsl_replay::decode_replay_request(wire, ReplayLimits::default()),
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        ReplayLimits::default(),
-        &mut ctx,
-        &mut output_owner,
-        fixture.storage(),
-    ))
-    .expect("the library recompiles under the recorded clock");
+    let result = replay_fixture(request(&package, PROGRAM))
+        .expect("the library recompiles under the recorded clock");
     let ReplayResult::Input(input) = result else {
         panic!("an input replay");
     };

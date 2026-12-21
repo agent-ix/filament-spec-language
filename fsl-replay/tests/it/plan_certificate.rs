@@ -184,17 +184,17 @@ fn check_initial_only(goal: &str, min_length: u64, max_length: u64, identity_bou
             emit: fsl_package::EmitLimits::fixture(),
         },
     };
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
     if let Some(input_bytes) = identity_bound {
         model.input = model.input.with_reference_budget(
-            std::sync::Arc::new(std::sync::Mutex::new(fsl_package::NativeJoinBudget::new(
-                u64::MAX,
-                u64::MAX,
-            ))),
+            std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+                ctx.bounds(),
+                ctx.builder(),
+            )),
             IdentityLimits { input_bytes },
         );
     }
     let subject = fsl_replay::checked_subject(&model, Vec::new()).expect("checked subject");
-    let mut ctx = route_ctx(&bounds, StorageLimits::default());
     let system = ModelSystem::new(model, &mut ctx).expect("the checked counter subject admits");
     let initial = system
         .try_initial(&mut ctx)

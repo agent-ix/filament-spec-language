@@ -54,7 +54,7 @@ const LIBRARY_CALLER: &str = "language \"ix:native\" edition \"1-draft\";\n\
     function p using v(): Boolean pure { l::f(true) }\n";
 
 fn selected() -> QualifiedName {
-    QualifiedName::new(vec![filament_exact::Identifier::new("p").unwrap()]).unwrap()
+    QualifiedName::new(vec![fsl_replay_base::test_support::fixture_identifier("p")]).unwrap()
 }
 
 fn reference(identity: &str) -> (String, String) {
@@ -447,7 +447,7 @@ fn d10_replay(reverse: bool) -> (fsl_replay::StateClauseReplayResult, Vec<u8>) {
         clause_node,
         package_bytes,
     } = d10_units(reverse);
-    let target = QualifiedName::new(vec![filament_exact::Identifier::new("I").unwrap()]).unwrap();
+    let target = QualifiedName::new(vec![fsl_replay_base::test_support::fixture_identifier("I")]).unwrap();
     let snapshot_ref = DocumentRef {
         authority: "test".to_owned(),
         identity: "d10:observation".to_owned(),
@@ -485,8 +485,11 @@ fn d10_replay(reverse: bool) -> (fsl_replay::StateClauseReplayResult, Vec<u8>) {
     };
     let packet = WitnessPacket {
         obligation_identity: Some(ObligationIdentity::new(
-            filament_exact::NodeKey::new("d10", vec![PathSegment::Text("I".into())], 0)
-                .expect("obligation node"),
+            fsl_replay_base::test_support::fixture_key(
+                "d10",
+                vec![PathSegment::Text("I".into())],
+                0,
+            ),
             None,
             0,
         )),
@@ -885,6 +888,11 @@ fn temporal_selection_on_a_library_source_reaches_its_emission() {
             sequence_authority: "none".into(),
         },
     );
+    let fixture = FixtureContext::new().with_limits(wire.value_limits);
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
             projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
@@ -898,7 +906,9 @@ fn temporal_selection_on_a_library_source_reaches_its_emission() {
             fsl_replay::decode_replay_request(wire, ReplayLimits::default()),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             ReplayLimits::default(),
+            &mut ctx,
             &mut output_owner,
+            fixture.storage(),
         )
     })
     .expect_err("a selection naming no temporal declaration is surplus");

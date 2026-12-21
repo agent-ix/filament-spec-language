@@ -112,8 +112,7 @@ fn r43_a_stutter_refutation_written_for_a_false_refinement_is_rejected_at_its_ex
         let limits = CertificateCheckLimits::default();
         let output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: 1_000_000,
-                output_bytes: 1_048_576,
+                projected_nodes: 1_000_000,
             },
         );
         let selected = smt_request(request);

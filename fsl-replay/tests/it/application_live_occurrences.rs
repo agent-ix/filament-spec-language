@@ -99,8 +99,9 @@ fn source(c_has_three_arguments: bool) -> String {
 }
 
 fn key(source: &str, name: &str) -> fsl_replay::NodeKey {
-    let selection = fsl_replay::QualifiedName::unqualified(name, fixture_bounds(), fixture_storage())
-        .expect("function name is a non-empty identifier");
+    let selection =
+        fsl_replay::QualifiedName::unqualified(name, fixture_bounds(), fixture_storage())
+            .expect("function name is a non-empty identifier");
     let bounds = route_bounds(test_limits(), &filament_exact::Cancel::new());
     let exec = route_exec(&bounds);
     call_site(
@@ -125,7 +126,7 @@ fn fixture(c_has_three_arguments: bool) -> Fixture {
     let dependencies = DependencyInput::default();
     let p_key = key(&source, "p");
     let c_key = key(&source, "c");
-    let native = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
     let acquired = acquire_checked_closure(
         CompileUnit {
             source: identity(),
@@ -137,7 +138,7 @@ fn fixture(c_has_three_arguments: bool) -> Fixture {
         &dependencies,
         StageLimits::default(),
         ReplayLimits::default(),
-        &native,
+        &fixture.exec(),
     )
     .expect("checked closure is acquired");
     let handle = acquired.handle().clone();
@@ -194,6 +195,7 @@ fn run(fixture: &Fixture, host_root: bool, c_has_three_arguments: bool, limit: u
             SessionLimits {
                 live_occurrences: limit,
                 held: 0,
+                held_frames: 0,
             },
             &environment,
             ctx.exec_mut(),

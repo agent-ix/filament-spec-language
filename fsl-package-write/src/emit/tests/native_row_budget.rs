@@ -133,7 +133,7 @@ fn enum_and_collection_conversions_preserve_owner_values_under_one_allowance() {
             )
         });
     }
-    let mut shared = ample();
+    let shared = ample();
     let source = crate::emit::selected_rows::selected_source_enum_rows(
         &emission,
         &mut NativeLedger::of(&shared).expect("an empty reservation is admitted"),
@@ -294,7 +294,7 @@ fn a_retained_map_never_loses_its_key_or_poisons_another_collection() {
     )
         .expect("authentic record witnesses");
     let identities = identity_rows
-        .selected(&package, &mut shared)
+        .selected(&package, shared.bounds(), shared.storage())
         .expect("native source-record identity joins");
     let joined = identities
         .with_source_collection_rows(&package, [converted.clone()], &mut shared)

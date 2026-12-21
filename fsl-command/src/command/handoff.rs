@@ -15,7 +15,7 @@ pub(super) struct Admitted {
     pub(super) package: CheckedPackageV2,
     pub(super) identities: fsl_package::ReadIdentityRows,
     pub(super) equality: Option<fsl_package::ReadEqualityRows>,
-    pub(super) budget: filament_contract_model::NativeJoinBudget,
+    pub(super) budget: fsl_eval::simulation::model::ReferenceExecution,
     pub(super) bytes: Vec<u8>,
     pub(super) identity_bytes: Vec<u8>,
     pub(super) equality_bytes: Option<Vec<u8>>,
@@ -190,36 +190,18 @@ fn package_failure(
 fn identities(
     bytes: &[u8],
     package: &CheckedPackageV2,
-    budget: &mut filament_contract_model::NativeJoinBudget,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
     file: &str,
 ) -> Result<fsl_package::ReadIdentityRows> {
-    fsl_package::ReadIdentityRows::read(bytes, package, budget).map_err(|error| {
-        let native = match &error {
-            fsl_package::IdentityFileRefusal::Native(native) => Some(
-                fsl_package_base::NativeJoinFailure::from((**native).clone()),
-            ),
-            fsl_package::IdentityFileRefusal::Rows(rows) => {
-                Some(fsl_package_base::NativeJoinFailure::from(rows.clone()))
-            }
+    fsl_package::ReadIdentityRows::read(bytes, package, bounds, storage).map_err(|error| {
+        let stop = match &error {
+            fsl_package::IdentityFileRefusal::Native(native) => native.stop.as_ref(),
+            fsl_package::IdentityFileRefusal::Rows(rows) => rows.stop(),
             _ => None,
         };
-        if let Some(denial) = native.and_then(|native| {
-            fsl_package_base::NativeJoinLimits::from_budget(budget).refusal(native, budget)
-        }) {
-            return RunCause::AnalyzePackage {
-                code: fsl_foundation::Code::StageLimitExceeded,
-                cause: Some(
-                    fsl_package_base::internal::native_join_limit_error_limit(&denial)
-                        .kind()
-                        .catalog_cause()
-                        .to_owned(),
-                ),
-                pointer: None,
-                message: identity_join_denied_message(
-                    file,
-                    fsl_package_base::internal::native_join_limit_error_limit(&denial).to_string(),
-                ),
-            };
+        if let Some(stop) = stop {
+            return RunCause::NativeStop(stop.clone());
         }
         let cause = match &error {
             fsl_package::IdentityFileRefusal::Malformed { .. } => "malformed-file",
@@ -232,13 +214,6 @@ fn identities(
         };
         refusal(file, cause, None, error)
     })
-}
-
-fn identity_join_denied_message(file: &str, setting: impl std::fmt::Display) -> String {
-    format!(
-        "{}: native identity join exceeded {setting} during admission",
-        fsl_foundation::message_text::quoted(file)
-    )
 }
 
 struct Pending {
@@ -481,7 +456,9 @@ pub(super) fn admit(
             ready.insert(identity.clone());
         }
     }
-    let mut budget = limits.native_join_limits().budget();
+    let budget = fsl_eval::simulation::model::ReferenceExecution::new(
+        intake.bounds(), intake.storage(),
+    );
     while !pending.is_empty() {
         let Some(identity) = ready.pop_first() else {
             return Err(refusal(
@@ -501,7 +478,8 @@ pub(super) fn admit(
             &evidence,
             definition_catalog,
             limits,
-            &mut budget,
+            budget.bounds(),
+            budget.storage(),
         )
         .map_err(|error| package_failure(intake, &file, error))?;
         if read.package().name() != package.identity {
@@ -511,7 +489,9 @@ pub(super) fn admit(
         let equality_file = format!("{}/equality.json", package.directory);
         let identity_bytes = read_file(intake, directory, &identity_file, true)?;
         let equality_bytes = read_file(intake, directory, &equality_file, true)?;
-        let identities = identities(&identity_bytes, read.package(), &mut budget, &identity_file)?;
+        let identities = identities(
+            &identity_bytes, read.package(), budget.bounds(), budget.storage(), &identity_file,
+        )?;
         let equality = fsl_package::ReadEqualityRows::read(
             &equality_bytes,
             read.package(),
@@ -552,7 +532,8 @@ pub(super) fn admit(
         &evidence,
         definition_catalog,
         limits,
-        &mut budget,
+        budget.bounds(),
+        budget.storage(),
     )
     .map_err(|error| package_failure(intake, "checked-package.json", error))?;
     let mut reachable = BTreeSet::new();
@@ -591,7 +572,9 @@ pub(super) fn admit(
         }
     }
     let identity_bytes = read_file(intake, directory, "identities.json", false)?;
-    let identities = identities(&identity_bytes, &package, &mut budget, "identities.json")?;
+    let identities = identities(
+        &identity_bytes, &package, budget.bounds(), budget.storage(), "identities.json",
+    )?;
     let equality_bytes = if std::fs::symlink_metadata(
         intake.directory.join(directory).join("equality.json"),
     )
@@ -637,24 +620,6 @@ pub(super) fn admit(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[trace("FR-636-AC-10")]
-    #[test]
-    fn identity_join_denial_quotes_the_file_and_omits_debug_variants() {
-        let message = identity_join_denied_message(
-            "nested/checked-package.json",
-            fsl_foundation::Setting::I2WorkUnits,
-        );
-        assert!(
-            message.starts_with("\"nested/checked-package.json\":"),
-            "{message}"
-        );
-        assert!(!message.contains("NativeJoinFailure"), "{message}");
-        assert!(
-            !message.contains('{') && !message.contains('}'),
-            "{message}"
-        );
-    }
     use crate::{checked_handoff, package_inputs};
     use filament_contract_model::{
         CatalogReadError, CheckedPackageIncomplete, CheckedPackageLimit,
@@ -779,4 +744,99 @@ mod tests {
         }
     }
 
+    fn chain(directory: &Path) {
+        let header = "language \"ix:native\" edition \"1-draft\"; profile v = \"filament.value.complete/v1\";";
+        for (file, body) in [
+            ("a.native", "function answer using v(): Integer pure { 42 }"),
+            (
+                "z.native",
+                "import \"test/a\" as a; function answer using v(): Integer pure { a::answer() }",
+            ),
+            (
+                "unit.native",
+                "import \"test/z\" as z; function answer using v(): Integer pure { z::answer() }",
+            ),
+        ] {
+            std::fs::write(directory.join(file), format!("{header}\n{body}\n")).unwrap();
+        }
+        checked_handoff::write(
+            &checked_handoff::CheckedHandoffRequest {
+                emit: package_inputs::Request {
+                    source: directory.join("unit.native"),
+                    package_name: "root".to_owned(),
+                    models: vec![],
+                    libraries: vec![
+                        ("test/a".to_owned(), directory.join("a.native")),
+                        ("test/z".to_owned(), directory.join("z.native")),
+                    ],
+                    execution_points: None,
+                    temporal_selections: vec![],
+                    out: None,
+                },
+                corpus: checked_handoff::Corpus::None,
+                native_join: fsl_package_base::NativeJoinLimits::new(1 << 40, 1 << 24),
+            },
+            &directory.join("handoff"),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    #[trace("FR-850-AC-15", "TC-2410")]
+    fn strict_reads_and_witness_joins_share_the_live_storage_owner() {
+        use filament_exact::{PhysicalStop, Stop};
+
+        let directory = tempfile::tempdir().unwrap();
+        chain(directory.path());
+        let mut intake = super::super::intake_with_bytes(
+            directory.path(),
+            super::super::FileCounts {
+                programs: 2,
+                ..Default::default()
+            },
+            1 << 28,
+        )
+        .expect("the fixture fits its intake allowance");
+        let bytes = read_file(&mut intake, "handoff", "checked-package.json", false)
+            .expect("the root fixture exists");
+        let loaded = admit(
+            &mut intake,
+            "handoff",
+            bytes,
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
+            &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+            fsl_package_base::V2ReadLimits::bounded(1 << 24),
+        )
+        .expect("the root and dependency witnesses admit");
+        let bounds = loaded.budget.bounds();
+        let storage = loaded.budget.storage();
+        let supply = || fsl_package::BareSupply {
+            identities: &loaded.identities,
+            equality: loaded.equality.as_ref(),
+        };
+        let bare = fsl_package::BarePackage::new(&loaded.package)
+            .with_dependency_artifacts(&loaded.dependencies, bounds, storage)
+            .expect("the dependency witnesses join");
+        let owner = intake.storage();
+        let full = owner.reserve(owner.bound() - owner.live()).unwrap();
+        assert_eq!(storage.live(), owner.bound());
+        let Err(error) = bare.with_supply(supply(), bounds, storage) else {
+            panic!("the exhausted intake owner must stop the root witness join");
+        };
+        assert!(matches!(
+            error.into_stop(),
+            Ok(Stop::Physical(PhysicalStop::WorkspaceLimit { bound, .. }))
+                if bound == owner.bound()
+        ));
+
+        drop(full);
+        let bare = fsl_package::BarePackage::new(&loaded.package)
+            .with_dependency_artifacts(&loaded.dependencies, bounds, storage)
+            .expect("the dependency witnesses join");
+        assert!(bare
+            .with_supply(supply(), bounds, storage)
+            .unwrap()
+            .identities()
+            .is_some());
+    }
 }

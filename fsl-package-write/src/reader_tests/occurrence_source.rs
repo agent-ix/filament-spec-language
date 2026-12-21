@@ -42,7 +42,7 @@ mod tests {
         }
         let source_at = |row: &filament_contract_model::CheckedBodySemanticLocation,
                          path: &[CheckedKeyOrdinal],
-                         owner: &mut filament_contract_model::NativeJoinBudget| {
+                         owner: &filament_exact::StorageBudget| {
             body_source(
                 &package,
                 BodySourceCoordinate {
@@ -53,6 +53,7 @@ mod tests {
                     path,
                 },
                 None,
+                &bounds,
                 owner,
             )
         };
@@ -71,9 +72,8 @@ mod tests {
             2,
             "both visits to the coalesced addition are captured"
         );
-        let mut ample = filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let first = source_at(&repeated[0].0, &repeated[0].1, &mut ample).unwrap();
-        let second = source_at(&repeated[1].0, &repeated[1].1, &mut ample).unwrap();
+        let first = source_at(&repeated[0].0, &repeated[0].1, &storage).unwrap();
+        let second = source_at(&repeated[1].0, &repeated[1].1, &storage).unwrap();
         assert_ne!(first.occurrence, second.occurrence);
         assert_ne!(first.region, second.region);
         for located in [&first, &second] {
@@ -98,14 +98,15 @@ mod tests {
         );
         assert_eq!(first.same_source_order(&second), Some(Ordering::Less));
         assert!(matches!(
-            source_at(&repeated[0].0, &repeated[1].1, &mut ample),
+            source_at(&repeated[0].0, &repeated[1].1, &storage),
             Err(UseSourceRefusal::Source(OccurrenceSourceRefusal::Body(
                 CheckedBodyLocationReadError::MissingRow
             )))
         ));
-        let mut none = filament_contract_model::NativeJoinBudget::new(u64::MAX, 0);
+        let none =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
         assert!(matches!(
-            source_at(&repeated[0].0, &repeated[0].1, &mut none),
+            source_at(&repeated[0].0, &repeated[0].1, &none),
             Err(UseSourceRefusal::Native(error)) if error.stop().is_some()
         ));
     }

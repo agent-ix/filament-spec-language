@@ -11,7 +11,6 @@ mod retained_owner_tests {
     use crate::model::observation::{DocumentRef, ObservationLimits};
     use filament_checked::key::DeclarationKey;
     use filament_checked::model::domain_package::DomainPackageRef;
-    use filament_contract_model::NativeJoinBudget;
     use filament_exact::CancelCause;
     use crate::check::test_exact::{bounds, effective_id, storage};
     use filament_semantic_value::declaration::TypeEnvironment;
@@ -219,8 +218,7 @@ mod retained_owner_tests {
             owner("test/second", ModelNormalizationLimits::default()),
         ];
         let types = crate::check::model_type_environment("M", models[1].view(), bounds(), storage()).unwrap();
-        let budget = NativeJoinBudget::new(10_000_000, 10_000_000);
-        let owners = StateModel::retain_normalized_models(models, &budget).unwrap();
+        let owners = Arc::new(models);
         let selected = [selection("test/second")];
         let scoped = StateModel::from_prepared_models(&selected, copy_types(&types), &owners).unwrap();
         assert_eq!(scoped.views.len(), 1);
@@ -255,22 +253,23 @@ mod retained_owner_tests {
         let records = models[1].view().domain_package().records.as_ptr();
         let exact_rows = models[1].exact_declaration_rows().as_ptr();
         let before = models[1].consumed(NormalizationLimitKind::WorkUnits);
-        let budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let owners = StateModel::retain_normalized_models(models, &budget).unwrap();
+        let owners = Arc::new(models);
         let types = Arc::new(crate::check::model_type_environment("M", owners[0].view(), bounds(), storage()).unwrap());
         let selected = [selection("test/second"), selection("test/first")];
         let first = StateModel::from_normalized_models_shared_types(
             &selected,
             &types,
             &owners,
-            &budget,
+            bounds(),
+            storage(),
         )
         .unwrap();
         let second = StateModel::from_normalized_models_shared_types(
             &selected,
             &types,
             &owners,
-            &budget,
+            bounds(),
+            storage(),
         )
         .unwrap();
         assert_eq!(first.views.len(), 2);
@@ -323,9 +322,7 @@ mod retained_owner_tests {
     #[trace("FR-940-AC-10")]
     #[test]
     fn retained_owner_structural_policy_refuses_mixed_original_bounds_exactly() {
-        let budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let owners = StateModel::retain_normalized_models(
-            vec![
+        let owners = Arc::new(vec![
                 owner(
                     "test/first",
                     ModelNormalizationLimits::default().with_ancestor_steps(4),
@@ -334,15 +331,13 @@ mod retained_owner_tests {
                     "test/second",
                     ModelNormalizationLimits::default().with_ancestor_steps(2),
                 ),
-            ],
-            &budget,
-        )
-        .unwrap();
+            ]);
         let result = StateModel::from_normalized_models(
             &[selection("test/second"), selection("test/first")],
             TypeEnvironment::default(),
             &owners,
-            &budget,
+            bounds(),
+            storage(),
         );
         let Err(RetainedModelFailure::IncompatiblePolicy {
             first_owner,
@@ -364,12 +359,7 @@ mod retained_owner_tests {
     #[trace("FR-940-AC-10")]
     #[test]
     fn retained_owner_selection_refuses_missing_repeated_and_ambiguous_owners() {
-        let budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let owners = StateModel::retain_normalized_models(
-            vec![owner("test/model", ModelNormalizationLimits::default())],
-            &budget,
-        )
-        .unwrap();
+        let owners = Arc::new(vec![owner("test/model", ModelNormalizationLimits::default())]);
         for selected in [
             vec![selection("test/missing")],
             vec![selection("test/model"), selection("test/model")],
@@ -379,25 +369,23 @@ mod retained_owner_tests {
                     &selected,
                     TypeEnvironment::default(),
                     &owners,
-                    &budget
+                    bounds(),
+                    storage()
                 ),
                 Err(RetainedModelFailure::Selection { .. })
             ));
         }
-        let ambiguous = StateModel::retain_normalized_models(
-            vec![
+        let ambiguous = Arc::new(vec![
                 owner("test/model", ModelNormalizationLimits::default()),
                 owner("test/model", ModelNormalizationLimits::default()),
-            ],
-            &budget,
-        )
-        .unwrap();
+            ]);
         assert!(matches!(
             StateModel::from_normalized_models(
                 &[selection("test/model")],
                 TypeEnvironment::default(),
                 &ambiguous,
-                &budget
+                bounds(),
+                storage()
             ),
             Err(RetainedModelFailure::Selection { selection: 0 })
         ));
@@ -406,9 +394,6 @@ mod retained_owner_tests {
     #[trace("FR-940-AC-10")]
     #[test]
     fn retained_owner_storage_denial_precedes_model_inspection() {
-        let budget = NativeJoinBudget::new(100, 0);
-        let error = StateModel::retain_normalized_models(Vec::new(), &budget).unwrap_err();
-        assert!(matches!(error, RetainedModelFailure::Stopped(_)));
         let owners = Arc::new(vec![owner(
             "test/model",
             ModelNormalizationLimits::default(),
@@ -418,20 +403,24 @@ mod retained_owner_tests {
             &[selection("test/model")],
             TypeEnvironment::default(),
             &owners,
-            &budget,
+            bounds(),
+            storage(),
         );
         assert!(matches!(result, Err(RetainedModelFailure::Stopped(_))));
         assert_eq!(
             owners[0].consumed(NormalizationLimitKind::WorkUnits),
             consumed
         );
-        let cancelled = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        cancelled.bounds().cancel().cancel(CancelCause::Requested);
+        let cancelled = filament_exact::Cancel::new();
+        cancelled.cancel(CancelCause::Requested);
+        let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new()
+            .with_cancel(cancelled);
         let result = StateModel::from_normalized_models(
             &[selection("test/model")],
             TypeEnvironment::default(),
             &owners,
-            &cancelled,
+            fixture.bounds(),
+            fixture.storage(),
         );
         assert!(matches!(
             result,
@@ -445,49 +434,4 @@ mod retained_owner_tests {
         );
     }
 
-    #[trace("FR-940-AC-10")]
-    #[test]
-    fn retained_owner_reference_denial_keeps_the_original_limit_and_consumption() {
-        let baseline = owner("test/model", ModelNormalizationLimits::default())
-            .consumed(NormalizationLimitKind::WorkUnits);
-        let original = ModelNormalizationLimits::default().with_work_units(baseline + 26);
-        let budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let owners =
-            StateModel::retain_normalized_models(vec![owner("test/model", original)], &budget)
-                .unwrap();
-        for _ in 0..2 {
-            StateModel::from_normalized_models(
-                &[selection("test/model")],
-                TypeEnvironment::default(),
-                &owners,
-                &budget,
-            )
-            .expect("the original allowance admits two retained contexts");
-        }
-        let result = StateModel::from_normalized_models(
-            &[selection("test/model")],
-            TypeEnvironment::default(),
-            &owners,
-            &budget,
-        );
-        let Err(RetainedModelFailure::Normalization {
-            owner: index,
-            incomplete,
-        }) = result
-        else {
-            panic!("original normalization owner must deny reference inspection")
-        };
-        assert_eq!(index, 0);
-        assert_eq!(incomplete.limit, original.work_units);
-        assert_eq!(incomplete.consumed, original.work_units);
-        assert_eq!(incomplete.next_charge, 1);
-        assert_eq!(
-            incomplete.charge_point,
-            NormalizationChargePoint::ReferenceCatalog
-        );
-        assert_eq!(
-            owners[0].consumed(NormalizationLimitKind::WorkUnits),
-            original.work_units
-        );
-    }
 }

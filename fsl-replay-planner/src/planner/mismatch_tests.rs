@@ -6,10 +6,9 @@ mod mismatch_budget_tests {
     use super::*;
     use ix_trace_rs::trace;
 
-    /// A test root context with `visits` discrete visits and `storage` live
-    /// bytes.
-    fn ledger(visits: u64, storage: u64) -> NativeJoinBudget {
-        NativeJoinBudget::new(visits, storage)
+    fn decide(facts: MismatchFacts<'_>) -> Result<Option<InterfaceMismatch>, MismatchRefusal> {
+        let context = fsl_replay_base::test_support::prelude::FixtureContext::new();
+        interface_mismatch_bounded(facts, context.bounds(), context.storage())
     }
 
     fn peer(name: &str) -> ClauseRef {
@@ -84,28 +83,26 @@ mod mismatch_budget_tests {
             supplies: &[],
         };
         assert_eq!(
-            interface_mismatch_over(facts, &mut ledger(10_000, 10_000)).unwrap(),
+            decide(facts).unwrap(),
             witness(&pings, 4, MismatchReason::Absent)
         );
         assert_eq!(
-            interface_mismatch_over(
+            decide(
                 MismatchFacts {
                     declared: &[],
                     ..facts
                 },
-                &mut ledger(10_000, 10_000)
             )
             .unwrap(),
             witness(&fenced, 3, MismatchReason::Absent)
         );
         let both = [&fenced, &pings];
         assert_eq!(
-            interface_mismatch_over(
+            decide(
                 MismatchFacts {
                     declared: &both,
                     ..facts
                 },
-                &mut ledger(10_000, 10_000)
             )
             .unwrap(),
             witness(&fenced, 3, MismatchReason::Weaker)
@@ -122,12 +119,11 @@ mod mismatch_budget_tests {
             },
         ];
         assert_eq!(
-            interface_mismatch_over(
+            decide(
                 MismatchFacts {
                     needs: &repeated,
                     ..facts
                 },
-                &mut ledger(10_000, 10_000)
             )
             .unwrap(),
             witness(&fenced, 3, MismatchReason::Weaker)
@@ -157,7 +153,7 @@ mod mismatch_budget_tests {
                 supplies: &[],
             };
             assert_eq!(
-                interface_mismatch_over(facts, &mut ledger(10_000, 10_000)).unwrap(),
+                decide(facts).unwrap(),
                 witness(&original, 7, MismatchReason::Absent)
             );
         }
@@ -189,7 +185,7 @@ mod mismatch_budget_tests {
                 supplies: &supplies,
             };
             assert_eq!(
-                interface_mismatch_over(facts, &mut ledger(10_000, 10_000)).unwrap(),
+                decide(facts).unwrap(),
                 witness(&original, 7, MismatchReason::Weaker)
             );
         }
@@ -246,7 +242,7 @@ mod mismatch_budget_tests {
                     witness(&peer, 3, MismatchReason::Weaker)
                 };
                 assert_eq!(
-                    interface_mismatch_over(facts, &mut ledger(10_000, 10_000)).unwrap(),
+                    decide(facts).unwrap(),
                     expected,
                     "supply row {row}, need column {column}"
                 );
@@ -276,9 +272,10 @@ mod mismatch_budget_tests {
             };
             // A storage owner with no room still settles: no owned output
             // means no output lease.
-            let mut budget = ledger(10_000, 0);
-            assert_eq!(interface_mismatch_over(facts, &mut budget).unwrap(), None);
-            assert_eq!(budget.storage().live(), 0);
+            let context = fsl_replay_base::test_support::prelude::FixtureContext::new();
+            let storage = StorageBudget::new(StorageClass::Workspace, 0);
+            assert_eq!(interface_mismatch_bounded(facts, context.bounds(), &storage).unwrap(), None);
+            assert_eq!(storage.live(), 0);
         }
     }
 
@@ -315,18 +312,23 @@ mod mismatch_budget_tests {
             clauses: &clauses,
             supplies: &supplies,
         };
-        let mut measured = ledger(10_000, 10_000);
+        let context = fsl_replay_base::test_support::prelude::FixtureContext::new();
         let expected = witness(&peer, 3, MismatchReason::Weaker);
         assert_eq!(
-            interface_mismatch_over(facts, &mut measured).unwrap(),
+            interface_mismatch_bounded(facts, context.bounds(), context.storage()).unwrap(),
             expected
         );
-        assert_eq!(measured.storage().live(), 0, "the witness lease ends with the call");
+        assert_eq!(context.storage().live(), 0, "the witness lease ends with the call");
         // The witness owns its component name; a storage owner with no room
         // refuses it before copying.
-        let mut no_room = ledger(10_000, 0);
-        assert!(interface_mismatch_over(facts, &mut no_room).is_err());
-        assert_eq!(no_room.storage().live(), 0);
+        let no_room = StorageBudget::new(StorageClass::Workspace, 0);
+        assert!(matches!(
+            interface_mismatch_bounded(facts, context.bounds(), &no_room),
+            Err(MismatchRefusal::Stopped(filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::WorkspaceLimit { bound: 0, .. }
+            )))
+        ));
+        assert_eq!(no_room.live(), 0);
     }
 
     /// Trace: FR-530-AC-1, FR-1044-AC-14
@@ -405,17 +407,16 @@ mod mismatch_budget_tests {
             supplies: &supplies,
         };
         assert_eq!(
-            interface_mismatch_over(facts, &mut ledger(10_000, 10_000)).unwrap(),
+            decide(facts).unwrap(),
             None
         );
     }
 }
 use super::{
-    interface_mismatch, interface_mismatch_over, InterfaceMismatch, MismatchClauseFairness,
-    MismatchFacts, MismatchNeed, MismatchReason, MismatchSupply,
+    interface_mismatch, interface_mismatch_bounded, InterfaceMismatch, MismatchClauseFairness,
+    MismatchFacts, MismatchNeed, MismatchReason, MismatchRefusal, MismatchSupply,
 };
 use super::test_values::identifier;
-use filament_contract_model::NativeJoinBudget;
-use filament_exact::NodeKey;
+use filament_exact::{NodeKey, StorageBudget, StorageClass};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_semantics::check::{ClauseConstraint, ClauseRef, SlotRole};

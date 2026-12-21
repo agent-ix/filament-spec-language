@@ -174,8 +174,7 @@ fn proof_source_request(
     };
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: u64::MAX,
-            output_bytes: simulation.limits.emit.output_bytes,
+            projected_nodes: simulation.limits.emit.projected_nodes,
         },
     );
     let subject = super::bounded::checker(package, &simulation);
@@ -940,7 +939,6 @@ fn child_limits_and_cancellation_produce_no_truth_value() {
         assert!(result.get("value").is_none());
     }
     for setting in [
-        "s1.work_units",
         "s1.input_bytes",
         "s1.tokens",
         "s1.nodes",

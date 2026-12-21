@@ -149,7 +149,10 @@ mod dependency_join_cause_tests {
     #[test]
     fn pending_package_form_message_omits_the_internal_node_identity() {
         let fixture = fsl_replay_base::test_support::FixtureContext::new();
-        let route_ctx = fixture.exec();
+        let route_ctx = fsl_replay_spine::route::route_ctx(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+        );
         let route_stop = |stop| super::super::ctx_stop(&route_ctx, stop);
         let cause = package_input_refusal(
             fsl_eval::simulation::model::PendingPackageForm::Form {
@@ -656,7 +659,7 @@ fn run_package_with<R>(
     } = admitted;
     let package = fsl_package::BarePackage::new(&admitted)
         .with_canonical_bytes(&package_bytes)
-        .with_dependency_artifacts(&dependencies, &mut budget)
+        .with_dependency_artifacts(&dependencies, budget.bounds(), budget.storage())
         .and_then(|package| {
             package
                 .with_supply(
@@ -664,7 +667,8 @@ fn run_package_with<R>(
                         identities: &identities,
                         equality: equality.as_ref(),
                     },
-                    &mut budget,
+                    budget.bounds(),
+                    budget.storage(),
                 )
                 .map_err(fsl_package_base::DependencyJoinRefusal::from)
         })
@@ -706,7 +710,6 @@ fn run_package_with<R>(
         items: items.as_deref(),
         engines: &engines,
         limits,
-        budget,
         certification: CertificationPolicy::for_assurance_selections(
             certification_override,
             &admitted.lock().profile_selections,
@@ -826,94 +829,53 @@ mod package_intake_tests {
     use fsl_semantics::model::observation::{AdmissionFailure, AdmissionRecord};
     use ix_trace_rs::trace;
 
-    /// A denied world construction stays a package work-budget refusal through
+    /// A world preparation failure keeps its original workspace stop through
     /// the command boundary.
     #[trace("TC-3220", "FR-1044-AC-16")]
     #[test]
-    fn a_denied_world_charge_keeps_its_native_join_setting() {
-        use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
-        use fsl_package_base::{
-            NativeJoinCause, NativeJoinFailure, NativeJoinLimits, NativeRowError,
-        };
+    fn a_stopped_world_preparation_keeps_its_workspace_stop() {
+        use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
+        use filament_exact::{PhysicalStop, Stop, StorageBudget, StorageClass};
+        use fsl_package_base::{NativeJoinCause, NativeJoinFailure, NativeRowError};
 
         let fixture = fsl_replay_base::test_support::FixtureContext::new();
-        let route_ctx = fixture.exec();
-        let route_stop = |stop| super::super::ctx_stop(&route_ctx, stop);
-        let budget = NativeJoinBudget::new(3, 7);
+        let ctx = fixture.exec();
+        let storage = StorageBudget::new(StorageClass::Workspace, 7);
         let locus = NativeJoinLocus {
             source: NativeJoinLocusSource::AdapterRow(7),
             form: "bare-world-type-environment",
         };
-        let held = budget.storage().reserve(2).unwrap();
-        let denied = budget.storage().reserve(6).unwrap_err();
-        let row = NativeRowError::stopped(denied.clone(), locus);
-        let boxed = NativeJoinFailure::Limit(Box::new(
-            NativeJoinLimits::from_budget(&budget)
-                .refusal(row.clone(), &budget)
-                .unwrap(),
+        let held = storage.reserve(2).unwrap();
+        let denied = storage.reserve(6).unwrap_err();
+        assert!(matches!(
+            denied,
+            Stop::Physical(PhysicalStop::WorkspaceLimit { bound: 7, .. })
         ));
-        let inline = NativeJoinFailure::Rows(row).with_budget(&budget);
+        let failure = NativeJoinFailure::Rows(NativeRowError::stopped(denied.clone(), locus));
 
-        // A later refusal of the same owner never rewrites the attached limit.
         drop(held);
-        budget.storage().reserve(9).unwrap_err();
-        assert_eq!(inline.clone().with_budget(&budget), inline);
-
-        assert_eq!(boxed.native(), inline.native());
-        assert_eq!(boxed.limit(), inline.limit());
-        for failure in [&boxed, &inline] {
-            assert_eq!(failure.setting(), Some(Setting::I2NativeJoinStorage));
-            let NativeJoinCause::Rows(row) = failure.native() else {
-                panic!("world charge retains the original native row");
-            };
-            assert_eq!(row.stop(), Some(&denied));
-            assert_eq!(row.locus(), Some(locus));
-            let limit = failure
-                .limit()
-                .expect("world charge has a stage diagnostic");
-            assert_eq!(limit.setting(), Setting::I2NativeJoinStorage);
-            assert_eq!(limit.configured_bound(), 7);
-            assert_eq!(limit.actual(), 8);
-        }
-        let unit_definitions =
-            NativeJoinFailure::Limit(Box::new(fsl_package_base::NativeJoinLimitError {
-                native: NativeJoinFailure::UnitDefinitions {
-                    setting: Setting::I2WorkUnits,
-                },
-                limit: LimitExceeded::new(Setting::I2WorkUnits, 0, 1),
-            }));
-        for (failure, setting, limit_cause) in [
-            (unit_definitions, "i2.work_units", "work-budget-exceeded"),
-            (boxed, "i2.native_join_storage", "logical-storage-exceeded"),
-            (inline, "i2.native_join_storage", "logical-storage-exceeded"),
-        ] {
-            let cause = package_input_refusal(
-                PendingPackageForm::World(
-                    BareSelectionFailure::NativeJoin(Box::new(failure)).into(),
-                ),
-                "test",
-                &route_stop,
-            );
-            assert_eq!(cause.code().as_str(), "stage_limit_exceeded");
-            assert_eq!(cause.category().exit_code(), 22);
-            let RunCause::AnalyzePackage { message, cause, .. } = cause else {
-                panic!("native world work denial remains a package limit refusal");
-            };
-            assert_eq!(cause.as_deref(), Some(limit_cause));
-            assert!(message.contains(setting), "{message}");
-            assert!(!message.contains("NativeJoinFailure"), "{message}");
-            assert!(
-                !message.contains('{') && !message.contains('}'),
-                "{message}"
-            );
-        }
+        storage.reserve(9).unwrap_err();
+        let NativeJoinCause::Rows(row) = failure.native() else {
+            panic!("world preparation retains the original native row");
+        };
+        assert_eq!(row.stop(), Some(&denied));
+        assert_eq!(row.locus(), Some(locus));
+        let cause = package_input_refusal(
+            PendingPackageForm::World(BareSelectionFailure::NativeJoin(Box::new(failure)).into()),
+            "test",
+            |stop| super::super::ctx_stop(&ctx, stop),
+        );
+        assert!(matches!(cause, RunCause::NativeStop(stop) if stop == denied));
     }
     /// Input admission retains its own class rather than becoming an unnamed fault.
     #[trace("FR-850-AC-3", "FR-940-AC-6")]
     #[test]
     fn package_input_failures_preserve_the_typed_form() {
         let fixture = fsl_replay_base::test_support::FixtureContext::new();
-        let route_ctx = fixture.exec();
+        let route_ctx = fsl_replay_spine::route::route_ctx(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+        );
         let route_stop = |stop| super::super::ctx_stop(&route_ctx, stop);
         let slot = || Box::new(Fault(InternalFault::new("test", "world-invariant")).into());
         let record = || AdmissionRecord {
@@ -985,7 +947,10 @@ mod package_intake_tests {
     #[test]
     fn timed_clause_ambiguities_keep_distinct_typed_causes() {
         let fixture = fsl_replay_base::test_support::FixtureContext::new();
-        let route_ctx = fixture.exec();
+        let route_ctx = fsl_replay_spine::route::route_ctx(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+        );
         let route_stop = |stop| super::super::ctx_stop(&route_ctx, stop);
         let node = || fsl_package::CheckedNodeId {
             package: "test/timed".into(),
@@ -1129,7 +1094,7 @@ mod package_intake_tests {
         }
     }
 
-    /// A bounded value stop remains a stage-limit cause, while cancellation
+    /// A bounded value stop keeps its resource cause, while cancellation
     /// preserves its cancellation cause.
     #[trace("FR-1044-AC-10")]
     #[test]
@@ -1156,7 +1121,7 @@ mod package_intake_tests {
             locus: None,
         };
         let cause = package_composition_cause(&node, refusal);
-        assert_eq!(cause.code().as_str(), "stage_limit_exceeded");
+        assert_eq!(cause.code().as_str(), "resource_exhausted");
         assert_eq!(cause.category().exit_code(), 22);
         let RunCause::AnalyzePackage { message, .. } = cause else {
             panic!("a typed value-limit refusal");
@@ -1535,7 +1500,6 @@ pub(super) fn admit_generate_inputs(
                     equality_rows: admitted.equality,
                     dependencies: admitted.dependencies,
                     package_input: admitted.supplied,
-                    native_join_budget: admitted.budget,
                     hybrid_read: None,
                     definition_catalog: admitted.definition_catalog,
                     models: admitted.model_sources,
@@ -2811,8 +2775,7 @@ pub(super) fn over_admitted_package<R>(
         Ok(bytes) => bytes,
         Err(refusal) => return AdmittedAttempt::Settled(Err(super::settle::supply_cause(refusal))),
     };
-    let mut budget = routed.limits.read.native_join_budget();
-    let bare = match supply.bare(&read, &mut budget) {
+    let bare = match supply.bare(&read, route_ctx.bounds(), route_ctx.builder()) {
         Ok(bare) => bare,
         Err(refusal) => return AdmittedAttempt::Settled(Err(dependency_join_cause(refusal))),
     };
@@ -2840,7 +2803,6 @@ pub(super) fn over_admitted_package<R>(
             items: routed.items.as_deref(),
             engines: settle.engines,
             limits: routed.limits,
-            budget,
             certification: CertificationPolicy::for_profile_selected(
                 routed.certification,
                 package.checker_record().assurance_profile_selected(),
@@ -3330,7 +3292,7 @@ struct AdmittedHandoff {
     package: filament_contract_model::CheckedPackageV2,
     identities: fsl_package::ReadIdentityRows,
     equality: Option<fsl_package::ReadEqualityRows>,
-    budget: filament_contract_model::NativeJoinBudget,
+    budget: fsl_eval::simulation::model::ReferenceExecution,
     definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
     /// The request's domain packages, bound to the package's model
     /// selections.

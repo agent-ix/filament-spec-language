@@ -98,8 +98,9 @@ fn authoring_observes_one_check_without_changing_stage_work_or_emission() {
     let [small] = answer.candidates.as_slice() else { panic!("one admitted alias: {answer:?}"); };
     assert_eq!(small.spelling, "Small");
     assert!(matches!(
-        small.resolved_type,
-        fsl_semantics::check::ResolvedDeclarationType::AdmittedValue(filament_exact::ValueType::Int(_))
+        &small.resolved_type,
+        fsl_semantics::check::ResolvedDeclarationType::AdmittedValue(value)
+            if matches!(&**value, filament_exact::ValueType::Int(_))
     ));
 
     let model = format!("{HEADER}profile m = \"filament.model.complete/v1\";
@@ -224,10 +225,7 @@ fn authoring_completion_preserves_check(
         )
     };
 
-    let dormant = query(OutputAdmissionLimits {
-        work_units: 0,
-        output_bytes: 0,
-    });
+    let dormant = query(OutputAdmissionLimits { projected_nodes: 0 });
     super::UNIT_FINISHES.with(|finishes| finishes.set(0));
     let ordinary = check(&parsed, options()).unwrap();
     assert_eq!(super::UNIT_FINISHES.with(std::cell::Cell::get), 1);
@@ -236,10 +234,7 @@ fn authoring_completion_preserves_check(
         AuthoringQueryOutput::Unavailable
     ));
 
-    let observed = query(OutputAdmissionLimits {
-        work_units: 1_000_000,
-        output_bytes: 16_777_216,
-    });
+    let observed = query(OutputAdmissionLimits { projected_nodes: 1_000_000 });
     super::UNIT_FINISHES.with(|finishes| finishes.set(0));
     let actual = super::check_for_authoring::<fsl_package::UseEmissionBudget>(
         crate::spine::CheckSubject::from(&parsed),
@@ -325,10 +320,7 @@ fn authoring_capture_polls_the_original_cancel_without_starting_s3() {
             parsed.source().clone(),
             source.rfind('x').unwrap(),
             AuthoringQueryKind::Navigation,
-            OutputAdmissionLimits {
-                work_units: 1_000_000,
-                output_bytes: 16_777_216,
-            },
+            OutputAdmissionLimits { projected_nodes: 1_000_000 },
             cancel.clone(),
         );
         super::UNIT_FINISHES.with(|finishes| finishes.set(0));
@@ -971,7 +963,7 @@ fn protocol_check_stage(
     checking: CheckingLimits,
 ) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
     let packages =
-        fsl_model_intake::package_input([MODEL_DOCUMENT]).expect("fixture model package input");
+        fsl_model_intake::package_input([MODEL_DOCUMENT], open_bounds(), storage()).expect("fixture model package input");
     protocol_check_stage_with_packages(bytes, checking, &packages)
 }
 
@@ -1005,7 +997,7 @@ fn standalone_protocol_check_code(bytes: &[u8]) -> Code {
         .expect("standalone protocol source parses")
         .into_value();
     let packages =
-        fsl_model_intake::package_input([MODEL_DOCUMENT]).expect("fixture model package input");
+        fsl_model_intake::package_input([MODEL_DOCUMENT], open_bounds(), storage()).expect("fixture model package input");
     let models = select(
         &parsed,
         &packages,
@@ -1390,7 +1382,7 @@ fn profile_aware_spine_check_retains_closure_and_distinct_wrong_kind() {
     );
     let parsed = parse_named(&identity(), bytes.as_bytes());
     let packages =
-        fsl_model_intake::package_input([MODEL_DOCUMENT]).expect("fixture model package input");
+        fsl_model_intake::package_input([MODEL_DOCUMENT], open_bounds(), storage()).expect("fixture model package input");
     let models = select(
         &parsed,
         &packages,
@@ -1486,7 +1478,7 @@ fn profile_aware_spine_check_admits_registered_finite_global_protocol() {
     );
     let parsed = parse_named(&identity(), bytes.as_bytes());
     let packages =
-        fsl_model_intake::package_input([MODEL_DOCUMENT]).expect("fixture model package input");
+        fsl_model_intake::package_input([MODEL_DOCUMENT], open_bounds(), storage()).expect("fixture model package input");
     let models = select(
         &parsed,
         &packages,
@@ -1562,7 +1554,7 @@ fn profile_aware_spine_check_refuses_an_omitted_protocol_definition() {
     );
     let parsed = parse_named(&identity(), bytes.as_bytes());
     let packages =
-        fsl_model_intake::package_input([MODEL_DOCUMENT]).expect("fixture model package input");
+        fsl_model_intake::package_input([MODEL_DOCUMENT], open_bounds(), storage()).expect("fixture model package input");
     let models = select(
         &parsed,
         &packages,
@@ -1625,7 +1617,7 @@ fn protocol_check_proof_retains_goals_and_refuses_adverse_correspondence() {
     );
     let parsed = parse_named(&identity(), bytes.as_bytes());
     let packages =
-        fsl_model_intake::package_input([MODEL_DOCUMENT]).expect("fixture model package input");
+        fsl_model_intake::package_input([MODEL_DOCUMENT], open_bounds(), storage()).expect("fixture model package input");
     let models = select(
         &parsed,
         &packages,
@@ -2456,7 +2448,7 @@ fn aggregate_model_selection_admits_selections_from_every_unit() {
     let admitted = admit_parsed_unit_list(vec![b, a], &dependencies)
         .expect("distinct source units are admitted");
     let packages =
-        fsl_model_intake::package_input([MODEL_DOCUMENT]).expect("fixture model package input");
+        fsl_model_intake::package_input([MODEL_DOCUMENT], open_bounds(), storage()).expect("fixture model package input");
     let selected = select_units(
         &admitted,
         &packages,
@@ -2525,7 +2517,7 @@ fn aggregate_package_accepts_temporal_selection_from_later_source() {
     let admitted = admit_parsed_unit_list(vec![b, a], &dependencies)
         .expect("the distinct source units are admitted");
     let packages =
-        fsl_model_intake::package_input([MODEL_DOCUMENT]).expect("fixture model package input");
+        fsl_model_intake::package_input([MODEL_DOCUMENT], open_bounds(), storage()).expect("fixture model package input");
     let models = select_units(
         &admitted,
         &packages,
@@ -2642,11 +2634,11 @@ fn syntax_refusal_does_not_suppress_clean_protocol_emission() {
             path: "unit.native",
             bytes: unit.as_bytes(),
         },
-        &fsl_model_intake::package_input([MODEL_DOCUMENT]).expect("fixture model packages admit"),
+        &fsl_model_intake::package_input([MODEL_DOCUMENT], open_bounds(), storage()).expect("fixture model packages admit"),
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
-    ))
+    ), &fsl_replay_spine::route::route_exec(open_bounds()))
     .expect_err("X's syntax refusal prevents a unit package");
     assert_eq!(failure.code(), Code::InvalidSyntax);
     let results = failure
@@ -2691,7 +2683,7 @@ fn a_continued_protocol_refusal_has_no_subject_or_partial_reference_rows() {
             .expect("the attributed protocol refusal is continuable")
             .into_value();
     let packages =
-        fsl_model_intake::package_input([MODEL_DOCUMENT]).expect("the fixture model package input");
+        fsl_model_intake::package_input([MODEL_DOCUMENT], open_bounds(), storage()).expect("the fixture model package input");
     let models = select(
         &parsed,
         &packages,
@@ -2747,7 +2739,7 @@ fn check_units_continues_past_a_protocol_refusal_only_when_asked() {
     let bounds = bounds_over(&cancel);
     let dependencies = DependencyInput::default();
     let packages =
-        fsl_model_intake::package_input([MODEL_DOCUMENT]).expect("the fixture model package input");
+        fsl_model_intake::package_input([MODEL_DOCUMENT], open_bounds(), storage()).expect("the fixture model package input");
     let run = |continue_protocol_refusals| {
         let parsed = super::parse_for_continuation(
             &request(unit.as_bytes()),
@@ -2816,7 +2808,7 @@ fn check_retains_the_owning_protocol_locus() {
         .expect("the unit syntax is valid")
         .into_value();
     let packages =
-        fsl_model_intake::package_input([MODEL_DOCUMENT]).expect("fixture model package input");
+        fsl_model_intake::package_input([MODEL_DOCUMENT], open_bounds(), storage()).expect("fixture model package input");
     let models = select(
         &parsed,
         &packages,
@@ -2874,7 +2866,7 @@ fn check_retains_the_owning_protocol_locus() {
     );
 }
 
-/// FR-503-AC-5 (TC-1298 row 7): the shared S3 budget leaves the completed
+/// FR-503-AC-5 (TC-1298 row 7): the shared S3 node bound leaves the completed
 /// first protocol cleared and the declarations it cannot reach incomplete.
 #[trace("TC-1298", "FR-503-AC-5")]
 #[test]
@@ -2887,18 +2879,13 @@ fn check_limit_retains_completed_and_incomplete_protocol_results() {
              function baseline using v(): Boolean pure {{ true }}\n{protocols}"
         )
     };
-    // The smallest configured `s3.work_units` under which `source` checks,
-    // found by searching the configured limit (no stage counts its work).
-    let smallest_budget = |source: &str| {
-        let checks = |budget: u64| {
-            protocol_check_stage(
-                source.as_bytes(),
-                CheckingLimits::default().with_work_budget(budget),
-            )
-            .is_ok()
+    let smallest_bound = |source: &str| {
+        let checks = |nodes: u64| {
+            protocol_check_stage(source.as_bytes(), CheckingLimits::default().with_nodes(nodes))
+                .is_ok()
         };
-        let (mut low, mut high) = (0_u64, CheckingLimits::default().work_budget());
-        assert!(checks(high), "the unit checks under the default budget");
+        let (mut low, mut high) = (0_u64, CheckingLimits::default().nodes());
+        assert!(checks(high), "the unit checks under the default node bound");
         while low < high {
             let middle = low + (high - low) / 2;
             if checks(middle) {
@@ -2909,9 +2896,9 @@ fn check_limit_retains_completed_and_incomplete_protocol_results() {
         }
         high
     };
-    let base = smallest_budget(&unit(""));
-    let one = smallest_budget(&unit(&protocol_source("W", true)));
-    assert!(one > base, "a protocol spends part of the shared S3 budget");
+    let base = smallest_bound(&unit(""));
+    let one = smallest_bound(&unit(&protocol_source("W", true)));
+    assert!(one > base, "a protocol admits nodes under the shared S3 bound");
 
     let three = format!(
         "{}\n{}\n{}",
@@ -2919,16 +2906,15 @@ fn check_limit_retains_completed_and_incomplete_protocol_results() {
         protocol_source("Z", true),
         protocol_source("V", true)
     );
-    let budget = one;
     let failure = protocol_check_stage(
         unit(&three).as_bytes(),
-        CheckingLimits::default().with_work_budget(budget),
+        CheckingLimits::default().with_nodes(one),
     )
-    .expect_err("the second and third protocols exhaust the shared S3 budget");
+    .expect_err("the second and third protocols exceed the shared S3 node bound");
     let StageFailure::LimitWithPayload(limit, results) = failure else {
         panic!("expected S3 limit with protocol results: {failure:?}");
     };
-    assert_eq!(limit.setting(), Setting::S3WorkUnits);
+    assert_eq!(limit.setting(), Setting::S3Nodes);
     assert!(matches!(
         results.protocol_results.as_slice(),
         [
@@ -2938,8 +2924,8 @@ fn check_limit_retains_completed_and_incomplete_protocol_results() {
         ] if first == "W"
             && second == "Z"
             && third == "V"
-            && second_limit.setting() == Setting::S3WorkUnits
-            && third_limit.setting() == Setting::S3WorkUnits
+            && second_limit.setting() == Setting::S3Nodes
+            && third_limit.setting() == Setting::S3Nodes
     ));
     assert_eq!(Code::StageLimitExceeded.category(), Category::Incomplete);
 }
@@ -2961,7 +2947,7 @@ fn state_clause_refusal_keeps_protocol_result_cleared() {
         .expect("the unit syntax is valid")
         .into_value();
     let packages =
-        fsl_model_intake::package_input([MODEL_DOCUMENT]).expect("fixture model package input");
+        fsl_model_intake::package_input([MODEL_DOCUMENT], open_bounds(), storage()).expect("fixture model package input");
     let models = select(
         &parsed,
         &packages,
@@ -3002,11 +2988,11 @@ fn state_clause_refusal_keeps_protocol_result_cleared() {
             path: "unit.native",
             bytes: unit.as_bytes(),
         },
-        &fsl_model_intake::package_input([MODEL_DOCUMENT]).expect("fixture model packages admit"),
+        &fsl_model_intake::package_input([MODEL_DOCUMENT], open_bounds(), storage()).expect("fixture model packages admit"),
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
-    ))
+    ), &fsl_replay_spine::route::route_exec(open_bounds()))
     .expect_err("the state clause prevents a unit package");
     assert_eq!(compile_failure.code(), expected_code);
     assert!(matches!(
@@ -3377,8 +3363,7 @@ fn wide(bytes: usize) -> SpineLimits {
     limits.source.tokens = usize::MAX / 2;
     limits.source.nodes = usize::MAX / 2;
     limits.checking = filament_semantic_value::checking::CheckingLimits::new(u64::MAX)
-        .with_input_bytes(u64::MAX)
-        .with_work_budget(u64::MAX);
+        .with_input_bytes(u64::MAX);
     limits
 }
 
@@ -3486,7 +3471,7 @@ fn a_cancelled_check_of_one_large_body_returns_no_package() {
 #[trace("TC-757", "FR-276-AC-2")]
 #[test]
 fn a_cancelled_select_returns_no_models() {
-    let packages = fsl_model_intake::package_input([MODEL_DOCUMENT]).unwrap();
+    let packages = fsl_model_intake::package_input([MODEL_DOCUMENT], open_bounds(), storage()).unwrap();
     let limits = SpineLimits::default();
     let live = Cancel::new();
     let parsed = parse(
@@ -3512,7 +3497,7 @@ fn a_cancelled_select_returns_no_models() {
 #[trace("TC-732", "FR-260-AC-4", "FR-255-AC-1", "FR-506-AC-5")]
 #[test]
 fn select_names_the_intake_limit_for_an_oversize_document() {
-    let packages = fsl_model_intake::package_input([MODEL_DOCUMENT]).unwrap();
+    let packages = fsl_model_intake::package_input([MODEL_DOCUMENT], open_bounds(), storage()).unwrap();
     let mut limits = SpineLimits::default();
     let size = u64::try_from(MODEL_DOCUMENT.len()).expect("a small document");
     limits.model.intake = fsl_foundation::IntakeLimits::default().with_input_bytes(size - 1);
@@ -3719,7 +3704,7 @@ fn the_composition_emits_packages_the_i2_reader_reads_back() {
 
     // A domain-package request: the unit's `model` names the document by
     // its `sha256-jcs` digest.
-    let packages = fsl_model_intake::package_input([MODEL_DOCUMENT]).unwrap();
+    let packages = fsl_model_intake::package_input([MODEL_DOCUMENT], open_bounds(), storage()).unwrap();
     let model = chain_of(
         spine_model::unit().as_bytes(),
         &packages,
@@ -4114,9 +4099,7 @@ fn parse_names_the_source_limit_field_it_reached() {
         10_000,
         run(|limits, value| limits.nodes = usize::try_from(value).expect("small")),
     );
-    // The work bound is the unit's total step budget, in the same unit as
-    // the counter; the field sets it per token. The scale is the budget at a
-    // field value of 1.
+    // The parser's own step count is bounded per token, including end of input.
     let scale =
         match run(|limits, value| limits.work_units = usize::try_from(value).expect("small"))(1) {
             Reached::Limit(limit) => limit.configured_bound(),
@@ -4148,7 +4131,7 @@ fn parse_names_the_source_limit_field_it_reached() {
 #[trace("TC-758", "FR-277-AC-1", "FR-255-AC-1")]
 #[test]
 fn select_names_each_discrete_model_limit_field_it_reached() {
-    let packages = fsl_model_intake::package_input([MODEL_DOCUMENT]).unwrap();
+    let packages = fsl_model_intake::package_input([MODEL_DOCUMENT], open_bounds(), storage()).unwrap();
     let live = Cancel::new();
     let parsed = parse(
         &request(spine_model::unit().as_bytes()),
@@ -4195,86 +4178,6 @@ fn select_names_each_discrete_model_limit_field_it_reached() {
     // reaches them; TC-795 and the dispatch tests in `fsl-semantics` drive them.
 }
 
-/// The former aggregate model work ceiling was charged by kernel operations.
-/// Section 7 removes that shared work budget while retaining discrete limits.
-#[trace("TC-758", "FR-277-AC-1", "FR-255-AC-1")]
-#[ignore = "QSL-4939: section 7 removes kernel-charge-derived model work limits"]
-#[test]
-fn select_names_the_removed_model_work_limit() {
-    let packages = fsl_model_intake::package_input([MODEL_DOCUMENT]).unwrap();
-    let parsed = parse(
-        &request(spine_model::unit().as_bytes()),
-        SpineLimits::default().source,
-        &Cancel::new(),
-    )
-    .expect("the model fixture parses")
-    .into_value();
-    let run = |value: u64| {
-        let mut limits = ModelNormalizationLimits::default();
-        limits.work_units = value;
-        reached(select(&parsed, &packages, limits, &Cancel::new()))
-    };
-    assert_budget_field(
-        Setting::ModelWorkUnits,
-        "insufficient-next-charge",
-        100_000,
-        run,
-    );
-}
-
-/// FR-255 Behavior 1 (QSL-745): a denied normalization charge through
-/// `select` retains the stage, accounting contract, prior usage, denied
-/// amount and charge point beside the setting, effective limit and actual.
-#[trace("TC-758", "FR-255-AC-1")]
-#[ignore = "QSL-4939: section 7 removes accounting-contract fields for kernel-charged model normalization work"]
-#[test]
-fn select_retains_the_denied_charge_of_a_normalization_ceiling() {
-    let packages = fsl_model_intake::package_input([MODEL_DOCUMENT]).unwrap();
-    let parsed = parse(
-        &request(spine_model::unit().as_bytes()),
-        SpineLimits::default().source,
-        &Cancel::new(),
-    )
-    .expect("the model fixture parses")
-    .into_value();
-    let limits = ModelNormalizationLimits {
-        work_units: 1,
-        ..ModelNormalizationLimits::default()
-    };
-    let Err(StageFailure::Refused(refusal)) = select(&parsed, &packages, limits, &Cancel::new())
-    else {
-        panic!("one work unit cannot normalize the model");
-    };
-    assert_eq!(refusal.code(), Code::ResourceExhausted);
-    assert_eq!(refusal.cause(), Some("insufficient-next-charge"));
-    let fields = refusal.fields().expect("a denied charge carries fields");
-    let keys: Vec<_> = fields.keys().copied().collect();
-    assert_eq!(
-        keys,
-        [
-            "accounting_contract",
-            "actual",
-            "charge_point",
-            "consumed",
-            "limit",
-            "limit_kind",
-            "next_charge",
-            "setting",
-            "stage"
-        ]
-    );
-    assert_eq!(fields["setting"], "model.work_units");
-    assert_eq!(fields["limit"], "1");
-    assert_eq!(fields["stage"], "model-normalization");
-    assert_eq!(fields["accounting_contract"], "ModelNormalizationLimitsV1");
-    assert_eq!(fields["limit_kind"], "work_units");
-    let consumed: u64 = fields["consumed"].parse().expect("a count");
-    let next_charge: u64 = fields["next_charge"].parse().expect("a count");
-    assert!(next_charge > 0);
-    assert_eq!(fields["actual"], (consumed + next_charge).to_string());
-    assert!(fields["charge_point"].starts_with("normalize."));
-}
-
 /// FR-277-AC-1 (TC-758 step 1) for `check`: each checking limit.
 #[trace("TC-758", "FR-277-AC-1", "FR-506-AC-5")]
 #[test]
@@ -4298,15 +4201,13 @@ fn check_names_the_checking_limit_field_it_reached() {
         100_000,
         run(|mut limits, value| {
             limits.checking = CheckingLimits::new(value)
-                .with_input_bytes(limits.checking.input_bytes())
-                .with_work_budget(limits.checking.work_budget());
+                .with_input_bytes(limits.checking.input_bytes());
             limits
         }),
     );
     let zero_nodes = run(|mut limits, _| {
         limits.checking = CheckingLimits::new(0)
-            .with_input_bytes(limits.checking.input_bytes())
-            .with_work_budget(limits.checking.work_budget());
+            .with_input_bytes(limits.checking.input_bytes());
         limits
     })(0);
     assert!(matches!(
@@ -4322,15 +4223,6 @@ fn check_names_the_checking_limit_field_it_reached() {
             limits
         }),
     );
-    assert_field(
-        Setting::S3WorkUnits,
-        FoundationKind::WorkBudget,
-        1_000_000,
-        run(|mut limits, value| {
-            limits.checking = limits.checking.with_work_budget(value);
-            limits
-        }),
-    );
 }
 
 /// FR-506-AC-5 (TC-1301 row 11): the model's S3 formal nodes admit at their
@@ -4338,7 +4230,7 @@ fn check_names_the_checking_limit_field_it_reached() {
 #[trace("FR-506-AC-5", "TC-1301")]
 #[test]
 fn selected_model_formal_node_limit_is_exact() {
-    let packages = fsl_model_intake::package_input([MODEL_DOCUMENT]).unwrap();
+    let packages = fsl_model_intake::package_input([MODEL_DOCUMENT], open_bounds(), storage()).unwrap();
     let parsed = parse(
         &request(spine_model::unit().as_bytes()),
         SpineLimits::default().source,
@@ -4357,8 +4249,7 @@ fn selected_model_formal_node_limit_is_exact() {
     let s3_nodes = |bound: u64| {
         let mut limits = SpineLimits::default();
         limits.checking = CheckingLimits::new(bound)
-            .with_input_bytes(limits.checking.input_bytes())
-            .with_work_budget(limits.checking.work_budget());
+            .with_input_bytes(limits.checking.input_bytes());
         reached(check_fixture(&parsed, &models, limits, &Cancel::new()))
     };
     assert_field(
@@ -4377,7 +4268,7 @@ fn selected_model_formal_node_limit_is_exact() {
 /// limit stops with that limit's setting, and the same input passes once the
 /// setting is raised, through the settings operation's operand and through a
 /// replay request's `stage_limits` entry. Covers `s1.tokens` (parse),
-/// `s3.nodes` and `s3.work_units` (check).
+/// `s3.nodes` (check).
 #[trace("TC-721", "FR-255-AC-4")]
 #[test]
 fn a_reached_limit_is_raised_by_the_settings_operation_and_by_a_request() {
@@ -4427,13 +4318,6 @@ fn a_reached_limit_is_raised_by_the_settings_operation_and_by_a_request() {
             FoundationKind::NodeCount,
             100_000,
             |value| check_under(nodes(value)[entry]),
-        );
-        let work = entry_points("s3.work_units");
-        assert_field(
-            Setting::S3WorkUnits,
-            FoundationKind::WorkBudget,
-            1_000_000,
-            |value| check_under(work(value)[entry]),
         );
     }
 }
@@ -4517,7 +4401,7 @@ fn the_effective_limits_a_checked_package_records_are_the_defaults() {
 #[trace("TC-758", "FR-277-AC-1")]
 #[test]
 fn check_names_the_type_environment_limit_field_it_reached() {
-    let packages = fsl_model_intake::package_input([MODEL_DOCUMENT]).unwrap();
+    let packages = fsl_model_intake::package_input([MODEL_DOCUMENT], open_bounds(), storage()).unwrap();
     let model = chain_of(
         spine_model::unit().as_bytes(),
         &packages,
@@ -4543,12 +4427,6 @@ fn check_names_the_type_environment_limit_field_it_reached() {
         FoundationKind::EdgeCount,
         10_000,
         run(|limits, value| limits.assembly.environment.ancestor_steps = value),
-    );
-    assert_field(
-        Setting::EnvironmentWorkUnits,
-        FoundationKind::WorkBudget,
-        10_000_000,
-        run(|limits, value| limits.assembly.environment.work_units = value),
     );
 }
 
@@ -4785,7 +4663,7 @@ fn offered_model(
     document: &serde_json::Value,
 ) -> (String, fsl_semantics::model::intake::ModelPackageInput) {
     let bytes = serde_json::to_vec(document).expect("the document serializes");
-    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([bytes.as_slice()], open_bounds(), storage()).unwrap();
     (spine_model::unit(), packages)
 }
 
@@ -5011,7 +4889,7 @@ fn type_report_resolves_a_deep_body_without_rewalking_each_ancestry() {
     .expect("the deep source parses under raised limits")
     .into_value();
     let packages =
-        fsl_model_intake::package_input([MODEL_DOCUMENT]).expect("fixture model package input");
+        fsl_model_intake::package_input([MODEL_DOCUMENT], open_bounds(), storage()).expect("fixture model package input");
     let models = select(
         &parsed,
         &packages,
@@ -5025,8 +4903,7 @@ fn type_report_resolves_a_deep_body_without_rewalking_each_ancestry() {
         checking: SpineLimits::default()
             .checking
             .with_nodes(1 << 40)
-            .with_input_bytes(1 << 40)
-            .with_work_budget(1 << 40),
+            .with_input_bytes(1 << 40),
         ..SpineLimits::default()
     };
     let checked = check(
@@ -5046,7 +4923,9 @@ fn type_report_resolves_a_deep_body_without_rewalking_each_ancestry() {
     let report = super::type_report(
         checked.package().checker_record(),
         parsed.source().reference(),
-    );
+        &bounds,
+        storage(),
+    ).expect("the checked type report is admitted");
     let elapsed = started.elapsed();
     assert!(
         report.requirements().len() >= TERMS,
@@ -5070,7 +4949,7 @@ fn the_recompile_checks_under_the_given_check_mode() {
     let cancel = Cancel::new();
     let bounds = bounds_over(&cancel);
     let dependencies = DependencyInput::default();
-    let packages = fsl_model_intake::package_input([]).expect("no model packages");
+    let packages = fsl_model_intake::package_input([], open_bounds(), storage()).expect("no model packages");
     let run = |check_mode| {
         let parsed = super::parse_for_continuation(
             &request(unit.as_bytes()),
@@ -5145,7 +5024,7 @@ fn library_packages_are_charged_as_each_is_emitted() {
     );
     let cancel = Cancel::new();
     let bounds = bounds_over(&cancel);
-    let packages = fsl_model_intake::package_input([]).expect("no model packages");
+    let packages = fsl_model_intake::package_input([], open_bounds(), storage()).expect("no model packages");
     let run = |bound: Option<u64>| {
         let spent = std::cell::Cell::new(0u128);
         let charge = |length: usize| {

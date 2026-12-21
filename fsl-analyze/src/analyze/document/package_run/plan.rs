@@ -206,8 +206,7 @@ pub(crate) fn settle_plan_step(
         output_admission,
     )
     .map_err(AnalyzeDocumentError::from)?;
-    let (records, _, _) =
-        super::super::super::split_records_over_retaining(records, None, &exec);
+    let (records, _, _) = super::super::super::split_records_over_retaining(records, None, &exec);
     records
         .into_iter()
         .next()

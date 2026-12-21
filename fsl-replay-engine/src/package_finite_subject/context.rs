@@ -32,7 +32,7 @@ pub struct PackageSubjectContext<'a, 'p> {
     /// The original declaration region.
     pub declaration: SourceRegion,
     /// The original cumulative native-join ledger, when present.
-    pub native_join_budget: Option<std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>>,
+    pub native_join_budget: Option<std::sync::Arc<fsl_eval::simulation::model::ReferenceExecution>>,
 }
 
 /// The selected clause a [`PackageSubjectContext`] binds: every field of the
@@ -51,7 +51,7 @@ pub struct PackageSubjectSelection<'a, 'p> {
     /// The caller's original admitted source texts.
     pub sources: &'a [Source],
     /// The original cumulative native-join ledger, when present.
-    pub native_join_budget: Option<std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>>,
+    pub native_join_budget: Option<std::sync::Arc<fsl_eval::simulation::model::ReferenceExecution>>,
 }
 
 impl<'a, 'p> PackageSubjectContext<'a, 'p> {

@@ -1121,12 +1121,6 @@ mod settlement {
         count: u64,
     ) -> Result<crate::hybrid::HybridSettlement, HybridReplayRefusal> {
         let (replay, check) = super::check::test_bounds(count);
-        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: u64::MAX,
-                output_bytes: u64::MAX,
-            },
-        );
         result.settle(
             &unit.graph,
             claim(unit, name),
@@ -1134,7 +1128,6 @@ mod settlement {
                 replay: &replay,
                 check: &check,
             },
-            &mut output_owner,
         )
     }
 

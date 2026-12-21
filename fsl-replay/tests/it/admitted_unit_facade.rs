@@ -17,10 +17,6 @@ use fsl_replay_base::test_support::{
 use ix_trace_rs::trace;
 use std::collections::BTreeSet;
 
-fn native() -> filament_contract_model::NativeJoinBudget {
-    filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000)
-}
-
 use filament_exact::{Cancel, Outcome, Quantity, Rational, UnitDomain, UnitId, ValueType};
 use filament_semantic_value::quantity::{convert_quantity, ConvertedValue, QuantityTarget};
 use fsl_replay::AdmittedUnit;
@@ -98,7 +94,7 @@ fn admit(text: &str, dependencies: &DependencyInput) -> EmittedUnit<AdmittedCont
             limits(),
             ReplayLimits::default(),
         ),
-        &native(),
+        &fsl_replay_base::test_support::FixtureContext::new().exec(),
     )
     .expect("the unit compiles")
 }
@@ -263,7 +259,7 @@ fn unit_ids_are_the_spines_distinct_and_stable() {
         let unit = unit_named(&admitted, name);
         // The kernel id wraps the node id in the declared-unit domain.
         assert_eq!(unit.id().domain(), UnitDomain::Declared, "{name}");
-        assert_eq!(unit.id(), UnitId::declared(unit.node().clone()), "{name}");
+        assert_eq!(unit.id().declared_key(), Some(unit.node()), "{name}");
     }
 
     // The dimension each unit names is the dimension node of that name.
@@ -291,8 +287,13 @@ fn unit_ids_are_the_spines_distinct_and_stable() {
         unit_named(&admitted, "km"),
         unit_named(&admitted, "s"),
     );
-    assert!(m.converts_to(km) && km.converts_to(m));
-    assert!(!m.converts_to(s) && !s.converts_to(km));
+    let converts = |source: &AdmittedUnit, target: &AdmittedUnit| {
+        source
+            .converts_to(target, fixture_bounds(), fixture_storage())
+            .expect("unit comparison completes")
+    };
+    assert!(converts(m, km) && converts(km, m));
+    assert!(!converts(m, s) && !converts(s, km));
 
     for (node, ..) in &expected.units {
         let first = context
@@ -307,8 +308,8 @@ fn unit_ids_are_the_spines_distinct_and_stable() {
     }
     let recompiled = admit(&text, &DependencyInput::default());
     assert_eq!(
-        recompiled.context().units().cloned().collect::<Vec<_>>(),
-        context.units().cloned().collect::<Vec<_>>()
+        recompiled.context().units().collect::<Vec<_>>(),
+        context.units().collect::<Vec<_>>()
     );
 }
 
@@ -407,7 +408,7 @@ fn a_dependencys_unit_is_foreign() {
             limits(),
             ReplayLimits::default(),
         ),
-        &native(),
+        &fsl_replay_base::test_support::FixtureContext::new().exec(),
     )
     .expect("the library compiles");
     let kg = alone.context().units().next().expect("the unit");
@@ -559,7 +560,7 @@ fn derived_dimensions_chains_and_offsets_convert() {
                     .expect("a name")
                     .as_str()
                     .to_owned(),
-                exponent.to_string(),
+                fsl_replay_base::test_support::FixtureNumberExt::fixture_to_string(exponent),
             )
         })
         .collect();
@@ -573,28 +574,34 @@ fn derived_dimensions_chains_and_offsets_convert() {
     assert!(dimension("Length").is_base() && dimension("Length").terms().is_empty());
     assert_eq!(context.dimensions().count(), 4);
 
-    let assert_conversion = |from: &str, magnitude: Rational, to: &str, expected: ConvertedValue| {
-        let (from, to) = (find_unit(&admitted, from), find_unit(&admitted, to));
-        let quantity = Quantity::new(magnitude, from.id());
-        let source = context.unit_table().resolve(&quantity).expect("resolves");
-        let Outcome::Completed(done) = convert_quantity(
-            source,
-            to.quantity_unit(),
-            &QuantityTarget::Exact,
-            fixture_bounds(),
-            fixture_storage(),
-        )
-        .expect("compatible") else {
-            panic!("completes");
+    let assert_conversion =
+        |from: &str, magnitude: Rational, to: &str, expected: ConvertedValue| {
+            let (from, to) = (find_unit(&admitted, from), find_unit(&admitted, to));
+            let quantity = Quantity::new(magnitude, from.id());
+            let source = context.unit_table().resolve(&quantity).expect("resolves");
+            let Outcome::Completed(done) = convert_quantity(
+                source,
+                to.quantity_unit(),
+                &QuantityTarget::Exact,
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .expect("compatible") else {
+                panic!("completes");
+            };
+            assert_eq!(done.value(), &expected);
         };
-        assert_eq!(done.value(), &expected);
-    };
-    let exact =
-        |n: u64, d: u64| ConvertedValue::Exact(fixture_rational(n, d));
+    let exact = |n: u64, d: u64| ConvertedValue::Exact(fixture_rational(n, d));
     let int = |n: u64| fixture_rational(n, 1);
     // km -> mm passes through the root m: 2 km = 2,000,000 mm.
     assert_conversion("km", int(2), "mm", exact(2_000_000, 1));
     // 0 C = 5463/20 K.
     assert_conversion("C", int(0), "K", exact(5463, 20));
-    assert!(!find_unit(&admitted, "mps").converts_to(find_unit(&admitted, "m")));
+    assert!(!find_unit(&admitted, "mps")
+        .converts_to(
+            find_unit(&admitted, "m"),
+            fixture_bounds(),
+            fixture_storage()
+        )
+        .expect("unit comparison completes"));
 }

@@ -586,7 +586,8 @@ impl StateGraphInstanceOutcomeExt for StateGraphInstanceOutcome {
 mod shared_run_end_tests {
     use super::*;
     use crate::result::terminal_data::{IncompleteCause, ReachedLimit};
-    use fsl_foundation::budget::OutputAdmissionLimits;
+    use crate::test_support::fixture_bounds;
+    use filament_exact::{Needed, PhysicalStop, Stop, StorageBudget, StorageClass};
     use fsl_foundation::semantic_incomplete::{IncompleteFields, SemanticIncomplete};
     use ix_trace_rs::trace;
     use std::sync::Arc;
@@ -606,17 +607,14 @@ mod shared_run_end_tests {
     #[trace("FR-169-AC-8", "FSpec-FR-331-AC-87")]
     fn shared_run_end_preserves_native_cause_identity_and_cumulative_admission() {
         let bytes = u64::try_from(RunEnd::shared_stop_bytes()).unwrap();
-        let mut output = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: bytes,
-        });
+        let storage = StorageBudget::new(StorageClass::Builder, bytes);
         let cause = family_cause();
         let original = std::ptr::from_ref(cause.as_ref());
         let end = RunEnd::Stopped {
             cause: IncompleteCause::FamilySemanticIncomplete(cause),
             limit: None,
         }
-        .try_into_shared(&mut output)
+        .try_into_shared(fixture_bounds(), &storage)
         .unwrap();
         let RunEnd::StoppedShared {
             cause: held,
@@ -626,18 +624,18 @@ mod shared_run_end_tests {
             panic!("the native stop must be admitted once")
         };
         let held = Arc::clone(held);
-        let IncompleteCause::FamilySemanticIncomplete(cause) = held.as_ref() else {
+        let IncompleteCause::FamilySemanticIncomplete(cause) = held.as_ref().as_ref() else {
             panic!("the family source remains native")
         };
         assert!(std::ptr::eq(cause.as_ref(), original));
-        assert_eq!(output.output_bytes(), bytes);
+        assert_eq!(storage.live(), bytes);
 
-        let end = end.try_into_shared(&mut output).unwrap();
+        let end = end.try_into_shared(fixture_bounds(), &storage).unwrap();
         let RunEnd::StoppedShared { cause, limit: None } = end else {
             panic!("the shared stop must stay shared")
         };
         assert!(Arc::ptr_eq(&held, &cause));
-        assert_eq!(output.output_bytes(), bytes);
+        assert_eq!(storage.live(), bytes);
 
         let original = family_cause();
         let original_pointer = std::ptr::from_ref(original.as_ref());
@@ -645,7 +643,7 @@ mod shared_run_end_tests {
             cause: IncompleteCause::FamilySemanticIncomplete(original),
             limit: None,
         }
-        .try_into_shared(&mut output)
+        .try_into_shared(fixture_bounds(), &storage)
         .unwrap_err();
         let RunEnd::Stopped {
             cause: IncompleteCause::FamilySemanticIncomplete(cause),
@@ -657,15 +655,15 @@ mod shared_run_end_tests {
         assert!(std::ptr::eq(cause.as_ref(), original_pointer));
         assert_eq!(
             failure,
-            OutputAdmissionFailure::OutputBytes {
-                limit: bytes,
-                consumed: bytes,
-                requested: bytes,
-            }
+            Stop::Physical(PhysicalStop::WorkspaceLimit {
+                class: StorageClass::Builder,
+                bound: bytes,
+                requested: Needed::Exact(bytes * 2),
+            })
         );
-        assert_eq!(output.output_bytes(), bytes);
+        assert_eq!(storage.live(), bytes);
         assert!(matches!(
-            RunEnd::Completed.try_into_shared(&mut output),
+            RunEnd::Completed.try_into_shared(fixture_bounds(), &storage),
             Ok(RunEnd::Completed)
         ));
     }
@@ -673,10 +671,7 @@ mod shared_run_end_tests {
     #[test]
     #[trace("FR-169-AC-8", "FSpec-FR-331-AC-87")]
     fn instance_normalization_denial_returns_original_native_evidence() {
-        let mut output = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
-        });
+        let storage = StorageBudget::new(StorageClass::Builder, 0);
         let original = family_cause();
         let original_pointer = std::ptr::from_ref(original.as_ref());
         let sampled = vec![None];
@@ -695,9 +690,13 @@ mod shared_run_end_tests {
             walks_stopped: 7,
             boundary_states: 9,
         };
-        let (instance, failure) = instance.try_into_shared_end(&mut output).unwrap_err();
+        let (instance, failure) = instance.try_into_shared_end(fixture_bounds(), &storage).unwrap_err();
         assert!(
-            matches!(failure, OutputAdmissionFailure::OutputBytes { limit: 0, consumed: 0, requested } if requested == u64::try_from(RunEnd::shared_stop_bytes()).unwrap())
+            matches!(failure, Stop::Physical(PhysicalStop::WorkspaceLimit {
+                class: StorageClass::Builder,
+                bound: 0,
+                requested: Needed::Exact(requested),
+            }) if requested == u64::try_from(RunEnd::shared_stop_bytes()).unwrap())
         );
         assert!(instance.over.is_none());
         assert_eq!(instance.sampled.as_ptr(), sampled_pointer);
@@ -728,15 +727,15 @@ mod shared_run_end_tests {
             limit: crate::ModelCheckLimit::MaxStates,
             value: 3,
         };
-        let mut output = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: u64::try_from(RunEnd::shared_stop_bytes()).unwrap(),
-        });
+        let storage = StorageBudget::new(
+            StorageClass::Builder,
+            u64::try_from(RunEnd::shared_stop_bytes()).unwrap(),
+        );
         let end = RunEnd::Stopped {
             cause: IncompleteCause::ResourceExhausted,
             limit: Some(limit),
         }
-        .try_into_shared(&mut output)
+        .try_into_shared(fixture_bounds(), &storage)
         .unwrap();
         let RunEnd::StoppedShared {
             cause,
@@ -746,12 +745,12 @@ mod shared_run_end_tests {
             panic!("an admitted limit stop must stay named")
         };
         assert_eq!(held, limit);
-        assert!(matches!(cause.as_ref(), IncompleteCause::ResourceExhausted));
+        assert!(matches!(cause.as_ref().as_ref(), IncompleteCause::ResourceExhausted));
         let (end, _) = RunEnd::Stopped {
             cause: IncompleteCause::ResourceExhausted,
             limit: Some(limit),
         }
-        .try_into_shared(&mut output)
+        .try_into_shared(fixture_bounds(), &storage)
         .unwrap_err();
         assert!(
             matches!(end, RunEnd::Stopped { cause: IncompleteCause::ResourceExhausted, limit: Some(held) } if held == limit)

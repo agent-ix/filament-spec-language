@@ -16,19 +16,6 @@ pub enum NativeJoinFailure {
     /// The admitted equality reader refused its work or storage charge.
     #[error(transparent)]
     Equality(#[from] Box<filament_contract_model::AdmittedEqualityReadError>),
-    /// A resource denial with its owner error and original configured ceiling.
-    #[error(transparent)]
-    Limit(Box<crate::NativeJoinLimitError>),
-    /// A row budget denial with its projected stage limit held inline; the
-    /// row denial is boxed so the failure stays a small error value.
-    #[error("{limit}: {row}")]
-    RowsLimit {
-        /// The original row denial and its non-owning locus.
-        #[source]
-        row: Box<NativeRowError>,
-        /// The stage limit with the original bound and attempted total.
-        limit: LimitExceeded,
-    },
     /// FSL producer row materialization refused before an allocation.
     #[error(transparent)]
     Rows(#[from] NativeRowError),
@@ -125,20 +112,9 @@ impl NativeJoinFailure {
                 Some(stop) => Ok(stop),
                 None => Err(Self::Equality(error)),
             },
-            Self::Limit(mut error) => match error.native.into_stop() {
-                Ok(stop) => Ok(stop),
-                Err(native) => {
-                    error.native = native;
-                    Err(Self::Limit(error))
-                }
-            },
             Self::Rows(error) => match error.into_stop() {
                 Ok(stop) => Ok(stop),
                 Err(error) => Err(Self::Rows(error)),
-            },
-            Self::RowsLimit { row, limit } => match row.into_stop() {
-                Ok(stop) => Ok(stop),
-                Err(row) => Err(Self::RowsLimit { row: Box::new(row), limit }),
             },
             Self::SourceEnum(error) => match error {
                 crate::SourceEnumCatalogError::Native(error) => match error.into_stop() {
@@ -151,37 +127,13 @@ impl NativeJoinFailure {
         }
     }
 
-    /// Attach the stage diagnostic using the same caller budget that refused.
-    /// Semantic refusals remain unchanged. Already attached diagnostics are
-    /// retained, so a later budget use cannot rewrite their attempted count.
-    #[implements("FR-531-AC-30", "FR-895-AC-57")]
-    pub fn with_budget(self, budget: &filament_contract_model::NativeJoinBudget) -> Self {
-        if self.limit().is_some() {
-            return self;
-        }
-        let Some(limit) =
-            crate::NativeJoinLimits::from_budget(budget).project_refusal(&self, budget)
-        else {
-            return self;
-        };
-        match self {
-            Self::Rows(row) => Self::RowsLimit {
-                row: Box::new(row),
-                limit,
-            },
-            native => Self::Limit(Box::new(crate::NativeJoinLimitError { native, limit })),
-        }
-    }
-
-    /// Borrow the original native cause through any stage limit envelope.
+    /// Borrow the original native cause.
     #[must_use]
     pub fn native(&self) -> NativeJoinCause<'_> {
         match self {
-            Self::Limit(error) => error.native.native(),
             Self::Projection(error) => NativeJoinCause::Projection(error),
             Self::Equality(error) => NativeJoinCause::Equality(error),
             Self::Rows(row) => NativeJoinCause::Rows(row),
-            Self::RowsLimit { row, .. } => NativeJoinCause::Rows(row),
             Self::SourceEnum(error) => NativeJoinCause::SourceEnum(error),
             Self::UnitDefinitions { setting } => {
                 NativeJoinCause::UnitDefinitions { setting: *setting }
@@ -197,8 +149,7 @@ impl NativeJoinFailure {
     #[must_use]
     pub fn limit(&self) -> Option<&LimitExceeded> {
         match self {
-            Self::Limit(error) => Some(&error.limit),
-            Self::RowsLimit { limit, .. } | Self::PopulationCatalog { limit, .. } => Some(limit),
+            Self::PopulationCatalog { limit, .. } => Some(limit),
             Self::Projection(_)
             | Self::Equality(_)
             | Self::Rows(_)
@@ -210,11 +161,9 @@ impl NativeJoinFailure {
     /// The stop the caller's owners raised, retained by the original cause.
     pub fn stop(&self) -> Option<&filament_exact::Stop> {
         match self {
-            Self::Limit(error) => error.native.stop(),
             Self::Projection(error) => error.stop.as_ref(),
             Self::Equality(error) => error.stop.as_ref(),
             Self::Rows(error) => error.stop(),
-            Self::RowsLimit { row, .. } => row.stop(),
             Self::SourceEnum(crate::SourceEnumCatalogError::Native(error)) => error.stop(),
             Self::SourceEnum(_) | Self::UnitDefinitions { .. } | Self::PopulationCatalog { .. } => {
                 None
@@ -228,13 +177,11 @@ impl NativeJoinFailure {
             Self::UnitDefinitions { setting } | Self::PopulationCatalog { setting, .. } => {
                 Some(*setting)
             }
-            Self::Limit(error) => error.native.setting(),
             Self::Projection(error) => fsl_semantics::model::intake::native_budget_setting(error)
                 .or_else(|| error.stop.as_ref().and_then(stop_setting)),
             Self::Rows(error) | Self::SourceEnum(crate::SourceEnumCatalogError::Native(error)) => {
                 error.stop().and_then(stop_setting)
             }
-            Self::RowsLimit { row, .. } => row.stop().and_then(stop_setting),
             Self::SourceEnum(_) => None,
             Self::Equality(error) => match error.code {
                 filament_contract_model::AdmittedEqualityReadErrorCode::WorkLimit => {
@@ -268,15 +215,5 @@ pub(crate) fn stop_setting(stop: &filament_exact::Stop) -> Option<Setting> {
             Some(Setting::I2NativeJoinStorage)
         }
         _ => None,
-    }
-}
-
-/// The amount a refused request needed, saturating when it is unrepresentable.
-pub(crate) fn needed_amount(needed: filament_exact::Needed) -> u128 {
-    match needed {
-        filament_exact::Needed::Exact(amount) | filament_exact::Needed::AtLeast(amount) => {
-            u128::from(amount)
-        }
-        filament_exact::Needed::Unrepresentable => u128::MAX,
     }
 }

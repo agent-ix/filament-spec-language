@@ -329,9 +329,6 @@ pub struct PackageRun<'a> {
     pub engines: &'a Engines,
     /// The shared limits.
     pub limits: AnalyzeLimits,
-    /// The invocation's cumulative native budget, which reading a
-    /// composition and its component packages continues (FR-531, FR-1044).
-    pub budget: filament_contract_model::NativeJoinBudget,
     /// Which proofs settle `proved`.
     pub certification: fsl_replay::CertificationPolicy,
     /// The caller-selected function invocation identity.
@@ -806,7 +803,6 @@ fn with_package_settlement<R>(
         items,
         engines,
         limits,
-        mut budget,
         certification,
         invocation,
         source_observation,
@@ -842,7 +838,7 @@ fn with_package_settlement<R>(
         resolve_names(package, items, &hybrid_reader, &exec)?
     };
     // FR-1044: admit each selected composition's facts before constructing
-    // owning worlds, so their native work and world work share this ledger.
+    // owning worlds, so both reads share the route's bounds and storage.
     let mut facts: BTreeMap<RequestIndex, super::composition_item::CompositionFacts> =
         BTreeMap::new();
     for item in &named {
@@ -852,7 +848,7 @@ fn with_package_settlement<R>(
         {
             facts.insert(
                 *index,
-                composition_facts(package, declaration, &mut budget)?,
+                composition_facts(package, declaration, exec.bounds(), exec.builder())?,
             );
         }
     }
@@ -924,7 +920,8 @@ fn with_package_settlement<R>(
                 &selected_tasks,
                 binding.packages,
                 limits.subject.normalization,
-                &mut budget,
+                exec.bounds(),
+                exec.builder(),
                 &hybrid_reader,
                 whole_package_observation,
             )
@@ -934,7 +931,9 @@ fn with_package_settlement<R>(
     // Component packages below are the already joined views authenticated by
     // the request's own dependency closure; none is joined again.
     drop(selected_tasks);
-    let reference_budget = std::sync::Arc::new(std::sync::Mutex::new(budget));
+    let reference_budget = std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+        exec.bounds(), exec.builder(),
+    ));
     let reference_identity = super::super::reference_output::identity_limits(&limits);
     input = input
         .map(|input| input.with_reference_budget(reference_budget.clone(), reference_identity));
@@ -961,16 +960,14 @@ fn with_package_settlement<R>(
     }
     let mut component_inputs = Vec::with_capacity(component_packages.len());
     for component in &component_packages {
-        let mut budget = reference_budget
-            .lock()
-            .map_err(|_| PackageRunError::from(AnalyzeDocumentError::Fault))?;
         let input = PackageModelInput::of_item_inputs_cancellable(
             component.package,
             None,
             &[],
             binding.packages,
             limits.subject.normalization,
-            &mut budget,
+            reference_budget.bounds(),
+            reference_budget.storage(),
         )
         .map_err(input_refusal)?
         .with_reference_budget(reference_budget.clone(), reference_identity);
@@ -1565,6 +1562,35 @@ fn with_package_settlement<R>(
                 }
             }
         }
+        let read_graph = |bytes: &[u8]| {
+            use fsl_package_base::wire_id::BoundedWireGraphError;
+            match super::super::DocumentGraphs::of_bytes(
+                bytes,
+                super::super::reference_output::identity_limits(&limits),
+                exec.bounds(),
+                exec.builder(),
+            ) {
+                Ok(graph) => Ok(Ok(graph)),
+                Err(BoundedWireGraphError::Graph(error)) => Ok(Err(
+                    super::super::GraphUnavailable::Unreadable(error.to_string()),
+                )),
+                Err(BoundedWireGraphError::Stop(stop)) => Err(super::stopped(&exec, stop)),
+            }
+        };
+        let own = match hybrid_reader.wire() {
+            Some(wire) => Ok(std::borrow::Cow::Borrowed(wire)),
+            None => read_graph(package_bytes)?.map(std::borrow::Cow::Owned),
+        };
+        // Only composition items write ids from retained component packages.
+        let dependencies = if facts.is_empty() {
+            BTreeMap::new()
+        } else {
+            supply
+                .dependencies
+                .iter()
+                .map(|artifact| Ok((artifact.identity.clone(), read_graph(&artifact.bytes)?)))
+                .collect::<Result<_, AnalyzeDocumentError>>()?
+        };
         Ok(write_run(
             SettledParts {
                 output_admission,
@@ -1579,42 +1605,9 @@ fn with_package_settlement<R>(
                 protocol_conformance,
                 precomputed_outcomes,
                 graphs: SettlementGraphs {
-                    own: hybrid_reader.wire().map_or_else(
-                        || {
-                            super::super::DocumentGraphs::of_bytes(
-                                package_bytes,
-                                limits.read,
-                                super::super::reference_output::identity_limits(&limits),
-                                exec.bounds().cancel(),
-                            )
-                                .map(std::borrow::Cow::Owned)
-                        },
-                        |wire| Ok(std::borrow::Cow::Borrowed(wire)),
-                    ),
+                    own,
                     unavailable_nodes: BTreeMap::new(),
-                    // FSpec FR-322: an item over a component package, and a
-                    // composition's component slots, index the graph of the
-                    // component's retained admitted bytes. Only a run that selects
-                    // a composition writes such an id, so only it reads them.
-                    dependencies: if facts.is_empty() {
-                        BTreeMap::new()
-                    } else {
-                        supply
-                            .dependencies
-                            .iter()
-                            .map(|artifact| {
-                                (
-                                    artifact.identity.clone(),
-                                    super::super::DocumentGraphs::of_bytes(
-                                        &artifact.bytes,
-                                        limits.read,
-                                        super::super::reference_output::identity_limits(&limits),
-                                        exec.bounds().cancel(),
-                                    ),
-                                )
-                            })
-                            .collect()
-                    },
+                    dependencies,
                 },
             },
             settled,
@@ -5290,11 +5283,20 @@ impl<'r> super::composition_item::CompositionFront for PackageCompositions<'_, '
             .ok_or(super::composition_item::Unavailable::NotDependency)?;
         super::super::DocumentGraphs::of_bytes(
             &artifact.bytes,
-            self.limits.read,
             super::super::reference_output::identity_limits(self.limits),
-            self.exec.bounds().cancel(),
+            self.exec.bounds(),
+            self.exec.builder(),
         )
-            .map_err(super::composition_item::Unavailable::Emission)
+        .map_err(|error| match error {
+            fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
+                super::composition_item::Unavailable::Stopped(stop)
+            }
+            fsl_package_base::wire_id::BoundedWireGraphError::Graph(error) => {
+                super::composition_item::Unavailable::Emission(
+                    super::super::GraphUnavailable::Unreadable(error.to_string()),
+                )
+            }
+        })
     }
 
     fn guarantee_item(
@@ -5383,20 +5385,22 @@ fn clause_declaration_key(
 }
 
 /// The facts of the composition declared at `node`, read from the admitted
-/// package under the invocation's native `budget`.
+/// package under the invocation's bounds and storage.
 fn composition_facts(
     package: &BarePackage<'_>,
     node: &CheckedNodeId,
-    budget: &mut filament_contract_model::NativeJoinBudget,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<super::composition_item::CompositionFacts, PackageRunError> {
     let refused = |refusal| PackageRunError::Composition {
         node: node.clone(),
         refusal,
     };
     let view = package
-        .composition(node, budget.bounds(), budget.storage())
+        .composition(node, bounds, storage)
         .map_err(|refusal| refused(Box::new(refusal.into())))?;
-    super::composition_item::CompositionFacts::of_admitted(package, &view, budget).map_err(refused)
+    super::composition_item::CompositionFacts::of_admitted(package, &view, bounds, storage)
+        .map_err(refused)
 }
 
 /// Whether the package node `node` is a component-composition declaration.
@@ -5473,22 +5477,21 @@ fn default_selections(
             // FR-1044: a component composition is a default item; FSpec
             // FR-491 selects an `assume-guarantee` declaration by name only.
             use fsl_package::CompositionViewRefusal;
-            let assume_guarantee = match view
-                .composition(&row.declaration, exec.bounds(), exec.builder())
-            {
-                Ok(composition) => {
-                    fsl_semantics::check::CompositionRule::from_spelling(composition.rule())
-                        == Some(fsl_semantics::check::CompositionRule::AssumeGuarantee)
-                }
-                Err(CompositionViewRefusal::Native(error)) => match error.into_stop() {
-                    Ok(stop) => return Err(super::stopped(exec, stop).into()),
+            let assume_guarantee =
+                match view.composition(&row.declaration, exec.bounds(), exec.builder()) {
+                    Ok(composition) => {
+                        fsl_semantics::check::CompositionRule::from_spelling(composition.rule())
+                            == Some(fsl_semantics::check::CompositionRule::AssumeGuarantee)
+                    }
+                    Err(CompositionViewRefusal::Native(error)) => match error.into_stop() {
+                        Ok(stop) => return Err(super::stopped(exec, stop).into()),
+                        Err(_) => false,
+                    },
+                    Err(CompositionViewRefusal::StructuralKey(
+                        fsl_package_base::wire_id::WireIdError::Stopped(stop),
+                    )) => return Err(super::stopped(exec, stop).into()),
                     Err(_) => false,
-                },
-                Err(CompositionViewRefusal::StructuralKey(
-                    fsl_package_base::wire_id::WireIdError::Stopped(stop),
-                )) => return Err(super::stopped(exec, stop).into()),
-                Err(_) => false,
-            };
+                };
             if assume_guarantee {
                 continue;
             }
@@ -5604,7 +5607,11 @@ fn append_protocol_defaults(
     }
     let mut has_race_candidate = || {
         let input = match PackageModelInput::of_bounded(
-            view, binding.packages, limits.subject.normalization, exec.bounds(), exec.builder(),
+            view,
+            binding.packages,
+            limits.subject.normalization,
+            exec.bounds(),
+            exec.builder(),
         ) {
             Ok(input) => input,
             Err(error) => match error.into_stop() {

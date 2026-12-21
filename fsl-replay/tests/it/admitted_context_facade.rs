@@ -13,17 +13,13 @@ use fsl_replay::{
     AdmittedResource, Code, DependencyInput, EmittedUnit, Identifier, NodeKey, ReplayLimits,
     ReplayRefusal, SourceIdentity, StageLimits, SuppliedLibrary,
 };
-use fsl_semantics::value::enumeration::EnumMemberPreimage;
-use fsl_semantics::value::nominal_payload::NominalPayload;
 use fsl_replay_base::test_support::{
     fixture_bounds, fixture_identifier, fixture_node, fixture_storage,
 };
 use fsl_replay_spine::route::{route_exec, test_bounds};
+use fsl_semantics::value::enumeration::EnumMemberPreimage;
+use fsl_semantics::value::nominal_payload::NominalPayload;
 use ix_trace_rs::trace;
-
-fn native() -> filament_contract_model::NativeJoinBudget {
-    filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000)
-}
 
 const HEADER: &str =
     "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n";
@@ -78,7 +74,7 @@ fn admit(
             stages,
             replay,
         ),
-        &native(),
+        &fsl_replay_base::test_support::FixtureContext::new().exec(),
     )
 }
 
@@ -141,9 +137,15 @@ fn spine_enums(text: &str) -> Vec<(NodeKey, Vec<(String, NodeKey)>)> {
             .members()
             .iter()
             .map(|case| {
-                let key = EnumMemberPreimage::new(node.key(), case.clone())
-                    .and_then(|preimage| preimage.key().map_err(|_| unreachable!()))
-                    .expect("a member key per case");
+                let key = EnumMemberPreimage::new(
+                    node.key(),
+                    case.clone(),
+                    fixture_bounds(),
+                    fixture_storage(),
+                )
+                .expect("a valid member preimage")
+                .key(fixture_bounds(), fixture_storage())
+                .expect("a member key per case");
                 let member = graph.node(key).expect("a member node per case");
                 (case.clone(), member.key())
             })
@@ -277,7 +279,7 @@ fn alone(
             limits(1 << 20),
             ReplayLimits::default(),
         ),
-        &native(),
+        &fsl_replay_base::test_support::FixtureContext::new().exec(),
     )
     .expect("the library compiles")
 }

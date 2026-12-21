@@ -42,7 +42,8 @@ fn membership_fixture<R>(
     let identities = crate::ReadIdentityRows::read(
         include_bytes!("../../source_model_availability/timed/fixtures/identities.json"),
         &admitted,
-        original,
+        original.bounds(),
+        original.storage(),
     )
     .unwrap();
     let equality = crate::ReadEqualityRows::read(
@@ -58,7 +59,8 @@ fn membership_fixture<R>(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            original,
+            original.bounds(),
+            original.storage(),
         )
         .unwrap();
     check(&bare, original)
@@ -296,7 +298,8 @@ fn package_time_owner_membership_rejects_foreign_ambiguous_and_missing_witnesses
                     identities: &invalid_rows,
                     equality: None,
                 },
-                original,
+                original.bounds(),
+                original.storage(),
             )
             .unwrap();
         let mut preparation = InputPreparation::of(original, locus());

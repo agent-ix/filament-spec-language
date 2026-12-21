@@ -17,8 +17,13 @@ fn read_repeated(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<usize, Box<ProbabilityReadFailure>> {
-    let mut original = V2ReadLimits::fixture().native_join_budget();
-    let identities = crate::emit::identity_rows::identity_rows(emission, admitted, &mut original)
+    let (witness_bounds, witness_storage) = execution();
+    let identities = crate::emit::identity_rows::identity_rows(
+        emission,
+        admitted,
+        &witness_bounds,
+        &witness_storage,
+    )
         .expect("the original identity rows join before the later predicate boundary");
     let bare = crate::BarePackage::new(admitted)
         .with_supply(
@@ -26,7 +31,8 @@ fn read_repeated(
                 identities: &identities,
                 equality: None,
             },
-            &mut original,
+            &witness_bounds,
+            &witness_storage,
         )
         .expect("the original native caller joins its own supply");
     let mut preparation = InputPreparation::new(

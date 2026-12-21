@@ -118,19 +118,22 @@ fn with_routes<R>(
     let from_emission = EvidencePackage::from_emission(
         &emission,
         &read,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        &crate::support::route::bounds(),
+        &crate::support::route::builder(crate::support::route::STORAGE_BYTES),
     )
     .expect("emission facts read");
     let from_read = EvidencePackage::from_read(
         &read,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        &crate::support::route::bounds(),
+        &crate::support::route::builder(crate::support::route::STORAGE_BYTES),
     )
     .expect("package facts read");
     let bare =
         fsl_package::BarePackage::new(read.admitted()).with_canonical_bytes(read.canonical_bytes());
     let from_package = EvidencePackage::from_package(
         &bare,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        &crate::support::route::bounds(),
+        &crate::support::route::builder(crate::support::route::STORAGE_BYTES),
     )
     .expect("bare package facts read");
     run(

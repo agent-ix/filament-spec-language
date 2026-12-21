@@ -3,7 +3,7 @@
 
 use super::super::{pending_timed_model, UnreadModelForm};
 use super::{PendingPackageForm, UnavailableSourceModels};
-use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
+use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
 use filament_exact::{Bounds, Cancel, CancelCause, PhysicalStop, Stop, StorageBudget, StorageClass};
 use fsl_package_read::input_preparation::{InputPreparation, InputPreparationStop};
 use fsl_package_read::source_model_read::SourceModelFault;
@@ -39,12 +39,12 @@ fn fixture_with_provenance(
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let original =
         fsl_package::admit_checked_package(emission.package().bytes(), &packages, limits).unwrap();
-    let mut budget = limits.native_join_budget();
-    let identities = fsl_package::identity_rows(&emission, &original, &mut budget)
+    let (bounds, storage) = limits.execution_resources(&filament_exact::Cancel::new());
+    let identities = fsl_package::identity_rows(&emission, &original, &bounds, &storage)
         .unwrap()
         .to_bytes(&original, &kernel().0, &kernel().1)
         .unwrap();
-    let equality = fsl_package::equality_witness(&emission, &original, &mut budget)
+    let equality = fsl_package::equality_witness(&emission, &original, &bounds, &storage)
         .unwrap()
         .to_bytes(&original, &kernel().0, &kernel().1)
         .unwrap();
@@ -58,7 +58,7 @@ fn fixture_with_provenance(
     }
     if ambiguous_imported_source {
         let original_identities =
-            fsl_package::ReadIdentityRows::read(&identities, &original, &mut budget).unwrap();
+            fsl_package::ReadIdentityRows::read(&identities, &original, &bounds, &storage).unwrap();
         let roots =
             fsl_package_read::TimedModelNodes::from_admitted(&original, &kernel().0, &kernel().1)
                 .unwrap();
@@ -90,7 +90,7 @@ fn fixture_with_provenance(
         fsl_package::admit_checked_package(&serde_json::to_vec(&wire).unwrap(), &packages, limits)
             .unwrap();
     let identities =
-        fsl_package::ReadIdentityRows::read(&identities, &admitted, &mut budget).unwrap();
+        fsl_package::ReadIdentityRows::read(&identities, &admitted, &bounds, &storage).unwrap();
     let equality =
         fsl_package::ReadEqualityRows::read(&equality, &admitted, &kernel().0, &kernel().1)
             .unwrap();
@@ -100,7 +100,7 @@ fn fixture_with_provenance(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            &bounds, &storage,
         )
         .unwrap();
     check(&bare, &packages);
@@ -109,7 +109,8 @@ fn fixture_with_provenance(
 fn prepare<'p>(
     bare: &'p BarePackage<'p>,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
-    budget: &mut NativeJoinBudget,
+    bounds: &Bounds,
+    storage: &StorageBudget,
     retain: bool,
 ) -> Result<super::super::PackageModelInput<'p>, PendingPackageForm> {
     super::super::PackageModelInput::of_trace_input_for_refinements(
@@ -121,7 +122,7 @@ fn prepare<'p>(
             timed_trace: false,
             source_objects: true,
             retain_unavailable_sources: retain,
-            owner: super::super::InputBudget::Native(budget),
+            owner: super::super::InputBudget::Bounded(bounds, storage),
             refinements: None,
             selected_tasks: None,
             held_keys: None,
@@ -166,8 +167,8 @@ fn stopped(original: PendingPackageForm) -> InputPreparationStop {
 #[test]
 fn unavailable_timed_source_keeps_full_cache_and_distinct_available_model() {
     fixture(true, |bare, packages| {
-        let mut budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let owner = prepare(bare, packages, &mut budget, true).unwrap();
+        let (bounds, storage) = kernel();
+        let owner = prepare(bare, packages, &bounds, &storage, true).unwrap();
         assert_eq!(owner.unavailable_sources.timed_model_nodes().len(), 2);
         assert_eq!(
             owner.unavailable_sources.timed_model_nodes(),
@@ -180,7 +181,8 @@ fn unavailable_timed_source_keeps_full_cache_and_distinct_available_model() {
         );
         assert_eq!(owner.timed_models.len(), 1);
         assert_eq!(owner.timed_models[0].model(), "example/config-version");
-        let (_, unprepared) = UnavailableSourceModels::read(bare, true, true, &mut budget, Some(&owner.timed_keys),
+        let (_, unprepared) = UnavailableSourceModels::read_bounded(
+            bare, true, true, &bounds, &storage, Some(&owner.timed_keys),
         )
         .unwrap();
         assert!(
@@ -189,7 +191,7 @@ fn unavailable_timed_source_keeps_full_cache_and_distinct_available_model() {
                     &owner.model,
                     &owner.operations,
                     &owner.timed_keys,
-                    &mut InputPreparation::of(&budget, locus()),
+                    &mut InputPreparation::new(&bounds, &storage, locus()),
                 ),
                 Err(fsl_package_read::BareTimedModelFailure::Unread(_))
             ),
@@ -208,7 +210,7 @@ fn unavailable_timed_source_keeps_full_cache_and_distinct_available_model() {
         let [published] = owner.time_sources.as_slice() else {
             panic!("exactly the independent imported time source is published");
         };
-        let mut identity_preparation = InputPreparation::of(&budget, locus());
+        let mut identity_preparation = InputPreparation::new(&bounds, &storage, locus());
         for (actual, original) in [
             (published.model_node(), &imported.model),
             (published.unit_node(), &imported.source.unit),
@@ -244,7 +246,7 @@ fn unavailable_timed_source_keeps_full_cache_and_distinct_available_model() {
                 .last()
         );
         let claim = bare.package().schedulability_claims().next().unwrap();
-        let mut preparation = InputPreparation::of(&budget, locus());
+        let mut preparation = InputPreparation::new(&bounds, &storage, locus());
         let original = owner
             .unavailable_sources
             .task_refusal(
@@ -311,7 +313,7 @@ fn unavailable_timed_source_keeps_full_cache_and_distinct_available_model() {
             Err(fsl_package_read::BareTimedModelFailure::Unread(_))
         ));
         assert!(matches!(
-            prepare(bare, packages, &mut budget, false),
+            prepare(bare, packages, &bounds, &storage, false),
             Err(PendingPackageForm::SourceModel(failure))
                 if matches!(failure.as_ref(), SourceModelFault::MissingOperationEffect { .. })
         ));
@@ -322,12 +324,12 @@ fn unavailable_timed_source_keeps_full_cache_and_distinct_available_model() {
 #[test]
 fn complete_timed_source_retains_ordinary_refusal_without_unavailability() {
     fixture(false, |bare, packages| {
-        let mut budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        let (bounds, storage) = kernel();
         let (_, mut available) =
-            UnavailableSourceModels::read(bare, true, true, &mut budget, None)
+            UnavailableSourceModels::read_bounded(bare, true, true, &bounds, &storage, None)
                 .unwrap();
         let original_node = {
-            let mut preparation = InputPreparation::of(&budget, locus());
+            let mut preparation = InputPreparation::new(&bounds, &storage, locus());
             available.prepare_timed_models(&mut preparation).unwrap();
             assert_eq!(available.timed_model_nodes().len(), 2);
             let claim = bare.package().schedulability_claims().next().unwrap();
@@ -357,7 +359,7 @@ fn complete_timed_source_retains_ordinary_refusal_without_unavailability() {
             // A complete source stays in the ordinary reader's strict subset:
             // its timed root is not converted into an unavailable-source omission.
             let Err(PendingPackageForm::Form { form, node }) =
-                prepare(bare, packages, &mut budget, retain)
+                prepare(bare, packages, &bounds, &storage, retain)
             else {
                 panic!("the complete source must retain the ordinary Form refusal category")
             };
@@ -372,8 +374,8 @@ fn complete_timed_source_retains_ordinary_refusal_without_unavailability() {
 #[test]
 fn retained_timed_projection_preserves_original_storage_and_cancellation() {
     fixture(true, |bare, packages| {
-        let mut setup = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let owner = prepare(bare, packages, &mut setup, true).unwrap();
+        let (setup_bounds, setup_storage) = kernel();
+        let owner = prepare(bare, packages, &setup_bounds, &setup_storage, true).unwrap();
         let project = |bounds: &Bounds, storage: &StorageBudget| {
             let mut preparation = InputPreparation::new(bounds, storage, locus());
             preparation.work(7)?;
@@ -439,12 +441,12 @@ fn unavailable_timed_source_does_not_suppress_unrelated_unsupported_root() {
             .iter()
             .find(|root| &root.model != source_owner)
             .unwrap();
-        let mut budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        let (bounds, storage) = kernel();
         let claim = bare.package().schedulability_claims().next().unwrap();
         let (_, unavailable) =
-            UnavailableSourceModels::read(bare, true, true, &mut budget, None)
+            UnavailableSourceModels::read_bounded(bare, true, true, &bounds, &storage, None)
                 .unwrap();
-        let mut preparation = InputPreparation::of(&budget, locus());
+        let mut preparation = InputPreparation::new(&bounds, &storage, locus());
         let fault = unavailable
             .task_refusal(
                 claim.declaration(),
@@ -458,7 +460,7 @@ fn unavailable_timed_source_does_not_suppress_unrelated_unsupported_root() {
             SourceModelFault::MissingOperationEffect { .. }
         ));
         let Err(PendingPackageForm::Form { form, node }) =
-            prepare(bare, packages, &mut budget, true)
+            prepare(bare, packages, &bounds, &storage, true)
         else {
             panic!("the unrelated root's unsupported provenance must stop preparation")
         };
