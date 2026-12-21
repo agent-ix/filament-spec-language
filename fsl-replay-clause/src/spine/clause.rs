@@ -686,7 +686,7 @@ impl ClauseDisposition {
     /// Move a carried stop out as its portable record: a cancellation, or a
     /// value, storage or deadline stop, the run carried as its refusal.
     /// `None` for any other disposition, which is left in place.
-    pub(crate) fn take_stop(
+    pub fn take_stop(
         &mut self,
         ctx: &EvalContext<'_>,
     ) -> Option<Result<Box<fsl_foundation::stop_record::StopRecord>, InternalFault>> {
@@ -714,7 +714,7 @@ impl ClauseDisposition {
 
     /// Move an evaluation fault out before discarding this disposition.
     #[implements("FR-356-AC-14")]
-    pub(crate) fn take_fault(&mut self) -> Option<InternalFault> {
+    pub fn take_fault(&mut self) -> Option<InternalFault> {
         match self {
             Self::EvaluateFault(fault) => Some(core::mem::replace(
                 fault,
