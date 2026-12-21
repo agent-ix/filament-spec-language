@@ -284,31 +284,25 @@ pub enum Error {
     SourceIdentityDiffers,
 }
 
-impl Error {
-    /// The emitted package's wire graph does not read, so nothing in it has
-    /// a name.
-    fn unreadable_graph(error: fsl_package_base::wire_id::WireGraphError) -> Self {
-        Self::Unnameable {
-            what: error.to_string(),
-        }
-    }
-}
-
 /// The wire graph of the checked-package `bytes`, under the route's bounds and
 /// storage.
 fn package_graph(
     bytes: &[u8],
     exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<fsl_package_base::wire_id::WireGraph, Error> {
-    let value: serde_json::Value = serde_json::from_slice(bytes).map_err(|error| {
-        Error::unreadable_graph(fsl_package_base::wire_id::WireGraphError::Document(error))
-    })?;
-    fsl_package_base::wire_id::WireGraph::of_package_value(
-        &value,
+    use fsl_package_base::wire_id::{BoundedWireGraphError, WireGraph};
+
+    WireGraph::read_package_bytes_bounded(
+        bytes,
         exec.bounds(),
         exec.storage().budget(),
     )
-    .map_err(Error::unreadable_graph)
+    .map_err(|error| match error {
+        BoundedWireGraphError::Stop(stop) => Error::Stopped(stop),
+        BoundedWireGraphError::Graph(error) => Error::Unnameable {
+            what: error.to_string(),
+        },
+    })
 }
 
 impl Error {
