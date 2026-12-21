@@ -33,7 +33,7 @@ use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::budget::{Budget, BudgetStop, OutputAdmission, OutputAdmissionFailure};
+use fsl_foundation::budget::{Budget, OutputAdmission, OutputAdmissionFailure};
 use fsl_eval::context::EvalContext;
 use fsl_foundation::task_transition::TaskProductTransition;
 use fsl_foundation::RequestIndex;
@@ -570,7 +570,7 @@ pub(super) fn prepared_item_selected<'a>(
                                 backend_certificate = Some(scope.retain_zone_certificate(
                                     certificate,
                                     identity,
-                                    Some(product.source()),
+                                    Some((product.source(), &exec)),
                                 )?);
                             }
                         }
@@ -644,7 +644,8 @@ fn task_counterexample(
     let exec: &EvalContext<'_> = exec;
     let terminal_stutter_delay = trace.steps.last().and_then(|step| {
         matches!(&step.transition, TaskProductTransition::TerminalStutter)
-            .then(|| step.delay.clone())
+            .then(|| step.delay.checked_copy(exec.bounds(), exec.builder()).ok())
+            .flatten()
     });
     let prefix_steps = if terminal_stutter_delay.is_some() {
         trace.steps.get(..trace.steps.len().checked_sub(1)?)?
@@ -662,7 +663,7 @@ fn task_counterexample(
             Some(ModelStep {
                 transition: step.transition.clone(),
                 post_state,
-                delay: Some(step.delay.clone()),
+                delay: Some(step.delay.checked_copy(exec.bounds(), exec.builder()).ok()?),
             })
         })
         .collect::<Option<Vec<ModelStep<TaskProductTransition>>>>()?;
@@ -729,10 +730,12 @@ fn readmit_task_counterexample(
                 match fsl_replay::settle::model_check::task_settle::settle_task_counterexample(
                     index,
                     fsl_foundation::BackendId::new(crate::zone_check::manifest::BACKEND_ID),
-                    subject,
-                    claim,
-                    product.source().max_clocks(),
-                    payload,
+                    fsl_replay::settle::model_check::task_settle::TaskCounterexample {
+                        subject,
+                        claim,
+                        max_clocks: product.source().max_clocks(),
+                        payload,
+                    },
                     resources,
                     output,
                 ) {
@@ -886,11 +889,8 @@ fn task_search_evidence(
         expanded: bool,
     }
     let mut nodes: Vec<Node> = Vec::new();
-    #[allow(
-        clippy::mutable_key_type,
-        reason = "exact rationals cache integer representations; their numeric ordering and equality never mutate"
-    )]
-    let mut lookup = std::collections::BTreeMap::new();
+    // Rationals have bounded equality but intentionally have no Rust `Ord`;
+    // compare the retained values directly instead of building an ordered key.
     let mut add = |state: &fsl_eval::simulation::model::TaskProductState,
                    depth: u64,
                    expanded: bool,
@@ -904,14 +904,12 @@ fn task_search_evidence(
         // leaf, so an edge always runs from depth d to depth d + 1 and an
         // open leaf is never also an expanded node. Kernel rationals have no
         // `Clone`, so the lookup key holds its own valuation.
-        let at = *lookup
-            .entry((
-                key.as_bytes().to_vec(),
-                clock_values(product, state, exec).ok()?,
-                depth,
-                expanded,
-            ))
-            .or_insert(nodes.len());
+        let at = nodes.iter().position(|node| {
+            node.key.as_bytes() == key.as_bytes()
+                && node.depth == depth
+                && node.expanded == expanded
+        });
+        let at = at.unwrap_or(nodes.len());
         if at == nodes.len() {
             nodes.push(Node {
                 key,
@@ -960,7 +958,12 @@ fn task_search_evidence(
         .map(|value| value.checked_copy(exec.bounds(), exec.builder()))
         .collect::<Result<Vec<_>, _>>()
         .ok()?;
-    let scaled = crate::zone_check::scale_constants(&constants);
+    let storage = fsl_foundation::exec::StorageOwner::new(
+        exec.builder().clone(),
+        fsl_foundation::Setting::AnalysisRetainedBytes.as_str(),
+    );
+    let route = fsl_foundation::exec::Exec::route_root(exec.bounds(), storage);
+    let scaled = crate::zone_check::scale_constants(&constants, &route).ok()?;
     let mut cursor = 0;
     let mut written = Vec::with_capacity(nodes.len());
     for node in &nodes {
@@ -972,18 +975,22 @@ fn task_search_evidence(
                 index
                     .checked_sub(1)
                     .and_then(|clock| values.get(clock))
-                    .cloned()
+                    .map(ToOwned::to_owned)
                     .unwrap_or_default()
             };
-            fsl_replay::shared_wire::DbmBound(Some((
-                filament_exact::Integer::from_big(at(row) - at(column)),
-                false,
-            )))
-            .value()
+            let encoded = json!({
+                "bound": (at(row) - at(column)).to_string(),
+                "strict": false,
+            });
+            fsl_replay::shared_wire::DbmBound::read(&encoded, exec.bounds(), exec.builder())
+                .ok()?
+                .ok()?
+                .value(exec.bounds(), exec.builder())
+                .ok()
         };
         let zone: Vec<Vec<serde_json::Value>> = (0..=width)
-            .map(|row| (0..=width).map(|column| bound(row, column)).collect())
-            .collect();
+            .map(|row| (0..=width).map(|column| bound(row, column)).collect::<Option<Vec<_>>>())
+            .collect::<Option<Vec<_>>>()?;
         written.push(json!({
             "state": fsl_replay::state_key_wire(&node.key).ok()?,
             "depth": node.depth,
@@ -1076,23 +1083,6 @@ fn bounds(engines: super::EngineBounds, options: &super::ItemOptions) -> super::
     bounds
 }
 
-/// The incomplete cause of a stopped symbolic pass, or `None` for a stop the
-/// pass cannot produce.
-fn stopped(stop: &BudgetStop) -> Option<fsl_replay::IncompleteCause> {
-    match stop {
-        BudgetStop::Limit(limit) => Some(fsl_replay::IncompleteCause::LimitReached {
-            limit: fsl_replay::ModelCheckLimit::from_setting(limit.setting())?,
-            value: limit.configured_bound(),
-            required: None,
-        }),
-        BudgetStop::Cancelled(source) => {
-            Some(fsl_replay::IncompleteCause::Cancelled { source: *source })
-        }
-        BudgetStop::Kernel(_) => Some(fsl_replay::IncompleteCause::ResourceExhausted),
-        BudgetStop::NotHeld(_) => None,
-    }
-}
-
 struct TaskProofClaim<'a> {
     model: &'a str,
     checked_claim: &'a filament_checked::model::task::CheckedScheduleClaim,
@@ -1155,7 +1145,7 @@ fn prove<'a>(
         product,
         claim.clone(),
         zone_limits,
-        cancel,
+        exec,
     ) {
         Ok(certificate) => certificate,
         Err(crate::zone_check::ZoneCheckRefusal::Stopped(cause)) => {
@@ -1187,7 +1177,8 @@ fn prove<'a>(
         });
         let graph = match crate::zone_check::explore_task_symbolic(
             &automaton,
-            &budget,
+            zone_limits,
+            exec,
             same_task_template_identity,
         ) {
             Ok(graph) => graph,
@@ -1198,16 +1189,16 @@ fn prove<'a>(
                     native_certificate: None,
                 }
             }
-            Err(SymbolicStop::Budget(stop)) => {
+            Err(SymbolicStop::Stopped(stop)) => {
                 return TaskProof {
-                    verdict: stopped(&stop).map_or(ProofVerdict::Fault, ProofVerdict::Stopped),
+                    verdict: ProofVerdict::Stopped(crate::analyze::stop_cause(&stop)),
                     certificate: None,
                     native_certificate: None,
                 }
             }
             Err(SymbolicStop::Refused(_) | SymbolicStop::Fault(_)) => return fault(),
         };
-        match crate::zone_check::task_product_certificate(&automaton, &graph, claim.clone()) {
+        match crate::zone_check::task_product_certificate(&automaton, &graph, claim.clone(), exec) {
             Ok(built) => built,
             Err(
                 TaskCertificateRefusal::Missed
