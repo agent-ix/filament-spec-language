@@ -14,7 +14,7 @@ use super::{AttachmentBudget, EvidenceAttachmentError as Fault};
 
 #[derive(Clone, Copy)]
 pub(super) enum Charge {
-    Work,
+    Traversal,
     Storage,
 }
 
@@ -57,7 +57,7 @@ impl<'a> Provision<'a> {
         let mut capacity = 0_usize;
         for token in tokens.clone() {
             let token = token.as_ref();
-            self.charge(Charge::Work, token.len() as u128 + 1)?;
+            self.charge(Charge::Traversal, token.len() as u128 + 1)?;
             let escaped = token
                 .bytes()
                 .filter(|byte| matches!(*byte, b'/' | b'~'))
@@ -68,7 +68,7 @@ impl<'a> Provision<'a> {
                 .and_then(|size| size.checked_add(1))
                 .ok_or_else(|| self.allocation())?;
         }
-        self.charge(Charge::Work, capacity as u128)?;
+        self.charge(Charge::Traversal, capacity as u128)?;
         self.charge(Charge::Storage, capacity as u128)?;
         let mut pointer = JsonPointer::root();
         pointer
@@ -153,7 +153,7 @@ impl<'a> Provision<'a> {
                 .checked_mul(std::mem::size_of::<T>())
                 .ok_or_else(|| self.allocation())?;
             self.charge(Charge::Storage, bytes as u128)?;
-            self.charge(Charge::Work, list.len() as u128)?;
+            self.charge(Charge::Traversal, list.len() as u128)?;
             list.try_reserve_exact(target - list.len())
                 .map_err(|_| self.allocation())?;
         }
@@ -162,19 +162,19 @@ impl<'a> Provision<'a> {
 
     pub(super) fn push<T>(&self, list: &mut Vec<T>, item: T) -> Result<(), Fault> {
         self.reserve(list, 1)?;
-        self.charge(Charge::Work, 1)?;
+        self.charge(Charge::Traversal, 1)?;
         list.push(item);
         Ok(())
     }
 
     pub(super) fn compare(&self, left: &str, right: &str) -> Result<std::cmp::Ordering, Fault> {
-        self.charge(Charge::Work, left.len() as u128 + right.len() as u128)?;
+        self.charge(Charge::Traversal, left.len() as u128 + right.len() as u128)?;
         Ok(left.cmp(right))
     }
 
     pub(super) fn output_name(&self, name: &str) -> Result<String, Fault> {
-        self.output_work(name.len())?;
-        self.output_materialization(name.len())?;
+        self.charge(Charge::Traversal, name.len() as u128)?;
+        self.charge(Charge::Storage, name.len() as u128)?;
         let mut text = String::new();
         text.try_reserve_exact(name.len())
             .map_err(|_| self.allocation())?;
@@ -193,41 +193,17 @@ impl<'a> Provision<'a> {
             .ok_or_else(|| self.allocation())?;
         if capacity > list.capacity() {
             let capacity = capacity.max(list.capacity().saturating_mul(2));
-            self.output_work(list.len())?;
-            self.output_materialization(
+            self.charge(Charge::Traversal, list.len() as u128)?;
+            self.charge(
+                Charge::Storage,
                 capacity
                     .checked_mul(std::mem::size_of::<T>())
-                    .ok_or_else(|| self.allocation())?,
+                    .ok_or_else(|| self.allocation())? as u128,
             )?;
             list.try_reserve_exact(capacity - list.len())
                 .map_err(|_| self.allocation())?;
         }
         Ok(())
-    }
-
-    fn output_work(&self, work: usize) -> Result<(), Fault> {
-        self.poll()?;
-        let work = u64::try_from(work).map_err(|_| self.allocation())?;
-        self.budget
-            .borrow_mut()
-            .output
-            .admit_work(work)
-            .map_err(|denial| Fault::OutputLimit {
-                denial,
-                locus: self.root(),
-            })
-    }
-
-    fn output_materialization(&self, bytes: usize) -> Result<(), Fault> {
-        self.poll()?;
-        self.budget
-            .borrow_mut()
-            .output
-            .admit_output_materialization(bytes)
-            .map_err(|denial| Fault::OutputLimit {
-                denial,
-                locus: self.root(),
-            })
     }
 
     fn remember(&self, result: Result<(), Fault>) -> Result<(), ReservationDenied> {
@@ -252,7 +228,7 @@ impl<'a> Provision<'a> {
                 filament_canonical::ReadError::DuplicateName { pointer, .. }
                 | filament_canonical::ReadError::NumberOutOfRange { pointer, .. } => {
                     let pointer = (|| {
-                        self.charge(Charge::Work, (pointer.len() as u128) * 2)?;
+                        self.charge(Charge::Traversal, (pointer.len() as u128) * 2)?;
                         self.charge(Charge::Storage, pointer.len() as u128)?;
                         let mut copy = String::new();
                         copy.try_reserve_exact(pointer.len())
@@ -287,7 +263,7 @@ impl<'a> Provision<'a> {
         };
         // Reading already funded input scanning. The canonical encoder also
         // scans string fragments to escape them, so fund that pass separately.
-        self.charge(Charge::Work, bytes.len() as u128)?;
+        self.charge(Charge::Traversal, bytes.len() as u128)?;
         let ceiling = self.budget.borrow().max_input_bytes;
         let encoded = filament_canonical::encode_in_order_with_reservation(
             &mut sink,
@@ -308,7 +284,6 @@ impl<'a> Provision<'a> {
     }
 
     pub(super) fn encode(&self, value: &impl Encode) -> Result<Vec<u8>, Fault> {
-        let ceiling = self.budget.borrow().output.output_limit();
         let mut sink = Output {
             bytes: Vec::new(),
             owner: self,
@@ -316,24 +291,11 @@ impl<'a> Provision<'a> {
         let encoded = filament_canonical::encode_with_reservation(
             &mut sink,
             value,
-            Limits::new(ceiling),
+            Limits::new(u64::MAX),
             &mut Supply::Output(self),
         );
         if let Some(fault) = self.first.borrow_mut().take() {
             return Err(fault);
-        }
-        if let Err(Error::Limit(limit)) = &encoded {
-            if limit.kind == filament_canonical::LimitKind::CanonicalBytes {
-                let state = self.budget.borrow();
-                return Err(Fault::OutputLimit {
-                    denial: fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
-                        limit: state.output.output_limit(),
-                        consumed: state.output.output_bytes(),
-                        requested: limit.required,
-                    },
-                    locus: self.root(),
-                });
-            }
         }
         encoded?;
         self.poll()?;
@@ -350,7 +312,7 @@ impl Reservation for Supply<'_, '_> {
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
         match self {
             Self::Graph(owner) => owner.remember(owner.charge(Charge::Storage, bytes as u128)),
-            Self::Output(owner) => owner.remember(owner.output_materialization(bytes)),
+            Self::Output(owner) => owner.remember(owner.charge(Charge::Storage, bytes as u128)),
         }
     }
 
@@ -359,8 +321,8 @@ impl Reservation for Supply<'_, '_> {
             ReservationRequest::Capacity { bytes }
             | ReservationRequest::Initialized { bytes, .. } => self.reserve(bytes),
             ReservationRequest::Work { units, .. } => match self {
-                Self::Graph(owner) => owner.remember(owner.charge(Charge::Work, units as u128)),
-                Self::Output(owner) => owner.remember(owner.output_work(units)),
+                Self::Graph(owner) => owner.remember(owner.charge(Charge::Traversal, units as u128)),
+                Self::Output(owner) => owner.remember(owner.charge(Charge::Traversal, units as u128)),
             },
             _ => Err(ReservationDenied),
         }
@@ -376,7 +338,7 @@ struct Compare<'p, 'a> {
 impl Sink for Compare<'_, '_> {
     fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
         self.owner
-            .remember(self.owner.charge(Charge::Work, bytes.len() as u128))
+            .remember(self.owner.charge(Charge::Traversal, bytes.len() as u128))
             .map_err(|_| Error::ReservationDenied {
                 requested: bytes.len(),
             })?;
@@ -398,19 +360,7 @@ struct Output<'p, 'a> {
 }
 impl Sink for Output<'_, '_> {
     fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
-        let mut charge = || {
-            self.owner.output_work(bytes.len())?;
-            self.owner
-                .budget
-                .borrow_mut()
-                .output
-                .admit_output_bytes(bytes.len())
-                .map_err(|denial| Fault::OutputLimit {
-                    denial,
-                    locus: self.owner.root(),
-                })?;
-            self.owner.output_reserve(&mut self.bytes, bytes.len())
-        };
+        let charge = || self.owner.output_reserve(&mut self.bytes, bytes.len());
         self.owner
             .remember(charge())
             .map_err(|_| Error::ReservationDenied {
