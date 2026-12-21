@@ -265,7 +265,7 @@ pub fn try_structural_id_bounded(
 #[derive(Debug, thiserror::Error)]
 pub enum BoundedStructuralIdError {
     /// Bounds or the storage owner stopped the conversion.
-    #[error(transparent)]
+    #[error("bounds or the storage owner stopped the conversion")]
     Stopped(Stop),
     /// A paid temporary container could not allocate.
     #[error(transparent)]
