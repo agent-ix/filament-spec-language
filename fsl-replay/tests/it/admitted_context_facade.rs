@@ -21,10 +21,6 @@ use fsl_semantics::value::enumeration::EnumMemberPreimage;
 use fsl_semantics::value::nominal_payload::NominalPayload;
 use ix_trace_rs::trace;
 
-fn fixture_exec() -> fsl_foundation::exec::Exec<'static> {
-    fsl_replay_spine::route::route_exec(fsl_replay_base::test_support::fixture_bounds())
-}
-
 const HEADER: &str =
     "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n";
 // `GREEN` is declared and used by no function.
@@ -78,7 +74,7 @@ fn admit(
             stages,
             replay,
         ),
-        &fixture_exec(),
+        &fsl_replay_base::test_support::FixtureContext::new().exec(),
     )
 }
 
@@ -283,7 +279,7 @@ fn alone(
             limits(1 << 20),
             ReplayLimits::default(),
         ),
-        &fixture_exec(),
+        &fsl_replay_base::test_support::FixtureContext::new().exec(),
     )
     .expect("the library compiles")
 }

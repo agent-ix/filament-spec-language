@@ -33,12 +33,8 @@ fn compile(text: &str) -> Result<EmittedUnit<AdmittedContext>, AdmittedRefusal> 
             StageLimits::default(),
             ReplayLimits::default(),
         ),
-        &fixture_exec(),
+        &fsl_replay_base::test_support::FixtureContext::new().exec(),
     )
-}
-
-fn fixture_exec() -> fsl_foundation::exec::Exec<'static> {
-    fsl_replay_spine::route::route_exec(fsl_replay_base::test_support::fixture_bounds())
 }
 
 fn wire(text: &str) -> Value {
@@ -731,7 +727,7 @@ fn a_supplied_library_never_replaces_an_ieee_intrinsic() {
                 StageLimits::default(),
                 ReplayLimits::default(),
             ),
-            &fixture_exec(),
+            &fsl_replay_base::test_support::FixtureContext::new().exec(),
         ) else {
             panic!("{call}: the call must refuse");
         };

@@ -979,10 +979,11 @@ fn with_bare<T>(
         fsl_package::SourceWitnessSupplier::new(&emission),
     )
     .expect("the bytes are admitted");
-    let budget = || fsl_package::V2ReadLimits::fixture().native_join_budget();
-    let identities = fsl_package::identity_rows(&emission, read.admitted(), &mut budget())
+    let (witness_bounds, witness_storage) = fsl_package_base::V2ReadLimits::fixture()
+        .execution_resources(&filament_exact::Cancel::new());
+    let identities = fsl_package::identity_rows(&emission, read.admitted(), &witness_bounds, &witness_storage)
         .expect("identity rows");
-    let equality = fsl_package::equality_witness(&emission, read.admitted(), &mut budget())
+    let equality = fsl_package::equality_witness(&emission, read.admitted(), &witness_bounds, &witness_storage)
         .expect("equality rows");
     let bare = fsl_package::BarePackage::new(read.admitted())
         .with_supply(
@@ -990,7 +991,8 @@ fn with_bare<T>(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget(),
+            &witness_bounds,
+            &witness_storage,
         )
         .expect("the package supply joins");
     run(&bare)

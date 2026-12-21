@@ -10,7 +10,7 @@ use filament_exact::{Value, ValueLimits};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::{
     call_site, replay_value_parity, CanonicalAssignment, DependencyInput, EnvelopeSource,
-    Identifier, NoPayload, ProfileSelection, QualifiedName, ReplayLimits, ReplayRequest,
+    NoPayload, ProfileSelection, QualifiedName, ReplayLimits, ReplayRequest,
     ReplayRequestWire, RequestTargetWire, ScalarOutcome, StateEnvironment, TracePosition,
     ValueClaim, ValueParityResult, WitnessEnvelope, WitnessValue,
 };
@@ -46,7 +46,7 @@ fn uc() -> String {
 }
 
 fn inc() -> QualifiedName {
-    QualifiedName::new(vec![Identifier::new("inc").unwrap()]).unwrap()
+    QualifiedName::new(vec![fsl_replay_base::test_support::fixture_identifier("inc")]).unwrap()
 }
 
 fn integer(value: i64) -> ScalarOutcome {
@@ -167,11 +167,6 @@ fn a_unit_whose_lock_selects_profiles_replays_with_an_empty_selection_list() {
     );
     for (generated, agrees) in [(4, true), (5, false)] {
         let packages = crate::support::replay_model_packages(&wire);
-        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-            },
-        );
         let report = replay_value_parity(
             wire.fixture_copy(),
             &packages,
@@ -179,7 +174,7 @@ fn a_unit_whose_lock_selects_profiles_replays_with_an_empty_selection_list() {
                 generated: integer(generated),
             },
             ReplayLimits::default(),
-            &mut output_owner,
+            &filament_exact::Cancel::new(),
         );
         match (report.result(), agrees) {
             (ValueParityResult::Agrees { .. }, true)

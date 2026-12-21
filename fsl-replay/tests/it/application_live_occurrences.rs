@@ -127,7 +127,6 @@ fn fixture(c_has_three_arguments: bool) -> Fixture {
     let p_key = key(&source, "p");
     let c_key = key(&source, "c");
     let fixture = fsl_replay_base::test_support::FixtureContext::new();
-    let exec = fixture.exec();
     let acquired = acquire_checked_closure(
         CompileUnit {
             source: identity(),
@@ -139,7 +138,7 @@ fn fixture(c_has_three_arguments: bool) -> Fixture {
         &dependencies,
         StageLimits::default(),
         ReplayLimits::default(),
-        &exec,
+        &fixture.exec(),
     )
     .expect("checked closure is acquired");
     let handle = acquired.handle().clone();

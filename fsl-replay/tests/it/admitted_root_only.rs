@@ -28,7 +28,6 @@ fn admit(
     stages: StageLimits,
 ) -> Result<fsl_replay::EmittedUnit<fsl_replay::AdmittedContext>, AdmittedRefusal> {
     let fixture = fsl_replay_base::test_support::FixtureContext::new();
-    let exec = fixture.exec();
     compile_admitted(
         fsl_replay::CompileRequest::new(
             fsl_replay::CompileUnit {
@@ -42,7 +41,7 @@ fn admit(
             stages,
             ReplayLimits::default(),
         ),
-        &exec,
+        &fixture.exec(),
     )
 }
 

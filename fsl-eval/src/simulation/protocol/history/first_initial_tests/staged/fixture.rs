@@ -142,16 +142,20 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
         fsl_package::EmitLimits::fixture(),
     )
     .expect("same checked package emits and strictly reads");
+    let (witness_bounds, witness_storage) = fsl_package_base::V2ReadLimits::fixture()
+        .execution_resources(&filament_exact::Cancel::new());
     let identities = fsl_package::identity_rows(
         read.emission(),
         read.admitted(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        &witness_bounds,
+        &witness_storage,
     )
     .expect("native identities");
     let equality = fsl_package::equality_witness(
         read.emission(),
         read.admitted(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        &witness_bounds,
+        &witness_storage,
     )
     .expect("native equality witness");
     let bare = BarePackage::new(read.admitted())
@@ -160,10 +164,10 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            &witness_bounds,
+            &witness_storage,
         )
         .expect("strict native Bare supply");
-    let (kit_bounds, kit_storage) = crate::simulation::protocol::history::test_kit::kit();
     let bare = bare
         .with_call_model(
             &packages,
@@ -172,11 +176,12 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
             &kit_storage,
         )
         .expect("the call model fits the fixture bounds");
-    let input = crate::simulation::model::PackageModelInput::of(
+    let input = crate::simulation::model::PackageModelInput::of_bounded(
         &bare,
         &packages,
         ModelNormalizationLimits::default(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        &witness_bounds,
+        &witness_storage,
     )
     .expect("actual Bare simulation model context");
     let mut request = request;

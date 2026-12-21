@@ -91,19 +91,14 @@ pub(crate) fn with_refinement_abstract_world<R>(
                 .input
                 .reference_budget()
                 .ok_or(ProtocolSystemsRefusal::BudgetUnavailable)?;
-            let input = {
-                let budget = shared
-                    .lock()
-                    .map_err(|_| ProtocolSystemsRefusal::BudgetUnavailable)?;
-                fsl_eval::simulation::model::PackageModelInput::of_state_objects_bounded(
-                    dependency,
-                    concrete.packages,
-                    concrete.limits.normalization,
-                    budget.bounds(),
-                    budget.storage(),
-                )
-                .map_err(|refusal| ProtocolSystemsRefusal::Package(Box::new(refusal)))?
-            }
+            let input = fsl_eval::simulation::model::PackageModelInput::of_state_objects_bounded(
+                dependency,
+                concrete.packages,
+                concrete.limits.normalization,
+                shared.bounds(),
+                shared.storage(),
+            )
+            .map_err(|refusal| ProtocolSystemsRefusal::Package(Box::new(refusal)))?
             .with_reference_budget(std::sync::Arc::clone(shared), identity);
             Ok(visit(&input))
         }

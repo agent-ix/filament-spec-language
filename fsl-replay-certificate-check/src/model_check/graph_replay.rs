@@ -464,34 +464,31 @@ pub fn replay_model_graph_from_package(
     )?;
     // The request's own `i2.*` stage limits bound this read (FR-255).
     let read_limits = caller.spine.imports;
-    let mut budget = read_limits
-        .native_join_limits()
-        .budget()
-        .with_execution(ctx.bounds(), ctx.builder());
     let (admitted, dependencies) = admit_handoff_package(
         supply,
         request.package().bytes(),
         packages,
         read_limits,
-        &mut budget,
+        ctx.bounds(),
+        ctx.builder(),
     )?;
     let identities =
-        fsl_package_read::bare::ReadIdentityRows::read(supply.identities, &admitted, &mut budget)
-            .map_err(|refusal| handoff_identities_refusal(refusal, &budget))?;
+        fsl_package_read::bare::ReadIdentityRows::read(supply.identities, &admitted, ctx.bounds(), ctx.builder())
+            .map_err(handoff_identities_refusal)?;
     let equality = supply
         .equality
         .map(|bytes| {
             fsl_package_read::equality_file::ReadEqualityRows::read(
                 bytes,
                 &admitted,
-                budget.bounds(),
-                budget.storage(),
+                ctx.bounds(),
+                ctx.builder(),
             )
         })
         .transpose()
         .map_err(|_| fault("handoff-equality-admit"))?;
     let bare = fsl_package_read::bare::BarePackage::new(&admitted)
-        .with_dependency_artifacts(&dependencies, &mut budget)
+        .with_dependency_artifacts(&dependencies, ctx.bounds(), ctx.builder())
         .and_then(|package| {
             package
                 .with_supply(
@@ -499,11 +496,12 @@ pub fn replay_model_graph_from_package(
                         identities: &identities,
                         equality: equality.as_ref(),
                     },
-                    &mut budget,
+                    ctx.bounds(),
+                    ctx.builder(),
                 )
                 .map_err(fsl_package_base::DependencyJoinRefusal::from)
         })
-        .map_err(|refusal| handoff_join_refusal(refusal, &budget))?;
+        .map_err(handoff_join_refusal)?;
     let mut input = super::replay::package_model_input(
         &bare,
         packages,

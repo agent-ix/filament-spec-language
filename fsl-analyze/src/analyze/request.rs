@@ -735,10 +735,14 @@ pub(crate) fn with_analyze_bound<'a, R>(
     } = execution;
     use fsl_foundation::diagnostic::{StageFailure, Staged};
     check_invocation_requirements(&analysis, binding, requested).map_err(StageFailure::Refused)?;
+    let root = limits.route_root(cancel);
+    let mut exec = root.exec();
     let (reference_budget, reference_identity) = match analysis.model.reference_budget() {
         Some((budget, identity)) => (std::sync::Arc::clone(budget), identity),
         None => (
-            std::sync::Arc::new(std::sync::Mutex::new(limits.read.native_join_budget())),
+            std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+                exec.bounds(), exec.builder(),
+            )),
             super::reference_output::identity_limits(limits),
         ),
     };
@@ -788,8 +792,6 @@ pub(crate) fn with_analyze_bound<'a, R>(
     };
     // The run's own route: model normalization and the shared subject
     // admission run under the request's bounds and cancel.
-    let root = limits.route_root(cancel);
-    let mut exec = root.exec();
     analysis
         .model
         .prepare_normalized_models(
@@ -823,14 +825,28 @@ pub(crate) fn with_analyze_bound<'a, R>(
     let shared = read
         .as_ref()
         .map(|read| crate::provider::Shared::of(read, binding.packages, &selections));
+    let read_graph = |bytes: &[u8]| {
+        use fsl_package_base::wire_id::BoundedWireGraphError;
+        match super::DocumentGraphs::of_bytes(
+            bytes,
+            super::reference_output::identity_limits(limits),
+            exec.bounds(),
+            exec.builder(),
+        ) {
+            Ok(graph) => Ok(Ok(graph)),
+            Err(BoundedWireGraphError::Graph(error)) => {
+                Ok(Err(super::GraphUnavailable::Unreadable(error.to_string())))
+            }
+            Err(BoundedWireGraphError::Stop(stop)) => Err(StageFailure::Refused(
+                super::AnalyzeRefusal::Binding(
+                    fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
+                ),
+            )),
+        }
+    };
     let mut unavailable_nodes = BTreeMap::new();
     let own = match (&read, retained) {
-        (Some(read), _) => super::DocumentGraphs::of_bytes(
-            read.emission().package().bytes(),
-            limits.read,
-            super::reference_output::identity_limits(limits),
-            cancel,
-        ),
+        (Some(read), _) => read_graph(read.emission().package().bytes())?,
         (None, Some(retained)) => {
             let (graph, unavailable) = fsl_package_base::EmissionGraph::into_parts(retained);
             unavailable_nodes.insert(
@@ -860,12 +876,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
             &[],
         );
         let graph = match read {
-            Ok(read) => super::DocumentGraphs::of_bytes(
-                read.emission().package().bytes(),
-                limits.read,
-                super::reference_output::identity_limits(limits),
-                cancel,
-            ),
+            Ok(read) => read_graph(read.emission().package().bytes())?,
             Err(crate::provider::NotAdmitted::Refused(refusal)) => {
                 return Err(StageFailure::Refused(super::AnalyzeRefusal::Package(
                     refusal,

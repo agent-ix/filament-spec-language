@@ -53,10 +53,6 @@ fn library() -> SuppliedLibrary {
     }
 }
 
-fn fixture_exec() -> fsl_foundation::exec::Exec<'static> {
-    fsl_replay_spine::route::route_exec(fsl_replay_base::test_support::fixture_bounds())
-}
-
 fn admit(text: &str, dependencies: &DependencyInput) -> EmittedUnit<AdmittedContext> {
     compile_admitted(
         fsl_replay::CompileRequest::new(
@@ -71,7 +67,7 @@ fn admit(text: &str, dependencies: &DependencyInput) -> EmittedUnit<AdmittedCont
             limits(),
             ReplayLimits::default(),
         ),
-        &fixture_exec(),
+        &fsl_replay_base::test_support::FixtureContext::new().exec(),
     )
     .expect("the unit compiles")
 }
@@ -96,7 +92,7 @@ fn importing() -> (EmittedUnit<AdmittedContext>, EmittedUnit<AdmittedContext>) {
             limits(),
             ReplayLimits::default(),
         ),
-        &fixture_exec(),
+        &fsl_replay_base::test_support::FixtureContext::new().exec(),
     )
     .expect("the library compiles");
     let text = format!("{HEADER}import \"test/lib\" as d;\n{UNIT}");

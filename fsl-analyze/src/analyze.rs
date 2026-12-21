@@ -1991,15 +1991,13 @@ impl DocumentGraphs {
     /// The graph of the package whose emission is `bytes`.
     pub fn of_bytes(
         bytes: &[u8],
-        read_limits: fsl_package_base::V2ReadLimits,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
-        cancel: &Cancel,
-    ) -> Result<fsl_package_base::wire_id::WireGraph, GraphUnavailable> {
-        let native = read_limits.native_join_limits().budget();
-        fsl_package_base::wire_id::WireGraph::read_package_bytes_accounted(
-            bytes, &native, identity, cancel,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<fsl_package_base::wire_id::WireGraph, fsl_package_base::wire_id::BoundedWireGraphError> {
+        fsl_package_base::wire_id::WireGraph::read_package_bytes_with_identity_bounds(
+            bytes, identity, bounds, storage,
         )
-        .map_err(|error| GraphUnavailable::Unreadable(error.to_string()))
     }
 
     /// The full canonical graph a result over `package` indexes, from strict
@@ -2055,13 +2053,19 @@ impl DocumentGraphs {
             selections,
         );
         match package_read {
-            Ok(read) => Self::of_bytes(
-                read.emission().package().bytes(),
-                read_limits,
-                identity,
-                cancel,
-            )
-            .map_err(AnalyzeRefusal::Emission),
+            Ok(read) => {
+                use fsl_package_base::wire_id::BoundedWireGraphError;
+                let (bounds, storage) = read_limits.execution_resources(cancel);
+                Self::of_bytes(read.emission().package().bytes(), identity, &bounds, &storage)
+                    .map_err(|error| match error {
+                        BoundedWireGraphError::Stop(stop) => {
+                            AnalyzeRefusal::Document(AdmissionFailure::Stopped(stop))
+                        }
+                        BoundedWireGraphError::Graph(error) => {
+                            AnalyzeRefusal::Emission(GraphUnavailable::Unreadable(error.to_string()))
+                        }
+                    })
+            }
             Err(crate::provider::NotAdmitted::Refused(refusal)) => {
                 Err(AnalyzeRefusal::Package(refusal))
             }

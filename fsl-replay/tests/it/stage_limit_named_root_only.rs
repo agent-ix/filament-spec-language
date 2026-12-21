@@ -47,11 +47,8 @@ fn admit(
     stages: StageLimits,
     replay: ReplayLimits,
 ) -> Result<EmittedUnit<AdmittedContext>, AdmittedRefusal> {
-    // The execution owner is the one input that is not a `fsl_replay` root
-    // item: it is the package reader's budget, which carries the route's
-    // value bounds and cancellation handle.
+    // The fixture supplies the route's bounds, cancellation and storage.
     let fixture = fsl_replay_base::test_support::FixtureContext::new();
-    let exec = fixture.exec();
     compile_admitted(
         fsl_replay::CompileRequest::new(
             fsl_replay::CompileUnit {
@@ -65,7 +62,7 @@ fn admit(
             stages,
             replay,
         ),
-        &exec,
+        &fixture.exec(),
     )
 }
 

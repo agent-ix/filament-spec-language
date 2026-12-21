@@ -7,7 +7,7 @@ use super::{BarePackage, BareSupply};
 use crate::bare_slot::BareSelectionFailure;
 use crate::bare_world::BareWorld;
 use crate::protocol_selection::SlotSelectionFailure;
-use filament_contract_model::{CheckedPackageV2, NativeJoinBudget};
+use filament_contract_model::CheckedPackageV2;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_semantics::check::PackageDeclarations;
 use ix_trace_rs::trace;
@@ -16,10 +16,6 @@ struct Owner {
     package: CheckedPackageV2,
     identities: crate::ReadIdentityRows,
     equality: crate::ReadEqualityRows,
-}
-
-fn budget() -> NativeJoinBudget {
-    crate::V2ReadLimits::fixture().native_join_budget()
 }
 
 /// The package `name`, whose unit `ms` is `1/divisor` of a second.
@@ -98,10 +94,19 @@ fn admitted_in(profile: &str, name: &str, declarations: &str) -> Owner {
         crate::V2ReadLimits::fixture(),
     )
     .expect("the emission admits");
-    let mut budget = budget();
-    let identities = crate::emit::identity_rows::identity_rows(&emission, &package, &mut budget)
+    let identities = crate::emit::identity_rows::identity_rows(
+        &emission,
+        &package,
+        &bounds,
+        &storage,
+    )
         .expect("identity rows");
-    let equality = crate::emit::equality_reader::equality_witness(&emission, &package, &mut budget)
+    let equality = crate::emit::equality_reader::equality_witness(
+        &emission,
+        &package,
+        &bounds,
+        &storage,
+    )
         .expect("equality rows");
     Owner {
         package,
@@ -111,13 +116,15 @@ fn admitted_in(profile: &str, name: &str, declarations: &str) -> Owner {
 }
 
 fn joined(owner: &Owner) -> BarePackage<'_> {
+    let (bounds, storage) = crate::emit::tests::execution();
     BarePackage::new(&owner.package)
         .with_supply(
             BareSupply {
                 identities: &owner.identities,
                 equality: Some(&owner.equality),
             },
-            &mut budget(),
+            &bounds,
+            &storage,
         )
         .expect("the package joins its own witnesses")
 }
@@ -215,23 +222,27 @@ fn owning_world_refuses_without_storage_and_on_cancellation() {
     );
     let bare = joined(&owner);
 
-    let mut ample = NativeJoinBudget::new(1_000_000, 1_000_000);
-    bare.world_with_native_budget(&mut ample)
-        .expect("the owning world fits the generous ledger");
+    let (bounds, storage) = crate::emit::tests::execution();
+    bare.world(&bounds, &storage)
+        .expect("the owning world fits the storage budget");
 
-    let mut no_storage = NativeJoinBudget::new(1_000_000, 0);
+    let no_storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
     assert!(matches!(
-        bare.world_with_native_budget(&mut no_storage),
-        Err(BareSelectionFailure::NativeJoin(failure)) if failure.stop().is_some()
+        bare.world(&bounds, &no_storage),
+        Err(BareSelectionFailure::NativeJoin(failure))
+            if matches!(failure.stop(), Some(filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::WorkspaceLimit { bound: 0, .. }
+            )))
     ));
-    assert_eq!(no_storage.storage().live(), 0);
+    assert_eq!(no_storage.live(), 0);
 
-    let mut cancelled = NativeJoinBudget::new(1_000_000, 1_000_000);
-    filament_contract_model::CheckedTraversalBudget::bounds(&cancelled)
-        .cancel()
-        .cancel(filament_exact::CancelCause::Requested);
+    bounds.cancel().cancel(filament_exact::CancelCause::Requested);
     assert!(matches!(
-        bare.world_with_native_budget(&mut cancelled),
-        Err(BareSelectionFailure::NativeJoin(failure)) if failure.stop().is_some()
+        bare.world(&bounds, &storage),
+        Err(BareSelectionFailure::NativeJoin(failure))
+            if matches!(failure.stop(), Some(filament_exact::Stop::Cancelled {
+                cause: filament_exact::CancelCause::Requested
+            }))
     ));
 }

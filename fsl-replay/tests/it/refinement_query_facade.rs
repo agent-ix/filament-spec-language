@@ -33,7 +33,6 @@ fn with_closure<T>(refinement: &str, body: impl FnOnce(&CheckedClosureHandle, &W
     let documents = packages(Variant::CAS);
     let text = unit_text(&documents, refinement, Variant::CAS);
     let fixture = fsl_replay_base::test_support::FixtureContext::new();
-    let exec = fixture.exec();
     let compiled = acquire_checked_closure(
         fsl_replay::CompileUnit {
             source: SourceIdentity::new("agent-ix", "refinement"),
@@ -45,7 +44,7 @@ fn with_closure<T>(refinement: &str, body: impl FnOnce(&CheckedClosureHandle, &W
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
-        &exec,
+        &fixture.exec(),
     )
     .expect("the unit compiles");
     body(compiled.handle(), &world)
@@ -199,7 +198,6 @@ fn with_zero_step_request(body: impl FnOnce(&RefinementQueryRequest<'_>)) {
             .expect("operation-free fixture identities remain unique");
     }
     let fixture = fsl_replay_base::test_support::FixtureContext::new();
-    let exec = fixture.exec();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -222,7 +220,7 @@ fn with_zero_step_request(body: impl FnOnce(&RefinementQueryRequest<'_>)) {
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
-        &exec,
+        &fixture.exec(),
     )
     .expect("operation-free models admit a genuine zero-row refinement");
     let subject = |model: &str, initial| {
@@ -672,7 +670,6 @@ fn removing_steps_from_a_model_with_operations_is_not_a_zero_row_selection() {
     use fsl_replay::{AdmittedRefusal, CompileRefusal};
     use fsl_semantics::check::{CheckCause, RefinementCause};
     let fixture = fsl_replay_base::test_support::FixtureContext::new();
-    let exec = fixture.exec();
     let documents = packages(Variant::CAS);
     let missing = cas_refines_counter()
         .lines()
@@ -691,7 +688,7 @@ fn removing_steps_from_a_model_with_operations_is_not_a_zero_row_selection() {
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
-        &exec,
+        &fixture.exec(),
     );
     let Err(AdmittedRefusal::Package(refusal)) = result else {
         panic!("missing operation rows must not produce a retained closure");

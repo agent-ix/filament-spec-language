@@ -17,10 +17,6 @@ use fsl_replay_base::test_support::{
 use ix_trace_rs::trace;
 use std::collections::BTreeSet;
 
-fn fixture_exec() -> fsl_foundation::exec::Exec<'static> {
-    fsl_replay_spine::route::route_exec(fsl_replay_base::test_support::fixture_bounds())
-}
-
 use filament_exact::{Cancel, Outcome, Quantity, Rational, UnitDomain, UnitId, ValueType};
 use filament_semantic_value::quantity::{convert_quantity, ConvertedValue, QuantityTarget};
 use fsl_replay::AdmittedUnit;
@@ -98,7 +94,7 @@ fn admit(text: &str, dependencies: &DependencyInput) -> EmittedUnit<AdmittedCont
             limits(),
             ReplayLimits::default(),
         ),
-        &fixture_exec(),
+        &fsl_replay_base::test_support::FixtureContext::new().exec(),
     )
     .expect("the unit compiles")
 }
@@ -412,7 +408,7 @@ fn a_dependencys_unit_is_foreign() {
             limits(),
             ReplayLimits::default(),
         ),
-        &fixture_exec(),
+        &fsl_replay_base::test_support::FixtureContext::new().exec(),
     )
     .expect("the library compiles");
     let kg = alone.context().units().next().expect("the unit");

@@ -81,11 +81,11 @@ fn bytes_only_recovery_reports_the_unavailable_target_only_on_the_branch_that_re
         index: None,
     };
     let selected = bare
-        .select_protocol_slot(&ProtocolSlotDescriptor::new(
-            node,
-            "recovery.predicate",
-            None,
-        ))
+        .select_protocol_slot(
+            &ProtocolSlotDescriptor::new(node, "recovery.predicate", None),
+            fixture_bounds(),
+            fixture_storage(),
+        )
         .unwrap();
     let binder = |name| {
         selected

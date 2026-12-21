@@ -157,7 +157,6 @@ pub(super) fn settle_natives(
         fsl_replay_base::certificate::subject::vocabulary::SubjectPackage<'_>,
         &fsl_replay_base::certificate::subject::vocabulary::SubjectBinding<'_>,
     )>,
-    original: Option<&fsl_eval::simulation::model::ReferenceBudget>,
     exec: Option<&fsl_eval::context::EvalContext<'_>>,
     output: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<BTreeMap<RequestIndex, NativeMembers>, AnalyzeDocumentError> {
@@ -230,7 +229,6 @@ pub(super) fn settle_natives(
                     counterexamples,
                     echoes,
                     subject.ok_or(AnalyzeDocumentError::Fault)?,
-                    original,
                     exec,
                     output,
                     plan,
@@ -403,7 +401,6 @@ fn native_record(
         fsl_replay_base::certificate::subject::vocabulary::SubjectPackage<'_>,
         &fsl_replay_base::certificate::subject::vocabulary::SubjectBinding<'_>,
     ),
-    original: Option<&fsl_eval::simulation::model::ReferenceBudget>,
     exec: Option<&fsl_eval::context::EvalContext<'_>>,
     output: &mut fsl_foundation::budget::OutputAdmission,
     plan: &NativePlan,
@@ -426,19 +423,22 @@ fn native_record(
         };
         use fsl_replay_base::certificate::subject::vocabulary::SubjectPackage;
         let issued = match subject.0 {
-            SubjectPackage::Source { package, .. } => {
-                settle_source_declared_mismatch(index, backend.clone(), package, claim, exec.bounds(), exec.builder())
-            }
-            SubjectPackage::Package(input) => {
-                settle_package_declared_mismatch(
-                    index,
-                    backend.clone(),
-                    input.package(),
-                    claim,
-                    exec.bounds(),
-                    exec.builder(),
-                )
-            }
+            SubjectPackage::Source { package, .. } => settle_source_declared_mismatch(
+                index,
+                backend.clone(),
+                package,
+                claim,
+                exec.bounds(),
+                exec.builder(),
+            ),
+            SubjectPackage::Package(input) => settle_package_declared_mismatch(
+                index,
+                backend.clone(),
+                input.package(),
+                claim,
+                exec.bounds(),
+                exec.builder(),
+            ),
         };
         let (record, mismatch) = match issued {
             Ok(issued) => issued,
@@ -552,11 +552,6 @@ fn native_record(
                     use fsl_replay::settle::composition::{
                         settle_package_component_refutation, ComponentRefutationRefusal,
                     };
-                    let mut ledger = original
-                        .ok_or(AnalyzeDocumentError::Fault)?
-                        .0
-                        .lock()
-                        .map_err(|_| AnalyzeDocumentError::Fault)?;
                     let issued = settle_package_component_refutation(
                         index,
                         backend.clone(),
@@ -565,7 +560,6 @@ fn native_record(
                         slot,
                         fsl_replay::settle::premise::PremiseDecision::native(row),
                         subject.1,
-                        &mut ledger,
                         exec.bounds(),
                         exec.builder(),
                     );
@@ -638,14 +632,12 @@ fn native_record(
             .ok_or(AnalyzeDocumentError::Fault)?;
             TerminalRecord::inconclusive(index, backend, cause)
         }
-        PlannerValue::Unsupported | PlannerValue::Incomplete => {
-            kept_cause(
-                index,
-                backend,
-                deciding,
-                exec.ok_or(AnalyzeDocumentError::Fault)?,
-            )?
-        }
+        PlannerValue::Unsupported | PlannerValue::Incomplete => kept_cause(
+            index,
+            backend,
+            deciding,
+            exec.ok_or(AnalyzeDocumentError::Fault)?,
+        )?,
     };
     Ok((record, members))
 }
@@ -695,17 +687,15 @@ fn kept_cause(
         return Ok(unrestated());
     };
     match record.value() {
-        TerminalValue::Unsupported(_) => {
-            match (record.diagnostic(), record.disposition_detail()) {
-                (Some(diagnostic), detail) => Ok(TerminalRecord::disposition_unsupported_by(
-                    index,
-                    Some(backend),
-                    diagnostic,
-                    detail.cloned().unwrap_or_default(),
-                )),
-                (None, _) => return Ok(unrestated()),
-            }
-        }
+        TerminalValue::Unsupported(_) => match (record.diagnostic(), record.disposition_detail()) {
+            (Some(diagnostic), detail) => Ok(TerminalRecord::disposition_unsupported_by(
+                index,
+                Some(backend),
+                diagnostic,
+                detail.cloned().unwrap_or_default(),
+            )),
+            (None, _) => return Ok(unrestated()),
+        },
         TerminalValue::Incomplete(cause) => {
             let copied = match cause {
                 IncompleteCause::TimedOut => IncompleteCause::TimedOut,

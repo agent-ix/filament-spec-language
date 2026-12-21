@@ -367,9 +367,8 @@ fn settle_admitted_call(
     )?;
     let supply = fsl_package::source_supply(read, route_ctx.bounds(), route_ctx.builder())
         .map_err(supply_cause)?;
-    let mut budget = limits.read.native_join_budget();
     let bare = supply
-        .bare(read, &mut budget)
+        .bare(read, route_ctx.bounds(), route_ctx.builder())
         .map_err(super::analyze::dependency_join_cause)?;
     let documents = DocumentProvision::new();
     let subject = SubjectSelection::default_over(&documents);
@@ -388,7 +387,6 @@ fn settle_admitted_call(
             items: Some(&selections),
             engines: settle.engines,
             limits,
-            budget,
             certification,
             invocation: None,
             source_observation: None,

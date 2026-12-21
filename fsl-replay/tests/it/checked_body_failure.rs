@@ -250,7 +250,6 @@ fn fixture() -> Fixture {
     drop(checked);
 
     let fixture = fsl_replay_base::test_support::FixtureContext::new();
-    let exec = fixture.exec();
     let acquired = acquire_checked_closure(
         fsl_replay::CompileUnit {
             source,
@@ -262,7 +261,7 @@ fn fixture() -> Fixture {
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
-        &exec,
+        &fixture.exec(),
     )
     .expect("closure acquired");
     let handle = acquired.handle().clone();

@@ -50,7 +50,6 @@ fn a_long_admitted_record_chain_compiles() {
         .and_then(|limits| limits.with_named("s1.nodes", records * 8 + 32))
         .expect("the s1 limits are named");
     let fixture = fsl_replay_base::test_support::FixtureContext::new();
-    let exec = fixture.exec();
     let admitted = compile_admitted(
         fsl_replay::CompileRequest::new(
             CompileUnit {
@@ -64,7 +63,7 @@ fn a_long_admitted_record_chain_compiles() {
             stages,
             ReplayLimits::default().with_input_bytes(bytes),
         ),
-        &exec,
+        &fixture.exec(),
     );
     if let Err(error) = admitted {
         panic!("the {RECORDS}-record chain compiles: {error:?}");

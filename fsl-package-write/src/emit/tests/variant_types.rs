@@ -529,11 +529,11 @@ fn model_enum_equality_emits_exact_member_identities() {
 #[trace("FR-531-AC-42", "FSpec-FR-322-AC-288")]
 #[test]
 fn retained_model_enum_equality_facts_form_native_decisions() {
+    let (bounds, storage) = execution();
     let emitted = emit_unit(UNIT);
     let Read::Verified { admitted, .. } = emitted.read(emitted.emission.package().bytes()) else {
         panic!("actual emitted enums admit")
     };
-    let mut budget = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
     assert_eq!(emitted.emission.equality_producer_identity_rows().len(), 4);
     for row in emitted.emission.equality_producer_identity_rows() {
         let decision = crate::emit::equality_reader::admitted_equality(
@@ -541,7 +541,8 @@ fn retained_model_enum_equality_facts_form_native_decisions() {
             &admitted,
             row.checked_node(),
             row.occurrence(),
-            &mut budget,
+            &bounds,
+            &storage,
         )
         .expect("complete local model enum equality witness");
         assert_eq!(
@@ -768,7 +769,12 @@ fn model_enums_round_trip_unused_declarations_and_canonical_runtime_members() {
     };
     let mut budget = NativeJoinBudget::new(10_000_000, 10_000_000);
     let original =
-        crate::emit::identity_rows::identity_rows(&emitted.emission, &admitted, &mut budget)
+        crate::emit::identity_rows::identity_rows(
+            &emitted.emission,
+            &admitted,
+            budget.bounds(),
+            budget.storage(),
+        )
             .expect("producer rows");
     let bytes = original
         .to_bytes(&admitted, &bounds, &storage)
@@ -782,10 +788,10 @@ fn model_enums_round_trip_unused_declarations_and_canonical_runtime_members() {
     assert_eq!(value["model_enum_members"].as_array().unwrap().len(), 5);
     assert_eq!(value["model_enum_shapes"].as_array().unwrap().len(), 2);
     let rows =
-        ReadIdentityRows::read(&bytes, &admitted, &mut budget).expect("native authenticated read");
+        ReadIdentityRows::read(&bytes, &admitted, budget.bounds(), budget.storage()).expect("native authenticated read");
     assert_eq!(rows, original);
     let identities = rows
-        .selected(&admitted, &mut budget)
+        .selected(&admitted, budget.bounds(), budget.storage())
         .expect("same local join");
     let types = admitted
         .project_selected_type_declarations(&identities, &[], &[], &mut budget)
@@ -797,7 +803,8 @@ fn model_enums_round_trip_unused_declarations_and_canonical_runtime_members() {
                 identities: &rows,
                 equality: None,
             },
-            &mut budget,
+            budget.bounds(),
+            budget.storage(),
         )
         .expect("bounded world admission");
     let world = bare.world(&bounds, &storage).expect("world");
@@ -823,14 +830,12 @@ fn model_enums_round_trip_unused_declarations_and_canonical_runtime_members() {
 fn model_enum_carrier_refuses_missing_repeated_foreign_and_conflicting_evidence() {
     let (bounds, storage) = crate::emit::tests::execution();
     use crate::{IdentityFileRefusal, ReadIdentityRows};
-    use filament_contract_model::NativeJoinBudget;
     let emitted = bare_enums();
     let Read::Verified { admitted, .. } = emitted.read(emitted.emission.package().bytes()) else {
         panic!("selected model admits")
     };
-    let budget = || NativeJoinBudget::new(10_000_000, 10_000_000);
     let rows =
-        crate::emit::identity_rows::identity_rows(&emitted.emission, &admitted, &mut budget())
+        crate::emit::identity_rows::identity_rows(&emitted.emission, &admitted, &bounds, &storage)
             .expect("rows");
     let bytes = rows
         .to_bytes(&admitted, &bounds, &storage)
@@ -851,7 +856,7 @@ fn model_enum_carrier_refuses_missing_repeated_foreign_and_conflicting_evidence(
                 ReadIdentityRows::read(
                     &serde_json::to_vec(&missing).unwrap(),
                     &admitted,
-                    &mut budget()
+                    &bounds, &storage
                 ),
                 Err(IdentityFileRefusal::Malformed { .. })
             ),
@@ -861,7 +866,7 @@ fn model_enum_carrier_refuses_missing_repeated_foreign_and_conflicting_evidence(
         let repeated = format!("{{{channel:?}:[],{}", &text[1..]);
         assert!(
             matches!(
-                ReadIdentityRows::read(repeated.as_bytes(), &admitted, &mut budget()),
+                ReadIdentityRows::read(repeated.as_bytes(), &admitted, &bounds, &storage),
                 Err(IdentityFileRefusal::Malformed { .. })
             ),
             "{channel} is unique"
@@ -912,7 +917,8 @@ fn model_enum_carrier_refuses_missing_repeated_foreign_and_conflicting_evidence(
         let result = ReadIdentityRows::read(
             &serde_json::to_vec(&changed).unwrap(),
             &admitted,
-            &mut budget(),
+            &bounds,
+            &storage,
         );
         use filament_contract_model::ExactTypeProjectionErrorCode as Native;
         match (edit, result) {
@@ -939,29 +945,42 @@ fn model_enum_carrier_refuses_missing_repeated_foreign_and_conflicting_evidence(
 #[trace("FR-531-AC-31", "FR-531-AC-44", "FR-092-AC-26")]
 #[test]
 fn model_enum_identity_and_full_projection_refuse_without_storage() {
-    use filament_contract_model::NativeJoinBudget;
     let emitted = bare_enums();
     let Read::Verified { admitted, .. } = emitted.read(emitted.emission.package().bytes()) else {
         panic!("selected model admits")
     };
-    let mut budget = NativeJoinBudget::new(10_000_000, 10_000_000);
-    let rows = crate::emit::identity_rows::identity_rows(&emitted.emission, &admitted, &mut budget)
-        .expect("rows");
+    let (bounds, storage) = crate::emit::tests::execution();
+    let rows = crate::emit::identity_rows::identity_rows(
+        &emitted.emission,
+        &admitted,
+        &bounds,
+        &storage,
+    )
+    .expect("rows");
     let identities = rows
-        .selected(&admitted, &mut budget)
+        .selected(&admitted, &bounds, &storage)
         .expect("native enum join");
     let types = admitted
-        .project_selected_type_declarations(&identities, &[], &[], &mut budget)
+        .project_selected_type_declarations_bounded(&identities, &[], &[], &bounds, &storage)
         .expect("full projection");
     assert_eq!(types.enums().len(), 2);
-    let mut none = crate::emit::tests::no_storage();
-    assert!(
-        crate::emit::identity_rows::identity_rows(&emitted.emission, &admitted, &mut none).is_err()
-    );
-    assert!(admitted
-        .project_selected_type_declarations(&identities, &[], &[], &mut none)
-        .is_err());
-    assert_eq!(none.storage().live(), 0);
+    let empty = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
+    let denied = crate::emit::identity_rows::identity_rows(
+        &emitted.emission,
+        &admitted,
+        &bounds,
+        &empty,
+    )
+    .expect_err("the empty owner refuses producer identity rows");
+    assert!(matches!(
+        denied,
+        crate::IdentityFileRefusal::Rows(error) if error.stop().is_some()
+    ));
+    assert!(matches!(
+        admitted.project_selected_type_declarations_bounded(&identities, &[], &[], &bounds, &empty),
+        Err(filament_contract_model::SelectedTypeDeclarationsBoundedError::Stopped(_))
+    ));
+    assert_eq!(empty.live(), 0);
 }
 
 /// A document whose variant types hold payload cases: `Shape` over an
@@ -993,7 +1012,7 @@ fn bare_unions() -> Emitted {
 fn model_union_rows_round_trip_and_refuse_missing_foreign_and_reordered_evidence() {
     let (bounds, storage) = crate::emit::tests::execution();
     use crate::{IdentityFileRefusal, ReadIdentityRows};
-    use filament_contract_model::{NativeJoinBudget, SelectedModelUnionPayload as Payload};
+    use filament_contract_model::SelectedModelUnionPayload as Payload;
     let emitted = bare_unions();
     let rows = emitted.emission.selected_model_union_rows();
     let names = |row: &filament_contract_model::SelectedModelUnionRow| {
@@ -1020,14 +1039,13 @@ fn model_union_rows_round_trip_and_refuse_missing_foreign_and_reordered_evidence
     let Read::Verified { admitted, .. } = emitted.read(emitted.emission.package().bytes()) else {
         panic!("selected model admits")
     };
-    let budget = || NativeJoinBudget::new(10_000_000, 10_000_000);
     let carried =
-        crate::emit::identity_rows::identity_rows(&emitted.emission, &admitted, &mut budget())
+        crate::emit::identity_rows::identity_rows(&emitted.emission, &admitted, &bounds, &storage)
             .expect("rows");
     let bytes = carried
         .to_bytes(&admitted, &bounds, &storage)
         .expect("carrier");
-    let read = ReadIdentityRows::read(&bytes, &admitted, &mut budget()).expect("round trip");
+    let read = ReadIdentityRows::read(&bytes, &admitted, &bounds, &storage).expect("round trip");
     assert_eq!(read.model_unions().len(), 2);
     assert_eq!(
         read.to_bytes(&admitted, &bounds, &storage)
@@ -1041,7 +1059,7 @@ fn model_union_rows_round_trip_and_refuse_missing_foreign_and_reordered_evidence
         ReadIdentityRows::read(
             &serde_json::to_vec(&missing).unwrap(),
             &admitted,
-            &mut budget()
+            &bounds, &storage
         ),
         Err(IdentityFileRefusal::Malformed { .. })
     ));
@@ -1066,7 +1084,8 @@ fn model_union_rows_round_trip_and_refuse_missing_foreign_and_reordered_evidence
         let result = ReadIdentityRows::read(
             &serde_json::to_vec(&changed).unwrap(),
             &admitted,
-            &mut budget(),
+            &bounds,
+            &storage,
         );
         assert!(
             matches!(result, Err(IdentityFileRefusal::Native(_))),
@@ -1080,22 +1099,37 @@ fn model_union_rows_round_trip_and_refuse_missing_foreign_and_reordered_evidence
 #[trace("FR-531-AC-31", "FR-531-AC-44", "FR-092-AC-26")]
 #[test]
 fn model_union_identity_and_join_refuse_without_storage() {
-    use filament_contract_model::NativeJoinBudget;
     let emitted = bare_unions();
     let Read::Verified { admitted, .. } = emitted.read(emitted.emission.package().bytes()) else {
         panic!("selected model admits")
     };
-    let run = |budget: &mut NativeJoinBudget| {
-        crate::emit::identity_rows::identity_rows(&emitted.emission, &admitted, budget)
-            .ok()
-            .and_then(|rows| rows.selected(&admitted, budget).ok())
-            .map(|identities| identities.model_union_rows().count())
-    };
-    assert_eq!(
-        run(&mut NativeJoinBudget::new(10_000_000, 10_000_000)),
-        Some(2)
-    );
-    assert_eq!(run(&mut crate::emit::tests::no_storage()), None);
+    let (bounds, storage) = execution();
+    let rows = crate::emit::identity_rows::identity_rows(
+        &emitted.emission,
+        &admitted,
+        &bounds,
+        &storage,
+    )
+    .expect("producer identity rows");
+    let joined = rows.selected(&admitted, &bounds, &storage).expect("native union join");
+    assert_eq!(joined.model_union_rows().count(), 2);
+    let empty = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
+    let denied = crate::emit::identity_rows::identity_rows(
+        &emitted.emission,
+        &admitted,
+        &bounds,
+        &empty,
+    )
+    .expect_err("the empty owner refuses producer identity rows");
+    assert!(matches!(
+        denied,
+        crate::IdentityFileRefusal::Rows(error) if error.stop().is_some()
+    ));
+    assert!(matches!(
+        rows.selected(&admitted, &bounds, &empty),
+        Err(crate::IdentityJoinFailure::Rows(error)) if error.stop().is_some()
+    ));
+    assert_eq!(empty.live(), 0);
 }
 
 /// A union witness whose Clock payload names another type, or whose member
@@ -1105,14 +1139,12 @@ fn model_union_identity_and_join_refuse_without_storage() {
 fn a_malformed_model_union_witness_is_refused() {
     let (bounds, storage) = crate::emit::tests::execution();
     use crate::{IdentityFileRefusal, ReadIdentityRows};
-    use filament_contract_model::NativeJoinBudget;
     let emitted = bare_unions();
     let Read::Verified { admitted, .. } = emitted.read(emitted.emission.package().bytes()) else {
         panic!("selected model admits")
     };
-    let budget = || NativeJoinBudget::new(10_000_000, 10_000_000);
     let bytes =
-        crate::emit::identity_rows::identity_rows(&emitted.emission, &admitted, &mut budget())
+        crate::emit::identity_rows::identity_rows(&emitted.emission, &admitted, &bounds, &storage)
             .expect("rows")
             .to_bytes(&admitted, &bounds, &storage)
             .expect("carrier");
@@ -1133,7 +1165,8 @@ fn a_malformed_model_union_witness_is_refused() {
         let result = ReadIdentityRows::read(
             &serde_json::to_vec(&changed).unwrap(),
             &admitted,
-            &mut budget(),
+            &bounds,
+            &storage,
         );
         match (edit, result) {
             ("clock_type", Err(IdentityFileRefusal::Native(_))) => {}

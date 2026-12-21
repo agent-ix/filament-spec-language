@@ -116,17 +116,20 @@ fn fixture() -> Fixture {
             V2ReadLimits::fixture(),
         )
         .expect("the checked package admits");
-    let mut join_budget = V2ReadLimits::fixture().native_join_budget();
+    let root = Root::new();
+    let ctx = root.ctx();
     let identities = fsl_package_read::source_read::identity_rows(
         compiled.emission(),
         &package,
-        &mut join_budget,
+        ctx.bounds(),
+        ctx.builder(),
     )
     .expect("identity rows");
     let equality = fsl_package_read::source_read::equality_witness(
         compiled.emission(),
         &package,
-        &mut join_budget,
+        ctx.bounds(),
+        ctx.builder(),
     )
     .expect("equality rows");
     Fixture {
@@ -176,17 +179,20 @@ fn source_fixture(source: &str) -> (Fixture, Vec<Vec<fsl_package_base::SourceObj
             V2ReadLimits::fixture(),
         )
         .expect("the compiled package admits");
-    let mut join_budget = V2ReadLimits::fixture().native_join_budget();
+    let root = Root::new();
+    let ctx = root.ctx();
     let identities = fsl_package_read::source_read::identity_rows(
         compiled.emission(),
         &package,
-        &mut join_budget,
+        ctx.bounds(),
+        ctx.builder(),
     )
     .expect("identity rows");
     let equality = fsl_package_read::source_read::equality_witness(
         compiled.emission(),
         &package,
-        &mut join_budget,
+        ctx.bounds(),
+        ctx.builder(),
     )
     .expect("equality rows");
     let members = compiled.emission().source_object_member_facts().to_vec();
@@ -203,8 +209,9 @@ fn source_fixture(source: &str) -> (Fixture, Vec<Vec<fsl_package_base::SourceObj
 }
 
 fn gate(fixture: &Fixture, supply: &AbstractModelJoinSupply) -> bool {
-    let mut budget = V2ReadLimits::fixture().native_join_budget();
-    bare_from_abstract_model_join_supply::<()>(&fixture.package, supply, &mut budget).is_ok()
+    let root = Root::new();
+    let ctx = root.ctx();
+    bare_from_abstract_model_join_supply::<()>(&fixture.package, supply, ctx.bounds(), ctx.builder()).is_ok()
 }
 
 fn identity_file(fixture: &Fixture) -> serde_json::Value {
@@ -223,8 +230,9 @@ fn read_identity_file(
     file: &serde_json::Value,
 ) -> Result<fsl_package_read::bare::ReadIdentityRows, fsl_package_read::bare::IdentityFileRefusal> {
     let bytes = serde_json::to_vec(file).expect("mutated identity rows serialize");
-    let mut budget = V2ReadLimits::fixture().native_join_budget();
-    fsl_package_read::bare::ReadIdentityRows::read(&bytes, &fixture.package, &mut budget)
+    let root = Root::new();
+    let ctx = root.ctx();
+    fsl_package_read::bare::ReadIdentityRows::read(&bytes, &fixture.package, ctx.bounds(), ctx.builder())
 }
 
 #[trace("FR-245-AC-16")]
@@ -664,18 +672,18 @@ fn a_well_formed_alternate_source_record_key_changes_the_admitted_mapping() {
         gate(&fixture, &supply),
         "all other join inventory is complete"
     );
-    let mut budget = V2ReadLimits::fixture().native_join_budget();
+    let root = Root::new();
+    let ctx = root.ctx();
     let bare = fsl_package_read::bare::BarePackage::new(&fixture.package)
         .with_supply(
             fsl_package_read::bare::BareSupply {
                 identities: &supply.identities,
                 equality: Some(&supply.equality),
             },
-            &mut budget,
+            ctx.bounds(),
+            ctx.builder(),
         )
-        .expect("the swapped supply stays within the native join budget");
-    let root = Root::new();
-    let ctx = root.ctx();
+        .expect("the swapped supply joins under the route bounds");
     let world = bare
         .world(ctx.bounds(), ctx.builder())
         .expect("the accepted swapped join builds a model world");

@@ -220,12 +220,11 @@ fn rewrite_identities(
             let key = if to_document
                 && !current["path"].as_array().is_some_and(|path| {
                     path.iter().any(|segment| {
-                        segment.as_object().is_some_and(|object| {
-                            object.len() == 1 && object.contains_key("node")
-                        })
+                        segment
+                            .as_object()
+                            .is_some_and(|object| object.len() == 1 && object.contains_key("node"))
                     })
-                })
-            {
+                }) {
                 fsl_foundation::node_wire::node_key_from_json(current, bounds, storage)
                     .map_err(HeldIdentityError::Stopped)?
             } else {
@@ -393,10 +392,7 @@ fn hold_composition(
                 )
             })?;
             let mut key = id;
-            fsl_package_base::wire_id::check_component_key_package(
-                Some(package.as_str()),
-                &key,
-            )
+            fsl_package_base::wire_id::check_component_key_package(Some(package.as_str()), &key)
                 .map_err(|error| HeldIdentityError::NotInGraph(error.to_string()))?;
             if let Some(object) = key.as_object_mut() {
                 let expected: Vec<Value> = expected.iter().map(|slot| (*slot).into()).collect();
@@ -407,11 +403,7 @@ fn hold_composition(
                 }
             }
             fsl_package_base::wire_id::component_key_held_bounded(
-                graph,
-                &key,
-                expected,
-                bounds,
-                storage,
+                graph, &key, expected, bounds, storage,
             )
             .map_err(|error| match error {
                 fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
@@ -606,7 +598,7 @@ mod tests {
             context.bounds(),
             context.storage(),
         )
-            .expect("independent operand remains available");
+        .expect("independent operand remains available");
         ensure_available(
             &json!({"node_id": id("own", "own", "leaf"), "model": "test/m", "ordinal": 0}),
             &unavailable,
