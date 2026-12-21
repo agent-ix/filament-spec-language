@@ -695,6 +695,7 @@ pub(super) fn run<'i>(
             },
         ),
         cancel,
+        exec,
     ) {
         Ok(certificate) => certificate,
         Err(error) => return document_failure(error, subject, exec),

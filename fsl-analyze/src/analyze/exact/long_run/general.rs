@@ -71,7 +71,7 @@ fn complete_source_locks<'item>(
     claim: fsl_replay::ClaimRef<'_>,
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
-    candidate: &mut CandidateBudget<'_, '_>,
+    candidate: &mut CandidateBudget<'item, 'item>,
     exec: &'item ItemExec<'item>,
 ) -> Result<(), Failure> {
     let count = source.product.states.len();
@@ -108,10 +108,10 @@ fn complete_source_locks<'item>(
 )]
 #[implements("FR-204-AC-49")]
 #[implements("FR-940-AC-39")]
-pub(in crate::analyze::exact) fn run(
+pub(in crate::analyze::exact) fn run<'item>(
     request: ProductRequest<'_>,
     cancel: &Cancel,
-    route: &ItemExec<'_>,
+    route: &'item ItemExec<'item>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,

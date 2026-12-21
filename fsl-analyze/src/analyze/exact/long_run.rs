@@ -38,10 +38,10 @@ type LongRunSolution = (
 #[implements("FR-621-AC-37")]
 #[implements("FR-203-AC-33")]
 #[implements("FR-940-AC-39")]
-pub(super) fn run(
+pub(super) fn run<'item>(
     mut request: ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &ItemExec<'_>,
+    exec: &'item ItemExec<'item>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
@@ -138,7 +138,7 @@ pub(super) fn run(
                 exec,
                 accounting,
             ),
-            Ok((ProbBuild::Partial { .. }, _)) => max_states_limit(&limits, subject),
+            Ok((ProbBuild::Partial { .. }, _)) => max_states_limit(&limits, subject, exec),
             // A timed walk that reaches no undefined read is refused as the
             // long-run form's shape: the form is not yet decided here.
             Ok((ProbBuild::Built(_), _))
@@ -160,7 +160,9 @@ pub(super) fn run(
             candidate::NativeProbabilityOperations,
         ) {
             Ok((ProbBuild::Built(product), _)) => product,
-            Ok((ProbBuild::Partial { .. }, _)) => return max_states_limit(&limits, subject),
+            Ok((ProbBuild::Partial { .. }, _)) => {
+                return max_states_limit(&limits, subject, exec)
+            }
             Ok((ProbBuild::ActivationFrontier { .. }, _)) => return not_yet(NOT_YET),
             Ok((ProbBuild::Undefined(path), monitor)) => {
                 return undefined::run(
@@ -212,7 +214,7 @@ pub(super) fn run(
                         );
                     }
                     Ok((ProbBuild::Partial { .. }, _)) => {
-                        return max_states_limit(&limits, subject);
+                        return max_states_limit(&limits, subject, exec);
                     }
                     Ok((ProbBuild::ActivationFrontier { .. }, _)) => return not_yet(NOT_YET),
                     Ok((ProbBuild::Built(_), _)) => return broken(),
@@ -242,7 +244,7 @@ pub(super) fn run(
     }
     if let Some(weight) = weight {
         let rewards = product.edges.iter().map(|edge| edge.rewards.as_slice());
-        if let Err(error) = admit_weights(rewards, weight, document_limits, &mut candidate, exec) {
+        if let Err(error) = admit_weights(rewards, weight, document_limits, &mut candidate) {
             return document_failure(error, subject, exec);
         }
     }
@@ -340,7 +342,9 @@ pub(super) fn run(
     let (initial, value) = match worst_initial_value(&product, &solution.values, bound, exec) {
         Ok(Some((initial, ExtRational::Finite(value)))) => (initial, value),
         Ok(_) => return broken(),
-        Err(crate::exact_probabilistic::Fail::Stopped(record)) => return stopped(&record),
+        Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
+            return super::stopped(&record)
+        }
         Err(crate::exact_probabilistic::Fail::Kernel(_)) => return broken(),
     };
     let ordering = match bound {
@@ -425,7 +429,7 @@ pub(super) fn run(
             Ok(subsystem) => subsystem,
             Err(error) => return document_failure(error, subject, exec),
         };
-        let initial_state = match super::model_initial_state(&system, &product, *initial, exec) {
+        let initial_state = match super::model_initial_state(&system, &product, initial, exec) {
             Ok(Some(initial)) => initial,
             Ok(None) => return broken(),
             Err(stop) => {
@@ -820,7 +824,7 @@ fn every_scheduler(
         }
         // A deterministic witness counts only when its induced chain is fair;
         // the fair extremum need not be attained by one (FR-411).
-        match deterministic_policy_is_fair(product, &policy, initial) {
+        match deterministic_policy_is_fair(product, &policy, initial, exec) {
             Ok(true) => {}
             Ok(false) => return not_yet(NOT_YET),
             Err(_) => return super::broken(),
@@ -841,7 +845,9 @@ fn every_scheduler(
     };
     let comparison = match super::arithmetic::compare(exec, induced, threshold) {
         Ok(comparison) => comparison,
-        Err(crate::exact_probabilistic::Fail::Stopped(record)) => return stopped(&record),
+        Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
+            return super::stopped(&record)
+        }
         Err(crate::exact_probabilistic::Fail::Kernel(_)) => return broken(),
     };
     let refutes = match bound {
@@ -950,10 +956,15 @@ fn every_scheduler(
         let Ok(schedule) = fsl_replay::Schedule::of(system, identity) else {
             return not_yet(NOT_YET);
         };
-        let owned_identity = match exec.kernel(identity.checked_copy(exec.bounds(), exec.storage())) {
+        let owned_identity = match system.clone_scheduled_identity_with_budget(
+            identity,
+            candidate.identity,
+            &exec.ctx(),
+        ) {
             Ok(identity) => identity,
-            Err(crate::exact_probabilistic::Fail::Stopped(record)) => return stopped(&record),
-            Err(crate::exact_probabilistic::Fail::Kernel(_)) => return broken(),
+            Err(error) => {
+                return document_failure(candidate::key_refusal(&exec.ctx(), error), subject, exec)
+            }
         };
         spelled.push((
             fsl_eval::simulation::StateKey::from_canonical_bytes(key.as_bytes().to_vec()),
@@ -1123,7 +1134,7 @@ fn fair_randomized_refutation(
         decide_long_run_workload, induced_fair_randomized_chain, policy_action, ActionChoice,
         ProductAction as AnalyzerAction,
     };
-    let chain = match induced_fair_randomized_chain(product, &fair_witness.policy) {
+    let chain = match induced_fair_randomized_chain(product, &fair_witness.policy, exec) {
         Ok(chain) => chain,
         Err(_) => return broken(),
     };
@@ -1196,10 +1207,10 @@ fn fair_randomized_refutation(
             }
         }
     }
-    let key =
-        |state: crate::exact_probabilistic::ProbStateId,
-         budget: &mut CandidateBudget<'_, '_>,
-         exec: &ItemExec<'_>| { budget.key(binding, &product.states[state.index()].model) };
+    let key = |state: crate::exact_probabilistic::ProbStateId,
+               budget: &mut CandidateBudget<'_, '_>| {
+        budget.key(binding, &product.states[state.index()].model)
+    };
     let mut scheduler = Vec::new();
     let mut spelled = Vec::new();
     for state in product.ids() {
@@ -1271,7 +1282,7 @@ fn fair_randomized_refutation(
             }
         };
         let mut distribution = Vec::with_capacity(alternatives.len());
-        let state_key = match key(state, budget, exec) {
+        let state_key = match key(state, budget) {
             Ok(key) => key,
             Err(error) => return document_failure(error, subject, exec),
         };
@@ -1285,10 +1296,15 @@ fn fair_randomized_refutation(
                 Ok(schedule) => schedule,
                 Err(_) => return super::broken(),
             };
-            let identity = match exec.kernel(identity.checked_copy(exec.bounds(), exec.storage())) {
+            let identity = match system.clone_scheduled_identity_with_budget(
+                &identity,
+                budget.identity,
+                &exec.ctx(),
+            ) {
                 Ok(identity) => identity,
-                Err(crate::exact_probabilistic::Fail::Stopped(record)) => return stopped(&record),
-                Err(crate::exact_probabilistic::Fail::Kernel(_)) => return broken(),
+                Err(error) => {
+                    return document_failure(candidate::key_refusal(&exec.ctx(), error), subject, exec)
+                }
             };
             spelled.push((spelled_key.clone(), identity));
             let probability = match super::arithmetic::owned_copy(exec, &probability) {
@@ -1306,7 +1322,7 @@ fn fair_randomized_refutation(
         scheduler.push((state_key, choice));
     }
     scheduler.sort_by(|left, right| left.0.cmp(&right.0));
-    let initial_model = match system.try_initial(exec) {
+    let initial_model = match system.try_initial(&mut *exec.ctx_mut()) {
         Ok(initials) => initials,
         Err(stop) => {
             return EngineReport::Refused(crate::analyze::items::native_construction(stop))
@@ -1315,7 +1331,7 @@ fn fair_randomized_refutation(
     let Some(first) = single_initial(initial_model.as_slice()) else {
         return not_yet(NOT_YET);
     };
-    let initial_key = match key(*initial, budget, exec) {
+    let initial_key = match key(*initial, budget) {
         Ok(key) => key,
         Err(error) => return document_failure(error, subject, exec),
     };
@@ -1360,12 +1376,11 @@ fn admit_weights<'e>(
     name: &filament_exact::Identifier,
     limits: ProbabilityDocumentLimits,
     budget: &mut CandidateBudget<'_, '_>,
-    exec: &EvalContext<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
     use filament_exact::Value;
     for rewards in edges {
         budget.poll()?;
-        let mut admission = budget.admission();
+        let admission = budget.admission();
         for (reward, value) in rewards {
             if reward != name {
                 continue;

@@ -5143,7 +5143,6 @@ fn settle_fair_proved(
                     item,
                     &certificate,
                     accounting::document(accounting, document_limits),
-                    cancel,
                     exec,
                 )?;
                 let bytes = fsl_replay::write_value_bounds_proof_document(
@@ -5204,7 +5203,6 @@ fn settle_fair_proved(
             item,
             &certificate,
             accounting::document(accounting, document_limits),
-            cancel,
             exec,
         )
         .and_then(|document| {
@@ -5232,6 +5230,7 @@ fn settle_fair_proved(
                 extremum,
                 subject,
                 claim,
+                exec,
             ),
             system,
             exec,
@@ -5313,6 +5312,7 @@ fn settle_partial_lower(
                 values,
                 accounting::io(accounting, io),
                 cancel,
+                exec,
             )?;
             if let Some(tamper) = tamper {
                 tamper(&mut certificate);
@@ -5399,6 +5399,7 @@ fn settle_partial_lower(
                         ProbabilityDocumentError::Kernel(stop),
                         subject,
                         claim,
+                        exec,
                     ))
                 }
             },
@@ -5719,7 +5720,7 @@ fn settle_certificate(
             ),
             cancel,
             budget,
-            &exec.ctx(),
+            exec,
         ),
         (None, _, Some(budget)) => candidate::values(product, bindings, values, budget, exec),
         (None, _, None) => certificate_of(
@@ -5738,6 +5739,7 @@ fn settle_certificate(
                 fsl_replay::ProbabilityDocumentIoLimits::default()
             },
             cancel,
+            exec,
         ),
         (Some(_), None, _) => return broken(),
     };
@@ -5866,7 +5868,7 @@ fn acyclic_subject(
     let system = admit_in_scope(simulation, exec, cancel)
         .map_err(|refusal| Box::new(build_refusal(refusal, subject, exec)))?;
     subject_shape::acyclic_model_graph(&system, limits, cancel, exec)
-        .map_err(|error| Box::new(document_failure(error, subject)))
+        .map_err(|error| Box::new(document_failure(error, subject, exec)))
 }
 
 /// Prepare a complete genuine basis while its original runtime and invocation
@@ -5925,14 +5927,36 @@ fn proof_output(
             extremum,
             binding,
             ..
-        } => <fsl_replay::ProofBasis as ProofBasisSettlement>::from_partial_probability_bounds(
-            claim,
-            upper.clone(),
-            *method,
-            *extremum,
-            binding.clone(),
-            &output_exec,
-        ),
+        } => {
+            let upper = match upper {
+                fsl_replay::ExactBound::Infinity => fsl_replay::ExactBound::Infinity,
+                fsl_replay::ExactBound::Finite(value) => {
+                    let value = match arithmetic::owned_copy(item, value.value()) {
+                        Ok(value) => value,
+                        Err(Fail::Stopped(record)) => return stopped(&record),
+                        Err(Fail::Kernel(_)) => return broken(),
+                    };
+                    let value = match item.kernel(fsl_replay::ExactRational::new(
+                        value,
+                        item.bounds(),
+                        item.storage(),
+                    )) {
+                        Ok(value) => value,
+                        Err(Fail::Stopped(record)) => return stopped(&record),
+                        Err(Fail::Kernel(_)) => return broken(),
+                    };
+                    fsl_replay::ExactBound::Finite(value)
+                }
+            };
+            <fsl_replay::ProofBasis as ProofBasisSettlement>::from_partial_probability_bounds(
+                claim,
+                upper,
+                *method,
+                *extremum,
+                binding.clone(),
+                &output_exec,
+            )
+        }
         _ => return report,
     };
     let basis = match basis {
@@ -6106,8 +6130,8 @@ fn checked_report_with_claim(
             }
         },
         Err(error) => match claim {
-            Some(claim) => document_failure_at_claim(error, subject, claim),
-            None => document_failure(error, subject),
+            Some(claim) => document_failure_at_claim(error, subject, claim, exec),
+            None => document_failure(error, subject, exec),
         },
     }
 }
@@ -6119,6 +6143,10 @@ fn document_failure(
     exec: &ItemExec<'_>,
 ) -> EngineReport {
     match error {
+        ProbabilityDocumentError::Kernel(stop) => match exec.fail(*stop) {
+            Fail::Stopped(record) => stopped(&record),
+            Fail::Kernel(_) => broken(),
+        },
         ProbabilityDocumentError::Subject(error) => {
             build_refusal(ProductRefusal::Admission(*error), subject, exec)
         }
@@ -6250,11 +6278,24 @@ struct Interval {
 
 fn complement_dyadic(
     value: &crate::exact_probabilistic::Dyadic,
-) -> crate::exact_probabilistic::Dyadic {
-    crate::exact_probabilistic::Dyadic {
-        mantissa: (BigInt::from(1_u8) << value.exponent) - &value.mantissa,
-        exponent: value.exponent,
+    exec: &ItemExec<'_>,
+) -> Result<crate::exact_probabilistic::Dyadic, Fail> {
+    let two = filament_exact::Integer::from(2_u64);
+    let mut scale = filament_exact::Integer::one();
+    for _ in 0..value.exponent {
+        exec.visit().map_err(Fail::Stopped)?;
+        scale = exec.integer_arithmetic(filament_exact::IntegerArithmetic::Multiply(
+            &scale, &two,
+        ))?;
     }
+    let mantissa = exec.integer_arithmetic(filament_exact::IntegerArithmetic::Subtract(
+        &scale,
+        &value.mantissa,
+    ))?;
+    Ok(crate::exact_probabilistic::Dyadic {
+        mantissa: exec.boxed(mantissa)?,
+        exponent: value.exponent,
+    })
 }
 
 /// What a bounded interval's two documents are written and checked over.
@@ -6367,6 +6408,7 @@ fn settle_interval(
                             value: bound,
                         },
                         subject,
+                        exec,
                     ));
                 }
                 Err(_) => return Ok(broken()),
@@ -6383,7 +6425,7 @@ fn settle_interval(
                     io,
                     cancel,
                     None,
-                    &exec.ctx(),
+                    exec,
                 )?,
                 None => certificate_of(
                     subject_of.product,
@@ -6391,6 +6433,7 @@ fn settle_interval(
                     &values,
                     accounting::io(accounting, io),
                     cancel,
+                    exec,
                 )?,
             };
             if let Some(tamper) = tamper {
@@ -6406,7 +6449,6 @@ fn settle_interval(
                     subject_of.reference,
                     &certificate,
                     limits,
-                    cancel,
                     exec,
                 )?,
                 None => proof_document::probability_proof_document(
@@ -6415,11 +6457,10 @@ fn settle_interval(
                     subject_of.item,
                     &certificate,
                     limits,
-                    cancel,
                     exec,
                 )?,
             };
-            certificate.values = document.document().values.clone();
+            certificate.values = copy_probability_values(exec, &document.document().values)?;
             let bytes = fsl_replay::write_value_bounds_proof_document(
                 &document,
                 side,
@@ -6604,9 +6645,9 @@ fn finish_interval(
         matches!(check, ExactProbabilityCertificateCheck::Accepted(_))
     };
     let rejected = if !accepted(&claim_check) {
-        Some(claim_check.clone())
+        Some(claim_check)
     } else if !accepted(&counterpart_check) {
-        Some(counterpart_check.clone())
+        Some(counterpart_check)
     } else {
         None
     };
@@ -6617,6 +6658,7 @@ fn finish_interval(
             binding.cloned(),
             extremum,
             subject,
+            exec,
         )));
     }
     let ExactProbabilityCertificateCheck::Accepted(accepted_claim) = &claim_check else {
@@ -6624,7 +6666,11 @@ fn finish_interval(
     };
     let evidence = Box::new(ExactProbabilityEvidence {
         certificate,
-        value: accepted_claim.value().clone(),
+        value: match arithmetic::owned_copy(exec, accepted_claim.value()) {
+            Ok(value) => value,
+            Err(Fail::Stopped(record)) => return Ok(stopped(&record)),
+            Err(Fail::Kernel(_)) => return Ok(broken()),
+        },
         side: accepted_claim.side(),
     });
     let binding = binding.map(|bound| bound.reference.clone());
@@ -6639,7 +6685,7 @@ fn finish_interval(
             evidence,
         })),
         system,
-        cancel,
+        exec,
     ))
 }
 
@@ -6651,7 +6697,7 @@ fn bounded_certificate_of(
     io: fsl_replay::ProbabilityDocumentIoLimits,
     cancel: &Cancel,
     mut budget: Option<&mut candidate::CandidateBudget<'_, '_>>,
-    exec: &EvalContext<'_>,
+    exec: &ItemExec<'_>,
 ) -> Result<ExactProbabilityCertificate, ProbabilityDocumentError> {
     if values.len() != product.states.len() {
         return Err(ExactProbabilityGraphError::MissingSuccessor.into());
@@ -6675,14 +6721,15 @@ fn bounded_certificate_of(
         let key = match budget.as_mut() {
             Some(budget) => {
                 let monitor_key = bounded_monitor_key(state, monitor)?;
+                let context = exec.ctx();
                 let key = keys::formula_state_key_with_budget(
                     binding,
                     &state.model,
                     &monitor_key,
                     budget.identity,
-                    exec,
+                    &context,
                 )
-                .map_err(|error| candidate::key_refusal(exec, error))?;
+                .map_err(|error| candidate::key_refusal(&context, error))?;
                 // The key is retained in the certificate rows, so it counts
                 // against the document's working storage.
                 budget.reserve(key.as_bytes().len())?;
@@ -6695,7 +6742,10 @@ fn bounded_certificate_of(
         }
         entries.push(ExactProbabilityValue {
             state: key,
-            value: value.clone(),
+            value: arithmetic::owned_copy(exec, value).map_err(|fail| match fail {
+                Fail::Stopped(record) => ProbabilityDocumentError::Stopped(record),
+                Fail::Kernel(stop) => ProbabilityDocumentError::Kernel(stop),
+            })?,
         });
     }
     if budget.is_some() {
@@ -6723,6 +6773,46 @@ fn bounded_product_key(
     keys::formula_state_key(binding, &state.model, &key, io, cancel)
 }
 
+fn copy_witness_values(values: &[filament_exact::Value], exec: &ItemExec<'_>) -> Result<Vec<filament_exact::Value>, Fail> {
+    let mut copied = Vec::with_capacity(values.len());
+    for value in values {
+        copied.push(exec.kernel(value.checked_copy(exec.bounds(), exec.storage()))?);
+    }
+    Ok(copied)
+}
+
+fn copy_witness_steps(steps: &[ProbabilityWitnessStep], exec: &ItemExec<'_>) -> Result<Vec<ProbabilityWitnessStep>, Fail> {
+    let mut copied = Vec::with_capacity(steps.len());
+    for step in steps {
+        let action = step.action.as_ref().map(|identity| {
+            exec.kernel(fsl_replay_base::product_action::copy_identity(
+                identity,
+                exec.bounds(),
+                exec.storage(),
+            ))
+        }).transpose()?;
+        let draw = step.draw.as_ref().map(|values| copy_witness_values(values, exec)).transpose()?;
+        copied.push(ProbabilityWitnessStep {
+            choice: step.choice.clone(),
+            action,
+            transition: step.transition.clone(),
+            draw,
+            post: step.post.clone(),
+            post_key: step.post_key.clone(),
+            resolved: step.resolved.clone(),
+            elapsed: arithmetic::owned_copy(exec, &step.elapsed)?,
+        });
+    }
+    Ok(copied)
+}
+
+fn witness_copy_failure(failure: Fail) -> EngineReport {
+    match failure {
+        Fail::Stopped(record) => stopped(&record),
+        Fail::Kernel(_) => broken(),
+    }
+}
+
 fn bounded_monitor_key(
     state: &crate::exact_probabilistic::ProbKey,
     monitor: &fsl_eval::automaton::QualifiedBoundedMonitor,
@@ -6745,7 +6835,7 @@ fn build_refusal(
     subject: SubjectLimits<'_>,
     exec: &ItemExec<'_>,
 ) -> EngineReport {
-    match settle_product_refusal(refusal, subject) {
+    match settle_product_refusal(refusal, subject, exec) {
         Ok(record) => EngineReport::Exact(Box::new(ExactReport::Settled(record))),
         Err(ProductRefusal::BuildIssue(issue)) => {
             EngineReport::Refused(super::items::native_exact_build_issue(*issue))
@@ -6788,6 +6878,7 @@ fn certificate_of(
     values: &[ExtRational],
     io: fsl_replay::ProbabilityDocumentIoLimits,
     cancel: &Cancel,
+    exec: &ItemExec<'_>,
 ) -> Result<ExactProbabilityCertificate, ProbabilityDocumentError> {
     if values.len() != product.states.len() {
         return Err(ExactProbabilityGraphError::MissingSuccessor.into());
@@ -6833,7 +6924,10 @@ fn certificate_of(
         reserve_certificate_storage(&mut storage, io.storage_bytes, key.as_bytes().len() as u64)?;
         entries.push(ExactProbabilityValue {
             state: key,
-            value: value.clone(),
+            value: arithmetic::owned_copy(exec, value).map_err(|fail| match fail {
+                Fail::Stopped(record) => ProbabilityDocumentError::Stopped(record),
+                Fail::Kernel(stop) => ProbabilityDocumentError::Kernel(stop),
+            })?,
         });
     }
     entries.sort_unstable_by(|a, b| a.state.cmp(&b.state));
@@ -6952,6 +7046,7 @@ fn replay_refutation(request: ReplayRefutation<'_, '_>, exec: &ItemExec<'_>) -> 
                         value: limits.document.storage_bytes,
                     },
                     subject,
+                    exec,
                 );
             }
             terminal.resize(product.states.len(), true);
@@ -7105,7 +7200,7 @@ fn replay_refutation(request: ReplayRefutation<'_, '_>, exec: &ItemExec<'_>) -> 
         };
         match retried {
             Ok(result) => produced = produce(&result.policy),
-            Err(error) => return unbounded_failure(error, limits, subject),
+            Err(error) => return unbounded_failure(error, limits, subject, exec),
         }
     }
     if cancel.poll() {
@@ -7119,7 +7214,7 @@ fn replay_refutation(request: ReplayRefutation<'_, '_>, exec: &ItemExec<'_>) -> 
             Err(report) => return *report,
         },
         Err(crate::exact_probabilistic::WitnessError::Limit { limit, value }) => {
-            return settled(ExactProbBuildIssue::Limit { limit, value }, subject);
+            return settled(ExactProbBuildIssue::Limit { limit, value }, subject, exec);
         }
         Err(_) => return broken(),
     };
@@ -7305,7 +7400,7 @@ fn replay_fair_refutation(
             );
         }
         Err(crate::exact_probabilistic::WitnessError::Limit { limit, value }) => {
-            return settled(ExactProbBuildIssue::Limit { limit, value }, subject);
+            return settled(ExactProbBuildIssue::Limit { limit, value }, subject, exec);
         }
         Err(_) => return broken(),
     };
@@ -7388,7 +7483,7 @@ fn replay_produced_witness<
     let measure = fsl_semantics::check::claim_bounded_measure(claim.claim());
     let item = match crate::engine_kernel::claim_identity::claim_identity(claim) {
         Ok(item) => item,
-        Err(error) => return graph_failure_at_claim(error, limits, subject, Some(claim)),
+        Err(error) => return graph_failure_at_claim(error, limits, subject, Some(claim), exec),
     };
     let key_of = |state: &crate::exact_probabilistic::ProbKey| {
         if let Some(key) = &state.certificate_state {
@@ -7424,7 +7519,7 @@ fn replay_produced_witness<
         };
         let key = match key_of(state) {
             Ok(key) => key,
-            Err(error) => return document_failure_at_claim(error, subject, claim),
+            Err(error) => return document_failure_at_claim(error, subject, claim, exec),
         };
         let state_key =
             fsl_eval::simulation::StateKey::from_canonical_bytes(key.as_bytes().to_vec());
@@ -7436,11 +7531,19 @@ fn replay_produced_witness<
                     continue;
                 }
                 if let ProductAction::Identity(identity) = &action {
-                    spelled_scheduler.push((state_key, identity.clone()));
+                    let identity = match exec.kernel(fsl_replay_base::product_action::copy_identity(
+                        identity,
+                        exec.bounds(),
+                        exec.storage(),
+                    )) {
+                        Ok(identity) => identity,
+                        Err(failure) => return witness_copy_failure(failure),
+                    };
+                    spelled_scheduler.push((state_key, identity));
                 }
                 let action = match replay_choice(&action) {
                     Ok(action) => action,
-                    Err(error) => return document_failure_at_claim(error, subject, claim),
+                    Err(error) => return document_failure_at_claim(error, subject, claim, exec),
                 };
                 scheduler.push((
                     key,
@@ -7451,11 +7554,22 @@ fn replay_produced_witness<
                 let mut distribution = Vec::with_capacity(alternatives.len());
                 for (action, weight) in alternatives {
                     if let ProductAction::Identity(identity) = &action {
-                        spelled_scheduler.push((state_key.clone(), identity.clone()));
+                        let identity = match exec.kernel(fsl_replay_base::product_action::copy_identity(
+                            identity,
+                            exec.bounds(),
+                            exec.storage(),
+                        )) {
+                            Ok(identity) => identity,
+                            Err(failure) => return witness_copy_failure(failure),
+                        };
+                        spelled_scheduler.push((state_key.clone(), identity));
                     }
                     match replay_choice(&action) {
-                        Ok(action) => distribution.push((action, weight)),
-                        Err(error) => return document_failure_at_claim(error, subject, claim),
+                        Ok(action) => match arithmetic::owned_copy(exec, &weight) {
+                            Ok(weight) => distribution.push((action, weight)),
+                            Err(failure) => return witness_copy_failure(failure),
+                        },
+                        Err(error) => return document_failure_at_claim(error, subject, claim, exec),
                     }
                 }
                 scheduler.push((
@@ -7499,7 +7613,7 @@ fn replay_produced_witness<
                 };
                 let pending = match key_of(pending) {
                     Ok(key) => key,
-                    Err(error) => return document_failure_at_claim(error, subject, claim),
+                    Err(error) => return document_failure_at_claim(error, subject, claim, exec),
                 };
                 if let Err(issue) = witness_charge(
                     &mut producer_storage,
@@ -7531,7 +7645,7 @@ fn replay_produced_witness<
             };
             let post_key = match key_of(to) {
                 Ok(key) => key,
-                Err(error) => return document_failure_at_claim(error, subject, claim),
+                Err(error) => return document_failure_at_claim(error, subject, claim, exec),
             };
             let mut next = Vec::new();
             for (state, steps) in partials {
@@ -7544,6 +7658,7 @@ fn replay_produced_witness<
                                 .unwrap_or(u64::MAX),
                         },
                         subject,
+                        exec,
                     );
                 }
                 if let Err(issue) = witness_charge(
@@ -7567,7 +7682,10 @@ fn replay_produced_witness<
                     ) {
                         return not_yet(NOT_YET);
                     }
-                    let mut extended = steps.clone();
+                    let mut extended = match copy_witness_steps(&steps, exec) {
+                        Ok(steps) => steps,
+                        Err(failure) => return witness_copy_failure(failure),
+                    };
                     extended.push(ProbabilityWitnessStep {
                         choice: choice.clone(),
                         action: None,
@@ -7576,7 +7694,10 @@ fn replay_produced_witness<
                         post: state.clone(),
                         post_key: post_key.clone(),
                         resolved: None,
-                        elapsed: step.elapsed.clone(),
+                        elapsed: match arithmetic::owned_copy(exec, &step.elapsed) {
+                            Ok(elapsed) => elapsed,
+                            Err(failure) => return witness_copy_failure(failure),
+                        },
                     });
                     next.push((state, extended));
                     continue;
@@ -7594,7 +7715,7 @@ fn replay_produced_witness<
                 };
                 let mut candidates = Vec::new();
                 for action in actions {
-                    if &action.identity != identity {
+                    if &action.identity != identity.as_ref() {
                         continue;
                     }
                     for draw in action.draws {
@@ -7609,14 +7730,15 @@ fn replay_produced_witness<
                             let post_model = match system.state_key(
                                 &post,
                                 filament_semantic_value::identity_limits::IdentityLimits::default(),
-                                exec,
+                                &mut *exec.ctx_mut(),
                             ) {
                                 Ok(key) => Some(key.0),
                                 Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => {
                                     return document_failure_at_claim(
-                                        candidate::stop_error(exec, stop),
+                                        candidate::stop_error(&exec.ctx(), stop),
                                         subject,
                                         claim,
+                                        exec,
                                     );
                                 }
                                 Err(fsl_eval::simulation::StateKeyError::Encoding(_)) => None,
@@ -7639,17 +7761,35 @@ fn replay_produced_witness<
                                             value: limits.document.storage_bytes,
                                         },
                                         subject,
+                                        exec,
                                     );
                                 }
+                                let action = match exec.kernel(
+                                    fsl_replay_base::product_action::copy_identity(
+                                        identity,
+                                        exec.bounds(),
+                                        exec.storage(),
+                                    ),
+                                ) {
+                                    Ok(action) => action,
+                                    Err(failure) => return witness_copy_failure(failure),
+                                };
+                                let draw = match copy_witness_values(&draw.random, exec) {
+                                    Ok(draw) => draw,
+                                    Err(failure) => return witness_copy_failure(failure),
+                                };
                                 candidates.push(ProbabilityWitnessStep {
                                     choice: choice.clone(),
-                                    action: Some(identity.clone()),
+                                    action: Some(action),
                                     transition: Some(transition),
-                                    draw: Some(draw.random.clone()),
+                                    draw: Some(draw),
                                     post,
                                     post_key: post_key.clone(),
                                     resolved: None,
-                                    elapsed: step.elapsed.clone(),
+                                    elapsed: match arithmetic::owned_copy(exec, &step.elapsed) {
+                                        Ok(elapsed) => elapsed,
+                                        Err(failure) => return witness_copy_failure(failure),
+                                    },
                                 });
                             }
                         }
@@ -7668,6 +7808,7 @@ fn replay_produced_witness<
                                 value: limits.max_witness_paths,
                             },
                             subject,
+                            exec,
                         );
                     }
                     if let Err(issue) = witness_charge(
@@ -7689,6 +7830,7 @@ fn replay_produced_witness<
                                 value: limits.document.storage_bytes,
                             },
                             subject,
+                            exec,
                         );
                     }
                     let mut extended = Vec::new();
@@ -7699,9 +7841,13 @@ fn replay_produced_witness<
                                 value: limits.document.storage_bytes,
                             },
                             subject,
+                            exec,
                         );
                     }
-                    extended.extend(steps.iter().cloned());
+                    extended.extend(match copy_witness_steps(&steps, exec) {
+                        Ok(steps) => steps,
+                        Err(failure) => return witness_copy_failure(failure),
+                    });
                     let post = candidate.post.clone();
                     extended.push(candidate);
                     next.push((post, extended));
@@ -7721,9 +7867,9 @@ fn replay_produced_witness<
     let mut witness = ProbabilisticCounterexample {
         item: item.clone(),
         binding: binding.cloned(),
-        instance: match activation_reference(system, claim, &product.states[initial.index()]) {
+        instance: match activation_reference(system, claim, &product.states[initial.index()], exec) {
             Ok(instance) => instance,
-            Err(error) => return document_failure(error, subject),
+            Err(error) => return document_failure(error, subject, exec),
         },
         initial: initial_model,
         initial_key,
@@ -7831,11 +7977,17 @@ fn refuted_output(
     wire: ProbabilityWire,
     system: &ModelSystem<'_>,
     cancel: &Cancel,
+    exec: &ItemExec<'_>,
 ) -> EngineReport {
     let output = match &wire {
-        Ok(wire) => match super::reference_output::with_system(system, cancel, |scope| {
+        Ok(wire) => match super::reference_output::with_system(
+            system,
+            exec.bounds(),
+            exec.storage(),
+            |scope| {
             scope.retain_output(wire, fsl_replay::ReferenceOutputKind::ProbabilisticWitness)
-        }) {
+            },
+        ) {
             Ok(output) => output,
             Err(cause) => return EngineReport::Refused(Refusal::ReferenceOutput(Box::new(cause))),
         },
@@ -7874,9 +8026,17 @@ fn finish_replay(
     match replayed {
         Ok(ProbabilityWitnessReplay::Reproduced(token)) => {
             let input = system.input();
-            let Some(bound) = fsl_replay::shared_wire::ProbabilisticBound::of_claim(claim.form())
-            else {
-                return not_yet(NOT_YET);
+            let bound = match fsl_replay::shared_wire::ProbabilisticBound::of_claim(
+                claim.form(),
+                exec.bounds(),
+                exec.storage(),
+            ) {
+                Ok(Some(bound)) => bound,
+                Ok(None) => return not_yet(NOT_YET),
+                Err(stop) => return match exec.fail(stop) {
+                    Fail::Stopped(record) => stopped(&record),
+                    Fail::Kernel(_) => broken(),
+                },
             };
             let state_key = |state: &fsl_eval::simulation::model::ModelSimState| {
                 system
@@ -7904,7 +8064,7 @@ fn finish_replay(
                 &state_key,
                 spelled_scheduler,
             );
-            refuted_output(token, wire, system, cancel)
+            refuted_output(token, wire, system, cancel, exec)
         }
         Ok(ProbabilityWitnessReplay::Parity) => {
             EngineReport::Exact(Box::new(ExactReport::ReplayParity))
@@ -7919,15 +8079,16 @@ fn finish_replay(
             None,
             None,
             subject,
+            exec,
         ),
         Err(ProbabilityWitnessError::Refused) => {
             EngineReport::Exact(Box::new(ExactReport::ReplayRefused))
         }
         Err(ProbabilityWitnessError::Limit { limit, value }) => {
-            settled(ExactProbBuildIssue::Limit { limit, value }, subject)
+            settled(ExactProbBuildIssue::Limit { limit, value }, subject, exec)
         }
         Err(ProbabilityWitnessError::Graph(error)) => {
-            graph_failure_at_claim(error, limits, subject, Some(claim))
+            graph_failure_at_claim(error, limits, subject, Some(claim), exec)
         }
     }
 }
@@ -8108,7 +8269,7 @@ fn replay_timed_refutation(
     let produced = match produced {
         Ok(produced) => produced,
         Err(crate::exact_probabilistic::WitnessError::Limit { limit, value }) => {
-            return settled(ExactProbBuildIssue::Limit { limit, value }, subject);
+            return settled(ExactProbBuildIssue::Limit { limit, value }, subject, exec);
         }
         Err(_) => return broken(),
     };
@@ -8156,7 +8317,7 @@ fn replay_timed_paths(
     use crate::exact_probabilistic::ProductAction;
     let item = match crate::engine_kernel::claim_identity::claim_identity(claim) {
         Ok(item) => item,
-        Err(error) => return graph_failure_at_claim(error, limits, subject, Some(claim)),
+        Err(error) => return graph_failure_at_claim(error, limits, subject, Some(claim), exec),
     };
     let key_of = |state: &crate::exact_probabilistic::ProbKey| {
         state
@@ -8174,7 +8335,7 @@ fn replay_timed_paths(
     };
     let initial_key = match key_of(initial_state) {
         Ok(key) => key,
-        Err(error) => return document_failure_at_claim(error, subject, claim),
+        Err(error) => return document_failure_at_claim(error, subject, claim, exec),
     };
     let region = region_walk::is_region_key(&initial_key);
     let mut paths: Vec<ProbabilityWitnessPath> = Vec::with_capacity(produced.paths.len());
@@ -8217,7 +8378,7 @@ fn replay_timed_paths(
             };
             let post_key = match key_of(to) {
                 Ok(key) => key,
-                Err(error) => return document_failure_at_claim(error, subject, claim),
+                Err(error) => return document_failure_at_claim(error, subject, claim, exec),
             };
             // A region delay edge has no fixed delay: the realiser gives it the
             // exact delay that puts the threaded valuation in the target region.
@@ -8231,7 +8392,14 @@ fn replay_timed_paths(
                     &step.elapsed,
                     exec,
                 ) {
-                    Ok(Some(elapsed)) => step.elapsed = elapsed,
+                    Ok(Some(elapsed)) => {
+                        step.elapsed = match exec.kernel(
+                            elapsed.checked_copy(exec.bounds(), exec.storage()),
+                        ) {
+                            Ok(elapsed) => elapsed,
+                            Err(failure) => return witness_copy_failure(failure),
+                        }
+                    }
                     Ok(None) => return not_yet(NOT_YET),
                     Err(failure) => return region_walk_failure(failure, subject, claim, exec),
                 }
@@ -8239,7 +8407,7 @@ fn replay_timed_paths(
             let mut stepped = None;
             let choice = match canonical_action(system, product, &step.action, &key_of) {
                 Ok(choice) => choice,
-                Err(error) => return document_failure_at_claim(error, subject, claim),
+                Err(error) => return document_failure_at_claim(error, subject, claim, exec),
             };
             let (action, transition, draw, post, resume) = match &step.action {
                 ProductAction::Identity(_)
@@ -8258,7 +8426,7 @@ fn replay_timed_paths(
                     let own = match &runs {
                         None => None,
                         Some(ran) => {
-                            let result = system.actions(&state, exec);
+                            let result = system.actions(&state, &mut *exec.ctx_mut());
                             if let Some(cause) = cancel.tripped() {
                                 return settled(
                                     ExactProbBuildIssue::Cancelled(cause),
@@ -8312,6 +8480,7 @@ fn replay_timed_paths(
                                                     candidate::stop_error(&exec.ctx(), stop),
                                                     subject,
                                                     claim,
+                                                    exec,
                                                 );
                                             }
                                             Err(fsl_eval::simulation::StateKeyError::Encoding(
@@ -8319,8 +8488,11 @@ fn replay_timed_paths(
                                             )) => false,
                                         };
                                     if reaches {
-                                        found =
-                                            Some((transition.clone(), draw.random.clone(), post));
+                                        let random = match copy_witness_values(&draw.random, exec) {
+                                            Ok(random) => random,
+                                            Err(failure) => return witness_copy_failure(failure),
+                                        };
+                                        found = Some((transition.clone(), random, post));
                                     }
                                     own.push(transition);
                                 }
@@ -8331,7 +8503,7 @@ fn replay_timed_paths(
                     match found.filter(|_| records && walk.is_none()) {
                         Some((transition, random, post)) => {
                             let resume = post.clone();
-                            (runs.clone(), Some(transition), Some(random), post, resume)
+                                (runs, Some(transition), Some(random), post, resume)
                         }
                         None => {
                             // A clock-guarded operation is not enabled at the bare
@@ -8347,6 +8519,7 @@ fn replay_timed_paths(
                                 &step.elapsed,
                                 wanted.as_ref(),
                                 &mut charge,
+                                exec,
                                 &mut *exec.ctx_mut(),
                             ) {
                                 Ok(found) => found,
@@ -8356,7 +8529,14 @@ fn replay_timed_paths(
                             };
                             stepped = Some(clocks);
                             if records {
-                                (runs.clone(), transition, step.draw.clone(), post, resume)
+                                let draw = match step.draw.as_ref() {
+                                    Some(values) => match copy_witness_values(values, exec) {
+                                        Ok(values) => Some(values),
+                                        Err(failure) => return witness_copy_failure(failure),
+                                    },
+                                    None => None,
+                                };
+                                (runs, transition, draw, post, resume)
                             } else {
                                 (None, None, None, post, resume)
                             }
@@ -8381,7 +8561,10 @@ fn replay_timed_paths(
                 post: post.clone(),
                 post_key,
                 resolved: None,
-                elapsed: step.elapsed,
+                elapsed: match arithmetic::owned_copy(exec, &step.elapsed) {
+                    Ok(elapsed) => elapsed,
+                    Err(failure) => return witness_copy_failure(failure),
+                },
             });
             state = resume;
             previous_key = next_key;
@@ -8434,7 +8617,7 @@ fn replay_timed_paths(
         };
         let action = match canonical_action(system, product, &entry, &key_of) {
             Ok(action) => action,
-            Err(error) => return document_failure_at_claim(error, subject, claim),
+            Err(error) => return document_failure_at_claim(error, subject, claim, exec),
         };
         scheduler.push((
             key,
@@ -8445,9 +8628,9 @@ fn replay_timed_paths(
     let mut witness = ProbabilisticCounterexample {
         item: item.clone(),
         binding: binding.cloned(),
-        instance: match activation_reference(system, claim, initial_state) {
+        instance: match activation_reference(system, claim, initial_state, exec) {
             Ok(instance) => instance,
-            Err(error) => return document_failure(error, subject),
+            Err(error) => return document_failure(error, subject, exec),
         },
         initial: initial_model,
         initial_key,
@@ -8507,6 +8690,7 @@ fn activation_reference(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     state: &crate::exact_probabilistic::ProbKey,
+    exec: &ItemExec<'_>,
 ) -> Result<Option<ObjectReference>, ProbabilityDocumentError> {
     let Some(instance) = state.activation_binding.as_ref() else {
         return Ok(None);
@@ -8517,8 +8701,13 @@ fn activation_reference(
     let filament_exact::ValueType::Reference(object) = value_type else {
         return Err(ProbabilityDocumentError::Malformed);
     };
-    system
-        .written_reference(object.clone(), instance)
+    let reference = exec
+        .kernel(system.written_reference(object.clone(), instance, exec.bounds(), exec.storage()))
+        .map_err(|failure| match failure {
+            Fail::Stopped(record) => ProbabilityDocumentError::Stopped(record),
+            Fail::Kernel(stop) => ProbabilityDocumentError::Kernel(stop),
+        })?;
+    reference
         .map(Some)
         .map_err(|_| ProbabilityDocumentError::Malformed)
 }
@@ -8529,12 +8718,12 @@ fn activation_reference(
 /// never the choice's. The step names its edge: the orders of a workload tie
 /// that meet in one state with one weight differ in nothing else.
 #[implements("FR-204-AC-38")]
-fn step_runs(
-    product: &ProbProduct,
+fn step_runs<'a>(
+    product: &'a ProbProduct,
     from: crate::exact_probabilistic::ProbStateId,
     step: &crate::exact_probabilistic::ProducedStep,
-) -> Option<fsl_eval::simulation::model::ScheduledIdentity> {
-    product.outgoing(from).get(step.edge)?.action.clone()
+) -> Option<&'a fsl_eval::simulation::model::ScheduledIdentity> {
+    product.outgoing(from).get(step.edge)?.action.as_ref()
 }
 
 /// The discrete model-state component of a timed product-state key.
@@ -8579,7 +8768,8 @@ fn timed_step_for(
     elapsed: &Rational,
     wanted: Option<&serde_json::Value>,
     charge: &mut dyn FnMut(usize) -> Result<(), TimedStepFailure>,
-    exec: &mut EvalContext<'_>,
+    item: &ItemExec<'_>,
+    context: &mut EvalContext<'_>,
 ) -> Result<
     (
         Option<filament_semantic_value::model_transition::ModelTransition>,
@@ -8592,10 +8782,20 @@ fn timed_step_for(
     use fsl_eval::simulation::model::{TimedState, TimedSystem};
     let valuation = match threaded {
         Some(threaded) => threaded.clone(),
-        None => crate::exact_probabilistic::digital_clock_valuation(system, claim, previous)
-            .ok_or(TimedStepFailure::Unbuilt)?,
+        None => match crate::exact_probabilistic::digital_clock_valuation(
+            system, claim, previous, item,
+        ) {
+            Ok(Some(valuation)) => valuation,
+            Ok(None) => return Err(TimedStepFailure::Unbuilt),
+            Err(Fail::Stopped(record)) => {
+                return Err(TimedStepFailure::Key(ProbabilityDocumentError::Stopped(record)))
+            }
+            Err(Fail::Kernel(stop)) => {
+                return Err(TimedStepFailure::Key(candidate::stop_error(context, *stop)))
+            }
+        },
     };
-    let timed = TimedSystem::for_subject(system, claim.subject(), exec)
+    let timed = TimedSystem::for_subject(system, claim.subject(), context)
         .map_err(TimedStepFailure::Subject)?;
     type First = Option<(
         filament_semantic_value::model_transition::ModelTransition,
@@ -8641,9 +8841,9 @@ fn timed_step_for(
                         .state_key(
                             at.discrete(),
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
-                            exec,
+                            context,
                         )
-                        .map_err(|error| TimedStepFailure::Key(state_key_failure(exec, error)))?
+                        .map_err(|error| TimedStepFailure::Key(state_key_failure(context, error)))?
                         .0;
                     let discrete: serde_json::Value =
                         serde_json::from_slice(&key).map_err(|_| TimedStepFailure::Fault)?;
@@ -8653,7 +8853,7 @@ fn timed_step_for(
                     }
                 }
                 charge(0)?;
-                let steps = timed.steps(&at, exec).map_err(TimedStepFailure::Stopped)?;
+                let steps = timed.steps(&at, context).map_err(TimedStepFailure::Stopped)?;
                 for (step, post) in steps {
                     charge(0)?;
                     if taken.contains(step.transition()) {
@@ -8672,9 +8872,9 @@ fn timed_step_for(
                         .state_key(
                             post.discrete(),
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
-                            exec,
+                            context,
                         )
-                        .map_err(|error| TimedStepFailure::Key(state_key_failure(exec, error)))?
+                        .map_err(|error| TimedStepFailure::Key(state_key_failure(context, error)))?
                         .0;
                     let discrete: serde_json::Value =
                         serde_json::from_slice(&key).map_err(|_| TimedStepFailure::Fault)?;
@@ -8718,7 +8918,10 @@ fn timed_step_for(
         Ok(Err(left))
     };
     let mut open = false;
-    for clocks in [valuation.delayed(elapsed), valuation] {
+    let delayed = valuation
+        .delayed(elapsed, item.bounds(), item.storage())
+        .map_err(|stop| TimedStepFailure::Key(candidate::stop_error(context, stop)))?;
+    for clocks in [delayed, valuation] {
         match reaches(TimedState::new(state.clone(), clocks))? {
             Ok(found) => return Ok(found),
             Err(still_open) => open |= still_open,

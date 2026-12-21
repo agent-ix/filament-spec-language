@@ -199,6 +199,7 @@ pub(super) fn refute<'exec>(
             storage_bytes: request.document_limits.storage_bytes,
         },
         request.cancel,
+        exec,
     ) {
         Ok(certificate) => certificate,
         Err(error) => return Some(document_failure(error, request.subject, exec)),
