@@ -13,8 +13,8 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::ExpansionLimits;
 use fsl_foundation::{BackendId, Code};
 use fsl_package::{
-    BarePackage, DependencyArtifact, DependencyJoinRefusal, Emission, EmitLimits,
-    ObligationIdentity, V2ReadLimits,
+    BarePackage, DependencyArtifact, DependencyJoinRefusal, EmitLimits, ObligationIdentity,
+    V2ReadLimits,
 };
 use fsl_replay::spine::{ImportRefusal, SpineStage};
 use fsl_replay::{
@@ -60,6 +60,7 @@ fn package(name: &str, divisor: u32) -> DependencyArtifact {
 
 /// The package `name` of `source`, with its witness files.
 fn artifact_of(name: &str, source: &str) -> DependencyArtifact {
+    let fixture = FixtureContext::new();
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("fixture", name),
@@ -74,6 +75,8 @@ fn artifact_of(name: &str, source: &str) -> DependencyArtifact {
         fsl_forms::build_unit(&parsed).expect("the unit forms"),
         Vec::new(),
         Vec::new(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the unit assembles");
     let checked = fsl_package::CheckedPackage::link(
@@ -85,7 +88,7 @@ fn artifact_of(name: &str, source: &str) -> DependencyArtifact {
             )
             .expect("the unit checks"),
     );
-    let emission: Emission = fsl_package::emit(
+    let emission = fsl_package::emit(
         &checked,
         &fsl_package::EmitRequest::new(EmitLimits::fixture()),
     )
@@ -96,7 +99,6 @@ fn artifact_of(name: &str, source: &str) -> DependencyArtifact {
         read_limits(),
     )
     .expect("the emission admits");
-    let fixture = FixtureContext::new();
     let (bounds, storage) = (fixture.bounds(), fixture.storage());
     let identity_bytes = fsl_package::identity_rows(&emission, &admitted, bounds, storage)
         .expect("identity rows")
@@ -106,8 +108,9 @@ fn artifact_of(name: &str, source: &str) -> DependencyArtifact {
         .expect("equality rows")
         .to_bytes(&admitted, bounds, storage)
         .expect("equality bytes");
-    let identities = fsl_package::ReadIdentityRows::read(&identity_bytes, &admitted, bounds, storage)
-        .expect("the identity file reads");
+    let identities =
+        fsl_package::ReadIdentityRows::read(&identity_bytes, &admitted, bounds, storage)
+            .expect("the identity file reads");
     let equality = fsl_package::ReadEqualityRows::read(&equality_bytes, &admitted, bounds, storage)
         .expect("the equality file reads");
     DependencyArtifact::from_transport(
@@ -204,6 +207,7 @@ fn a_repeated_dependency_name_refuses_at_the_join() {
 /// handoff supply. The claim names no node of `root`, so a replay whose supply
 /// is admitted refuses later, on the claim.
 fn replay(root: &DependencyArtifact, dependencies: &[DependencyArtifact]) -> ReplayRefusal {
+    let fixture = FixtureContext::new();
     let node = fixture_key(
         root.package.name(),
         vec![PathSegment::Text("claim".into())],
@@ -224,10 +228,14 @@ fn replay(root: &DependencyArtifact, dependencies: &[DependencyArtifact]) -> Rep
         obligation.clone(),
         ItemObligation {
             subject: SubjectIdentity::default(),
-            kind: ObligationKind::StateGraphAuthored(OccurrenceKey::declaration(node.clone())),
+            kind: ObligationKind::StateGraphAuthored(
+                OccurrenceKey::declaration(node.clone(), fixture.bounds(), fixture.storage())
+                    .expect("the fixture occurrence admits"),
+            ),
             reductions: Default::default(),
         },
-        OccurrenceKey::declaration(node.clone()),
+        OccurrenceKey::declaration(node.clone(), fixture.bounds(), fixture.storage())
+            .expect("the fixture occurrence admits"),
         node,
         Vec::new(),
         limits(),

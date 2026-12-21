@@ -31,7 +31,8 @@ fn a_later_temporal_refusal_keeps_the_state_clause_first_on_check_and_compile() 
     assert_eq!(checked[1].cause.cause(), Some("non-boolean-root"));
     let expected_code = checked[0].cause.code();
     let expected_cause = checked[0].cause.cause();
-    let packages = fsl_model_intake::package_input([MODEL_DOCUMENT]).expect("fixture packages");
+    let packages = fsl_model_intake::package_input([MODEL_DOCUMENT], open_bounds(), storage())
+        .expect("fixture packages");
     let compiled = crate::compile_package(crate::CompileRequest::new(
         crate::spine::compile::CompileUnit {
             source: identity(),
@@ -43,7 +44,7 @@ fn a_later_temporal_refusal_keeps_the_state_clause_first_on_check_and_compile() 
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
-    ))
+    ), &fsl_replay_spine::route::route_exec(open_bounds()))
     .expect_err("compile reaches the later temporal check");
     let refusal = match compiled {
         crate::ReplayRefusal::Recompile { refusal, .. }

@@ -34,7 +34,7 @@ fn native_context(bounds: &Bounds, owner: &StorageBudget) -> NativeJoinBudget {
 
 fn fixture_bounds() -> Bounds {
     V2ReadLimits::fixture()
-        .native_join_budget()
+        .native_join_budget(fsl_replay_base::test_support::fixture_bounds())
         .bounds()
         .clone()
 }

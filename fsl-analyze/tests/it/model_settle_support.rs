@@ -142,7 +142,7 @@ pub(crate) fn handoff_package(
     let bytes = emission.package().bytes().to_vec();
     let admitted = fsl_package::admit_checked_package(&bytes, packages, V2ReadLimits::fixture())
         .expect("the strict reader admits the bytes");
-    let budget = V2ReadLimits::fixture().native_join_budget();
+    let budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities = fsl_package::identity_rows(
         &emission,
         &admitted,

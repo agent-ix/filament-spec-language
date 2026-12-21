@@ -146,7 +146,7 @@ pub(crate) fn refinement_provisions(
     let admitted_package = admitted
         .package(&identity)
         .expect("the abstract package is admitted");
-    let join_budget = limits.read_limits().native_join_budget();
+    let join_budget = limits.read_limits().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities = fsl_package::identity_rows(
         emission,
         admitted_package,

@@ -575,6 +575,8 @@ impl AdmittedPackageRead<'_> {
     #[implements("FR-640-AC-17")]
     pub fn evaluation_view(
         &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<
         crate::evaluation_view::AdmittedEvaluationView<'_>,
         crate::evaluation_view::ViewFailure,
@@ -588,8 +590,6 @@ impl AdmittedPackageRead<'_> {
             .nodes()
             .map(|node| node.key())
             .collect();
-        let (bounds, storage) = self.read.effective_limits
-            .execution_resources(&filament_exact::Cancel::new());
         let fault = || {
             ViewFailure::Fault(InternalFault::new(
                 "FR-390",
@@ -599,8 +599,8 @@ impl AdmittedPackageRead<'_> {
         let within = fsl_semantics::check::node_keys_within(
             &source_nodes,
             &self.reader_nodes,
-            &bounds,
-            &storage,
+            bounds,
+            storage,
         )
         .map_err(ViewFailure::Stopped)?;
         if !within {
@@ -617,7 +617,7 @@ impl AdmittedPackageRead<'_> {
                 ),
             ))
         };
-        let supplied = match self.witnesses.supply(&self.read.admitted, &bounds, &storage) {
+        let supplied = match self.witnesses.supply(&self.read.admitted, bounds, storage) {
             Ok(supplied) => supplied,
             Err(WitnessSupplyFailure::Exhausted(native)) => {
                 return Err(native.stop.map_or_else(fault, ViewFailure::Stopped));
@@ -631,7 +631,7 @@ impl AdmittedPackageRead<'_> {
             return Err(witness(crate::bare::IdentityWitnessRefusal::Missing));
         };
         let identities = supplied
-            .validate_and_rebind_bounded(&self.read.admitted, &bounds, &storage)
+            .validate_and_rebind_bounded(&self.read.admitted, bounds, storage)
             .map_err(|failure| {
                 use filament_contract_model::ExactTypeProjectionBoundedError::{Refused, Stopped};
                 use filament_contract_model::ExactTypeProjectionErrorCode as Code;
@@ -665,7 +665,7 @@ impl AdmittedPackageRead<'_> {
             })
             .collect::<Result<Vec<_>, ViewFailure>>()?;
         let requests = self
-            .slot_requests(&bounds, &storage)
+            .slot_requests(bounds, storage)
             .map_err(ViewFailure::Stopped)?;
         let slots = project_package(
             &self.read.admitted,
@@ -674,8 +674,8 @@ impl AdmittedPackageRead<'_> {
             requests,
             identities,
             &dependencies,
-            &bounds,
-            &storage,
+            bounds,
+            storage,
         )
         .map_err(|refusal| match refusal {
             PackageRefusal::Unsupported(view) => ViewFailure::Unsupported(Box::new(view)),

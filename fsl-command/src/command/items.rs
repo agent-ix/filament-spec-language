@@ -1662,8 +1662,6 @@ mod tests {
             },
             "usage": {
                 "admission": {"document_bytes": 0, "objects": 0, "values": 0},
-                "evaluation_admissions": 0,
-                "evaluation_consumed": [],
             },
         });
         assert_eq!(items, vec![json!({"result": expected.clone()})]);
@@ -1744,8 +1742,6 @@ mod tests {
                 },
                 "usage": {
                     "admission": {"document_bytes": 7, "objects": 2, "values": 3},
-                    "evaluation_admissions": 0,
-                    "evaluation_consumed": [],
                 },
             })
         );

@@ -7,9 +7,6 @@
 //! and answers the declaring library, its v2 bytes and the function's
 //! `FunctionSite` from the unit's own compile of its dependency input.
 
-use fsl_replay_base::limits::default_value_limits;
-use fsl_replay_base::test_support::{fixture_bounds, fixture_identifier, fixture_storage};
-use fsl_replay_spine::route::{route_exec, test_bounds};
 use fsl_replay::{
     call_site, CallSite, CallSiteRefusal, Code, DeclineCode, DependencyInput, FunctionSite,
     Identifier, ImportedFunctionName, InputSettlement, LibraryName, ProofRefusalCause,
@@ -17,6 +14,9 @@ use fsl_replay::{
     SourceIdentity, StateEnvironment, SuppliedLibrary, TerminalValue, WitnessValue,
 };
 use fsl_replay::{CanonicalAssignment, EvaluatedValue};
+use fsl_replay_base::limits::default_value_limits;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_identifier, fixture_storage};
+use fsl_replay_spine::route::{route_exec, test_bounds};
 use ix_trace_rs::trace;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -568,8 +568,12 @@ fn a_package_name_that_is_no_library_name_is_a_fault() {
     )
     .expect("the unit parses")
     .into_value();
-    let packages =
-        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("no packages");
+    let packages = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("no packages");
     let models = spine::select(
         &parsed,
         &packages,
@@ -596,19 +600,10 @@ fn a_package_name_that_is_no_library_name_is_a_fault() {
 
     let route = test_bounds();
     let exec = route_exec(&route);
-    let located = fsl_replay::locate_in_checked(
-        &checked,
-        "fixture",
-        &imported("test/units", "big"),
-        &exec,
-    );
+    let located =
+        fsl_replay::locate_in_checked(&checked, "fixture", &imported("test/units", "big"), &exec);
     assert!(located.is_ok(), "{:?}", located.err());
-    let fault = fsl_replay::locate_in_checked(
-        &checked,
-        "",
-        &imported("test/units", "big"),
-        &exec,
-    )
-    .expect_err("an empty package name is no library name");
+    let fault = fsl_replay::locate_in_checked(&checked, "", &imported("test/units", "big"), &exec)
+        .expect_err("an empty package name is no library name");
     assert!(matches!(*fault, CallSiteRefusal::Fault(_)), "{fault:?}");
 }

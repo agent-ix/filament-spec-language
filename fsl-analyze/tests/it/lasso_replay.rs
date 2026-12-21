@@ -155,7 +155,7 @@ fn native_join_limits_bound_model_trace_replay_from_package() {
     crate::model_intake_support::assert_native_join_limits(&wire, supply, |request, ctx| {
         // Keep subsequent clause-reference lookups funded separately, as
         // for a package run retaining its original reference ledger.
-        let references = fsl_package::V2ReadLimits::fixture().native_join_budget();
+        let references = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
         let result = crate::model_intake_support::replay_model_trace_from_package_with_context(
             request,
             supply,

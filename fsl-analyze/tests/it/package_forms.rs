@@ -70,7 +70,7 @@ fn package_union_function_call_matches_source() {
     let limits = V2ReadLimits::bounded(1 << 24);
     let admitted = admit_checked_package(&bytes, compiled.packages(), limits)
         .expect("the producer bytes admit");
-    let mut budget = limits.native_join_budget();
+    let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json")))
             .expect("the handoff identity rows"),
@@ -211,7 +211,7 @@ fn a_model_union_tuple_payload_has_source_invariant_and_state_graph_parity() {
         fsl_command::checked_handoff::compile(&ws.path(HANDOFF)).expect("the handoff recompiles");
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(&bytes, compiled.packages(), limits).unwrap();
-    let mut budget = limits.native_join_budget();
+    let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identity_path = ws.path(&format!("{HANDOFF}/identities.json"));
     let identity_bytes = std::fs::read(&identity_path).unwrap();
     let identities = ReadIdentityRows::read(&identity_bytes, &admitted, &mut budget).unwrap();
@@ -487,7 +487,7 @@ fn handoff_of(
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(&bytes, &supplied, limits)
         .expect("the strict reader admits the handoff package");
-    let mut budget = limits.native_join_budget();
+    let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identity_bytes =
         std::fs::read(directory.join("identities.json")).expect("the handoff holds identities");
     let identities = ReadIdentityRows::read(&identity_bytes, &admitted, &mut budget)
@@ -784,7 +784,7 @@ fn timed_intervals_remain_typed_refusals_for_untimed_model_checking() {
     let limits = V2ReadLimits::fixture();
     let admitted = fsl_package::admit_checked_package(emission.package().bytes(), &domain, limits)
         .expect("the emitted timed bytes admit");
-    let mut budget = limits.native_join_budget();
+    let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities = fsl_package::identity_rows(
         &emission,
         &admitted,
@@ -1190,7 +1190,7 @@ fn package_holds_equals_source_holds_where_undefined() {
             fixture_storage(),
         )
         .expect("the emission writes its equality witness");
-    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let bare = BarePackage::new(read.admitted())
         .with_supply(
             BareSupply {

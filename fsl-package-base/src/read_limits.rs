@@ -158,18 +158,20 @@ impl V2ReadLimits {
     /// The native-join and strict-read budget of a pass over a package read
     /// under these limits; every join and read charge shares this value. Its
     /// value bounds are [`Self::value_limits`], so a pass over an admitted
-    /// package holds every value the read admitted.
+    /// package holds every value the read admitted. Its execution bounds are
+    /// the caller's, including its cancellation handle.
     #[must_use]
     #[implements("FR-255-AC-51")]
-    pub fn native_join_budget(&self) -> filament_contract_model::NativeJoinBudget {
+    pub fn native_join_budget(
+        &self,
+        bounds: &filament_exact::Bounds,
+    ) -> filament_contract_model::NativeJoinBudget {
         let budget = filament_contract_model::NativeJoinBudget::new(
             self.work,
             self.storage.saturating_add(self.read_storage_bytes),
         );
         let storage = budget.storage().clone();
-        let bounds =
-            filament_exact::Bounds::new(self.value_limits(), filament_exact::Cancel::new());
-        budget.with_execution(&bounds, &storage)
+        budget.with_execution(bounds, &storage)
     }
 
     /// The value bounds IR's strict read derives from [`Self::for_ir`]:

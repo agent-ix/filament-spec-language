@@ -10,8 +10,8 @@
 
 use filament_exact::{FieldValue, Presence, Value, ValueType};
 use filament_semantic_value::declaration::{
-    CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
-    TypeEnvironmentLimits, UnionMemberDeclaration,
+    CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment, TypeEnvironmentLimits,
+    UnionMemberDeclaration,
 };
 use fsl_replay::{
     compile_admitted, AdmittedCompositeForm, AdmittedContext, DependencyInput, NodeKey,

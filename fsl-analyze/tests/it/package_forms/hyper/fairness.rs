@@ -95,7 +95,7 @@ fn both_model_inputs_require_the_declaring_fairness_owner() {
             fixture_storage(),
         )
         .expect("equality rows");
-        let mut budget = limits.native_join_budget();
+        let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
         let bare = BarePackage::new(&admitted)
             .with_supply(
                 BareSupply {

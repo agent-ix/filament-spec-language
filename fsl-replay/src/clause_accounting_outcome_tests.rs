@@ -20,12 +20,12 @@ fn starved() -> ValueLimits {
     }
 }
 
-fn state_rule_report(accounting: ValueLimits) -> crate::spine::clause::ClauseRunReport {
+fn state_rule_report(value_limits: ValueLimits) -> crate::spine::clause::ClauseRunReport {
     let label = config_version_document_ref("accounting-boundary-snapshot");
     let snapshot = config_version_snapshot(&label, 1, Some(2));
     let selection = config_version_current_selection("ParentOrder", label, "child");
     let mut request = config_version_request(ClauseRunSelection::Clause(selection));
-    request.accounting = accounting;
+    request.accounting = value_limits;
     request.snapshots.insert(
         fsl_semantics::model::observation::document_reference(&snapshot)
             .expect("snapshot has its own identity"),
@@ -60,7 +60,7 @@ fn reached() -> Box<StopRecord> {
 /// execute and temporal results, while preserving its catalog cause.
 #[trace("FR-255-AC-1", "FR-255-AC-2")]
 #[test]
-fn state_rule_accounting_cause_names_counter_bound_and_setting_like_call_and_temporal() {
+fn state_rule_value_limit_cause_names_bound_and_setting_like_call_and_temporal() {
     let state = state_rule_report(starved());
     assert_eq!(
         state.disposition.category(),
@@ -103,7 +103,7 @@ fn state_rule_accounting_cause_names_counter_bound_and_setting_like_call_and_tem
 /// FR-255: a run that remains below its bound has no limit details.
 #[trace("FR-255-AC-3")]
 #[test]
-fn state_rule_under_its_accounting_bound_has_no_limit_member() {
+fn state_rule_under_its_value_limit_has_no_limit_member() {
     let report = state_rule_report(crate::limits::default_value_limits());
     assert_eq!(
         report.disposition.category(),
