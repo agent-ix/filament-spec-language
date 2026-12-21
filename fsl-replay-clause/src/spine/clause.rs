@@ -403,9 +403,14 @@ fn canonical_condition_record_fields(
                     if let filament_semantic_value::declaration::CompositeShape::Record(fields) =
                         composite.shape()
                     {
+                        let mut names = Vec::with_capacity(fields.len());
+                        for field in fields {
+                            ctx.bounds().poll()?;
+                            names.push(field.name().to_owned());
+                        }
                         records.insert(
                             declaration.clone(),
-                            fields.iter().map(|field| field.name().to_owned()).collect(),
+                            names,
                         );
                     }
                 }
@@ -455,12 +460,14 @@ fn canonical_condition_union_members(
                     if let filament_semantic_value::declaration::CompositeShape::Union(members) =
                         composite.shape()
                     {
+                        let mut names = Vec::with_capacity(members.len());
+                        for member in members {
+                            ctx.bounds().poll()?;
+                            names.push(member.identifier().to_owned());
+                        }
                         unions.insert(
                             declaration.clone(),
-                            members
-                                .iter()
-                                .map(|member| member.identifier().to_owned())
-                                .collect(),
+                            names,
                         );
                     }
                 }
