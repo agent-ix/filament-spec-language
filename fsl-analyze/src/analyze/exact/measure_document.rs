@@ -63,13 +63,13 @@ test_support_public!(pub(super),
 /// form does not have; the reward's or fairness records' refusal; the
 /// ceilings; or the cancellation cause.
 #[implements("FR-203-AC-29")]
-fn measure_objective<'a>(
+fn measure_objective<'borrow, 'ctx>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     payoff: MeasurePayoffKind,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &'a ItemExec<'a>,
+    exec: &'borrow mut ItemExec<'ctx>,
     storage: &mut u64,
 ) -> Result<MeasureSelection, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
@@ -312,7 +312,7 @@ test_support_public!(pub(super),
 /// cancellation cause.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-196-AC-6", "FR-196-AC-9")]
-fn measure_product_key<'a>(
+fn measure_product_key<'borrow, 'ctx>(
     binding: Option<&ObjectReference>,
     raw: &[u8],
     control: MonitorState,
@@ -320,7 +320,7 @@ fn measure_product_key<'a>(
     pending: Option<&[u8]>,
     reward: Option<&ProbabilityRewardObjective>,
     limits: ProbabilityDocumentLimits,
-    exec: &'a ItemExec<'a>,
+    exec: &'borrow mut ItemExec<'ctx>,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
     let cancel = exec.cancel();
     poll(cancel)?;
@@ -471,7 +471,7 @@ fn ranking(
 /// key or control.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-203-AC-29")]
-pub(super) fn measure_document<'a>(
+pub(super) fn measure_document<'borrow, 'ctx>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
@@ -480,7 +480,7 @@ pub(super) fn measure_document<'a>(
     payoff: MeasurePayoffKind,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &'a ItemExec<'a>,
+    exec: &'borrow mut ItemExec<'ctx>,
 ) -> Result<MeasureProbabilityDocument, ProbabilityDocumentError> {
     let mut storage = 0;
     let selected = measure_objective(system, claim, payoff, limits, cancel, exec, &mut storage)?;
@@ -511,13 +511,13 @@ pub(super) fn measure_document<'a>(
 /// `MalformedMember("mode")` for a claim that is not a quantile, or as
 /// [`measure_objective`].
 #[implements("FR-203-AC-29")]
-pub(super) fn vacuous_measure_document<'a>(
+pub(super) fn vacuous_measure_document<'borrow, 'ctx>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &'a ItemExec<'a>,
+    exec: &'borrow mut ItemExec<'ctx>,
 ) -> Result<MeasureProbabilityDocument, ProbabilityDocumentError> {
     if !matches!(claim.form(), ProbForm::Quantile { .. }) {
         return Err(ProbabilityDocumentError::MalformedMember("mode"));
