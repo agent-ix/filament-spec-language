@@ -59,11 +59,13 @@ fn an_original_policy_preparation_stop_never_requests_source_completion() {
             panic!("the original preparation owner")
         };
         match (cancelled, retained.stop()) {
-            (true, Some(Stop::Cancelled { cause: CancelCause::Deadline })) => {}
             (
-                false,
-                Some(Stop::Physical(PhysicalStop::WorkspaceLimit { bound: 0, .. })),
+                true,
+                Some(Stop::Cancelled {
+                    cause: CancelCause::Deadline,
+                }),
             ) => {}
+            (false, Some(Stop::Physical(PhysicalStop::WorkspaceLimit { bound: 0, .. }))) => {}
             (_, actual) => panic!("the original Stop is retained: {actual:?}"),
         }
     }

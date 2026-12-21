@@ -1018,7 +1018,7 @@ fn checked_package_receipts_match_the_same_actual_recommendation() {
     let compile = json!({"format": "native-compile/1", "request": {
         "program": fixture.request["request"]["program"], "models": fixture.request["request"]["models"],
         "handoff": {"directory": "handoff", "package_name": "recommendation", "native_join": {
-            "work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}});
+            "storage": 1_u64 << 24}}}});
     let emitted = fsl_command::command::compile(&fsl_command::command::CompileRequest::new(
         &fixture.case.json("compile.json", &compile),
     ))

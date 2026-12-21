@@ -9,7 +9,7 @@ use filament_exact::{Cancel, CancelCause, ValueLimits};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_analyze::monitor::{
-    monitor, monitor_with_evaluator, MonitorClause, MonitorLimits, MonitorOutcome, MonitorRefusal,
+    MonitorClause, MonitorLimits, MonitorOutcome, MonitorRefusal,
     MonitorRequest, MonitorTrace, MonitorVerdict, TRACE_FORMAT,
 };
 use fsl_foundation::diagnostic::StageFailure;
@@ -29,6 +29,7 @@ use serde_json::{json, Value as Json};
 use crate::counter::{
     bounded_package_with_clauses, clause_text, document, package_with_clauses, unit_text, UNLIMITED,
 };
+use crate::{monitor, with_eval_context};
 
 /// Require the observed arm of a supplied-trace monitor counterexample.
 pub(super) fn observed_counterexample(
@@ -182,14 +183,21 @@ impl World {
             clause: fsl_replay::spine::CarriedClauseLimits {
                 observation: ObservationLimits::default(),
                 model: ModelNormalizationLimits::default(),
-                accounting,
                 max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
                 covered_positions: fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
             },
             retained_positions: fsl_analyze::monitor::DEFAULT_RETAINED_POSITIONS,
             retained_identities: fsl_analyze::monitor::DEFAULT_RETAINED_IDENTITIES,
         };
-        monitor_with_evaluator(evaluator, &self.package, &request, &limits, cancel)
+        with_eval_context(accounting, cancel, |context| {
+            fsl_analyze::monitor::monitor_with_evaluator(
+                evaluator,
+                &self.package,
+                &request,
+                &limits,
+                context,
+            )
+        })
             .map(|staged| staged.into_value())
     }
 
@@ -513,7 +521,6 @@ fn a_defective_trace_document_is_refused_at_its_first_defect() {
         clause: fsl_replay::spine::CarriedClauseLimits {
             observation: ObservationLimits::default(),
             model: ModelNormalizationLimits::default(),
-            accounting: UNLIMITED,
             max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
             covered_positions: fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
         },
@@ -874,8 +881,11 @@ fn a_zero_width_label_is_not_blank() {
 
 /// A trace evaluator that is the real one except that it returns
 /// `TemporalRefusal::Fault` for the clause `Broken`.
-fn faulting_evaluator(request: &PackageTemporalRequest<'_>) -> ClauseRunReport {
-    let mut report = fsl_replay::spine::run_package_temporal(request);
+fn faulting_evaluator(
+    request: &PackageTemporalRequest<'_>,
+    context: &mut fsl_eval::context::EvalContext<'_>,
+) -> ClauseRunReport {
+    let mut report = fsl_replay::spine::run_package_temporal(request, context);
     if request.name == "Broken" {
         report.disposition = ClauseDisposition::TemporalRefusal(TemporalTraceRefusal::Fault(
             filament_semantic_value::catalog::InternalFault::new("test", "a-broken-invariant"),
