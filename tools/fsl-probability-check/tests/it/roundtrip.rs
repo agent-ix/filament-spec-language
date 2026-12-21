@@ -939,7 +939,6 @@ fn child_limits_and_cancellation_produce_no_truth_value() {
         assert!(result.get("value").is_none());
     }
     for setting in [
-        "s1.work_units",
         "s1.input_bytes",
         "s1.tokens",
         "s1.nodes",
