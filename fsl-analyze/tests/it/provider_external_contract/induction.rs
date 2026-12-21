@@ -27,7 +27,8 @@ fn induction_fixture(property: bool, base: bool) -> Fixture {
         .unwrap();
     let (_, origin, _) = package
         .checker_record()
-        .occurrences()
+        .occurrences(fixture_bounds(), fixture_storage())
+        .expect("the fixture occurrences fit")
         .find(|(node, origin, _)| *node == body && origin.role().as_str() == "declaration")
         .expect("the selected property has a declaration occurrence");
     let claim = OccurrenceKey::new(body, origin);
@@ -92,7 +93,7 @@ impl ExternalProvider for InductionProvider {
                     index,
                     item.kind(),
                     ProviderVerdict::Refuted {
-                        counterexample: vec![Value::Integer(Integer::zero())],
+                        counterexample: vec![Value::Integer(fixture_integer_value(0))],
                     },
                 )
                 .unwrap(),
@@ -124,7 +125,7 @@ impl ExternalProvider for InductionProvider {
                         &scalar,
                         &fsl_replay::SmtEncodingLimits::default(),
                         output,
-                        cancel,
+                        &crate::route::TestRoot::with_cancel(cancel).exec(),
                     ) else {
                         panic!("an induction cannot be encoded as a division query")
                     };

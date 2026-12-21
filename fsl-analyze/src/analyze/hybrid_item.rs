@@ -385,14 +385,22 @@ fn run_item<'a>(
                                 fsl_replay::InconclusiveCause::ReplayParity(
                                     fsl_replay::DisagreementCause::HybridTrace(found),
                                 ),
-                            ) => counterexample_wire(
+                            ) => match counterexample_wire(
                                 &locate,
                                 model,
                                 found.counterexample(),
                                 CounterexampleOrigin::Submitted,
                                 &exec,
-                            )
-                            .ok(),
+                            ) {
+                                Ok(value) => Some(value),
+                                Err(fsl_replay::CounterexampleWireError::Stopped(stop)) => {
+                                    return Ok(stop_refusal(&exec, stop));
+                                }
+                                Err(
+                                    fsl_replay::CounterexampleWireError::Unspelled(_)
+                                    | fsl_replay::CounterexampleWireError::CrossModelState { .. },
+                                ) => None,
+                            },
                             _ => None,
                         };
                         let wire = match &counterexample {

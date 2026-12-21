@@ -3,7 +3,6 @@
 //! names the record by its declared name, while the outcome JSON keeps the
 //! value's FR-120 declaration identity text.
 
-use filament_exact::Cancel;
 use fsl_command::command;
 use fsl_inspect::{render_outcome, RenderForm};
 use fsl_replay::RenderLimits;
@@ -48,12 +47,14 @@ fn run(function: &str) -> (String, Vec<u8>, Vec<u8>) {
     let document = result.outcome.as_ref().expect("a call run has an outcome");
     let sources = crate::render_sources(result.sources());
     let render = |form| {
+        let render_context = fsl_replay::test_support::FixtureContext::new();
         render_outcome(
             document,
             form,
             &sources,
             RenderLimits::default(),
-            &Cancel::new(),
+            render_context.bounds(),
+            render_context.storage(),
         )
         .expect("the outcome renders")
     };

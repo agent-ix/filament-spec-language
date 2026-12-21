@@ -500,7 +500,7 @@ fn an_event_position_single_existential_run_that_a_limit_stops_is_not_trapped() 
             (v.h @ b + 4294967296) * (v.h @ b + 4294967296) = 0) }";
     let world = World::new(Vault::Secure, false, &[(1, 0)], declaration);
     let run = world
-        .run_single_metered(
+        .run_single_bounded(
             ModelCheckLimits::default(),
             None,
             filament_exact::ValueLimits {

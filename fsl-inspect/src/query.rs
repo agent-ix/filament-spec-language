@@ -216,7 +216,7 @@ impl ViewResult {
                     })
                     .collect::<Result<Vec<_>, filament_exact::Stop>>()?;
                 Ok((
-                    fsl_foundation::node_wire::node_key_to_text(node, bounds, storage)?.as_str().into(),
+                    fsl_foundation::node_wire::node_key_to_text(&node, bounds, storage)?.as_str().into(),
                     Value::Array(occurrences),
                 ))
             })
@@ -346,7 +346,8 @@ where
     }
     let mut budget = EntryBudget::bounded(limits, options.bound.get());
     let mut regions = BTreeMap::new();
-    let inspect = |failure| match failure {
+    let inspect = |failure| crate::InspectFailure::Stage(lift(failure, QueryCause::Inspect));
+    let inspect_failure = |failure: crate::InspectFailure<crate::InspectCause>| match failure {
         crate::InspectFailure::Stage(failure) => {
             crate::InspectFailure::Stage(lift(failure, QueryCause::Inspect))
         }
@@ -354,7 +355,8 @@ where
     };
     let view: View<'a, S, T, F> = match subject {
         QuerySubject::Package { package, emission } => {
-            let view = package_view(package, emission, &mut budget, cancel, bounds, storage).map_err(inspect)?;
+            let view = package_view(package, emission, &mut budget, cancel, bounds, storage)
+                .map_err(inspect_failure)?;
             for node in &view.exports {
                 let key = node.key();
                 let occurrences = node_regions(emission, &key);
@@ -367,7 +369,8 @@ where
             emission,
             root,
         } => {
-            let view = node_view(package, emission, &root, &mut budget, cancel, bounds, storage).map_err(inspect)?;
+            let view = node_view(package, emission, &root, &mut budget, cancel, bounds, storage)
+                .map_err(inspect_failure)?;
             regions.insert(
                 view.node.key(),
                 view.occurrences
@@ -386,7 +389,7 @@ where
             emission,
         } => View::Outcome(
             outcome_view(document, occurrence_keys, emission, &mut budget, cancel, bounds, storage)
-                .map_err(inspect)?,
+                .map_err(inspect_failure)?,
         ),
         QuerySubject::Counterexample {
             function,
@@ -401,8 +404,10 @@ where
                 certification,
                 &mut budget,
                 cancel,
+                bounds,
+                storage,
             )
-            .map_err(inspect)?,
+            .map_err(inspect_failure)?,
         ),
         QuerySubject::Trace {
             shape,
@@ -419,9 +424,15 @@ where
         ),
     };
     let omitted = budget.into_omitted();
-    let rendered = render_view(&view, options.form, sources, render_limits, cancel)
-        .map_err(|failure| lift(failure, QueryCause::Render))?
-        .into_value();
+    let rendered = match render_view(&view, options.form, sources, render_limits, bounds, storage) {
+        Ok(rendered) => rendered.into_value(),
+        Err(crate::InspectFailure::Stage(failure)) => {
+            return Err(crate::InspectFailure::Stage(lift(failure, QueryCause::Render)));
+        }
+        Err(crate::InspectFailure::Stopped(stop)) => {
+            return Err(crate::InspectFailure::Stopped(stop));
+        }
+    };
     Ok(Staged::new(ViewResult {
         complete: omitted.is_empty(),
         rendered,
@@ -693,7 +704,8 @@ impl ViewDocument {
                 let wanted = self.subject.as_str().unwrap_or_default();
                 let mut matched = None;
                 for node in package.checker_record().semantic_graph().nodes() {
-                    if fsl_foundation::node_wire::node_key_to_text(node.key(), bounds, storage)?
+                    if fsl_foundation::node_wire::node_key_to_text(&node.key(), bounds, storage)?
+                        .as_str()
                         == wanted
                     {
                         matched = Some(node);

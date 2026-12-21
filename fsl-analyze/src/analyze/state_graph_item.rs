@@ -687,6 +687,15 @@ fn run_digital(
         .transpose()
     {
         Ok(wire) => wire,
+        Err(fsl_replay::CounterexampleWireError::Stopped(stop)) => {
+            return stopped(
+                ZoneCheckRefusal::NativeConstruction(
+                    fsl_eval::simulation::ExpansionStop::from(stop),
+                ),
+                read,
+                cancel,
+            );
+        }
         Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
     };
     let selected_instance = if held {
@@ -963,10 +972,20 @@ fn run_timed(
             exec,
         ) {
             Ok(certificate) => certificate,
-            Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
+            Err(refusal) => return stopped(refusal, read, cancel),
         };
-        let Ok(certificate) = fsl_replay::read_stored_certificate(&stored, exec) else {
-            return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
+        let certificate = match fsl_replay::read_stored_certificate(&stored, exec) {
+            Ok(certificate) => certificate,
+            Err(fsl_replay::ZoneError::Stopped(stop)) => {
+                return stopped(
+                    ZoneCheckRefusal::NativeConstruction(
+                        fsl_eval::simulation::ExpansionStop::from(stop),
+                    ),
+                    read,
+                    cancel,
+                );
+            }
+            Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
         };
         let Some(subject) = fsl_replay::checked_subject(&simulation, Vec::new()) else {
             return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
@@ -999,6 +1018,17 @@ fn run_timed(
         );
         let check = match check {
             Ok(checked) => checked,
+            Err(fsl_replay::ZoneCertificateRefusal::NativeConstruction(stop)) => {
+                return EngineReport::Refused(super::items::native_construction(stop));
+            }
+            Err(fsl_replay::ZoneCertificateRefusal::Admission(failure)) => match *failure {
+                fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
+                    return EngineReport::Refused(super::items::native_construction(
+                        fsl_eval::simulation::ExpansionStop::from(stop),
+                    ));
+                }
+                _ => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
+            },
             Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
         };
         if matches!(check.verdict(), ZoneCertificateVerdict::Stopped(_)) {
@@ -1089,6 +1119,15 @@ fn run_timed(
             .transpose();
         let wire = match wire {
             Ok(wire) => wire,
+            Err(fsl_replay::CounterexampleWireError::Stopped(stop)) => {
+                return stopped(
+                    ZoneCheckRefusal::NativeConstruction(
+                        fsl_eval::simulation::ExpansionStop::from(stop),
+                    ),
+                    read,
+                    cancel,
+                );
+            }
             Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
         };
         let certificate_document = serde_json::json!({

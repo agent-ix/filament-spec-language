@@ -98,7 +98,8 @@ pub enum InspectCause {
 }
 
 /// An inspection refusal or a bounded operation stop.
-pub enum InspectFailure<C> {
+#[derive(Debug)]
+pub enum InspectFailure<C = InspectCause> {
     /// The inspection stage refused or reached its entry limit.
     Stage(StageFailure<C>),
     /// A bounded identity or value operation stopped.

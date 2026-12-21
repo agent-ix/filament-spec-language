@@ -228,7 +228,14 @@ fn generated_relation_operation_contract_is_equal_from_package_forms() {
         "the same occurrence owns the code claim with a distinct item kind"
     );
     assert!(
-        graph.item_elements(occurrence).is_none(),
+        graph
+            .item_elements(
+                occurrence,
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
+            .expect("bounded item element selection")
+            .is_none(),
         "item_elements is ambiguous because both claim kinds share the occurrence"
     );
     let wire: Value = serde_json::from_slice(&bytes).expect("the emitted package is JSON");

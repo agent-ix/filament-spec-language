@@ -20,10 +20,6 @@ use crate::weak_memory_support::{select, Case};
 mod contracted;
 mod enabled;
 
-// Finite calibration grant for the native warning frontier alone. Strict
-// package evaluation must cover the full queue of application alternatives.
-const NATIVE_DIAGNOSTIC_WORK: u64 = 10_000_000_000_000;
-
 /// The unit whose branch `t` is `t_body` and whose branch `s` stores `y`
 /// then `x`.
 fn unit(t_body: &str) -> String {
@@ -640,6 +636,7 @@ fn with_strict_package_input<Output>(
         &bare,
         &case.documents.packages,
         ModelNormalizationLimits::default(),
+        &mut budget,
     )
     .expect("package model input");
     run(&input)
@@ -651,22 +648,6 @@ fn assert_source_and_package_shapes(
     expected: &[(&str, &str)],
     output_admission: &mut OutputAdmission,
 ) {
-    assert_shapes_with_source_work(
-        case,
-        model_name,
-        expected,
-        NATIVE_DIAGNOSTIC_WORK,
-        output_admission,
-    );
-}
-
-fn assert_shapes_with_source_work(
-    case: &Case,
-    model_name: MemoryModelName,
-    expected: &[(&str, &str)],
-    source_work: u64,
-    output_admission: &mut OutputAdmission,
-) {
     use fsl_eval::simulation::model::ModelSystem;
     use fsl_eval::simulation::protocol::{
         classify_package_accesses, Capacities, ClassificationMode, LoadBufferingShape,
@@ -676,7 +657,7 @@ fn assert_shapes_with_source_work(
     let selected = selection(model_name);
     let subject = case.subject(&selected);
     let (source, source_grant, source_applicable) =
-        case.diagnostic_terminal(|| case.subject(&selected), source_work, output_admission);
+        case.diagnostic_terminal(|| case.subject(&selected), output_admission);
     assert_eq!(source_applicable, model_name == Ra);
     let accesses = case.accesses(&selected);
     let transition = |node: &str| {
@@ -705,7 +686,9 @@ fn assert_shapes_with_source_work(
         package_subject.model.simulation.input = input.input();
         assert!(package_subject.model.simulation.source_package().is_none());
         let package_input = input.input();
-        let program = PackageProtocolProgram::new(&package_input, "SB", &selected)
+        let root = crate::route::TestRoot::new();
+        let mut ctx = root.exec();
+        let program = PackageProtocolProgram::new(&package_input, "SB", &selected, &ctx)
             .expect("package protocol program");
         let model = ModelSystem::new(
             package_subject.model.simulation.clone(),
@@ -720,6 +703,7 @@ fn assert_shapes_with_source_work(
             &subject.over,
             ClassificationMode::Contracted,
             &capacities,
+            &mut ctx,
         )
         .expect("package contracted classification");
         assert_eq!(package_accesses.shared(), accesses.shared());
@@ -737,7 +721,6 @@ fn assert_shapes_with_source_work(
                     .expect("the actual package memory selection");
                 subject
             },
-            NATIVE_DIAGNOSTIC_WORK,
             output_admission,
         );
         assert_eq!(package_applicable, source_applicable);
@@ -1412,11 +1395,10 @@ fn load_buffering_rejects_acquire_applications_before_their_effects() {
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     acquire_application_cases(|_, case, expected| {
-        assert_shapes_with_source_work(
+        assert_source_and_package_shapes(
             case,
             Ra,
             expected,
-            1_000_000_000_000,
             &mut output_admission,
         );
     });
@@ -1518,7 +1500,7 @@ fn scoped_native_settlement_keeps_original_budget_stop_and_main_fields_after_lat
             assert_reservation_denied(stream.budget_stop());
         }
         assert_eq!(
-            cancel.tripped(),
+            cancel.cause(),
             None,
             "diagnostic cancellation has no main-verdict authority"
         );
@@ -1681,7 +1663,6 @@ fn assert_scoped_native_incomplete<'scope>(
     .expect("the bounded certificate request does not stop")
     .expect("actual original request/certificate identity");
     let cancel = Cancel::new();
-    let _polls = cancel.count_charges();
     let grant = native_stream_test_grant(0);
     let owner = grant.budget(&cancel);
     let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
@@ -1692,7 +1673,6 @@ fn assert_scoped_native_incomplete<'scope>(
         &diagnostics,
         output_admission,
     );
-    let settled_charges = cancel.charges();
     assert!(previous.is_none(), "no legacy collector ran");
     assert!(output.is_none(), "denied retention yields no token");
     let prepared = outcome
@@ -1835,12 +1815,7 @@ fn assert_scoped_native_incomplete<'scope>(
     assert_eq!(item.get("load_buffering_diagnostics"), Some(&expected));
     assert!(item["record"].is_object());
     assert!(item["record"].get("load_buffering_diagnostics").is_none());
-    assert_eq!(
-        cancel.charges(),
-        settled_charges,
-        "consuming projection never polls the independently settled verdict"
-    );
-    assert_eq!(cancel.tripped(), None);
+    assert_eq!(cancel.cause(), None);
 }
 
 /// Only the diagnostic owner receives the positive value-limit grant.
@@ -1925,7 +1900,6 @@ fn assert_scoped_native_storage_token<'scope>(
     .expect("the bounded certificate request does not stop")
     .expect("actual source/package certificate request");
     let cancel = Cancel::new();
-    let _polls = cancel.count_charges();
     let grant = native_stream_test_grant(268_435_456);
     let owner = grant.budget(&cancel);
     let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
@@ -1957,7 +1931,6 @@ fn assert_scoped_native_storage_token<'scope>(
     // Comparison copies occur AFTER real production and are never treated as
     // producer completion or funded copy evidence, just as in completed_shapes.
     let endpoints = original.warnings().to_vec();
-    let settled_charges = cancel.charges();
     // Deliberate adverse CALLER withholding of the real unused token. This is
     // not a claim that this successful actual producer omitted its reservation.
     let withheld = output.take();
@@ -1989,7 +1962,6 @@ fn assert_scoped_native_storage_token<'scope>(
     };
     assert_eq!(warnings, &endpoints);
     assert_eq!(*actual, usage);
-    assert_eq!(cancel.charges(), settled_charges);
     // Restore ONLY that same still-unused original token, by MOVE. No new
     // reservation/allowance/VM is invoked and no consumed token can be reused.
     refused.3 = withheld;
@@ -2020,8 +1992,7 @@ fn assert_scoped_native_storage_token<'scope>(
             .expect("the protocol retains its canonical stream"),
         recorded,
     ));
-    assert_eq!(cancel.charges(), settled_charges);
-    assert_eq!(cancel.tripped(), None);
+    assert_eq!(cancel.cause(), None);
     // A terminal marker is a checked source link, not an absent stream.
     // Reuse this same retained record to make its link deliberately invalid.
     record.settlement =
@@ -2073,7 +2044,6 @@ fn scoped_native_raw_family_keeps_original_refusal_prefix_point_and_projection_e
     .expect("the bounded certificate request does not stop")
     .expect("actual original Source/certificate subject");
     let cancel = Cancel::new();
-    let _polls = cancel.count_charges();
     let grant = native_stream_test_grant(268_435_456);
     let owner = grant.budget(&cancel);
     let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
@@ -2129,7 +2099,6 @@ fn scoped_native_raw_family_keeps_original_refusal_prefix_point_and_projection_e
         serde_json::to_value(original.point().unwrap()).expect("actual prepared point writer");
     let usage = original.usage();
     let had_output = output.is_some();
-    let settled_charges = cancel.charges();
     owner.cancel(CancelCause::Deadline);
     drop(diagnostics);
     drop(owner);
@@ -2177,8 +2146,7 @@ fn scoped_native_raw_family_keeps_original_refusal_prefix_point_and_projection_e
         serde_json::to_value(original.1.as_ref().unwrap().as_ref().unwrap()).unwrap(),
         main
     );
-    assert_eq!(cancel.charges(), settled_charges);
-    assert_eq!(cancel.tripped(), None);
+    assert_eq!(cancel.cause(), None);
 }
 
 fn assert_native_warnings(

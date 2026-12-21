@@ -4,9 +4,9 @@
 use crate::timed_world::{self, wire_field};
 use filament_checked::key::DeclarationKey;
 use filament_checked::node::NodeKind;
-use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ModelSystem, PopulationUniverse};
 use fsl_foundation::diagnostic::Code;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use fsl_semantics::check::CheckCause;
 use fsl_semantics::model::key::object_type_node_key;
 use ix_trace_rs::trace;
@@ -100,9 +100,11 @@ fn assert_pair_actions(mut world: timed_world::World) {
             keys: vec!["n1".into(), "n2".into()],
         },
     ];
-    let system = ModelSystem::new(request, &mut crate::route::TestRoot::new().exec()).unwrap();
-    let states = system.initial_states().unwrap();
-    let actions = system.actions(&states[0]).unwrap().unwrap();
+    let root = crate::route::TestRoot::new();
+    let mut ctx = root.exec();
+    let system = ModelSystem::new(request, &mut ctx).unwrap();
+    let states = system.initial_states(&ctx).unwrap();
+    let actions = system.actions(&states[0], &mut ctx).unwrap().unwrap();
     let mut identities = actions
         .iter()
         .map(|action| {
@@ -135,7 +137,7 @@ fn qualified_pair_selects_its_checked_node_in_the_shared_world() {
         assert_eq!(root.model(), "M");
         assert_eq!(
             root.model_node(),
-            &object_type_node_key(&key("Pair")).unwrap()
+            &object_type_node_key(&key("Pair"), fixture_bounds(), fixture_storage()).unwrap()
         );
         assert_pair_actions(world);
         model["types"].as_array_mut().unwrap().reverse();
@@ -226,6 +228,8 @@ fn owner_state_uses_pair_population_and_keeps_node_reads() {
             &world.documents.packages,
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
             &key(name),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .unwrap()
         .unwrap()
@@ -300,7 +304,7 @@ fn tick_anchor_must_belong_to_the_selected_owner() {
     let source = &world.package.checker_record().time_sources()[0];
     assert_eq!(
         source.model_node,
-        object_type_node_key(&key("Pair")).unwrap()
+        object_type_node_key(&key("Pair"), fixture_bounds(), fixture_storage()).unwrap()
     );
     assert_eq!(source.tick_operation_key, Some(key("Pair/G")));
     assert!(source.tick_operation_anchor.is_some());
@@ -382,7 +386,7 @@ fn one_dense_root_covers_aliases_of_only_its_authenticated_selection() {
         assert_eq!(root.model(), "M");
         assert_eq!(
             root.model_node(),
-            &object_type_node_key(&key("Pair")).unwrap()
+            &object_type_node_key(&key("Pair"), fixture_bounds(), fixture_storage()).unwrap()
         );
         assert_eq!(root.clocks().len(), 1);
     }

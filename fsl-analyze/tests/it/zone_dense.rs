@@ -141,7 +141,6 @@ fn symmetry_permutes_each_timer_with_its_clock() {
                 fsl_replay::CertifiedItem::DeadlockFreedom,
                 CertificateCheckLimits::default(),
                 Default::default(),
-                &cancel,
             );
             request.obligation.reductions = swap().obligation_identity();
             request
@@ -403,7 +402,6 @@ fn partial_order_reduction_and_a_constraint_are_not_applied() {
                 fsl_replay::CertifiedItem::DeadlockFreedom,
                 CertificateCheckLimits::default(),
                 Default::default(),
-                &cancel,
             );
             request.obligation.reductions = por.obligation_identity();
             request
@@ -554,7 +552,6 @@ fn symmetry_admission_is_judged_before_the_search() {
                 fsl_replay::CertifiedItem::DeadlockFreedom,
                 CertificateCheckLimits::default(),
                 Default::default(),
-                &cancel,
             );
             request.obligation.reductions = swap().obligation_identity();
             request

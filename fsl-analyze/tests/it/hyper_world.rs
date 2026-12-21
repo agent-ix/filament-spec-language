@@ -51,6 +51,7 @@ use fsl_replay::{
     replay_hyper_trace_tuple, HyperCounterexample, HyperOutcome, HyperReplayRequest,
     ModelCheckLimits, ModelTraceSettlement, ReplayRefusal, DEFAULT_MAX_WITNESS_SET,
 };
+use fsl_replay_base::test_support::prelude::*;
 use fsl_route::reductions::Reductions;
 use fsl_semantics::check::{
     admit_integer_division, check_hyper_clauses, CheckCause, PackageDeclarations,
@@ -350,7 +351,12 @@ pub(crate) fn other_document(document: &[u8]) -> Vec<u8> {
 }
 
 pub(crate) fn declarations(documents: &[&[u8]], text: &str) -> PackageDeclarations {
-    let packages = fsl_model_intake::package_input(documents.iter().copied()).unwrap();
+    let fixture = FixtureContext::new();
+    let packages = fsl_model_intake::package_input(
+        documents.iter().copied(),
+        fixture.bounds(),
+        fixture.storage(),
+    ).unwrap();
     let mut declarations = shared_world::declarations(
         text,
         &UnitSource {
@@ -427,7 +433,7 @@ fn field_of(state: &ModelSimState, vault: &str, field: &str) -> i64 {
         .fields
         .get(&key(&format!("Vault/{field}")))
     {
-        Some(Value::Integer(value)) => value.to_string().parse().expect("a small value"),
+        Some(Value::Integer(value)) => value.fixture_to_string().parse().expect("a small value"),
         other => panic!("{field} is not an integer: {other:?}"),
     }
 }
@@ -817,7 +823,14 @@ impl World {
             package,
             documents: ModelDocuments {
                 document: documents[0].to_vec(),
-                packages: fsl_model_intake::package_input(documents.iter().copied()).unwrap(),
+                packages: {
+                    let fixture = FixtureContext::new();
+                    fsl_model_intake::package_input(
+                        documents.iter().copied(),
+                        fixture.bounds(),
+                        fixture.storage(),
+                    ).unwrap()
+                },
                 snapshots,
             },
             initial,
@@ -889,6 +902,7 @@ impl World {
                         &self.subject().simulation,
                         provisions.get(index).and_then(Option::as_ref),
                         alias.as_str(),
+                        &mut TestRoot::new().exec(),
                     )
                     .expect("the world's subject admits")
                 })
@@ -933,12 +947,11 @@ impl World {
                 letters: &seams,
                 matcher: &seams,
                 limits: ModelCheckLimits::default(),
-                value: UNLIMITED,
                 reductions: Reductions::default(),
                 retained: None,
                 max_depth: self.extra.max_depth,
             },
-            &Cancel::new(),
+            &mut TestRoot::with_limits(UNLIMITED, &Cancel::new()).exec(),
         )
     }
 
@@ -961,12 +974,11 @@ impl World {
                 letters: &seams,
                 matcher: &seams,
                 limits: ModelCheckLimits::default(),
-                value: UNLIMITED,
                 reductions,
                 retained: None,
                 max_depth: self.extra.max_depth,
             },
-            &Cancel::new(),
+            &mut TestRoot::with_limits(UNLIMITED, &Cancel::new()).exec(),
         )
     }
 
@@ -977,11 +989,11 @@ impl World {
         seed: Option<u64>,
         cancel: &Cancel,
     ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
-        self.run_single_metered(limits, seed, UNLIMITED, cancel)
+        self.run_single_bounded(limits, seed, UNLIMITED, cancel)
     }
 
     /// [`Self::run_single`] with the evaluation value limits `value`.
-    pub(crate) fn run_single_metered(
+    pub(crate) fn run_single_bounded(
         &self,
         limits: ModelCheckLimits,
         seed: Option<u64>,
@@ -1006,10 +1018,9 @@ impl World {
                 limits,
                 max_depth: self.extra.max_depth,
                 seed,
-                value,
             },
             &mut output_owner,
-            cancel,
+            &mut TestRoot::with_limits(value, cancel).exec(),
         )
     }
 
@@ -1049,10 +1060,9 @@ impl World {
                 limits,
                 max_depth: self.extra.max_depth,
                 seed,
-                value: UNLIMITED,
             },
             &mut output_owner,
-            &Cancel::new(),
+            &mut TestRoot::with_limits(UNLIMITED, &Cancel::new()).exec(),
         )
     }
 
@@ -1073,11 +1083,10 @@ impl World {
                 matcher: &seams,
                 limits: ModelCheckLimits::default(),
                 max_depth: self.extra.max_depth,
-                value: UNLIMITED,
                 reductions: Reductions::default(),
                 retained: Some(retained),
             },
-            &Cancel::new(),
+            &mut TestRoot::with_limits(UNLIMITED, &Cancel::new()).exec(),
         )
     }
 
@@ -1101,11 +1110,10 @@ impl World {
                 matcher,
                 limits,
                 max_depth: self.extra.max_depth,
-                value: UNLIMITED,
                 reductions: Reductions::default(),
                 retained: None,
             },
-            cancel,
+            &mut TestRoot::with_limits(UNLIMITED, cancel).exec(),
         )
     }
 
@@ -1179,6 +1187,7 @@ impl HyperLetters for Seams<'_> {
             &self.world.package,
             &self.world.extra.evaluator_clause,
             self.per_trace(),
+            ctx,
         )
         .map_err(|_| AtomStop::Fault(InternalFault::new("hyper-world", "letters-admit")))?
         .atom(atom, instance, states, ctx)
@@ -1406,13 +1415,12 @@ impl World {
             matcher: (!self.extra.clause.mu_universal().is_empty())
                 .then_some(&seams as &dyn StepMatch),
             max_automaton_states: u64::MAX,
-            ctx: &mut exec,
             copy_swap: None,
             key_generators: Vec::new(),
             constraint: None,
-        })
+        }, &exec)
         .expect("the negated body translates");
-        product.start().expect("the initial states read");
+        product.start(&mut exec).expect("the initial states read");
         let exploration = retain(
             &product,
             ExplorationLimits {
@@ -1422,6 +1430,7 @@ impl World {
             IdentityLimits::default(),
             None,
             || false,
+            &mut exec,
         )
         .expect("the keys encode");
         let states: Vec<_> = exploration
@@ -1432,7 +1441,7 @@ impl World {
             .map(|(index, _)| {
                 exploration
                     .graph
-                    .state_at(&product, ProductStateId::from_index(index))
+                    .state_at(&product, ProductStateId::from_index(index), &exec)
                     .expect("the retained product path replays")
             })
             .collect();
@@ -1492,10 +1501,9 @@ impl World {
                 .then_some(&seams as &dyn StepMatch),
             max_automaton_states: u64::MAX,
             max_witness_set: u64::MAX,
-            ctx: &mut exec,
-        })
+        }, &exec)
         .expect("the body translates to a safety automaton");
-        product.start().expect("the initial states read");
+        product.start(&mut exec).expect("the initial states read");
         let exploration = retain(
             &product,
             ExplorationLimits {
@@ -1505,6 +1513,7 @@ impl World {
             IdentityLimits::default(),
             None,
             || false,
+            &mut exec,
         )
         .expect("the keys encode");
         let states = exploration
@@ -1515,7 +1524,7 @@ impl World {
             .map(|(index, _)| {
                 exploration
                     .graph
-                    .state_at(&product, ProductStateId::from_index(index))
+                    .state_at(&product, ProductStateId::from_index(index), &exec)
                     .expect("the retained product path replays")
             })
             .collect();

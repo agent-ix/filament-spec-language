@@ -123,10 +123,9 @@ pub(super) fn item<'a>(
             ) {
                 Ok(run) => std::sync::Mutex::new(run),
                 Err(_) => {
-                    return EngineReport::Refused(Refusal::Failed(CatalogCode::new(
-                        "runtime_invariant",
-                        "established-invariant-broken",
-                    )))
+                    return EngineReport::Refused(Refusal::Incomplete(
+                        fsl_replay::IncompleteCause::ResourceExhausted,
+                    ));
                 }
             };
             let record_fields: Vec<_> = expression
@@ -383,19 +382,37 @@ pub(super) fn item<'a>(
                         if !aligned {
                             return FiniteTupleOutcome::Incomplete;
                         }
-                        let Some(evaluation) = package
-                            .evaluate(
-                                &expression,
-                                arguments,
-                                &ObjectEnvironment::default(),
-                                &mut exec,
-                            )
-                            .ok()
-                        else {
-                            if let Err(record) = exec.poll() {
-                                stop_cause = Some(crate::analyze::stop_cause(&record));
+                        let evaluation = match package.evaluate(
+                            &expression,
+                            arguments,
+                            &ObjectEnvironment::default(),
+                            &mut exec,
+                        ) {
+                            Ok(evaluation) => evaluation,
+                            Err(failure) => {
+                                let cause = match failure {
+                                    filament_eval::CallFailure::Cancelled(source) => {
+                                        fsl_replay::IncompleteCause::Cancelled { source }
+                                    }
+                                    filament_eval::CallFailure::Supplied(stop) => {
+                                        match stop.cause {
+                                            filament_semantic_value::supplied_stop::SuppliedCause::Cancelled(source) => {
+                                                fsl_replay::IncompleteCause::Cancelled { source }
+                                            }
+                                            _ => fsl_replay::IncompleteCause::ResourceExhausted,
+                                        }
+                                    }
+                                    filament_eval::CallFailure::Storage { .. } => {
+                                        fsl_replay::IncompleteCause::ResourceExhausted
+                                    }
+                                    _ => match exec.poll() {
+                                        Ok(()) => fsl_replay::IncompleteCause::ResourceExhausted,
+                                        Err(record) => crate::analyze::stop_cause(&record),
+                                    },
+                                };
+                                stop_cause = Some(cause);
+                                return FiniteTupleOutcome::Incomplete;
                             }
-                            return FiniteTupleOutcome::Incomplete;
                         };
                         match evaluation.outcome {
                             filament_eval::FamilyOutcome::Evaluated(

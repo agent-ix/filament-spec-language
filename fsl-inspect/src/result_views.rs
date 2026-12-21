@@ -50,12 +50,12 @@ pub(crate) fn outcome_view<'a>(
     cancel: &Cancel,
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
-) -> Result<OutcomeView<'a>, crate::InspectFailure> {
+) -> Result<OutcomeView<'a>, crate::InspectFailure<InspectCause>> {
     check_cancel(cancel)?;
     if occurrence_keys.len() != document.diagnostics().len() {
         return Err(StageFailure::Refused(InspectCause::IncompatibleSelection {
             selector: String::from("outcome"),
-        }));
+        }).into());
     }
     let mut projected = Vec::with_capacity(occurrence_keys.len());
     for (index, (diagnostic, occurrence_key)) in document
@@ -87,26 +87,26 @@ pub(crate) fn outcome_view<'a>(
                 if occurrence != &key.render(bounds, storage)? {
                     return Err(StageFailure::Refused(InspectCause::IncompatibleSelection {
                         selector: String::from("outcome occurrence identity mismatch"),
-                    }));
+                    }).into());
                 }
                 let Some(emission) = emission else {
                     return Err(StageFailure::Refused(InspectCause::SourceCorrespondence {
                         selector: key.render(bounds, storage)?,
-                    }));
+                    }).into());
                 };
                 match Emission::source_map(emission).regions(key) {
                     Some(regions) => regions.to_vec(),
                     None => {
                         return Err(StageFailure::Refused(InspectCause::SourceCorrespondence {
                             selector: key.render(bounds, storage)?,
-                        }));
+                        }).into());
                     }
                 }
             }
             (Some(fsl_replay::OutcomeLocus::Occurrence { occurrence }), None) => {
                 return Err(StageFailure::Refused(InspectCause::SourceCorrespondence {
                     selector: occurrence.clone(),
-                }));
+                }).into());
             }
             (Some(fsl_replay::OutcomeLocus::Artifact { .. }), None)
             | (Some(fsl_replay::OutcomeLocus::Located { .. }), None)
@@ -123,7 +123,7 @@ pub(crate) fn outcome_view<'a>(
             | (None, Some(_)) => {
                 return Err(StageFailure::Refused(InspectCause::IncompatibleSelection {
                     selector: String::from("outcome occurrence key does not match its typed locus"),
-                }));
+                }).into());
             }
         };
         for _ in &regions {
@@ -192,12 +192,21 @@ pub(crate) fn counterexample_view<'a>(
     certification: Option<fsl_replay::Certification>,
     budget: &mut EntryBudget,
     cancel: &Cancel,
-) -> Result<CounterexampleView<'a>, StageFailure<InspectCause>> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<CounterexampleView<'a>, crate::InspectFailure<InspectCause>> {
     check_cancel(cancel)?;
     let mut named = Vec::with_capacity(assignments.len());
     for assignment in assignments {
+        let parameter: String = fsl_foundation::node_wire::node_key_to_text(
+            &assignment.parameter,
+            bounds,
+            storage,
+        )?
+        .as_str()
+        .into();
         if !budget.admit(cancel, || {
-            OmittedEntry::named("assignment", assignment.parameter.to_string())
+            OmittedEntry::named("assignment", parameter)
         })? {
             continue;
         }
@@ -209,7 +218,7 @@ pub(crate) fn counterexample_view<'a>(
         else {
             return Err(StageFailure::Refused(InspectCause::IncompatibleSelection {
                 selector: String::from("counterexample"),
-            }));
+            }).into());
         };
         named.push(AssignmentView {
             parameter: name.as_str(),

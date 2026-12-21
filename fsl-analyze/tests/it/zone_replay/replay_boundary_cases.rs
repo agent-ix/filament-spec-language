@@ -13,7 +13,7 @@ fn a_timed_witness_requires_a_delay_on_each_transition() {
     let witness = returned(&world);
     assert_eq!(operations(&witness), ["send", "timeout", "reply"]);
     for index in 0..witness.prefix.len() {
-        let mut changed = witness.clone();
+        let mut changed = witness.fixture_copy();
         changed.prefix[index].delay = None;
         let (refusal, code) = super::refusal(replay(&world, &changed));
         assert_eq!(
@@ -96,7 +96,7 @@ fn timed_replay_rederives_the_native_claim_over_a_genuine_late_reply() {
 fn rational_delays_on_opposite_sides_of_the_guard_name_distinct_refusals() {
     let world = rpc(3);
     let witness = returned(&world);
-    let mut before = witness.clone();
+    let mut before = witness.fixture_copy();
     before.prefix[1].delay = Some(exact(2_999_999, 1_000_000));
     let (refusal, code) = super::refusal(replay(&world, &before));
     assert!(
@@ -125,7 +125,7 @@ fn a_formula_witness_cannot_gain_a_final_delay_even_when_it_is_zero() {
     assert_eq!(witness.kind, CounterexampleKind::Formula);
     assert!(witness.final_delay.is_none());
     for delay in [whole(0), exact(1, 2)] {
-        let mut changed = witness.clone();
+        let mut changed = witness.fixture_copy();
         changed.final_delay = Some(delay);
         let (refusal, code) = super::refusal(replay(&world, &changed));
         assert_eq!(refusal, ModelTraceRefusal::StrayFinalDelay);

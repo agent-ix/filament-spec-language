@@ -545,12 +545,14 @@ fn a_reproduced_input_counterexample_is_a_successful_replay() {
         "{row}"
     );
     let sources = fsl_command::render_sources(result.sources());
+    let render_context = fsl_replay::test_support::FixtureContext::new();
     let json = render_outcome(
         outcome,
         RenderForm::Json,
         &sources,
         fsl_replay::RenderLimits::default(),
-        &filament_exact::Cancel::new(),
+        render_context.bounds(),
+        render_context.storage(),
     )
     .expect("public JSON outcome renders");
     let document: Value = serde_json::from_slice(json.value().bytes()).unwrap();
@@ -562,7 +564,8 @@ fn a_reproduced_input_counterexample_is_a_successful_replay() {
         RenderForm::Text,
         &sources,
         fsl_replay::RenderLimits::default(),
-        &filament_exact::Cancel::new(),
+        render_context.bounds(),
+        render_context.storage(),
     )
     .expect("public text outcome renders");
     let mut lines = text.value().as_str().lines();

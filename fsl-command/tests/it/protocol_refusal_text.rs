@@ -4,7 +4,6 @@
 
 use std::path::Path;
 
-use filament_exact::Cancel;
 use fsl_command::command;
 use fsl_inspect::{render_outcome, RenderForm, RenderSources};
 use fsl_replay::{spine::CompileRefusal, RenderLimits};
@@ -73,12 +72,14 @@ fn a_protocol_slot_refusal_renders_its_declared_subject_and_location() {
     assert_eq!((region.start(), region.end()), (start, end));
 
     let document = error.outcome_document();
+    let render_context = fsl_replay::test_support::FixtureContext::new();
     let rendered = render_outcome(
         &document,
         RenderForm::Text,
         &RenderSources::from_sources(error.sources().as_slice().to_vec()),
         RenderLimits::default(),
-        &Cancel::new(),
+        render_context.bounds(),
+        render_context.storage(),
     )
     .expect("the refusal renders")
     .value()
@@ -194,12 +195,14 @@ fn an_undeclared_owner_refusal_renders_its_name_and_location() {
 
 fn render_refusal(error: &command::RunError) -> String {
     let document = error.outcome_document();
+    let render_context = fsl_replay::test_support::FixtureContext::new();
     render_outcome(
         &document,
         RenderForm::Text,
         &RenderSources::from_sources(error.sources().as_slice().to_vec()),
         RenderLimits::default(),
-        &Cancel::new(),
+        render_context.bounds(),
+        render_context.storage(),
     )
     .expect("the refusal renders")
     .value()

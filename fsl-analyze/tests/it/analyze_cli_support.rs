@@ -23,7 +23,7 @@ pub(crate) fn output_admission_for_limits(
     limits: &fsl_analyze::analyze::AnalyzeLimits,
 ) -> fsl_foundation::budget::OutputAdmission {
     fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 1 << 40,
+        work_units: limits.subject.emit.projected_nodes,
         output_bytes: limits.subject.emit.output_bytes,
     })
 }
@@ -740,7 +740,7 @@ pub(crate) fn native_with_search_controls_cancel(
         &[package.checker_record().source().clone()],
         &binding,
         &limits,
-        &mut crate::route::TestRoot::with_limits(limits.value, &filament_exact::Cancel::new()).exec(),
+        &mut crate::route::TestRoot::with_limits(limits.value, cancel).exec(),
     );
     settle_run(
         AnalyzeRun {

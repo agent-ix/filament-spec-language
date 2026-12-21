@@ -2346,6 +2346,7 @@ fn the_package_and_node_views_keep_the_selected_model_and_claim_records() {
         .into_value();
     let sources = RenderSources::from_sources(emitted.sources().iter().cloned());
     let package = checked.package();
+    let render_context = fsl_replay::test_support::FixtureContext::new().with_cancel(cancel.clone());
     let query = |view: &str, subject: &str| {
         let request = serde_json::json!({
             "format": "view-request/1",
@@ -2360,7 +2361,13 @@ fn the_package_and_node_views_keep_the_selected_model_and_claim_records() {
         });
         let bound = ViewDocument::from_bytes(request.to_string().as_bytes())
             .expect("the request reads")
-            .bind("workflow", package, emitted.emission())
+            .bind(
+                "workflow",
+                package,
+                emitted.emission(),
+                render_context.bounds(),
+                render_context.storage(),
+            )
             .expect("the request binds");
         query_view(
             bound.subject,
@@ -2369,6 +2376,8 @@ fn the_package_and_node_views_keep_the_selected_model_and_claim_records() {
             InspectLimits::default(),
             fsl_replay::RenderLimits::default(),
             &cancel,
+            render_context.bounds(),
+            render_context.storage(),
         )
         .expect("the query succeeds")
         .into_value()
@@ -2408,7 +2417,13 @@ fn the_package_and_node_views_keep_the_selected_model_and_claim_records() {
 
     let (key, _) = requirements.iter().next().expect("a requirement");
     let node = key.node().clone();
-    let result = query("node", &node.to_string());
+    let node_text = fsl_foundation::node_wire::node_key_to_text(
+        &node,
+        render_context.bounds(),
+        render_context.storage(),
+    )
+    .expect("the node selector renders");
+    let result = query("node", node_text.as_str());
     assert!(
         result.regions.contains_key(&node),
         "regions are keyed by the node"

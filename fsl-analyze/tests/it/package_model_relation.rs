@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-940: HP-1 analysis and independent checking from package bytes alone.
 
-use filament_exact::Cancel;
+use crate::route::TestRoot;
 use fsl_analyze::model_check::{
     check_model_relation_input, ModelRelationInput, ModelRelationOutcome,
 };
-use crate::route::TestRoot;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelRelationDescriptor, ModelSimulationRequest, PackageModelInput,
@@ -16,6 +15,7 @@ use fsl_replay::{
     check_model_relation_closure, ModelCheckLimits, ModelRelationClosureRequest, ProductClosure,
     ProductClosureCheck, ProductClosureRefusal,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_origin, fixture_storage};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::ObservationLimits;
 use ix_trace_rs::trace;
@@ -84,8 +84,12 @@ pub(super) fn assert_tuple_evaluator_parity(
                 .expect("model fixture")
         })
         .collect();
-    let packages = fsl_model_intake::package_input(model_documents.iter().map(Vec::as_slice))
-        .expect("model fixtures admit");
+    let packages = fsl_model_intake::package_input(
+        model_documents.iter().map(Vec::as_slice),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("model fixtures admit");
     let snapshots: fsl_semantics::model::observation::DocumentProvision = request["request"]
         ["documents"]
         .as_array()
@@ -113,7 +117,10 @@ pub(super) fn assert_tuple_evaluator_parity(
     .expect("identities admit");
     let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json")))
         .ok()
-        .map(|bytes| ReadEqualityRows::read(&bytes, &admitted).expect("equality admits"));
+        .map(|bytes| {
+            ReadEqualityRows::read(&bytes, &admitted, fixture_bounds(), fixture_storage())
+                .expect("equality admits")
+        });
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
@@ -126,12 +133,18 @@ pub(super) fn assert_tuple_evaluator_parity(
     let source = compiled.checked();
     let relation = &source.checked().step_relations()[0];
     let descriptor =
-        ModelRelationDescriptor::of_source(source, relation).expect("source descriptor");
+        ModelRelationDescriptor::of_source(source, relation, fixture_bounds(), fixture_storage())
+            .expect("source descriptor");
     let form = bare
-        .model_relation_form(&bare.claim_name(relation.name()).expect("claim"))
+        .model_relation_form(
+            &bare.claim_name(relation.name()).expect("claim"),
+            fixture_bounds(),
+            fixture_storage(),
+        )
         .expect("package relation form");
     let package_descriptor =
-        ModelRelationDescriptor::of_package(&bare, &form).expect("package descriptor");
+        ModelRelationDescriptor::of_package(&bare, &form, fixture_bounds(), fixture_storage())
+            .expect("package descriptor");
     let selection = fsl_analyze::analyze::document::SubjectSelection::default_over(&snapshots);
     let binding = selection.binding(&packages, &snapshots);
     let simulation = ModelSimulationRequest {
@@ -152,14 +165,18 @@ pub(super) fn assert_tuple_evaluator_parity(
     let systems: Vec<_> = descriptor
         .execution_aliases()
         .iter()
-        .map(|alias| ModelSystem::for_alias(simulation.clone(), alias).expect("execution system"))
+        .map(|alias| {
+            ModelSystem::for_alias(simulation.clone(), alias, &mut TestRoot::new().exec())
+                .expect("execution system")
+        })
         .collect();
     assert_eq!(systems.len(), 2, "the fixture has two labelled executions");
     let edges: Vec<Vec<_>> = systems
         .iter()
         .zip(descriptor.executions())
         .map(|(system, (_, operation))| {
-            let mut exec = crate::route::TestRoot::new().exec();
+            let root = TestRoot::new();
+            let mut exec = root.exec();
             let operation = fsl_semantics::model::operation::operation_text(operation)
                 .expect("checked operation identity encodes");
             let operation = operation.as_str();
@@ -188,22 +205,30 @@ pub(super) fn assert_tuple_evaluator_parity(
     for left in &edges[0] {
         for right in &edges[1] {
             let chosen = [left, right];
+            let root = TestRoot::new();
+            let mut exec = root.exec();
             let pre: Vec<_> = chosen
                 .iter()
                 .zip(&systems)
-                .map(|(edge, system)| system.observe(edge.0.state()).expect("pre observation"))
+                .map(|(edge, system)| {
+                    system
+                        .observe(edge.0.state(), &exec)
+                        .expect("pre observation")
+                })
                 .collect();
             let post: Vec<_> = chosen
                 .iter()
                 .zip(&systems)
-                .map(|(edge, system)| system.observe(edge.2.state()).expect("post observation"))
+                .map(|(edge, system)| {
+                    system
+                        .observe(edge.2.state(), &exec)
+                        .expect("post observation")
+                })
                 .collect();
             let transitions: Vec<_> = chosen.iter().map(|edge| &edge.1.transition).collect();
             let results: Vec<_> = chosen.iter().map(|edge| edge.1.result.as_deref()).collect();
             let before: Vec<_> = pre.iter().map(|value| value.environment()).collect();
             let after: Vec<_> = post.iter().map(|value| value.environment()).collect();
-            let root = TestRoot::new();
-            let mut exec = root.exec();
             let expected = source
                 .evaluate_model_relation(
                     &descriptor,
@@ -393,7 +418,10 @@ fn hp1_package_checker_accepts_and_refuses_tampering_without_source() {
     .expect("identity witness admits");
     let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json")))
         .ok()
-        .map(|bytes| ReadEqualityRows::read(&bytes, &admitted).expect("equality witness admits"));
+        .map(|bytes| {
+            ReadEqualityRows::read(&bytes, &admitted, fixture_bounds(), fixture_storage())
+                .expect("equality witness admits")
+        });
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
@@ -405,12 +433,18 @@ fn hp1_package_checker_accepts_and_refuses_tampering_without_source() {
         .expect("supply joins");
     let selected = bare.claim_name("Det").expect("the admitted claim name");
     let form = bare
-        .model_relation_form(&selected)
+        .model_relation_form(&selected, fixture_bounds(), fixture_storage())
         .expect("HP-1 form selects");
     let relation =
-        ModelRelationDescriptor::of_package(&bare, &form).expect("execution descriptor projects");
-    let input = PackageModelInput::of(&bare, &packages, ModelNormalizationLimits::default())
-        .expect("package model input");
+        ModelRelationDescriptor::of_package(&bare, &form, fixture_bounds(), fixture_storage())
+            .expect("execution descriptor projects");
+    let input = PackageModelInput::of(
+        &bare,
+        &packages,
+        ModelNormalizationLimits::default(),
+        &mut budget,
+    )
+    .expect("package model input");
     let subject = ModelSubject {
         simulation: ModelSimulationRequest {
             input: input.input(),
@@ -444,14 +478,13 @@ fn hp1_package_checker_accepts_and_refuses_tampering_without_source() {
                 .iter()
                 .map(|subject| ModelSubject {
                     simulation: subject.simulation.clone(),
-                    proof_bounds: subject.proof_bounds.clone(),
+                    proof_bounds: Vec::new(),
                 })
                 .collect(),
             limits: ModelCheckLimits::default(),
             max_depth: None,
-            value: crate::route::value_limits(),
         },
-        &Cancel::new(),
+        &mut root.exec(),
     )
     .expect("package EN-1 admits");
     let ModelRelationOutcome::Holds { certificate, stats } = outcome else {
@@ -463,17 +496,15 @@ fn hp1_package_checker_accepts_and_refuses_tampering_without_source() {
             subjects: subjects
                 .iter()
                 .map(|subject| {
-                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                    fsl_replay::checked_subject(&subject.simulation, Vec::new())
                         .expect("the subject retains its admitted package owner")
                 })
                 .collect(),
             claim: filament_semantic_value::provenance::OccurrenceKey::new(
-                bare.node_key(&selected.declaration)
+                bare.node_key(&selected.declaration, fixture_bounds(), fixture_storage())
+                    .expect("bounded node key")
                     .expect("the selected relation key"),
-                filament_exact::Origin::new(
-                    filament_exact::Role::new("claim"),
-                    selected.occurrence.ordinal,
-                ),
+                fixture_origin("claim", selected.occurrence.ordinal),
             ),
             position_limit: u64::MAX,
         },
@@ -483,8 +514,9 @@ fn hp1_package_checker_accepts_and_refuses_tampering_without_source() {
             max_relation_tuples: allowance,
             ..ModelCheckLimits::default()
         };
-        let result = check_model_relation_closure(&request, &certificate, &limits, &mut root.exec())
-            .expect("checker reconstructs from package inputs");
+        let result =
+            check_model_relation_closure(&request, &certificate, &limits, &mut root.exec())
+                .expect("checker reconstructs from package inputs");
         if allowance == 64 {
             assert!(matches!(result, ProductClosureCheck::Accepted));
         } else {
@@ -594,7 +626,8 @@ fn ordered_handoff_with_body(
     if let Some(other) = &other {
         documents.push(other);
     }
-    let packages = fsl_model_intake::package_input(documents).expect("domain packages admit");
+    let packages = fsl_model_intake::package_input(documents, fixture_bounds(), fixture_storage())
+        .expect("domain packages admit");
     let (members, bytes) = package_selection(ws, &request["request"]);
     (members, bytes, packages)
 }
@@ -746,9 +779,14 @@ fn hp1_package_model_scope_preserves_original_document_refusals() {
     let input = ModelCheckInput::source(compiled.checked());
     let whole = StateModel::new(
         input.model_inputs(),
-        input.types,
+        input
+            .types
+            .checked_copy(fixture_bounds(), fixture_storage())
+            .expect("fixture type environment copy"),
         &packages,
         ModelNormalizationLimits::default(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("selected models normalize");
     let original = std::fs::read(ws.path("snapshot-0.json")).expect("original snapshot");
@@ -815,7 +853,13 @@ fn hp1_package_model_scope_preserves_original_document_refusals() {
     for (case, bytes, limits, cause) in cases {
         let provision = DocumentProvision::from([(reference.clone(), bytes)]);
         let expected = whole
-            .admit_initial(&provision, &reference, limits)
+            .admit_initial(
+                &provision,
+                &reference,
+                limits,
+                fixture_bounds(),
+                fixture_storage(),
+            )
             .expect_err("original document must refuse");
         let AdmissionFailure::Refused(record) = &expected else {
             panic!("{case}: expected refusal: {expected:?}");
@@ -848,6 +892,7 @@ fn hp1_package_model_scope_preserves_original_document_refusals() {
                     },
                 },
                 identity,
+                &mut TestRoot::new().exec(),
             )
             .err()
             .expect("scoped admission must refuse");
@@ -889,10 +934,16 @@ fn assert_declaration_order_and_distinct_aliases(separate_models: bool) {
             &source_read
                 .claim_name("Ordered")
                 .expect("source occurrence"),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("source form");
     let package = bare
-        .model_relation_form(&bare.claim_name("Ordered").expect("package occurrence"))
+        .model_relation_form(
+            &bare.claim_name("Ordered").expect("package occurrence"),
+            fixture_bounds(),
+            fixture_storage(),
+        )
         .expect("package form");
     assert_eq!(source, package);
     use filament_checked::model::observation::Observation;
@@ -1163,7 +1214,11 @@ fn hp1_package_bad_order_evidence_refuses_but_legacy_absence_is_item_local() {
     .expect("legacy four-member package still admits");
     let bare = BarePackage::new(&admitted);
     assert!(matches!(
-        bare.model_relation_form(&bare.claim_name("Ordered").expect("legacy claim")),
+        bare.model_relation_form(
+            &bare.claim_name("Ordered").expect("legacy claim"),
+            fixture_bounds(),
+            fixture_storage()
+        ),
         Err(fsl_package::ModelRelationFormRefusal::MissingSubjectDeclarationOrder { .. })
     ));
     ws.write(&format!("{HANDOFF}/checked-package.json"), &bytes);
@@ -1214,7 +1269,7 @@ fn hp1_package_ambiguous_model_read_fails_only_its_item() {
         .expect("the ambiguous claim is named");
     assert!(
         matches!(
-            bare.model_relation_form(&selected),
+            bare.model_relation_form(&selected, fixture_bounds(), fixture_storage()),
             Err(fsl_package::ModelRelationFormRefusal::MalformedNode { .. })
         ),
         "the admitted expression has no unique execution owner"
