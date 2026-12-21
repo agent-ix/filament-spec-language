@@ -8,7 +8,6 @@ use std::collections::BTreeMap;
 
 use filament_exact::{Integer, Value, ValueLimits};
 use fsl_foundation::SourceIdentity;
-use fsl_replay_base::test_support::prelude::*;
 use fsl_replay::{
     call_site, replay_value_parity, CanonicalAssignment, DependencyInput, EnvelopeSource,
     Identifier, NoPayload, ProfileSelection, QualifiedName, ReplayLimits, ReplayRequest,
@@ -16,6 +15,7 @@ use fsl_replay::{
     ValueClaim, ValueParityResult, WitnessEnvelope, WitnessValue,
 };
 use fsl_replay::{ReplayTargetMembers, WitnessPacket};
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -72,7 +72,12 @@ fn a_unit_whose_lock_selects_profiles_replays_with_an_empty_selection_list() {
         &fsl_cst::ParserContext::new(),
         source_identity(),
         fsl_replay::CallSiteUnit::new("fixture".to_owned(), "uc.native", source.as_bytes()),
-        &fsl_model_intake::package_input([document]).expect("fixture model packages admit"),
+        &fsl_model_intake::package_input(
+            [document],
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("fixture model packages admit"),
         &DependencyInput::default(),
         &fsl_replay::RequestClocks::default(),
         &inc(),

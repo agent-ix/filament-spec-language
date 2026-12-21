@@ -997,7 +997,7 @@ pub(crate) fn try_assemble_units(
     documents: &[&[u8]],
 ) -> Result<PackageDeclarations, fsl_semantics::check::AssemblyRefusal> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    
+
     use fsl_semantics::check::AssemblyLimits;
 
     let units: Vec<_> = units
@@ -1022,12 +1022,9 @@ pub(crate) fn try_assemble_units(
         .iter()
         .map(|(_, unit)| unit.selections().models.as_slice())
         .collect();
-    let selected = crate::kernel::admit_units(
-        &selections,
-        &packages,
-        ModelNormalizationLimits::default(),
-    )
-    .expect("each unit's model selection admits");
+    let selected =
+        crate::kernel::admit_units(&selections, &packages, ModelNormalizationLimits::default())
+            .expect("each unit's model selection admits");
     crate::kernel::assemble_units(
         crate::TEST_PACKAGE_NAME.to_owned(),
         units,

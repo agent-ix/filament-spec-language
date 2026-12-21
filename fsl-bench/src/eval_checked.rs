@@ -18,6 +18,15 @@ pub struct GeneratedProgram {
     pub argument: Option<CallArgument>,
 }
 
+/// Failure while admitting a generated argument or running its checked call.
+#[derive(Debug)]
+pub enum EvalCheckedError {
+    /// Copying a generated value reached its route bound.
+    Stop(filament_exact::Stop),
+    /// The replay spine refused the call.
+    Run(Box<fsl_replay::spine::RunRefusal>),
+}
+
 /// Build a small program from fuzzer input. All constants are bounded before
 /// being embedded in the source or argument.
 #[implements("FR-100-AC-24")]
@@ -136,10 +145,25 @@ pub fn from_bytes(data: &[u8]) -> GeneratedProgram {
 
 /// Run a generated function through `fsl_replay::spine::run`.
 #[implements("FR-100-AC-24")]
-pub fn run(input: &GeneratedProgram) -> Result<CallOutcome, Box<fsl_replay::spine::RunRefusal>> {
+pub fn run(input: &GeneratedProgram) -> Result<CallOutcome, EvalCheckedError> {
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let storage = crate::route::builder();
+    let arguments = input
+        .argument
+        .as_ref()
+        .map(|argument| {
+            Ok(CallArgument {
+                parameter: argument.parameter.clone(),
+                value: argument
+                    .value
+                    .checked_copy(&bounds, &storage)
+                    .map_err(EvalCheckedError::Stop)?,
+            })
+        })
+        .transpose()?;
     let call = Call::new(
         "generated".to_owned(),
-        input.argument.clone().into_iter().collect(),
+        arguments.into_iter().collect(),
         crate::world::AMPLE,
         Default::default(),
     );
@@ -158,6 +182,7 @@ pub fn run(input: &GeneratedProgram) -> Result<CallOutcome, Box<fsl_replay::spin
         &Cancel::new(),
     ))
     .map(|execution| execution.outcome)
+    .map_err(EvalCheckedError::Run)
 }
 
 #[cfg(test)]
@@ -169,7 +194,8 @@ mod tests {
     #[test]
     fn a_generated_program_runs_to_an_outcome() {
         for selector in 0..10 {
-            let outcome = super::run(&super::from_bytes(&[7, selector]))
+            let input = super::from_bytes(&[7, selector]);
+            let outcome = super::run(&input)
                 .unwrap_or_else(|error| panic!("selector {selector}: {error:?}"));
             assert!(
                 matches!(outcome, fsl_replay::spine::CallOutcome::Completed(_)),
@@ -224,11 +250,14 @@ mod tests {
         let mut input = super::from_bytes(&[0, 0]);
         input.source = input.source.replace("x + 1", "x div x");
         match super::run(&input) {
-            Err(refusal) => assert_ne!(
+            Err(super::EvalCheckedError::Run(refusal)) => assert_ne!(
                 refusal.code(),
                 fsl_foundation::Code::RuntimeInvariant,
                 "a possibly-zero divisor is a typed refusal"
             ),
+            Err(super::EvalCheckedError::Stop(stop)) => {
+                panic!("bounded generated argument stopped: {stop:?}")
+            }
             Ok(
                 fsl_replay::spine::CallOutcome::Refused(_)
                 | fsl_replay::spine::CallOutcome::Undefined { .. },

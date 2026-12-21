@@ -110,7 +110,7 @@ fn graph_type(graph: &SourceCheckedGraph, key: NodeKey) -> ValueType {
                     fixture.bounds(),
                     fixture.storage(),
                 )
-                    .expect("nonempty integer range"),
+                .expect("nonempty integer range"),
             )
         }
         _ => panic!("an integer bound names an integer type node"),
@@ -148,15 +148,22 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
         fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the model is admitted");
-    let graph =
-        PackageDeclarations::assemble(source_ref, "fixture".to_owned(), unit, models, Vec::new())
-            .expect("the unit assembles")
-            .check(
-                CheckMode::Linked,
-                CheckingLimits::default(),
-                &fsl_eval::value::S6aRewardEvaluator,
-            )
-            .expect("the unit checks");
+    let graph = PackageDeclarations::assemble(
+        source_ref,
+        "fixture".to_owned(),
+        unit,
+        models,
+        Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the unit assembles")
+    .check(
+        CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+    )
+    .expect("the unit checks");
     let items = items_from_requirements(graph.requirements(), &Registry::new(), None);
     for (index, expected) in [(19, interval(0, 10)), (20, ValueType::Integer)] {
         let mut pending = vec![graph

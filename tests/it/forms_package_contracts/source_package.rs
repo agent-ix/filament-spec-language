@@ -27,6 +27,8 @@ fn check(declarations: &str) -> SourceCheckedGraph {
         forms,
         Vec::new(),
         Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("real package assembly")
     .check(

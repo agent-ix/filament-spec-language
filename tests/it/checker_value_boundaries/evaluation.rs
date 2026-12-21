@@ -6,7 +6,7 @@ use filament_exact::{Outcome, Value, ValueType};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_replay::spine::DependencyInput;
-use fsl_replay_base::test_support::prelude::fixture_integer_value;
+use fsl_replay_base::test_support::prelude::{fixture_integer_value, FixtureContext};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -151,7 +151,10 @@ fn recursively_built_record_values_compare_clone_and_drop_at_real_depth() {
             length += 1;
         }
         assert_eq!(length,100_000);
-        let cloned = value.clone();
+        let fixture = FixtureContext::new();
+        let cloned = value
+            .checked_copy(fixture.bounds(), fixture.storage())
+            .expect("the fixture bound copies the recursively built value");
         let equal = fsl_eval::simulation::test_route::with_ctx(|ctx| filament_exact::planned_equality(&value,&cloned,ctx.bounds(),ctx.builder()));
         assert!(matches!(equal,Outcome::Completed(true)));
         drop(cloned);

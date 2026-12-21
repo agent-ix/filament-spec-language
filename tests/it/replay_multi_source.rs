@@ -11,13 +11,13 @@ use fsl_foundation::SourceIdentity;
 use fsl_model_intake::package_input;
 use fsl_package::ObligationIdentity;
 use fsl_replay::spine::{self, ParseRequest};
-use fsl_replay_base::test_support::prelude::*;
 use fsl_replay::{
     call_site, replay_state_clause, DependencyEntryWire, DependencyInput, DisagreementCause,
     EnvelopeSource, QualifiedName, ReplayLimits, ReplayRefusal, ReplayRequestWire, ReplayResult,
     ReplayResultVerdict, ReplaySource, ReplayTargetMembers, RequestTargetWire,
     StateClauseCounterexample, StateEnvironment, SuppliedLibrary, WitnessEnvelope, WitnessPacket,
 };
+use fsl_replay_base::test_support::prelude::*;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{ClauseSelectionInput, DocumentRef, SelectedObject};
 use ix_trace_rs::trace;
@@ -111,7 +111,12 @@ fn positive_multi_unit_package() -> Vec<u8> {
         .collect();
     let dependencies = DependencyInput::default();
     let admitted = spine::admit_parsed_unit_list(parsed, &dependencies).unwrap();
-    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let packages = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     let cancel = Cancel::new();
     let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let models = spine::select_units(
@@ -324,7 +329,12 @@ fn d10_units(reverse: bool) -> D10Units {
     let dependencies = DependencyInput::default();
     let admitted = spine::admit_parsed_unit_list(parsed, &dependencies).expect("units admit");
     let model = d10_model_document();
-    let packages = fsl_model_intake::package_input([model.as_slice()]).expect("D10 model inputs");
+    let packages = fsl_model_intake::package_input(
+        [model.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("D10 model inputs");
     let cancel = Cancel::new();
     let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let models = spine::select_units(

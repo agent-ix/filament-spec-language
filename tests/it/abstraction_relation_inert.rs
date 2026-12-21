@@ -38,7 +38,12 @@ fn with_relation(unit: &str) -> String {
 }
 
 fn graph_of(text: &str) -> SourceCheckedGraph {
-    let packages = fsl_model_intake::package_input([spine::DOMAIN_PACKAGE.as_bytes()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [spine::DOMAIN_PACKAGE.as_bytes()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "test:abstraction-inert"),
@@ -58,14 +63,22 @@ fn graph_of(text: &str) -> SourceCheckedGraph {
         fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the model is admitted");
-    PackageDeclarations::assemble(raw, "fixture".to_string(), unit, models, Vec::new())
-        .expect("the unit assembles")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_eval::value::S6aRewardEvaluator,
-        )
-        .unwrap_or_else(|refusals| panic!("{refusals:?}"))
+    PackageDeclarations::assemble(
+        raw,
+        "fixture".to_string(),
+        unit,
+        models,
+        Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the unit assembles")
+    .check(
+        CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+    )
+    .unwrap_or_else(|refusals| panic!("{refusals:?}"))
 }
 
 /// One backend per capability the records need, each advertising its kind.

@@ -40,11 +40,21 @@ fn check(
     cancel: &Cancel,
 ) -> Result<CheckedUnit, FrontEndFailure> {
     let fixture = FixtureContext::new().with_cancel(cancel.clone());
-    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
-        .expect("empty domain provision");
-    let models = spine::select(parsed, &packages, limits.model, fixture.bounds(), fixture.storage())
-        .expect("a pure-value source needs no model")
-        .into_value();
+    let packages = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("empty domain provision");
+    let models = spine::select(
+        parsed,
+        &packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("a pure-value source needs no model")
+    .into_value();
     spine::check(
         parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -244,11 +254,7 @@ fn pre_cancelled_emission_produces_no_package() {
     let checked = checked();
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let cancel = cancelled(cause);
-        let result = spine::package(
-            &checked,
-            PackageEmissionLimits::default(),
-            &cancel,
-        );
+        let result = spine::package(&checked, PackageEmissionLimits::default(), &cancel);
         assert!(matches!(result, Err(StageFailure::Cancelled(found)) if found == cause));
         assert_eq!(cancel.tripped(), Some(cause));
     }

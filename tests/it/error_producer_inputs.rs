@@ -847,8 +847,12 @@ mod population_fixture;
 fn population_domain() -> fsl_semantics::model::domain_package::DomainPackage {
     use fsl_semantics::model::intake::{admit, read_domain_package};
     let document = population_fixture::document(false);
-    let input = fsl_model_intake::package_input([document.as_slice()])
-        .expect("authoritative same-repository package input");
+    let input = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("authoritative same-repository package input");
     let (selection, document) = admit(
         population_fixture::PACKAGE,
         &input,
@@ -1067,7 +1071,12 @@ fn an_actual_abstract_instance_produces_invalid_runtime_input() {
 fn duplicate_real_model_selections_produce_duplicate_selection() {
     use fsl_semantics::model::intake::admit_selections;
     let document = population_fixture::document(false);
-    let input = fsl_model_intake::package_input([document.as_slice()]).expect("real package bytes");
+    let input = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("real package bytes");
     let selected = vec![
         population_fixture::PACKAGE.to_owned(),
         population_fixture::PACKAGE.to_owned(),
@@ -1842,8 +1851,12 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
     use std::collections::BTreeMap;
     let text = source("profile m = \"filament.model.complete/v1\"; model Depot = \"test/counter\"; invariant First using m on Depot::Other at current { true } invariant Second using m on Depot::Other at current { false }");
     let document = population_fixture::document(false);
-    let packages =
-        fsl_model_intake::package_input([document.as_slice()]).expect("real selected domain");
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("real selected domain");
     let cancel = Cancel::new();
     let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let source_identity = identity();
@@ -2066,8 +2079,12 @@ fn real_protocol_refusals_require_the_result_preserving_projection_entry() {
     );
     let built = fsl_forms::build_unit(&parsed).expect("real source forms");
     let document = population_fixture::document(false);
-    let packages =
-        fsl_model_intake::package_input([document.as_slice()]).expect("actual domain input");
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("actual domain input");
     let models = fsl_semantics::model::intake::admit_unit(
         &built.selections().models,
         &packages,
@@ -2082,6 +2099,8 @@ fn real_protocol_refusals_require_the_result_preserving_projection_entry() {
         built,
         models,
         Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("original declarations assemble");
     let graph = declarations
