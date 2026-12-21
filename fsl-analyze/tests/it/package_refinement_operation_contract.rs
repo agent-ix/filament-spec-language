@@ -1019,15 +1019,13 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
                         .expect("the source claim selects its initial rule");
                         let concrete = world.concrete_system(ctx);
                         let abstract_system = world.abstract_system(ctx);
-                        let target = fsl_replay::contract_check::contract_target_new(
-                            selected,
-                            Some(compiled.checked()),
-                            &concrete,
-                            Some(&abstract_system),
-                            ctx,
-                        )
-                        .expect("the source typed document target fits route bounds")
-                        .expect("the source initial rule has a document target");
+                        let target = fsl_replay::contract_check::ContractTargetData {
+                            claim: selected,
+                            package: Some(compiled.checked()),
+                            simulation: None,
+                            concrete: &concrete,
+                            abstract_system: Some(&abstract_system),
+                        };
                         typed_document = Some(
                             fsl_replay::contract_check::contract_target_document(
                                 &target,
@@ -1725,15 +1723,13 @@ fn package_initial_contract<'a>(
                     )
                     .expect("the package claim selection fits route bounds")
                     .expect("the package claim selects the initial rule");
-                    let target = fsl_replay::contract_check::contract_target_new(
-                        selected,
-                        None,
-                        &system,
-                        Some(&abstract_system),
-                        ctx,
-                    )
-                    .expect("the typed document target fits route bounds")
-                    .expect("the initial rule has a supported document target");
+                    let target = fsl_replay::contract_check::ContractTargetData {
+                        claim: selected,
+                        package: None,
+                        simulation: Some(&package_data),
+                        concrete: &system,
+                        abstract_system: Some(&abstract_system),
+                    };
                     typed_document = Some(
                         fsl_replay::contract_check::contract_target_document(
                             &target,

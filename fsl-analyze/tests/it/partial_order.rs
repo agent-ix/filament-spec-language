@@ -719,7 +719,7 @@ fn the_candidate_holds_transitions_over_objects_no_state_holds_yet() {
     enabled.sort();
     let root = TestRoot::new();
     let mut exec = root.exec();
-    let candidate_of = |operation: &str| {
+    let mut candidate_of = |operation: &str| {
         let seed = enabled
             .iter()
             .find(|transition| operation_of(transition) == operation)

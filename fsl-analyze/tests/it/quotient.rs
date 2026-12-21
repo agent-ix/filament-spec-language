@@ -74,47 +74,53 @@ fn symmetric() -> Reductions {
 
 type Outcome = Result<ModelCheckOutcome, ModelCheckRefusal>;
 
-fn same_success(left: Option<&ModelCheckOutcome>, right: Option<&ModelCheckOutcome>) -> bool {
+fn same_success(left: &Outcome, right: &Outcome) -> bool {
+    let left = left
+        .as_ref()
+        .unwrap_or_else(|stop| panic!("the first model check admits: {stop:?}"));
+    let right = right
+        .as_ref()
+        .unwrap_or_else(|stop| panic!("the repeated model check admits: {stop:?}"));
     match (left, right) {
         (
-            Some(ModelCheckOutcome::Holds {
+            ModelCheckOutcome::Holds {
                 certificate: lc,
                 stats: ls,
-            }),
-            Some(ModelCheckOutcome::Holds {
+            },
+            ModelCheckOutcome::Holds {
                 certificate: rc,
                 stats: rs,
-            }),
+            },
         ) => lc == rc && ls == rs,
         (
-            Some(ModelCheckOutcome::HoldsReduced {
+            ModelCheckOutcome::HoldsReduced {
                 reductions: lr,
                 stats: ls,
-            }),
-            Some(ModelCheckOutcome::HoldsReduced {
+            },
+            ModelCheckOutcome::HoldsReduced {
                 reductions: rr,
                 stats: rs,
-            }),
+            },
         ) => lr == rr && ls == rs,
         (
-            Some(ModelCheckOutcome::Violated {
+            ModelCheckOutcome::Violated {
                 counterexample: lc,
                 stats: ls,
-            }),
-            Some(ModelCheckOutcome::Violated {
+            },
+            ModelCheckOutcome::Violated {
                 counterexample: rc,
                 stats: rs,
-            }),
+            },
         ) => lc == rc && ls == rs,
         (
-            Some(ModelCheckOutcome::Reduction {
+            ModelCheckOutcome::Reduction {
                 cause: lc,
                 stats: ls,
-            }),
-            Some(ModelCheckOutcome::Reduction {
+            },
+            ModelCheckOutcome::Reduction {
                 cause: rc,
                 stats: rs,
-            }),
+            },
         ) => lc == rc && ls == rs,
         _ => false,
     }
@@ -249,6 +255,8 @@ fn canonicalise_is_permutation_invariant_on_each_fairness_quotient() {
                             .zip(shuffle)
                             .map(|(from, to)| ((*from).to_owned(), KEYS[to].to_owned())),
                     ),
+                    fixture_bounds(),
+                    fixture_storage(),
                 )
                 .expect("permutation applies");
             let canonical_permuted = system
@@ -385,8 +393,8 @@ fn an_each_proof_on_the_annotated_quotient_holds_over_thirty_product_states() {
     assert_eq!(stabiliser.len(), 1);
     assert_eq!(stabiliser[0].keys, keys(&["b", "c"]));
     assert!(same_success(
-        outcome.as_ref().ok(),
-        run(&world, |v| Some(v == 2), symmetric()).as_ref().ok()
+        &outcome,
+        &run(&world, |v| Some(v == 2), symmetric())
     ));
     match run(&world, |v| Some(v == 2), Reductions::default()) {
         Ok(ModelCheckOutcome::Holds {
@@ -436,8 +444,8 @@ fn an_each_refutation_concretises_to_a_loop_through_every_receiver() {
     }
     assert!(cycle.iter().any(|state| value(state, "a") == 2));
     assert!(same_success(
-        outcome.as_ref().ok(),
-        run(&world, |v| Some(v != 2), symmetric()).as_ref().ok()
+        &outcome,
+        &run(&world, |v| Some(v != 2), symmetric())
     ));
     // FR-161-AC-3: the concretised loop replays, its `each` identities
     // re-checked against the loop, and reproduces the violation.
@@ -519,8 +527,8 @@ fn strong_each_holds_where_weak_each_admits_a_loop_that_never_fires() {
         "{outcome:?}"
     );
     assert!(same_success(
-        outcome.as_ref().ok(),
-        strong.run(flagged(toggle)).as_ref().ok()
+        &outcome,
+        &strong.run(flagged(toggle))
     ));
 }
 
@@ -551,8 +559,8 @@ fn every_reduced_verdict_agrees_with_the_unreduced_run() {
         "{reduced:?}"
     );
     assert!(same_success(
-        reduced.as_ref().ok(),
-        run(&proof, |v| Some(v == 2), symmetric()).as_ref().ok()
+        &reduced,
+        &run(&proof, |v| Some(v == 2), symmetric())
     ));
     let unreduced = run(&proof, |v| Some(v == 2), Reductions::default());
     assert!(no_fair_cycle(&unreduced), "{unreduced:?}");
@@ -561,10 +569,8 @@ fn every_reduced_verdict_agrees_with_the_unreduced_run() {
     let reduced = run(&refutation, |v| Some(v != 2), symmetric());
     violation(&reduced);
     assert!(same_success(
-        reduced.as_ref().ok(),
-        run(&refutation, |v| Some(v != 2), symmetric())
-            .as_ref()
-            .ok()
+        &reduced,
+        &run(&refutation, |v| Some(v != 2), symmetric())
     ));
     violation(&run(&refutation, |v| Some(v != 2), Reductions::default()));
 
@@ -573,8 +579,8 @@ fn every_reduced_verdict_agrees_with_the_unreduced_run() {
     let reduced = weak.run(flagged(toggle));
     violation(&reduced);
     assert!(same_success(
-        reduced.as_ref().ok(),
-        weak.run(flagged(toggle)).as_ref().ok()
+        &reduced,
+        &weak.run(flagged(toggle))
     ));
     violation(&weak.run(Reductions::default()));
 
@@ -585,8 +591,8 @@ fn every_reduced_verdict_agrees_with_the_unreduced_run() {
         "{reduced:?}"
     );
     assert!(same_success(
-        reduced.as_ref().ok(),
-        strong.run(flagged(toggle)).as_ref().ok()
+        &reduced,
+        &strong.run(flagged(toggle))
     ));
     let unreduced = strong.run(Reductions::default());
     assert!(no_fair_cycle(&unreduced), "{unreduced:?}");

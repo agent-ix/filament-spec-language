@@ -7,7 +7,7 @@ use crate::schedule_source::{
     checked_schedule, claim_key, claim_source, package_of, taskset_source, HEADER,
 };
 use filament_checked::model::task::{Arrival, Criticality, SchedulingPolicy, Wcet};
-use filament_exact::{Cancel, CancelCause, Identifier, Integer, Rational};
+use filament_exact::{Cancel, CancelCause, Rational};
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
 use fsl_replay::{
@@ -20,12 +20,12 @@ use fsl_replay::{DisagreementCause, ReplayResultVerdict};
 use ix_trace_rs::trace;
 
 fn integer(value: i64) -> Rational {
-    Rational::from_integer(Integer::from(value))
+    fsl_replay_base::test_support::prelude::fixture_rational(value, 1_i64)
 }
 
 fn subject() -> ScheduleSubject {
     let task = ClosedFormTask {
-        name: Identifier::new("task").unwrap(),
+        name: fsl_replay_base::test_support::fixture_identifier("task"),
         arrival: Arrival::Periodic { period: integer(4) },
         deadline: integer(4),
         wcet: Wcet::Single(integer(2)),
@@ -36,7 +36,10 @@ fn subject() -> ScheduleSubject {
     };
     ScheduleSubject {
         task_set: TaskSet {
-            name: QualifiedName::new(vec![Identifier::new("set").unwrap()]).unwrap(),
+            name: QualifiedName::new(vec![
+                fsl_replay_base::test_support::fixture_identifier("set"),
+            ])
+            .unwrap(),
             tasks: vec![task],
         },
         claim: ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::FixedPriority),
@@ -80,9 +83,19 @@ fn owner(bytes: u64) -> OutputAdmission {
 }
 
 fn dynamic_stop() -> ClosedFormOutcome {
+    let root = crate::test_context::TestRoot::new();
+    let exec = root.exec();
+    let lower = match ExactRational::new(integer(0), exec.bounds(), exec.builder()) {
+        Ok(value) => value,
+        Err(stop) => std::panic::panic_any(stop),
+    };
+    let upper = match ExactRational::new(integer(1), exec.bounds(), exec.builder()) {
+        Ok(value) => value,
+        Err(stop) => std::panic::panic_any(stop),
+    };
     ClosedFormOutcome::Stopped(IncompleteCause::PrecisionBudget {
-        lower: Box::new(ExactRational::new(integer(0))),
-        upper: Box::new(ExactRational::new(integer(1))),
+        lower: Box::new(lower),
+        upper: Box::new(upper),
     })
 }
 
@@ -95,7 +108,7 @@ fn lower(cause: &IncompleteCause) -> &ExactRational {
 
 fn evidence(last: i64) -> ClosedFormOutcome {
     ClosedFormOutcome::Schedulable(ClosedFormEvidence::FixedPoints(vec![TaskFixpoint {
-        task: Identifier::new("task").unwrap(),
+        task: fsl_replay_base::test_support::fixture_identifier("task"),
         jobs: vec![JobIterates(vec![integer(2), integer(last)])],
     }]))
 }
@@ -140,6 +153,8 @@ fn retaining_shares_one_original_cause_and_reuses_owner() {
     let identity = lower(original.stopped_cause().unwrap()) as *const ExactRational;
     let mut output = owner(65536);
     let schedule = schedule();
+    let root = crate::test_context::TestRoot::new();
+    let exec = root.exec();
     let (terminal, native) =
         settle_analyzed(&schedule, original, &mut output, &Cancel::new()).unwrap();
     let used = output.output_bytes();
@@ -154,7 +169,7 @@ fn retaining_shares_one_original_cause_and_reuses_owner() {
     assert!(std::sync::Arc::ptr_eq(terminal_cause, native_cause));
     assert!(std::ptr::eq(lower(native_cause), identity));
     assert_eq!(
-        schedule.recompute(&native, &Cancel::new()),
+        schedule.recompute(&native, &exec),
         ClosedFormCheck::Agrees
     );
     let (second, native) = settle_analyzed(&schedule, native, &mut output, &Cancel::new()).unwrap();
@@ -164,7 +179,10 @@ fn retaining_shares_one_original_cause_and_reuses_owner() {
         terminal.incomplete_cause().unwrap()
     ));
     drop(terminal);
-    let moved = schedule.settle(native, &Cancel::new()).into_parts().0;
+    let moved = match schedule.settle(native, &exec) {
+        Ok(settlement) => settlement.into_parts().0,
+        Err(stop) => std::panic::panic_any(stop),
+    };
     assert!(std::ptr::eq(
         lower(moved.incomplete_cause().unwrap()),
         identity
@@ -223,8 +241,13 @@ fn agreeing_schedulable_settles_certified_and_keeps_its_evidence() {
 #[trace("FR-248-AC-1", "FR-248-AC-2")]
 fn tampered_schedulable_settles_inconclusive_replay_parity() {
     let schedule = schedule();
+    let root = crate::test_context::TestRoot::new();
+    let exec = root.exec();
     let mut output = owner(0);
-    let expected = schedule.settle(evidence(1), &Cancel::new()).into_parts().0;
+    let expected = match schedule.settle(evidence(1), &exec) {
+        Ok(settlement) => settlement.into_parts().0,
+        Err(stop) => std::panic::panic_any(stop),
+    };
     let (terminal, _) =
         settle_analyzed(&schedule, evidence(1), &mut output, &Cancel::new()).unwrap();
     assert!(matches!(
@@ -250,7 +273,7 @@ fn pre_tripped_cancel_settles_incomplete_cancelled() {
 
 fn pair_task(name: &str, wcet: i64, period: i64, priority: u64) -> ClosedFormTask {
     ClosedFormTask {
-        name: Identifier::new(name).unwrap(),
+        name: fsl_replay_base::test_support::fixture_identifier(name),
         arrival: Arrival::Periodic {
             period: integer(period),
         },
@@ -272,7 +295,10 @@ fn pair_tasks(second: i64) -> Vec<ClosedFormTask> {
 fn pair(second: i64) -> ScheduleSubject {
     ScheduleSubject {
         task_set: TaskSet {
-            name: QualifiedName::new(vec![Identifier::new("Pair").unwrap()]).unwrap(),
+            name: QualifiedName::new(vec![
+                fsl_replay_base::test_support::fixture_identifier("Pair"),
+            ])
+            .unwrap(),
             tasks: pair_tasks(second),
         },
         claim: ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::FixedPriority),
@@ -280,10 +306,16 @@ fn pair(second: i64) -> ScheduleSubject {
 }
 
 fn analysed(subject: &ScheduleSubject) -> ClosedFormOutcome {
+    let cancel = Cancel::new();
+    let root = crate::analyze::AnalyzeLimits::published(
+        crate::analyze::DeadlineSupply::Unbounded,
+    )
+    .route_root(&cancel);
+    let exec = root.exec();
     crate::schedulability::analyze(
         subject,
         &crate::schedulability::ScheduleLimits::default(),
-        &Cancel::new(),
+        &exec,
     )
 }
 
@@ -311,7 +343,7 @@ fn parity_of(value: &TerminalValue, proved: Category) -> bool {
 
 fn chain_start_of_b() -> ClosedFormCheck {
     ClosedFormCheck::Disagrees(ClosedFormDisagreement::Iterate {
-        task: Identifier::new("b").unwrap(),
+        task: fsl_replay_base::test_support::fixture_identifier("b"),
         job: 0,
         index: 0,
     })
@@ -323,10 +355,23 @@ fn chain_start_of_b() -> ClosedFormCheck {
 #[trace("FR-248-AC-6")]
 fn a_substituted_schedulable_outcome_does_not_settle_proved() {
     let package = pair_package();
-    let schedule = CheckedSchedule::from_checked(&package, &claim_key(&package, "PairFp")).unwrap();
+    let root = crate::test_context::TestRoot::new();
+    let exec = root.exec();
+    let schedule = match CheckedSchedule::from_checked(
+        &package,
+        &claim_key(&package, "PairFp"),
+        &exec,
+    ) {
+        Ok(Ok(schedule)) => schedule,
+        Ok(Err(refusal)) => panic!("the fixture claim admits: {refusal:?}"),
+        Err(stop) => std::panic::panic_any(stop),
+    };
     let outcome = analysed(&pair(3));
     assert!(matches!(outcome, ClosedFormOutcome::Schedulable(_)));
-    let settlement = schedule.settle(outcome, &Cancel::new());
+    let settlement = match schedule.settle(outcome, &exec) {
+        Ok(settlement) => settlement,
+        Err(stop) => std::panic::panic_any(stop),
+    };
     assert!(
         parity_of(settlement.value(), Category::Success),
         "{:?}",
@@ -341,10 +386,23 @@ fn a_substituted_schedulable_outcome_does_not_settle_proved() {
 #[trace("FR-248-AC-6")]
 fn a_substituted_miss_does_not_settle_refuted() {
     let package = pair_package();
-    let schedule = CheckedSchedule::from_checked(&package, &claim_key(&package, "PairOk")).unwrap();
+    let root = crate::test_context::TestRoot::new();
+    let exec = root.exec();
+    let schedule = match CheckedSchedule::from_checked(
+        &package,
+        &claim_key(&package, "PairOk"),
+        &exec,
+    ) {
+        Ok(Ok(schedule)) => schedule,
+        Ok(Err(refusal)) => panic!("the fixture claim admits: {refusal:?}"),
+        Err(stop) => std::panic::panic_any(stop),
+    };
     let outcome = analysed(&pair(4));
     assert!(matches!(outcome, ClosedFormOutcome::Miss(_)));
-    let settlement = schedule.settle(outcome, &Cancel::new());
+    let settlement = match schedule.settle(outcome, &exec) {
+        Ok(settlement) => settlement,
+        Err(stop) => std::panic::panic_any(stop),
+    };
     assert!(
         parity_of(settlement.value(), Category::Violation),
         "{:?}",
@@ -362,13 +420,29 @@ fn the_settlement_names_the_claim_the_checker_admitted() {
     let package = pair_package();
     let (ok, fp) = (claim_key(&package, "PairOk"), claim_key(&package, "PairFp"));
     assert_ne!(ok, fp);
-    let for_fp = CheckedSchedule::from_checked(&package, &fp).unwrap();
-    let wrong = for_fp.settle(analysed(&pair(3)), &Cancel::new());
+    let root = crate::test_context::TestRoot::new();
+    let exec = root.exec();
+    let for_fp = match CheckedSchedule::from_checked(&package, &fp, &exec) {
+        Ok(Ok(schedule)) => schedule,
+        Ok(Err(refusal)) => panic!("the fixture claim admits: {refusal:?}"),
+        Err(stop) => std::panic::panic_any(stop),
+    };
+    let wrong = match for_fp.settle(analysed(&pair(3)), &exec) {
+        Ok(settlement) => settlement,
+        Err(stop) => std::panic::panic_any(stop),
+    };
     assert!(parity_of(wrong.value(), Category::Success));
     assert_eq!(wrong.claim(), &fp);
 
-    let for_ok = CheckedSchedule::from_checked(&package, &ok).unwrap();
-    let right = for_ok.settle(analysed(&pair(3)), &Cancel::new());
+    let for_ok = match CheckedSchedule::from_checked(&package, &ok, &exec) {
+        Ok(Ok(schedule)) => schedule,
+        Ok(Err(refusal)) => panic!("the fixture claim admits: {refusal:?}"),
+        Err(stop) => std::panic::panic_any(stop),
+    };
+    let right = match for_ok.settle(analysed(&pair(3)), &exec) {
+        Ok(settlement) => settlement,
+        Err(stop) => std::panic::panic_any(stop),
+    };
     assert!(matches!(
         right.value(),
         TerminalValue::Proved {
@@ -386,10 +460,19 @@ fn closed_form_terminal_keeps_native_miss_and_binds_the_original_claim() {
     let package = pair_package();
     let ok = claim_key(&package, "PairOk");
     let miss = claim_key(&package, "PairFp");
+    let root = crate::test_context::TestRoot::new();
+    let exec = root.exec();
     let mut output = owner(1 << 20);
     for (claim, subject, expected) in [(&ok, pair(3), Category::Success), (&miss, pair(4), Category::Violation)] {
-        let checked = CheckedSchedule::from_checked(&package, claim).unwrap();
-        let settlement = checked.settle(analysed(&subject), &Cancel::new());
+        let checked = match CheckedSchedule::from_checked(&package, claim, &exec) {
+            Ok(Ok(schedule)) => schedule,
+            Ok(Err(refusal)) => panic!("the fixture claim admits: {refusal:?}"),
+            Err(stop) => std::panic::panic_any(stop),
+        };
+        let settlement = match checked.settle(analysed(&subject), &exec) {
+            Ok(settlement) => settlement,
+            Err(stop) => std::panic::panic_any(stop),
+        };
         let (record, outcome) = closed_form_terminal(
             fsl_foundation::RequestIndex::new(0), fsl_foundation::BackendId::new("en-7"),
             claim, settlement, &mut output,
@@ -397,8 +480,15 @@ fn closed_form_terminal_keeps_native_miss_and_binds_the_original_claim() {
         assert_eq!(record.value().category(), expected);
         assert_eq!(matches!(outcome, ClosedFormOutcome::Miss(_)), expected == Category::Violation);
     }
-    let checked = CheckedSchedule::from_checked(&package, &miss).unwrap();
-    let settlement = checked.settle(analysed(&pair(4)), &Cancel::new());
+    let checked = match CheckedSchedule::from_checked(&package, &miss, &exec) {
+        Ok(Ok(schedule)) => schedule,
+        Ok(Err(refusal)) => panic!("the fixture claim admits: {refusal:?}"),
+        Err(stop) => std::panic::panic_any(stop),
+    };
+    let settlement = match checked.settle(analysed(&pair(4)), &exec) {
+        Ok(settlement) => settlement,
+        Err(stop) => std::panic::panic_any(stop),
+    };
     let prefix = (output.work_units(), output.output_bytes());
     let error = closed_form_terminal(
         fsl_foundation::RequestIndex::new(0), fsl_foundation::BackendId::new("en-7"),
@@ -422,14 +512,21 @@ fn an_occurrence_the_package_lacks_is_unresolved_and_its_item_fails() {
     let mut other = claim_key(&package, "PairFp");
     other = filament_semantic_value::provenance::OccurrenceKey::new(
         other.node().clone(),
-        filament_exact::Origin::new(filament_exact::Role::new("claim"), 99),
+        fsl_replay_base::test_support::fixture_origin("claim", 99),
     );
+    let root = crate::test_context::TestRoot::new();
+    let exec = root.exec();
     assert!(matches!(
-        CheckedSchedule::from_checked(&package, &other),
-        Err(CertificateRefusal::ClaimRootUnresolved)
+        CheckedSchedule::from_checked(&package, &other, &exec),
+        Ok(Err(CertificateRefusal::ClaimRootUnresolved))
     ));
 
-    let selected = CheckedSchedule::from_checked(&package, &other).ok();
+    let selected = match CheckedSchedule::from_checked(&package, &other, &exec) {
+        Ok(Ok(selected)) => Some(selected),
+        Ok(Err(CertificateRefusal::ClaimRootUnresolved)) => None,
+        Ok(Err(refusal)) => panic!("unexpected fixture claim refusal: {refusal:?}"),
+        Err(stop) => std::panic::panic_any(stop),
+    };
     let item = super::subject_item(
         fsl_foundation::RequestIndex::new(0),
         other,
@@ -438,12 +535,17 @@ fn an_occurrence_the_package_lacks_is_unresolved_and_its_item_fails() {
         "PairFp".to_owned(),
         "ms".to_owned(),
         1_000,
+        crate::analyze::AnalyzeLimits::published(crate::analyze::DeadlineSupply::Unbounded),
     );
     let mut owner = owner(1 << 20);
+    let cancel = Cancel::new();
+    let root = crate::test_context::TestRoot::with_cancel(&cancel);
+    let exec = root.exec();
     let records = crate::analyze::analyze_items(
         &crate::analyze::Engines::fsl().unwrap(),
         vec![item],
-        &Cancel::new(),
+        &cancel,
+        &exec,
         Default::default(),
         &mut owner,
     )
