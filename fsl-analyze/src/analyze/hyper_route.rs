@@ -190,15 +190,33 @@ pub(super) fn hyper_item<'a>(
                             spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
                             clause,
                             evaluator_clause,
-                            subjects: clause
-                                .identity()
-                                .aliases()
-                                .iter()
-                                .map(|_| ModelSubject {
-                                    simulation: simulation.clone(),
-                                    proof_bounds: form.proof_bounds.clone(),
-                                })
-                                .collect(),
+                            subjects: {
+                                let mut subjects = Vec::with_capacity(
+                                    clause.identity().aliases().len(),
+                                );
+                                for _ in clause.identity().aliases() {
+                                    let proof_bounds = match form
+                                        .proof_bounds
+                                        .iter()
+                                        .map(|bound| {
+                                            bound.checked_copy(exec.bounds(), exec.builder())
+                                        })
+                                        .collect::<Result<Vec<_>, _>>()
+                                    {
+                                        Ok(bounds) => bounds,
+                                        Err(stop) => {
+                                            return Ok(EngineReport::Refused(
+                                                super::items::kernel_stop_refusal(stop),
+                                            ));
+                                        }
+                                    };
+                                    subjects.push(ModelSubject {
+                                        simulation: simulation.clone(),
+                                        proof_bounds,
+                                    });
+                                }
+                                subjects
+                            },
                             letters: &letters,
                             matcher: &matcher,
                             limits: form.limits,
@@ -206,30 +224,42 @@ pub(super) fn hyper_item<'a>(
                             reductions: form.reductions.clone(),
                             retained: Some(&retained),
                         },
-                        cancel,
                         &used_reductions,
                         &mut accounting,
+                        &mut exec,
                     ) {
                         Ok(outcome) => outcome,
                         Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal))),
                     };
                     // The certificate is checked over each alias's own model, as the
                     // engine built it.
-                    let subjects = (0..clause.identity().aliases().len())
-                        .map(|slot| {
+                    let mut subjects = Vec::with_capacity(clause.identity().aliases().len());
+                    for slot in 0..clause.identity().aliases().len() {
+                        let proof_bounds = match form
+                            .proof_bounds
+                            .iter()
+                            .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+                            .collect::<Result<Vec<_>, _>>()
+                        {
+                            Ok(bounds) => bounds,
+                            Err(stop) => {
+                                return Ok(EngineReport::Refused(
+                                    super::items::kernel_stop_refusal(stop),
+                                ));
+                            }
+                        };
                             let mut simulation = simulation.clone();
                             if let Some(provision) = provisions.get(slot).and_then(Option::as_ref) {
                                 simulation.snapshots = provision;
                             }
-                            ModelSubject {
+                            subjects.push(ModelSubject {
                                 simulation,
-                                proof_bounds: form.proof_bounds.clone(),
-                            }
-                        })
-                        .collect::<Vec<_>>();
+                                proof_bounds,
+                            });
+                    }
                     let certificate = fsl_replay::ProductClosureRequest {
                         subject: fsl_replay::CheckedProductSubject {
-                            subjects: match checked_hyper_subjects(&subjects) {
+                            subjects: match checked_hyper_subjects(&subjects, &exec) {
                                 Ok(subjects) => subjects,
                                 Err(_) => {
                                     return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)))
@@ -368,9 +398,20 @@ fn single(
     if let Some(samples) = form.witness_samples {
         budgets.witness_samples = samples;
     }
+    let proof_bounds = match form
+        .proof_bounds
+        .iter()
+        .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+        .collect::<Result<Vec<_>, _>>()
+    {
+        Ok(bounds) => bounds,
+        Err(stop) => {
+            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop)))
+        }
+    };
     let subject = ModelSubject {
         simulation: simulation.clone(),
-        proof_bounds: form.proof_bounds.clone(),
+        proof_bounds,
     };
     search_parameters(accounting, &simulation, None);
     let search = limits.effective_model_check_search();
@@ -393,13 +434,24 @@ fn single(
         Ok(run) => run,
         Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal))),
     };
+    let proof_bounds = match form
+        .proof_bounds
+        .iter()
+        .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+        .collect::<Result<Vec<_>, _>>()
+    {
+        Ok(bounds) => bounds,
+        Err(stop) => {
+            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop)))
+        }
+    };
     let subjects = [ModelSubject {
         simulation: simulation.clone(),
-        proof_bounds: form.proof_bounds.clone(),
+        proof_bounds,
     }];
     let request = fsl_replay::ProductClosureRequest {
         subject: fsl_replay::CheckedProductSubject {
-            subjects: match checked_hyper_subjects(&subjects) {
+            subjects: match checked_hyper_subjects(&subjects, exec) {
                 Ok(subjects) => subjects,
                 Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
             },
@@ -440,7 +492,7 @@ fn single(
                 instance,
                 &method,
                 output_owner,
-                &mut exec,
+                &mut *exec,
             )
             {
                 Ok(settled) => settled,
@@ -793,17 +845,27 @@ fn run_relation(
             emit: limits.subject.emit,
         },
     };
-    let subjects: Vec<_> = relation
-        .aliases()
-        .iter()
-        .map(|_| ModelSubject {
-            simulation: simulation.clone(),
-            proof_bounds: form.proof_bounds.clone(),
-        })
-        .collect();
     let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
     let root = limits.route_root(cancel);
     let mut exec = root.exec();
+    let mut subjects = Vec::with_capacity(relation.aliases().len());
+    for _ in relation.aliases() {
+        let proof_bounds = match form
+            .proof_bounds
+            .iter()
+            .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+            .collect::<Result<Vec<_>, _>>()
+        {
+            Ok(bounds) => bounds,
+            Err(stop) => {
+                return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop)))
+            }
+        };
+        subjects.push(ModelSubject {
+            simulation: simulation.clone(),
+            proof_bounds,
+        });
+    }
     search_parameters(&mut accounting, &simulation, None);
     let report = (|| {
         // FR-125-AC-4, FR-126: a subject with no initial state is
@@ -816,19 +878,33 @@ fn run_relation(
             }
         } else {
             let search = limits.effective_model_check_search();
+            let mut request_subjects = Vec::with_capacity(subjects.len());
+            for subject in &subjects {
+                let proof_bounds = match subject
+                    .proof_bounds
+                    .iter()
+                    .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+                    .collect::<Result<Vec<_>, _>>()
+                {
+                    Ok(bounds) => bounds,
+                    Err(stop) => {
+                        return Ok(EngineReport::Refused(
+                            super::items::kernel_stop_refusal(stop),
+                        ));
+                    }
+                };
+                request_subjects.push(ModelSubject {
+                    simulation: subject.simulation.clone(),
+                    proof_bounds,
+                });
+            }
             let outcome = match crate::model_check::check_model_relation_input_with_accounting(
                 crate::model_check::ModelRelationInput {
                     fingerprint: search.fingerprint,
                     spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
                     relation,
                     evaluator: input.evaluator,
-                    subjects: subjects
-                        .iter()
-                        .map(|subject| ModelSubject {
-                            simulation: subject.simulation.clone(),
-                            proof_bounds: subject.proof_bounds.clone(),
-                        })
-                        .collect(),
+                    subjects: request_subjects,
                     limits: form.limits,
                     max_depth: form.max_depth,
                 },
@@ -957,7 +1033,7 @@ fn run_relation(
         }
         let certificate = fsl_replay::ModelRelationClosureRequest {
             subject: fsl_replay::CheckedProductSubject {
-                subjects: match checked_hyper_subjects(&subjects) {
+                subjects: match checked_hyper_subjects(&subjects, &exec) {
                     Ok(subjects) => subjects,
                     Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
                 },
@@ -1087,11 +1163,18 @@ impl<'a> PackageRelationSubject<'a> {
 #[implements("FR-1051-AC-4")]
 pub(super) fn checked_hyper_subjects<'a>(
     subjects: &[ModelSubject<'a>],
+    exec: &EvalContext<'_>,
 ) -> Result<Vec<fsl_replay::CheckedSubject<'a>>, fsl_replay::ReplayRefusal> {
     subjects
         .iter()
         .map(|subject| {
-            fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+            let proof_bounds = subject
+                .proof_bounds
+                .iter()
+                .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(fsl_replay::ReplayRefusal::ValueMaterialization)?;
+            fsl_replay::checked_subject(&subject.simulation, proof_bounds)
                 .ok_or_else(|| {
                     fsl_replay::ReplayRefusal::Fault(
                         filament_semantic_value::catalog::InternalFault::new(
@@ -1180,19 +1263,25 @@ impl ReplayEnvelope<'_, '_> {
             .inspect_err(|error| capture_replay_stop(accounting, error))
             .map_err(Box::new)?;
         let obligation = fsl_package::ObligationIdentity::new(node.clone(), None, 0);
+        let proof_bounds = self
+            .form
+            .proof_bounds
+            .iter()
+            .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|stop| Box::new(fsl_replay::ReplayRefusal::ValueMaterialization(stop)))?;
         let identity_subject = ModelSubject {
             simulation: self.simulation.clone(),
-            proof_bounds: self.form.proof_bounds.clone(),
+            proof_bounds,
         };
         let identity = SubjectIdentity::of(&identity_subject, exec.bounds(), exec.builder())
             .map_err(|stop| Box::new(fsl_replay::ReplayRefusal::ValueMaterialization(stop)))?;
         // The one definition of a hyper item's obligation.
-        let item = fsl_route::deadlock::ModelTemporalItem {
-            occurrence: &occurrence,
-            subject: &identity,
-            package: self.package.checker_record(),
-        }
-        .obligation();
+        let item = fsl_route::deadlock::ItemObligation {
+            subject: identity,
+            kind: fsl_route::deadlock::ObligationKind::Authored(occurrence.clone()),
+            reductions: fsl_route::reductions::ObligationReductions::default(),
+        };
         let document =
             filament_canonical::to_vec(self.document, filament_canonical::Limits::new(u64::MAX))
                 .map_err(|_| fault("hyper-evidence-bytes"))?;

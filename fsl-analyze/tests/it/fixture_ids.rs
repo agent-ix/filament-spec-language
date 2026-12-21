@@ -47,8 +47,11 @@ pub(crate) fn evidence_document(
     claim: &filament_checked::model::state_graph::CheckedStateGraphClaim,
     evidence: &fsl_replay::GraphEvidence,
 ) -> Vec<u8> {
-    let system =
-        fsl_eval::simulation::model::ModelSystem::new(simulation).expect("the subject admits");
+    let system = fsl_eval::simulation::model::ModelSystem::new(
+        simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the subject admits");
     let parameter = claim.over();
     let over = match (parameter, evidence.over().first()) {
         (Some(parameter), Some(instance)) => Some(

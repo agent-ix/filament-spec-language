@@ -68,20 +68,32 @@ pub(super) fn schedule_item<'a>(
     request_index: RequestIndex,
     claim: &OccurrenceKey,
     max_demand_points: u64,
+    limits: super::AnalyzeLimits,
+    read_exec: &fsl_eval::context::EvalContext<'_>,
 ) -> Option<AnalyzeItem<'a>> {
     let (subject, name, unit) = match subject_of(package, claim) {
         Ok(found) => found,
         Err(Lowering::Absent) => return None,
         Err(Lowering::Refused(refusal)) => return Some(refused_item(request_index, refusal)),
     };
+    let admitted = match CheckedSchedule::from_checked(package, claim, read_exec) {
+        Ok(Ok(schedule)) => Some(schedule),
+        Ok(Err(_)) => None,
+        Err(stop) => {
+            return Some(item(request_index, move |_| {
+                EngineReport::Refused(super::items::kernel_stop_refusal(stop))
+            }))
+        }
+    };
     Some(subject_item(
         request_index,
         claim.clone(),
         subject,
-        CheckedSchedule::from_checked(package, claim).ok(),
+        admitted,
         name,
         unit,
         max_demand_points,
+        limits,
     ))
 }
 
@@ -116,6 +128,7 @@ pub(super) fn subject_item<'a>(
     name: String,
     unit: String,
     max_demand_points: u64,
+    limits: super::AnalyzeLimits,
 ) -> AnalyzeItem<'a> {
     AnalyzeItem::new_with_output_admission(
         request_index,
@@ -124,6 +137,8 @@ pub(super) fn subject_item<'a>(
         Mode::Unbounded,
         manifest::BACKEND_ID,
         move |cancel, _engine, _claim, _diagnostic, output_owner| {
+            let root = limits.route_root(cancel);
+            let mut exec = root.exec();
             let mut accounting = fsl_replay::outcome::accounting::ItemAccounting::new(
                 request_index,
                 fsl_replay::outcome::accounting::AccountingSettlement::Result,
@@ -137,10 +152,27 @@ pub(super) fn subject_item<'a>(
                 return Ok(EngineReport::Refused(Refusal::Failed(super::items::BROKEN))
                     .with_accounting(accounting));
             };
-            let outcome =
-                schedulability::analyze(&subject, &ScheduleLimits { max_demand_points }, cancel);
-            let miss = miss_wire(&name, &unit, &subject, &outcome);
-            let checked = schedule.settle(outcome, cancel);
+            let outcome = schedulability::analyze(
+                &subject,
+                &ScheduleLimits { max_demand_points },
+                exec.route(),
+            );
+            let miss = match miss_wire(&name, &unit, &subject, &outcome, &exec) {
+                Ok(miss) => miss,
+                Err(stop) => {
+                    return Ok(EngineReport::Refused(
+                        super::items::kernel_stop_refusal(stop),
+                    ))
+                }
+            };
+            let checked = match schedule.settle(outcome, &exec) {
+                Ok(checked) => checked,
+                Err(stop) => {
+                    return Ok(EngineReport::Refused(
+                        super::items::kernel_stop_refusal(stop),
+                    ))
+                }
+            };
             let (terminal, outcome) = match fsl_replay::settle::closed_form_terminal(
                 request_index, fsl_foundation::BackendId::new(manifest::BACKEND_ID),
                 &expected, checked, output_owner,
@@ -319,16 +351,30 @@ pub(super) fn miss_wire(
     unit: &str,
     subject: &ScheduleSubject,
     outcome: &ClosedFormOutcome,
-) -> Option<serde_json::Value> {
+    exec: &fsl_eval::context::EvalContext<'_>,
+) -> Result<Option<serde_json::Value>, filament_exact::Stop> {
+    use filament_exact::ArithmeticOperator;
     let ClosedFormOutcome::Miss(evidence) = outcome else {
-        return None;
+        return Ok(None);
     };
-    let rational = |value: &filament_exact::Rational| {
-        serde_json::json!({
+    let rational = |value: &filament_exact::Rational| -> Result<serde_json::Value, filament_exact::Stop> {
+        let numerator = fsl_foundation::scalar_wire::integer_text(
+            value.numerator(),
+            exec.bounds().limits().text_input_bytes,
+            exec.bounds(),
+            exec.builder(),
+        )?;
+        let denominator = fsl_foundation::scalar_wire::integer_text(
+            value.denominator(),
+            exec.bounds().limits().text_input_bytes,
+            exec.bounds(),
+            exec.builder(),
+        )?;
+        Ok(serde_json::json!({
             "type": "rational",
-            "numerator": value.numerator().as_big().to_string(),
-            "denominator": value.denominator().as_big().to_string(),
-        })
+            "numerator": numerator,
+            "denominator": denominator,
+        }))
     };
     let miss = match evidence {
         MissEvidence::FixedPriority {
@@ -336,28 +382,61 @@ pub(super) fn miss_wire(
             job,
             iterates,
         } => {
-            let found = subject
+            let Some(found) = subject
                 .task_set()
                 .tasks()
                 .iter()
-                .find(|found| &found.name == task)?;
-            let last = iterates.last()?;
-            let offset = filament_exact::Rational::from_integer(filament_exact::Integer::from(
-                i128::from(*job),
-            ))
-            .mul(admission::interval(&found.arrival));
-            let response = last.add(&found.jitter).sub(&offset);
-            let bound = match subject.claim() {
-                ClosedFormScheduleClaim::Response { bound, .. } => bound.clone(),
-                ClosedFormScheduleClaim::Schedulable(_) => found.deadline.clone(),
+                .find(|found| &found.name == task) else {
+                return Ok(None);
             };
+            let Some(last) = iterates.last() else {
+                return Ok(None);
+            };
+            let job = filament_exact::Integer::from(i128::from(*job));
+            let job = filament_exact::Rational::from_parts(
+                &job,
+                &filament_exact::Integer::one(),
+                exec.bounds(),
+                exec.builder(),
+            )?;
+            let arrival = admission::interval(&found.arrival)
+                .checked_copy(exec.bounds(), exec.builder())?;
+            let offset = job.result_of(
+                ArithmeticOperator::Multiply,
+                &arrival,
+                exec.bounds(),
+                exec.builder(),
+            )?;
+            let jitter = found.jitter.checked_copy(exec.bounds(), exec.builder())?;
+            let response = last
+                .result_of(ArithmeticOperator::Add, &jitter, exec.bounds(), exec.builder())?
+                .result_of(
+                    ArithmeticOperator::Subtract,
+                    &offset,
+                    exec.bounds(),
+                    exec.builder(),
+                )?;
+            let bound = match subject.claim() {
+                ClosedFormScheduleClaim::Response { bound, .. } => {
+                    bound.checked_copy(exec.bounds(), exec.builder())?
+                }
+                ClosedFormScheduleClaim::Schedulable(_) => {
+                    found.deadline.checked_copy(exec.bounds(), exec.builder())?
+                }
+            };
+            let iterates = iterates
+                .iter()
+                .map(&rational)
+                .collect::<Result<Vec<_>, _>>()?;
+            let response = rational(&response)?;
+            let bound = rational(&bound)?;
             let mut miss = serde_json::json!({
                 "kind": "response",
                 "task": task.as_str(),
                 "job": job.to_string(),
-                "iterates": iterates.iter().map(&rational).collect::<Vec<_>>(),
-                "response": rational(&response),
-                "bound": rational(&bound),
+                "iterates": iterates,
+                "response": response,
+                "bound": bound,
             });
             if admission::analysis(subject) == ClosedFormAnalysis::AmcRtb {
                 miss["mode"] = serde_json::json!("lo");
@@ -366,19 +445,19 @@ pub(super) fn miss_wire(
         }
         MissEvidence::Edf(witness) => serde_json::json!({
             "kind": "demand",
-            "t": rational(&witness.t),
-            "demand": rational(&witness.demand),
+            "t": rational(&witness.t)?,
+            "demand": rational(&witness.demand)?,
         }),
         MissEvidence::Utilization(utilization) => serde_json::json!({
             "kind": "utilization",
-            "utilization": rational(utilization),
+            "utilization": rational(utilization)?,
         }),
     };
-    Some(serde_json::json!({
+    Ok(Some(serde_json::json!({
         "type": "schedulability-miss",
         "claim": claim,
         "analysis": admission::analysis(subject),
         "unit": unit,
         "miss": miss,
-    }))
+    })))
 }

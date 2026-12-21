@@ -17,9 +17,7 @@
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{
-    Cancel, CancelCause, ObjectId, ObjectReference,
-};
+use filament_exact::{Cancel, CancelCause, ObjectId, ObjectReference};
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
@@ -157,7 +155,11 @@ pub(crate) fn violated(outcome: &Outcome) -> &TemporalCounterexample {
 /// The model states a counterexample's steps reach (each step's post-state
 /// is the successor of its transition whose state key it records).
 fn positions(world: &World, counterexample: &TemporalCounterexample) -> Vec<ModelSimState> {
-    let system = ModelSystem::new(world.unlimited().simulation).expect("the subject admits");
+    let system = ModelSystem::new(
+        world.unlimited().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the subject admits");
     let mut current = system
         .try_initial()
         .expect("the fixture native initial domain constructs")[counterexample.initial_state]
@@ -550,14 +552,10 @@ pub(crate) struct Versions<'w> {
 
 impl<'w> Versions<'w> {
     pub(crate) fn new(world: &'w World, reads: Vec<fn(i64) -> Option<bool>>) -> Self {
-        let atoms = fsl_eval::automaton::translate(
-            &world.extra.clauses[0],
-            1 << 20,
-            Cancel::new(),
-        )
-        .expect("the clause translates")
-        .atoms()
-        .to_vec();
+        let atoms = fsl_eval::automaton::translate(&world.extra.clauses[0], 1 << 20, Cancel::new())
+            .expect("the clause translates")
+            .atoms()
+            .to_vec();
         assert_eq!(atoms.len(), reads.len(), "one read per atom");
         Self {
             world,

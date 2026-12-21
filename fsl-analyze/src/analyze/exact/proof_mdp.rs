@@ -15,7 +15,6 @@ use filament_checked::model::probabilistic::ProbScheduler;
 use filament_checked::model::probabilistic::ReachTarget;
 use filament_exact::Rational;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
-use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, ScheduledIdentity};
 use fsl_package_base::ObligationIdentity;
 use fsl_replay::{
@@ -27,13 +26,25 @@ use ix_trace_rs::implements;
 
 use super::model_graph::{poll, Graph};
 use super::proof_document::{
-    arithmetic, claim_bound, claim_optimization, graph, infinite_trace, key, rank_limit, rational,
+    arithmetic, claim_bound, claim_optimization, compare, graph, infinite_trace, key, rank_limit, rational,
     state_classes, state_event, untimed, violated_values, Ask, Cx, MAX_RANK,
 };
 use super::reward_admission::{self, Profile};
 
 type Values = BTreeMap<Vec<u8>, Rational>;
 type Sums = BTreeMap<Vec<u8>, Vec<Rational>>;
+
+fn owned_copy(
+    value: &Rational,
+    cx: &Cx<'_, '_>,
+) -> Result<Rational, ProbabilityDocumentError> {
+    super::arithmetic::owned_copy(cx.exec, value).map_err(|fail| match fail {
+        crate::exact_probabilistic::Fail::Stopped(record) => {
+            ProbabilityDocumentError::Stopped(record)
+        }
+        crate::exact_probabilistic::Fail::Kernel(_) => ProbabilityDocumentError::Malformed,
+    })
+}
 
 /// The flags the profile reads.
 #[derive(Clone, Copy)]
@@ -281,21 +292,23 @@ fn subject(
         if !matches!(claim.scheduler(), ProbScheduler::Every)
             || !claim.fairness().is_empty()
             || !infinite_trace(claim)
-            || !untimed(system, claim, cx.exec)
+            || !cx.with_context(|context| untimed(system, claim, context))
         {
             return Err(ProbabilityDocumentError::Unsupported);
         }
         let (limits, cancel, identity) = (cx.limits, cx.cancel, cx.identity);
-        let found = reward_admission::reward_subject(
-            system,
-            claim,
-            Profile::CyclicMdp,
-            limits,
-            cancel,
-            identity,
-            &mut cx.scope(),
-            expand,
-        )?;
+        let found = cx.with_scope(|scope| {
+            reward_admission::reward_subject(
+                system,
+                claim,
+                Profile::CyclicMdp,
+                limits,
+                cancel,
+                identity,
+                scope,
+                expand,
+            )
+        })?;
         let objective = found
             .objective
             .ok_or(ProbabilityDocumentError::Unsupported)?;
@@ -332,12 +345,14 @@ fn subject(
     if !matches!(claim.scheduler(), ProbScheduler::Every)
         || !claim.fairness().is_empty() && !mode.fair
         || !infinite_trace(claim)
-        || !untimed(system, claim, cx.exec)
+        || !cx.with_context(|context| untimed(system, claim, context))
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     let (Bound::AtLeast(threshold) | Bound::AtMost(threshold)) = bound;
-    if *threshold <= rational(0) || *threshold >= rational(1) {
+    if compare(threshold, &rational(0, cx)?, cx)? != std::cmp::Ordering::Greater
+        || compare(threshold, &rational(1, cx)?, cx)? != std::cmp::Ordering::Less
+    {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     // The original model, before the query is read: every distribution is
@@ -358,10 +373,12 @@ fn subject(
     )?;
     for node in original.states.values() {
         for choice in &node.choices {
-            let mut mass = rational(0);
+            let mut mass = rational(0, cx)?;
             for edge in choice {
                 cx.tick()?;
-                if edge.probability < rational(0) {
+                if compare(&edge.probability, &rational(0, cx)?, cx)?
+                    == std::cmp::Ordering::Less
+                {
                     return Err(ProbabilityDocumentError::Malformed);
                 }
                 super::cyclic_admission::scalar(&edge.probability, cx.limits.scalar_bits)?;
@@ -371,7 +388,7 @@ fn subject(
                 )?;
                 super::cyclic_admission::scalar(&mass, cx.limits.scalar_bits)?;
             }
-            if mass != rational(1) {
+            if compare(&mass, &rational(1, cx)?, cx)? != std::cmp::Ordering::Equal {
                 return Err(ProbabilityDocumentError::Malformed);
             }
         }
@@ -425,7 +442,10 @@ fn rows(
                 .saturating_add(super::candidate::rational_bytes(&row.value)),
         )?;
         super::cyclic_admission::scalar(&row.value, cx.limits.scalar_bits)?;
-        if row.value < rational(0) || !mode.reward && row.value > rational(1) {
+        if compare(&row.value, &rational(0, cx)?, cx)? == std::cmp::Ordering::Less
+            || !mode.reward
+                && compare(&row.value, &rational(1, cx)?, cx)? == std::cmp::Ordering::Greater
+        {
             return Err(ProbabilityDocumentError::Malformed);
         }
         let label = row.state.as_bytes();
@@ -436,7 +456,10 @@ fn rows(
             return Err(ProbabilityDocumentError::MalformedMember("values"));
         }
         previous = Some(label);
-        values.insert(label.to_vec(), row.value.clone());
+        values.insert(
+            label.to_vec(),
+            owned_copy(&row.value, cx)?,
+        );
     }
     if partial {
         for key in graph.states.keys() {
@@ -444,7 +467,7 @@ fn rows(
             // Entry owns its key even when the offered row already exists.
             cx.charge(std::mem::size_of::<Vec<u8>>().saturating_add(key.len()))?;
             if let std::collections::btree_map::Entry::Vacant(row) = values.entry(key.clone()) {
-                let zero = rational(0);
+                let zero = rational(0, cx)?;
                 cx.charge(
                     std::mem::size_of::<Rational>()
                         .saturating_add(super::candidate::rational_bytes(&zero)),
@@ -486,8 +509,8 @@ fn sums(
         let mut actions = Vec::with_capacity(node.choices.len());
         for (at, choice) in node.choices.iter().enumerate() {
             cx.tick()?;
-            let mut sum = rational(0);
-            let mut mass = rational(0);
+            let mut sum = rational(0, cx)?;
+            let mut mass = rational(0, cx)?;
             for (edge_at, edge) in choice.iter().enumerate() {
                 let next = values
                     .get(&edge.target)
@@ -501,7 +524,7 @@ fn sums(
                             .ok_or(ProbabilityDocumentError::Malformed)?;
                         arithmetic(filament_exact::RationalArithmetic::Add(cost, next), cx)?
                     }
-                    None => next.clone(),
+                    None => owned_copy(next, cx)?,
                 };
                 super::cyclic_admission::scalar(&next, bits)?;
                 let term = arithmetic(
@@ -515,7 +538,7 @@ fn sums(
                 sum = arithmetic(filament_exact::RationalArithmetic::Add(&sum, &term), cx)?;
                 super::cyclic_admission::scalar(&sum, bits)?;
             }
-            if mass != rational(1) {
+            if compare(&mass, &rational(1, cx)?, cx)? != std::cmp::Ordering::Equal {
                 return Err(ProbabilityDocumentError::Malformed);
             }
             cx.charge(super::candidate::rational_bytes(&sum))?;
@@ -542,19 +565,27 @@ fn equations_hold(
             .get(label)
             .ok_or(ProbabilityDocumentError::Malformed)?;
         let expected = match node.terminal {
-            Some(_) if mode.reward => rational(0),
-            Some(target) => rational(i64::from(target)),
+            Some(_) if mode.reward => rational(0, cx)?,
+            Some(target) => rational(i64::from(target), cx)?,
             None => {
                 let mut selected: Option<Rational> = None;
                 for sum in sums.get(label).ok_or(ProbabilityDocumentError::Malformed)? {
                     cx.tick()?;
                     selected = Some(match (selected, optimization) {
-                        (None, _) => sum.clone(),
+                        (None, _) => owned_copy(sum, cx)?,
                         (Some(previous), ProbabilityObjective::Minimum) => {
-                            previous.min(sum.clone())
+                            if compare(previous, sum, cx)? == std::cmp::Ordering::Greater {
+                                owned_copy(sum, cx)?
+                            } else {
+                                previous
+                            }
                         }
                         (Some(previous), ProbabilityObjective::Maximum) => {
-                            previous.max(sum.clone())
+                            if compare(previous, sum, cx)? == std::cmp::Ordering::Less {
+                                owned_copy(sum, cx)?
+                            } else {
+                                previous
+                            }
                         }
                         _ => return Err(ProbabilityDocumentError::Unsupported),
                     });
@@ -562,7 +593,7 @@ fn equations_hold(
                 selected.ok_or(ProbabilityDocumentError::Unsupported)?
             }
         };
-        if *value != expected {
+        if compare(value, &expected, cx)? != std::cmp::Ordering::Equal {
             return Ok(false);
         }
     }
@@ -593,9 +624,16 @@ fn ranks(
     let mut ranks = BTreeMap::new();
     for (label, node) in &graph.states {
         cx.tick()?;
+        let zero_value = if !mode.reward {
+            match values.get(label) {
+                Some(value) => compare(value, &rational(0, cx)?, cx)? == std::cmp::Ordering::Equal,
+                None => false,
+            }
+        } else {
+            false
+        };
         if node.terminal == Some(true)
-            || !mode.reward
-                && values.get(label) == Some(&rational(0))
+            || zero_value
                 && (!mode.fair
                     || optimization == ProbabilityObjective::Maximum
                     || zero.is_some_and(|states| states.contains(label)))
@@ -623,7 +661,9 @@ fn ranks(
                 let mut lower: Option<u64> = None;
                 for edge in choice {
                     cx.tick()?;
-                    if edge.probability > rational(0) {
+                    if compare(&edge.probability, &rational(0, cx)?, cx)?
+                        == std::cmp::Ordering::Greater
+                    {
                         if let Some(rank) = ranks.get(&edge.target) {
                             lower = Some(lower.map_or(*rank, |previous| previous.min(*rank)));
                         }
@@ -699,12 +739,14 @@ fn reward_ranks(
             let mut selected: Option<Option<Rational>> = None;
             let mut all = !node.choices.is_empty();
             for (choice_index, choice) in node.choices.iter().enumerate() {
-                let mut sum = rational(0);
+                let mut sum = rational(0, cx)?;
                 let mut infinite_sum = false;
                 let mut lower: Option<u64> = None;
                 for (edge_index, edge) in choice.iter().enumerate() {
                     cx.tick()?;
-                    if edge.probability <= rational(0) {
+                    if compare(&edge.probability, &rational(0, cx)?, cx)?
+                        != std::cmp::Ordering::Greater
+                    {
                         continue;
                     }
                     if infinite.contains(&edge.target) {
@@ -736,7 +778,7 @@ fn reward_ranks(
                 let replace = match selected.as_ref() {
                     None => true,
                     Some(previous) => {
-                        let ordering = extended_reward_cmp(&action_value, previous);
+                        let ordering = extended_reward_cmp(&action_value, previous, cx)?;
                         match optimization {
                             ProbabilityObjective::Minimum => ordering.is_lt(),
                             ProbabilityObjective::Maximum => ordering.is_gt(),
@@ -744,9 +786,13 @@ fn reward_ranks(
                         }
                     }
                 };
-                let equal = selected
-                    .as_ref()
-                    .is_some_and(|previous| action_value == *previous);
+                let equal = match selected.as_ref() {
+                    Some(previous) => {
+                        extended_reward_cmp(&action_value, previous, cx)?
+                            == std::cmp::Ordering::Equal
+                    }
+                    None => false,
+                };
                 if replace {
                     selected = Some(action_value);
                     if !universal {
@@ -766,7 +812,13 @@ fn reward_ranks(
                     }
                 }
             }
-            if selected.as_ref() != Some(&Some(value.clone())) {
+            let selected_equal = match selected.as_ref() {
+                Some(Some(selected)) => {
+                    compare(selected, value, cx)? == std::cmp::Ordering::Equal
+                }
+                _ => false,
+            };
+            if !selected_equal {
                 return Err(ProbabilityDocumentError::MalformedMember("values"));
             }
             if let Some(previous_rank) = candidate.filter(|_| !universal || all) {
@@ -786,12 +838,16 @@ fn reward_ranks(
     Ok(ranks)
 }
 
-fn extended_reward_cmp(left: &Option<Rational>, right: &Option<Rational>) -> std::cmp::Ordering {
+fn extended_reward_cmp(
+    left: &Option<Rational>,
+    right: &Option<Rational>,
+    cx: &Cx<'_, '_>,
+) -> Result<std::cmp::Ordering, ProbabilityDocumentError> {
     match (left, right) {
-        (Some(left), Some(right)) => left.cmp(right),
-        (Some(_), None) => std::cmp::Ordering::Less,
-        (None, Some(_)) => std::cmp::Ordering::Greater,
-        (None, None) => std::cmp::Ordering::Equal,
+        (Some(left), Some(right)) => compare(left, right, cx),
+        (Some(_), None) => Ok(std::cmp::Ordering::Less),
+        (None, Some(_)) => Ok(std::cmp::Ordering::Greater),
+        (None, None) => Ok(std::cmp::Ordering::Equal),
     }
 }
 
@@ -845,29 +901,32 @@ fn fair_zero_states(
             .get(label)
             .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
         let identity = cx.identity;
-        let actions = match system.actions_with_budget(state, identity, cx.exec) {
-            Ok(Ok(actions)) => actions,
-            Ok(Err(_)) => return Err(ProbabilityDocumentError::Unsupported),
-            Err(error) => return Err(super::candidate::expansion_refusal(cx.exec, error)),
-        };
+        let actions = cx.with_context(|context| match system.actions_with_budget(state, identity, context) {
+            Ok(Ok(actions)) => Ok(actions),
+            Ok(Err(_)) => Err(ProbabilityDocumentError::Unsupported),
+            Err(error) => Err(super::candidate::expansion_refusal(context, error)),
+        })?;
         let mut rows = Vec::new();
         let mut enabled: Vec<ScheduledIdentity> = Vec::new();
         for action in actions {
             let mut successors = BTreeSet::new();
             for draw in action.draws {
-                if draw.probability == rational(0) {
+                if compare(&draw.probability, &rational(0, cx)?, cx)?
+                    == std::cmp::Ordering::Equal
+                {
                     continue;
                 }
                 for (_, successor) in draw.successors {
-                    let exec: &EvalContext<'_> = cx.exec;
-                    let label = system
-                        .state_key_bytes_with_budget(&successor, identity, exec)
-                        .and_then(|raw| {
-                            super::keys::model_state_key_with_budget(
-                                reference, &raw, identity, exec,
-                            )
-                        })
-                        .map_err(|error| super::candidate::key_refusal(exec, error))?;
+                    let label = cx.with_context(|context| {
+                        system
+                            .state_key_bytes_with_budget(&successor, identity, context)
+                            .and_then(|raw| {
+                                super::keys::model_state_key_with_budget(
+                                    reference, &raw, identity, context,
+                                )
+                            })
+                            .map_err(|error| super::candidate::key_refusal(context, error))
+                    })?;
                     successors.insert(
                         *index
                             .get(&label.as_bytes().to_vec())
@@ -1020,7 +1079,10 @@ mod charge_tests {
     /// Assembly over targets `a` and non-target `bb`.
     fn assemble(cx: &mut Cx<'_, '_>) -> Result<(), ProbabilityDocumentError> {
         let found = graph(&[("a", Some(true), &[]), ("bb", None, &["a"])]);
-        let values = labelled([("a", rational(1)), ("bb", rational(1))]);
+        let values = labelled([
+            ("a", fsl_replay::test_support::fixture_rational(1, 1)),
+            ("bb", fsl_replay::test_support::fixture_rational(1, 1)),
+        ]);
         let ranks = labelled([("a", 0_u64), ("bb", 1)]);
         let (targets, rows, ranking) = members(&found, values, ranks, cx)?;
         assert_eq!((targets.len(), rows.len(), ranking.len()), (1, 2, 2));

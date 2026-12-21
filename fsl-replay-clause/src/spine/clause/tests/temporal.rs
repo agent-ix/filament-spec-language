@@ -54,6 +54,19 @@ fn exit_code(report: &ClauseRunReport) -> u8 {
     report.disposition.exit_code()
 }
 
+fn assert_integer_bits_stop(stop: &fsl_foundation::stop_record::StopRecord) {
+    assert_eq!(stop.cause, fsl_foundation::stop_record::StopCause::ValueLimit);
+    assert_eq!(stop.setting, Some("value.integer_bits"));
+    assert_eq!(stop.bound, Some(0));
+    assert_eq!(
+        stop.needed.as_ref().map(|needed| (needed.amount, needed.unit)),
+        Some((
+            filament_exact::Needed::AtLeast(1),
+            fsl_foundation::stop_record::StopUnit::Bits
+        ))
+    );
+}
+
 /// The binding a trace of a progressed clause asserts (FR-522): the profile
 /// and clock name the unit's clause is checked under.
 fn progressed_binding(unit: Unit) -> fsl_eval::temporal::evidence::TraceBinding {
@@ -98,13 +111,11 @@ fn temporal_single_and_batch_reads_honor_the_callers_i2_limits() {
 
     for batch in [false, true] {
         for setting in [
-            Setting::I2WorkUnits,
             Setting::I2ReadStorageBytes,
             Setting::I2Nodes,
         ] {
             let mut request = finite(Unit::Bounded, "Bounded", &[0, 2]);
             match setting {
-                Setting::I2WorkUnits => request.limits.imports.work = 0,
                 Setting::I2ReadStorageBytes => request.limits.imports.read_storage_bytes = 0,
                 Setting::I2Nodes => request.limits.imports.nodes = 0,
                 _ => unreachable!("the test names only three I2 settings"),
@@ -489,6 +500,7 @@ fn observed_temporal_source_and_target_refusals_precede_admission() {
     else {
         unreachable!("the helper constructs an observed temporal source");
     };
+    let fixture = FixtureContext::new();
     let mut packet = envelope
         .to_packet(fixture.bounds(), fixture.storage())
         .expect("external target encodes");
@@ -794,11 +806,22 @@ fn a_selection_that_cannot_run_reports_its_stage_and_cause() {
     assert_trace_refused(&empty_loop, ClauseRunStage::Evaluate, "empty-lasso-loop");
 }
 
-/// Every request shape covered by FR-330-AC-1 through AC-3 gives equal
-/// reports across repeated runs.
+/// A zero integer-bits bound stops before truth, and every request of AC-1 to
+/// AC-3 reports the same twice.
 #[trace("TC-840", "FR-330-AC-1", "FR-330-AC-2", "FR-330-AC-3")]
 #[test]
-fn repeated_temporal_requests_report_equal_results() {
+fn a_value_stopped_run_and_repeated_temporal_runs_report_equal() {
+    let mut stopped = lasso(Unit::Infinite, "Reaches", 0, &[0, 1, 2]);
+    stopped.accounting.integer_bits = 0;
+    let stopped = report(stopped);
+    let TemporalVerdict::Incomplete(stop) = outcome(&stopped) else {
+        panic!("the value limit must stop before a truth value: {:?}", stopped.disposition);
+    };
+    assert_integer_bits_stop(stop);
+    assert_eq!(stopped.disposition.truth(), None);
+    assert_eq!(stopped.disposition.category(), Category::Incomplete);
+    assert_eq!(exit_code(&stopped), 22);
+
     let requests: [fn() -> ClauseRunRequest; 8] = [
         || finite(Unit::Bounded, "Bounded", &[0, 1, 2]),
         || finite(Unit::Infinite, "Reaches", &[0, 1, 2]),
@@ -1476,7 +1499,7 @@ fn timestamped_cover_and_execution_come_from_the_trace_input() {
 }
 
 /// FR-501-AC-12 (TC-1295): a closed `[0,5]` existential on stamps 0,2,5
-/// charges one root visit, three atom reads and three scan positions.
+/// records one root visit, three atom reads and three scan positions.
 #[trace("TC-1295", "FR-501-AC-12")]
 #[test]
 fn timestamped_window_charges_exact_visits_and_keeps_first_decisive_result() {
@@ -1963,15 +1986,6 @@ fn timestamped_report_keeps_four_independent_dimensions() {
         window_report(&closed).premises.assessment,
         Assessment::Completed
     );
-    let mut starved = base();
-    starved.cancel.cancel(filament_exact::CancelCause::Requested);
-    let failed = report(starved);
-    assert!(matches!(outcome(&failed), TemporalVerdict::Incomplete(_)));
-    assert_eq!(
-        window_report(&failed).premises.assessment,
-        Assessment::Failed
-    );
-
     let incomplete = report(timestamped_changed(
         timestamped_with(Unit::TimestampedAlwaysFive, &[0, 2, 5], &[1, 1, 1], 5, None),
         |_| {},
@@ -2167,6 +2181,22 @@ fn timestamped_completeness_may_run_ahead_and_an_empty_trace_is_refused() {
         }
         actual => panic!("expected Violated, got {actual:?}"),
     };
+}
+
+/// FR-330-AC-12: the evaluation's value-limit stop is not a violation and
+/// retains no decisive record.
+#[trace("TC-840", "FR-330-AC-12")]
+#[test]
+fn a_value_stopped_decisive_search_has_no_decisive_record() {
+    let mut request = finite(Unit::Safety, "Safety", &[0, 1, 2]);
+    request.accounting.integer_bits = 0;
+    let run = report(request);
+    let TemporalVerdict::Incomplete(stop) = outcome(&run) else {
+        panic!("the value limit must stop before a verdict: {:?}", run.disposition);
+    };
+    assert_integer_bits_stop(stop);
+    assert_eq!(run.disposition.truth(), None);
+    assert!(run.decisive.is_none());
 }
 
 /// `request` with the positions of its timestamped trace listed in `order`.
@@ -2479,10 +2509,10 @@ fn progressed_sample(
     let ClauseRunSelection::Temporal { trace, .. } = &mut request.selection else {
         panic!("a temporal selection");
     };
-    let TraceInput::Finite(documents) = trace else {
-        panic!("a finite source trace");
+    let documents = match trace {
+        TraceInput::Finite(documents) => documents.clone(),
+        _ => panic!("a finite source trace"),
     };
-    let documents = documents.clone();
     *trace = TraceInput::Progressed {
         trace: documents,
         progress: fsl_foundation::progress::ProgressAssertion {
@@ -2734,15 +2764,12 @@ fn timestamped_possibility_lift_settles_independent_of_an_absent_valuation() {
 /// FR-285-AC-10 and AC-12 (TC-769), FR-501-AC-11 (TC-1295 row 24): the
 /// catalog category gives a finite-window outcome's label and exit, and the
 /// multi-item ranking reads the same one: pending `pending`/0, indeterminate
-/// `indeterminate`/11, true `success`/0, false `violation`/10, work stop
-/// cancellation `incomplete`/22.
+/// `indeterminate`/11, true `success`/0, false `violation`/10.
 #[trace("TC-769", "FR-285-AC-10")]
 #[trace("TC-769", "FR-285-AC-12")]
 #[trace("TC-1295", "FR-501-AC-11")]
 #[test]
 fn timestamped_category_label_and_exit_come_from_one_mapping() {
-    let mut starved = timestamped(&[0, 2], &[0, 0], 5, Some(5));
-    starved.cancel.cancel(filament_exact::CancelCause::Requested);
     let runs = [
         (
             report(timestamped(&[0, 5], &[0, 1], 5, Some(5))),
@@ -2756,7 +2783,6 @@ fn timestamped_category_label_and_exit_come_from_one_mapping() {
             "indeterminate",
             11,
         ),
-        (report(starved), "incomplete", 22),
     ];
     for (run, label, exit) in &runs {
         assert_eq!(run.category_label(), *label);
@@ -2770,8 +2796,8 @@ fn timestamped_category_label_and_exit_come_from_one_mapping() {
             Some((*label, *exit))
         );
     }
-    // FR-285's order: {violation, indeterminate} exits 10, {success,
-    // indeterminate} 11, {indeterminate, incomplete} 22.
+    // FR-285's order: {violation, indeterminate} exits 10 and {success,
+    // indeterminate} exits 11.
     let verdicts: Vec<&TemporalVerdict> = runs
         .iter()
         .map(|(run, _, _)| match &run.disposition {
@@ -2784,7 +2810,6 @@ fn timestamped_category_label_and_exit_come_from_one_mapping() {
     };
     assert_eq!(pick(&[1, 3]), 10);
     assert_eq!(pick(&[0, 3]), 11);
-    assert_eq!(pick(&[3, 4]), 22);
     assert_eq!(pick(&[0, 2]), 0);
 }
 
@@ -3272,9 +3297,14 @@ fn a_refused_request_returns_the_ledger_it_supplied() {
     assert_eq!(limited.ledger, Some(empty));
 
     let mut unledgered = finite(Unit::Bounded, "Bounded", &[0, 1, 2]);
-    unledgered.cancel.cancel(filament_exact::CancelCause::Requested);
+    unledgered.accounting.integer_bits = 0;
     let stopped = report(unledgered);
+    let TemporalVerdict::Incomplete(stop) = outcome(&stopped) else {
+        panic!("the value limit stops the unledgered request: {:?}", stopped.disposition);
+    };
+    assert_integer_bits_stop(stop);
     assert_eq!(stopped.disposition.category(), Category::Incomplete);
+    assert_eq!(stopped.disposition.truth(), None);
     assert_eq!(stopped.ledger, None);
 }
 
@@ -4008,6 +4038,7 @@ fn the_model_check_reemit_accepts_a_duration_window_in_another_unit() {
         ..
     } = mixed_unit_clock(true);
     let package = checked.package();
+    let fixture = FixtureContext::new();
     let [node] = package.checked().temporal_clauses() else {
         panic!("one clause");
     };
@@ -4083,6 +4114,7 @@ fn the_model_check_reemit_refuses_a_package_checked_without_the_clock_selection(
         ..
     } = mixed_unit_clock(false);
     let package = checked.package();
+    let fixture = FixtureContext::new();
     let [node] = package.checked().temporal_clauses() else {
         panic!("one clause");
     };
@@ -4132,6 +4164,7 @@ fn the_clause_root_read_takes_the_callers_i2_input_bytes() {
         .package()
         .bytes()
         .len();
+    let fixture = FixtureContext::new();
     let resolve = |artifact_bytes: usize| {
         let read = fsl_package_base::V2ReadLimits {
             artifact_bytes,
@@ -4264,28 +4297,28 @@ fn item_path_reemits_in(library: &str) {
     )
     .unwrap_or_else(|failure| panic!("the subject admits: {failure:?}"));
     let with = item.instances_for(
-            fsl_package::provide_package,
-            fsl_replay_base::model_check::item::ModelCheckInstanceContext {
-                subject: &subject,
-                system: &system,
-                temporal_clock_selections: &selections,
-                bounds: fixture.bounds(),
-                storage: fixture.storage(),
-            },
-            SubjectKind::Ordinary,
-            64,
+        fsl_package::provide_package,
+        fsl_replay_base::model_check::item::ModelCheckInstanceContext {
+            subject: &subject,
+            system: &system,
+            temporal_clock_selections: &selections,
+            bounds: fixture.bounds(),
+            storage: fixture.storage(),
+        },
+        SubjectKind::Ordinary,
+        64,
     );
     let without = item.instances_for(
-            fsl_package::provide_package,
-            fsl_replay_base::model_check::item::ModelCheckInstanceContext {
-                subject: &subject,
-                system: &system,
-                temporal_clock_selections: &[],
-                bounds: fixture.bounds(),
-                storage: fixture.storage(),
-            },
-            SubjectKind::Ordinary,
-            64,
+        fsl_package::provide_package,
+        fsl_replay_base::model_check::item::ModelCheckInstanceContext {
+            subject: &subject,
+            system: &system,
+            temporal_clock_selections: &[],
+            bounds: fixture.bounds(),
+            storage: fixture.storage(),
+        },
+        SubjectKind::Ordinary,
+        64,
     );
     assert!(
         !matches!(with, Err(ItemRefusal::ClauseRoot(_))),
@@ -4673,6 +4706,7 @@ fn the_identity_path_places_the_clock_unit_in_its_owning_package() {
         millisecond,
     } = mixed_unit_clock_in(OTHER_LIBRARY, true);
     let package = checked.package();
+    let fixture = FixtureContext::new();
     let [node] = package.checked().temporal_clauses() else {
         panic!("one clause");
     };

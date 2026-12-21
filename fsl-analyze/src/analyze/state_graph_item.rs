@@ -113,7 +113,7 @@ pub(super) fn state_graph_item<'a>(
     provision: &'a SourceProvision,
     key: &OccurrenceKey,
     index: RequestIndex,
-    form: &TemporalItem,
+    form: &'a TemporalItem,
     method: Option<&str>,
 ) -> Option<AnalyzeItem<'a>> {
     let (package, input) = (analysis.package, &analysis.model);
@@ -295,6 +295,16 @@ fn run_with_accounting(
         }
         Ok(())
     });
+    let checked_proof_bounds = match request
+        .subject
+        .proof_bounds
+        .iter()
+        .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+        .collect::<Result<Vec<_>, _>>()
+    {
+        Ok(bounds) => bounds,
+        Err(stop) => return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop))),
+    };
     #[expect(
         clippy::result_large_err,
         reason = "FR-169-AC-8 and FR-331-AC-87 require the original state-graph instance to return without allocation on denial; the shared graph refusal remains inline."
@@ -305,6 +315,11 @@ fn run_with_accounting(
             .map(u64::try_from)
             .transpose()
             .map_err(|_| StateGraphPipelineRefusal::HorizonOutOfRange)?;
+        let subject = fsl_replay::checked_subject(
+            &request.subject.simulation,
+            checked_proof_bounds,
+        )
+        .ok_or(StateGraphPipelineRefusal::AcquisitionShape)?;
         let clocks = request.temporal_clock_selections.clone();
         let limits = request.limits;
         let state_constraint = request.reductions.constraint.is_some();
@@ -411,11 +426,9 @@ fn run_with_accounting(
         return Ok(EngineReport::Refused(Refusal::Failed(super::items::BROKEN)));
     };
     let chosen = match decisive(records, exec.bounds(), exec.builder()) {
-        Ok(chosen) => chosen,
+        Ok(index) => index,
         Err(stop) => {
-            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
-                stop,
-            )))
+            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop)))
         }
     };
     let (Some(record), Some(instance)) = (records.get(chosen), instances.get(chosen)) else {
@@ -613,7 +626,9 @@ fn run_digital(
                 crate::model_check::refusal::ModelCheckRefusal::SpillStorage(error),
             ))
         }
-        Err(R::Strict(site)) => return EngineReport::Refused(digital_closed_refusal(site)),
+        Err(R::Strict(site)) => {
+            return EngineReport::Refused(digital_closed_refusal(site, exec))
+        }
         Err(R::NotDigitisable(failure)) => {
             return EngineReport::Refused(super::digital_item::not_digitisable(failure))
         }
@@ -627,7 +642,10 @@ fn run_digital(
         DigitalGraphExecution::Holds(completion) => {
             let (record, completion) = match fsl_replay::settle::model_check::digital_graph_settle::settle_digital_graph_completion(*completion, output_owner) {
                 Ok(result) => result,
-                Err(failure) => return graph_replay_refusal(Box::new((*failure).1)),
+                Err(failure) => {
+                    let (_, failure) = *failure;
+                    return graph_replay_refusal(Box::new(failure));
+                }
             };
             let inexact = completion.fingerprint().is_some();
             let (evidence, over, stats) = completion.into_observations();
@@ -706,7 +724,10 @@ fn graph_replay_refusal(refusal: Box<ReplayRefusal>) -> EngineReport {
 }
 
 #[implements("FR-1051-AC-22")]
-fn digital_closed_refusal(locus: fsl_semantics::check::TimedSite) -> Refusal {
+fn digital_closed_refusal(
+    locus: fsl_semantics::check::TimedSite,
+    exec: &EvalContext<'_>,
+) -> Refusal {
     use fsl_semantics::check::TimedSite;
 
     let source =
@@ -715,7 +736,15 @@ fn digital_closed_refusal(locus: fsl_semantics::check::TimedSite) -> Refusal {
         TimedSite::Source(span) => source(span),
         TimedSite::SourceWithSelectors(selection) => source(selection.span()),
         TimedSite::PackageOrigin(node) => {
-            serde_json::json!({"package_node": node.package()})
+            let node = match fsl_foundation::node_wire::node_key_to_json(
+                &node,
+                exec.bounds(),
+                exec.builder(),
+            ) {
+                Ok(node) => node,
+                Err(stop) => return super::items::kernel_stop_refusal(stop),
+            };
+            serde_json::json!({"package_node": node})
         }
     };
     Refusal::declined_with_detail(
@@ -1431,7 +1460,7 @@ fn evidence_wire(
     read: &Run<'_, '_>,
     evidence: &GraphEvidence,
     over: Option<&ObjectReference>,
-    exec: &mut EvalContext<'_>,
+    exec: &EvalContext<'_>,
 ) -> Result<serde_json::Value, fsl_replay::CounterexampleWireError> {
     let locus = match read.source {
         Source::Checked { package, .. } => {
@@ -1645,7 +1674,7 @@ impl<'a> PackageStateGraphSubject<'a> {
         limits: AnalyzeLimits,
         key: &OccurrenceKey,
         bounds: &filament_exact::Bounds,
-        storage: &fsl_eval::StorageBudget,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, PendingClauseForm> {
         let claim = package.state_graph_claim(
             key,

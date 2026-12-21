@@ -215,14 +215,28 @@ fn measure_objective(
             comparison: comparison.filter(|_| written),
             threshold: threshold
                 .filter(|_| written)
-                .map(|value| value.checked_copy(exec.bounds(), exec.storage()))
+                .map(|value| super::arithmetic::owned_copy(exec, value))
                 .transpose()
-                .map_err(|stop| ProbabilityDocumentError::Kernel(Box::new(stop)))?,
+                .map_err(|fail| match fail {
+                    crate::exact_probabilistic::Fail::Stopped(record) => {
+                        ProbabilityDocumentError::Stopped(record)
+                    }
+                    crate::exact_probabilistic::Fail::Kernel(stop) => {
+                        ProbabilityDocumentError::Kernel(stop)
+                    }
+                })?,
             level: level
                 .filter(|_| payoff == MeasurePayoffKind::Shifted)
-                .map(|value| value.checked_copy(exec.bounds(), exec.storage()))
+                .map(|value| super::arithmetic::owned_copy(exec, value))
                 .transpose()
-                .map_err(|stop| ProbabilityDocumentError::Kernel(Box::new(stop)))?,
+                .map_err(|fail| match fail {
+                    crate::exact_probabilistic::Fail::Stopped(record) => {
+                        ProbabilityDocumentError::Stopped(record)
+                    }
+                    crate::exact_probabilistic::Fail::Kernel(stop) => {
+                        ProbabilityDocumentError::Kernel(stop)
+                    }
+                })?,
             optimization,
             fairness,
             timed,
