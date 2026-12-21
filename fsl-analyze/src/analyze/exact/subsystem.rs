@@ -284,7 +284,6 @@ pub(super) fn refute(
     if let Err(error) = sort(&mut values, |row| &row.state, item) {
         return document_failure(error, subject, item);
     }
-    }
     let ranking = match &evidence.ranks {
         None => None,
         Some(ranks) => {
@@ -300,7 +299,6 @@ pub(super) fn refute(
             }
             if let Err(error) = sort(&mut rows, |row| &row.0, item) {
                 return document_failure(error, subject, item);
-            }
             }
             Some(rows)
         }
