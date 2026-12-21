@@ -86,7 +86,8 @@ fn read<T>(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("supply");
     let input = PackageModelInput::of_bounded(
