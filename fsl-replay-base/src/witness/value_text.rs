@@ -296,21 +296,19 @@ impl<'a> Chunks<'a> {
             stack: vec![(root, 0)],
         }
     }
-}
-
-impl<'a> Iterator for Chunks<'a> {
-    type Item = &'a [u8];
-
-    fn next(&mut self) -> Option<&'a [u8]> {
+    fn next(&mut self, bounds: &filament_exact::Bounds) -> Result<Option<&'a [u8]>, Stop> {
         loop {
-            let (rope, index) = self.stack.last_mut()?;
+            bounds.poll()?;
+            let Some((rope, index)) = self.stack.last_mut() else {
+                return Ok(None);
+            };
             let piece = self.arena.get(*rope).and_then(|pieces| pieces.get(*index));
             *index += 1;
             match piece {
                 None => {
                     self.stack.pop();
                 }
-                Some(Piece::Bytes(bytes)) => return Some(bytes),
+                Some(Piece::Bytes(bytes)) => return Ok(Some(bytes)),
                 Some(Piece::Child(child)) => self.stack.push((*child, 0)),
             }
         }
@@ -344,13 +342,13 @@ fn compare(
     loop {
         w.bounds.poll()?;
         while a.is_empty() {
-            match lefts.next() {
+            match lefts.next(w.bounds)? {
                 Some(chunk) => a = chunk,
                 None => break,
             }
         }
         while b.is_empty() {
-            match rights.next() {
+            match rights.next(w.bounds)? {
                 Some(chunk) => b = chunk,
                 None => break,
             }
@@ -881,7 +879,8 @@ impl WitnessValue {
     ) -> Result<String, ValueTextError> {
         let (arena, _) = encode_pieces(self, &WireLimits::new(bounds, storage))?;
         let mut escaped = Vec::new();
-        for chunk in Chunks::new(&arena, 0) {
+        let mut chunks = Chunks::new(&arena, 0);
+        while let Some(chunk) = chunks.next(bounds)? {
             for byte in chunk {
                 bounds.poll()?;
                 match byte {
@@ -915,7 +914,8 @@ impl WitnessValue {
         match encode_pieces(self, &WireLimits::new(bounds, storage)) {
             Ok((arena, _)) => {
                 let mut length = 0_usize;
-                for chunk in Chunks::new(&arena, 0) {
+                let mut chunks = Chunks::new(&arena, 0);
+                while let Some(chunk) = chunks.next(bounds)? {
                     for byte in chunk {
                         bounds.poll()?;
                         length = length
