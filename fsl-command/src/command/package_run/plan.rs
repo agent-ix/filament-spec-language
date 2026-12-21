@@ -73,6 +73,15 @@ pub(super) fn prepare(
         &stage,
         cancel,
     )?;
+    let limits = super::super::overrides::analyze_limits(
+        fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        ),
+        overrides,
+    );
+    let bounds = fsl_replay_spine::route::route_bounds(limits.value, cancel);
+    let route_ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let file = selected
         .document
         .as_deref()
@@ -81,21 +90,18 @@ pub(super) fn prepare(
         .file(file, intake.remaining)
         .map_err(|error| super::super::plan::input_error(error, "/document"))?;
     let document = fsl_package::read_verification_plan(&core.package, &bytes).map_err(|error| {
-        plan_refusal(fsl_foundation::diagnostic::StageFailure::Refused(
-            fsl_analyze::plan::PlanRefusal::Reader(error),
-        ))
+        plan_refusal(
+            fsl_foundation::diagnostic::StageFailure::Refused(
+                fsl_analyze::plan::PlanRefusal::Reader(error),
+            ),
+            &route_ctx,
+        )
     })?;
     super::super::plan::select(
         std::slice::from_ref(&document),
         selected.plan.as_deref(),
         None,
     )?;
-    let limits = super::super::overrides::analyze_limits(
-        fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        ),
-        overrides,
-    );
     let certification = CertificationPolicy::for_assurance_selections(
         super::super::analyze::read_certification_override(request.require_certified.clone())?,
         &core.package.lock().profile_selections,
@@ -178,7 +184,7 @@ pub(super) fn execute(
         &limits,
         settle.cancel,
     )
-    .map_err(super::super::plan::plan_refusal)?;
+    .map_err(|failure| super::super::plan::plan_refusal(failure, &route_ctx))?;
     let inputs = PlanInputs {
         backend: work.named.backend,
         backend_options: work.named.options,
