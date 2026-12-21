@@ -72,7 +72,8 @@ fn the_symbolic_pass_charges_each_state_before_storing_it() {
          schedulable HFp on H under fixed_priority;\n",
     );
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+    let exec = crate::route::TestRoot::new().exec();
+    let timed = TimedSystem::new(&model, "M", &exec).expect("dense timed model");
     let product = TaskProductSystem::new(timed, "HFp").expect("checked task product");
     let automaton = TaskAutomaton::new(&product);
     let budget = budget(&[(Setting::ZoneCheckMaxSymbolicStates, 1)], &Cancel::new());
@@ -114,7 +115,8 @@ fn the_symbolic_pass_charges_each_automaton_state() {
          schedulable HFp on H under fixed_priority;\n",
     );
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+    let exec = crate::route::TestRoot::new().exec();
+    let timed = TimedSystem::new(&model, "M", &exec).expect("dense timed model");
     let product = TaskProductSystem::new(timed, "HFp").expect("checked task product");
     let automaton = TaskAutomaton::new(&product);
     let budget = budget(&[(Setting::ZoneCheckMaxAutomatonStates, 1)], &Cancel::new());
@@ -144,7 +146,8 @@ fn no_release_emitted(
     cancel: &Cancel,
 ) -> Result<Option<Stored>, fsl_analyze::zone_check::ZoneCheckRefusal> {
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("a timed source");
+    let exec = crate::route::TestRoot::new().exec();
+    let timed = TimedSystem::new(&model, "M", &exec).expect("a timed source");
     let product = TaskProductSystem::new(timed, "NFp").expect("a task product");
     no_release_task_product_certificate(
         &product,
@@ -195,7 +198,8 @@ fn clockful_unreachable_release() -> World {
 fn clockful_no_release_transport_preserves_context_and_rejects_tampering() {
     let world = clockful_unreachable_release();
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("timed source");
+    let exec = crate::route::TestRoot::new().exec();
+    let timed = TimedSystem::new(&model, "M", &exec).expect("timed source");
     let product = TaskProductSystem::new(timed, "NFp").expect("task product");
     let built = no_release_task_product_certificate(
         &product,
@@ -513,7 +517,8 @@ fn engine_graph_with_work_bound(
     max_check_work: u64,
 ) -> (SymbolicGraph, Stored) {
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+    let exec = crate::route::TestRoot::new().exec();
+    let timed = TimedSystem::new(&model, "M", &exec).expect("dense timed model");
     let product = TaskProductSystem::new(timed, claim).expect("checked task product");
     let automaton = TaskAutomaton::new(&product);
     let graph = explore_task_symbolic(
@@ -894,7 +899,8 @@ fn a_tampered_emitted_certificate_is_rejected() {
 fn no_certificate_is_built_for_a_reachable_miss() {
     let world = over_utilised();
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+    let exec = crate::route::TestRoot::new().exec();
+    let timed = TimedSystem::new(&model, "M", &exec).expect("dense timed model");
     let product = TaskProductSystem::new(timed, "OFp").expect("checked task product");
     let automaton = TaskAutomaton::new(&product);
     // The pass stops at the first reachable miss, so the whole quotient is
@@ -916,7 +922,8 @@ fn no_certificate_is_built_for_a_reachable_miss() {
 fn the_symbolic_pass_stops_at_its_work_limit_and_on_cancel() {
     let world = preempting();
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+    let exec = crate::route::TestRoot::new().exec();
+    let timed = TimedSystem::new(&model, "M", &exec).expect("dense timed model");
     let product = TaskProductSystem::new(timed, "QFp").expect("checked task product");
     let automaton = TaskAutomaton::new(&product);
     for bound in [0, 1, 10] {

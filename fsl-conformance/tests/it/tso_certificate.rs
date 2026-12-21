@@ -417,8 +417,17 @@ fn certificate_request<'a>(
     package: &'a CheckedPackage,
     selection: &'a [MemorySelection],
 ) -> ProtocolCertificateRequest<'a> {
+    let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new();
+    let exec = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits {
+            pending_bytes: 256 << 20,
+            builder_bytes: 256 << 20,
+        },
+    );
     let mut request = fsl_analyze::model_check::protocol_certificate_request(
         documents.subject(package, selection),
+        &exec,
         &[],
         item(package),
         None,
@@ -426,6 +435,7 @@ fn certificate_request<'a>(
         None,
         None,
     )
+    .expect("the protocol certificate route remains bounded")
     .expect("the protocol item names its package");
     request.package_provision = fsl_package::provide_package(
         package,

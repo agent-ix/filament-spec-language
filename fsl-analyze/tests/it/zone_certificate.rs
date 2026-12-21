@@ -14,6 +14,7 @@ mod terminal_classification;
 use filament_exact::Cancel;
 use fsl_analyze::zone_check::{ZoneCheckLimits, ZoneCheckOutcome};
 use fsl_eval::simulation::model::TimedSystem;
+use fsl_replay_base::test_support::fixture_integer_value;
 use fsl_replay::settle::zone_check::{settle_zone_check, ZoneItem};
 use fsl_replay::{
     CertificateCheckLimits, CertificateLocus, CertificateMember, CertificateRejection,
@@ -84,7 +85,10 @@ fn with_unclosed_zone(certificate: &Certificate, target: usize) -> Certificate {
                     (value, strict)
                 } else {
                     lowered = true;
-                    (value.sub(&filament_exact::Integer::from(1000_i64)), strict)
+                    (
+                        value.sub(&fixture_integer_value(i128::from(1000_i64))),
+                        strict,
+                    )
                 }
             }));
         }
@@ -1156,7 +1160,7 @@ fn every_constant_is_exact_at_the_scale() {
         &real,
     );
     certificate.scale = filament_exact::Integer::one();
-    certificate.lu_bounds.upper[0] = Some(filament_exact::Integer::from(3_i64));
+    certificate.lu_bounds.upper[0] = Some(fixture_integer_value(i128::from(3_i64)));
     assert_verdict(
         &(verdict(&real, &certificate)),
         &(rejected(
@@ -1642,8 +1646,8 @@ fn bounds_below_a_quantifier_family_constant_are_rejected() {
     assert_eq!(summary(&family_claim(&real)), "Violated");
     let sibling = family_gate(2);
     let honest = proved(family_claim(&sibling));
-    let bound = |value: i64| Some(filament_exact::Integer::from(value));
-    assert_eq!(honest.scale, filament_exact::Integer::from(1_i64));
+    let bound = |value: i64| Some(fixture_integer_value(i128::from(value)));
+    assert_eq!(honest.scale, fixture_integer_value(i128::from(1_i64)));
     assert_eq!(honest.lu_bounds.lower, [bound(5), bound(5), bound(0)]);
     assert_eq!(honest.lu_bounds.upper, [bound(0), bound(0), bound(1)]);
     assert_verdict(

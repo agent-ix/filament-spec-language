@@ -16,7 +16,9 @@ use fsl_replay::protocol_analysis::{
 use fsl_replay::{
     NativeProtocolPrefixMember, NativeProtocolPrefixRefusal, SeparatingWitnessRecordWire,
 };
-use fsl_replay_base::test_support::prelude::{fixture_path_equal, FixtureContext};
+use fsl_replay_base::test_support::prelude::{
+    fixture_integer_value, fixture_path_equal, FixtureContext,
+};
 use std::sync::{Arc, Mutex};
 
 const VISITS: u64 = 1_000_000_000;
@@ -1665,8 +1667,8 @@ fn native_prefix_supplied_value_bridge_compares_typed_native_records() {
             .expect("matched event")
             .record_encoding()
             .expect("genuine retained record");
-        let two = filament_exact::Value::Integer(filament_exact::Integer::from(2_i64));
-        let three = filament_exact::Value::Integer(filament_exact::Integer::from(3_i64));
+        let two = filament_exact::Value::Integer(fixture_integer_value(i128::from(2_i64)));
+        let three = filament_exact::Value::Integer(fixture_integer_value(i128::from(3_i64)));
         assert!(prefix
             .supplied_value_matches(actual, &two)
             .expect("same typed integer"));

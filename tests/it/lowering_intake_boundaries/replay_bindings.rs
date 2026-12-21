@@ -9,6 +9,7 @@ use fsl_replay::{
     InputSettlement, QualifiedName, ReplayLimits, ReplayPackage, ReplayRefusal, ReplayRequestWire,
     ReplayResult, RequestTargetWire, StateEnvironment, WitnessValue,
 };
+use fsl_replay_base::test_support::prelude::FixtureCheckedCopy;
 use ix_trace_rs::trace;
 
 const PROGRAM: &str = "function positive using v(x: Int[0, 9]): Boolean pure { x > 0 }\nfunction compareInputs using v(left: Int[0, 9], right: Int[0, 9]): Boolean pure { left > right }\nfunction flag using v(x: Boolean): Boolean pure { not x }\nfunction foreign using v(y: Int[0, 9]): Boolean pure { y = 0 }";
@@ -59,7 +60,7 @@ fn request(function: &str, supplied: &[(&str, WitnessValue)]) -> ReplayRequestWi
                 .unwrap()
                 .1
                 .clone(),
-            value: value.clone(),
+            value: value.fixture_copy(),
         })
         .collect();
     ReplayRequestWire {

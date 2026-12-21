@@ -287,6 +287,7 @@ impl Chatter {
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         let certificate = fsl_analyze::model_check::protocol_certificate_request(
             self.subject(),
+            &crate::route::TestRoot::new().exec(),
             &[],
             self.item(),
             None,
@@ -294,6 +295,7 @@ impl Chatter {
             None,
             None,
         )
+        .expect("the protocol certificate route remains bounded")
         .expect("the protocol item names its package");
         let node = &self.checked.checked().temporal_clauses()[self.clause_index];
         let clause_node = node.identity().clone();
@@ -1365,6 +1367,7 @@ fn component_checker_accepts_proof_under(fairness: &str) {
         let request = crate::model_intake_support::with_protocol_certificate_provision(
             fsl_analyze::model_check::protocol_certificate_request(
                 chatter.subject(),
+                &crate::route::TestRoot::new().exec(),
                 &selections,
                 chatter.item(),
                 None,
@@ -1372,6 +1375,7 @@ fn component_checker_accepts_proof_under(fairness: &str) {
                 None,
                 None,
             )
+            .expect("the protocol certificate route remains bounded")
             .expect("the protocol item names its package"),
             &chatter.checked,
             &selections,
@@ -1598,6 +1602,7 @@ fn package_route_closure_refuses_a_forged_set_with_an_authored_branch_target() {
     );
     let request = fsl_analyze::model_check::protocol_certificate_request(
         package_subject(),
+        &crate::route::TestRoot::new().exec(),
         &[],
         chatter.item(),
         None,
@@ -1605,6 +1610,7 @@ fn package_route_closure_refuses_a_forged_set_with_an_authored_branch_target() {
         None,
         Some(&claim),
     )
+    .expect("the protocol certificate route remains bounded")
     .expect("the package route resolves the checked claim");
     assert!(
         matches!(

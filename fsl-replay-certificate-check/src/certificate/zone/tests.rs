@@ -26,7 +26,7 @@ fn same_zone(left: &Zone, right: &Zone, ctx: &(impl super::Route + ?Sized)) -> b
 }
 
 fn large_power_of_two(ctx: &(impl super::Route + ?Sized), shift: usize) -> Integer {
-    let two = Integer::from(2_i64);
+    let two = fixture_integer_value(2);
     (0..shift).fold(Integer::one(), |value, _| {
         crate::certificate::exact_ops::integer(
             filament_exact::IntegerArithmetic::Multiply(&value, &two),
@@ -41,9 +41,9 @@ fn reindex_preserves_relations_and_can_split_a_clock_block() {
     let root = FixtureContext::new();
     let ctx = root.exec();
     let mut zone = universe(3);
-    zone.constrain(1, 0, &Integer::from(4_i64), false, &ctx)
+    zone.constrain(1, 0, &fixture_integer_value(4), false, &ctx)
         .expect("x is a clock");
-    zone.constrain(2, 1, &Integer::from(-2_i64), false, &ctx)
+    zone.constrain(2, 1, &fixture_integer_value(-2), false, &ctx)
         .expect("y is a clock");
     let split = zone.reindex(&[0, 1, 2, 1], &ctx).expect("all clocks exist");
     assert_eq!(split.dim(), 4);
@@ -53,26 +53,26 @@ fn reindex_preserves_relations_and_can_split_a_clock_block() {
     );
     assert_eq!(
         split.bound(3, 1, &ctx).expect("in range"),
-        Some((Integer::from(0_i64), false))
+        Some((fixture_integer_value(0), false))
     );
     assert_eq!(
         split.bound(1, 3, &ctx).expect("in range"),
-        Some((Integer::from(0_i64), false))
+        Some((fixture_integer_value(0), false))
     );
     assert_eq!(
         split.bound(2, 1, &ctx).expect("in range"),
-        Some((Integer::from(-2_i64), false))
+        Some((fixture_integer_value(-2), false))
     );
 
     let appended = zone.append_zero_clocks(2, &ctx).unwrap();
     assert_eq!(appended.dim(), 5);
     assert_eq!(
         appended.bound(3, 0, &ctx).expect("in range"),
-        Some((Integer::from(0_i64), false))
+        Some((fixture_integer_value(0), false))
     );
     assert_eq!(
         appended.bound(4, 0, &ctx).expect("in range"),
-        Some((Integer::from(0_i64), false))
+        Some((fixture_integer_value(0), false))
     );
 }
 
@@ -181,7 +181,7 @@ fn tc_700_checker_zone_agrees_with_the_reference_on_a_grid() {
         };
         let mut constrained = zone.copy(&ctx).unwrap();
         constrained
-            .constrain(i, j, &Integer::from(c), is_strict, &ctx)
+            .constrain(i, j, &fixture_integer_value(i128::from(c)), is_strict, &ctx)
             .expect("indices in range");
         for (p, inside) in points.iter().zip(&in_zone) {
             assert_eq!(
@@ -206,7 +206,9 @@ fn tc_700_checker_zone_agrees_with_the_reference_on_a_grid() {
             let x = 1 + rng.below(dim as u64 - 1) as usize;
             let v = rng.constant(2).abs();
             let mut reset = zone.copy(&ctx).unwrap();
-            reset.reset(x, &Integer::from(v), &ctx).expect("a clock");
+            reset
+                .reset(x, &fixture_integer_value(i128::from(v)), &ctx)
+                .expect("a clock");
             let expected = raw.reset_constraints(x, v);
             for p in &points {
                 assert_eq!(
@@ -290,51 +292,51 @@ fn carried_clock_updates_are_simultaneous_and_have_an_exact_preimage() {
     let ctx = root.exec();
     let mut before = Zone::zero(4, &ctx).unwrap();
     before
-        .reset(1, &Integer::from(2_i64), &ctx)
+        .reset(1, &fixture_integer_value(2), &ctx)
         .expect("x is a clock");
     before
-        .reset(2, &Integer::from(7_i64), &ctx)
+        .reset(2, &fixture_integer_value(7), &ctx)
         .expect("y is a clock");
     before
-        .reset(3, &Integer::from(9_i64), &ctx)
+        .reset(3, &fixture_integer_value(9), &ctx)
         .expect("z is a clock");
 
     let carries = [(1, 2)];
-    let resets = [(2, Integer::from(5_i64))];
+    let resets = [(2, fixture_integer_value(5))];
     let mut after = before.copy(&ctx).unwrap();
     after
         .assign_clocks(&carries, &resets, &ctx)
         .expect("valid model clock updates");
     assert_eq!(
         after.bound(1, 0, &ctx),
-        Ok(Some((Integer::from(7_i64), false)))
+        Ok(Some((fixture_integer_value(7), false)))
     );
     assert_eq!(
         after.bound(0, 1, &ctx),
-        Ok(Some((Integer::from(-7_i64), false)))
+        Ok(Some((fixture_integer_value(-7), false)))
     );
     assert_eq!(
         after.bound(2, 0, &ctx),
-        Ok(Some((Integer::from(5_i64), false)))
+        Ok(Some((fixture_integer_value(5), false)))
     );
     assert_eq!(
         after.bound(0, 2, &ctx),
-        Ok(Some((Integer::from(-5_i64), false)))
+        Ok(Some((fixture_integer_value(-5), false)))
     );
     assert_eq!(
         after.bound(3, 0, &ctx),
-        Ok(Some((Integer::from(9_i64), false)))
+        Ok(Some((fixture_integer_value(9), false)))
     );
 
     let mut target = Zone::zero(4, &ctx).unwrap();
     target
-        .reset(1, &Integer::from(7_i64), &ctx)
+        .reset(1, &fixture_integer_value(7), &ctx)
         .expect("x is a clock");
     target
-        .reset(2, &Integer::from(5_i64), &ctx)
+        .reset(2, &fixture_integer_value(5), &ctx)
         .expect("y is a clock");
     target
-        .reset(3, &Integer::from(9_i64), &ctx)
+        .reset(3, &fixture_integer_value(9), &ctx)
         .expect("z is a clock");
     let predecessors = target
         .preimage_clocks(&carries, &resets, &ctx)
@@ -349,7 +351,7 @@ fn a_carried_place_can_copy_one_pre_clock_to_two_post_places() {
     let ctx = root.exec();
     let mut before = Zone::zero(3, &ctx).unwrap();
     before
-        .reset(1, &Integer::from(4_i64), &ctx)
+        .reset(1, &fixture_integer_value(4), &ctx)
         .expect("x is a clock");
     let mut after = before;
     after
@@ -357,11 +359,11 @@ fn a_carried_place_can_copy_one_pre_clock_to_two_post_places() {
         .expect("valid model clock update");
     assert_eq!(
         after.bound(1, 2, &ctx),
-        Ok(Some((Integer::from(0_i64), false)))
+        Ok(Some((fixture_integer_value(0), false)))
     );
     assert_eq!(
         after.bound(2, 1, &ctx),
-        Ok(Some((Integer::from(0_i64), false)))
+        Ok(Some((fixture_integer_value(0), false)))
     );
 }
 
@@ -414,7 +416,7 @@ fn extrapolation_bounds_the_zones_of_a_growing_clock() {
     let point = |values: &[i64]| {
         let mut zone = Zone::<Integer>::zero(values.len() + 1, &ctx).unwrap();
         for (clock, value) in values.iter().enumerate() {
-            zone.reset(clock + 1, &Integer::from(*value), &ctx)
+            zone.reset(clock + 1, &fixture_integer_value(i128::from(*value)), &ctx)
                 .expect("a clock");
         }
         zone
@@ -422,7 +424,7 @@ fn extrapolation_bounds_the_zones_of_a_growing_clock() {
     let mut seen: Vec<Zone> = Vec::new();
     for value in 0..10 {
         let mut zone = point(&[value]);
-        zone.extrapolate(&[Some(Integer::from(2_i64))], &ctx)
+        zone.extrapolate(&[Some(fixture_integer_value(2))], &ctx)
             .expect("one constant per clock");
         if !seen.iter().any(|old| {
             (0..zone.dim())
@@ -436,32 +438,35 @@ fn extrapolation_bounds_the_zones_of_a_growing_clock() {
     assert_eq!(above.bound(1, 0, &ctx), Ok(None));
     assert_eq!(
         above.bound(0, 1, &ctx),
-        Ok(Some((Integer::from(-2_i64), true)))
+        Ok(Some((fixture_integer_value(-2), true)))
     );
 
     let mut two = point(&[5, 1]);
     two.extrapolate(
-        &[Some(Integer::from(2_i64)), Some(Integer::from(2_i64))],
+        &[
+            Some(fixture_integer_value(2)),
+            Some(fixture_integer_value(2)),
+        ],
         &ctx,
     )
     .expect("one constant per clock");
     assert_eq!(
         two.bound(0, 1, &ctx),
-        Ok(Some((Integer::from(-3_i64), true)))
+        Ok(Some((fixture_integer_value(-3), true)))
     );
     assert_eq!(
         two.bound(2, 1, &ctx),
-        Ok(Some((Integer::from(-2_i64), true)))
+        Ok(Some((fixture_integer_value(-2), true)))
     );
     assert_eq!(two.bound(1, 0, &ctx), Ok(None));
     assert_eq!(two.bound(1, 2, &ctx), Ok(None));
     assert_eq!(
         two.bound(2, 0, &ctx),
-        Ok(Some((Integer::from(1_i64), false)))
+        Ok(Some((fixture_integer_value(1), false)))
     );
     assert_eq!(
         two.bound(0, 2, &ctx),
-        Ok(Some((Integer::from(-1_i64), false)))
+        Ok(Some((fixture_integer_value(-1), false)))
     );
     assert_eq!(
         two.extrapolate(&[None], &ctx),
@@ -710,10 +715,10 @@ fn checker_zone_closed_hull_matches_independent_matrix_closure() {
     assert!(nonempty > 0);
     let mut strict = universe(2);
     strict
-        .constrain(1, 0, &Integer::from(2_i64), true, &exec)
+        .constrain(1, 0, &fixture_integer_value(2), true, &exec)
         .unwrap();
     strict
-        .constrain(0, 1, &Integer::from(-1_i64), true, &exec)
+        .constrain(0, 1, &fixture_integer_value(-1), true, &exec)
         .unwrap();
     let hull = strict.nonempty_closed_hull(&exec).unwrap().unwrap();
     for boundary in [1, 2] {
@@ -817,7 +822,7 @@ fn checker_zone_closed_hull_stops_on_a_byte_bound_and_a_deadline() {
 /// `x0`, closed by hand: `x2 - x0 <= 5` and `x1 - x2 <= 2` follow from the
 /// two given bounds.
 fn closed_three_clock_matrix() -> Vec<Option<(Integer, bool)>> {
-    let bound = |value: i64| Some((Integer::from(value), false));
+    let bound = |value: i64| Some((fixture_integer_value(i128::from(value)), false));
     vec![
         bound(0),
         bound(0),
@@ -848,12 +853,12 @@ fn a_stored_zone_is_canonical_only_when_it_is_its_own_closure() {
         zone
     };
     // `x2 - x0 <= 5` is the cell `(2, 0)`, stored as `2 * 5 + 1`.
-    assert_eq!(honest.cells[6], Some(Integer::from(11_i64)));
-    assert!(stored(Some(Integer::from(11_i64)))
+    assert_eq!(honest.cells[6], Some(fixture_integer_value(11)));
+    assert!(stored(Some(fixture_integer_value(11)))
         .is_canonical(&ctx)
         .unwrap());
     assert!(!stored(None).is_canonical(&ctx).unwrap());
-    assert!(!stored(Some(Integer::from(19_i64)))
+    assert!(!stored(Some(fixture_integer_value(19)))
         .is_canonical(&ctx)
         .unwrap());
     let mut short = honest;
@@ -873,13 +878,13 @@ fn the_preimage_assertion_rejects_an_off_by_one_preimage() {
     let root = FixtureContext::new();
     let ctx = root.exec();
     let mut zone = universe(3);
-    zone.constrain(1, 0, &Integer::from(4_i64), false, &ctx)
+    zone.constrain(1, 0, &fixture_integer_value(4), false, &ctx)
         .expect("x is a clock");
-    zone.constrain(2, 0, &Integer::from(2_i64), false, &ctx)
+    zone.constrain(2, 0, &fixture_integer_value(2), false, &ctx)
         .expect("y is a clock");
     let updates = [Update::Carry(2), Update::Reset(1)];
     let carries = [(1, 2)];
-    let resets = [(2, Integer::from(1_i64))];
+    let resets = [(2, fixture_integer_value(1))];
     let exact = zone.preimage_clocks(&carries, &resets, &ctx);
     let points = grid(3, ASSERTION_TOP);
     let agrees = |result: &Result<Zone, ZoneError>, p: &[i64]| {
@@ -890,7 +895,7 @@ fn the_preimage_assertion_rejects_an_off_by_one_preimage() {
     let shifted = |limit: i64| {
         let mut moved = exact.as_ref().unwrap().copy(&ctx).unwrap();
         moved
-            .constrain(2, 0, &Integer::from(limit), false, &ctx)
+            .constrain(2, 0, &fixture_integer_value(i128::from(limit)), false, &ctx)
             .expect("y is a clock");
         Ok(moved)
     };
@@ -900,7 +905,7 @@ fn the_preimage_assertion_rejects_an_off_by_one_preimage() {
     );
     let mut looser = universe(3);
     looser
-        .constrain(2, 0, &Integer::from(5_i64), false, &ctx)
+        .constrain(2, 0, &fixture_integer_value(5), false, &ctx)
         .expect("y is a clock");
     let looser = looser.copy(&ctx);
     assert!(
@@ -929,9 +934,9 @@ fn the_from_matrix_assertion_rejects_an_off_by_one_zone() {
     let build = |cells: &[Option<(i64, bool)>]| {
         Zone::from_matrix(
             2,
-            cells
-                .iter()
-                .map(|bound| bound.map(|(c, strict)| (Integer::from(c), strict))),
+            cells.iter().map(|bound| {
+                bound.map(|(c, strict)| (fixture_integer_value(i128::from(c)), strict))
+            }),
             &ctx,
         )
     };
@@ -974,7 +979,7 @@ fn the_bound_assertion_rejects_an_off_by_one_decoding() {
     let root = FixtureContext::new();
     let ctx = root.exec();
     let mut zone = universe(2);
-    zone.constrain(1, 0, &Integer::from(4_i64), true, &ctx)
+    zone.constrain(1, 0, &fixture_integer_value(4), true, &ctx)
         .expect("x is a clock");
     let agrees = |i: usize, j: usize, result: &Result<Option<(Integer, bool)>, ZoneError>| {
         reference::bound_agrees(&zone, i, j, result)
@@ -984,7 +989,9 @@ fn the_bound_assertion_rejects_an_off_by_one_decoding() {
             assert!(agrees(i, j, &zone.bound(i, j, &ctx)), "({i}, {j})");
         }
     }
-    let four = |constant: i64, strict: bool| Ok(Some((Integer::from(constant), strict)));
+    let four = |constant: i64, strict: bool| {
+        Ok(Some((fixture_integer_value(i128::from(constant)), strict)))
+    };
     assert!(agrees(1, 0, &four(4, true)));
     assert!(!agrees(1, 0, &four(5, true)), "the constant is off by one");
     assert!(!agrees(1, 0, &four(3, true)), "the constant is off by one");

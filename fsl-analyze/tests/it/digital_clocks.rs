@@ -22,6 +22,7 @@ use fsl_analyze::exact_probabilistic::{
     product_construction_counts, reset_product_construction_counts, ProductStop,
 };
 use fsl_analyze::exact_probabilistic::{DeadlinePhase, MonitorState};
+use fsl_replay_base::test_support::fixture_integer_value;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_replay::{NotStochasticState, OutcomeItem, TerminalValue, UnavailabilityCause};
 use fsl_semantics::check::{CheckCause, ProbabilisticCause, TimeTypeMismatchReason};
@@ -31,7 +32,11 @@ use serde_json::json;
 use crate::timed_world::{self, World};
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+    Rational::new(
+        fixture_integer_value(i128::from(numerator)),
+        fixture_integer_value(i128::from(denominator)),
+    )
+    .expect("nonzero")
 }
 
 /// `Retx`: `late` is `delivered`, `send(lost)` needs `x >= guard` and resets
@@ -1004,7 +1009,7 @@ fn tied_identities_sum_their_rewards_on_one_edge() {
             .map(|(_, value)| value.clone())
             .collect();
         assert!(
-            matches!(cost.as_slice(), [filament_exact::Value::Integer(sum)] if *sum == Integer::from(3_i64)),
+            matches!(cost.as_slice(), [filament_exact::Value::Integer(sum)] if *sum == fixture_integer_value(i128::from(3_i64))),
             "{edge:?}"
         );
     }

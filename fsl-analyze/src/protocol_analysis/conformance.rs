@@ -865,15 +865,14 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
     let mut partial_publications: Vec<RecordingPartialPublication> = Vec::new();
     let mut prepared_prefixes: Option<RecordingPrefixPublication> = None;
     let mut funds = NativeFunds::new(system, original, &bounds, locus);
-    let mut before_prefix =
-        |assessment: &super::recording::RecordingAssessment,
-         admitted: &super::recording::AdmittedRecording,
-         _deciding: Option<&filament_exact::NodeKey>,
-         context: &mut EvalContext<'_>,
-         check: &mut dyn FnMut(&mut EvalContext<'_>) -> bool| {
-            let funds: &mut dyn PublicationFunds = &mut funds;
-            let raw = recording_output_funded(
-                assessment, identity, system, original, context, funds, locus,
+    let mut before_prefix = |assessment: &super::recording::RecordingAssessment,
+                             admitted: &super::recording::AdmittedRecording,
+                             _deciding: Option<&filament_exact::NodeKey>,
+                             context: &mut EvalContext<'_>,
+                             check: &mut dyn FnMut(&mut EvalContext<'_>) -> bool| {
+        let funds: &mut dyn PublicationFunds = &mut funds;
+        let raw = recording_output_funded(
+            assessment, identity, system, original, context, funds, locus,
             )?;
             if prepared.is_none() && assessment.global().label == "refuted" && !check(context) {
                 return Ok(raw);
@@ -3435,13 +3434,14 @@ impl CatalogCoded for ConformanceReplayRefusal {
 pub fn replay_counterexample(
     selection: ConformanceReplaySelection<'_, '_, '_, '_>,
     counterexample: &ConformanceCounterexample,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ConformanceReplay, ConformanceReplayRefusal> {
     match (selection, counterexample) {
         (
             ConformanceReplaySelection::Protocol(request),
             ConformanceCounterexample::Protocol(payload),
         ) => {
-            let result = fsl_replay::replay_global_conformance(request, payload)
+            let result = fsl_replay::replay_global_conformance(request, payload, ctx)
                 .map_err(ConformanceReplayRefusal::checker)?;
             match result.settlement() {
                 fsl_replay::ModelTraceObservation::Reproduced { .. } => {

@@ -59,6 +59,7 @@ fn rebuilt(
     temporal: usize,
     operand: usize,
 ) -> TimedMonitorPlan {
+    let fixture = FixtureContext::new();
     let program = plan.program();
     let arena = program.evaluator_formula().nodes();
     let (old, node) = arena
@@ -71,7 +72,9 @@ fn rebuilt(
                 index,
                 FormulaNode::Unary {
                     operator: *operator,
-                    interval: interval.clone(),
+                    interval: interval
+                        .checked_copy(fixture.bounds(), fixture.storage())
+                        .expect("fixture interval copies within bounds"),
                     operand: id(operand),
                 },
             )),
@@ -111,7 +114,12 @@ fn rebuilt(
             .map(|(at, interval)| {
                 let lower = interval.lower().fixture_copy();
                 let copy = match interval.upper() {
-                    Some(upper) => fsl_replay::TickInterval::new(lower, interval.lower_closed(), upper.fixture_copy(), interval.upper_closed()),
+                    Some(upper) => fsl_replay::TickInterval::new(
+                        lower,
+                        interval.lower_closed(),
+                        upper.fixture_copy(),
+                        interval.upper_closed(),
+                    ),
                     None => fsl_replay::TickInterval::unbounded(lower, interval.lower_closed()),
                 };
                 (moved(*at), copy)
@@ -130,7 +138,8 @@ fn rebuilt(
 /// drops on the same stack.
 fn generated(plan: TimedMonitorPlan) -> (EntrySpec, String) {
     let context = FixtureContext::new();
-    let spec = spec_from_plan(&plan, context.bounds(), context.storage()).expect("the deep plan is in the generated fragment");
+    let spec = spec_from_plan(&plan, context.bounds(), context.storage())
+        .expect("the deep plan is in the generated fragment");
     let text = render(&spec);
     let copy = spec.clone();
     assert_eq!(copy, spec);

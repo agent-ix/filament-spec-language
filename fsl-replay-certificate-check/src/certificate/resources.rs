@@ -400,6 +400,7 @@ mod tests {
     use crate::exec_fixture::Root;
     use filament_exact::{Cancel, CancelCause};
     use fsl_foundation::stop_record::{StopCause, StopClass};
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
 
     fn stopped(refusal: &CheckerResourceRefusal) -> &fsl_foundation::stop_record::StopRecord {
@@ -503,7 +504,7 @@ mod tests {
         let mut exec = root.ctx();
         let scope = Scope::new(&mut exec, IdentityLimits::default()).expect("scope");
         let refused = scope
-            .integer_text(&Integer::from(1000_u64))
+            .integer_text(&fixture_integer_value(1000))
             .expect_err("ten bits against an eight-bit limit");
         let record = stopped(&refused);
         assert_eq!(record.cause, StopCause::ValueLimit);
@@ -511,7 +512,7 @@ mod tests {
         drop(scope);
         let fresh = Scope::new(&mut exec, IdentityLimits::default()).expect("scope");
         assert_eq!(
-            fresh.integer_text(&Integer::from(200_u64)),
+            fresh.integer_text(&fixture_integer_value(200)),
             Ok("200".to_owned())
         );
     }
