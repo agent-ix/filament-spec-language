@@ -150,7 +150,8 @@ fn paired(
     .expect("the checked plan emits");
     let plan = ResolvedPlan::admit(PlanPackage::Source(package), &plans[0], &limits, &cancel)
         .expect("the plan's references are admitted");
-    let consumers = plan_consumers(&plan, inputs, &limits).expect("the subject is admitted");
+    let consumers =
+        plan_consumers(&plan, inputs, &limits, &cancel).expect("the subject is admitted");
     assert_eq!(consumers.max_trace_length, ["tested"]);
     let mut request = direct_request(package, &plans[0], inputs, &limits);
     let direct = |request: &ModelBasedTestRequest<'_>| {
@@ -158,7 +159,7 @@ fn paired(
             ModelBasedTestInput::Source(ModelCheckInput::source(package)),
             request,
             &NativeAdmission,
-            &cancel,
+            &mut crate::route::TestRoot::with_limits(limits.value, &cancel).exec(),
         )
     };
     let negotiate = SingleCandidate::default();
@@ -494,7 +495,7 @@ fn a_supplied_quantity_in_a_rational_interval_consumes_no_value_bound() {
     let cancel = Cancel::new();
     let plan = ResolvedPlan::admit(PlanPackage::Source(&package), &plans[0], &limits, &cancel)
         .expect("the plan's input identities are admitted");
-    let failure = plan_consumers(&plan, &inputs, &limits)
+    let failure = plan_consumers(&plan, &inputs, &limits, &cancel)
         .expect_err("the magnitude is outside the declared interval");
     use fsl_semantics::model::observation::AdmissionFailure;
     let StageFailure::Refused(PlanRefusal::Initial(AdmissionFailure::Refused(record))) = failure
@@ -607,7 +608,7 @@ fn assert_unsupported_quantity_root(amount_type: &str) {
             ModelBasedTestInput::Source(ModelCheckInput::source(&package)),
             &direct_request(&package, &plans[0], &inputs, &limits),
             &NativeAdmission,
-            &cancel,
+            &mut crate::route::TestRoot::with_limits(limits.value, &cancel).exec(),
         )
         .expect_err("a rational interval has no indexed native generator");
         assert_root(&direct);
@@ -765,7 +766,7 @@ fn a_foreign_model_cannot_supply_the_initial_snapshot_or_demand_its_value_bound(
             &direct_request(&package, &plans[0], inputs, &limits),
             MODEL_ID,
             &NativeAdmission,
-            &cancel,
+            &mut crate::route::TestRoot::with_limits(limits.value, &cancel).exec(),
         )
     };
     assert!(matches!(
@@ -787,7 +788,7 @@ fn a_foreign_model_cannot_supply_the_initial_snapshot_or_demand_its_value_bound(
         binding.initial = initial;
         binding.snapshots = &selected_provision;
         let consumers =
-            plan_consumers(&plan, &inputs, &limits).expect("selected input is admitted");
+            plan_consumers(&plan, &inputs, &limits, &cancel).expect("selected input is admitted");
         assert!(
             consumers.max_value_bits.is_empty(),
             "the foreign Integer roots cannot demand the bound"

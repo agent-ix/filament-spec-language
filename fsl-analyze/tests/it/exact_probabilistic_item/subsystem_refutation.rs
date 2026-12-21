@@ -78,7 +78,7 @@ fn keys(world: &World, name: &str) -> (ProbabilityProductKey, ProbabilityProduct
         &mut crate::route::TestRoot::new().exec(),
     )
     .unwrap();
-    let binding = crate::exact_probabilistic::fixture_claim_binding(&system, world.claim(name)).unwrap();
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim(name)).unwrap();
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
         let raw = system
             .state_key(
@@ -222,7 +222,7 @@ fn fast_avail2_witness(world: &World) -> ProbabilisticCounterexample {
     )
     .unwrap();
     let item = claim_identity(world.claim("AtLeast")).unwrap();
-    let binding = crate::exact_probabilistic::fixture_claim_binding(&system, world.claim("AtLeast"))
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("AtLeast"))
         .unwrap();
     let (up, down) = keys(world, "AtLeast");
     let rational = |n: i64, d: i64| fixture_rational(n, d);
@@ -265,7 +265,7 @@ fn fast_avail2_witness(world: &World) -> ProbabilisticCounterexample {
         }],
         limits(),
         &Cancel::new(),
-        &crate::exact_probabilistic::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
+        &crate::prob_world::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
     )
     .unwrap();
     let subsystem =
@@ -981,7 +981,7 @@ fn event_avoidance_derives_the_event_free_bottom_component_itself() {
         &mut crate::route::TestRoot::new().exec(),
     )
     .unwrap();
-    let binding = crate::exact_probabilistic::fixture_claim_binding(&system, world.claim("Event"))
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("Event"))
         .unwrap();
     let successors = system
         .actions(
@@ -1411,7 +1411,7 @@ fn scheduled_long_run(
         vec![component],
         limits(),
         &Cancel::new(),
-        &crate::exact_probabilistic::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
+        &crate::prob_world::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
     )
     .unwrap();
     assert_eq!(
@@ -1420,7 +1420,7 @@ fn scheduled_long_run(
     );
     let subsystem =
         fsl_replay::subsystem_from_long_run(&document, limits(), &Cancel::new()).unwrap();
-    let binding = crate::exact_probabilistic::fixture_claim_binding(&system, world.claim(name)).unwrap();
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim(name)).unwrap();
     ProbabilisticCounterexample {
         item,
         binding: Some(binding.reference),
@@ -1665,7 +1665,7 @@ fn failing_witness(world: &World, name: &str) -> ProbabilisticCounterexample {
     )
     .unwrap();
     let item = claim_identity(world.claim(name)).unwrap();
-    let binding = crate::exact_probabilistic::fixture_claim_binding(&system, world.claim(name)).unwrap();
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim(name)).unwrap();
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
         let raw = system
             .state_key(
@@ -1708,7 +1708,7 @@ fn failing_witness(world: &World, name: &str) -> ProbabilisticCounterexample {
         }],
         limits(),
         &Cancel::new(),
-        &crate::exact_probabilistic::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
+        &crate::prob_world::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
     )
     .unwrap();
     let subsystem =
@@ -1763,7 +1763,7 @@ fn a_fairness_set_accepts_a_deterministic_witness_only_when_every_bottom_compone
             &mut crate::route::TestRoot::new().exec(),
         )
         .unwrap();
-        let binding = crate::exact_probabilistic::fixture_claim_binding(&system, world.claim("Weak"))
+        let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("Weak"))
             .unwrap();
         let raw = system
             .state_key(
@@ -1796,7 +1796,7 @@ fn a_fairness_set_accepts_a_deterministic_witness_only_when_every_bottom_compone
         &mut crate::route::TestRoot::new().exec(),
     )
     .unwrap();
-    let binding = crate::exact_probabilistic::fixture_claim_binding(&system, world.claim("Weak"))
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("Weak"))
         .unwrap();
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
         let raw = system

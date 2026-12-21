@@ -762,16 +762,22 @@ fn read_inputs(
                 .map_err(|_| invalid_target("invalid MonitorTarget"))
         })
         .transpose()?;
-    if target.as_ref().is_some_and(|target| {
-        !matches!(
+    if let Some(target) = target.as_ref() {
+        if !matches!(
             target.unit.as_str(),
             "step" | "event" | "sample" | "position"
-        ) && package
-            .checker_record()
-            .time_unit_scale(&target.unit, exec.bounds(), exec.storage().budget())
-            .is_err()
-    }) {
-        return Err(invalid_target("invalid MonitorTarget"));
+        ) {
+            match package
+                .checker_record()
+                .time_unit_scale(&target.unit, exec.bounds(), exec.storage().budget())
+            {
+                Ok(_) => {}
+                Err(fsl_semantics::check::TimeUnitCause::Stopped(stop)) => {
+                    return Err(super::stop_cause(stop, |stop| exec.stop_record(stop)));
+                }
+                Err(_) => return Err(invalid_target("invalid MonitorTarget")),
+            }
+        }
     }
     let max_activations = caller.monitor_max_activations();
     let target = match (target, max_activations) {
@@ -946,11 +952,6 @@ fn drive(
         dependent_bytes,
     )?
     .with_cancel(cancel);
-    let bounds = fsl_replay_spine::route::route_bounds(
-        fsl_replay_base::limits::default_value_limits(),
-        cancel,
-    );
-    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let program = intake.source(&request.program.source, "program.source")?;
     require_native_header(program.source())?;
     let compile = wire::CompileRequest {
@@ -1014,6 +1015,16 @@ fn drive(
             }
             // A missing integer-division selection refuses during compilation;
             // defer reading observations until that stage has succeeded.
+            // Keep the reader's route limits and storage while allowing
+            // `read_inputs` to borrow the intake mutably for its decoded data.
+            let exec_bounds = intake.bounds().clone();
+            let exec = fsl_foundation::exec::Exec::route_root(
+                &exec_bounds,
+                fsl_foundation::exec::StorageOwner::new(
+                    intake.storage().clone(),
+                    fsl_replay_spine::route::BUILDER_BYTES_SETTING,
+                ),
+            );
             let inputs = read_inputs(
                 intake,
                 request,
@@ -1022,6 +1033,7 @@ fn drive(
                 &mut target_preparer,
                 &exec,
             )?;
+            drop(exec);
             let records: Box<dyn Iterator<Item = Result<Vec<u8>>> + '_> = match source {
                 Records::Batch => {
                     Box::new(file_lines(intake, records_file.as_deref())?.into_iter())
@@ -1078,6 +1090,7 @@ fn drive(
             deadline.poll();
             deadline.finish_window();
             super::poll_cancel(cancel)?;
+            let exec = intake.exec();
             stream(
                 directory,
                 session,

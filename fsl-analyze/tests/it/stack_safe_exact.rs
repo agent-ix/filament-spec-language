@@ -86,7 +86,7 @@ fn a_deep_zero_time_chain_is_decided_on_a_small_stack() {
                 &product,
                 &filament_checked::model::probabilistic::Bound::AtLeast(ratio(1, 2)),
                 &ExactProbLimits::default(),
-                &crate::exact_probabilistic::item_exec(&ExactProbLimits::default()),
+                &crate::prob_world::item_exec(&ExactProbLimits::default()),
             )
             .expect("the chain is decided");
             let FhResult::Exact { values, .. } = result else {

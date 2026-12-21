@@ -411,7 +411,7 @@ pub(crate) fn check_over(
             identity: world.system().identity_limits(),
             subject: fsl_replay::checked_subject(&simulation, Vec::new())
                 .expect("the zone subject names its package"),
-            package_provision: Ok(Some(crate::timed_world::package_provision(
+            package_provision: Ok(Some(&crate::timed_world::package_provision(
                 &world.package,
                 simulation.limits.emit,
             ))),

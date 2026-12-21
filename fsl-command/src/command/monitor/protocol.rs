@@ -412,7 +412,7 @@ fn stream_admitted(
             (Ok(settled), None) => monitor
                 .settled_summary(settled)
                 .ok_or(RunCause::AnalyzeFault)?,
-            (Err(failure), None) => return Err(package_run_cause(failure, name, ctx)),
+            (Err(failure), None) => return Err(package_run_cause(failure, name, &ctx)),
         }
     };
     Ok(written(&summary, name, &counts))

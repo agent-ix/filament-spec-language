@@ -103,6 +103,7 @@ pub(super) fn run_bytes(
         fsl_replay_base::limits::default_value_limits(),
         settle.cancel,
     );
+    let route_exec = fsl_replay_spine::route::route_exec(&bounds);
     let route_ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let observation_keys = items
@@ -734,6 +735,7 @@ pub(super) fn run_bytes(
                             };
                             let execution: fsl_replay::spine::CallExecution = batch_call.outcome;
                             super::output::spine_run_result_for_source(
+                                &route_exec,
                                 &call_output.source,
                                 &call_output.function,
                                 execution.outcome,

@@ -41,7 +41,13 @@ pub(super) fn details(cause: &RunCause) -> serde_json::Result<types::Details<'st
             .map_or(types::Details::Empty {}, types::Details::Object),
         RunCause::PlanEncoding(original) => match original {
             fsl_foundation::diagnostic::EncodingRefusal::Limit(limit) => {
-                let fields = super::super::package_read_limit_details(limit, None);
+                let mut fields = super::super::package_read_limit_details(limit, None);
+                if let Some(fsl_foundation::diagnostic::Locus::Region(region)) = limit.locus() {
+                    fields.insert(
+                        "locus".to_owned(),
+                        serde_json::to_value(fsl_replay::OutcomeLocus::of_region(region))?,
+                    );
+                }
                 types::Details::Object(fields)
             }
             fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested } => {

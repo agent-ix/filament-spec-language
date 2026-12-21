@@ -29,15 +29,10 @@ use fsl_eval::temporal::UndefinedCause;
 use fsl_replay::{DigitalProductKeyRead as _, ModelCheckLimit, ModelCheckLimits};
 use ix_trace_rs::trace;
 
-use crate::prob_world::{self, World};
+use crate::prob_world::{self, item_exec, World};
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
     fixture_rational(numerator, denominator)
-}
-
-pub(crate) fn item_exec<'a>(limits: &ExactProbLimits) -> ItemExec<'a> {
-    let ctx = fsl_replay_spine::route::route_ctx(fixture_bounds(), crate::route::storage());
-    ItemExec::new(ctx, limits.max_state_edge_visits)
 }
 
 fn boxed<T>(value: T) -> StorageBox<T> {
@@ -47,26 +42,6 @@ fn boxed<T>(value: T) -> StorageBox<T> {
 fn copy_identity(identity: &ScheduledIdentity) -> ScheduledIdentity {
     fsl_replay_base::product_action::copy_identity(identity, fixture_bounds(), fixture_storage())
         .expect("the scheduled identity copies within fixture limits")
-}
-
-pub(crate) fn fixture_claim_binding(
-    system: &ModelSystem<'_>,
-    claim: fsl_replay::ClaimRef<'_>,
-) -> Option<fsl_replay::ClaimBinding> {
-    let (_, over) = claim.over()?;
-    let filament_exact::ValueType::Reference(object) = over else {
-        panic!("the fixture has an object-reference binding");
-    };
-    let context = FixtureContext::new();
-    let instances = system.claim_instances(over, context.bounds(), context.storage())
-        .expect("the fixture's instances admit");
-    let [instance] = instances.as_slice() else {
-        panic!("the fixture binds exactly one object");
-    };
-    let reference = system.written_reference(object.clone(), instance, context.bounds(), context.storage())
-        .expect("the fixture reference fits the bounds")
-        .expect("the fixture refers to an admitted instance");
-    Some(fsl_replay::ClaimBinding { instance: instance.clone(), reference })
 }
 
 fn dyadic(value: &fsl_analyze::exact_probabilistic::Dyadic) -> Rational {
@@ -3329,7 +3304,7 @@ fn fair_mdp_checker_rejects_a_fair_non_target_end_component() {
         &item,
         genuine,
         limits,
-        &crate::exact_probabilistic::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
+        &crate::prob_world::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
     )
     .expect("the claim-shaped value-one candidate has valid local equations and ranks");
     assert!(forged.is_fair_mdp());
@@ -3836,7 +3811,7 @@ fn fair_minimum_replays_drift_into_a_zero_value_fair_component() {
             && matches!(choice, ProbabilisticSchedulerChoice::Deterministic(action) if action == &fsl_replay::ProductAction::Identity(drift.clone()))
     }), "the replayed scheduler takes drift from s into u");
 
-    let binding = crate::exact_probabilistic::fixture_claim_binding(&system, world.claim("DriftRefuted"))
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("DriftRefuted"))
         .expect("the W receiver is bound");
     let key_for = |state: &fsl_eval::simulation::model::ModelSimState| {
         let bytes = system
@@ -3912,7 +3887,7 @@ fn fair_minimum_replays_drift_into_a_zero_value_fair_component() {
         &item,
         &exact,
         limits,
-        &crate::exact_probabilistic::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
+        &crate::prob_world::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
     )
     .expect("the fair-MDP builder accepts the literal exact values");
     assert!(proof.is_fair_mdp());
@@ -5295,7 +5270,7 @@ fn exact_long_run_fraction_checks_every_product_initial_root() {
         );
     }
     let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).expect("the subject admits");
-    let binding = crate::exact_probabilistic::fixture_claim_binding(&system, world.claim("Upper"));
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("Upper"));
     let reference = binding.as_ref().map(|binding| &binding.reference);
     let mut roots = Vec::new();
     for initial in system.try_initial(&mut TestRoot::new().exec()).expect("the initial states construct") {
@@ -6147,7 +6122,7 @@ fn fair_maximum_checker_accepts_a_positive_value_on_a_fair_end_component() {
     let subject = world.checker();
     let claims = world.package.checked().probabilistic_model().claims();
     let item = claim_identity(world.claim("FairGo")).expect("canonical claim identity");
-    let binding = crate::exact_probabilistic::fixture_claim_binding(&system, world.claim("FairGo"))
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("FairGo"))
         .map(|binding| binding.reference);
     let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
         &ExactProbLimits::default(),
@@ -6180,7 +6155,7 @@ fn fair_maximum_checker_accepts_a_positive_value_on_a_fair_end_component() {
         &item,
         &fsl_replay::ExactProbabilityCertificate { values },
         limits,
-        &crate::exact_probabilistic::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
+        &crate::prob_world::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
     )
     .expect("the vector satisfies the local equations and ranks");
     assert!(proof.is_fair_mdp());
@@ -6329,7 +6304,7 @@ fn fair_maximum_checker_rejects_progress_through_an_action_that_is_not_tight() {
         let subject = world.checker();
         let claims = world.package.checked().probabilistic_model().claims();
         let item = claim_identity(world.claim("Forged")).expect("canonical claim identity");
-        let binding = crate::exact_probabilistic::fixture_claim_binding(&system, world.claim("Forged"))
+        let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("Forged"))
             .map(|binding| binding.reference);
         let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
             &ExactProbLimits::default(),
@@ -6362,7 +6337,7 @@ fn fair_maximum_checker_rejects_progress_through_an_action_that_is_not_tight() {
             &item,
             &fsl_replay::ExactProbabilityCertificate { values },
             limits,
-            &crate::exact_probabilistic::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
+            &crate::prob_world::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
         )
         .expect("the zero vector satisfies the equations");
         let honest = fsl_replay::write_probability_proof_document(&proof, limits, &Cancel::new())
@@ -6554,7 +6529,7 @@ fn a_cycle_through_a_target_leaves_the_fair_minimum_at_one() {
     let subject = world.checker();
     let claims = world.package.checked().probabilistic_model().claims();
     let item = claim_identity(world.claim("Returns")).expect("canonical claim identity");
-    let binding = crate::exact_probabilistic::fixture_claim_binding(&system, world.claim("Returns"))
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("Returns"))
         .map(|binding| binding.reference);
     let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
         &ExactProbLimits::default(),
@@ -6583,7 +6558,7 @@ fn a_cycle_through_a_target_leaves_the_fair_minimum_at_one() {
         &item,
         &fsl_replay::ExactProbabilityCertificate { values: rows },
         limits,
-        &crate::exact_probabilistic::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
+        &crate::prob_world::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
     )
     .expect("the vector satisfies the local equations and ranks");
     assert!(proof.is_fair_mdp());
@@ -6662,7 +6637,7 @@ fn fair_checker_rejects_positive_values_on_a_component_refined_out_of_its_scc() 
         let subject = world.checker();
         let claims = world.package.checked().probabilistic_model().claims();
         let item = claim_identity(world.claim("FairGo")).expect("canonical claim identity");
-        let binding = crate::exact_probabilistic::fixture_claim_binding(&system, world.claim("FairGo"))
+        let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("FairGo"))
             .map(|binding| binding.reference);
         let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
             &ExactProbLimits::default(),
@@ -6695,7 +6670,7 @@ fn fair_checker_rejects_positive_values_on_a_component_refined_out_of_its_scc() 
                 &item,
                 &fsl_replay::ExactProbabilityCertificate { values },
                 limits,
-                &crate::exact_probabilistic::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
+                &crate::prob_world::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
             )
             .expect("the vector satisfies the local equations and ranks");
             assert!(proof.is_fair_mdp());
