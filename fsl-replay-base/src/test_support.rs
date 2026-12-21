@@ -144,7 +144,7 @@ impl Default for FixtureContext {
 /// use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 /// # let left: filament_semantic_value::value_path::RuntimeValuePath = todo!();
 /// # let right = todo!();
-/// let mut owner = OutputAdmission::new(OutputAdmissionLimits { work_units: 100, output_bytes: 100 });
+/// let mut owner = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 100 });
 /// let _same = fixture_path_equal(&left, &right, &mut owner);
 /// ```
 #[track_caller]

@@ -119,13 +119,11 @@ impl PreparationBound {
     }
 }
 
-/// The caller's allowances for monitor plan preparation: cumulative work
-/// and shared read storage, each a bound of its own (FR-255 engine table).
-/// FSL owns the mapping from each setting to its bound; the caller supplies
-/// the starting values, so a driver publishes its own defaults.
+/// The caller's visit and shared read-storage allowances for monitor plan
+/// preparation. FSL carries the caller's values to the driver's handoff.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MonitorPreparationLimits {
-    /// `monitor.preparation_work_units`: cumulative preparation work.
+    /// `monitor.preparation_work_units`: preparation visit count.
     pub work: u64,
     /// `monitor.preparation_storage`: bytes of read storage.
     pub storage: u64,
@@ -484,10 +482,8 @@ impl CommandLimits {
         Ok(())
     }
 
-    /// The monitor plan preparation bounds: the caller's starting values with
-    /// each `monitor.preparation_*` setting that was set. FSL carries
-    /// these bounds and enforces none of them itself; the driver reads them
-    /// here for its own plan preparation.
+    /// The monitor plan preparation allowances, including any stage-setting
+    /// overrides.
     #[must_use]
     pub fn preparation(&self) -> MonitorPreparationLimits {
         let mut preparation = self.preparation;
@@ -1100,9 +1096,8 @@ mod tests {
         }
     }
 
-    /// TC-721 step 11, for the settings exposed today: monitor sets its two preparation bounds independently,
-    /// the caller supplies the starting values, and a reached bound names
-    /// its setting.
+    /// TC-721 step 11: monitor preparation work and storage bounds are
+    /// independently caller-owned and name their setting when reached.
     #[trace("TC-721")]
     #[test]
     fn monitor_preparation_work_and_storage_are_independent() {

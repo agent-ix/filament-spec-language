@@ -49,11 +49,29 @@ fn world(domain: Domain) -> World {
 
 fn work(world: &World, backend: &str, run: ClauseExplorationLimits) -> NegotiatedItem {
     let node = &world.package.checked().temporal_clauses()[0];
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let identity = node
+        .identity()
+        .checked_copy(fixture.bounds(), fixture.storage())
+        .expect("fixture clause identity copies within bounds");
+    let role = filament_exact::Role::construct(
+        node.claim().role().as_str().to_owned(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("fixture claim role copies within bounds");
+    let origin = filament_exact::Origin::construct(
+        role,
+        node.claim().ordinal(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("fixture claim origin copies within bounds");
     let candidate = Candidate::new(BackendId::new(backend));
     NegotiatedItem {
         item: ClaimItem {
             request_index: RequestIndex::new(0),
-            claim: OccurrenceKey::new(node.identity().clone(), node.claim().clone()),
+            claim: OccurrenceKey::new(identity, origin),
             kind: Capability::TemporalSatisfaction,
             extent: ExtentClassification::Bounded,
             backend: Some(BackendId::new(backend)),

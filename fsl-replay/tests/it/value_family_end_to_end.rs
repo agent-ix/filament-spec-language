@@ -94,13 +94,9 @@ fn check(text: &str, dependencies: &DependencyInput, cancel: &Cancel) -> Checked
     )
 }
 
-fn package(checked: &Checked) -> Packaged {
+fn package(checked: &Checked, cancel: &Cancel) -> Packaged {
     let staged = checked.as_ref().expect("the source checks");
-    spine::package(
-        staged.value(),
-        PackageEmissionLimits::default(),
-        &Cancel::new(),
-    )
+    spine::package(staged.value(), PackageEmissionLimits::default(), cancel)
 }
 
 /// `execute` of `p` with `x = 3` on the interpreter, the default backend.
@@ -174,8 +170,9 @@ fn json_of(document: &OutcomeDocument) -> Json {
 
 /// The three outcomes over `text` and their documents, shared by AC-1 and AC-3.
 fn all_three(text: &str, dependencies: &DependencyInput) -> [(Json, u8); 3] {
-    let checked = check(text, dependencies, &Cancel::new());
-    let emitted = package(&checked);
+    let cancel = Cancel::new();
+    let checked = check(text, dependencies, &cancel);
+    let emitted = package(&checked, &cancel);
     let mut executed = execute_p(text, dependencies).expect("p runs");
     assert!(is_true(&executed), "p completes true");
     let bytes = emitted
@@ -218,8 +215,9 @@ fn one_source_checks_packages_and_executes() {
 fn each_outcome_serializes_to_one_stable_document() {
     let text = program(CLAIMS);
     let no_libraries = dependencies(false);
-    let checked = check(&text, &no_libraries, &Cancel::new());
-    let emitted = package(&checked);
+    let cancel = Cancel::new();
+    let checked = check(&text, &no_libraries, &cancel);
+    let emitted = package(&checked, &cancel);
     let mut executed = execute_p(&text, &no_libraries).expect("p runs");
     let documents = [
         (OutcomeDocument::from_check(&checked), "check"),

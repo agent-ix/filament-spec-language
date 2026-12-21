@@ -352,15 +352,8 @@ pub fn check_simulation_certificate(
                 .into())
         }
         Err(failure) => {
-            // A kernel stop of the preparation is the route's stop, carried
-            // unchanged; only a semantic refusal is the preparation's refusal.
-            if let Some(record) = failure
-                .stop()
-                .and_then(|stop| exec.route().stop_record(stop.clone()).ok())
-            {
-                return Ok(TemporalCertificateCheck::Stopped(
-                    crate::certificate::exact_ops::stopped_cause(record),
-                ));
+            if let Some(stop) = failure.stop() {
+                return finish(Err(Halt::Kernel(stop.clone())), &*exec).map_err(Into::into);
             }
             return Err(ClosureRefusal::RefinementPreparation(failure).into());
         }

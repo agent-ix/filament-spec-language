@@ -156,10 +156,7 @@ fn with_world_accounted<'c, R: ReplayCompletion>(
             None,
         )),
         Err(ProtocolSystemsRefusal::Subject(SubjectRefusal::Stopped(stop)))
-            if stop
-                .kernel
-                .as_deref()
-                .is_some_and(|kernel| !matches!(kernel, filament_exact::Stop::Semantic(_))) =>
+            if stop.kernel.is_some() =>
         {
             match stop.kernel {
                 Some(kernel) => Err(crate::model_check::replay::stop_refusal(ctx, *kernel)),

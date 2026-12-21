@@ -473,7 +473,6 @@ impl GeneratePackageInputs {
                 subject,
                 model_input: model_input.as_ref(),
                 hybrid_read: self.hybrid_read.as_ref(),
-                hybrid_work_limit,
                 bounds,
                 storage,
             },
@@ -1125,8 +1124,6 @@ pub struct GenerateRouteInputs<'a, 'model> {
     pub model_input: Option<&'a fsl_eval::simulation::model::PackageModelInput<'model>>,
     /// The original admitted hybrid view, when available.
     pub hybrid_read: Option<&'a fsl_package::HybridRead>,
-    /// The caller's hybrid preparation work bound.
-    pub hybrid_work_limit: u64,
     /// Caller-owned bounded execution limits for structural identities.
     pub bounds: &'a filament_exact::Bounds,
     /// Caller-owned storage budget for structural identities.
@@ -1647,7 +1644,6 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             subject,
             model_input,
             hybrid_read,
-            hybrid_work_limit,
             bounds: _,
             storage: _,
         } = inputs;
@@ -1666,7 +1662,6 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             subject,
             model_input,
             hybrid_read,
-            hybrid_work_limit,
         )?;
         let requirements = route.requirements().clone();
         let kind = requirements.kind();
@@ -1778,7 +1773,6 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         subject: &fsl_analyze::analyze::document::SubjectSelection,
         model_input: Option<&fsl_eval::simulation::model::PackageModelInput<'_>>,
         hybrid_read: Option<&fsl_package::HybridRead>,
-        _hybrid_work_limit: u64,
     ) -> Result<GeneratePackageCandidateContext, GeneratePackageItemError> {
         let row = self
             .rows
@@ -4181,12 +4175,12 @@ mod tests {
             let subject = fsl_analyze::analyze::document::SubjectSelection::default();
             let unsupplied = GeneratePackageRequirementRows::new(admitted, bounds, storage);
             assert!(
-                matches!(unsupplied.candidate_context(row_index, &subject, Some(&input), None, 1_048_576),
+                matches!(unsupplied.candidate_context(row_index, &subject, Some(&input), None),
                 Err(GeneratePackageItemError::RouteContextUnavailable { row_index: at,
                     field: "admitted identity rows for refinement selection" }) if at == row_index)
             );
             assert!(
-                matches!(rows.candidate_context(row_index, &subject, None, None, 1_048_576),
+                matches!(rows.candidate_context(row_index, &subject, None, None),
                 Err(GeneratePackageItemError::RouteContextUnavailable { row_index: at,
                     field: "admitted package model input for refinement selection" }) if at == row_index)
             );
@@ -4195,7 +4189,6 @@ mod tests {
                 &subject,
                 Some(&input),
                 None,
-                1_048_576,
             );
             if open {
                 assert!(
@@ -4250,7 +4243,6 @@ mod tests {
                     &subject,
                     Some(&input),
                     None,
-                    1_048_576,
                 ) else {
                     panic!("the route's storage owner must stop the join");
                 };

@@ -380,7 +380,6 @@ fn request_file_value(wire: &ReplayRequestWire) -> Value {
             },
             "backend": wire.backend.as_str(),
             "state_environment": [],
-            "accounting_limits": {},
             "stage_limits": stage_limits,
             "supplied_limits": null,
             "object_environment": null,

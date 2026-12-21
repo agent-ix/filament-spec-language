@@ -4,7 +4,7 @@
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_exact::ValueType;
 use fsl_eval::context::EvalContext;
-use fsl_eval::simulation::model::{ModelSystem, NoClaimInstances};
+use fsl_eval::simulation::model::{LettersRefusal, ModelSystem, NoClaimInstances};
 use fsl_foundation::budget::OutputAdmission;
 use fsl_replay_certificate_check::certificate::product::ProductInputs as _;
 use ix_trace_rs::implements;
@@ -24,6 +24,7 @@ use fsl_replay_base::proof_result::{Certification, InconclusiveCause, ProofBasis
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::model_check::counterexample::UndefinedLocus;
 use fsl_replay_certificate_check::certificate::product::{ProductClosureCheck, ProductClosureRefusal, ProductClosureRequest};
+use fsl_semantics::model::observation::AdmissionFailure;
 
 /// A settlement refusal, keeping producer-owned instance retention outside
 /// the checker refusal type.
@@ -176,6 +177,16 @@ pub(super) fn product_stop(ctx: &EvalContext<'_>, stop: filament_exact::Stop) ->
     }
 }
 
+fn closed_stop_row(
+    ctx: &EvalContext<'_>,
+    stop: filament_exact::Stop,
+) -> Result<Row, ProductClosureRefusal> {
+    match product_stop(ctx, stop) {
+        ProductClosureRefusal::Stopped(cause) => Ok(row_stopped_run(cause, None)),
+        refusal => Err(refusal),
+    }
+}
+
 /// Bounded copies of `items` as witness paths: the list is reserved before it
 /// grows and each path is copied under `ctx`'s bounds and builder storage.
 fn witness_paths<T>(
@@ -240,7 +251,10 @@ fn settle_existential_from(
                 .ok_or(ProductClosureRefusal::Input("HP-5-subject"))?;
             let system =
                 ModelSystem::for_hyper_alias(subject.simulation.clone(), &clause, alias.as_str(), ctx)
-                    .map_err(|_| ProductClosureRefusal::Input("HP-5-subject"))?;
+                    .map_err(|failure| match failure {
+                        AdmissionFailure::Stopped(stop) => product_stop(ctx, stop),
+                        _ => ProductClosureRefusal::Input("HP-5-subject"),
+                    })?;
             let (instance, over) =
                 bind_checked(instance, &clause, |ty| {
                     system.claim_instances(ty, ctx.bounds(), ctx.builder())
@@ -613,7 +627,10 @@ fn settle_closed(
         vec![system],
         ctx,
     )
-    .map_err(|_| ProductClosureRefusal::Input("HP-5-letters"))?;
+    .map_err(|failure| match failure {
+        LettersRefusal::Stopped(stop) => product_stop(ctx, stop),
+        _ => ProductClosureRefusal::Input("HP-5-letters"),
+    })?;
     let matcher = CheckedStepMatch::for_evaluator(system.input().evaluator, evaluator_clause);
     let depth =
         horizon(evaluator_clause.formula()).ok_or(ProductClosureRefusal::Input("HP-5-horizon"))?;
@@ -636,12 +653,14 @@ fn settle_closed(
         // recomputation.
         Err(ClosedStop::Undefined { .. }) => row_failed(),
         Err(ClosedStop::Refused) => row_inconclusive(InconclusiveCause::UndecidedSuccessor),
-        // A state that cannot be expanded leaves the successor relation unknown.
         Err(ClosedStop::Expansion(stop)) => {
             if stop.allocation_requested.is_some() {
                 return Err(stop.into());
             }
-            row_inconclusive(InconclusiveCause::UndecidedSuccessor)
+            match stop.into_kernel_stop() {
+                Ok(stop) => closed_stop_row(ctx, stop)?,
+                Err(_) => row_inconclusive(InconclusiveCause::UndecidedSuccessor),
+            }
         }
         Err(ClosedStop::Executions { limit }) => row_stopped_run(
             IncompleteCause::ResourceExhausted,
@@ -650,10 +669,7 @@ fn settle_closed(
                 value: u64::try_from(limit).unwrap_or(u64::MAX),
             }),
         ),
-        Err(ClosedStop::Cancelled(stop)) => match product_stop(ctx, stop) {
-            ProductClosureRefusal::Stopped(cause) => row_stopped_run(cause, None),
-            refusal => return Err(refusal),
-        },
+        Err(ClosedStop::Cancelled(stop)) => closed_stop_row(ctx, stop)?,
         Ok(executions) => {
             let inputs = ClosedInputs {
                 clause: evaluator_clause,

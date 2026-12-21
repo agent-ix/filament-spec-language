@@ -43,8 +43,7 @@ pub(crate) fn assert_temporal_outcome(actual: &TemporalOutcome, expected: &Tempo
             TemporalOutcome::FamilyIncomplete(expected),
         ) => {
             let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 1_000_000,
-                output_bytes: 1_000_000,
+                projected_nodes: 1_000_000,
             });
             assert!(semantic_incomplete_equal(
                 actual,

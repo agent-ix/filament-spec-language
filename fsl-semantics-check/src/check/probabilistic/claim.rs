@@ -61,7 +61,7 @@ use super::super::facts::Definedness;
 use super::super::hyper_clause::{encode_event, encode_predicate, node_bytes};
 use super::super::profile::CLAUSE_PROFILE_AUTHORITY;
 use super::super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal, TemporalCause};
-use super::super::stage_exec::{stop_refusal, StageExec};
+use super::super::stage_exec::StageExec;
 use super::super::temporal_clause::{
     build_formula, checked_constraint, checked_operators, horizon, HorizonFault, IntervalReading,
 };
@@ -1814,7 +1814,7 @@ impl Pass<'_, '_> {
         let location = claim.exact_location(value)?;
         let ceiling = self.input.limits.rational_bits();
         exact::value(value, ceiling, self.exact()).map_err(|fault| match fault {
-            ExactFault::Stopped(stop) => located_stop(&location, stop),
+            ExactFault::Stopped(stop) => Unchecked::Stopped(stop),
             fault => exact_refusal(fault, ceiling, value.span, location).into(),
         })
     }
@@ -2975,7 +2975,7 @@ impl Pass<'_, '_> {
                     };
                     let ceiling = self.input.limits.rational_bits();
                     exact::value(&value, ceiling, exact).map_err(|fault| match fault {
-                        ExactFault::Stopped(stop) => located_stop(&location, stop),
+                        ExactFault::Stopped(stop) => Unchecked::Stopped(stop),
                         fault => exact_refusal(fault, ceiling, span, location.clone()).into(),
                     })
                 }
@@ -3433,23 +3433,20 @@ fn normalized_quantity_threshold(
         filament_exact::Outcome::Completed(conversion) => match conversion.value() {
             ConvertedValue::Exact(value) => value
                 .checked_copy(&bounds, exec.storage())
-                .map_err(|stop| located_stop(location, stop)),
+                .map_err(|stop| located_rational_stop(exec, location, stop)),
             _ => Err(broken("exact-conversion-is-exact").into()),
         },
-        filament_exact::Outcome::Stopped(stop) => Err(located_stop(location, stop)),
+        filament_exact::Outcome::Stopped(stop) => Err(located_rational_stop(exec, location, stop)),
     }
 }
 
-/// The kernel's `stop` of building the value at `location`: an integer-size
-/// stop is that value's `s3.rational_bits` limit, refused there; any other
-/// stop ends the pass.
-fn located_stop(location: &Location, stop: Stop) -> Unchecked {
-    match stop {
-        Stop::ValueLimit {
-            limit: filament_exact::LimitKind::IntegerBits,
-            ..
-        } => Unchecked::Refused(stop_refusal(location, &stop)),
-        stop => Unchecked::Stopped(stop),
+/// The stage's own tighter rational cap is a located refusal. Every caller
+/// stop ends the pass with its original cause.
+fn located_rational_stop(exec: &StageExec, location: &Location, stop: Stop) -> Unchecked {
+    let refusal = exec.rational_stop_refusal(location, &stop);
+    match refusal.cause.as_ref() {
+        CheckCause::Stopped(_) => Unchecked::Stopped(stop),
+        _ => Unchecked::Refused(refusal),
     }
 }
 

@@ -6720,9 +6720,9 @@ mod time_window_exact {
                  {COSTS}reward cost on M::Call::finish = 1;\n\
                  workload Even on M {{ weight Call::send = 1; weight Call::reply = 1; \
                  weight Call::finish = 1; }}\n\
-                 probabilistic Probe using ev on M over (c: M::Call) \\
-                 under every scheduler on origin with alpha 0.4, beta 0.4, \\
-                 indifference 0.05 {{ mean of (fraction holds(c.phase = 1) \\
+                 probabilistic Probe using ev on M over (c: M::Call) \
+                 under every scheduler on origin with alpha 0.4, beta 0.4, \
+                 indifference 0.05 {{ mean of (fraction holds(c.phase = 1) \
                  over [0, 5 ms] weighted by cost) <= 0.58 }}\n"
             ),
         );
@@ -6781,11 +6781,11 @@ mod time_window_exact {
                  post Finished using v on M::Call::finish {{ self.phase = 2 }}\n\
                  delay M::Call::finish ~ discrete {{ 0 ms: 1 }};\n\
                  {COSTS}reward cost on M::Call::finish = 1;\n\
-                 workload Even on M {{ weight Call::send = 1; weight Call::reply = 1; \\
+                 workload Even on M {{ weight Call::send = 1; weight Call::reply = 1; \
                  weight Call::finish = 1; }}\n\
-                 probabilistic Probe using ev on M over (c: M::Call) \\
-                 under every scheduler on origin with alpha 0.4, beta 0.4, \\
-                 indifference 0.05 {{ mean of (fraction holds(c.phase = 1) \\
+                 probabilistic Probe using ev on M over (c: M::Call) \
+                 under every scheduler on origin with alpha 0.4, beta 0.4, \
+                 indifference 0.05 {{ mean of (fraction holds(c.phase = 1) \
                  over [0, 5 ms] weighted by cost) <= 0.58 }}\n"
             ),
         );

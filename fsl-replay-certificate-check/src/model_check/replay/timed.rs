@@ -28,9 +28,9 @@ use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity,
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     GuardedStep, ModelKeyError, ModelSystem, MoveRefusal, TimedBehaviour, TimedState, TimedStop,
-    TimedSystem,
+    TimedSubjectRefusal, TimedSystem,
 };
-use fsl_eval::simulation::ExplorationLimits;
+use fsl_eval::simulation::{ExplorationLimits, NotSimulated};
 use fsl_eval::temporal::{
     evaluate_timed_at, TemporalOutcome, TemporalPosition, TemporalRefusal, TimedTrace,
 };
@@ -66,7 +66,7 @@ pub(super) fn timed_subject<'s, 'a>(
     ctx: &EvalContext<'_>,
 ) -> Result<TimedSystem<'s, 'a>, ReplayRefusal> {
     TimedSystem::with_max_clocks(system, model, max_clocks, ctx)
-        .map_err(|refusal| refused(ModelTraceRefusal::TimedSubject(refusal)))
+        .map_err(|refusal| timed_subject_refusal(refusal, ctx))
 }
 
 /// Rebuild the timed subject under the authenticated typed target's package.
@@ -79,7 +79,24 @@ pub(super) fn timed_subject_in_package<'s, 'a>(
     ctx: &EvalContext<'_>,
 ) -> Result<TimedSystem<'s, 'a>, ReplayRefusal> {
     TimedSystem::in_package_with_max_clocks(system, model, package, max_clocks, ctx)
-        .map_err(|refusal| refused(ModelTraceRefusal::TimedSubject(refusal)))
+        .map_err(|refusal| timed_subject_refusal(refusal, ctx))
+}
+
+fn timed_subject_refusal(refusal: TimedSubjectRefusal, ctx: &EvalContext<'_>) -> ReplayRefusal {
+    let refusal = match refusal {
+        TimedSubjectRefusal::Cancelled(cause) => {
+            return stop_refusal(ctx, Stop::Cancelled { cause })
+        }
+        TimedSubjectRefusal::NotSimulated(NotSimulated::Stopped(stop)) => {
+            return stop_refusal(ctx, stop);
+        }
+        TimedSubjectRefusal::Construction(stop) => match stop.into_kernel_stop() {
+            Ok(stop) => return stop_refusal(ctx, stop),
+            Err(stop) => TimedSubjectRefusal::Construction(stop),
+        },
+        refusal => refusal,
+    };
+    refused(ModelTraceRefusal::TimedSubject(refusal))
 }
 
 pub(super) fn settle_package_time_lock(

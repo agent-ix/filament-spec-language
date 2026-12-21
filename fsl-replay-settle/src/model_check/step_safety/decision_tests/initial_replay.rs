@@ -325,31 +325,38 @@ fn an_initial_candidate_requires_its_defined_true_concrete_hypotheses() {
 
 #[trace("FR-1051-AC-43", "FR-1051-AC-44", "FR-146-AC-8")]
 #[test]
-fn initial_hypothesis_evaluation_preserves_native_scalar_and_cancel_stops() {
+fn initial_hypothesis_replay_preserves_requested_cancellation() {
     let world = with_hypothesis("self.value = 1");
     let payload = initial_failure();
     with_request(&world, |request| {
         let selected = smt_request(request);
         let cancel = Cancel::new();
-        let mut owner = output_owner();
-        let settled = settle(&selected, &cancel, Some(candidate(&payload)), owner);
+        let settled = settle(&selected, &cancel, Some(candidate(&payload)), output_owner());
         assert!(matches!(
             test_safety(&settled).value.native_value(),
             TerminalValue::Refuted
         ));
         let mut owner = output_owner();
         cancel.cancel(filament_exact::CancelCause::Requested);
-        // The native hypothesis check observes cancellation before any of its
-        // work or storage, independently of the enclosing row-output stage.
+        // Native replay reports the caller's cancellation before preparing the
+        // hypotheses or building the enclosing settlement row.
         let native = with_eval_context(&cancel, |context| {
             fsl_replay_certificate_check::model_check::refinement_replay::replay_initial_refinement_query(
                 &selected, payload.initial_state, &payload, context, &mut owner,
             )
         });
         assert!(
-            matches!(native, Err(ReplayRefusal::NativeExpansion(_))),
+            matches!(
+                &native,
+                Err(ReplayRefusal::Stopped(record))
+                    if record.cause == fsl_foundation::stop_record::StopCause::Cancelled
+            ),
             "{native:?}"
         );
-
+        assert_eq!(
+            cancel.cause(),
+            Some(filament_exact::CancelCause::Requested),
+            "the live replay control retains the exact requested cause"
+        );
     });
 }
