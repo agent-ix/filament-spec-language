@@ -7,6 +7,7 @@ use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::source_map::{Layout, Segment, SourceMap};
 use fsl_foundation::{Setting, Source, SourceIdentity, Span};
+use fsl_replay_base::test_support::FixtureContext;
 use ix_trace_rs::trace;
 
 use super::{check_fences, CheckLimits, FenceArtifact, FenceCheckRequest, FilamentFenceCheckCause};
@@ -95,6 +96,9 @@ fn run_with_alias(
         fsl_model_intake::InventoryPackageFailure::Cancelled(cause) => {
             fsl_foundation::diagnostic::StageFailure::Cancelled(cause)
         }
+        fsl_model_intake::InventoryPackageFailure::Stopped(stop) => {
+            fsl_foundation::diagnostic::StageFailure::Stopped(stop)
+        }
         failure => {
             fsl_foundation::diagnostic::StageFailure::Refused(FilamentFenceCheckCause::Intake {
                 code: fsl_foundation::Code::InvalidModelBinding,
@@ -138,7 +142,9 @@ fn check_admitted_inventory(
         artifacts: &metadata,
         alias,
     };
-    check_fences::<fsl_package::UseEmissionBudget>(&request, limits, cancel)
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
+    let context = crate::route::route_ctx(fixture.bounds(), filament_eval::StorageLimits::default());
+    check_fences::<fsl_package::UseEmissionBudget>(&request, limits, &context)
         .map(|staged| staged.into_value())
 }
 
@@ -147,6 +153,7 @@ fn admit(
     limits: CheckLimits,
     cancel: &Cancel,
 ) -> Result<fsl_model_intake::InventoryPackage, Box<fsl_model_intake::InventoryPackageFailure>> {
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let inventory: Vec<_> = entries
         .iter()
         .map(|entry| fsl_model_intake::ArtifactInput {
@@ -160,6 +167,8 @@ fn admit(
         &[PathBuf::from(MODULE)],
         limits.spine.model.intake.input_bytes,
         cancel,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .map_err(Box::new)
 }
@@ -442,6 +451,7 @@ fn check_carried_package(
     crate::spine::FrontEndFailure,
 > {
     use crate::spine::{check, parse, select, DependencyInput, ParseRequest, UnitCheckOptions};
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nmodel {alias} = \"fixture/domain\";\n"
     );
@@ -456,7 +466,14 @@ fn check_carried_package(
         cancel,
     )?
     .into_value();
-    let models = select(&parsed, input, limits.spine.model, cancel)?.into_value();
+    let models = select(
+        &parsed,
+        input,
+        limits.spine.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )?
+    .into_value();
     check::<fsl_package::UseEmissionBudget>(
         &parsed,
         UnitCheckOptions::new(
@@ -464,7 +481,8 @@ fn check_carried_package(
             &models,
             &DependencyInput::default(),
             limits.spine,
-            cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
 }
@@ -516,7 +534,13 @@ fn package_owned_unit_and_type_argument_keep_their_meaning_under_importer_aliase
         "target": "ix://filament/unit/s",
     }));
     let bytes = serde_json::to_vec(&document).expect("neutral bytes");
-    admitted.input = fsl_model_intake::package_input([bytes.as_slice()]).expect("neutral intake");
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
+    admitted.input = fsl_model_intake::package_input(
+        [bytes.as_slice()],
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("neutral intake");
 
     for alias in ["Accounts", "Shop", "External"] {
         let checked = check_carried_package(&admitted.input, alias, limits, &cancel)

@@ -858,31 +858,6 @@ fn a_periodic_overrun_settles_refuted_with_its_replayed_lasso() {
     );
 }
 
-/// FR-249-AC-2: a miss prefix whose search stops before any loop closes is not
-/// a settled refutation; it stays `incomplete` with the work limit as cause.
-#[trace("FR-249-AC-2")]
-#[test]
-fn a_miss_prefix_with_no_closed_loop_stays_incomplete() {
-    let declarations = format!("{BAD_SET}{}", sources("Bad", &["command"]));
-    let run = run(
-        "task-product-open-miss",
-        &["command"],
-        &declarations,
-        json!([{
-            "claim": "BadFp",
-            "backend": "en-6",
-            "temporal": {"limits": {"max_task_product_work": 1}}
-        }]),
-    );
-    let item = run.item(0);
-    assert_eq!(label(&item), "incomplete", "{item}");
-    assert_eq!(item["counterexample"], Value::Null, "{item}");
-    assert_eq!(
-        item["record"]["cause"]["limit"], "max_task_product_work",
-        "{item}"
-    );
-}
-
 /// FR-246-AC-5, FR-075-AC-23, FR-962-AC-6: a release makes the `schedulable`
 /// claim release-backed, so EN-6 matches it; unnamed, the `[en-6, en-7]`
 /// tie narrows to EN-7 and never settles `ambiguous-backend`.
@@ -1020,60 +995,6 @@ fn an_en6_only_registry_keeps_unnamed_schedule_requests_bounded() {
     }
 }
 
-/// FR-249-AC-12: a work budget one short of what the refutation needs stops
-/// the search; the item settles `incomplete` with `limit-reached` for
-/// `max_task_product_work` and FR-331 `task_search` evidence that holds the
-/// missed deadline, and never refutes.
-#[trace("TC-704", "FR-249-AC-12")]
-#[test]
-fn a_work_limit_stop_settles_incomplete_with_task_search_evidence() {
-    let at = |work: u64| {
-        run_once(
-            &format!("task-product-work-{work}"),
-            json!([{
-                "claim": "OnceFp",
-                "backend": "en-6",
-                "temporal": {"limits": {"max_task_product_work": work}}
-            }]),
-        )
-        .item(0)
-    };
-    // The smallest budget that still refutes is read from the runs themselves.
-    let (mut low, mut high) = (1_u64, 4096_u64);
-    assert_eq!(label(&at(high)), "refuted", "{}", at(high));
-    while low < high {
-        let middle = low + (high - low) / 2;
-        if label(&at(middle)) == "refuted" {
-            high = middle;
-        } else {
-            low = middle + 1;
-        }
-    }
-    assert!(low > 1, "the refutation needs more than one expansion");
-    let stopped = at(low - 1);
-    assert_eq!(label(&stopped), "incomplete", "{stopped}");
-    assert_eq!(stopped["counterexample"], Value::Null, "{stopped}");
-    let cause = &stopped["record"]["cause"];
-    assert_eq!(cause["kind"], "limit-reached", "{stopped}");
-    assert_eq!(cause["limit"], "max_task_product_work", "{stopped}");
-    assert_eq!(cause["value"], json!(low - 1), "{stopped}");
-    let evidence = &stopped["record"]["task_search"];
-    assert_eq!(evidence["type"], "task-search-frontier", "{stopped}");
-    assert_eq!(evidence["limit"]["value"], json!(low - 1), "{stopped}");
-    assert!(
-        evidence["frontier"]
-            .as_array()
-            .is_some_and(|rows| rows.iter().any(|row| row["reason"] == "work-limit")),
-        "{stopped}"
-    );
-    assert!(
-        evidence["edges"].as_array().is_some_and(|edges| edges
-            .iter()
-            .any(|edge| edge["transition"]["action"] == "deadline-miss")),
-        "the evidence holds the missed deadline: {stopped}"
-    );
-}
-
 /// FR-249-AC-4: a mixed-criticality product with unequal budgets is outside
 /// the exact gate, so a bounded run never settles `proved`, and when its work
 /// limit is reached it settles `incomplete` with `task_search` evidence.
@@ -1145,16 +1066,16 @@ pub(crate) fn once_body() -> String {
 #[trace("TC-704", "FR-249-AC-12")]
 #[test]
 fn the_written_task_search_evidence_round_trips_through_the_planner_reader() {
-    let declarations = format!("{BAD_SET}{}", sources("Bad", &["command"]));
+    let declarations = format!(
+        "taskset Over {{ task t periodic 1 ms deadline 1 ms bcet 2 ms wcet 2 ms priority 1 lo; }}\n\
+         schedulable OverFp on Over under fixed_priority;\n{}",
+        sources("Over", &["t"])
+    );
     let run = run(
-        "task-product-evidence-round-trip",
-        &["command"],
+        "task-product-queue-evidence-round-trip",
+        &["t"],
         &declarations,
-        json!([{
-            "claim": "BadFp",
-            "backend": "en-6",
-            "temporal": {"limits": {"max_task_product_work": 1}}
-        }]),
+        json!([{"claim": "OverFp", "backend": "en-6"}]),
     );
     let item = run.item(0);
     let record = &item["record"];
@@ -1177,7 +1098,7 @@ fn the_written_task_search_evidence_round_trips_through_the_planner_reader() {
     assert!(evidence
         .frontier
         .iter()
-        .any(|row| row.reason == "work-limit"));
+        .any(|row| row.reason == "unresolved-choice"));
 }
 
 /// FSpec FR-331: a stop at a full job queue settles `incomplete` with

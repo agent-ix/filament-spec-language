@@ -307,8 +307,7 @@ fn a_selection_on_a_navigation_is_located_at_the_referenced_object() {
     };
     let mut owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 100_000,
+            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
     );
     assert!(

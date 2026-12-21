@@ -132,17 +132,17 @@ fn fr403_value_call_vectors_never_return_unsupported() {
     };
 
     let cancel = Cancel::new();
-    assert_no_unsupported(execute("count", vec![integer(3)], &cancel), "count(3)");
-    assert_no_unsupported(execute("d", vec![integer(0)], &cancel), "d(0)");
-    assert_no_unsupported(execute("f", vec![integer(10)], &cancel), "f(10)");
-    assert_no_unsupported(
+    let _count = assert_no_unsupported(execute("count", vec![integer(3)], &cancel), "count(3)");
+    let _division = assert_no_unsupported(execute("d", vec![integer(0)], &cancel), "d(0)");
+    let _domain = assert_no_unsupported(execute("f", vec![integer(10)], &cancel), "f(10)");
+    let _arity = assert_no_unsupported(
         execute("f", vec![integer(3), integer(4)], &cancel),
         "f(3, 4)",
     );
 
     let cancelled = Cancel::new();
     cancelled.cancel(CancelCause::Requested);
-    assert_no_unsupported(
+    let _cancelled = assert_no_unsupported(
         execute("f", vec![integer(3)], &cancelled),
         "f(3) with a cancelled meter handle",
     );
@@ -155,36 +155,36 @@ fn fr403_value_call_vectors_never_return_unsupported() {
         route::builder(route::STORAGE_BYTES),
     )
     .expect("supplied run initializes");
-    assert_no_unsupported(
+    let _supplied_cancelled = assert_no_unsupported(
         no_std_call(&package, "f", vec![integer(3)], &mut supplied, &cancel),
         "f(3) with a cancelled supplied-value run",
     );
 
-    assert_no_unsupported(
+    let _plus_one_out = assert_no_unsupported(
         execute("plusOne", vec![integer(10)], &cancel),
         "x + 1 with x = 10",
     );
-    assert_no_unsupported(
+    let _plus_one_in = assert_no_unsupported(
         execute("plusOne", vec![integer(3)], &cancel),
         "x + 1 with x = 3",
     );
-    assert_no_unsupported(
+    let _protocol_reference = assert_no_unsupported(
         super::protocol_reference::no_std_protocol_reference_call(),
         "refers() with protocol Fill",
     );
-    assert_no_unsupported(
+    let _all_instances = assert_no_unsupported(
         super::model_reference_queries::no_std_all_instances_over_recorded_population(),
         "allInstances over recorded three-member population",
     );
-    assert_no_unsupported(
+    let _unrecorded_population = assert_no_unsupported(
         super::model_reference_queries::no_std_unrecorded_population_is_wrong_value_kind(),
         "unrecorded Population argument",
     );
-    assert_no_unsupported(
+    let _absent_state = assert_no_unsupported(
         super::state_model_family::no_std_absent_state_model_lookup(),
         "lookup with absent key and absent undefined",
     );
-    assert_no_unsupported(
+    let _recursive = assert_no_unsupported(
         super::deep_values::no_std_recursive_count_on_small_stack(),
         "100000-deep recursive count on a 512 KiB stack",
     );
@@ -193,6 +193,7 @@ fn fr403_value_call_vectors_never_return_unsupported() {
             super::reference_adapter::lifecycle::no_std_kernel_loss_vector(),
             &format!("kernel-loss vector run {run}"),
         )
+        .unwrap_or_else(|failure| panic!("kernel-loss vector run {run} failed: {failure:?}"))
         .unwrap_or_else(|| panic!("kernel-loss vector run {run} did not evaluate"));
         assert!(
             !evaluation.losses.is_empty(),
@@ -201,13 +202,16 @@ fn fr403_value_call_vectors_never_return_unsupported() {
     }
 }
 
-fn assert_no_unsupported<T>(result: Result<T, CallFailure>, case: &str) -> Option<T> {
+fn assert_no_unsupported<T>(
+    result: Result<T, CallFailure>,
+    case: &str,
+) -> Result<Option<T>, CallFailure> {
     match result {
         Err(CallFailure::Unsupported(entry)) => {
             panic!("{case} returned CallFailure::Unsupported({entry:?})")
         }
-        Ok(value) => Some(value),
-        Err(_) => None,
+        Ok(value) => Ok(Some(value)),
+        Err(failure) => Err(failure),
     }
 }
 

@@ -4230,11 +4230,18 @@ mod tests {
             emit_limits,
         )
         .expect("source package emits and is admitted");
+        let cancel = filament_exact::Cancel::new();
+        let (bounds, storage) = limits.execution_resources(&cancel);
+        let native_budget = filament_contract_model::NativeJoinBudget::new(
+            limits.work,
+            limits.storage,
+        )
+        .with_execution(&bounds, &storage);
         let mut wire = fsl_package_base::wire_id::resolved_package_value(
             original.emission().package().bytes(),
-            &limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
+            &native_budget,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
-            &filament_exact::Cancel::new(),
+            &cancel,
         )
         .expect("emitted package resolves to its node ids");
         let nodes = wire["semantic_graph"]["nodes"]

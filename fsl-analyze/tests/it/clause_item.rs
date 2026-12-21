@@ -36,9 +36,12 @@ fn output_admission() -> fsl_foundation::budget::OutputAdmission {
 fn copy_node_key(
     node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
 ) -> filament_exact::NodeKey {
-    node.identity()
-        .checked_copy(fixture_bounds(), fixture_storage())
-        .expect("fixture clause identity copies within bounds")
+    fsl_foundation::node_wire::node_key_from_view(
+        node.identity().view(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("fixture clause identity copies within bounds")
 }
 
 fn occurrence(
@@ -60,8 +63,7 @@ fn occurrence(
     )
     .expect("fixture claim origin copies within bounds");
     OccurrenceKey::new(
-        node.identity()
-            .checked_copy(&bounds, &storage)
+        fsl_foundation::node_wire::node_key_from_view(node.identity().view(), bounds, storage)
             .expect("fixture clause identity copies within bounds"),
         origin,
     )
@@ -82,8 +84,15 @@ fn assert_replay_cancelled(
     result: Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal>,
     cause: CancelCause,
 ) {
-    let Err(fsl_replay::ReplayRefusal::Stopped(record)) = result else {
-        panic!("the replay preserves its cancellation stop: {result:?}");
+    let record = match result {
+        Err(fsl_replay::ReplayRefusal::Stopped(record)) => record,
+        Err(fsl_replay::ReplayRefusal::ValueMaterialization(
+            filament_exact::Stop::Cancelled { cause: actual },
+        )) => {
+            assert_eq!(actual, cause);
+            return;
+        }
+        other => panic!("the replay preserves its cancellation stop: {other:?}"),
     };
     let expected = match cause {
         CancelCause::Requested => fsl_foundation::stop_record::StopCause::Cancelled,
