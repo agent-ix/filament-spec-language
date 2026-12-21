@@ -765,19 +765,23 @@ mod tests {
     use super::spine_limits::StageLimits;
     use super::*;
 
-    const OUTSIDE_CALLER_LIMITS: [Setting; 12] = [
+    const OUTSIDE_CALLER_LIMITS: [Setting; 16] = [
         Setting::EvaluationDeadlineMs,
         Setting::S3WorkUnits,
+        Setting::I2WorkUnits,
+        Setting::S1WorkUnits,
         Setting::ExtractionSourceBytes,
         Setting::ExtractionLines,
         Setting::GenerateOutputBytes,
         Setting::GenerateWorkUnits,
+        Setting::EmitUseLocationWorkUnits,
         Setting::MonitorMaxWindowValues,
         Setting::MonitorRetainedPositions,
         Setting::MonitorRetainedIdentities,
         Setting::MonitorMaxActivations,
         Setting::MonitorPreparationWorkUnits,
         Setting::MonitorPreparationStorage,
+        Setting::PrepareCompileWorkUnits,
     ];
 
     /// FR-255-AC-3: the session occurrence counter is deliberately not a
@@ -807,7 +811,6 @@ mod tests {
         for (setting, bound) in [
             (Setting::S1Tokens, 100_000),
             (Setting::EmitOutputBytes, 16_777_216),
-            (Setting::EmitUseLocationWorkUnits, 16_777_216),
             (Setting::EmitUseLocationStorage, 16_777_216),
             (Setting::ZoneCheckMaxSymbolicStates, 1_048_576),
             (Setting::ZoneCheckMaxCheckWork, 100_000),
@@ -872,7 +875,6 @@ mod tests {
         mapped.set_bound(Setting::I2Edges, 21);
         mapped.set_bound(Setting::I2Occurrences, 22);
         mapped.set_bound(Setting::I2Diagnostics, 23);
-        mapped.set_bound(Setting::I2WorkUnits, 24);
         mapped.set_bound(Setting::I2NativeJoinStorage, 43);
         mapped.set_bound(Setting::ExploreStates, 25);
         mapped.set_bound(Setting::ExploreTransitions, 26);
@@ -880,7 +882,6 @@ mod tests {
         mapped.set_bound(Setting::S1InputBytes, 28);
         mapped.set_bound(Setting::S1Tokens, 29);
         mapped.set_bound(Setting::S1Nodes, 30);
-        mapped.set_bound(Setting::S1WorkUnits, 31);
         mapped.set_bound(Setting::S3Nodes, 32);
         mapped.set_bound(Setting::S3InputBytes, 33);
         mapped.set_bound(Setting::S3RationalBits, 37);
@@ -889,7 +890,6 @@ mod tests {
         mapped.set_bound(Setting::RenderOutputBytes, 38);
         mapped.set_bound(Setting::InspectMaxViewEntries, 41);
         mapped.set_bound(Setting::ProgressCoveredPositions, 42);
-        mapped.set_bound(Setting::PrepareCompileWorkUnits, 39);
         mapped.set_bound(Setting::PrepareCodeBytes, 40);
         mapped.set_bound(Setting::EmitOutputBytes, 44);
         let built = CallerLimits {
@@ -897,8 +897,7 @@ mod tests {
                 source: fsl_cst::SyntaxLimits::default()
                     .with_source_bytes(28)
                     .with_tokens(29)
-                    .with_nodes(30)
-                    .with_work_units(31),
+                    .with_nodes(30),
                 checking: filament_semantic_value::checking::CheckingLimits::default()
                     .with_nodes(32)
                     .with_input_bytes(33)
@@ -914,7 +913,6 @@ mod tests {
                     .with_edges(21)
                     .with_occurrences(22)
                     .with_diagnostics(23)
-                    .with_work(24)
                     .with_storage(43),
                 model: fsl_semantics::model::accounting::ModelNormalizationLimits {
                     intake: fsl_foundation::IntakeLimits::default().with_input_bytes(35),
@@ -944,8 +942,8 @@ mod tests {
             render: RenderLimits { output_bytes: 38 },
             inspect_max_view_entries: 41,
             prepare: PrepareLimits {
-                compile_work_units: 39,
                 code_bytes: 40,
+                ..PrepareLimits::default()
             },
             ..CallerLimits::default()
         };
@@ -1320,27 +1318,6 @@ mod tests {
                 UsageCause::UnknownSetting,
             ),
             (vec!["value=1"], "value=1", UsageCause::UnknownSetting),
-            (vec!["accounting=1"], "accounting=1", UsageCause::UnknownSetting),
-            (
-                vec!["accounting.integer_bits=1"],
-                "accounting.integer_bits=1",
-                UsageCause::UnknownSetting,
-            ),
-            (
-                vec!["accounting.work_units=1"],
-                "accounting.work_units=1",
-                UsageCause::UnknownSetting,
-            ),
-            (
-                vec!["accounting.result_units=1"],
-                "accounting.result_units=1",
-                UsageCause::UnknownSetting,
-            ),
-            (
-                vec!["accounting.projection_bytes=1"],
-                "accounting.projection_bytes=1",
-                UsageCause::UnknownSetting,
-            ),
             (
                 vec!["value.integer_bits=ten"],
                 "value.integer_bits=ten",
@@ -1365,24 +1342,6 @@ mod tests {
             let refusal = CallerLimits::from_operands(operands).unwrap_err();
             assert_eq!(refusal.operand, operand);
             assert_eq!(refusal.cause, cause);
-        }
-    }
-
-    /// FR-255-AC-3, FR-255-AC-4: the supplied-value ceilings of FR-277 are no
-    /// setting-table rows, so the settings operation refuses them as it
-    /// refuses any name that is no setting; they travel in the typed
-    /// `limits.supplied` member.
-    #[trace("TC-721", "FR-255-AC-3", "FR-255-AC-4")]
-    #[test]
-    fn the_supplied_ceilings_are_not_settings() {
-        for name in [
-            "supplied.admission_work_units",
-            "supplied.conversion_work_units",
-        ] {
-            let operand = format!("{name}=5");
-            let refusal = CallerLimits::from_operands([operand.as_str()]).unwrap_err();
-            assert_eq!(refusal.operand, operand);
-            assert_eq!(refusal.cause, UsageCause::UnknownSetting);
         }
     }
 

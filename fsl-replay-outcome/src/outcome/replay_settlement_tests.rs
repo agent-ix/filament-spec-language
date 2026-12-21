@@ -88,7 +88,8 @@ fn encoded_row(result: &ReplayResult) -> Value {
             fsl_replay_base::test_support::fixture_bounds(),
             fsl_replay_base::test_support::fixture_storage(),
         ),
-    ).expect("replay result encodes");
+    )
+    .unwrap_or_else(std::panic::panic_any);
     serde_json::from_str(&row).expect("encoded replay row is JSON")
 }
 

@@ -371,7 +371,7 @@ mod tests {
         )
     }
 
-    fn work_limited_check(
+    fn node_limited_check(
         parsed: &ParsedUnitSource,
     ) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
         let source = parsed.source().reference();
@@ -386,7 +386,7 @@ mod tests {
         )
         .expect("the source region is nonempty");
         Err(StageFailure::Limit(
-            LimitExceeded::new(Setting::S3WorkUnits, 4, 5)
+            LimitExceeded::new(Setting::S3Nodes, 4, 5)
                 .at(Some(Locus::Region(region))),
         ))
     }
@@ -646,9 +646,9 @@ mod tests {
     }
 
     /// FR-362-AC-8, second sentence, and FR-514-AC-3 (TC-1026, TC-1309 row
-    /// 3): a check that stops on the S3 work budget gives an `Incomplete`
+    /// 3): a check that stops on the S3 node limit gives an `Incomplete`
     /// inventory with one requirement row per requirement form, no obligation
-    /// row and the budget as the typed cause.
+    /// row and the node limit as the typed cause.
     #[trace("FR-362-AC-8", "FR-514-AC-3", "TC-1026", "TC-1309")]
     #[test]
     fn a_stage_limit_yields_an_incomplete_inventory_with_the_partial_rows() {
@@ -657,19 +657,20 @@ mod tests {
             &format!("{HEADER}{GUARDED}\n{GUARDED_G}\nrecord Point {{ x: Integer; }}\n"),
             SpineLimits::default(),
         );
-        let stopped = work_limited_check(&parsed);
+        let stopped = node_limited_check(&parsed);
         let Err(StageFailure::Limit(limit)) = &stopped else {
-            panic!("the typed S3 visit limit stops the check");
+            panic!("the typed S3 node limit stops the check");
         };
-        assert_eq!(limit.setting(), Setting::S3WorkUnits);
-        assert_eq!(limit.kind(), LimitKind::WorkBudget);
+        assert_eq!(limit.setting(), Setting::S3Nodes);
+        assert_eq!(limit.kind(), LimitKind::NodeCount);
         let outcome =
             fsl_inventory(Some(&parsed), &stopped, &formal("NativeTypes0")).expect("an inventory");
         let rows = identities(&outcome);
         assert_eq!(rows.len(), 2, "the inventory preserves its partial form rows");
         assert!(rows.iter().all(|row| matches!(row, SourceInventoryIdentity::RequirementForm(_))));
         let cause = type_work_cause(&outcome);
-        assert_eq!(cause.setting.as_deref(), Some("s3.work_units"));
+        assert_eq!(cause.setting.as_deref(), Some("s3.nodes"));
+        assert_eq!(cause.dimension, SourceTypeWorkDimension::Expressions);
         assert_eq!(cause.limit, 4);
         assert_eq!(cause.observed, Some(5));
     }
@@ -709,10 +710,10 @@ mod tests {
         .expect("a region");
         let actual = u128::from(u64::MAX) + 7;
         let limit =
-            LimitExceeded::new(Setting::S3WorkUnits, 4, actual).at(Some(Locus::Region(region)));
+            LimitExceeded::new(Setting::S3Nodes, 4, actual).at(Some(Locus::Region(region)));
         let Some(SourceInventoryIncompleteReason::TypeWorkExhausted(cause)) = exhaustion(&limit)
         else {
-            panic!("a work-budget limit is a type-work cause");
+            panic!("a reached node limit is a type-work cause");
         };
         assert_eq!(cause.observed, Some(actual));
         assert_eq!(cause.limit, 4);

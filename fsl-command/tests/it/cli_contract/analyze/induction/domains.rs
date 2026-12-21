@@ -139,9 +139,7 @@ impl ExternalProvider for BaseWitness {
                     context.storage(),
                 ) {
                     filament_exact::Outcome::Completed(empty) => empty,
-                    filament_exact::Outcome::Stopped(stop) => {
-                        panic!("the unbounded sequence admits an empty value: {stop:?}")
-                    }
+                    filament_exact::Outcome::Stopped(stop) => std::panic::panic_any(stop),
                 }
             }
             (Domain::Recursive, ValueType::Composite(link)) => link_witness(link),

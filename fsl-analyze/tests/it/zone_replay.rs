@@ -42,7 +42,7 @@ use crate::zone_support::exact;
 #[path = "../support/zone_replay_fixtures.rs"]
 mod zone_replay_fixtures;
 pub(crate) use zone_replay_fixtures::{
-    payload, reproduced, settlement_request, walk, whole,
+    payload, reproduced, settlement_request, walk, walk_result, whole,
 };
 
 fn preserve_replay_stop<T>(result: Result<T, ReplayRefusal>) -> Result<T, ReplayRefusal> {
@@ -865,28 +865,16 @@ fn each_timed_verdict_row_settles_as_stated() {
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
     let fixture = FixtureContext::new().with_cancel(cancel);
-    let cancelled = claim(&four, ZoneCheckLimits::default(), fixture.bounds().cancel());
-    let record = settle_zone_check(
-        ZoneItem::Outcome(&cancelled),
-        settlement_request(
-            &four,
-            fsl_replay::CertifiedItem::Clause {
-                claim: crate::zone_search::claim_occurrence(&four),
-            },
-            Default::default(),
-            ExplorationLimits::default(),
-        ),
-        &mut output_admission,
-        &mut fsl_replay_spine::route::route_ctx(fixture.bounds(), crate::route::storage()),
-    )
-    .expect("the fixture native construction succeeds");
+    let cancelled = crate::zone_search::claim_result(
+        &four,
+        ZoneCheckLimits::default(),
+        fixture.bounds().cancel(),
+    );
     assert!(
-        matches!(
-            record.value().incomplete_cause(),
-            Some(IncompleteCause::Cancelled { .. })
-        ),
-        "{:?}",
-        record.value()
+        matches!(&cancelled, Err(fsl_analyze::zone_check::ZoneCheckRefusal::Stopped(
+            fsl_analyze::zone_check::ZoneStop::Cancelled
+        ))),
+        "the typed cancellation reaches the fixture caller: {cancelled:?}"
     );
 
     // The success bases.
@@ -1832,7 +1820,7 @@ fn live_clocks_beyond_max_clocks_settle_limit_reached() {
             },
             &mut crate::route::TestRoot::new().exec(),
         )
-        .expect("EN-6 takes the claim")
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal))
     };
     let stopped = decided(1);
     assert!(

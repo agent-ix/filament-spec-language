@@ -31,13 +31,13 @@ fn fixture_context() -> fsl_eval::context::EvalContext<'static> {
     fsl_replay_spine::route::route_ctx(fixture_bounds(), filament_eval::StorageLimits::default())
 }
 
-fn package_input_or_stop(
-    result: Result<fsl_model_intake::ModelPackageInput, fsl_model_intake::ReadFailure>,
-) -> fsl_model_intake::ModelPackageInput {
+fn package_input_or_panic<T, E: std::fmt::Debug>(
+    result: Result<T, fsl_model_intake::ReadFailure<E>>,
+) -> T {
     match result {
-        Ok(packages) => packages,
+        Ok(input) => input,
         Err(fsl_model_intake::ReadFailure::Refused(refusal)) => {
-            panic!("timed fixture package input is valid: {refusal:?}")
+            panic!("the timed fixture package input admits: {refusal:?}")
         }
         Err(fsl_model_intake::ReadFailure::Stopped(stop)) => std::panic::panic_any(stop),
     }
@@ -50,7 +50,6 @@ fn link_or_stop(result: Result<CheckedPackage, fsl_package::EmitRefusal>) -> Che
         Err(refusal) => panic!("timed fixture source owner links: {refusal:?}"),
     }
 }
-
 pub(crate) fn ident(suffix: &str) -> String {
     format!("ix://{PACKAGE}/{suffix}")
 }
@@ -397,7 +396,7 @@ pub(crate) fn try_refusals(
 ) -> Result<(), Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let packages = {
         let ctx = fixture_context();
-        package_input_or_stop(fsl_model_intake::package_input(
+        package_input_or_panic(fsl_model_intake::package_input(
             [document],
             ctx.bounds(),
             ctx.builder(),
@@ -678,7 +677,7 @@ fn world_built_in_with_protocol_selection_and_source(
 ) -> World {
     let packages = {
         let ctx = fixture_context();
-        package_input_or_stop(fsl_model_intake::package_input(
+        package_input_or_panic(fsl_model_intake::package_input(
             documents.iter().copied(),
             ctx.bounds(),
             ctx.builder(),
@@ -949,7 +948,7 @@ fn refining_from_units(
 ) -> Result<Refining, Vec<(String, String, String)>> {
     let packages = {
         let ctx = fixture_context();
-        package_input_or_stop(fsl_model_intake::package_input(
+        package_input_or_panic(fsl_model_intake::package_input(
             [abstract_document, concrete_document],
             ctx.bounds(),
             ctx.builder(),
