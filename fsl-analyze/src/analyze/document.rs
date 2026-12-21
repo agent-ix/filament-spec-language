@@ -5972,7 +5972,9 @@ fn with_settlement<'a, R>(
         },
         |emission, source_input, analyze| {
             let execute = Box::new(move || {
-                let mut outcome = analyze().map_err(analysis_failure)?.into_value();
+                let mut outcome = analyze()
+                    .map_err(|failure| analysis_failure(&exec, failure))?
+                    .into_value();
                 let mut output_admission = outcome.output_admission.into_inner();
                 // The evidence slice names exactly the cvc5 temporal SMT outcomes. Validate
                 // and prepare every replacement before changing any analyzer record.
