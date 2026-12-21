@@ -31,9 +31,11 @@ use crate::result_views::{
     counterexample_view, model_check_graph_view, outcome_view, state_graph_view, trace_view,
 };
 use crate::{
-    check_cancel, node_view, package_view, render_view, EntryBudget, InspectCause, InspectLimits,
-    NodeSelector, RenderCause, RenderForm, RenderSources, Rendered, View,
+    check_cancel, node_view, package_view, render_view, EntryBudget, InspectCause, InspectFailure,
+    InspectLimits, NodeSelector, RenderCause, RenderForm, RenderSources, Rendered, View,
 };
+use core::convert::Infallible;
+use fsl_eval::context::EvalContext;
 
 /// The wire identity of the format a `view-request/1` document asks for.
 pub(crate) const REQUEST_FORMAT: &str = "view-request/1";
@@ -69,11 +71,15 @@ impl OmittedEntry {
         }
     }
 
-    pub(crate) fn region(occurrence: &OccurrenceKey, region: &SourceRegion) -> Self {
-        Self::Region {
-            occurrence: occurrence.to_string(),
+    pub(crate) fn region(
+        occurrence: &OccurrenceKey,
+        region: &SourceRegion,
+        exec: &EvalContext<'_>,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(Self::Region {
+            occurrence: crate::occurrence_identity_text(occurrence, exec)?,
             region: region.clone(),
-        }
+        })
     }
 
     fn document(&self) -> Value {
@@ -192,30 +198,33 @@ pub struct ViewResult {
 
 impl ViewResult {
     /// The `view-result/1` document.
-    pub fn document(&self) -> Value {
+    pub fn document(&self, exec: &EvalContext<'_>) -> Result<Value, InspectFailure<Infallible>> {
         let regions: serde_json::Map<String, Value> = self
             .regions
             .iter()
             .map(|(node, occurrences)| {
                 let occurrences = occurrences
                     .iter()
-                    .map(|entry| {
-                        json!({
-                            "occurrence": entry.occurrence.to_string(),
+                    .map(|entry| -> Result<Value, InspectFailure<Infallible>> {
+                        Ok(json!({
+                            "occurrence": crate::occurrence_identity_text(&entry.occurrence, exec)?,
                             "regions": entry.regions.iter().map(region_value).collect::<Vec<_>>(),
-                        })
+                        }))
                     })
-                    .collect();
-                (node.to_string(), Value::Array(occurrences))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok((
+                    crate::node_identity_text(node, exec)?,
+                    Value::Array(occurrences),
+                ))
             })
-            .collect();
-        json!({
+            .collect::<Result<serde_json::Map<_, _>, InspectFailure<Infallible>>>()?;
+        Ok(json!({
             "format": RESULT_FORMAT,
             "complete": self.complete,
             "rendered": self.rendered.as_str(),
             "regions": regions,
             "omitted": self.omitted.iter().map(OmittedEntry::document).collect::<Vec<_>>(),
-        })
+        }))
     }
 
     /// The `view-result/1` document as compact JSON bytes.
@@ -310,12 +319,13 @@ fn node_regions(emission: &Emission, node: &NodeKey) -> Vec<OccurrenceRegions> {
 )]
 pub fn query_view<'a, S, T, F, R>(
     subject: QuerySubject<'a, S, T, F, R>,
+    exec: &EvalContext<'_>,
     options: &ViewQueryOptions,
     sources: &RenderSources,
     limits: InspectLimits,
     render_limits: fsl_replay::RenderLimits,
     cancel: &Cancel,
-) -> Result<Staged<ViewResult>, StageFailure<QueryCause>>
+) -> Result<Staged<ViewResult>, InspectFailure<QueryCause>>
 where
     S: fmt::Debug,
     T: fmt::Debug + filament_canonical::Encode,
@@ -323,14 +333,18 @@ where
 {
     check_cancel(cancel)?;
     if let Some(cause) = unsupported_form(subject.view_name(), options.form) {
-        return Err(StageFailure::Refused(QueryCause::Render(cause)));
+        return Err(StageFailure::Refused(QueryCause::Render(cause)).into());
     }
     let mut budget = EntryBudget::bounded(limits, options.bound.get());
     let mut regions = BTreeMap::new();
-    let inspect = |failure| lift(failure, QueryCause::Inspect);
+    let inspect = |failure| match failure {
+        InspectFailure::Stage(stage) => InspectFailure::Stage(lift(stage, QueryCause::Inspect)),
+        InspectFailure::Stop(stop) => InspectFailure::Stop(stop),
+    };
     let view: View<'a, S, T, F> = match subject {
         QuerySubject::Package { package, emission } => {
-            let view = package_view(package, emission, &mut budget, cancel).map_err(inspect)?;
+            let view =
+                package_view(package, emission, exec, &mut budget, cancel).map_err(inspect)?;
             for node in &view.exports {
                 let key = node.key();
                 let occurrences = node_regions(emission, &key);
@@ -343,7 +357,8 @@ where
             emission,
             root,
         } => {
-            let view = node_view(package, emission, &root, &mut budget, cancel).map_err(inspect)?;
+            let view =
+                node_view(package, emission, exec, &root, &mut budget, cancel).map_err(inspect)?;
             regions.insert(
                 view.node.key(),
                 view.occurrences
@@ -361,8 +376,15 @@ where
             occurrence_keys,
             emission,
         } => View::Outcome(
-            outcome_view(document, occurrence_keys, emission, &mut budget, cancel)
-                .map_err(inspect)?,
+            outcome_view(
+                document,
+                occurrence_keys,
+                emission,
+                exec,
+                &mut budget,
+                cancel,
+            )
+            .map_err(inspect)?,
         ),
         QuerySubject::Counterexample {
             function,
@@ -375,6 +397,7 @@ where
                 site,
                 assignments,
                 certification,
+                exec,
                 &mut budget,
                 cancel,
             )
@@ -384,19 +407,25 @@ where
             shape,
             states,
             deciding,
-        } => {
-            View::Trace(trace_view(shape, states, deciding, &mut budget, cancel).map_err(inspect)?)
-        }
-        QuerySubject::StateGraph(graph) => {
-            View::StateGraph(state_graph_view(graph, &mut budget, cancel).map_err(inspect)?)
-        }
+        } => View::Trace(
+            trace_view(shape, states, deciding, &mut budget, cancel)
+                .map_err(|failure| InspectFailure::Stage(lift(failure, QueryCause::Inspect)))?,
+        ),
+        QuerySubject::StateGraph(graph) => View::StateGraph(
+            state_graph_view(graph, &mut budget, cancel)
+                .map_err(|failure| InspectFailure::Stage(lift(failure, QueryCause::Inspect)))?,
+        ),
         QuerySubject::ModelCheckStateGraph(run) => View::ModelCheckStateGraph(
-            model_check_graph_view(run, &mut budget, cancel).map_err(inspect)?,
+            model_check_graph_view(run, &mut budget, cancel)
+                .map_err(|failure| InspectFailure::Stage(lift(failure, QueryCause::Inspect)))?,
         ),
     };
     let omitted = budget.into_omitted();
     let rendered = render_view(&view, options.form, sources, render_limits, cancel)
-        .map_err(|failure| lift(failure, QueryCause::Render))?
+        .map_err(|failure| match failure {
+            InspectFailure::Stage(stage) => InspectFailure::Stage(lift(stage, QueryCause::Render)),
+            InspectFailure::Stop(stop) => InspectFailure::Stop(stop),
+        })?
         .into_value();
     Ok(Staged::new(ViewResult {
         complete: omitted.is_empty(),
@@ -644,9 +673,10 @@ impl ViewDocument {
         package_id: &str,
         package: &'a CheckedPackage,
         emission: &'a Emission,
-    ) -> Result<BoundQuery<'a>, ViewDocumentError> {
+        exec: &EvalContext<'_>,
+    ) -> Result<BoundQuery<'a>, InspectFailure<ViewDocumentError>> {
         if let Some(cause) = unsupported_form(self.view.name(), self.options.form) {
-            return Err(ViewDocumentError::Render(cause));
+            return Err(StageFailure::Refused(ViewDocumentError::Render(cause)).into());
         }
         let unknown = |member: &'static str, value: &Value| ViewDocumentError::Invalid {
             cause: ViewRequestCause::UnknownViewSubject,
@@ -654,23 +684,26 @@ impl ViewDocument {
             value: value.clone(),
         };
         if self.package != json!(package_id) {
-            return Err(unknown("/package", &self.package));
+            return Err(StageFailure::Refused(unknown("/package", &self.package)).into());
         }
         let subject = match self.view {
             DocumentView::Package => {
                 if self.subject != self.package {
-                    return Err(unknown("/subject", &self.subject));
+                    return Err(StageFailure::Refused(unknown("/subject", &self.subject)).into());
                 }
                 QuerySubject::Package { package, emission }
             }
             view => {
                 let wanted = self.subject.as_str().unwrap_or_default();
-                let node = package
-                    .checker_record()
-                    .semantic_graph()
-                    .nodes()
-                    .find(|node| node.key().to_string() == wanted)
-                    .ok_or_else(|| unknown("/subject", &self.subject))?;
+                let mut found = None;
+                for node in package.checker_record().semantic_graph().nodes() {
+                    if crate::node_identity_text(&node.key(), exec)? == wanted {
+                        found = Some(node);
+                        break;
+                    }
+                }
+                let node = found
+                    .ok_or_else(|| StageFailure::Refused(unknown("/subject", &self.subject)))?;
                 match view {
                     DocumentView::Node => QuerySubject::Node {
                         package,
@@ -678,11 +711,12 @@ impl ViewDocument {
                         root: NodeSelector::Node(node.key()),
                     },
                     _ => {
-                        return Err(ViewDocumentError::Incompatible(
+                        return Err(StageFailure::Refused(ViewDocumentError::Incompatible(
                             InspectCause::IncompatibleSelection {
                                 selector: view.name().to_owned(),
                             },
                         ))
+                        .into())
                     }
                 }
             }
