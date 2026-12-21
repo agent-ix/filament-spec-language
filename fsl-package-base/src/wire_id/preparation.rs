@@ -1023,7 +1023,8 @@ mod tests {
             .expect("native expected identity")
     }
 
-    fn assert_index_memo_matches_scanner_across_shared_positive_and_empty_roots() {
+    fn assert_index_memo_matches_scanner_across_shared_positive_and_empty_roots(
+    ) -> Result<(), WireIdError> {
         use CheckedNodePathSegment::{Dependency, Index, Node, Operand};
         let (bounds, storage) = limits();
         let empty = Arc::new(id("empty", Vec::new()));
@@ -1064,16 +1065,28 @@ mod tests {
             )
             .unwrap();
             assert_eq!(original, expected);
-            assert_eq!(indices_with_empty_memo(root, &mut memo), original);
+            assert_eq!(
+                indices_with_empty_memo(
+                    root,
+                    &mut memo,
+                    &mut BoundedKey {
+                        bounds: &bounds,
+                        storage: &storage,
+                    },
+                )?,
+                original
+            );
         }
         assert!(!memo.contains(&std::ptr::from_ref(&roots[0])));
         assert!(memo.contains(&std::ptr::from_ref(&roots[1])));
+        Ok(())
     }
 
     #[trace("FSpec-FR-322-AC-280")]
     #[test]
-    fn ordinary_index_memo_admits_forward_reference_with_original_resolved_key() {
-        assert_index_memo_matches_scanner_across_shared_positive_and_empty_roots();
+    fn ordinary_index_memo_admits_forward_reference_with_original_resolved_key(
+    ) -> Result<(), WireIdError> {
+        assert_index_memo_matches_scanner_across_shared_positive_and_empty_roots()?;
         use CheckedNodePathSegment::{Index, Node};
         let (bounds, storage) = limits();
         let shared = Arc::new(id("shared", Vec::new()));
@@ -1088,6 +1101,7 @@ mod tests {
             WireGraph::new(ids.iter(), &bounds, &storage).expect("ordinary forward index admits");
         assert_eq!(graph.keys(), &[root.clone(), later]);
         assert_eq!(graph.key(&ids[0], &bounds, &storage).unwrap(), root);
+        Ok(())
     }
 
     #[trace("FSpec-FR-322-AC-279", "FSpec-FR-322-AC-280")]
