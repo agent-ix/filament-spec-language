@@ -3897,7 +3897,11 @@ where
             Some(admission) => {
                 let mut admission = admission.borrow_mut();
                 self.system
-                    .state_key_bytes_with_budget(model, IdentityLimits::default(), &self.item().ctx())
+                    .state_key_bytes_with_budget(
+                        model,
+                        IdentityLimits::default(),
+                        &admission.item().ctx(),
+                    )
                     .map_err(|error| admission_error(admission.refusal(error)))
             }
             None => self
@@ -3938,7 +3942,7 @@ where
                     &left.identity,
                     &[],
                     IdentityLimits::default(),
-                    &self.item().ctx(),
+                    &admission.item().ctx(),
                 )
                 .map_err(|error| admission_error(admission.refusal(error)))?;
             let right_id = self
@@ -3947,7 +3951,7 @@ where
                     &right.identity,
                     &[],
                     IdentityLimits::default(),
-                    &self.item().ctx(),
+                    &admission.item().ctx(),
                 )
                 .map_err(|error| admission_error(admission.refusal(error)))?;
             equal &= same_source_bytes(&left_id, &right_id, &mut *admission)?;
@@ -3984,7 +3988,7 @@ where
                         &left.identity,
                         &left_draw.random,
                         IdentityLimits::default(),
-                        &self.item().ctx(),
+                        &admission.item().ctx(),
                     )
                     .map_err(|error| admission_error(admission.refusal(error)))?;
                 let right_pending = self
@@ -3993,7 +3997,7 @@ where
                         &right.identity,
                         &right_draw.random,
                         IdentityLimits::default(),
-                        &self.item().ctx(),
+                        &admission.item().ctx(),
                     )
                     .map_err(|error| admission_error(admission.refusal(error)))?;
                 equal &= same_source_bytes(&left_pending, &right_pending, &mut *admission)?;
@@ -4020,7 +4024,7 @@ where
                         .state_key_bytes_with_budget(
                             left_post,
                             IdentityLimits::default(),
-                            &self.item().ctx(),
+                            &admission.item().ctx(),
                         )
                         .map_err(|error| admission_error(admission.refusal(error)))?;
                     let right_key = self
@@ -4028,7 +4032,7 @@ where
                         .state_key_bytes_with_budget(
                             right_post,
                             IdentityLimits::default(),
-                            &self.item().ctx(),
+                            &admission.item().ctx(),
                         )
                         .map_err(|error| admission_error(admission.refusal(error)))?;
                     equal &= same_source_bytes(&left_key, &right_key, &mut *admission)?;
@@ -4171,7 +4175,7 @@ where
                 .state_key_bytes_with_budget(
                     step.post(),
                     IdentityLimits::default(),
-                    &self.item().ctx(),
+                    &admission.item().ctx(),
                 )
                 .map_err(|error| admission_error(admission.refusal(error)))?;
             let mut present = false;
@@ -4195,7 +4199,7 @@ where
                             .state_key_bytes_with_budget(
                                 post,
                                 IdentityLimits::default(),
-                                &self.item().ctx(),
+                                &admission.item().ctx(),
                             )
                             .map_err(|error| admission_error(admission.refusal(error)))?;
                         present |= same_source_bytes(&expected, &actual, &mut *admission)?;
@@ -4595,7 +4599,7 @@ where
                         left,
                         &[],
                         IdentityLimits::default(),
-                        &self.item().ctx(),
+                        &admission.item().ctx(),
                     )
                     .map_err(|error| admission_error(admission.refusal(error)))?;
                 let right = self
@@ -4604,7 +4608,7 @@ where
                         right,
                         &[],
                         IdentityLimits::default(),
-                        &self.item().ctx(),
+                        &admission.item().ctx(),
                     )
                     .map_err(|error| admission_error(admission.refusal(error)))?;
                 same_source_bytes(&left, &right, &mut *admission)
@@ -5874,7 +5878,10 @@ where
                 Some(admission) => {
                     let mut admission = admission.borrow_mut();
                     self.timed
-                        .initial_with_budget(IdentityLimits::default(), &self.item().ctx())
+                        .initial_with_budget(
+                            IdentityLimits::default(),
+                            &admission.item().ctx(),
+                        )
                         .map_err(|error| admission_error(admission.expansion_refusal(error)))?
                 }
                 None => self
