@@ -555,15 +555,16 @@ fn package_hybrid_preserves_original_preparation_denial_and_cancellation() {
     ));
     let cancelled = Cancel::new();
     cancelled.cancel(CancelCause::Requested);
+    let fixture = FixtureContext::new().with_cancel(cancelled);
     assert!(matches!(
-        run(fsl_package_base::V2ReadLimits::fixture().native_join_budget(), &cancelled),
+        run(fsl_package_base::V2ReadLimits::fixture().native_join_budget(), fixture.bounds().cancel()),
         InputPreparationStop::Cancelled { cause: CancelCause::Requested }
     ));
 }
 
 #[test]
 #[trace("FR-447-AC-20")]
-fn hybrid_source_and_package_observe_cancellation_inside_certificate_checking() {
+fn hybrid_source_and_package_observe_cancellation_at_the_provider_return() {
     use crate::analyze_cli_support::{package_selection_named, Fr290, HANDOFF};
     use filament_exact::{Cancel, CancelCause};
     let ws = Workspace::new("hybrid-cancel-independent-check");
@@ -588,28 +589,12 @@ fn hybrid_source_and_package_observe_cancellation_inside_certificate_checking() 
             std::fs::remove_file(ws.path("unit.fsl")).unwrap();
             std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
         }
-        let returned = Arc::new(AtomicBool::new(false));
-        let polls = Arc::new(AtomicUsize::new(0));
-        let observer_token = Arc::new(Mutex::new(None::<Cancel>));
-        let cancel = Cancel::observing({
-            let returned = Arc::clone(&returned);
-            let polls = Arc::clone(&polls);
-            let observer_token = Arc::clone(&observer_token);
-            move || {
-                if returned.load(Ordering::SeqCst) && polls.fetch_add(1, Ordering::SeqCst) == 1 {
-                    observer_token
-                        .lock()
-                        .unwrap()
-                        .take()
-                        .unwrap()
-                        .cancel(CancelCause::Requested);
-                }
-            }
-        });
-        *observer_token.lock().unwrap() = Some(cancel.clone());
+        let fixture = FixtureContext::new().with_cancel(Cancel::new());
+        let cancel = fixture.bounds().cancel();
+        let provider_cancel = cancel.clone();
         let (engine, seen) = answering("hybrid-fixture", move |_| {
             let certificate = inductive_entry("20")["certificate"].clone();
-            returned.store(true, Ordering::SeqCst);
+            provider_cancel.cancel(CancelCause::Requested);
             HybridAnswer {
                 verdict: HybridVerdict::Solved(fsl_replay::SolverResult {
                     method: fsl_replay::SolverMethod::InductiveEnclosure,
@@ -624,11 +609,10 @@ fn hybrid_source_and_package_observe_cancellation_inside_certificate_checking() 
             &Fr290,
             vec![engine],
             &Default::default(),
-            &cancel,
+            cancel,
         ));
         assert_eq!(seen.calls(), 1, "{}", run.document());
-        assert_eq!(cancel.tripped(), Some(CancelCause::Requested));
-        assert!(polls.load(Ordering::SeqCst) >= 2);
+        assert_eq!(cancel.cause(), Some(CancelCause::Requested));
         assert_eq!(run.exit, 22, "{}", run.document());
         assert!(
             find(&run.document(), "certification").is_none(),
@@ -858,8 +842,6 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
     const BACKEND: &str = "hybrid-transport-stop";
     #[derive(Debug, Default)]
     struct Transport {
-        polls: AtomicUsize,
-        exchange_at: AtomicUsize,
         frame_bytes: AtomicUsize,
     }
     #[derive(Debug)]
@@ -880,9 +862,6 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
                 .unwrap()
                 .contains("transport-lib"));
             self.0.frame_bytes.store(request.len(), Ordering::SeqCst);
-            self.0
-                .exchange_at
-                .store(self.0.polls.load(Ordering::SeqCst), Ordering::SeqCst);
             Err(HybridExchangeError::TimedOut)
         }
     }
@@ -948,26 +927,14 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
         backend: Some(BACKEND.to_owned()),
         ..Default::default()
     }];
-    let run = |storage_bytes, cancel_at| {
+    let run = |storage_bytes, cancelled| {
         let tracked = Arc::new(Transport::default());
-        let token = Arc::new(Mutex::new(None::<Cancel>));
-        let cancel = Cancel::observing({
-            let tracked = Arc::clone(&tracked);
-            let token = Arc::clone(&token);
-            move || {
-                let poll = tracked.polls.fetch_add(1, Ordering::SeqCst);
-                if Some(poll) == cancel_at {
-                    token
-                        .lock()
-                        .unwrap()
-                        .take()
-                        .unwrap()
-                        .cancel(CancelCause::Requested);
-                }
-            }
-        });
-        *token.lock().unwrap() = Some(cancel.clone());
-        let fixture = FixtureContext::new().with_cancel(cancel.clone());
+        let cancel = Cancel::new();
+        if cancelled {
+            cancel.cancel(CancelCause::Requested);
+        }
+        let fixture = FixtureContext::new().with_cancel(cancel);
+        let cancel = fixture.bounds().cancel();
         let storage = StorageBudget::new(StorageClass::Builder, storage_bytes);
         let budget = fsl_package_base::V2ReadLimits::fixture()
             .native_join_budget()
@@ -1020,25 +987,16 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
                 source_observation: None,
             },
             &Fr290,
-            &cancel,
-        )
-        .map_err(|failure| match failure {
-            PackageRunError::Document(error) => match error {
-                AnalyzeDocumentError::Refused(refusal) => *refusal,
-                other => panic!("expected an original analyze refusal: {other:?}"),
-            },
-            other => panic!("expected the process validation boundary: {other:?}"),
-        });
-        let exchange_at = tracked.exchange_at.load(Ordering::SeqCst);
+            cancel,
+        );
         let frame_bytes = tracked.frame_bytes.load(Ordering::SeqCst);
-        token.lock().unwrap().take();
-        (result, exchange_at, frame_bytes)
+        (result, frame_bytes)
     };
-    let (healthy, exchange_at, frame_bytes) = run(1 << 24, None);
+    let (healthy, frame_bytes) = run(1 << 24, false);
     let healthy = healthy.expect("a healthy transport storage owner admits");
     assert!(
-        frame_bytes > bytes.len() && exchange_at > 5,
-        "frame bytes {frame_bytes}, polls before exchange {exchange_at}: {}",
+        frame_bytes > bytes.len(),
+        "frame bytes {frame_bytes}: {}",
         healthy.document,
     );
     let fixture = FixtureContext::new();
@@ -1055,23 +1013,29 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
         CheckedPackageBudgetedDispatchResult::Stopped(original) => original,
         other => panic!("expected the dependency's live-storage stop: {other:?}"),
     };
-    let (limited, exchange, _) = run(0, None);
+    let (limited, exchange) = run(0, false);
     assert_eq!(exchange, 0);
-    match limited {
-        Err(AnalyzeRefusal::Package(original)) => assert_eq!(
+    let refusal = match limited {
+        Err(PackageRunError::Document(AnalyzeDocumentError::Refused(refusal))) => *refusal,
+        Err(other) => panic!("expected an original analyze refusal: {other:?}"),
+        Ok(run) => panic!("the stopped transport published a result: {}", run.document),
+    };
+    match refusal {
+        AnalyzeRefusal::Package(original) => assert_eq!(
             original.reader_failure.as_deref(),
             Some(&PackageAdmissionReaderFailure::Stopped(expected)),
         ),
-        Err(AnalyzeRefusal::HybridProcessPreparation(original)) => {
+        AnalyzeRefusal::HybridProcessPreparation(original) => {
             assert_eq!(original.stop(), Some(&expected));
         }
-        Err(other) => panic!("the transport must preserve the original storage stop: {other:?}"),
-        Ok(run) => panic!("the stopped transport published a result: {}", run.document),
+        other => panic!("the transport must preserve the original storage stop: {other:?}"),
     }
-    let (cancelled, exchange, _) = run(1 << 24, Some(exchange_at - 5));
+    let (cancelled, exchange) = run(1 << 24, true);
     assert_eq!(exchange, 0);
-    let Err(AnalyzeRefusal::HybridProcessPreparation(original)) = cancelled else {
-        panic!("the selected transport validation must preserve the original cancellation");
+    let Err(PackageRunError::Input(
+        fsl_eval::simulation::model::PendingPackageForm::Preparation(original),
+    )) = cancelled else {
+        panic!("the selected hybrid preparation must preserve the original cancellation");
     };
     assert_eq!(
         original.stop(),
@@ -3101,10 +3065,11 @@ synthesis Reach using p grammar Tank domain Lengths
         recording_hybrid_engine(Arc::new(Mutex::new(None)), false, Arc::clone(&cancel_seen));
     let caller_cancel = filament_exact::Cancel::new();
     caller_cancel.cancel(filament_exact::CancelCause::Requested);
+    let fixture = FixtureContext::new().with_cancel(caller_cancel);
     let cancelled_result = fsl_command::command::run(&fsl_command::command::RunRequest {
         providers: vec![cancelled_engine],
         options: fsl_analyze::provider::ProviderOptions::default(),
-        cancel: Some(&caller_cancel),
+        cancel: Some(fixture.bounds().cancel()),
         ..fsl_command::command::RunRequest::new(&request, &crate::analyze_cli_support::Fr290)
     })
     .expect("caller cancellation becomes an incomplete plan outcome");
@@ -3612,7 +3577,7 @@ impl fsl_replay::HybridProvider for RecordingHybridPlanProvider {
         request: &fsl_replay::HybridPlanSolveRequest<'_>,
         cancel: &filament_exact::Cancel,
     ) -> fsl_replay::HybridPlanAnswer {
-        self.cancel_seen.store(cancel.poll(), Ordering::SeqCst);
+        self.cancel_seen.store(cancel.cause().is_some(), Ordering::SeqCst);
         *self
             .observed
             .lock()

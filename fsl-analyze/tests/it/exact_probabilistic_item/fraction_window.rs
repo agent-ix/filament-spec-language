@@ -30,10 +30,12 @@ fn settle(world: &World) -> fsl_analyze::analyze::AnalyzeRecord {
     {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &engines,
             vec![item],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -153,10 +155,12 @@ fn a_mean_ceiling_certified_by_bounds_takes_the_upper_document_as_the_claim() {
     let record = {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &engines,
             vec![item],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )

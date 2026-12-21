@@ -2,7 +2,6 @@
 //! Native allocation refusal of the same history read on both routes.
 
 use filament_checked::node::NodeKind;
-use filament_exact::Cancel;
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply};
 use fsl_eval::simulation::model::{
@@ -75,7 +74,6 @@ fn assert_route(
         panic!("allocation during a history update leaves the safety half undecided: {outcome:?}");
     };
     let decision_location = assert_allocation(unit, cause, denied, origin);
-    let cancel = Cancel::new();
     let limits = ModelCheckLimits::default();
     let replay = RefinementReplayRequest {
         subject: certified(world, simulation),

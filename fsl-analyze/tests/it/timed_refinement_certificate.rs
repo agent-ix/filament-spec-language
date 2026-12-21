@@ -737,7 +737,8 @@ fn a_stop_is_no_rejection_and_another_package_is_stale() {
     let request = certificate_request(&world);
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
-    match check_with_cancel(&world, request, &certificate, &cancel) {
+    let fixture = FixtureContext::new().with_cancel(cancel);
+    match check_with_cancel(&world, request, &certificate, fixture.bounds().cancel()) {
         Ok(ZoneCertificateVerdict::Stopped(_)) => {}
         other => panic!("a stop: {other:?}"),
     }

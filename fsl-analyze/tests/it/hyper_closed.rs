@@ -470,8 +470,9 @@ fn an_event_position_run_that_a_limit_or_cancellation_stops_decides_nothing() {
 
         let cancel = Cancel::new();
         cancel.cancel(CancelCause::Requested);
+        let fixture = FixtureContext::new().with_cancel(cancel);
         let outcome = world
-            .run(ModelCheckLimits::default(), &cancel)
+            .run(ModelCheckLimits::default(), fixture.bounds().cancel())
             .expect("the run is not refused");
         let HyperOutcome::Stopped { cause, limit, .. } = outcome else {
             panic!("{declaration}: expected a stop, got {outcome:?}");

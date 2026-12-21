@@ -2466,7 +2466,14 @@ fn value_clause_extent(
     claim: &OccurrenceKey,
     exec: &EvalContext<'_>,
 ) -> Result<ExtentClassification, filament_exact::Stop> {
-    Ok(value_clause_claim_extent(package, name, node, claim, exec)?
+    Ok(value_clause_claim_extent(
+        package,
+        name,
+        node,
+        claim,
+        exec.bounds(),
+        exec.builder(),
+    )?
         .map_or(ExtentClassification::Bounded, |extent| {
             ExtentClassification::of(&extent)
         }))
@@ -2521,7 +2528,8 @@ fn value_clause_claim_extent(
     name: &str,
     node: &filament_exact::NodeKey,
     claim: &OccurrenceKey,
-    exec: &EvalContext<'_>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<Option<fsl_semantics::family::ClaimExtent>, filament_exact::Stop> {
     let graph = package.checker_record();
     let declaration = graph.semantic_graph().node(node.clone());
@@ -2549,8 +2557,8 @@ fn value_clause_claim_extent(
         &roots,
         graph.scope().types(),
         u64::MAX,
-        exec.bounds(),
-        exec.builder(),
+        bounds,
+        storage,
     ) {
         Ok(extent) => Ok(Some(extent)),
         Err(fsl_semantics::family::requirements::ClassifyFailure::Stopped(stop)) => Err(stop),
@@ -2567,14 +2575,15 @@ fn value_clause_claim_extent(
 pub(crate) fn boolean_value_clause_extent(
     package: &CheckedPackage,
     claim: &OccurrenceKey,
-    exec: &EvalContext<'_>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<Option<fsl_semantics::family::ClaimExtent>, filament_exact::Stop> {
     let graph = package.checker_record();
     if let Some(owner) = induction::clause_owner(package, claim) {
         let Some(function) = graph.checked().functions().callable(owner) else {
             return Ok(None);
         };
-        return value_clause_claim_extent(package, owner, function.identity(), claim, exec);
+        return value_clause_claim_extent(package, owner, function.identity(), claim, bounds, storage);
     }
     for (name, node) in declarations(package) {
         let body = graph
@@ -2582,7 +2591,9 @@ pub(crate) fn boolean_value_clause_extent(
             .node(node.clone())
             .and_then(|declaration| declaration.function_body());
         if body.as_ref() == Some(claim.node()) {
-            if let Some(extent) = value_clause_claim_extent(package, &name, &node, claim, exec)? {
+            if let Some(extent) =
+                value_clause_claim_extent(package, &name, &node, claim, bounds, storage)?
+            {
                 return Ok(Some(extent));
             }
         }

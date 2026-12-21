@@ -91,9 +91,12 @@ fn settles_stops_at_its_budgets_and_repeats() {
     );
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
-    let ZoneCheckOutcome::Stopped { cause, .. } =
-        claim(&world, ZoneCheckLimits::default(), &cancel)
-    else {
+    let fixture = FixtureContext::new().with_cancel(cancel);
+    let ZoneCheckOutcome::Stopped { cause, .. } = claim(
+        &world,
+        ZoneCheckLimits::default(),
+        fixture.bounds().cancel(),
+    ) else {
         panic!("a cancelled run stops");
     };
     assert_eq!(cause, ZoneStop::Cancelled);
@@ -641,7 +644,7 @@ temporal Projection using inf over (c: M::Call) clock \"model-steps\" on origin 
                 smt_run: Default::default(),
                 reductions: Default::default(),
             },
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the actual untimed checker admits the projected model");
         match outcome {

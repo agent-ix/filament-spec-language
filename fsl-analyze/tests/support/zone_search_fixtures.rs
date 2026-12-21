@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Fixtures of the zone_search tests that other binaries use. A binary that does not hold those tests loads this file as `crate::zone_search`.
 
+use crate::route::TestRoot;
 use crate::timed_world::document;
 use crate::timed_world::world;
 use crate::timed_world::World;
 use crate::timed_world::DENSE;
 use crate::timed_world::PACKAGE;
+use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::zone_check::check_timed_model;
@@ -175,9 +177,10 @@ pub(crate) fn claim_with(
     reductions: &Reductions,
 ) -> Outcome {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let setup = TestRoot::new();
+    let timed = TimedSystem::new(&system, "M", &setup.exec()).expect("a timed subject");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("letters");
+    let letters = system.clause_letters(node, &setup.exec()).expect("letters");
     check_timed_model(
         ZoneCheckRequest {
             subject: &timed,
@@ -193,7 +196,7 @@ pub(crate) fn claim_with(
             limits,
             reductions,
         },
-        cancel,
+        &mut TestRoot::with_cancel(cancel).exec(),
     )
     .expect("EN-6 takes the claim")
 }
@@ -213,9 +216,9 @@ pub(crate) fn deadlock_result(
     reductions: &Reductions,
 ) -> Result<Outcome, ZoneCheckRefusal> {
     let system: ModelSystem<'_> = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
+    let timed = TimedSystem::new(&system, "M", &exec).expect("a timed subject");
     check_timed_model(
         ZoneCheckRequest {
             subject: &timed,
@@ -331,25 +334,47 @@ pub(crate) type Certificate = StoredZoneCertificate<ItemObligation<serde_json::V
 /// A certificate the core's check reads: the engine's stored form or the
 /// checker's own.
 pub(crate) trait Checkable {
+    type Checked<'a>: std::ops::Deref<
+        Target = fsl_replay::ZoneCertificate<ItemObligation<serde_json::Value>>,
+    >
+    where
+        Self: 'a;
+
     /// The certificate as the checker reads it.
-    fn checked(&self) -> fsl_replay::ZoneCertificate<ItemObligation<serde_json::Value>>;
+    fn checked(&self) -> Self::Checked<'_>;
 }
 
 impl Checkable for Certificate {
-    fn checked(&self) -> fsl_replay::ZoneCertificate<ItemObligation<serde_json::Value>> {
-        fsl_replay::read_stored_certificate(&self).expect("a matrix")
+    type Checked<'a> = Box<fsl_replay::ZoneCertificate<ItemObligation<serde_json::Value>>>;
+
+    fn checked(&self) -> Self::Checked<'_> {
+        Box::new(
+            fsl_replay::read_stored_certificate(self, &TestRoot::new().exec()).expect("a matrix"),
+        )
     }
 }
 
 impl Checkable for Box<Certificate> {
-    fn checked(&self) -> fsl_replay::ZoneCertificate<ItemObligation<serde_json::Value>> {
+    type Checked<'a> = Box<fsl_replay::ZoneCertificate<ItemObligation<serde_json::Value>>>;
+
+    fn checked(&self) -> Self::Checked<'_> {
         (**self).checked()
     }
 }
 
 impl Checkable for fsl_replay::ZoneCertificate<ItemObligation<serde_json::Value>> {
-    fn checked(&self) -> fsl_replay::ZoneCertificate<ItemObligation<serde_json::Value>> {
-        self.clone()
+    type Checked<'a> = &'a fsl_replay::ZoneCertificate<ItemObligation<serde_json::Value>>;
+
+    fn checked(&self) -> Self::Checked<'_> {
+        self
+    }
+}
+
+impl Checkable for Box<fsl_replay::ZoneCertificate<ItemObligation<serde_json::Value>>> {
+    type Checked<'a> = &'a fsl_replay::ZoneCertificate<ItemObligation<serde_json::Value>>;
+
+    fn checked(&self) -> Self::Checked<'_> {
+        self.as_ref()
     }
 }
 
@@ -413,11 +438,11 @@ pub(crate) fn assert_edges_cover(world: &World, certificate: &Certificate) {
 /// The first clause of `world` put to EN-6, refused or decided.
 pub(crate) fn request(world: &World) -> Result<Outcome, ZoneCheckRefusal> {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("letters");
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
+    let timed = TimedSystem::new(&system, "M", &exec).expect("a timed subject");
+    let letters = system.clause_letters(node, &exec).expect("letters");
     check_timed_model(
         ZoneCheckRequest {
             subject: &timed,

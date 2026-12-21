@@ -82,6 +82,7 @@ fn run_over(
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let analysis_root = crate::route::TestRoot::new();
     let record = analyze_items(
         &Engines::fsl().expect("the linked engines register"),
         vec![contract_item(
@@ -91,7 +92,8 @@ fn run_over(
             request,
             &[],
         )],
-        &Cancel::new(),
+        analysis_root.bounds().cancel(),
+        &analysis_root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -211,6 +213,7 @@ fn an_inapplicable_request_does_not_change_the_state_clause_record() {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let analysis_root = crate::route::TestRoot::new();
     let records = analyze_items(
         &Engines::fsl().expect("the linked engines register"),
         vec![
@@ -221,7 +224,8 @@ fn an_inapplicable_request_does_not_change_the_state_clause_record() {
                 Some(DeclarationFamily::StateModel),
             ),
         ],
-        &Cancel::new(),
+        analysis_root.bounds().cancel(),
+        &analysis_root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -1133,6 +1137,7 @@ mod simulation {
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &Engines::fsl().expect("the linked engines register"),
             vec![contract_item(
@@ -1142,7 +1147,8 @@ mod simulation {
                 request,
                 &[],
             )],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1405,6 +1411,7 @@ mod simulation {
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         let record = analyze_items(
             &Engines::fsl().expect("the linked engines register"),
             vec![contract_item(
@@ -1414,7 +1421,8 @@ mod simulation {
                 request,
                 &[],
             )],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1784,6 +1792,7 @@ fn assert_no_per_step_reading(
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         let record = analyze_items(
             &Engines::fsl().expect("the linked engines register"),
             vec![contract_item(
@@ -1793,7 +1802,8 @@ fn assert_no_per_step_reading(
                 request,
                 &[],
             )],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -2014,6 +2024,7 @@ fn a_source_enum_argument_and_result_are_spelled_in_a_source_operation_counterex
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let analysis_root = crate::route::TestRoot::new();
     let record = analyze_items(
         &Engines::fsl().expect("the linked engines register"),
         vec![contract_item(
@@ -2023,7 +2034,8 @@ fn a_source_enum_argument_and_result_are_spelled_in_a_source_operation_counterex
             request,
             &[],
         )],
-        &Cancel::new(),
+        analysis_root.bounds().cancel(),
+        &analysis_root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -2117,6 +2129,7 @@ fn a_recorded_argument_that_is_not_the_operations_does_not_reproduce() {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let analysis_root = crate::route::TestRoot::new();
     let record = analyze_items(
         &Engines::fsl().expect("the linked engines register"),
         vec![contract_item(
@@ -2126,7 +2139,8 @@ fn a_recorded_argument_that_is_not_the_operations_does_not_reproduce() {
             request,
             &[],
         )],
-        &Cancel::new(),
+        analysis_root.bounds().cancel(),
+        &analysis_root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -2257,6 +2271,7 @@ fn source_populations_record(
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let analysis_root = crate::route::TestRoot::new();
     analyze_items(
         &Engines::fsl().expect("the linked engines register"),
         vec![contract_item(
@@ -2266,7 +2281,8 @@ fn source_populations_record(
             request,
             &[],
         )],
-        &Cancel::new(),
+        analysis_root.bounds().cancel(),
+        &analysis_root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )

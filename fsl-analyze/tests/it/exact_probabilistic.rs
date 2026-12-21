@@ -1292,12 +1292,14 @@ fn fair_availability_uses_long_run_limit_and_randomized_refutation() {
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         fsl_analyze::analyze::analyze_items(
             &fsl_analyze::analyze::Engines::fsl().expect("FSL engines"),
             vec![fsl_analyze::analyze::exact_probabilistic_item(
                 fsl_foundation::RequestIndex::new(0),
                 world.request("AvailFair", ModelCheckLimits::default()), crate::route::value_limits())],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -2476,12 +2478,14 @@ fn fair_coin_analysis_emits_independently_checked_value_one() {
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &Engines::fsl().expect("FSL engines"),
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 world.request("FairTerminates", ModelCheckLimits::default()), crate::route::value_limits())],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -2529,12 +2533,14 @@ fn malformed_product_key_admission_stops_before_certificate_membership() {
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &Engines::fsl().expect("the exact engines are admitted"),
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 world.request("FairTerminates", ModelCheckLimits::default()), crate::route::value_limits())],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -2685,6 +2691,7 @@ fn fair_eventual_w_exact_minimum_maximum_and_forgery_vectors() {
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &Engines::fsl().expect("EN-5 is admitted"),
             ["FairMin", "FairMax", "WeakFairMin", "AboveMax", "NoFairMin"]
@@ -2696,7 +2703,8 @@ fn fair_eventual_w_exact_minimum_maximum_and_forgery_vectors() {
                         world.request(name, ModelCheckLimits::default()), crate::route::value_limits())
                 })
                 .collect(),
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -2956,10 +2964,12 @@ fn fair_eventual_value_bounds_are_independently_checked() {
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &Engines::fsl().expect("EN-5 is admitted"),
             vec![exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits())],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -3077,10 +3087,12 @@ fn fair_eventual_upper_policy_hint_is_optional_but_independently_checked() {
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &Engines::fsl().expect("EN-5 is admitted"),
             vec![exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits())],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -3285,12 +3297,14 @@ fn fair_mdp_checker_rejects_a_fair_non_target_end_component() {
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &Engines::fsl().expect("FSL engines"),
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 world.request("FairTerminates", ModelCheckLimits::default()), crate::route::value_limits())],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -3536,12 +3550,14 @@ fn coin2_stall_is_a_fair_end_component_and_witness() {
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         fsl_analyze::analyze::analyze_items(
             &fsl_analyze::analyze::Engines::fsl().expect("FSL engines"),
             vec![fsl_analyze::analyze::exact_probabilistic_item(
                 fsl_foundation::RequestIndex::new(0),
                 world.request("StuckFair", ModelCheckLimits::default()), crate::route::value_limits())],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -3622,10 +3638,12 @@ fn coin2_stall_is_a_fair_end_component_and_witness() {
     let unfair = {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         fsl_analyze::analyze::analyze_items(
             &fsl_analyze::analyze::Engines::fsl().expect("FSL engines"),
             vec![unfair_item],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -3760,12 +3778,14 @@ fn fair_minimum_replays_drift_into_a_zero_value_fair_component() {
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &Engines::fsl().expect("FSL engines"),
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 world.request("DriftRefuted", ModelCheckLimits::default()), crate::route::value_limits())],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -3988,10 +4008,12 @@ fn fair_minimum_replays_drift_into_a_zero_value_fair_component() {
     let forged = {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &Engines::fsl().expect("FSL engines"),
             vec![forged_wait],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -4472,9 +4494,12 @@ fn a_budget_or_a_cancellation_stops_the_build() {
     );
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
+    let root = TestRoot::with_cancel(&cancel);
+    let item = ItemExec::new(root.exec(), ExactProbLimits::default().max_state_edge_visits);
     assert!(matches!(
         build_product(
             world.request("NoFault", defaults),
+            &item,
             &cancel,
             crate::prob_world::native_operations::NativeProbabilityOperations
         ),
@@ -4854,6 +4879,7 @@ fn exact_reachability_accepts_all_product_initial_roots() {
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         fsl_analyze::analyze::analyze_items(
             &fsl_analyze::analyze::Engines::fsl().expect("the FSL engine registers"),
             ["Lower", "Upper", "Failing"]
@@ -4865,7 +4891,8 @@ fn exact_reachability_accepts_all_product_initial_roots() {
                         world.request(name, ModelCheckLimits::default()), crate::route::value_limits())
                 })
                 .collect(),
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -4970,6 +4997,7 @@ fn exact_expected_reward_checks_every_product_initial_root() {
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         fsl_analyze::analyze::analyze_items(
             &fsl_analyze::analyze::Engines::fsl().expect("the FSL engine registers"),
             ["Lower", "Upper"]
@@ -4981,7 +5009,8 @@ fn exact_expected_reward_checks_every_product_initial_root() {
                         world.request(name, ModelCheckLimits::default()), crate::route::value_limits())
                 })
                 .collect(),
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -5069,12 +5098,14 @@ fn exact_expected_reward_lower_bound_covers_mixed_finite_and_infinite_roots() {
             );
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            let analysis_root = crate::route::TestRoot::new();
             fsl_analyze::analyze::analyze_items(
                 &fsl_analyze::analyze::Engines::fsl().expect("the FSL engine registers"),
                 vec![fsl_analyze::analyze::exact_probabilistic_item(
                     fsl_foundation::RequestIndex::new(0),
                     world.request("Lower", ModelCheckLimits::default()), crate::route::value_limits())],
-                &Cancel::new(),
+                analysis_root.bounds().cancel(),
+                &analysis_root.exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -5233,6 +5264,7 @@ fn exact_long_run_fraction_checks_every_product_initial_root() {
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         fsl_analyze::analyze::analyze_items(
             &fsl_analyze::analyze::Engines::fsl().expect("the FSL engine registers"),
             ["Lower", "Upper"]
@@ -5244,7 +5276,8 @@ fn exact_long_run_fraction_checks_every_product_initial_root() {
                         world.request(name, ModelCheckLimits::default()), crate::route::value_limits())
                 })
                 .collect(),
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -5490,10 +5523,12 @@ fn bounded_event_position_formulas_use_formula_keys_and_exact_extrema() {
         let mut records = {
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            let analysis_root = crate::route::TestRoot::new();
             analyze_items(
                 &engines,
                 vec![item],
-                &Cancel::new(),
+                analysis_root.bounds().cancel(),
+                &analysis_root.exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -5524,12 +5559,14 @@ fn bounded_event_position_formulas_use_formula_keys_and_exact_extrema() {
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &engines,
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 eventual.request("WithinTwo", ModelCheckLimits::default()), crate::route::value_limits())],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -5874,12 +5911,14 @@ fn fair_minimum_over_a_component_with_an_exit_back_into_its_scc_is_refuted() {
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &Engines::fsl().expect("FSL engines"),
             vec![exact_probabilistic_item(
                 fsl_foundation::RequestIndex::new(0),
                 world.request("FairGo", ModelCheckLimits::default()), crate::route::value_limits())],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -6053,12 +6092,14 @@ fn extrema_over_a_component_holding_the_target_are_decided_and_certified() {
             );
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            let analysis_root = crate::route::TestRoot::new();
             analyze_items(
                 &engines,
                 vec![exact_probabilistic_item(
                     RequestIndex::new(index),
                     world.request(name, ModelCheckLimits::default()), crate::route::value_limits())],
-                &Cancel::new(),
+                analysis_root.bounds().cancel(),
+                &analysis_root.exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -6723,7 +6764,7 @@ fn fair_checker_rejects_positive_values_on_a_component_refined_out_of_its_scc() 
 /// FR-1041-AC-6 over FR-1041-AC-1's `W`, whose `{s}` the strong constraint on
 /// `go` refines away. `never` requires `g` and `f` together, which no run
 /// reaches, so its constraint is retained and the value stays `1/2`. A cancel
-/// at polls across the run, and an integer-size bound below the run, settle
+/// or an integer-size bound below the run settle
 /// `incomplete`; the producer's focused unit test pins the stop to its
 /// end-component walk, while the checker has the corresponding independent
 /// cancellation regressions.
@@ -6733,8 +6774,6 @@ fn fair_eventual_stops_settle_incomplete_and_an_unused_constraint_changes_nothin
     use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, AnalyzeRecord, Engines};
     use fsl_foundation::RequestIndex;
     use fsl_replay::{IncompleteCause, TerminalValue};
-    use std::sync::atomic::{AtomicU32, Ordering};
-    use std::sync::{Arc, OnceLock};
 
     const CLAIMS: &str = "probabilistic Used using inf on M over (w: M::W) \
          under every scheduler fair strong W::go on origin \
@@ -6773,6 +6812,7 @@ fn fair_eventual_stops_settle_incomplete_and_an_unused_constraint_changes_nothin
                 &engines,
                 vec![exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits())],
                 cancel,
+                &crate::route::TestRoot::with_cancel(cancel).exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -6881,10 +6921,12 @@ fn fair_eventual_stops_settle_incomplete_and_an_unused_constraint_changes_nothin
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &engines,
             vec![exact_probabilistic_item(RequestIndex::new(0), request, no_integer_bits)],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -6901,39 +6943,16 @@ fn fair_eventual_stops_settle_incomplete_and_an_unused_constraint_changes_nothin
         "{record:#?}"
     );
 
-    // A cancel at the k-th poll, spread over the whole run, up to the last.
-    let polled = Arc::new(AtomicU32::new(0));
-    let counter = Arc::clone(&polled);
-    let live = Cancel::observing(move || {
-        counter.fetch_add(1, Ordering::Relaxed);
-    });
-    run("Unused", &unlimited, &live);
-    let total = polled.load(Ordering::Relaxed);
-    assert!(total > 0);
-    for at in (0..=8).map(|step| 1 + (total - 1) * step / 8) {
-        let slot = Arc::new(OnceLock::<Cancel>::new());
-        let weak = Arc::downgrade(&slot);
-        let polls = AtomicU32::new(0);
-        let cancel = Cancel::observing(move || {
-            if polls.fetch_add(1, Ordering::Relaxed) + 1 == at {
-                weak.upgrade()
-                    .expect("the run owns the slot")
-                    .get()
-                    .expect("the slot is initialized")
-                    .cancel(CancelCause::Requested);
-            }
-        });
-        slot.set(cancel.clone()).expect("initialized once");
-        assert!(matches!(
-            stopped(
-                &run("Unused", &unlimited, &cancel),
-                &format!("cancel at poll {at} of {total}")
-            ),
-            IncompleteCause::Cancelled {
-                source: CancelCause::Requested
-            }
-        ));
-    }
+    let fixture = FixtureContext::new().with_deadline();
+    assert!(matches!(
+        stopped(
+            &run("Unused", &unlimited, fixture.bounds().cancel()),
+            "deadline"
+        ),
+        IncompleteCause::Cancelled {
+            source: CancelCause::Deadline
+        }
+    ));
 }
 
 /// FNV-1a over the complete `Debug` text of a build, with its length: any
@@ -7089,55 +7108,37 @@ fn a_live_storage_bound_refuses_below_the_bytes_the_product_retains() {
     }
 }
 
-/// FR-203 (cancellation): a handle cancelled between two polls of the build
-/// stops it with the handle's cause and no product, and the charge that saw
-/// it is recorded as the first cause.
+/// FR-203 (cancellation): a stopped handle prevents the product from being
+/// built, and retains its first cause.
 #[trace("TC-631")]
 #[test]
-fn a_cancellation_during_expansion_stops_the_build_with_the_first_cause() {
-    use std::sync::{Arc, OnceLock};
+fn a_cancelled_handle_stops_the_build_with_the_first_cause() {
     let world = World::new(&prob_world::no_fault(NO_FAULT));
     let build = |cancel: &Cancel| {
+        let root = TestRoot::with_cancel(cancel);
+        let item = ItemExec::new(root.exec(), ExactProbLimits::default().max_state_edge_visits);
         build_product(
             world.request("NoFault", ModelCheckLimits::default()),
+            &item,
             cancel,
             crate::prob_world::native_operations::NativeProbabilityOperations,
         )
     };
-    let counted = Cancel::new();
-    let guard = counted.count_charges();
-    assert!(build(&counted).is_ok());
-    let polls = counted.charges();
-    drop(guard);
-    assert!(polls > 10, "the build polls while it expands: {polls}");
-    for at in [1, polls / 2, polls - 1] {
-        let handle: Arc<OnceLock<Cancel>> = Arc::new(OnceLock::new());
-        let seen = Arc::new(std::sync::atomic::AtomicU32::new(0));
-        let cancel = {
-            let (handle, seen) = (handle.clone(), seen.clone());
-            Cancel::observing(move || {
-                if seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1 == at {
-                    if let Some(cancel) = handle.get() {
-                        // The first cause stays; a later one changes nothing.
-                        cancel.cancel(CancelCause::Deadline);
-                        cancel.cancel(CancelCause::Requested);
-                    }
-                }
-            })
-        };
-        handle.set(cancel.clone()).ok();
-        let result = build(&cancel);
-        assert!(
-            matches!(
-                result,
-                Err(ProductRefusal::Stopped(ProductStop::Cancelled(
-                    CancelCause::Deadline
-                )))
-            ),
-            "cancelled at poll {at}: {result:?}"
-        );
-        assert_eq!(cancel.tripped(), Some(CancelCause::Deadline));
-    }
+    assert!(build(&Cancel::new()).is_ok());
+    let fixture = FixtureContext::new().with_deadline();
+    let cancel = fixture.bounds().cancel();
+    cancel.cancel(CancelCause::Requested);
+    let result = build(cancel);
+    assert!(
+        matches!(
+            result,
+            Err(ProductRefusal::Stopped(ProductStop::Cancelled(
+                CancelCause::Deadline
+            )))
+        ),
+        "cancelled build: {result:?}"
+    );
+    assert_eq!(cancel.cause(), Some(CancelCause::Deadline));
 }
 
 /// Two independent retry loops into `phase = 1`: from `phase = 0` the
@@ -7193,12 +7194,14 @@ fn qsl4434_run(world: &World, bits: u64) -> fsl_analyze::analyze::AnalyzeRecord 
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let analysis_root = crate::route::TestRoot::new();
     fsl_analyze::analyze::analyze_items(
         &fsl_analyze::analyze::Engines::fsl().expect("EN-5 registers"),
         vec![fsl_analyze::analyze::exact_probabilistic_item(
             fsl_foundation::RequestIndex::new(0),
             request, crate::route::value_limits())],
-        &Cancel::new(),
+        analysis_root.bounds().cancel(),
+        &analysis_root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )

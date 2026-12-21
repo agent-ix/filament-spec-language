@@ -436,7 +436,7 @@ pub(super) fn settle<'c>(
             symmetry: Vec::new(),
             timed_sampling: TimedSampling::default(),
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the claim runs")
 }
@@ -681,12 +681,13 @@ fn a_clock_start_witness_replays_only_with_its_own_end() {
             .into_iter()
             .next()
             .expect("a witness of trace 0");
+        let replay_root = crate::route::TestRoot::with_cancel(&cancel);
         let mut reader = witness_reader(
             &system,
             &world.package,
             fsl_replay::ClaimRef::from(&claim),
             &sampler(),
-            &cancel,
+            replay_root.exec(),
         )
         .expect("the timed claim is readable");
         let replay = WitnessReplay {
@@ -695,7 +696,6 @@ fn a_clock_start_witness_replays_only_with_its_own_end() {
             workload,
             provenance: &verdict.provenance,
         };
-        let replay_root = crate::route::TestRoot::with_cancel(&cancel);
         assert!(
             matches!(
                 replay_sampled_witness(&replay, &witness, &mut reader, &mut replay_root.exec()),

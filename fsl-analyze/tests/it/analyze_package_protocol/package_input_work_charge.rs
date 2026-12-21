@@ -2,7 +2,7 @@
 //! Live storage admission for an authentic protocol input graph.
 
 use filament_contract_model::{CheckedNativeTraversalBudget, CheckedPackageV2, NativeJoinBudget};
-use filament_exact::{Bounds, Cancel, CancelCause, PhysicalStop, Stop, StorageBudget};
+use filament_exact::{Bounds, CancelCause, PhysicalStop, Stop, StorageBudget};
 use fsl_eval::simulation::model::{PackageModelInput, PendingPackageForm};
 use fsl_package::{BarePackage, V2ReadLimits};
 use fsl_package_base::wire_id::{NativeWireGraphError, WireGraph};
@@ -121,11 +121,8 @@ fn small_protocol_input_graph_respects_original_live_storage() {
 #[trace("FR-255-AC-66", "FR-940-AC-67")]
 fn small_protocol_input_graph_preserves_original_cancellation_before_work() {
     with_protocol(|package, _, _, _| {
-        let cancel = Cancel::new();
-        let fixture = FixtureContext::new();
-        let bounds = Bounds::new(*fixture.bounds().limits(), cancel.clone());
-        cancel.cancel(CancelCause::Deadline);
-        let result = run(package, &bounds, fixture.storage());
+        let fixture = FixtureContext::new().with_deadline();
+        let result = run(package, fixture.bounds(), fixture.storage());
         let failure = result.expect_err("the original cancellation prevents graph preparation");
         let failure = fsl_package::input_preparation::InputPreparationFailure::Graph(failure);
         assert!(matches!(

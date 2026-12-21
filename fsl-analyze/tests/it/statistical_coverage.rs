@@ -2,7 +2,7 @@
 //! Statistical interval coverage and replay over models with known exact
 //! probabilities (ADR-024 ST-4, ST-5, ST-7; FR-189-AC-16, FR-193).
 
-use filament_exact::{Cancel, Rational};
+use filament_exact::Rational;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_analyze::statistical::{check_statistical, StatisticalRequest, DEFAULT_MAX_WITNESSES};
 use fsl_replay::statistical::{
@@ -77,7 +77,7 @@ fn decide(world: &World, seed: u64) -> StatisticalVerdict {
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the sampled claim is accepted by EN-4");
     match outcome {
@@ -100,7 +100,7 @@ fn completed_decision(world: &World, seed: u64, method: StatisticalMethod) -> St
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the sampled claim is accepted by EN-4");
     match outcome {
