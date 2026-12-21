@@ -2433,6 +2433,7 @@ pub(super) fn row_of_check(
                 IncompleteCause::TimedOut
                 | IncompleteCause::Cancelled { .. }
                 | IncompleteCause::Stopped { .. }
+                | IncompleteCause::KernelStopped(_)
                 | IncompleteCause::ResourceExhausted
                 | IncompleteCause::UnresolvedDynamics
                 | IncompleteCause::CertificateUnchecked
