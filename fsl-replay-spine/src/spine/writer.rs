@@ -68,7 +68,6 @@ pub(super) mod private {
 ///     ) -> Result<std::sync::Arc<Emission>, EmitRefusal> { unreachable!() }
 ///
 ///     fn protocols<'a>(
-///         &'a mut self,
 ///         package: &'a CheckedPackage,
 ///         selections: &[TemporalClockSelection],
 ///         limits: EmitLimits,
@@ -93,8 +92,9 @@ pub(super) mod private {
 /// ```
 ///
 /// Producer operations needed during source compilation. One value owns the
-/// original source-use allowance from preparation through linking. The caller
-/// supplies the model inputs, evaluator, checking mode, bounds and cancellation.
+/// original source-use allowance from preparation through linking, and E4
+/// resumes that owner from the linked package. The caller supplies the model
+/// inputs, evaluator, checking mode, bounds and cancellation.
 pub trait SourceWriter: Sized + private::WriterBinding {
     /// Start one operation with the specified allowance.
     fn begin(limits: EmitLimits, cancel: &Cancel) -> Self;
@@ -131,9 +131,8 @@ pub trait SourceWriter: Sized + private::WriterBinding {
         cancel: &Cancel,
     ) -> Result<std::sync::Arc<Emission>, EmitRefusal>;
 
-    /// Emit protocol evidence under an independent caller allowance.
+    /// Resume the linked package's original source-use owner for E4.
     fn protocols<'a>(
-        &'a mut self,
         package: &'a CheckedPackage,
         selections: &[TemporalClockSelection],
         limits: EmitLimits,
@@ -206,7 +205,6 @@ impl SourceWriter for fsl_package::UseEmissionBudget {
     }
 
     fn protocols<'a>(
-        &'a mut self,
         package: &'a CheckedPackage,
         selections: &[TemporalClockSelection],
         limits: EmitLimits,
@@ -216,7 +214,21 @@ impl SourceWriter for fsl_package::UseEmissionBudget {
             fsl_package_base::EmittedPackage,
         )>,
     ) -> Result<ProtocolProvision<'a>, EmitRefusal> {
-        self.protocols(package, selections, limits, cancel, output)
+        let produced = fsl_package::original_source_operation(package)?.emit(
+            &fsl_package::EmitRequest::new(limits)
+                .selections(selections)
+                .cancel(cancel)
+                .protocol_results(),
+        )?;
+        if let Some(emission) = produced.emission() {
+            output
+                .set((
+                    package.checker_record().source_use_identity(),
+                    emission.package().clone(),
+                ))
+                .map_err(|_| EmitRefusal::SourceUseContextChanged)?;
+        }
+        Ok(produced.into())
     }
 
     fn dependencies(

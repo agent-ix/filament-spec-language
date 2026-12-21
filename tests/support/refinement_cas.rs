@@ -28,6 +28,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_foundation::SourceIdentity;
 use fsl_package_base::CheckedPackage;
+use fsl_package_base::EmitLimits;
 use fsl_replay_base::test_support::prelude::fixture_integer_value;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::check::SourceCheckedGraph;
@@ -744,8 +745,13 @@ pub fn check_with_internals_mode(
         Some(internals) => declarations.with_refinement_internals(internals),
         None => declarations.with_unwritten_refinements(),
     };
-    declarations
-        .check(
+    let mut source_owner = fsl_package_write::UseEmissionBudget::new(
+        EmitLimits::new(u64::MAX),
+        fixture.bounds().cancel(),
+    );
+    let graph = source_owner
+        .check_source_with_execution(
+            declarations,
             if variant.kernel {
                 CheckMode::Kernel
             } else {
@@ -753,8 +759,13 @@ pub fn check_with_internals_mode(
             },
             CheckingLimits::default(),
             &fsl_eval::value::S6aRewardEvaluator,
+            fixture.bounds(),
+            fixture.storage(),
+            true,
         )
-        .map_err(|refusals| format!("{refusals:?}"))
+        .map_err(|refusals| format!("{refusals:?}"))?;
+    fsl_package_write::link_prepared(graph, source_owner)
+        .map_err(|refusal| format!("{refusal:?}"))
 }
 
 /// An initialization snapshot of the counters `keys` of `package`, whose

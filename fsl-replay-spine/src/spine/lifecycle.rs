@@ -2527,9 +2527,9 @@ pub fn package_with_temporal_selections_and_probe(
 ) -> Result<Staged<EmittedUnit>, FrontEndFailure> {
     package_with_temporal_selections_impl::<fsl_package::UseEmissionBudget>(
         checked, selections, limits, cancel,
-        |owner, package, selections, limits, cancel, output| {
+        |package, selections, limits, cancel, output| {
             let probe = std::cell::RefCell::new(probe);
-            let produced = fsl_package::source_emission_operation(package, owner)?
+            let produced = fsl_package::original_source_operation(package)?
                 .emit(&fsl_package::EmitRequest::new(limits)
                     .selections(selections)
                     .cancel(cancel)
@@ -2557,7 +2557,6 @@ fn package_with_temporal_selections_impl<W: SourceWriter>(
     limits: PackageEmissionLimits,
     cancel: &Cancel,
     produce: impl for<'a> FnOnce(
-        &'a mut W,
         &'a pkg::CheckedPackage,
         &[pkg::TemporalClockSelection],
         pkg::EmitLimits,
@@ -2603,13 +2602,11 @@ fn package_with_temporal_selections_impl<W: SourceWriter>(
                 })
                 .cloned()
                 .collect();
-            // This E4 request pays for its own traversal, borrowing the
-            // original checked source captures under the caller's limits.
-            let mut owner = W::begin(limits.emit(), cancel);
+            // E4 continues the source-use owner retained by the original
+            // check and linked package.
             let output = std::sync::OnceLock::new();
             let mut protocol_emission = charged(cancel, &mut work.e4, || {
                 produce(
-                    &mut owner,
                     &checked.package,
                     &own,
                     limits.emit(),
