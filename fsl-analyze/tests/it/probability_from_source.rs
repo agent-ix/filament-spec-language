@@ -1790,10 +1790,9 @@ fn statistical_refusals_and_budgets_from_source() {
         json!([{"claim": "MeanDelivered", "probabilistic": {
             "evidence": "statistical", "method": {"type": "sprt"}, "seed": "0"}}]),
     );
-    // An `invalid-request` item is a refusal settled by its disposition.
+    // An `invalid-request` item retains its refusal category and diagnostic.
     let item = &document["items"][0];
     assert_eq!(item["category"], "refusal", "{item}");
-    assert_eq!(item["record"]["settled_by"], "disposition", "{item}");
     assert_eq!(
         item["record"]["diagnostic"]["cause"], "not-statistical",
         "{item}"

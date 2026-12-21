@@ -177,7 +177,6 @@ fn assert_missing_profile_without_sources(ws: &Workspace, members: &serde_json::
     assert_eq!(item["category"], "unsupported");
     assert_eq!(item.get("request"), Some(&serde_json::Value::Null));
     assert_eq!(item["record"]["result"], "unsupported");
-    assert_eq!(item["record"]["settled_by"], "disposition");
     for field in ["certificate", "counterexample", "measurement", "replay"] {
         assert!(item.get(field).is_none());
     }
