@@ -1570,7 +1570,7 @@ fn components(
                             Some(ProductAction::Identity(identity)) => {
                                 fsl_replay::ProductAction::Identity(
                                     fsl_replay::Schedule::of(system, &identity)
-                                        .map_err(|_| ProbabilityDocumentError::Unsupported)?,
+                                        .map_err(super::schedule_failure)?,
                                 )
                             }
                             Some(ProductAction::TerminalStutter) | None => {
@@ -1614,7 +1614,7 @@ fn components(
                                 ProductAction::Identity(identity) => {
                                     fsl_replay::ProductAction::Identity(
                                         fsl_replay::Schedule::of(system, &identity)
-                                            .map_err(|_| ProbabilityDocumentError::Unsupported)?,
+                                            .map_err(super::schedule_failure)?,
                                     )
                                 }
                                 ProductAction::TerminalStutter => {
@@ -1764,7 +1764,7 @@ fn zero_weight_pair(
                 Some(crate::exact_probabilistic::ProductAction::Identity(identity)) => {
                     fsl_replay::ProductAction::Identity(
                         fsl_replay::Schedule::of(system, &identity)
-                            .map_err(|_| ProbabilityDocumentError::Unsupported)?,
+                            .map_err(super::schedule_failure)?,
                     )
                 }
                 Some(crate::exact_probabilistic::ProductAction::TerminalStutter) => {
