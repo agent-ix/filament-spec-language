@@ -1624,12 +1624,20 @@ pub(super) fn lower(
         if filament_contract_model::CheckedNodeTag::from_wire(&graph.node(*position).node_tag)
             == Some(filament_contract_model::CheckedNodeTag::Temporal)
         {
-            let read = temporal::read(graph, exec, name, *position, &timed_models, target)?
-                .map_err(|mut refusal| {
-                    refusal.obligation = Some(name.clone());
-                    refusal.node.get_or_insert(*position);
-                    refusal
-                })?;
+            let read = temporal::read(
+                graph,
+                exec.bounds(),
+                exec.builder(),
+                name,
+                *position,
+                &timed_models,
+                target,
+            )
+            .map_err(|mut refusal| {
+                refusal.obligation = Some(name.clone());
+                refusal.node.get_or_insert(*position);
+                refusal
+            })?;
             contexts
                 .entry(read.context.clone())
                 .or_insert_with(|| (read.context_node, name.clone()));
