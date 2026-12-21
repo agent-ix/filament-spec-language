@@ -52,6 +52,17 @@ fn copy_steps(steps: &[ModelStep]) -> Vec<ModelStep> {
         .collect()
 }
 
+/// Keep a replay's typed Stop visible when a caller expects a semantic
+/// refusal or a completed replay.
+pub(crate) fn preserve_replay_stop<T>(
+    result: Result<T, fsl_replay::ReplayRefusal>,
+) -> Result<T, fsl_replay::ReplayRefusal> {
+    match result {
+        Err(fsl_replay::ReplayRefusal::Stopped(stop)) => std::panic::panic_any(stop),
+        other => other,
+    }
+}
+
 static SPILL_TEST_LOCK: Mutex<()> = Mutex::new(());
 use filament_checked::model::state_graph::PredicateRole;
 use ix_trace_rs::trace;
@@ -345,7 +356,7 @@ pub(crate) fn assert_graph_fields(
                                 fixture_storage(),
                                 owner
                             )
-                            .expect("the parent owner funds exact clause-cause comparison")
+                            .unwrap_or_else(|failure| std::panic::panic_any(failure))
                         ),
                         _ => panic!("the native predicate refusal variants must match"),
                     }
@@ -604,7 +615,7 @@ pub(crate) fn assert_certificate_fields(
                 fixture_storage(),
                 owner
             )
-            .expect("the parent owner funds exact checker-cause comparison")
+            .unwrap_or_else(|failure| std::panic::panic_any(failure))
         ),
         (
             Check::MemoryBoundReached {
@@ -4554,7 +4565,7 @@ fn a_state_graph_envelope_must_name_the_claims_own_occurrence() {
         )
     };
     assert!(matches!(
-        &(replay_at(occurrence)
+        &(preserve_replay_stop(replay_at(occurrence))
             .expect("the claim's own occurrence replays")
             .settlement),
         GraphReplaySettlement::Reproduced
@@ -4618,18 +4629,19 @@ fn a_hyper_envelope_must_name_the_clauses_own_occurrence() {
             },
         )
     };
-    let claim_identity = |result: &Result<_, fsl_replay::ReplayRefusal>| {
+    let claim_identity = |result: Result<_, fsl_replay::ReplayRefusal>| {
+        let result = preserve_replay_stop(result);
         matches!(
-            result,
+            &result,
             Err(fsl_replay::ReplayRefusal::ModelGraphMismatch {
                 member: "claim_identity"
             })
         )
     };
-    assert!(!claim_identity(&replay_at(&own)));
+    assert!(!claim_identity(replay_at(&own)));
     let moved = filament_semantic_value::provenance::OccurrenceKey::new(
         own.node().clone(),
         fsl_replay_base::test_support::fixture_origin("claim", own.origin().ordinal() + 9),
     );
-    assert!(claim_identity(&replay_at(&moved)));
+    assert!(claim_identity(replay_at(&moved)));
 }

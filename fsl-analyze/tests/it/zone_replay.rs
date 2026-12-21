@@ -42,8 +42,50 @@ use crate::zone_support::exact;
 #[path = "../support/zone_replay_fixtures.rs"]
 mod zone_replay_fixtures;
 pub(crate) use zone_replay_fixtures::{
-    payload, replay, replay_on, replay_with_hints, reproduced, settlement_request, walk, whole,
+    payload, reproduced, settlement_request, walk, whole,
 };
+
+fn preserve_replay_stop<T>(result: Result<T, ReplayRefusal>) -> Result<T, ReplayRefusal> {
+    match result {
+        Err(ReplayRefusal::Stopped(stop)) => std::panic::panic_any(stop),
+        other => other,
+    }
+}
+
+pub(crate) fn replay_on(
+    world: &World,
+    payload: &TemporalCounterexample,
+    derived: bool,
+    exploration: &ExplorationLimits,
+) -> Result<ModelTraceObservation, ReplayRefusal> {
+    preserve_replay_stop(zone_replay_fixtures::replay_on(
+        world,
+        payload,
+        derived,
+        exploration,
+    ))
+}
+
+pub(crate) fn replay_with_hints(
+    world: &World,
+    payload: &TemporalCounterexample,
+    derived: bool,
+    exploration: &ExplorationLimits,
+) -> Result<(ModelTraceObservation, Vec<fsl_replay::StrongFairnessHint>), ReplayRefusal> {
+    preserve_replay_stop(zone_replay_fixtures::replay_with_hints(
+        world,
+        payload,
+        derived,
+        exploration,
+    ))
+}
+
+pub(crate) fn replay(
+    world: &World,
+    payload: &TemporalCounterexample,
+) -> Result<ModelTraceObservation, ReplayRefusal> {
+    preserve_replay_stop(zone_replay_fixtures::replay(world, payload))
+}
 
 #[path = "zone_replay/replay_boundary_cases.rs"]
 mod replay_boundary_cases;
@@ -72,6 +114,7 @@ fn parity(settlement: &ModelTraceObservation) -> bool {
 
 fn refusal(result: Result<ModelTraceObservation, ReplayRefusal>) -> (ModelTraceRefusal, Code) {
     match result {
+        Err(ReplayRefusal::Stopped(stop)) => std::panic::panic_any(stop),
         Err(ReplayRefusal::ModelTrace(refusal)) => {
             let code = refusal.code();
             (*refusal, code)
