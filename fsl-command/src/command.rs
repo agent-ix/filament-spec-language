@@ -5444,8 +5444,8 @@ fn stage_compile_handoff(
     let writer_request = crate::checked_handoff::CheckedHandoffRequest {
         emit,
         corpus,
-        native_join: fsl_package_base::NativeJoinLimits::new(
-            native_join.work_units,
+        native_join_storage: filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
             native_join.storage,
         ),
     };
