@@ -281,7 +281,7 @@ pub(super) fn run(
     };
     let value = limits.clause.accounting;
     let bounds = fsl_replay_spine::route::route_bounds(value, cancel);
-    let route_ctx = fsl_replay_spine::route::route_ctx(
+    let mut route_ctx = fsl_replay_spine::route::route_ctx(
         &bounds,
         filament_eval::StorageLimits::default(),
     );
@@ -302,18 +302,15 @@ pub(super) fn run(
     };
     let name = protocol.name.clone();
     let read = admitted_analysis_read(package, selections, packages, &routed.limits);
-    let bounds = fsl_replay_spine::route::route_bounds(value, cancel);
-    let mut route_ctx =
-        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let attempt = over_admitted_package(
         package,
         packages,
         catalog,
         &routed,
         settle,
-        &route_ctx,
+        &mut route_ctx,
         read,
-        |run, _| {
+        |run, _, route_ctx| {
             let package_name = run.package.package().name().to_owned();
             let streamed = with_admitted_package_protocol_monitor(
                 run,
@@ -328,13 +325,13 @@ pub(super) fn run(
                         sink,
                         cancel,
                         root,
-                        &mut route_ctx,
+                        route_ctx,
                     )
                 },
             );
             AdmittedAttempt::Settled(match streamed {
                 Ok(summary) => summary,
-                Err(failure) => Err(package_run_cause(failure, &package_name, &route_ctx)),
+                Err(failure) => Err(package_run_cause(failure, &package_name, route_ctx)),
             })
         },
     );

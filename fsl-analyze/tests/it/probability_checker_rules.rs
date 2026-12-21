@@ -82,7 +82,6 @@ fn qsl4565_weighted_nested_zero_actions_keep_their_true_weight() {
     .unwrap();
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
-    let item = fsl_analyze::exact_probabilistic::ItemExec::new(root.exec(), limits().state_edge_visits);
     let state0 = system.try_initial(&mut exec).unwrap().remove(0);
     let actions0 = system.actions(&state0, &mut exec).unwrap().unwrap();
     let a = actions0
@@ -99,9 +98,8 @@ fn qsl4565_weighted_nested_zero_actions_keep_their_true_weight() {
         .iter()
         .find(|action| action.identity.operation.contains("edge_b"))
         .unwrap();
-    let binding = fsl_analyze::analyze::claim_binding(&system, world.claim("False"), &item)
-        .unwrap()
-        .unwrap()
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("False"))
+        .expect("the fixture has an `over` binding")
         .reference;
     let key = |state| {
         fsl_replay::model_state_product_key(
@@ -264,11 +262,9 @@ fn qsl4565_distinct_weighted_and_zero_component_biases_preserve_half() {
     .unwrap();
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
-    let item = fsl_analyze::exact_probabilistic::ItemExec::new(root.exec(), limits().state_edge_visits);
     let initial = system.try_initial(&mut exec).unwrap().remove(0);
-    let binding = fsl_analyze::analyze::claim_binding(&system, world.claim("Low"), &item)
-        .unwrap()
-        .unwrap()
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("Low"))
+        .expect("the fixture has an `over` binding")
         .reference;
     let key_a = fsl_replay::model_state_product_key(
         Some(&binding),

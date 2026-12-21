@@ -4,13 +4,12 @@
 //! reader.
 
 use filament_contract_model::{
-    read_checked_package, CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageEvidence,
-    CheckedPackageReadLimits, CheckedPackageV2,
+    read_checked_package_bounded, CheckedNodeId, CheckedPackageDispatchResult,
+    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2,
 };
 use filament_exact::{Cancel, StorageBudget, StorageClass};
 use fsl_analyze::monitor_root::{
-    emit_plan_root, ModelStepOrder, ModelStepOrderRefusal, PlanRoot, PlanRootRefusal,
-    PlanRootRequest,
+    emit_plan_root, ModelStepOrder, ModelStepOrderError, PlanRoot, PlanRootRefusal, PlanRootRequest,
 };
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::SpineLimits;
@@ -41,7 +40,7 @@ pub(crate) fn target() -> MonitorTarget {
 fn bounded_model_step_order(
     root: &PlanRoot,
     limits: filament_canonical::Limits,
-) -> Result<ModelStepOrder, ModelStepOrderRefusal> {
+) -> Result<ModelStepOrder, ModelStepOrderError> {
     let route = crate::route::TestRoot::new();
     let mut storage = StorageBudget::new(StorageClass::Builder, crate::route::STORAGE_BYTES);
     root.model_step_order(limits, route.bounds(), &mut storage)
@@ -90,7 +89,13 @@ pub(crate) fn read_back(bytes: &[u8], evidence: &CheckedPackageEvidence) -> Box<
     let mut evidence = evidence.clone();
     // A document the evidence already holds is the same document.
     let _ = evidence.insert_domain_package_document(domain.package, domain.document.clone());
-    match read_checked_package(bytes, LIMITS, &evidence) {
+    match read_checked_package_bounded(
+        bytes,
+        LIMITS,
+        &evidence,
+        fixture_bounds(),
+        fixture_storage(),
+    ) {
         CheckedPackageDispatchResult::AdmittedV2(package) => package,
         other => panic!("the strict reader did not admit the plan root: {other:?}"),
     }
@@ -149,17 +154,15 @@ fn monitor_body_locations_follow_entry_rekeys_and_preserve_helper_origins() {
         &Cancel::new(),
     )
     .expect("the authentic monitor emits");
-    let read_limits = CheckedPackageReadLimits {
-        work: 1_000_000,
-        ..LIMITS
-    };
-    let package = match read_checked_package(
+    let package = match read_checked_package_bounded(
         root.emission().package().bytes(),
-        read_limits,
+        LIMITS,
         root.emission().evidence(),
+        fixture_bounds(),
+        fixture_storage(),
     ) {
         CheckedPackageDispatchResult::AdmittedV2(package) => package,
-        other => panic!("the complete monitor must read within one million work units: {other:?}"),
+        other => panic!("the complete monitor must admit under fixture bounds: {other:?}"),
     };
     let plan = package.monitor_plans().next().expect("one authentic plan");
     let entries = [
@@ -306,7 +309,13 @@ fn monitor_body_locations_follow_entry_rekeys_and_preserve_helper_origins() {
     stale["checked_term_data"]["body_locations"][row_index]["location"]["origin"]["function"] =
         serde_json::to_value(old_function).unwrap();
     let stale_bytes = serde_json::to_vec(&stale).unwrap();
-    match read_checked_package(&stale_bytes, read_limits, root.emission().evidence()) {
+    match read_checked_package_bounded(
+        &stale_bytes,
+        LIMITS,
+        root.emission().evidence(),
+        fixture_bounds(),
+        fixture_storage(),
+    ) {
         CheckedPackageDispatchResult::Refused(refusal) => {
             assert_eq!(
                 refusal.code,
@@ -1352,6 +1361,9 @@ fn model_step_order_is_a_complete_canonical_value_with_exact_encoding_limits() {
     );
     let error =
         bounded_model_step_order(&root, filament_canonical::Limits::new(size - 1)).unwrap_err();
+    let ModelStepOrderError::Refused(error) = error else {
+        panic!("expected the canonical encoding refusal, got {error:?}");
+    };
     assert_eq!(error.code, ModelStepOrderRefusalCode::Encoding);
     let Some(filament_canonical::Error::Limit(limit)) = error.encoding else {
         panic!("the original native canonical limit is retained");
@@ -1691,11 +1703,16 @@ fn reach_model_type(reached: ReachedModelType) {
         limits.package.emit(),
     )
     .expect("genuine typed snapshot plan emits");
-    let package =
-        match read_checked_package(emission.package().bytes(), LIMITS, emission.evidence()) {
-            CheckedPackageDispatchResult::AdmittedV2(package) => package,
-            other => panic!("the genuine custom-domain plan root must read: {other:?}"),
-        };
+    let package = match read_checked_package_bounded(
+        emission.package().bytes(),
+        LIMITS,
+        emission.evidence(),
+        fixture_bounds(),
+        fixture_storage(),
+    ) {
+        CheckedPackageDispatchResult::AdmittedV2(package) => package,
+        other => panic!("the genuine custom-domain plan root must read: {other:?}"),
+    };
     let mut budget = NativeJoinBudget::new(100_000_000, 100_000_000);
     let identities = fsl_package::identity_rows(&emission, &package, &mut budget)
         .expect("same-emission identity rows");

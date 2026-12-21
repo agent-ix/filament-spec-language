@@ -2086,6 +2086,10 @@ fn execute_inner(
         }
     };
     let output_bounds = route_bounds(call.accounting, execution_cancel);
+    let route_ctx = fsl_replay_spine::route::route_ctx(
+        &output_bounds,
+        filament_eval::StorageLimits::default(),
+    );
     let output_exec = fsl_replay_spine::route::route_exec(&output_bounds);
     let (objects, snapshot_views, admission_usage) = if let Some(snapshot) = &call.snapshot {
         let provision = std::collections::BTreeMap::from([(
@@ -2240,6 +2244,7 @@ fn execute_inner(
                     &call.function,
                     outcome,
                     Some(output_owner(emit_output_bytes)),
+                    &route,
                 )?;
                 result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
                 return Ok(result);
@@ -2299,10 +2304,10 @@ fn execute_inner(
             budget,
             read_limits,
             definition_catalog: &definition_catalog,
-            bounds: route_ctx.bounds(),
-            storage: route_ctx.builder(),
+             bounds: route_ctx.bounds(),
+             storage: route_ctx.builder(),
             cancel: execution_cancel,
-        }, &route_ctx)?)
+         }, &route_ctx)?)
     } else {
         None
     };
@@ -2313,6 +2318,7 @@ fn execute_inner(
         outcome,
         settled,
         Some(output_owner(emit_output_bytes)),
+        &route,
     )?;
     result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
     Ok(result)

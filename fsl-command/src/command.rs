@@ -7766,6 +7766,11 @@ fn execute_prepared(
             settle.cancel,
         )
     };
+    let bounds = fsl_replay_spine::route::route_bounds(prepared.call.accounting, settle.cancel);
+    let route_ctx = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits::default(),
+    );
     let Some(selection) = &prepared.requirements else {
         // FR-960: a call without `requirements` settles no item, and its run
         // is exactly FR-100's.
@@ -7777,6 +7782,7 @@ fn execute_prepared(
             outcome.backend,
             None,
             Some(package_run::output_owner(prepared.emit_output_bytes)),
+            &route_ctx,
         )?;
         result.sources = crate::Sources::from_sources(
             std::iter::once(source.source().clone())
@@ -7792,7 +7798,6 @@ fn execute_prepared(
     };
     // FR-961 step 3 to 5: the call runs through FR-395's
     // `run_with_requirements`, and its items are settled on the same compile.
-    let bounds = fsl_replay_spine::route::route_bounds(prepared.call.accounting, settle.cancel);
     let exec = fsl_replay_spine::route::route_exec(&bounds);
     let (ran, settled) = fsl_replay::run_with_requirements(request(), &exec, |checked, members| {
         settle::settle_call(
@@ -7822,6 +7827,7 @@ fn execute_prepared(
         backend,
         Some(settled?),
         Some(package_run::output_owner(prepared.emit_output_bytes)),
+        &route_ctx,
     )?;
     result.sources = crate::Sources::from_sources(
         std::iter::once(source.source().clone())

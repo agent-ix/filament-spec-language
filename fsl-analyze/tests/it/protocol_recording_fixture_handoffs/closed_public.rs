@@ -12,7 +12,6 @@ use fsl_command::command::{self, AnalyzeReadLimits, CommandLimits, RunLimits};
 fn caller_limits() -> CommandLimits {
     let mut limits = CommandLimits::analyze();
     for setting in [
-        fsl_foundation::Setting::I2WorkUnits,
         fsl_foundation::Setting::I2NativeJoinStorage,
         fsl_foundation::Setting::I2ReadStorageBytes,
     ] {
@@ -75,7 +74,7 @@ fn closed_source_and_package_publish_the_actual_finish_absence_witness_and_repla
                         workflow_bindings: None,
                     },
                     finish,
-                    cancel,
+                    &mut crate::route::TestRoot::with_cancel(cancel).exec(),
                 )
                 .expect("the actual original checked owner decides Finish");
             assert_eq!(assessment.global().label, "refuted", "{route}");
@@ -131,16 +130,17 @@ fn closed_source_and_package_publish_the_actual_finish_absence_witness_and_repla
                 let witness = &body["separating_witness"];
                 assert_eq!(witness["value_path"]["root"], root, "actual original typed caller root");
                 assert!(witness.get("trace_position").is_none());
-                let target = fsl_replay::read_native_protocol_node_key(system, budget, cancel,
+                let root = crate::route::TestRoot::with_cancel(cancel);
+                let target = fsl_replay::read_native_protocol_node_key(system, budget, &root.exec(),
                     witness["deciding_element"].as_str().expect("actual checked node text"),
                     filament_contract_model::NativeJoinLocus{source:filament_contract_model::NativeJoinLocusSource::PreparationOutput(0), form:"closed-public-witness"})
                     .expect("original node reader");
                 assert_eq!(&target, finish);
                 let bytes = base64::engine::general_purpose::STANDARD.decode(body["recording"].as_str().unwrap()).unwrap();
                 assert_eq!(replay_counterexample(ConformanceReplaySelection::Recording {
-                    subject, limits: fsl_replay::ReplayLimits::default(), cancel,
+                    subject, limits: fsl_replay::ReplayLimits::default(), exec: &mut root.exec(),
                     selected_execution_instance: Some(&execution), selected_workflow_bindings: None,
-                }, &ConformanceCounterexample::Recording{recording:bytes,trace_position:None,deciding_node:target}).unwrap(), ConformanceReplay::Reproduced);
+                }, &ConformanceCounterexample::Recording{recording:bytes,trace_position:None,deciding_node:target}, &mut root.exec()).unwrap(), ConformanceReplay::Reproduced);
                 let limits = AnalyzeReadLimits{bytes:16_777_216,items:1,replay_cases:0};
                 reader.read_recording_result(&result.value.to_bytes().unwrap(), limits).expect("the SAME original contextual reader admits its published witness");
             }).expect("real Source/package original operation");
@@ -202,7 +202,7 @@ fn source_and_package_raw_selected_key_refusal_names_its_first_actual_member() {
                             workflow_bindings: None,
                         },
                         finish,
-                        cancel,
+                        &mut crate::route::TestRoot::with_cancel(cancel).exec(),
                     )
                     .expect_err(
                         "ordinary raw header contradiction precedes assessment/native evidence",

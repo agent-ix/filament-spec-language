@@ -2,19 +2,19 @@
 //! Plan premises and capacities from source-checked timed subjects.
 
 use super::*;
+use fsl_analyze::monitor_plan::MonitorPlanError;
 
 fn derived(
     package: &CheckedPackage,
     target: &MonitorTarget,
-) -> Result<fsl_replay::TimedMonitorPlan, MonitorPlanRefusal> {
+) -> Result<fsl_replay::TimedMonitorPlan, MonitorPlanError> {
     produce(
         package,
         fsl_semantics::library::LibraryName::new("boundary").expect("a library name"),
         package.checked().temporal_clauses()[0].clause(),
         target,
-        &TimingObligationSettings::default(),
+        &filament_exact::Cancel::new(),
     )
-    .map(|(plan, _)| plan)
 }
 
 #[test]
@@ -36,8 +36,8 @@ fn exact_fractional_bounds_convert_to_each_targets_tick_unit() {
     ] {
         let target = MonitorTarget {
             unit: unit.to_owned(),
-            max_event_rate: Some(rate.clone()),
-            uncertainty: uncertainty.clone(),
+            max_event_rate: Some(rate.fixture_copy()),
+            uncertainty: uncertainty.fixture_copy(),
             ..base_target()
         };
         let plan = derived(&package, &target).expect("source-bound fractional plan derives");
@@ -94,8 +94,9 @@ fn counter_gap_admission_distinguishes_the_last_tick_from_a_full_wrap() {
                         max_reading_gap: full_wrap,
                         ..target
                     }
-                ),
-                Err(MonitorPlanRefusal::GapExceedsWidth {
+                )
+                .expect_err("a full counter wrap is refused"),
+                MonitorPlanError::Refused(MonitorPlanRefusal::GapExceedsWidth {
                     max_reading_gap: full_wrap,
                     width_bits
                 })
@@ -122,8 +123,8 @@ fn invalid_rate_uncertainty_and_unit_never_produce_a_plan() {
         },
     ] {
         assert_eq!(
-            derived(&package, &target),
-            Err(MonitorPlanRefusal::InvalidBufferInputs)
+            derived(&package, &target).expect_err("invalid premises are refused"),
+            MonitorPlanError::Refused(MonitorPlanRefusal::InvalidBufferInputs)
         );
     }
     assert_eq!(
@@ -133,8 +134,9 @@ fn invalid_rate_uncertainty_and_unit_never_produce_a_plan() {
                 unit: "absent_tick".to_owned(),
                 ..base_target()
             }
-        ),
-        Err(MonitorPlanRefusal::InvalidTimeUnit {
+        )
+        .expect_err("the unknown unit is refused"),
+        MonitorPlanError::Refused(MonitorPlanRefusal::InvalidTimeUnit {
             unit: "absent_tick".to_owned()
         })
     );

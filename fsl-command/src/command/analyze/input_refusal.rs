@@ -229,7 +229,7 @@ pub(in crate::command) fn package_input_refusal(
                     (fsl_foundation::Code::RuntimeInvariant, catalog.cause())
                 }
                 Err(fsl_package::SlotSelectionFailure::Stopped(stop)) => {
-                    return super::ctx_stop(route_ctx, stop);
+                    return stop_cause(stop);
                 }
                 Err(
                     fsl_package::SlotSelectionFailure::MissingNode(_)

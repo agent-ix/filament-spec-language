@@ -41,7 +41,7 @@ fn append_finish(
         budget,
         initial,
         &steps,
-        cancel,
+        &mut crate::route::TestRoot::with_cancel(cancel).exec(),
         |verified| {
             let state = verified
                 .checkpoint(transition)
@@ -109,7 +109,7 @@ fn source_and_package_closed_window_candidates_end_with_a_native_finish() {
                         workflow_bindings: None,
                     },
                     budget,
-                    cancel,
+                    &mut crate::route::TestRoot::with_cancel(cancel).exec(),
                     NativeJoinLocus {
                         source: NativeJoinLocusSource::PreparationOutput(0),
                         form: "recording-window-candidate-input",
@@ -170,8 +170,10 @@ fn source_and_package_closed_window_candidates_end_with_a_native_finish() {
 }
 
 fn inactive_replay_checkpoint(system: &super::ProtocolSystem<'_, super::Sc>) -> Value {
-    let (selector, initial) = system.initial_iter().enumerate().next().unwrap();
-    let initial = initial.unwrap();
+    let bounds = super::native_fixture_bounds(system);
+    let mut ctx = fsl_replay_spine::route::route_ctx(&bounds, crate::route::storage());
+    let (selector, initial) = system.try_initial(&mut ctx).expect("actual initial states")
+        .into_iter().enumerate().next().expect("actual initial selector");
     let (attempt, after_attempt) = super::advance(system, &initial, |step| {
         step.kind() == super::StepKind::Attempt
     });
@@ -252,8 +254,9 @@ fn source_and_package_empty_origin_candidate_uses_actual_initial_selection() {
                     _ => panic!("closed routes"),
                 },
         );
-        let (selector, initial) = system.initial_iter().enumerate().next().unwrap();
-        let initial = initial.unwrap();
+        let root = crate::route::TestRoot::with_cancel(cancel);
+        let (selector, initial) = system.try_initial(&mut root.exec()).expect("actual initial states")
+            .into_iter().enumerate().next().expect("actual initial selector");
         let native_instance = system
             .recording_instances(&initial)
             .next()
@@ -285,7 +288,7 @@ fn source_and_package_empty_origin_candidate_uses_actual_initial_selection() {
                 workflow_bindings: None,
             },
             budget,
-            cancel,
+            &mut crate::route::TestRoot::with_cancel(cancel).exec(),
             NativeJoinLocus {
                 source: NativeJoinLocusSource::PreparationOutput(0),
                 form: "recording-empty-candidate-input",
@@ -374,7 +377,7 @@ fn source_and_package_inactive_registration_candidates_close_actual_native_lifet
                         workflow_bindings: None,
                     },
                     budget,
-                    cancel,
+                    &mut crate::route::TestRoot::with_cancel(cancel).exec(),
                     NativeJoinLocus {
                         source: NativeJoinLocusSource::PreparationOutput(0),
                         form: "recording-inactive-candidate-input",
@@ -590,7 +593,7 @@ fn source_and_package_pending_candidate_keeps_real_successful_attempt_and_live_t
             budget,
             selector,
             &steps,
-            cancel,
+            &mut crate::route::TestRoot::with_cancel(cancel).exec(),
             |prefix| {
                 let state = prefix.checkpoint(4).unwrap();
                 let instance = system.recording_instances(state).next().unwrap();
@@ -628,7 +631,7 @@ fn source_and_package_pending_candidate_keeps_real_successful_attempt_and_live_t
                 workflow_bindings: None,
             },
             budget,
-            cancel,
+            &mut crate::route::TestRoot::with_cancel(cancel).exec(),
             NativeJoinLocus {
                 source: NativeJoinLocusSource::PreparationOutput(0),
                 form: "recording-pending-candidate-input",
@@ -712,7 +715,7 @@ fn source_and_package_retry_candidate_preserves_distinct_outcomes_and_replay_ind
                 workflow_bindings: None,
             },
             budget,
-            cancel,
+            &mut crate::route::TestRoot::with_cancel(cancel).exec(),
             NativeJoinLocus {
                 source: NativeJoinLocusSource::PreparationOutput(0),
                 form: "recording-retry-candidate-input",
@@ -880,7 +883,7 @@ fn source_and_package_mixed_candidates_prepare_complete_independent_oracles() {
                         workflow_bindings: None,
                     },
                     budget,
-                    cancel,
+                    &mut crate::route::TestRoot::with_cancel(cancel).exec(),
                     NativeJoinLocus {
                         source: NativeJoinLocusSource::PreparationOutput(0),
                         form: "recording-mixed-candidate-input",
@@ -964,7 +967,7 @@ fn source_and_package_recovery_candidates_preserve_authored_indices_and_real_pre
                     workflow_bindings: None,
                 },
                 budget,
-                cancel,
+                &mut crate::route::TestRoot::with_cancel(cancel).exec(),
                 NativeJoinLocus {
                     source: NativeJoinLocusSource::PreparationOutput(0),
                     form: "recording-candidate-input",

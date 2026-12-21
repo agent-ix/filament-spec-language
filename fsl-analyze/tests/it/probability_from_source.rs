@@ -873,7 +873,7 @@ fn probabilistic_witness_replays() {
             &witness.item,
             witness,
             &ExactProbLimits::default(),
-            &mut TestRoot::new().exec(),
+            &Cancel::new(),
         ),
         Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
     ));
@@ -1272,6 +1272,7 @@ fn probabilistic_on_each_product_preserves_multi_initial_keys() {
     let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(&ExactProbLimits::default());
     let root = TestRoot::with_cancel(&cancel);
     let mut exec = root.exec();
+    let item_exec = fsl_analyze::exact_probabilistic::ItemExec::new(root.exec(), limits.state_edge_visits);
     let fsl_analyze::analyze::OnEach::Holds { document } = fsl_analyze::analyze::on_each_outcome(
         &system,
         world.claim("E"),
@@ -1279,7 +1280,7 @@ fn probabilistic_on_each_product_preserves_multi_initial_keys() {
         limits,
         ExactProbLimits::default().max_witness_paths,
         &cancel,
-        &mut exec,
+        &item_exec,
     )
     .expect("the checked on-each claim settles") else {
         panic!("the nonempty on-each proof holds");
@@ -1335,12 +1336,12 @@ fn probabilistic_on_each_product_preserves_multi_initial_keys() {
     };
     let product_key = |instance: &str, phase| {
         let reference = reference(instance);
-        fsl_replay::activated_product_key(
+        fsl_replay::activated_product_key_with_budget(
             &model_product,
             &reference,
             phase,
-            fsl_replay::ProbabilityDocumentIoLimits::default(),
-            &mut root.exec(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &exec,
         )
         .expect("the product key is canonical")
     };
@@ -1393,7 +1394,7 @@ fn probabilistic_on_each_product_preserves_multi_initial_keys() {
     assert!(matches!(
         world
             .checker()
-            .check_document(claims, &item, &document, limits, &mut exec),
+            .check_document(claims, &item, &document, limits, &cancel),
         Ok(fsl_replay::ExactProbabilityCertificateCheck::Accepted(_))
     ));
 
@@ -3180,13 +3181,13 @@ fn on_each_optimum_refutation_rejects_changed_certificate_values_and_identity() 
     );
     let checker = world.checker();
     let outcome = checker
-        .on_each_outcome(claims, &item, limits, 64, &mut TestRoot::new().exec())
+        .on_each_outcome(claims, &item, limits, 64, &Cancel::new())
         .expect("the missed optimum produces refutation evidence");
     let fsl_replay::OnEachOutcome::Fails { mut evidence } = outcome else {
         panic!("24/25 strictly misses 97/100");
     };
     let replay = |evidence: &fsl_replay::ProbabilisticCounterexample| {
-        checker.replay_on_each_witness(claims, &item, evidence, limits, 64, &mut TestRoot::new().exec())
+        checker.replay_on_each_witness(claims, &item, evidence, limits, 64, &Cancel::new())
     };
     assert!(matches!(
         replay(&evidence),
@@ -3276,13 +3277,13 @@ fn on_each_optimum_refutation_rejects_changed_certificate_values_and_identity() 
 
     let equal_item = claim_identity(world.claim("Equal")).expect("equality claim identity");
     let equal_outcome = checker
-        .on_each_outcome(claims, &equal_item, limits, 64, &mut TestRoot::new().exec())
+        .on_each_outcome(claims, &equal_item, limits, 64, &Cancel::new())
         .expect("equality has an optimum document");
     let fsl_replay::OnEachOutcome::Holds { document } = equal_outcome else {
         panic!("the exact minimum equals 24/25");
     };
     assert!(matches!(
-        checker.check_document(claims, &equal_item, &document, limits, &mut TestRoot::new().exec()),
+        checker.check_document(claims, &equal_item, &document, limits, &Cancel::new()),
         Ok(fsl_replay::ExactProbabilityCertificateCheck::Accepted(_))
     ));
     evidence.item = equal_item.clone();
@@ -3298,7 +3299,7 @@ fn on_each_optimum_refutation_rejects_changed_certificate_values_and_identity() 
                 &evidence,
                 limits,
                 64,
-                &mut TestRoot::new().exec()
+                &Cancel::new()
             ),
             Ok(fsl_replay::ProbabilityWitnessReplay::Parity)
         ),
@@ -3355,7 +3356,7 @@ fn on_each_optimum_selects_the_first_failing_instance_across_initial_states() {
     );
     let checker = world.checker();
     let outcome = checker
-        .on_each_outcome(claims, &item, limits, 64, &mut TestRoot::new().exec())
+        .on_each_outcome(claims, &item, limits, 64, &Cancel::new())
         .expect("the optimum construction covers both initial snapshots");
     let fsl_replay::OnEachOutcome::Fails { evidence } = outcome else {
         panic!("both messages miss the threshold in one initial snapshot");
@@ -3370,7 +3371,7 @@ fn on_each_optimum_selects_the_first_failing_instance_across_initial_states() {
         "m"
     );
     let replayed =
-        checker.replay_on_each_witness(claims, &item, &evidence, limits, 64, &mut TestRoot::new().exec());
+        checker.replay_on_each_witness(claims, &item, &evidence, limits, 64, &Cancel::new());
     assert!(
         matches!(
             &replayed,
@@ -3849,14 +3850,15 @@ fn on_each_names_the_first_failing_key_over_several_initial_states() {
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
     );
     let root = TestRoot::new();
+    let item_exec = fsl_analyze::exact_probabilistic::ItemExec::new(root.exec(), limits.state_edge_visits);
     let outcome = fsl_analyze::analyze::on_each_outcome(
         &system,
         claim,
         &item,
         limits,
         fsl_analyze::exact_probabilistic::ExactProbLimits::default().max_witness_paths,
-        &Cancel::new(),
-        &mut root.exec(),
+        root.bounds().cancel(),
+        &item_exec,
     )
     .expect("the checked on-each claim settles");
     let fsl_analyze::analyze::OnEach::Fails { evidence } = outcome else {
