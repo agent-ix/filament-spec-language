@@ -13,6 +13,16 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
+fn package_records(
+    identity: &str,
+    document: &fsl_semantics::model::intake::ModelPackageDocument,
+) -> Vec<fsl_semantics::model::domain_package::DomainPackageRecord> {
+    let fixture = FixtureContext::new();
+    fsl_semantics::model::intake::read_records(identity, document, fixture.bounds(), fixture.storage())
+        .expect("the fixture model read fits the execution context")
+        .expect("the admitted model document supplies its records")
+}
+
 /// FR-710-AC-1's model unit.
 const SHOP: &str = "language \"ix:native\" edition \"1-draft\";
 domain \"example/shop\";
@@ -374,7 +384,7 @@ fn systems_source_compiles_to_the_same_checked_package_as_its_document() {
             fsl_foundation::IntakeLimits::default(),
         )
         .unwrap();
-        let records = fsl_semantics::model::intake::read_records("test/plant", &admitted).unwrap();
+        let records = package_records("test/plant", &admitted);
         assert_eq!(
             records
                 .iter()
@@ -1086,8 +1096,7 @@ object Cell { relationship owns: Cell [0, 2] inverse ownedBy [0, 2]; }
         fsl_foundation::IntakeLimits::default(),
     )
     .expect("the relationship admits before any source selects it");
-    let records =
-        fsl_semantics::model::intake::read_records("test/relationship-export", &admitted).unwrap();
+    let records = package_records("test/relationship-export", &admitted);
     assert!(records.iter().any(|record| matches!(record,
         fsl_semantics::model::domain_package::DomainPackageRecord::Relationship(relationship)
             if relationship.key.node == canonical
@@ -1489,9 +1498,7 @@ fn canonical_relationship_name_is_independent_of_roles_and_hyphenated_boundaries
             fsl_foundation::IntakeLimits::default(),
         )
         .expect("independent navigation roles and the complete canonical boundaries admit");
-        let records =
-            fsl_semantics::model::intake::read_records("test/relationship-export", &admitted)
-                .unwrap();
+        let records = package_records("test/relationship-export", &admitted);
         let relationship =
             records
                 .iter()

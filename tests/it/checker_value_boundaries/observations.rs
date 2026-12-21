@@ -68,8 +68,12 @@ fn model() -> Value {
 
 fn checked(body: &str) -> (CheckedUnit, ModelPackageInput) {
     let bytes = serde_json::to_vec(&model()).unwrap();
-    let packages =
-        fsl_model_intake::package_input([bytes.as_slice()]).expect("original model carrier admits");
+    let packages = fsl_model_intake::package_input(
+        [bytes.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("original model carrier admits");
     let source = format!("{HEADER}model M = {:?};\n{body}", fields::PACKAGE);
     let checked = crate::support::front_end::checked(
         SourceIdentity::new("boundary-tests", "original:parcel-model"),
@@ -202,7 +206,12 @@ fn nested_record_shape_defects_do_not_admit_partial_field_values() {
 fn presence_comes_from_optional_field_and_not_sequence_cardinality() {
     checked("invariant Approved using v on M::Parcel at current { present(self.approved) implies (value(self.approved) = false) }");
     let bytes = serde_json::to_vec(&model()).unwrap();
-    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [bytes.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     for expression in ["present(self.flags)", "value(self.approved) = false"] {
         let source = format!("{HEADER}model M = {:?}; invariant Bad using v on M::Parcel at current {{ {expression} }}",fields::PACKAGE);
         let error = crate::support::front_end::checked(
@@ -227,7 +236,12 @@ fn presence_comes_from_optional_field_and_not_sequence_cardinality() {
 fn scalar_expressions_cannot_replace_a_boolean_clause() {
     checked("invariant BooleanRoot using v on M::Parcel at current { self.count = self.count }");
     let bytes = serde_json::to_vec(&model()).unwrap();
-    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [bytes.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     for expression in ["self.count", "self.envelope"] {
         let source = format!("{HEADER}model M = {:?}; invariant Bad using v on M::Parcel at current {{ {expression} }}",fields::PACKAGE);
         let error = crate::support::front_end::checked(

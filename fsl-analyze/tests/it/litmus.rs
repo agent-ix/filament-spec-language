@@ -758,8 +758,11 @@ pub(crate) fn field(state: &ModelSimState, population: &str, object: &str, field
         .get(&key(&format!("{owner}/{field}")))
         .map(|value| value.as_ref())
     {
-        Some(Value::Integer(value)) => value.fixture_to_string().parse().expect("a small value"),
-        other => panic!("{object}.{field} is not an integer: {other:?}"),
+        Some(value) => match &**value {
+            Value::Integer(value) => value.fixture_to_string().parse().expect("a small value"),
+            other => panic!("{object}.{field} is not an integer: {other:?}"),
+        },
+        other => panic!("{object}.{field} is missing: {other:?}"),
     }
 }
 

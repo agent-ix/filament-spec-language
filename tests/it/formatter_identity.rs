@@ -556,6 +556,8 @@ fn protocol_attempt_identity(declarations: &str) {
             forms,
             vec![protocol_attempt_fixture::m_actor_model()],
             Vec::new(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
         )
         .expect("the actual original SelectedModel resolves the protocol");
         let graph = declarations
@@ -598,7 +600,8 @@ fn private_protocol_shared_binder_keeps_format_identity() {
 #[trace("FR-003-AC-9")]
 #[test]
 fn private_protocol_named_contract_keeps_format_identity() {
-    let source = include_str!("../../fsl-semantics-check/src/check/protocol_clause/tests/attempts.rs");
+    let source =
+        include_str!("../../fsl-semantics-check/src/check/protocol_clause/tests/attempts.rs");
     let template = function_literal(
         source,
         "an_empty_contracts_list_binds_with_no_refusal",
@@ -1262,6 +1265,8 @@ fn ieee_fixture_identity(text: &str) {
             built,
             Vec::new(),
             Vec::new(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
         )
         .unwrap();
         let definition = DefinitionRole::IeeeProfile.reference();
@@ -1399,7 +1404,12 @@ fn emitter_authored_units_keep_format_identity() {
     let field = source_literal(fixture, "FIELD_ACCESS");
     let equality = source_literal(fixture, "CONFORMING_EQUALITY");
     let document = include_bytes!("../fixtures/spine-model.semantic-ir.json");
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     for removed in [
         &[field.as_str(), equality.as_str()][..],
         &[field.as_str()][..],
@@ -1884,6 +1894,8 @@ fn longest_admitted_and_chain_keeps_format_identity() {
             forms,
             Vec::new(),
             Vec::new(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
         )
         .is_ok()
     };
@@ -1909,8 +1921,14 @@ fn replay_execute_generators_keep_format_identity() {
     for (owner, function) in [
         (REPLAY_EXECUTION, "proved"),
         (fixture, "parity_unit"),
-        (fixture, "tc_166_case_variant_function_names_select_distinct_declarations"),
-        (fixture, "tc_913_a_u64_field_model_recompiles_to_its_package"),
+        (
+            fixture,
+            "tc_166_case_variant_function_names_select_distinct_declarations",
+        ),
+        (
+            fixture,
+            "tc_913_a_u64_field_model_recompiles_to_its_package",
+        ),
     ] {
         let source = fixture_text(
             function_literal(owner, function, "language "),
@@ -1962,7 +1980,12 @@ fn replay_composite_and_model_units_keep_format_identity() {
         "{header}function t using v(b: Boolean): Boolean pure {{ b }}\n"
     ));
     let document = include_bytes!("../fixtures/spine-model.semantic-ir.json");
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     let body = function_literal(
         fixture,
         "tc_906_a_reference_replays_by_identity_and_a_dereference_completes_no_value",
@@ -2302,7 +2325,12 @@ fn compile_facade_authored_units_keep_format_identity() {
         plain_fixture(&format!("{header}{}", source_literal(fixture, constant)));
     }
     let document = include_bytes!("../fixtures/spine-model.semantic-ir.json");
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     let source = fixture_text(
         function_literal(
             fixture,
@@ -2337,7 +2365,12 @@ fn admission_corpus_authored_units_keep_format_identity() {
         ));
     }
     let document = include_bytes!("../fixtures/systems-interface.semantic-ir.json");
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     let source = fixture_text(
         format!(
             "{}{}",
@@ -2374,7 +2407,12 @@ fn package_dependent_library_keeps_format_identity() {
         SourceIdentity::new("a", "geometry"),
         "geometry.native",
         source.as_bytes(),
-        &fsl_model_intake::package_input([document.as_slice()]).unwrap(),
+        &fsl_model_intake::package_input(
+            [document.as_slice()],
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .unwrap(),
         &DependencyInput::default(),
     )
     .expect("the reached library checks under its original selected model");
@@ -2450,7 +2488,12 @@ fn wide_integer_fixture_units_keep_checked_identity() {
 fn checked_file_fixtures_keep_package_identity_and_second_pass_bytes() {
     let spine_model = crate::support::spine_model::unit();
     let document = include_bytes!("../fixtures/spine-model.semantic-ir.json");
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     for (name, bytes) in [
         (
             "spine-compile.native",
@@ -2485,9 +2528,11 @@ fn generated_config_version_unit_keeps_checked_identity() {
         crate::support::config_version_spine::spine::unit_identity(),
         "config-version.native",
         source.as_bytes(),
-        &fsl_model_intake::package_input([
-            crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes(),
-        ])
+        &fsl_model_intake::package_input(
+            [crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes()],
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
         .unwrap(),
         &DependencyInput::default(),
     )

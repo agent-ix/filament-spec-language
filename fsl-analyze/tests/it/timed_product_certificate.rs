@@ -299,10 +299,11 @@ pub(crate) fn refuted_ratio_value(record: &AnalyzeRecord) -> Rational {
     // separate value row and is not the path-set probability mass.
     assert_eq!(replayed.mass(), Some(&ratio(1, 1)));
     let evidence = replayed.found.evidence();
+    let root = crate::route::TestRoot::new();
     let document = fsl_replay::read_reset_long_run_probability_certificate(
         evidence.subsystem.as_ref().expect("subsystem").as_bytes(),
         limits(),
-        &mut crate::route::TestRoot::new().exec(),
+        root.bounds().cancel(),
     )
     .expect("the reproduced typed certificate");
     document
@@ -377,7 +378,7 @@ fn check_over_under(
             edges: 65_536,
             ..limits()
         },
-        &mut root.exec(),
+        root.bounds().cancel(),
     )
 }
 
@@ -894,7 +895,7 @@ fn workload_infinite_mean_checker_keeps_mixed_shapes_on_the_region_route() {
             .expect("the source claim retains its certificate");
         let root = crate::route::TestRoot::new();
         let mut exec = root.exec();
-        let mut typed = fsl_replay::read_probability_certificate(source_bytes, limits(), &mut exec)
+        let mut typed = fsl_replay::read_probability_certificate(source_bytes, limits(), root.bounds().cancel())
             .expect("source certificate parses");
         let target_claim =
             crate::claims::claim_ref(target_world.package.checker_record(), "MeanTime");
@@ -1177,8 +1178,7 @@ fn cap_two_no_operation_oracle_replays_finite_lower_certificate() {
         .expect("the witness carries its finite Lower subsystem")
         .as_bytes();
     let root = crate::route::TestRoot::new();
-    let decoded =
-        fsl_replay::read_value_bounds_probability_proof_document(lower, limits(), &mut root.exec())
+        fsl_replay::read_value_bounds_probability_proof_document(lower, limits(), root.bounds().cancel())
             .expect("the witness retains its admitted Lower document");
     assert_eq!(decoded.side, fsl_replay::SubsystemBoundKind::Lower);
     assert_eq!(
@@ -3052,7 +3052,7 @@ fn a_timed_deadline_past_the_rational_budget_proves_with_value_bounds() {
             bytes.expect("the record carries the document"),
             role,
             fsl_replay::ProbabilityDocumentLimits::for_interval(&request_limits),
-            &mut crate::route::TestRoot::new().exec(),
+            crate::route::TestRoot::new().bounds().cancel(),
         );
         assert!(
             matches!(checked, Ok(ExactProbabilityCertificateCheck::Accepted(_))),
