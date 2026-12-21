@@ -27,7 +27,6 @@ use filament_checked::model::task::Workload;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, ObjectReference, Rational};
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, PredicateReading};
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
@@ -52,14 +51,14 @@ pub(super) const MAX_RANK: u64 = 9_007_199_254_740_991;
 pub(super) struct Cx<'a> {
     pub(super) limits: ProbabilityDocumentLimits,
     pub(super) identity: IdentityLimits,
-    pub(super) exec: &'a ItemExec<'a>,
+    pub(super) exec: &'a mut ItemExec<'a>,
     pub(super) storage: u64,
 }
 
 impl<'a> Cx<'a> {
     /// Spend the item's execution context (FR-203-AC-29).
     #[implements("FR-203-AC-29")]
-    pub(super) fn new(limits: ProbabilityDocumentLimits, exec: &'a ItemExec<'a>) -> Self {
+    pub(super) fn new(limits: ProbabilityDocumentLimits, exec: &'a mut ItemExec<'a>) -> Self {
         Self {
             limits,
             identity: IdentityLimits::default(),
@@ -70,15 +69,13 @@ impl<'a> Cx<'a> {
 
     pub(super) fn with_scope<T>(
         &mut self,
-        operation: impl FnOnce(&ItemExec<'a>, &mut Scope<'_, 'a>) -> T,
+        operation: impl FnOnce(&mut Scope<'_, 'a>) -> T,
     ) -> T {
-        let mut context = self.exec.ctx_mut();
         let mut scope = Scope {
             item: self.exec,
-            exec: &mut *context,
             storage: &mut self.storage,
         };
-        operation(self.exec, &mut scope)
+        operation(&mut scope)
     }
 
     pub(super) fn tick(&mut self) -> Result<(), ProbabilityDocumentError> {
@@ -124,7 +121,7 @@ fn probability_proof_document<'a>(
     item: &ObligationIdentity,
     certificate: &ExactProbabilityCertificate,
     limits: ProbabilityDocumentLimits,
-    exec: &'a ItemExec<'a>,
+    exec: &'a mut ItemExec<'a>,
 ) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
     let mut cx = Cx::new(limits, exec);
     probability_proof_document_with_infinite_values(system, claim, item, certificate, &[], &mut cx)
@@ -167,7 +164,7 @@ fn cyclic_mdp_proof_document<'a>(
     item: &ObligationIdentity,
     certificate: &ExactProbabilityCertificate,
     limits: ProbabilityDocumentLimits,
-    exec: &'a ItemExec<'a>,
+    exec: &'a mut ItemExec<'a>,
 ) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
     poll(exec.cancel())?;
     if !matches!(
@@ -425,7 +422,7 @@ impl Reading for Keys<'_, '_> {
         binding: Option<&ObjectReference>,
     ) -> Result<Vec<u8>, ProbabilityDocumentError> {
         poll(self.cancel)?;
-        let exec: &EvalContext<'_> = scope.exec;
+        let exec = scope.item.ctx();
         let key = (|| {
             let raw = self
                 .system
@@ -515,10 +512,8 @@ pub(super) fn graph(
         capture: ask.capture.then(BTreeMap::new),
     };
     let cancel = cx.exec.cancel();
-    let mut context = cx.exec.ctx_mut();
     let mut scope = Scope {
         item: cx.exec,
-        exec: &mut *context,
         storage: &mut cx.storage,
     };
     let built = model_graph::build(system, question, &mut reading, &mut scope, cancel)
@@ -739,7 +734,7 @@ fn heights(
 ) -> Result<BTreeMap<Vec<u8>, u64>, ProbabilityDocumentError> {
     let mut ranks = BTreeMap::new();
     let zero = rational(0, cx)?;
-    for label in model_graph::topological_order(graph, cx.exec.cancel())?
+    for label in model_graph::topological_order(graph, cx.exec)?
         .into_iter()
         .rev()
     {
@@ -894,7 +889,7 @@ pub(super) fn subject(
                 return Err(ProbabilityDocumentError::Unsupported);
             }
             let (limits, cancel, identity) = (cx.limits, cx.exec.cancel(), cx.identity);
-            let found = cx.with_scope(|item, scope| {
+            let found = cx.with_scope(|scope| {
                 reward_admission::reward_subject(
                     system,
                     claim,
@@ -905,7 +900,6 @@ pub(super) fn subject(
                     },
                     limits,
                     cancel,
-                    item,
                     identity,
                     scope,
                     expand,
@@ -990,7 +984,7 @@ pub(super) fn subject(
                 },
                 cx,
             )?;
-            model_graph::topological_order(&graph, cx.exec.cancel())?;
+            model_graph::topological_order(&graph, cx.exec)?;
             Ok(plain(graph, None))
         }
         _ => Err(ProbabilityDocumentError::Unsupported),
@@ -1032,8 +1026,8 @@ fn chain_eventual(
     }
     stop_at_targets(&mut graph, cx)?;
     let (limits, cancel) = (cx.limits, cx.exec.cancel());
-    let ranks = cx.with_scope(|item, scope| {
-        reward_admission::progress_ranks(&graph, limits, cancel, item, scope)
+    let ranks = cx.with_scope(|scope| {
+        reward_admission::progress_ranks(&graph, limits, cancel, scope)
     })?;
     Ok((graph, ranks))
 }
@@ -1147,7 +1141,7 @@ fn acyclic_state_events(
         },
         cx,
     )?;
-    model_graph::topological_order(&whole, cx.exec.cancel())?;
+    model_graph::topological_order(&whole, cx.exec)?;
     let mut failures = Vec::new();
     classify(
         &mut whole,
@@ -1327,8 +1321,8 @@ pub(super) fn state_classes(
         None
     } else {
         let (limits, cancel) = (cx.limits, cx.exec.cancel());
-        Some(cx.with_scope(|item, scope| {
-            reward_admission::progress_ranks(&graph, limits, cancel, item, scope)
+        Some(cx.with_scope(|scope| {
+            reward_admission::progress_ranks(&graph, limits, cancel, scope)
         })?)
     };
     Ok(StateClasses {
@@ -1571,7 +1565,7 @@ pub(super) fn bounded_proof_document<'a>(
     binding: Option<&ObjectReference>,
     certificate: &ExactProbabilityCertificate,
     limits: ProbabilityDocumentLimits,
-    exec: &'a ItemExec<'a>,
+    exec: &'a mut ItemExec<'a>,
 ) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
     use crate::exact_probabilistic::{FormulaState, MonitorState, MonitorVerdict};
     let mut cx = Cx::new(limits, exec);

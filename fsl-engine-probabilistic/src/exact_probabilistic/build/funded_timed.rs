@@ -4,9 +4,9 @@
 use super::*;
 
 #[implements("FR-125-AC-9", "FR-230-AC-78")]
-pub(super) fn build_configured<'i, N: ProbabilityOperations>(
+pub(super) fn build_configured<N: ProbabilityOperations>(
     request: ProductRequest<'_>,
-    item: &'i ItemExec<'i>,
+    item: &mut ItemExec<'_>,
     cancel: &Cancel,
     key_policy: Option<&KeyPolicy>,
     region: Option<bool>,

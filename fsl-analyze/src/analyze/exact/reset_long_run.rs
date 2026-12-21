@@ -29,7 +29,7 @@ use document::document;
 pub(super) fn run<'i>(
     request: ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &'i ItemExec<'i>,
+    exec: &'i mut ItemExec<'i>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
@@ -85,8 +85,7 @@ pub(super) fn run<'i>(
         &timed,
         claim.subject(),
         accounting::timed_model(accounting, &limits),
-        cancel,
-        exec,
+        candidate.admission(),
         candidate::NativeProbabilityOperations,
     ) {
         Ok(source) => source,
@@ -163,7 +162,7 @@ pub(super) fn run<'i>(
             let reading = system.state_predicates(
                 &state.model,
                 &[(predicate, reference.as_ref())],
-                &mut exec.ctx_mut(),
+                exec.ctx_mut(),
             );
             match reading {
                 Ok(readings) => match readings.first() {
@@ -607,7 +606,7 @@ fn product_key(
     state: usize,
     stage: Stage<'_>,
     candidate: &mut CandidateBudget<'_, '_>,
-    exec: &ItemExec<'_>,
+    exec: &mut ItemExec<'_>,
 ) -> Result<ProbabilityProductKey, BuildError> {
     let root = &source.states[state];
     let mut pending = None;
@@ -643,7 +642,7 @@ fn product_key(
                     &choice.scheduled,
                     &draw.random,
                     candidate.identity,
-                    &mut exec.ctx_mut(),
+                    exec.ctx_mut(),
                 );
                 let bytes =
                     pending_key.map_err(|error| candidate::key_refusal(&exec.ctx(), error))?;

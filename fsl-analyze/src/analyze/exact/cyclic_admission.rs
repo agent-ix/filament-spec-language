@@ -54,7 +54,7 @@ pub fn admit_cyclic_eventual_subject(
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &ItemExec<'_>,
+    exec: &mut ItemExec<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
     admit_cyclic_eventual_subject_with_identity(
         system,
@@ -77,7 +77,7 @@ pub fn admit_cyclic_eventual_subject_with_identity(
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &ItemExec<'_>,
+    exec: &mut ItemExec<'_>,
     identity: IdentityLimits,
 ) -> Result<(), ProbabilityDocumentError> {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
@@ -92,10 +92,8 @@ pub fn admit_cyclic_eventual_subject_with_identity(
         return Err(ProbabilityDocumentError::Unsupported);
     }
     let mut storage = 0_u64;
-    let mut context = exec.ctx_mut();
     let mut scope = Scope {
         item: exec,
-        exec: &mut context,
         storage: &mut storage,
     };
     let predicate = match &claim.form() {
@@ -105,12 +103,12 @@ pub fn admit_cyclic_eventual_subject_with_identity(
         } => predicate,
         ProbForm::ExpectedReward { .. } => {
             return super::reward_admission::admit_cyclic_dtmc_reward_subject(
-                system, claim, limits, cancel, exec, identity, &mut scope,
+                system, claim, limits, cancel, identity, &mut scope,
             );
         }
         _ => return Err(ProbabilityDocumentError::Unsupported),
     };
-    let binding = super::claim_subject::claim_binding(system, claim, exec)
+    let binding = super::claim_subject::claim_binding(system, claim, scope.item)
         .map_err(super::reward_admission::claim_subject_error)?;
     let reference = binding.as_ref().map(|bound| &bound.reference);
     let workload = super::claim_subject::claim_workload(system, claim)
@@ -205,7 +203,7 @@ impl Reading for FullKeys<'_, '_> {
         binding: Option<&ObjectReference>,
     ) -> Result<Vec<u8>, ProbabilityDocumentError> {
         poll(self.cancel)?;
-        let exec: &EvalContext<'_> = scope.exec;
+        let exec = scope.item.ctx();
         let key = self
             .system
             .state_key_bytes_with_budget(state, self.identity, exec)

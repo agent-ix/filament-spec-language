@@ -100,7 +100,7 @@ fn private_clause_source_generators_keep_format_identity() {
             &DependencyInput::default(),
             SpineLimits::default(),
         )
-        .unwrap_or_else(|refusal| panic!("{path}: original fixture refuses: {refusal:?}"));
+        .unwrap_or_else(|failure| std::panic::panic_any(failure));
     }
 }
 
@@ -2535,7 +2535,7 @@ fn config_version_compiled() -> ComposedUnit {
         &DependencyInput::default(),
         SpineLimits::default(),
     )
-    .unwrap_or_else(|refusal| panic!("compile refused: {refusal:?}"))
+    .unwrap_or_else(|failure| std::panic::panic_any(failure))
 }
 
 /// `node`'s body, expecting a `filament.op.state.clause` application, and the
@@ -3636,7 +3636,7 @@ fn compile_config_version_unit(
         &DependencyInput::default(),
         SpineLimits::default(),
     )
-    .unwrap_or_else(|refusal| panic!("compile refused: {refusal:?}\n{unit}"))
+    .unwrap_or_else(|failure| std::panic::panic_any(failure))
 }
 
 /// `unit` with its one occurrence of `from` replaced by `to`.

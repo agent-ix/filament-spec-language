@@ -53,16 +53,16 @@ fn unit(
 fn compile(
     profiles: &[(&str, &str)],
     declarations: &str,
-) -> (String, Result<ComposedUnit, Box<CompileRefusal>>) {
+) -> (String, Result<ComposedUnit, crate::composition_fixture::ComposeFailure>) {
     let (unit, packages) = unit(profiles, declarations);
-    let compiled = compile_result(crate::composition_fixture::compose(
+    let compiled = crate::composition_fixture::compose(
         source(),
         "layers.native",
         unit.as_bytes(),
         &packages,
         &DependencyInput::default(),
         SpineLimits::default(),
-    ));
+    );
     (unit, compiled)
 }
 
@@ -83,7 +83,11 @@ fn layer_refusal(
     declarations: &str,
 ) -> (CompileRefusal, AssemblyError, String) {
     let (unit, compiled) = compile(profiles, declarations);
-    let refusal = *compiled.expect_err("the layer refuses the form");
+    let refusal = match compiled {
+        Err(crate::composition_fixture::ComposeFailure::Compile(refusal)) => *refusal,
+        Err(failure) => std::panic::panic_any(failure),
+        Ok(_) => panic!("the layer refuses the form"),
+    };
     let CompileRefusal::Assembly { refusal: found, .. } = &refusal else {
         panic!("an assembly refusal, not {refusal:?}");
     };
@@ -464,7 +468,7 @@ fn every_form_under(identity: &str) {
             };
         let (unit, compiled) = compile(&[("v", identity), ("w", VALUE)], &declarations);
         let found: Vec<AssemblyError> = match compiled {
-            Err(refusal) => match *refusal {
+            Err(crate::composition_fixture::ComposeFailure::Compile(refusal)) => match *refusal {
                 CompileRefusal::Assembly { refusal } => refusal
                     .errors()
                     .filter(|&error| {
@@ -474,6 +478,7 @@ fn every_form_under(identity: &str) {
                     .collect(),
                 _ => Vec::new(),
             },
+            Err(failure) => std::panic::panic_any(failure),
             Ok(_) => Vec::new(),
         };
         let context = format!("{} under {identity}", case.name);

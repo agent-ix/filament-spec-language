@@ -76,6 +76,9 @@ pub fn model_behaviours<B>(
                 Err(end) => return Ok(end),
             };
             while let Some(frame) = frames.last_mut() {
+                if let Err(stop) = ctx.bounds().poll() {
+                    return Ok(BehavioursEnd::Stopped(stopped(stop)));
+                }
                 let Some(next) = frame.next() else {
                     frames.pop();
                     path.pop();

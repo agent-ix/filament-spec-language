@@ -264,7 +264,13 @@ impl TimedSystem<'_, '_> {
                     .clock(holder.clock)
                     .ok_or_else(|| stop(BROKEN))?;
                 visit(Some(policy))?;
-                let arity = clock.slots().count();
+                let mut arity = 0usize;
+                for _ in clock.slots() {
+                    policy.poll()?;
+                    arity = arity
+                        .checked_add(1)
+                        .ok_or_else(|| policy.fail(ModelKeyError::SizeOverflow))?;
+                }
                 let mut tuples = Vec::new();
                 self.nested_slots(holder, state.state(), policy, |slots| {
                     if slots.len() != arity {
@@ -274,6 +280,7 @@ impl TimedSystem<'_, '_> {
                     let mut tuple = Vec::new();
                     reserve(Some(policy), &mut tuple, slots.len())?;
                     for slot in slots {
+                        policy.poll()?;
                         tuple.push(
                             u64::try_from(*slot)
                                 .map_err(|_| policy.fail(ModelKeyError::SizeOverflow))?,

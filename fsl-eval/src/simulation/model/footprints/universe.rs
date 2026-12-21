@@ -49,10 +49,116 @@ impl From<ModelKeyError> for UniverseError {
     }
 }
 
+/// Stable in-place merge sort with a caller-owned cancellation poll.
+///
+/// Binary cuts and rotations keep auxiliary storage constant while preserving
+/// the left-before-right order of equal values.
+fn stable_sort_by<T, E>(
+    values: &mut [T],
+    mut compare: impl FnMut(&T, &T) -> Result<Ordering, E>,
+    mut poll: impl FnMut() -> Result<(), E>,
+) -> Result<(), E> {
+    fn reverse<T, E>(
+        values: &mut [T],
+        mut first: usize,
+        mut last: usize,
+        poll: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<(), E> {
+        while first < last {
+            last -= 1;
+            if first >= last {
+                break;
+            }
+            poll()?;
+            values.swap(first, last);
+            first += 1;
+        }
+        Ok(())
+    }
+
+    fn merge<T, E>(
+        values: &mut [T],
+        first: usize,
+        middle: usize,
+        last: usize,
+        compare: &mut impl FnMut(&T, &T) -> Result<Ordering, E>,
+        poll: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<(), E> {
+        if first == middle || middle == last {
+            return Ok(());
+        }
+        if last - first == 2 {
+            poll()?;
+            if compare(&values[middle], &values[first])?.is_lt() {
+                values.swap(first, middle);
+            }
+            return Ok(());
+        }
+
+        let (first_cut, second_cut) = if middle - first > last - middle {
+            let first_cut = first + (middle - first) / 2;
+            let mut low = middle;
+            let mut high = last;
+            while low < high {
+                poll()?;
+                let candidate = low + (high - low) / 2;
+                if compare(&values[candidate], &values[first_cut])?.is_lt() {
+                    low = candidate + 1;
+                } else {
+                    high = candidate;
+                }
+            }
+            (first_cut, low)
+        } else {
+            let second_cut = middle + (last - middle) / 2;
+            let mut low = first;
+            let mut high = middle;
+            while low < high {
+                poll()?;
+                let candidate = low + (high - low) / 2;
+                if !compare(&values[second_cut], &values[candidate])?.is_lt() {
+                    low = candidate + 1;
+                } else {
+                    high = candidate;
+                }
+            }
+            (low, second_cut)
+        };
+
+        let new_middle = first_cut + (second_cut - middle);
+        reverse(values, first_cut, middle, poll)?;
+        reverse(values, middle, second_cut, poll)?;
+        reverse(values, first_cut, second_cut, poll)?;
+        merge(values, first, first_cut, new_middle, compare, poll)?;
+        merge(values, new_middle, second_cut, last, compare, poll)
+    }
+
+    fn sort<T, E>(
+        values: &mut [T],
+        first: usize,
+        last: usize,
+        compare: &mut impl FnMut(&T, &T) -> Result<Ordering, E>,
+        poll: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<(), E> {
+        if last - first < 2 {
+            return Ok(());
+        }
+        poll()?;
+        let middle = first + (last - first) / 2;
+        sort(values, first, middle, compare, poll)?;
+        sort(values, middle, last, compare, poll)?;
+        merge(values, first, middle, last, compare, poll)
+    }
+
+    let len = values.len();
+    sort(values, 0, len, &mut compare, &mut poll)
+}
+
 /// Primitive policy for the same admitted population/instance rules.
 pub(in crate::simulation::model) trait Provision {
     type Error: From<NotSimulated>;
     type Keys<'key>;
+    fn poll(&self) -> Result<(), Self::Error>;
     fn new_keys<'key>(&self) -> Self::Keys<'key>;
     fn contains_key(&self, keys: &Self::Keys<'_>, key: &str) -> Result<bool, Self::Error>;
     fn insert_key<'key>(
@@ -69,7 +175,19 @@ pub(in crate::simulation::model) trait Provision {
         left: &DeclarationKey,
         right: &DeclarationKey,
     ) -> Result<bool, Self::Error> {
+        self.poll()?;
         Ok(left == right)
+    }
+    fn text_order(&self, left: &str, right: &str) -> Result<Ordering, Self::Error> {
+        for (left, right) in left.bytes().zip(right.bytes()) {
+            self.poll()?;
+            let order = left.cmp(&right);
+            if !order.is_eq() {
+                return Ok(order);
+            }
+        }
+        self.poll()?;
+        Ok(left.len().cmp(&right.len()))
     }
     fn conforms(
         &self,
@@ -80,8 +198,11 @@ pub(in crate::simulation::model) trait Provision {
     fn extent(&self, keys: &[&DeclarationKey], system: &ModelSystem<'_>)
         -> Result<(), Self::Error>;
     fn sort(&self, rows: &mut [(String, &DeclarationKey)]) -> Result<(), Self::Error> {
-        rows.sort_by(|left, right| left.0.cmp(&right.0));
-        Ok(())
+        stable_sort_by(
+            rows,
+            |left, right| self.text_order(&left.0, &right.0),
+            || self.poll(),
+        )
     }
     fn declaration(&self, key: &DeclarationKey) -> Result<DeclarationKey, Self::Error> {
         Ok(DeclarationKey {
@@ -100,10 +221,14 @@ pub(in crate::simulation::model) struct Legacy<'b> {
 impl Provision for Legacy<'_> {
     type Error = NotSimulated;
     type Keys<'key> = BTreeSet<&'key str>;
+    fn poll(&self) -> Result<(), Self::Error> {
+        self.bounds.poll().map_err(NotSimulated::from)
+    }
     fn new_keys<'key>(&self) -> Self::Keys<'key> {
         BTreeSet::new()
     }
     fn contains_key(&self, keys: &Self::Keys<'_>, key: &str) -> Result<bool, Self::Error> {
+        self.poll()?;
         Ok(keys.contains(key))
     }
     fn insert_key<'key>(
@@ -111,22 +236,26 @@ impl Provision for Legacy<'_> {
         keys: &mut Self::Keys<'key>,
         key: &'key str,
     ) -> Result<bool, Self::Error> {
+        self.poll()?;
         if BTreeSet::contains(keys, key) {
             return Ok(false);
         }
         Ok(keys.insert(key))
     }
     fn fixed(&self, _bytes: usize) -> Result<(), Self::Error> {
-        Ok(())
+        self.poll()
     }
     fn push<T>(&self, list: &mut Vec<T>, value: T) -> Result<(), Self::Error> {
+        self.poll()?;
         list.push(value);
         Ok(())
     }
     fn text(&self, value: &str) -> Result<String, Self::Error> {
+        self.poll()?;
         Ok(value.to_owned())
     }
     fn declaration_text(&self, key: &DeclarationKey) -> Result<String, Self::Error> {
+        self.poll()?;
         super::super::encode::declaration_text(key, filament_canonical::Limits::new(u64::MAX))
             .map_err(|_| extent_fault("population-identity-text"))
     }
@@ -203,12 +332,16 @@ impl<'value, 'owner> Paid<'value, 'owner> {
 impl Provision for Paid<'_, '_> {
     type Error = UniverseError;
     type Keys<'key> = Vec<&'key str>;
+    fn poll(&self) -> Result<(), Self::Error> {
+        Paid::poll(self)
+    }
     #[implements("FR-226-AC-13")]
     fn new_keys<'key>(&self) -> Self::Keys<'key> {
         Vec::new()
     }
     #[implements("FR-226-AC-13")]
     fn contains_key(&self, keys: &Self::Keys<'_>, key: &str) -> Result<bool, Self::Error> {
+        self.poll()?;
         Ok(keys.contains(&key))
     }
     #[implements("FR-226-AC-13")]
@@ -320,6 +453,7 @@ pub(in crate::simulation::model) fn overlaps<P: Provision>(
     provision: &P,
 ) -> Result<bool, P::Error> {
     for member in &population.member_types {
+        provision.poll()?;
         let Some(member) = system.model.type_identity(member) else {
             continue;
         };
@@ -340,6 +474,7 @@ pub(in crate::simulation::model) fn admitting<'model, P: Provision>(
 ) -> Result<Vec<(String, &'model DeclarationKey)>, P::Error> {
     let mut admitting = Vec::new();
     for population in &system.populations {
+        provision.poll()?;
         if admits(population)? {
             let text = provision.declaration_text(&population.key)?;
             provision.push(&mut admitting, (text, &population.key))?;
@@ -363,8 +498,10 @@ pub(in crate::simulation::model) fn conflict<P: Provision>(
     provision: &P,
 ) -> Result<Option<crate::simulation::ConflictingIdentity>, P::Error> {
     for ((_, key), records) in &system.split_identities {
+        provision.poll()?;
         let mut first: Option<&DeclarationKey> = None;
         for (population, object_type) in records {
+            provision.poll()?;
             if !among(population)? {
                 continue;
             }
@@ -395,6 +532,7 @@ pub(in crate::simulation::model) fn conflict_for<P: Provision>(
     }
     let mut overlapping = Vec::new();
     for population in &system.populations {
+        provision.poll()?;
         if overlaps(system, population, parameter, provision)? {
             provision.push(&mut overlapping, &population.key)?;
         }
@@ -576,6 +714,7 @@ pub(super) fn declaring(
     let build = || -> Result<_, UniverseError> {
         let mut objects = Vec::new();
         for (type_key, fields) in &system.fields {
+            budget.poll()?;
             let mut declared = false;
             for candidate in fields.iter() {
                 if budget.declarations_equal(&candidate.key, field)? {
@@ -604,9 +743,14 @@ pub(super) fn declaring(
                 budget.push(&mut objects, reference)?;
             }
         }
-        objects.sort();
+        stable_sort_by(
+            &mut objects,
+            |left, right| Ok(left.cmp(right)),
+            || budget.poll(),
+        )?;
         let mut unique = Vec::new();
         for object in objects {
+            budget.poll()?;
             if unique.last() == Some(&object) {
                 continue;
             }
@@ -726,7 +870,7 @@ impl<'input> ReferenceProvision<&'input EffectiveId> for RefCell<&mut Values<'_>
         index: &'index std::collections::BTreeMap<(filament_exact::UniverseId, String), T>,
         query: &Self::Query<'_>,
     ) -> Result<Option<&'index T>, Self::Error> {
-        Ok(identity_lookup(index, query.0, query.1))
+        identity_lookup(index, query.0, query.1, self)
     }
     #[implements("FR-125-AC-9", "FR-226-AC-13")]
     fn type_key<'model>(
@@ -767,16 +911,40 @@ fn identity_lookup<'index, T>(
     index: &'index std::collections::BTreeMap<(filament_exact::UniverseId, String), T>,
     universe: &filament_exact::UniverseId,
     key: &str,
-) -> Option<&'index T> {
+    values: &RefCell<&mut Values<'_>>,
+) -> Result<Option<&'index T>, ModelKeyExpansionError> {
     for ((candidate, candidate_key), value) in index {
-        match candidate
-            .cmp(universe)
-            .then_with(|| candidate_key.as_str().cmp(key))
-        {
+        let universe_order = {
+            let mut values = values.borrow_mut();
+            let order = values.node_order(candidate.root_type(), universe.root_type());
+            values.required(order)?
+        };
+        let order = if universe_order.is_eq() {
+            let mut order = Ordering::Equal;
+            for (left, right) in candidate_key.as_bytes().iter().zip(key.as_bytes()) {
+                let mut values = values.borrow_mut();
+                let polled = values.poll();
+                values.required(polled)?;
+                order = left.cmp(right);
+                if !order.is_eq() {
+                    break;
+                }
+            }
+            if order.is_eq() {
+                let mut values = values.borrow_mut();
+                let polled = values.poll();
+                values.required(polled)?;
+                order = candidate_key.len().cmp(&key.len());
+            }
+            order
+        } else {
+            universe_order
+        };
+        match order {
             Ordering::Less => {}
-            Ordering::Equal => return Some(value),
-            Ordering::Greater => return None,
+            Ordering::Equal => return Ok(Some(value)),
+            Ordering::Greater => return Ok(None),
         }
     }
-    None
+    Ok(None)
 }
