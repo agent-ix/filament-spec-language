@@ -5,7 +5,8 @@ use filament_contract_model::{
     CheckedBindingNameKind, CheckedNodeId, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm,
 };
 
-fn protocol_emission(model: &[u8]) -> fsl_package::Emission {
+fn protocol_emission(model: &[u8]) -> std::sync::Arc<fsl_package::Emission> {
+    with_route(|exec| {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use fsl_semantics::check::PackageDeclarations;
@@ -21,11 +22,18 @@ fn protocol_emission(model: &[u8]) -> fsl_package::Emission {
     .expect("protocol parses");
     let raw_source = parsed.source().reference().clone();
     let built = fsl_forms::build_unit(&parsed).expect("protocol forms build");
-    let models = fsl_model_intake::package_input([model]).expect("model intake");
+    let models = fsl_model_intake::package_input(
+        [model],
+        exec.bounds(),
+        exec.storage().budget(),
+    )
+    .expect("model intake");
     let selected = fsl_semantics::model::intake::admit_unit(
         &built.selections().models,
         &models,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        exec.bounds(),
+        exec.storage().budget(),
     )
     .expect("model selections admit");
     let graph = PackageDeclarations::assemble(
@@ -34,6 +42,8 @@ fn protocol_emission(model: &[u8]) -> fsl_package::Emission {
         built,
         selected,
         Vec::new(),
+        exec.bounds(),
+        exec.storage().budget(),
     )
     .expect("protocol assembles")
     .check(
@@ -97,6 +107,7 @@ fn protocol_emission(model: &[u8]) -> fsl_package::Emission {
         },
     )
     .expect("protocol package emits")
+    })
 }
 
 const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\

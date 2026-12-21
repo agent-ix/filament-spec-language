@@ -45,7 +45,7 @@ pub(super) fn details(cause: &RunCause) -> serde_json::Result<types::Details<'st
                 if let Some(locus) = limit.locus() {
                     fields.insert(
                         "locus".to_owned(),
-                        serde_json::to_value(fsl_replay::OutcomeLocus::from(locus))?,
+                        serde_json::to_value(fsl_replay::OutcomeLocus::from(locus.clone()))?,
                     );
                 }
                 types::Details::Object(fields)

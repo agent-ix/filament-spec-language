@@ -13,10 +13,16 @@ fn reference_snapshot_values_reuse_the_source_population_identity() {
     };
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
-    let packages = fsl_model_intake::package_input([include_bytes!(
-        "../../../../fsl-command/tests/fixtures/cli-contract/counter.semantic-ir.json"
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let mut ctx = test_ctx(&bounds);
+    let packages = fsl_model_intake::package_input(
+        [include_bytes!(
+            "../../../../fsl-command/tests/fixtures/cli-contract/counter.semantic-ir.json"
+        )
+        .as_slice()],
+        ctx.bounds(),
+        ctx.builder(),
     )
-    .as_slice()])
     .expect("the same counter model document admits");
     let source = b"language \"ix:native\" edition \"1-draft\";
 profile v = \"filament.value.complete/v1\";
@@ -40,6 +46,8 @@ invariant Bounded using m on Queue::Counter at current { self.value <= 2 }
         &unit.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        ctx.bounds(),
+        ctx.builder(),
     )
     .unwrap();
     let graph = fsl_semantics::PackageDeclarations::assemble(
@@ -48,6 +56,8 @@ invariant Bounded using m on Queue::Counter at current { self.value <= 2 }
         unit,
         models,
         Vec::new(),
+        ctx.bounds(),
+        ctx.builder(),
     )
     .unwrap()
     .check(
@@ -111,8 +121,10 @@ invariant Bounded using m on Queue::Counter at current { self.value <= 2 }
         false,
         &system,
         &[],
+        &ctx,
     )
     .unwrap();
+    let converted = converted.expect("the admitted reference is present");
     assert_eq!(
         converted["present"]["reference"]["population"],
         original["populations"][0]["population"]
@@ -176,15 +188,20 @@ fn a_tlc_enum_with_foreign_or_unexported_token_is_not_decoded() {
 #[trace("FSpec-FR-814")]
 fn enum_export_name_map_binds_each_case_to_its_variant_type() {
     let fixture = enum_replay_fixture();
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let ctx = test_ctx(&bounds);
     let type_node = fsl_semantics::model::key::model_declaration_key(
         "test/counter",
         "model",
         "variant_type",
         "ix://test/counter/State",
+        ctx.bounds(),
+        ctx.builder(),
     )
     .expect("the enum type has a model declaration key");
-    let type_node = fsl_foundation::node_wire::node_key_to_text(&type_node)
-        .expect("the enum type node has wire text");
+    let type_node =
+        fsl_foundation::node_wire::node_key_to_text(&type_node, ctx.bounds(), ctx.builder())
+            .expect("the enum type node has wire text");
     let actual = fixture.assembled.export()["name_map"]
         .as_array()
         .expect("the export has a name map")
@@ -193,15 +210,15 @@ fn enum_export_name_map_binds_each_case_to_its_variant_type() {
             (entry["binding"].as_str() == Some(type_node.as_str())).then_some(())?;
             let name = entry["name"].as_str()?;
             name.starts_with("e_")
-                .then(|| (name.to_owned(), type_node.clone()))
+                .then(|| (name.to_owned(), type_node.as_str().to_owned()))
         })
         .collect::<Vec<_>>();
 
     assert_eq!(
         actual,
         vec![
-            ("e_A".to_owned(), type_node.clone()),
-            ("e_B__A".to_owned(), type_node),
+            ("e_A".to_owned(), type_node.as_str().to_owned()),
+            ("e_B__A".to_owned(), type_node.as_str().to_owned()),
         ],
         "enum names are ordered and bound to their variant type declaration"
     );
@@ -266,7 +283,9 @@ fn enum_snapshot_values_require_exact_token_and_variant_type_binding() {
                 field.optional,
                 &system,
                 name_map,
-            ),
+                &ctx,
+            )
+            .expect("bounded enum decoding"),
             Some(json!({"variant":{"type":enum_type,"case":case}})),
             "{enum_type}::{case} decodes from its exact emitted token and binding"
         );
@@ -278,7 +297,9 @@ fn enum_snapshot_values_require_exact_token_and_variant_type_binding() {
             value_field.optional,
             &system,
             name_map,
-        ),
+            &ctx,
+        )
+        .expect("bounded enum decoding"),
         None,
         "e_B is foreign to State even though E_ exports it"
     );
@@ -289,7 +310,9 @@ fn enum_snapshot_values_require_exact_token_and_variant_type_binding() {
             value_field.optional,
             &system,
             name_map,
-        ),
+            &ctx,
+        )
+        .expect("bounded enum decoding"),
         None,
         "a token the exporter did not emit is refused"
     );
@@ -307,7 +330,9 @@ fn enum_snapshot_values_require_exact_token_and_variant_type_binding() {
             value_field.optional,
             &system,
             &duplicate_name,
-        ),
+            &ctx,
+        )
+        .expect("bounded enum decoding"),
         None,
         "duplicate exported bindings fail closed"
     );
@@ -333,6 +358,8 @@ temporal Bounded using paths over (q: Queue::Counter) clock \"model-steps\" on o
     let source_identity = fsl_foundation::SourceIdentity::new("test", "enum-replay");
     let cancel = filament_exact::Cancel::new();
     let limits = SpineLimits::default();
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let mut ctx = test_ctx(&bounds);
 
     let mut model: serde_json::Value = serde_json::from_slice(include_bytes!(
         "../../../../fsl-command/tests/fixtures/cli-contract/counter.semantic-ir.json"
@@ -400,8 +427,9 @@ temporal Bounded using paths over (q: Queue::Counter) clock \"model-steps\" on o
         .unwrap()
         .extend([enum_under_field, enum_plain_field]);
     let model_bytes = serde_json::to_vec(&model).expect("modified model serializes");
-    let packages = fsl_model_intake::package_input([model_bytes.as_slice()])
-        .expect("the enum model document admits");
+    let packages =
+        fsl_model_intake::package_input([model_bytes.as_slice()], ctx.bounds(), ctx.builder())
+            .expect("the enum model document admits");
 
     let parsed = parse(
         &ParseRequest {
@@ -414,9 +442,15 @@ temporal Bounded using paths over (q: Queue::Counter) clock \"model-steps\" on o
     )
     .expect("the temporal source parses")
     .into_value();
-    let selected = select(&parsed, &packages, limits.model, &cancel)
-        .expect("the enum model is selected")
-        .into_value();
+    let selected = select(
+        &parsed,
+        &packages,
+        limits.model,
+        ctx.bounds(),
+        ctx.builder(),
+    )
+    .expect("the enum model is selected")
+    .into_value();
     let checked = check(
         &parsed,
         UnitCheckOptions::new(
@@ -424,7 +458,8 @@ temporal Bounded using paths over (q: Queue::Counter) clock \"model-steps\" on o
             &selected,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            ctx.bounds(),
+            ctx.builder(),
         ),
     )
     .expect("the temporal source checks")
@@ -511,10 +546,17 @@ temporal Bounded using paths over (q: Queue::Counter) clock \"model-steps\" on o
         .first()
         .and_then(|population| population.member_types.first())
         .expect("the counter population has one object type");
-    let type_node = fsl_semantics::model::key::declaring_node_key(type_key, "test/counter")
-        .expect("the object type has a declaring node");
-    let type_node = fsl_foundation::node_wire::node_key_to_text(&type_node)
-        .expect("the object type node has wire text");
+    let type_node = fsl_semantics::model::key::declaring_node_key(
+        type_key,
+        "test/counter",
+        ctx.bounds(),
+        ctx.builder(),
+    )
+    .expect("the object type has a declaring node")
+    .expect("the member type has a declaring node");
+    let type_node =
+        fsl_foundation::node_wire::node_key_to_text(&type_node, ctx.bounds(), ctx.builder())
+            .expect("the object type node has wire text");
     let variable = name_map
         .iter()
         .find(|entry| {

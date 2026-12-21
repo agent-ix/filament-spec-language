@@ -274,17 +274,6 @@ impl super::AnalyzeExecution<'_> {
     }
 }
 
-/// Why the selected package has no readable node graph.
-#[derive(Debug, thiserror::Error)]
-pub(super) enum AnalyzeGraphError {
-    /// A source package did not emit completely.
-    #[error("no complete emission")]
-    NoEmission,
-    /// The package bytes hold no readable graph.
-    #[error(transparent)]
-    Graph(#[from] fsl_package_base::wire_id::WireGraphError),
-}
-
 /// Why an admitted operation could not supply bounded canonical meaning.
 #[derive(Debug, thiserror::Error)]
 pub enum AnalyzeMeaningError {
@@ -397,20 +386,24 @@ impl<'a> AnalyzeInputs<'a> {
     pub(super) fn wire_graph(
         &self,
         selected: &AnalyzeSelection<'_>,
-    ) -> Result<fsl_package_base::wire_id::WireGraph, AnalyzeGraphError> {
-        match &self.package {
+        ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> Result<fsl_package_base::wire_id::WireGraph, super::persisted::AnalyzeReadError> {
+        let bytes = match &self.package {
             Package::Source(_) => {
-                let emission = selected
-                    .source_emission()
-                    .ok_or(AnalyzeGraphError::NoEmission)?;
-                Ok(fsl_package_base::wire_id::WireGraph::read_package_bytes(
-                    emission.package().bytes(),
-                )?)
+                let emission = selected.source_emission().ok_or_else(|| {
+                    super::persisted::AnalyzeReadError::Identity("no complete emission".to_owned())
+                })?;
+                emission.package().bytes()
             }
-            Package::Admitted(_, bytes, _, _) => Ok(
-                fsl_package_base::wire_id::WireGraph::read_package_bytes(bytes)?,
-            ),
-        }
+            Package::Admitted(_, bytes, _, _) => bytes,
+        };
+        Ok(
+            fsl_package_base::wire_id::WireGraph::read_package_bytes_bounded(
+                bytes,
+                ctx.bounds(),
+                ctx.builder(),
+            )?,
+        )
     }
 
     #[implements("FR-620-AC-19")]

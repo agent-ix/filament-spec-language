@@ -26,7 +26,10 @@ use core::mem::replace;
 use hashbrown::HashMap;
 use ix_trace_rs::implements;
 
-use filament_exact::{Location, NodeKey, Origin};
+use filament_exact::{
+    Bounds, Location, NodeKey, NodeKeyView, NodePathIter, Origin, PathSegmentView, PhysicalStop,
+    Stop, StorageBudget,
+};
 use filament_semantic_value::provenance::OccurrenceKey;
 
 use filament_semantic_value::node_table::{scoped, DebugTable, DebugWith, NodeKeyDebug};
@@ -397,6 +400,30 @@ impl PackageSourceMap {
             .map(|(key, regions)| (key, &**regions))
     }
 
+    /// Look up one occurrence through a borrowed structural node view.
+    ///
+    /// This is the allocation-bounded counterpart to [`Self::regions`]. The
+    /// structural key is compared iteratively, and the traversal stack is
+    /// charged to `storage` before it grows.
+    #[implements("FR-095-AC-3")]
+    pub fn regions_by_view(
+        &self,
+        node: NodeKeyView<'_>,
+        origin: &Origin,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<&[SourceRegion]>, Stop> {
+        for (candidate, occurrences) in &self.entries {
+            bounds.poll()?;
+            if node_key_view_eq(candidate.view(), node, bounds, storage)? {
+                return Ok(occurrences
+                    .get(origin)
+                    .map(|(_, regions)| &**regions));
+            }
+        }
+        Ok(None)
+    }
+
     /// ADR-013 O-12: the regions a checked location tag names. Refuses a
     /// tag whose node the package does not map, and one whose node it maps
     /// at no such role and ordinal.
@@ -411,6 +438,70 @@ impl PackageSourceMap {
             Err(UnresolvedOccurrence::UnknownOccurrence(key))
         }
     }
+}
+
+struct NodeViewFrame<'a> {
+    left: NodePathIter<'a>,
+    right: NodePathIter<'a>,
+}
+
+fn node_key_view_eq(
+    left: NodeKeyView<'_>,
+    right: NodeKeyView<'_>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<bool, Stop> {
+    if left.package() != right.package() || left.ordinal() != right.ordinal() {
+        return Ok(false);
+    }
+
+    let mut frames = Vec::<NodeViewFrame<'_>>::new();
+    let mut lease = storage.reserve(0)?;
+    push_node_view_frame(&mut frames, &mut lease, left, right)?;
+    while let Some(frame) = frames.last_mut() {
+        bounds.poll()?;
+        match (frame.left.next(), frame.right.next()) {
+            (None, None) => {
+                frames.pop();
+            }
+            (Some(PathSegmentView::Text(left)), Some(PathSegmentView::Text(right)))
+                if left == right => {}
+            (Some(PathSegmentView::Node(left)), Some(PathSegmentView::Node(right))) => {
+                if left.package() != right.package() || left.ordinal() != right.ordinal() {
+                    return Ok(false);
+                }
+                push_node_view_frame(&mut frames, &mut lease, left, right)?;
+            }
+            _ => return Ok(false),
+        }
+    }
+    Ok(true)
+}
+
+fn push_node_view_frame<'a>(
+    frames: &mut Vec<NodeViewFrame<'a>>,
+    lease: &mut filament_exact::StorageLease,
+    left: NodeKeyView<'a>,
+    right: NodeKeyView<'a>,
+) -> Result<(), Stop> {
+    let requested = frames
+        .len()
+        .checked_add(1)
+        .and_then(|len| len.checked_mul(core::mem::size_of::<NodeViewFrame<'a>>()))
+        .ok_or(Stop::Physical(PhysicalStop::Capacity {
+            requested: filament_exact::Needed::Unrepresentable,
+        }))?;
+    lease.resize(filament_exact::length_amount(requested))?;
+    frames.try_reserve_exact(1).map_err(|_| {
+        Stop::Physical(PhysicalStop::Allocation {
+            requested_bytes: requested,
+        })
+    })?;
+    frames.push(NodeViewFrame {
+        left: left.path(),
+        right: right.path(),
+    });
+    Ok(())
 }
 
 #[cfg(test)]
