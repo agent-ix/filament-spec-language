@@ -2053,6 +2053,7 @@ dependencies = [
  "fsl-replay-spine",
  "fsl-route",
  "fsl-semantics",
+ "fsl-semantics-model",
  "ix-trace-rs",
  "jsonschema 0.17.1",
  "logos",
