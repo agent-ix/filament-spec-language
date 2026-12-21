@@ -84,19 +84,21 @@ fn with_owner(world: &World, run: impl FnOnce(&PackageModelInput<'_>)) {
         fixture_storage(),
     )
     .unwrap();
-    let mut budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let bounds = fixture_bounds();
+    let storage = fixture_storage();
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            bounds,
+            storage,
         )
         .unwrap();
     let owner =
         PackageModelInput::of_bounded(
-            &bare, &world.documents.packages, Default::default(), budget.bounds(), budget.storage(),
+            &bare, &world.documents.packages, Default::default(), bounds, storage,
         )
             .unwrap();
     run(&owner);

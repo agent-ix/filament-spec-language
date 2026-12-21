@@ -145,7 +145,12 @@ fn retaining_denial_returns_original_native_cause() {
             panic!("the original cause remains owned after refusal")
         };
         assert!(std::ptr::eq(lower(&returned), identity));
-        assert_eq!(stop.cause, fsl_foundation::stop_record::StopCause::StorageLimit);
+        assert!(matches!(
+            stop,
+            filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::WorkspaceLimit { .. }
+            )
+        ));
     });
 }
 
@@ -228,7 +233,8 @@ fn agreeing_schedulable_settles_certified_and_keeps_its_evidence() {
             certification: Certification::Certified
         }
     ));
-    let ClosedFormOutcome::Schedulable(ClosedFormEvidence::FixedPoints(points)) = native else {
+    let Some(ClosedFormOutcome::Schedulable(ClosedFormEvidence::FixedPoints(points))) = native
+    else {
         panic!("the complete original evidence stays native")
     };
     assert_eq!(points.as_ptr(), points_identity);
@@ -266,7 +272,12 @@ fn pre_tripped_cancel_settles_incomplete_cancelled() {
     let stop = schedule
         .settle(evidence(2), &exec)
         .expect_err("the pre-tripped route must propagate its Stop");
-    assert_eq!(stop.cause, fsl_foundation::stop_record::StopCause::Cancelled);
+    assert!(matches!(
+        stop,
+        filament_exact::Stop::Cancelled {
+            cause: CancelCause::Requested
+        }
+    ));
 }
 
 fn pair_task(name: &str, wcet: i64, period: i64, priority: u64) -> ClosedFormTask {

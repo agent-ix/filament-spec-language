@@ -28,12 +28,13 @@ fn package_item(
     let bytes = read("checked-package");
     let identity_bytes = read("identities");
     let equality_bytes = std::fs::read(ws.path("handoff/equality.json")).ok();
-    let mut budget = fsl_package::V2ReadLimits::bounded(1 << 24).native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let bounds = fsl_replay_base::test_support::fixture_bounds();
+    let storage = fsl_replay_base::test_support::fixture_storage();
     let checked = compiled.admitted();
-    let identities = ReadIdentityRows::read(&identity_bytes, checked, &mut budget).unwrap();
+    let identities = ReadIdentityRows::read(&identity_bytes, checked, bounds, storage).unwrap();
     let equality = equality_bytes
         .as_deref()
-        .map(|rows| ReadEqualityRows::read(rows, checked, budget.bounds(), budget.storage()).unwrap());
+        .map(|rows| ReadEqualityRows::read(rows, checked, bounds, storage).unwrap());
     let bare = BarePackage::new(checked)
         .with_canonical_bytes(&bytes)
         .with_supply(
@@ -41,7 +42,8 @@ fn package_item(
                 identities: &identities,
                 equality: equality.as_ref(),
             },
-            &mut budget,
+            bounds,
+            storage,
         )
         .unwrap();
     let mut limits = input.limits;
@@ -63,7 +65,6 @@ fn package_item(
             items: input.items.as_deref(),
             engines: &fsl_analyze::analyze::Engines::fsl().unwrap(),
             limits,
-            budget,
             certification: Default::default(),
             invocation: input.invocation,
             source_observation: input.source_observation,
