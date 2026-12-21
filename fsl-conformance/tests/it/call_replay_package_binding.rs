@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Public consumer coverage for the call replay package pairing key.
 
+use fsl_foundation::exec::Exec;
 use fsl_replay::{
     run_with_replay_context, BackendId, Call, CallArgument, CallerLimits, Cancel,
     CanonicalAssignment, DependencyInput, DomainKey, DomainKind, FiniteBound, Integer,
@@ -44,11 +45,8 @@ fn call() -> Call {
     }
 }
 
-fn run(source: &str) -> fsl_replay::RunWithReplayContext {
+fn run(source: &str, exec: &Exec<'_>) -> fsl_replay::RunWithReplayContext {
     let call = call();
-    let cancel = Cancel::new();
-    let bounds = route_bounds(scalar_limits(), &cancel);
-    let exec = route_exec(&bounds);
     let source_invocation = invocation_ref("source");
     let invocation = invocation_ref("product");
     let observation = filament_semantic_value::value_path::ObservationIdentity {
@@ -73,7 +71,7 @@ fn run(source: &str) -> fsl_replay::RunWithReplayContext {
         source_documents,
         call: &call,
         objects: &ObjectEnvironment::default(),
-        exec: &exec,
+        exec,
     })
     .expect("fixture call compiles and runs")
 }
@@ -87,27 +85,31 @@ fn invocation_ref(identity: &str) -> InvocationDocumentRef {
     }
 }
 
-fn bound_and_assignment() -> (Vec<ProofBound>, Vec<CanonicalAssignment>) {
-    let parameter = NodeKey::new(
-        "fixture",
+fn bound_and_parameter(exec: &Exec<'_>) -> (ProofBound, NodeKey) {
+    let parameter = NodeKey::construct(
+        "fixture".to_owned(),
         vec![filament_exact::PathSegment::Text("7".to_owned())],
         7,
+        exec.bounds(),
+        exec.storage().budget(),
     )
     .expect("parameter fixture key");
-    let bounds = vec![ProofBound::new(
+    let bound = ProofBound::new(
         DomainKey::Node {
             node: parameter.clone(),
             path: vec![],
         },
         Some(DomainKind::Integer),
-        FiniteBound::integer_range(Integer::from(0_i64), Integer::from(9_i64)).unwrap(),
+        FiniteBound::integer_range(
+            Integer::from(0_i64),
+            Integer::from(9_i64),
+            exec.bounds(),
+            exec.storage().budget(),
+        )
+        .expect("integer range"),
     )
-    .unwrap()];
-    let assignments = vec![CanonicalAssignment {
-        parameter,
-        value: WitnessValue::Integer(3),
-    }];
-    (bounds, assignments)
+    .expect("proof bound");
+    (bound, parameter)
 }
 
 /// FR-404-AC-5: content edits preserve the package identity pair, while
@@ -115,23 +117,35 @@ fn bound_and_assignment() -> (Vec<ProofBound>, Vec<CanonicalAssignment>) {
 #[trace("TC-1173", "FR-404-AC-5")]
 #[test]
 fn run_tokens_bind_call_members_independently_of_package_identity() {
-    let first = run(R);
-    let second = run(R2);
+    let first_bounds = route_bounds(scalar_limits(), &Cancel::new());
+    let second_bounds = route_bounds(scalar_limits(), &Cancel::new());
+    let first_exec = route_exec(&first_bounds);
+    let second_exec = route_exec(&second_bounds);
+    let first = run(R, &first_exec);
+    let second = run(R2, &second_exec);
     assert_eq!(first.package_id(), second.package_id());
     assert_ne!(first.context().run_token(), second.context().run_token());
     let first_member = &first.requirements().members()[0];
     let second_member = &second.requirements().members()[0];
     assert_eq!(first_member.occurrence(), second_member.occurrence());
 
-    let (bounds, assignments) = bound_and_assignment();
+    let (bound, parameter) = bound_and_parameter(&first_exec);
+    let bounds = std::slice::from_ref(&bound);
+    let assignments = || {
+        vec![CanonicalAssignment {
+            parameter: parameter.clone(),
+            value: WitnessValue::Integer(3),
+        }]
+    };
     let first_wire = first
         .context()
         .request(
             first.context().run_token(),
             first_member.request_index(),
-            &bounds,
+            bounds,
             &BackendId::new("acme"),
-            assignments.clone(),
+            assignments(),
+            &first_exec,
         )
         .expect("first run owns its item");
     let second_wire = second
@@ -139,9 +153,10 @@ fn run_tokens_bind_call_members_independently_of_package_identity() {
         .request(
             second.context().run_token(),
             second_member.request_index(),
-            &bounds,
+            bounds,
             &BackendId::new("acme"),
-            assignments.clone(),
+            assignments(),
+            &second_exec,
         )
         .expect("second run owns its item");
     assert_eq!(first_wire.package_id().unwrap(), first.package_id());
@@ -154,9 +169,10 @@ fn run_tokens_bind_call_members_independently_of_package_identity() {
         .request(
             second.context().run_token(),
             second_member.request_index(),
-            &bounds,
+            bounds,
             &BackendId::new("acme"),
-            assignments,
+            assignments(),
+            &first_exec,
         )
         .err()
         .expect("foreign package pairing key refuses before request construction");

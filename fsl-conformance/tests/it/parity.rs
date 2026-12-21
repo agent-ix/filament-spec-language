@@ -576,7 +576,7 @@ impl PreparedEntries for MutationPrepared<'_> {
             run,
             cancel,
         }) {
-            Err(_) if matches!(self.mutation, Mutation::CallFailurePayload) => {
+            Err(CallFailure::Input(_)) if matches!(self.mutation, Mutation::CallFailurePayload) => {
                 return Err(CallFailure::Fault(
                     filament_semantic_value::catalog::InternalFault::new(
                         "parity-test",
@@ -589,9 +589,14 @@ impl PreparedEntries for MutationPrepared<'_> {
         match self.mutation {
             Mutation::Fault | Mutation::FaultOnNine | Mutation::CallFailurePayload => {}
             Mutation::OutcomeKind => {
-                evaluation.outcome = filament_eval::FamilyOutcome::Evaluated(Outcome::Stopped(
-                    Stop::Semantic(SemanticStop::Undefined(Undefined::DivisionByZero)),
-                ));
+                if matches!(
+                    &evaluation.outcome,
+                    filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(_))
+                ) {
+                    evaluation.outcome = filament_eval::FamilyOutcome::Evaluated(Outcome::Stopped(
+                        Stop::Semantic(SemanticStop::Undefined(Undefined::DivisionByZero)),
+                    ));
+                }
             }
             Mutation::CompletedValue => {
                 if matches!(

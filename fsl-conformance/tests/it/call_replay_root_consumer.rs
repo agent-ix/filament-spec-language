@@ -74,10 +74,12 @@ fn public_root_consumer_runs_builds_and_settles() {
     assert_eq!(result.requirements().members().len(), 1);
 
     let member = &result.requirements().members()[0];
-    let parameter = NodeKey::new(
-        "fixture",
+    let parameter = NodeKey::construct(
+        "fixture".to_owned(),
         vec![PathSegment::Text("fixture-parameter".to_owned())],
         7,
+        exec.bounds(),
+        exec.storage().budget(),
     )
     .expect("a fixture parameter key");
     let bound = ProofBound::new(
@@ -86,8 +88,13 @@ fn public_root_consumer_runs_builds_and_settles() {
             path: Vec::new(),
         },
         Some(DomainKind::Integer),
-        FiniteBound::integer_range(Integer::from(0_i64), Integer::from(9_i64))
-            .expect("integer range"),
+        FiniteBound::integer_range(
+            Integer::from(0_i64),
+            Integer::from(9_i64),
+            exec.bounds(),
+            exec.storage().budget(),
+        )
+        .expect("integer range"),
     )
     .expect("proof bound");
     let plugin = BackendId::new("acme");
@@ -102,6 +109,7 @@ fn public_root_consumer_runs_builds_and_settles() {
                 parameter,
                 value: WitnessValue::Integer(9),
             }],
+            &exec,
         )
         .expect("the consumer builds a member request");
     assert_eq!(request.package_id().unwrap(), result.package_id());
@@ -119,6 +127,7 @@ fn public_root_consumer_runs_builds_and_settles() {
             &[bound],
             &plugin,
             Vec::new(),
+            &exec,
         )
         .err()
         .expect("foreign request index refuses");

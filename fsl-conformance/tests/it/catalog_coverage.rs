@@ -8,16 +8,17 @@ use filament_contract_model::{
     read_checked_package, CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackageV2,
     ClockConfiguration, ClockExactNumber,
 };
-use filament_exact::{Integer, Rational};
+use filament_exact::{Integer, Rational, Stop};
 use filament_verification_contracts::operation_catalog::CHECKED_OPERATION_CATALOG_V1;
-use fsl_analyze::monitor_root::{emit_plan_root, PlanRootRequest};
-use fsl_foundation::SourceIdentity;
-use fsl_package::{EmitLimits, SourceWitnessSupplier, V2ReadLimits};
+use fsl_analyze::monitor_root::{emit_plan_root, PlanRootRefusal, PlanRootRequest};
+use fsl_foundation::diagnostic::{StageFailure, Stopped};
+use fsl_foundation::{Setting, SourceIdentity};
+use fsl_package::{EmitLimits, EmitRefusal, ImportViewRefusal, SourceWitnessSupplier, V2ReadLimits};
 use fsl_replay::spine::{
-    self, DependencyInput, ParseRequest, ProfileCatalogInput, RequestClocks, SpineLimits,
-    SuppliedLibrary,
+    self, CompileRefusal, DependencyInput, FrontEndFailure, ParseRequest, ProfileCatalogInput,
+    RequestClocks, SpineLimits, SuppliedLibrary,
 };
-use fsl_replay::{MonitorTarget, TimingObligationSettings};
+use fsl_replay::{MonitorTarget, ReplayRefusal, TimingObligationSettings};
 use fsl_replay_base::test_support::FixtureContext;
 use fsl_semantics::library::bundle::{
     Definition, DefinitionCatalog, DefinitionRole, ReaderAuthority, ResolvedPackageLimits,
@@ -25,7 +26,9 @@ use fsl_semantics::library::bundle::{
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::DomainPackageRecord;
-use fsl_semantics::model::intake::{admit, read_records, ModelPackageInput, ReadFailure};
+use fsl_semantics::model::intake::{
+    admit, read_records, ModelPackageInput, ReadFailure, UnitIntakeCause,
+};
 use ix_trace_rs::{implements, trace};
 use serde_json::Value;
 
@@ -507,12 +510,27 @@ fn catalog_operations() -> BTreeMap<String, filament_contract_model::Application
         .collect()
 }
 
-/// A refusal of a source on the way to an admitted package, with the stage
-/// that refused it.
+/// A compilation or admission failure and the stage that produced it.
 #[derive(Debug)]
 struct Refusal {
     stage: &'static str,
     detail: String,
+    stop: Option<BoundedFailure>,
+}
+
+#[derive(Debug)]
+enum BoundedFailure {
+    Kernel(Stop),
+    Reader(Stopped),
+}
+
+impl std::fmt::Display for BoundedFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Kernel(stop) => write!(formatter, "{stop:?}"),
+            Self::Reader(stop) => write!(formatter, "{stop:?}"),
+        }
+    }
 }
 
 impl Refusal {
@@ -520,7 +538,81 @@ impl Refusal {
         Self {
             stage,
             detail: format!("{detail:?}"),
+            stop: None,
         }
+    }
+
+    fn with_stop(mut self, stop: Option<BoundedFailure>) -> Self {
+        self.stop = stop;
+        self
+    }
+
+    fn front_end(stage: &'static str, failure: FrontEndFailure) -> Self {
+        let stop = match &failure {
+            StageFailure::Cancelled(cause) => Some(Stop::Cancelled { cause: *cause }),
+            StageFailure::Refused(refusal) => compile_stop(refusal),
+            StageFailure::RefusedWithPayload(refusal, _) => compile_stop(refusal),
+            _ => None,
+        };
+        Self::new(stage, failure).with_stop(stop.map(BoundedFailure::Kernel))
+    }
+
+    fn emit(failure: EmitRefusal) -> Self {
+        let stop = emit_stop(&failure).map(BoundedFailure::Kernel);
+        Self::new("admit", failure).with_stop(stop)
+    }
+
+    fn import(failure: ImportViewRefusal) -> Self {
+        let stop = match &failure {
+            ImportViewRefusal::RootEmission { refusal }
+            | ImportViewRefusal::Emission {
+                refusal: Some(refusal),
+                ..
+            } => emit_stop(refusal).map(BoundedFailure::Kernel),
+            ImportViewRefusal::Read { refusal, .. } => match refusal.as_ref() {
+                StageFailure::Cancelled(cause) => {
+                    Some(BoundedFailure::Kernel(Stop::Cancelled { cause: *cause }))
+                }
+                StageFailure::Limit(limit) | StageFailure::LimitWithPayload(limit, _)
+                    if limit.setting() == Setting::I2ReadStorageBytes =>
+                {
+                    Some(BoundedFailure::Reader(Stopped::Limit(limit.clone())))
+                }
+                StageFailure::Fault(fault)
+                    if fault.invariant() == "the-bounded-strict-read-stopped" =>
+                {
+                    Some(BoundedFailure::Reader(Stopped::Fault(fault.clone())))
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        Self::new("admit", failure).with_stop(stop)
+    }
+}
+
+fn compile_stop(mut refusal: &CompileRefusal) -> Option<Stop> {
+    while let CompileRefusal::Dependency {
+        refusal: nested, ..
+    } = refusal
+    {
+        refusal = nested.as_ref();
+    }
+    match refusal {
+        CompileRefusal::Intake { refusal, .. } => match &refusal.cause {
+            UnitIntakeCause::Stopped(stop) => Some(stop.clone()),
+            _ => None,
+        },
+        CompileRefusal::Emit(failure, _) => emit_stop(failure),
+        _ => None,
+    }
+}
+
+fn emit_stop(failure: &EmitRefusal) -> Option<Stop> {
+    match failure {
+        EmitRefusal::Stopped(stop) => Some(stop.as_ref().clone()),
+        EmitRefusal::Cancelled { cause } => Some(Stop::Cancelled { cause: *cause }),
+        _ => None,
     }
 }
 
@@ -829,10 +921,10 @@ fn with_checked_emission<T>(
             bounds.cancel(),
         )
     }
-    .map_err(|error| Refusal::new("parse", error))?
+    .map_err(|error| Refusal::front_end("parse", error))?
     .into_value();
     let models = spine::select(&parsed, inputs, limits.model, bounds, storage)
-        .map_err(|error| Refusal::new("select", error))?
+        .map_err(|error| Refusal::front_end("select", error))?
         .into_value();
     let libraries = supplies
         .libraries
@@ -855,11 +947,11 @@ fn with_checked_emission<T>(
             storage,
         ),
     )
-    .map_err(|error| Refusal::new("check", error))?
+    .map_err(|error| Refusal::front_end("check", error))?
     .into_value();
     let emit_limits = || EmitLimits::new(16_777_216);
     let mut source_operation = fsl_package::original_source_operation(checked.package())
-        .map_err(|error| Refusal::new("admit", error))?;
+        .map_err(Refusal::emit)?;
     let emission = if supplies.clocks.is_empty() {
         source_operation.emit(&fsl_package::EmitRequest::new(emit_limits()))
     } else {
@@ -874,7 +966,7 @@ fn with_checked_emission<T>(
             ..fsl_package::EmitRequest::new(emit_limits())
         })
     }
-    .map_err(|error| Refusal::new("admit", error))?;
+    .map_err(Refusal::emit)?;
     let read = fsl_package::read_evaluation_emission(
         checked.package(),
         &emission,
@@ -884,7 +976,7 @@ fn with_checked_emission<T>(
         emit_limits(),
         SourceWitnessSupplier::new(&emission),
     )
-    .map_err(|error| Refusal::new("admit", error))?;
+    .map_err(Refusal::import)?;
     if !read.emission().omitted().is_empty() {
         return Err(Refusal::new("admit", "omitted source rows"));
     }
@@ -926,7 +1018,18 @@ fn try_compile_plan_root(
         },
         fixture.bounds().cancel(),
     )
-    .map_err(|error| Refusal::new("plan-root", error))?;
+    .map_err(|error| {
+        let stop = match &error {
+            PlanRootRefusal::Stopped(stop) => Some(stop.clone()),
+            PlanRootRefusal::Write(failure) => emit_stop(failure),
+            PlanRootRefusal::FrontEnd(failure) => match failure.as_ref() {
+                ReplayRefusal::Recompile { refusal, .. } => compile_stop(refusal),
+                _ => None,
+            },
+            _ => None,
+        };
+        Refusal::new("plan-root", error).with_stop(stop.map(BoundedFailure::Kernel))
+    })?;
     let emission = root.emission();
     if !emission.omitted().is_empty() {
         return Err(Refusal::new("admit", "omitted plan-root rows"));
@@ -1693,6 +1796,11 @@ fn probe_verdict(entry: &Unproduced) -> Result<(), String> {
         Expect::Refused { .. } => Supplies::NOTHING,
     };
     let outcome = try_compile_supplied(entry.id, probe.source, model_pool(), supplies);
+    if let Err(failure) = &outcome {
+        if let Some(stop) = &failure.stop {
+            return Err(format!("the probe stopped at {}: {stop}", failure.stage));
+        }
+    }
     match (&probe.expect, outcome) {
         (Expect::Unprobed, _) => Ok(()),
         (Expect::Admitted(_), Ok(package)) if !detected(&probe.detect, &package) => Ok(()),
@@ -1977,8 +2085,14 @@ fn corpus_packages() -> &'static [(String, Value)] {
             for inputs in inputs_for(&source, &declared) {
                 let outcome =
                     std::panic::catch_unwind(|| try_compile_and_read(&name, &source, &inputs));
-                if let Ok(Ok(package)) = outcome {
-                    admitted.push((name.clone(), package));
+                match outcome {
+                    Ok(Ok(package)) => admitted.push((name.clone(), package)),
+                    Ok(Err(failure)) => {
+                        if let Some(stop) = failure.stop {
+                            panic!("{name} stopped at {}: {stop}", failure.stage);
+                        }
+                    }
+                    Err(_) => {}
                 }
             }
         }

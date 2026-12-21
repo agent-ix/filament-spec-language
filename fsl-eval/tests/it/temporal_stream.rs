@@ -195,11 +195,11 @@ fn stopped_readings_stream_equal_the_batch_run() {
     }
 }
 
-/// A position's work is charged on the caller's meter: a cancelled handle
-/// stops the push, and the same position then enters the unchanged stream.
+/// A cancelled caller context stops the push with its original cause, and the
+/// same position then enters the unchanged stream under a live context.
 #[test]
 #[trace("FR-820-AC-2", "TC-2320")]
-fn each_position_charges_its_own_work() {
+fn a_cancelled_position_preserves_its_stop_and_leaves_the_stream_unchanged() {
     let fixture = fixture(INFINITE, "c: Counter", ORIGIN, "always holds(c.level <= 2)");
     let mut meter = crate::ctx();
     let mut stream = ClauseStream::open(&fixture.clause, &mut meter)
@@ -213,9 +213,12 @@ fn each_position_charges_its_own_work() {
         TemporalPosition::new(0),
         &mut crate::support::route::root(&cancelled),
     );
-    assert!(
-        matches!(stopped, Err(StreamStop::Incomplete(_))),
-        "{stopped:?}"
+    let Err(StreamStop::Incomplete(incomplete)) = stopped else {
+        panic!("expected cancellation stop, got {stopped:?}");
+    };
+    assert_eq!(
+        incomplete.cause,
+        fsl_foundation::stop_record::StopCause::Cancelled
     );
     stream
         .push(

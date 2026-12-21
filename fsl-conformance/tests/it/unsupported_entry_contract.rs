@@ -10,6 +10,7 @@ use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use fsl_replay::{
     write_clause_run_result, ClauseDisposition, ClauseRunUsage, RunRefusal, SettlementBasis,
 };
+use fsl_replay_base::test_support::FixtureContext;
 use fsl_replay_clause::spine::clause::ClauseRunReport;
 
 fn location() -> ExpressionLocation {
@@ -45,11 +46,16 @@ fn refusal_document(entry: UnsupportedEntry) -> serde_json::Value {
 
 #[test]
 fn unsupported_entry_types_and_fr286_payloads_are_stable() {
+    let fixture = FixtureContext::new();
+    let bounds = fixture.bounds();
+    let storage = fixture.storage();
     let missing = UnsupportedEntry {
         backend: ExecutionBackendChoice::Jit,
         cause: UnsupportedCause::NotSupplied,
     };
-    let failure = CallFailure::Unsupported(missing.clone());
+    let failure = CallFailure::Unsupported(
+        missing.checked_copy(bounds, storage).expect("the entry is copied"),
+    );
     assert_eq!(
         failure.category(),
         filament_semantic_value::catalog::Category::Unsupported
@@ -86,13 +92,16 @@ fn unsupported_entry_types_and_fr286_payloads_are_stable() {
         ),
         (
             UntranslatableConstruct::ValueType(Box::new(ValueType::Decimal(
-                DecimalType::new(
+                DecimalType::from_bounds(
                     Integer::from(0_i64),
                     Integer::from(1_i64),
                     0,
                     1,
                     RoundingMode::Exact,
+                    bounds,
+                    storage,
                 )
+                .expect("the type construction completes")
                 .expect("valid Decimal type"),
             ))),
             "value-type",
@@ -100,10 +109,12 @@ fn unsupported_entry_types_and_fr286_payloads_are_stable() {
         ),
         (
             UntranslatableConstruct::Operation(
-                NodeKey::new(
-                    "acme/test",
+                NodeKey::construct(
+                    "acme/test".to_owned(),
                     vec![PathSegment::Text("operation".to_owned())],
                     0,
+                    bounds,
+                    storage,
                 )
                 .expect("valid operation key"),
             ),
