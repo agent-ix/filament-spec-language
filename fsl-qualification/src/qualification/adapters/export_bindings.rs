@@ -247,10 +247,10 @@ pub(super) fn execute(
 }
 
 #[implements("FR-350-AC-81")]
-fn project(
-    result: &Result<BoundItem, ExportRefusal>,
+fn project<'a>(
+    result: &'a Result<BoundItem, ExportRefusal>,
     wire: &WireLimits<'_>,
-) -> Result<Row<'_>, ProjectFailure> {
+) -> Result<Row<'a>, ProjectFailure> {
     match result {
         Ok(bound) => Ok(Row::Bound {
             item: OccurrenceWire::of(&bound.item, wire).map_err(ProjectFailure::from)?,
@@ -315,6 +315,12 @@ impl From<fsl_foundation::value_wire::ValueWireError> for ProjectFailure {
             fsl_foundation::value_wire::ValueWireError::Stopped(stop) => Self::Stop(stop),
             error => Self::Fault(fault(error.to_string())),
         }
+    }
+}
+
+impl From<filament_exact::Stop> for ProjectFailure {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Stop(stop)
     }
 }
 
@@ -428,7 +434,10 @@ fn binding<'a>(
     }
 }
 
-fn view_export(view: &ValueView, wire: &WireLimits<'_>) -> Result<ViewExport<'_>, ProjectFailure> {
+fn view_export<'a>(
+    view: &'a ValueView,
+    wire: &WireLimits<'_>,
+) -> Result<ViewExport<'a>, ProjectFailure> {
     Ok(ViewExport {
         value_type: node_text(&view.type_node, wire)?,
         members: view
