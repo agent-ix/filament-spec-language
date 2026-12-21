@@ -3,6 +3,7 @@
 
 use crate::route::TestRoot;
 use crate::refinement_fixture;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_key, fixture_origin, fixture_storage, prelude::FixtureContext};
 
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -929,6 +930,8 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
         &std::fs::read(ws.path(&format!("{HANDOFF}/equality.json")))
             .expect("equality rows are readable"),
         &admitted,
+        budget.bounds(),
+        budget.storage(),
     )
     .expect("equality rows admit");
     let bare = fsl_package::BarePackage::new(&admitted)
@@ -944,6 +947,7 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
         &bare,
         compiled.packages(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &mut budget,
     )
     .expect("package model input");
 
@@ -970,17 +974,14 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
     let node_ordinal = node_document["ordinal"]
         .as_u64()
         .expect("the package claim node has an ordinal");
-    let node = filament_exact::NodeKey::new(package_name, path, node_ordinal)
-        .expect("the package claim key is valid");
+    let node = fixture_key(package_name, path, node_ordinal);
     let occurrence = &claim_document["occurrence"];
     let claim = filament_semantic_value::provenance::OccurrenceKey::new(
         node,
-        filament_exact::Origin::new(
-            filament_exact::Role::new(
-                occurrence["role"]
-                    .as_str()
-                    .expect("the generated claim has a role"),
-            ),
+        fixture_origin(
+            occurrence["role"]
+                .as_str()
+                .expect("the generated claim has a role"),
             occurrence["ordinal"]
                 .as_u64()
                 .expect("the generated claim has an ordinal"),
@@ -990,9 +991,10 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
     let native_request = fsl_analyze::contract_check::ContractRequest {
         package: Some(compiled.checked()),
         input: None,
-        claim: fsl_engine_kernel::contract_selection::select_contract(compiled.checked(), &claim, &fsl_replay_spine::route::route_exec(TestRoot::new().bounds()))
+        claim: fsl_engine_kernel::contract_selection::select_contract(compiled.checked(), &claim, fixture_bounds(), fixture_storage())
+            .expect("the selection fits fixture bounds")
             .expect("selects the initial rule"),
-        subject: world.concrete_request(crate::counter::UNLIMITED),
+        subject: world.concrete_request(),
         abstract_subject: Some(fsl_analyze::contract_check::AbstractSubject {
             package: compiled.checked(),
             initial: vec![world.abstract_initial()],
@@ -1006,7 +1008,7 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
             fsl_replay::contract_check::replay_contract_counterexample(request, candidate, ctx).map(
                 |reproduced| {
                     reproduced.map(|reproduced| {
-                        let wire = wire(reproduced.counterexample());
+                        let wire = wire(reproduced.counterexample(), ctx);
                         (reproduced, wire)
                     })
                 },
@@ -1032,15 +1034,13 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
     let explicit_refinement = world.refinement();
     let operations = (0..explicit_refinement.refinement().steps().len())
         .map(|row| {
-            let (declaring, name) = explicit_refinement
-                .facts()
-                .step(row)?
-                .concrete_operation()?;
+            let step = explicit_refinement.facts().step(row)?;
+            let (declaring, name) = step.concrete_operation()?;
+            let (anchor_declaring, _) = step.concrete_operation()?;
             let anchor = world
                 .package()
                 .checker_record()
-                .operation_anchor_of(declaring.clone(), name)?
-                .clone();
+                .operation_anchor_of(anchor_declaring, name)?;
             Some(fsl_replay::contract_check::ContractOperationIdentity {
                 declaring,
                 name: name.to_owned(),
@@ -1062,9 +1062,10 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
         input: Some(fsl_analyze::contract_check::ContractInput::Simulation(
             &explicit,
         )),
-        claim: fsl_engine_kernel::contract_selection::select_contract(compiled.checked(), &claim, &fsl_replay_spine::route::route_exec(TestRoot::new().bounds()))
+        claim: fsl_engine_kernel::contract_selection::select_contract(compiled.checked(), &claim, fixture_bounds(), fixture_storage())
+            .expect("the selection fits fixture bounds")
             .expect("the source owner's initial claim"),
-        subject: world.concrete_request(crate::counter::UNLIMITED),
+        subject: world.concrete_request(),
         abstract_subject: Some(fsl_analyze::contract_check::AbstractSubject {
             package: compiled.checked(),
             initial: vec![world.abstract_initial()],
@@ -1081,7 +1082,7 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
         "explicit initial one cannot turn the source owner's initial violation into a proof: {mixed_outcome:?}");
     assert!(
         matches!(
-            fsl_analyze::contract_check::read_received::<()>(mixed(), &document, |_, _, _| panic!(
+            fsl_analyze::contract_check::read_received::<()>(mixed(), &document, &mut TestRoot::new().exec(), |_, _, _, _| panic!(
                 "mixed simulation inputs never reach received replay"
             )),
             Err(fsl_analyze::contract_check::ContractRefusal::Admission)
@@ -1089,13 +1090,14 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
         "received replay rejects the same mixed owner and explicit simulation"
     );
 
-    let mut simulation = world.concrete_request(crate::counter::UNLIMITED);
+    let mut simulation = world.concrete_request();
     simulation.input = input.input();
     assert_eq!(
         package_initial_contract(
             &world,
             &input,
-            fsl_engine_kernel::contract_selection::select_contract(compiled.checked(), &claim, &fsl_replay_spine::route::route_exec(TestRoot::new().bounds()))
+            fsl_engine_kernel::contract_selection::select_contract(compiled.checked(), &claim, fixture_bounds(), fixture_storage())
+                .expect("the selection fits fixture bounds")
                 .expect("the original initial occurrence")
         ),
         document
@@ -1128,10 +1130,10 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
             .expect("mismatched claim is a replay refusal"),
         ReadDocument::NotReproduced(_)
     ));
-    let mut wrong_native_claim = reproduced.counterexample().clone();
+    let mut wrong_native_claim = reproduced.into_counterexample();
     wrong_native_claim.violated = filament_semantic_value::provenance::OccurrenceKey::new(
         wrong_native_claim.violated.node().clone(),
-        filament_exact::Origin::new(filament_exact::Role::new("generated"), 1),
+        fixture_origin("generated", 1),
     );
     assert!(replay_contract_counterexample(&replay, &wrong_native_claim, &mut TestRoot::new().exec())
         .expect("mismatched native claim is a replay refusal")
@@ -1242,6 +1244,8 @@ fn package_refinement_extent_includes_unmapped_concrete_invariant_contexts() {
         &std::fs::read(ws.path(&format!("{HANDOFF}/equality.json")))
             .expect("equality rows are readable"),
         &admitted,
+        budget.bounds(),
+        budget.storage(),
     )
     .expect("equality rows admit");
     let bare = fsl_package::BarePackage::new(&admitted)
@@ -1257,6 +1261,7 @@ fn package_refinement_extent_includes_unmapped_concrete_invariant_contexts() {
         &bare,
         compiled.packages(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &mut budget,
     )
     .expect("package model input");
     let refinement_node = admitted
@@ -1275,6 +1280,7 @@ fn package_refinement_extent_includes_unmapped_concrete_invariant_contexts() {
         &bare,
         &input,
         fsl_replay::OpenArgumentRows::Admit,
+        &FixtureContext::new().exec(),
     )
     .expect("the package refinement reads");
     let extents = fsl_analyze::analyze::document::simulation_extents(
@@ -1282,6 +1288,8 @@ fn package_refinement_extent_includes_unmapped_concrete_invariant_contexts() {
         &input,
         &package_refinement,
         u64::MAX,
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the package refinement reads");
     let model = input.refinement_model();
@@ -1310,11 +1318,13 @@ fn package_refinement_extent_includes_unmapped_concrete_invariant_contexts() {
         "the admitted package input contains the Unmapped invariant"
     );
     let unmapped_population = model
-        .covering_population(unmapped_identity)
+        .covering_population(&unmapped_identity, fixture_bounds(), fixture_storage())
+        .expect("the population lookup fits fixture bounds")
         .expect("one population covers the unmapped type")
         .expect("the open population covers the unmapped type");
     let unmapped_domain = model
-        .population_domain_key(&unmapped_population)
+        .population_domain_key(&unmapped_population, fixture_bounds(), fixture_storage())
+        .expect("the population key fits fixture bounds")
         .expect("the population domain key");
     let extent = extents
         .first()
@@ -1594,14 +1604,15 @@ fn package_initial_contract<'a>(
     };
     let bare = input.package();
     let explicit_refinement = world.refinement();
-    let mut simulation = world.concrete_request(crate::counter::UNLIMITED);
+    let mut simulation = world.concrete_request();
     simulation.input = input.input();
     let declaration = bare
         .package()
         .resolved_graph()
         .nodes
         .iter()
-        .find(|node| bare.node_key(&node.node_id).as_ref() == Some(claim.claim().node()))
+        .find(|node| bare.node_key(&node.node_id, fixture_bounds(), fixture_storage())
+            .expect("the node key fits fixture bounds").as_ref() == Some(claim.claim().node()))
         .expect("the admitted refinement declaration");
     let view =
         fsl_package::AnalysisView::operation_contract_refinement_view(bare, &declaration.node_id)
@@ -1611,6 +1622,8 @@ fn package_initial_contract<'a>(
         bare,
         input,
         fsl_replay::OpenArgumentRows::Admit,
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the package-only simulation reads its genuine declaration");
     let package_operations = view
@@ -1622,7 +1635,8 @@ fn package_initial_contract<'a>(
                 .as_ref()
                 .expect("the original operation node");
             let (context, name) = bare
-                .operation_anchor(source)
+                .operation_anchor(source, fixture_bounds(), fixture_storage())
+                .expect("the operation anchor fits fixture bounds")
                 .expect("the admitted operation anchor");
             let owner = bare
                 .object_declaration_key(context)
@@ -1634,7 +1648,8 @@ fn package_initial_contract<'a>(
                     .expect("the admitted model type"),
                 name,
                 anchor: bare
-                    .node_key(source)
+                    .node_key(source, fixture_bounds(), fixture_storage())
+                    .expect("the operation identity fits fixture bounds")
                     .expect("the operation's original structural identity"),
             })
         })
@@ -1653,15 +1668,15 @@ fn package_initial_contract<'a>(
             input: Some(fsl_analyze::contract_check::ContractInput::Simulation(
                 &package_data,
             )),
-            claim: claim.clone(),
-            subject: simulation.clone(),
+            claim,
+            subject: simulation,
             abstract_subject: None,
             max_cases: None,
         },
         &mut TestRoot::new().exec(),
         |request, candidate, wire, ctx| {
             replay_contract_counterexample(request, candidate, ctx).map(|reproduced| {
-                reproduced.map(|reproduced| ((), wire(reproduced.counterexample())))
+                reproduced.map(|reproduced| ((), wire(reproduced.counterexample(), ctx)))
             })
         },
     )

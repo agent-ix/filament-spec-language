@@ -10,6 +10,9 @@ use fsl_eval::simulation::model::{
     TimedSystem,
 };
 use fsl_foundation::task_transition::{TaskProductTransition, TaskTransitionAction};
+use fsl_replay_base::test_support::{
+    fixture_bounds, fixture_boxed_rational, fixture_storage, FixtureCheckedCopy,
+};
 use ix_trace_rs::trace;
 
 use super::world_with_task;
@@ -60,6 +63,7 @@ fn r53_a_miss_forged_for_a_schedulable_task_is_refused_at_the_miss_step() {
         .expect("send activates the task");
     let dispatched = product
         .scheduler_steps(&activated.state, &exec)
+        .expect("bounded scheduler steps")
         .into_iter()
         .find(|step| step.identity.action == TaskTransitionAction::Dispatch)
         .expect("the ready job dispatches");
@@ -70,8 +74,11 @@ fn r53_a_miss_forged_for_a_schedulable_task_is_refused_at_the_miss_step() {
         initial_state: 0,
         lasso_entry: None,
         steps: vec![
-            step(exact(0, 1), activated.transitions()[0].clone()),
-            step(exact(0, 1), dispatched.transition()),
+            step(
+                fixture_boxed_rational(0, 1),
+                activated.transitions()[0].clone(),
+            ),
+            step(fixture_boxed_rational(0, 1), dispatched.transition()),
         ],
     };
     product
@@ -93,7 +100,7 @@ fn r53_a_miss_forged_for_a_schedulable_task_is_refused_at_the_miss_step() {
                         .state_key(state, &exec)
                         .expect("a real task state key"),
                 ),
-                delay: Some(step.delay.clone()),
+                delay: Some((&*step.delay).fixture_copy()),
             })
             .collect(),
         over_binding: None,
@@ -147,7 +154,9 @@ fn r53_a_miss_forged_for_a_schedulable_task_is_refused_at_the_miss_step() {
     );
     // Give the forgery a continuation so claim settlement reaches the
     // decisive miss's semantic rule, rather than its missing-lasso guard.
-    let mut proposed_refutation = native.clone();
+    let mut proposed_refutation = native
+        .copy_within(fixture_bounds(), fixture_storage())
+        .expect("bounded counterexample copy");
     proposed_refutation.lasso = Some(fsl_replay::Lasso {
         entry: proposed_refutation.prefix.len(),
         terminal_stutter: true,
@@ -160,7 +169,7 @@ fn r53_a_miss_forged_for_a_schedulable_task_is_refused_at_the_miss_step() {
     );
     let mut forged = genuine;
     forged.steps.push(step(
-        exact(1, 1),
+        fixture_boxed_rational(1, 1),
         TaskProductTransition::Task(Box::new(miss)),
     ));
     assert!(matches!(product.replay_trace(&forged, &mut exec).err(),

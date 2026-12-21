@@ -41,6 +41,8 @@ pub(crate) fn package_with_source_mode(
         unit,
         Vec::new(),
         Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the assembler builds the package declarations");
     declarations.integer_division = Some(

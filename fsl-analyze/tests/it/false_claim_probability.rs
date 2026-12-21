@@ -343,6 +343,7 @@ fn r21_an_on_each_refutation_forged_for_a_true_claim_is_not_reproduced() {
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let root = crate::route::TestRoot::new();
         analyze_items(
             &Engines::fsl().expect("the analyzer engines are available"),
             vec![exact_probabilistic_item_witness_tampered(
@@ -366,8 +367,8 @@ fn r21_an_on_each_refutation_forged_for_a_true_claim_is_not_reproduced() {
                 },
                 crate::route::value_limits(),
             )],
-            &Cancel::new(),
-            &crate::route::TestRoot::new().exec(),
+            root.bounds().cancel(),
+            &root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )

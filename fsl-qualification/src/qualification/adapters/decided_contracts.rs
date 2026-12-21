@@ -172,6 +172,18 @@ fn refused_execution(actual: Value) -> Execution {
     }
 }
 
+fn stopped_execution(stop: filament_exact::Stop) -> Execution {
+    Execution {
+        actual: fsl_foundation::unique_json::Deep::new(json!({
+            "code":"incomplete",
+            "cause":"bounded-stop",
+            "stop":format!("{stop:?}"),
+        })),
+        bytes: None,
+        partition: Partition::Incomplete,
+    }
+}
+
 fn render_refusal(cause: fsl_inspect::RenderCause) -> Execution {
     let code = filament_semantic_value::catalog::CatalogCoded::catalog_code(&cause);
     let fields =
@@ -247,7 +259,8 @@ pub(super) fn view(inputs: &Inputs<'_>, cancel: &fsl_replay::Cancel) -> Result<E
         fsl_replay_base::limits::default_value_limits(),
         cancel,
     );
-    let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let exec =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let identity =
         fsl_foundation::SourceIdentity::new("agent-ix", format!("qualification:{}", source.path));
     let limits = fsl_replay::spine::SpineLimits::default();
@@ -328,9 +341,18 @@ pub(super) fn view(inputs: &Inputs<'_>, cancel: &fsl_replay::Cancel) -> Result<E
     let bytes = result.rendered.bytes().to_vec();
     Ok(Execution {
         actual: fsl_foundation::unique_json::Deep::new(
-            result
-                .document(exec.bounds(), exec.builder())
-                .map_err(|stop| Failure::decode("/bound", format!("bounded inspection stopped: {stop:?}")))?,
+            match result.document(exec.bounds(), exec.builder()) {
+                Ok(document) => document,
+                Err(stop) => {
+                    return Err(match exec.portable_stop(stop, None) {
+                        Ok(record) => match Failure::stopped(*record, exec.bounds(), exec.builder()) {
+                            Ok(failure) => failure,
+                            Err(stop) => Failure::unclassified_kernel_stop(stop),
+                        },
+                        Err(not_stop) => Failure::unclassified_kernel_stop(not_stop.0),
+                    });
+                }
+            },
         ),
         bytes: Some(bytes),
         partition: if result.complete {

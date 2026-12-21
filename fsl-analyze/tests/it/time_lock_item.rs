@@ -5,10 +5,10 @@
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
 use filament_checked::model::capability::Capability;
-use filament_exact::{Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_route::deadlock::{ItemObligation, ModelTemporalItem, ObligationKind};
 use fsl_route::request::{ExtentClassification, ItemKind, RequestItem};
+use fsl_replay_base::test_support::fixture_origin;
 use ix_trace_rs::trace;
 
 use crate::counter::{document, package, timed_package, CONTRACT, PACKAGE};
@@ -35,7 +35,7 @@ fn of_kind<S: Clone>(
 fn occurrence(byte: u8) -> OccurrenceKey {
     OccurrenceKey::new(
         crate::fixture_ids::node_key([byte]),
-        Origin::new(Role::new("temporal"), 0),
+        fixture_origin("temporal", 0),
     )
 }
 

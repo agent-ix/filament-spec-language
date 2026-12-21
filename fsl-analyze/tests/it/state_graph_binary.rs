@@ -3,6 +3,8 @@
 
 #[path = "../support/claims.rs"]
 pub mod claims;
+#[path = "../support/route.rs"]
+mod route;
 #[path = "../support/world.rs"]
 mod shared_world;
 
@@ -70,4 +72,3 @@ mod zone_search;
 )]
 #[path = "zone_support.rs"]
 mod zone_support;
-

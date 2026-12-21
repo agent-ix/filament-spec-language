@@ -7,6 +7,7 @@ use crate::state_graph_settle::{transact, OwnedInstance};
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::simulation::model::{PackageModelInput, TerminalClass};
 use fsl_replay::{GraphReplaySettlement, ModelTraceRefusal, ReplayRefusal, WitnessPath};
+use fsl_replay_base::test_support::prelude::FixtureCheckedCopy;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
 pub(super) fn returned(
@@ -46,8 +47,18 @@ pub(super) fn returned(
         panic!("one bound item")
     };
     assert_eq!(instance.over.as_ref(), Some(&world.reference("a")));
-    let paths = witnesses(&instance.outcome).to_vec();
+    let paths = copy_witnesses(witnesses(&instance.outcome));
     (world, binding, paths)
+}
+
+fn copy_witnesses(paths: &[GraphWitness]) -> Vec<GraphWitness> {
+    paths
+        .iter()
+        .map(|witness| GraphWitness {
+            path: copy_path(&witness.path),
+            source: witness.source.clone(),
+        })
+        .collect()
 }
 
 pub(super) fn evidence(paths: &[GraphWitness], over: &ModelInstance) -> GraphEvidence {
@@ -56,7 +67,7 @@ pub(super) fn evidence(paths: &[GraphWitness], over: &ModelInstance) -> GraphEvi
             .iter()
             .map(|witness| {
                 (
-                    WitnessPath::Path(witness.path.clone()),
+                    WitnessPath::Path(copy_path(&witness.path)),
                     witness.source.clone(),
                 )
             })
@@ -202,7 +213,7 @@ fn missing_initial_paths_and_out_of_range_initials_are_typed_refusals() {
         pointer
     };
     assert_eq!(refused(&paths[..1]), "/paths");
-    let mut bad = paths.clone();
+    let mut bad = copy_witnesses(&paths);
     bad[0].path.initial = 2;
     assert_eq!(refused(&bad), "/paths/0/path/initial");
 }
@@ -266,7 +277,7 @@ fn a_returned_trap_settles_from_its_real_closure_and_a_shortened_stem_names_the_
     };
     assert_eq!(names(&stem.steps), ["play", "lose"]);
     let evidence = GraphEvidence::Trap {
-        stem: stem.clone(),
+        stem: copy_path(stem),
         closure: fsl_replay::TrapClosure::StateGraph,
         over: vec![over.clone()],
     };
@@ -287,8 +298,15 @@ fn a_returned_trap_settles_from_its_real_closure_and_a_shortened_stem_names_the_
         )
         .expect("the genuine trap replays");
     let subject = world.subject(&["g"]);
-    let checked = fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
-        .expect("the original checked owner");
+    let checked = fsl_replay::checked_subject(
+        &subject.simulation,
+        subject
+            .proof_bounds
+            .iter()
+            .map(FixtureCheckedCopy::fixture_copy)
+            .collect(),
+    )
+    .expect("the original checked owner");
     let record = transact(&mut instance, |native| {
         fsl_replay::settle_state_graph(
             native,
@@ -305,9 +323,9 @@ fn a_returned_trap_settles_from_its_real_closure_and_a_shortened_stem_names_the_
                     &crate::fill::tcb_01_event_position_selection(&world.package),
                 ),
                 replay: replay_data,
-                cancel: &Cancel::new(),
             },
             &mut graph_output_owner,
+            &mut crate::route::TestRoot::new().exec(),
         )
     })
     .expect("the fixture native construction succeeds");
@@ -326,7 +344,7 @@ fn a_returned_trap_settles_from_its_real_closure_and_a_shortened_stem_names_the_
     let StateGraphOutcome::Trapped { stem } = &instance.outcome else {
         panic!("the original trap is restored after settlement")
     };
-    let mut shortened = stem.clone();
+    let mut shortened = copy_path(stem);
     shortened.steps.pop();
     let replay = world
         .replay_evidence(
@@ -397,7 +415,7 @@ fn undefined_subject_evidence_replays_from_its_expression_locus() {
                 world.replay_evidence(
                     claim,
                     GraphEvidence::Undefined {
-                        stem: stem.clone(),
+                        stem: copy_path(stem),
                         undefined: undefined.clone(),
                         over: vec![over.clone()],
                     },
@@ -447,7 +465,7 @@ fn undefined_subject_evidence_replays_from_its_expression_locus() {
                 replayed.settlement
             );
         };
-        let mut shortened = stem.clone();
+        let mut shortened = copy_path(stem);
         shortened.steps.pop();
         disagrees(&shortened, &undefined);
         let mut other_cause = undefined.clone();
@@ -498,15 +516,25 @@ fn a_package_subject_reports_each_undefined_expression_at_its_locus() {
             config_replayable_kernel_world(extra, REACHES_TWO, keys, &[vec![0; keys.len()]]);
         let handoff = handoff_package(&world.package, world.packages());
         let bare = handoff.bare();
-        let input =
-            PackageModelInput::of(&bare, world.packages(), ModelNormalizationLimits::default())
-                .expect("the package route reads the unit");
+        let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+        let input = PackageModelInput::of(
+            &bare,
+            world.packages(),
+            ModelNormalizationLimits::default(),
+            &mut budget,
+        )
+        .expect("the package route reads the unit");
         let occurrence = world
             .claim("ReachesTwo")
             .occurrence()
             .expect("a checked claim has an occurrence");
         let claim = input
-            .state_graph_claim(occurrence, CheckingLimits::default().nodes())
+            .state_graph_claim(
+                occurrence,
+                CheckingLimits::default().nodes(),
+                fixture_bounds(),
+                fixture_storage(),
+            )
             .expect("the package rebuilds the claim");
         let subject = || {
             let mut subject = world.subject(keys);
@@ -553,8 +581,9 @@ fn a_package_subject_reports_each_undefined_expression_at_its_locus() {
                 .successors
                 .remove(0)
                 .1;
-            let TerminalClass::Undefined { model, .. } =
-                system.terminal_class(&dead_end, false).expect("reads")
+            let TerminalClass::Undefined { model, .. } = system
+                .terminal_class(&dead_end, false, &mut crate::route::TestRoot::new().exec())
+                .expect("reads")
             else {
                 panic!("`Done` is undefined there");
             };
@@ -614,7 +643,7 @@ fn an_undefined_evaluation_with_no_located_expression_is_read() {
         .replay_evidence(
             claim,
             GraphEvidence::Undefined {
-                stem: stem.clone(),
+                stem: copy_path(stem),
                 undefined,
                 over: vec![over],
             },

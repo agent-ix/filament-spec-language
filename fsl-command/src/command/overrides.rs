@@ -7,10 +7,10 @@
 use std::fmt;
 
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply};
-use fsl_foundation::{AccountingSetting, Setting, SettingLimits, SettingName};
+use fsl_foundation::{Setting, SettingLimits, VALUE_SETTINGS};
 use fsl_replay::spine::{RequestClocks, SpineLimits};
 use fsl_replay::CallerLimits;
-use fsl_replay_base::limits::{default_value_limits, value_setting_bounds_a_value};
+use fsl_replay_base::limits::default_value_limits;
 use fsl_semantics::model::observation::ObservationLimits;
 use fsl_semantics::model::population::PopulationAdmissionLimits;
 use ix_trace_rs::implements;
@@ -205,15 +205,10 @@ enum StageSettings {
 
 impl Reads {
     #[implements("FR-255-AC-24", "FR-255-AC-37", "FR-255-AC-59")]
-    fn accepts(self, name: SettingName) -> bool {
-        let setting = match name {
-            // Only a counter that bounds a value is a setting; the removed
-            // work, result and projection counters bound nothing.
-            SettingName::Accounting(setting) => {
-                return self.accounting && value_setting_bounds_a_value(setting);
-            }
-            SettingName::Stage(setting) => setting,
-        };
+    fn accepts(self, setting: Setting, is_value: bool) -> bool {
+        if is_value {
+            return self.accounting;
+        }
         if setting == Setting::EvaluationDeadlineMs {
             return true;
         }
@@ -237,18 +232,13 @@ impl Reads {
 /// [`RunRoute::Export`] for ordinary source export.
 #[must_use]
 #[implements("FR-255-AC-24", "FR-255-AC-59")]
-pub fn accepted_settings(route: RunRoute) -> Vec<SettingName> {
+pub fn accepted_settings(route: RunRoute) -> Vec<Setting> {
     let reads = route.reads();
     Setting::ALL
         .iter()
         .copied()
-        .map(SettingName::Stage)
-        .chain(
-            AccountingSetting::ALL
-                .into_iter()
-                .map(SettingName::Accounting),
-        )
-        .filter(|name| reads.accepts(*name))
+        .chain(VALUE_SETTINGS)
+        .filter(|setting| reads.accepts(*setting, VALUE_SETTINGS.contains(setting)))
         .collect()
 }
 
@@ -433,15 +423,10 @@ pub(super) fn admit(route: RunRoute, overrides: &RequestOverrides<'_>) -> Result
     let named = accounting
         .into_iter()
         .flatten()
-        .map(|(name, _)| SettingName::Accounting(*name))
-        .chain(
-            limits
-                .into_iter()
-                .flatten()
-                .map(|(name, _)| SettingName::Stage(*name)),
-        );
-    for name in named {
-        if !reads.accepts(name) {
+        .map(|(name, _)| (*name, true))
+        .chain(limits.into_iter().flatten().map(|(name, _)| (*name, false)));
+    for (name, is_value) in named {
+        if !reads.accepts(name, is_value) {
             return Err(unapplied(route, name.name()));
         }
     }
@@ -542,11 +527,7 @@ pub(super) fn command_limits(
 ) -> Result<CommandLimits> {
     admit(route, overrides)?;
     for (setting, bound) in overrides.limits.into_iter().flatten() {
-        base.set(SettingName::Stage(*setting), *bound)
-            .map_err(|_| unapplied(route, setting.name()))?;
-    }
-    for (setting, bound) in overrides.accounting.into_iter().flatten() {
-        base.set(SettingName::Accounting(*setting), *bound)
+        base.set(*setting, *bound)
             .map_err(|_| unapplied(route, setting.name()))?;
     }
     Ok(base)

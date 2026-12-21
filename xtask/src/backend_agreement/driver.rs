@@ -278,12 +278,25 @@ fn recheck_value(item: &Item<'_>, record: &CandidateRecord) -> Recheck {
         code: "evaluator_unsupported".to_owned(),
         cause: cause.to_owned(),
     };
+    let cancel = Cancel::new();
+    let bounds = filament_exact::Bounds::new(item.limits.value, cancel);
+    let mut context = fsl_eval::context::EvalContext::route_root(
+        &bounds,
+        filament_eval::StorageLimits::default(),
+        fsl_eval::context::StorageSettings {
+            builder: "storage.builder_bytes",
+            pending: "storage.pending_bytes",
+        },
+    );
     let target = match ValueTarget::select(
         item.checked.package(),
         &item.claim.claim_name,
         &item.claim.item.claim,
+        context.bounds(),
+        context.builder(),
     ) {
-        Ok(target) => target.with_limits(item.limits.value),
+        Ok(target) => target,
+        Err(fsl_replay::value_check::ValueCheckSelection::Stopped(stop)) => return recheck_kernel_stop(stop),
         Err(fsl_replay::value_check::ValueCheckSelection::Fault(fault)) => {
             return Recheck::Fault {
                 detail: format!("{fault:?}"),
@@ -298,50 +311,45 @@ fn recheck_value(item: &Item<'_>, record: &CandidateRecord) -> Recheck {
     else {
         return Recheck::Inconclusive;
     };
-    let assignments =
-        match fsl_replay::read_plugin_assignments(&json!({"counterexample": counterexample})) {
-            Ok(assignments) => assignments,
-            Err(_) => return refused("counterexample-not-assignments"),
-        };
-    let values = target
-        .parameters()
-        .iter()
-        .map(|parameter| {
-            let value = &assignments
-                .iter()
-                .find(|assignment| assignment.parameter == parameter.wire())?
-                .value;
-            match value {
-                fsl_replay::WitnessValue::Integer(value) => {
-                    Some(RuntimeValue::Integer((*value).into()))
-                }
-                fsl_replay::WitnessValue::ExactInteger(value) => {
-                    value.to_string().parse().ok().map(RuntimeValue::Integer)
-                }
-                fsl_replay::WitnessValue::Boolean(value) => Some(RuntimeValue::Boolean(*value)),
-                _ => None,
-            }
-        })
-        .collect::<Option<Vec<_>>>();
-    let Some(values) = values else {
-        return refused("witness-value-not-supported");
+    let assignments = match fsl_replay::read_assignment_counterexample(
+        counterexample, context.bounds(), context.builder(),
+    ) {
+        Ok(Ok(assignments)) => assignments,
+        Ok(Err(_)) => return refused("counterexample-not-assignments"),
+        Err(stop) => return recheck_kernel_stop(stop),
     };
-    let cancel = Cancel::new();
-    match target.evaluate(&values, &cancel) {
+    let mut values = Vec::new();
+    for parameter in target.parameters() {
+        let Some(assignment) = assignments.iter().find(|entry| entry.parameter == parameter.wire()) else {
+            return refused("witness-value-not-supported");
+        };
+        let value = match &assignment.value {
+            fsl_replay::WitnessValue::Integer(value) => {
+                filament_exact::Integer::parse_canonical(&value.to_string(), context.bounds(), context.builder())
+                    .map(RuntimeValue::Integer)
+            }
+            fsl_replay::WitnessValue::ExactInteger(value) => value.checked_copy(context.bounds(), context.builder()).map(RuntimeValue::Integer),
+            fsl_replay::WitnessValue::Boolean(value) => Ok(RuntimeValue::Boolean(*value)),
+            _ => return refused("witness-value-not-supported"),
+        };
+        match value {
+            Ok(value) => values.push(value),
+            Err(stop) => return recheck_kernel_stop(stop),
+        }
+    }
+    match target.evaluate(&values, &mut context) {
         Ok(ValueCheckVerdict::Violated(expected)) => {
-            match target.replay(&values, &expected, &cancel) {
-                Ok(Some(_)) => Recheck::ReproducedWithEvaluatedWitness,
-                Ok(None) => Recheck::Inconclusive,
+            match target.replay(&values, &expected, &mut context) {
+                Ok(Ok(Some(_))) => Recheck::ReproducedWithEvaluatedWitness,
+                Ok(Ok(None)) => Recheck::Inconclusive,
+                Ok(Err(stop)) => recheck_replay_stop(stop),
                 Err(fault) => Recheck::Fault {
                     detail: format!("{fault:?}"),
                 },
             }
         }
         Ok(ValueCheckVerdict::Holds | ValueCheckVerdict::NotDecisive) => Recheck::Inconclusive,
-        Ok(ValueCheckVerdict::Stopped(_)) => Recheck::Refused {
-            code: "resource_exhausted".to_owned(),
-            cause: "replay-accounting-limit".to_owned(),
-        },
+        Ok(ValueCheckVerdict::Stopped(stop)) => recheck_replay_stop(stop),
         // The reference evaluation ran past `value_check.max_cases`: a typed
         // exhaustion naming that setting, not an undecided replay.
         Ok(ValueCheckVerdict::CaseLimit) => Recheck::Refused {
@@ -355,6 +363,36 @@ fn recheck_value(item: &Item<'_>, record: &CandidateRecord) -> Recheck {
             detail: format!("{fault:?}"),
         },
     }
+}
+
+fn recheck_kernel_stop(stop: filament_exact::Stop) -> Recheck {
+    use filament_exact::{PhysicalStop, Stop};
+    let (code, cause) = match stop {
+        Stop::Cancelled { cause } => ("cancelled", fsl_foundation::stop_record::StopCause::from(cause).as_str()),
+        Stop::ValueLimit { limit, .. } => ("resource_exhausted", fsl_foundation::stop_record::limit_setting(limit)),
+        Stop::Physical(PhysicalStop::WorkspaceLimit { class, .. }) => {
+            ("resource_exhausted", fsl_eval::simulation::ExpansionLimit::Storage(class).limit_name())
+        }
+        Stop::Physical(PhysicalStop::Allocation { .. }) => ("resource_exhausted", "allocation-failed"),
+        Stop::Physical(PhysicalStop::Capacity { .. }) => ("resource_exhausted", "reservation-size-overflow"),
+        Stop::Semantic(cause) => return Recheck::Fault { detail: format!("{cause:?}") },
+    };
+    Recheck::Refused { code: code.to_owned(), cause: cause.to_owned() }
+}
+
+fn recheck_replay_stop(stop: fsl_replay::outcome::Stop) -> Recheck {
+    use fsl_foundation::stop_record::StopCause;
+    use fsl_replay::outcome::Stop;
+    let (code, cause) = match stop {
+        Stop::Cancelled(cause) => return recheck_kernel_stop(filament_exact::Stop::Cancelled { cause }),
+        Stop::Limit(limit) => ("stage_limit_exceeded", limit.setting().name()),
+        Stop::Stopped(record) => match record.cause {
+            StopCause::Cancelled | StopCause::Deadline => ("cancelled", record.cause.as_str()),
+            StopCause::StorageLimit => ("resource_exhausted", record.setting.unwrap_or(record.cause.as_str())),
+            cause => ("stage_limit_exceeded", record.setting.unwrap_or(cause.as_str())),
+        },
+    };
+    Recheck::Refused { code: code.to_owned(), cause: cause.to_owned() }
 }
 
 struct CompiledVector {

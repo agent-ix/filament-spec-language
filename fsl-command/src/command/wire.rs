@@ -4,7 +4,7 @@
 use filament_contract_model as ir;
 use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::serde_object::{deserialize_objects, from_object};
-use fsl_foundation::AccountingSetting;
+use fsl_foundation::Setting;
 use ix_trace_rs::implements;
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -539,19 +539,16 @@ impl Accounting {
     }
 
     /// The counters the object names, as their settings with their bounds.
-    pub(super) fn entries(&self) -> impl Iterator<Item = (AccountingSetting, u64)> {
+    pub(super) fn entries(&self) -> impl Iterator<Item = (Setting, u64)> {
         [
-            (AccountingSetting::IntegerBits, self.integer_bits),
-            (AccountingSetting::DecimalDigits, self.decimal_digits),
-            (AccountingSetting::ScaleExpansion, self.scale_expansion),
-            (AccountingSetting::TextInputBytes, self.text_input_bytes),
-            (AccountingSetting::TextScalars, self.text_scalars),
-            (
-                AccountingSetting::NormalizedScalars,
-                self.normalized_scalars,
-            ),
-            (AccountingSetting::UnitEdges, self.unit_edges),
-            (AccountingSetting::ValueOccurrences, self.value_occurrences),
+            (Setting::ValueIntegerBits, self.integer_bits),
+            (Setting::ValueDecimalDigits, self.decimal_digits),
+            (Setting::ValueScaleExpansion, self.scale_expansion),
+            (Setting::ValueTextInputBytes, self.text_input_bytes),
+            (Setting::ValueTextScalars, self.text_scalars),
+            (Setting::ValueNormalizedScalars, self.normalized_scalars),
+            (Setting::ValueUnitEdges, self.unit_edges),
+            (Setting::ValueValueOccurrences, self.value_occurrences),
         ]
         .into_iter()
         .filter_map(|(setting, bound)| bound.map(|bound| (setting, bound)))

@@ -14,9 +14,6 @@ use fsl_replay::plan_certificate::{PlanStep, RetainedPlanSemanticIncomplete, Rul
 
 use filament_exact::{Cancel, CancelCause, Stop};
 use fsl_analyze::analyze::document::{DocumentSelection, SubjectSelection};
-use fsl_eval::context::EvalContext;
-use fsl_foundation::stop_record::{StopCause, StopRecord};
-use fsl_replay_base::limits::ValueLimitsExt as _;
 use fsl_analyze::plan_adapter::{
     PlanAdapterError, PlanExecutionError, PlanObjective, PlanRenderFailure,
 };
@@ -24,13 +21,16 @@ use fsl_analyze::plan_search::{
     PlanLengths, PlanResult, PlanSearchError, PlanStatus, PlanStopCause,
 };
 use fsl_eval::automaton::PolicyStateError;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     declaration_identity_text, typed_value_json, ExpansionLimits, ModelCheckInput, ModelSimState,
     ModelSimulationRequest, ModelSystem,
 };
+use fsl_foundation::stop_record::{StopCause, StopRecord};
 use fsl_foundation::Code;
 use fsl_package::CheckedPackage;
 use fsl_replay::plan_certificate::{CheckedPlanReader, PlanReaderError};
+use fsl_replay_base::limits::ValueLimitsExt as _;
 use fsl_semantics::check::CheckedSynthesis;
 use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::implements;
@@ -76,9 +76,6 @@ struct HybridPlanContext<'r> {
     package: &'r CheckedPackage,
     checked: &'r CheckedSynthesis,
     engines: &'r fsl_analyze::analyze::Engines,
-    cancel: &'r Cancel,
-    /// The value limits the hybrid plan evaluates under.
-    value: filament_exact::ValueLimits,
     wire: &'r fsl_package_base::wire_id::WireGraph,
     synthesis_node: &'r filament_exact::NodeKey,
 }
@@ -103,9 +100,24 @@ fn request_refusal(refusal: PlanRequestRefusal) -> RunCause {
     }
 }
 
+fn request_failure(
+    error: super::plan_request::PlanRequestError,
+    ctx: &EvalContext<'_>,
+) -> RunCause {
+    match error {
+        super::plan_request::PlanRequestError::Refusal(refusal) => request_refusal(refusal),
+        super::plan_request::PlanRequestError::Stopped(stop) => super::ctx_stop(ctx, stop),
+    }
+}
+
 #[implements("FR-1012-AC-12")]
-fn read_request(member: &Json, checked: &CheckedSynthesis) -> Result<PlanRequest, RunCause> {
-    let request = PlanRequest::read(member, NATIVE_RUN_POINTER).map_err(request_refusal)?;
+fn read_request(
+    member: &Json,
+    checked: &CheckedSynthesis,
+    ctx: &EvalContext<'_>,
+) -> Result<PlanRequest, RunCause> {
+    let request = PlanRequest::read(member, NATIVE_RUN_POINTER, ctx)
+        .map_err(|error| request_failure(error, ctx))?;
     request
         .check_grammar(checked.is_hybrid_plan(), NATIVE_RUN_POINTER)
         .map_err(request_refusal)?;
@@ -135,12 +147,24 @@ fn objective(
     package: &CheckedPackage,
     package_name: &str,
     checked: &CheckedSynthesis,
+    ctx: &EvalContext<'_>,
 ) -> Result<PlanObjective, RunCause> {
-    fsl_analyze::plan_adapter::objective(package, package_name, checked).map_err(objective_failure)
+    fsl_analyze::plan_adapter::objective(
+        package,
+        package_name,
+        checked,
+        ctx.bounds(),
+        ctx.builder(),
+    )
+    .map_err(|error| objective_failure(error, ctx))
 }
 
-fn objective_failure(error: fsl_analyze::plan_adapter::PlanObjectiveError) -> RunCause {
+fn objective_failure(
+    error: fsl_analyze::plan_adapter::PlanObjectiveError,
+    ctx: &EvalContext<'_>,
+) -> RunCause {
     match error {
+        fsl_analyze::plan_adapter::PlanObjectiveError::Stopped(stop) => super::ctx_stop(ctx, stop),
         fsl_analyze::plan_adapter::PlanObjectiveError::MissingTimeSource => refusal(
             "/request/synthesis/declaration/objective",
             "invalid-value",
@@ -189,7 +213,14 @@ pub(super) fn run(
         packages,
         intake,
     } = plan;
-    let request = read_request(member, checked).map_err(super::synthesis::after_package_read)?;
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        cancel,
+    );
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let request =
+        read_request(member, checked, &ctx).map_err(super::synthesis::after_package_read)?;
     if checked.is_hybrid_plan() {
         let output_bytes = match stated_emit(overrides) {
             Some(bound) => bound,
@@ -200,10 +231,6 @@ pub(super) fn run(
             })?,
         };
         let mut output_owner = super::package_run::output_owner(output_bytes);
-        let value = overrides.accounting_over(value_limits(
-            &request,
-            super::call_accounting(&super::wire::Accounting::default()),
-        ));
         return run_hybrid_plan(
             HybridPlanContext {
                 package_name,
@@ -211,14 +238,13 @@ pub(super) fn run(
                 package,
                 checked,
                 engines,
-                cancel,
-                value,
                 wire,
                 synthesis_node,
             },
             &request,
             deadline,
             &mut output_owner,
+            &mut ctx,
         );
     }
     let lengths = lengths(checked).map_err(super::synthesis::after_package_read)?;
@@ -299,9 +325,6 @@ pub(super) fn run(
     };
     // The plan search is its own route root: the request's value limits over
     // the run's cancellation handle, which the route deadline trips.
-    let bounds = fsl_replay_spine::route::route_bounds(limits, cancel);
-    let mut ctx =
-        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let (mut result, rendered) = fsl_analyze::plan_adapter::execute_plan_with(
         fsl_analyze::plan_adapter::PlanExecutionInput::new(
             package,
@@ -317,7 +340,9 @@ pub(super) fn run(
             #[cfg(not(feature = "test-support"))]
             None,
         ),
-        |system, rules, result| render(Some(package.checked().scope()), system, rules, result),
+        |system, rules, result| {
+            render(Some(package.checked().scope()), system, rules, result, &ctx)
+        },
     )
     .or_else(|failure| {
         let failure = match failure {
@@ -399,7 +424,7 @@ pub(super) fn run(
         })
     })?;
 
-    let objective = objective(package, package_name, checked)?;
+    let objective = objective(package, package_name, checked, &ctx)?;
     let header = OutcomeHeader {
         package: package_name,
         declaration,
@@ -411,6 +436,7 @@ pub(super) fn run(
         &mut result,
         rendered.as_ref(),
         Some(&mut super::package_run::output_owner(emit_output_bytes)),
+        &ctx,
     )
     .map_err(plan_failure)?;
     Ok((plan_request::exit_code(result.status), document))
@@ -442,8 +468,7 @@ fn rule_stop_cause(
     stop: &RuleStop,
 ) -> Option<PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete>> {
     match stop {
-        RuleStop::Cancelled(cause)
-        | RuleStop::NativePolicy(PolicyStateError::Cancelled(cause)) => {
+        RuleStop::Cancelled(cause) | RuleStop::NativePolicy(PolicyStateError::Cancelled(cause)) => {
             Some(PlanStopCause::Cancelled(*cause))
         }
         RuleStop::Stopped(record) => Some(record_cause(record)),
@@ -509,6 +534,7 @@ pub(super) fn run_package(
     intake: &mut Intake<'_>,
     overrides: &super::RequestOverrides<'_>,
     cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
     #[cfg(feature = "test-support")] plan_fault: Option<&fsl_analyze::plan_search::PlanFault>,
 ) -> super::Result<(u8, Json)> {
     use fsl_analyze::plan_adapter::{
@@ -516,8 +542,8 @@ pub(super) fn run_package(
         PlanExecutionError, PlanModelError, PlanRenderFailure,
     };
     use fsl_eval::simulation::model::PackageModelInput;
-    let request = PlanRequest::read(member, NATIVE_RUN_POINTER)
-        .map_err(request_refusal)
+    let request = PlanRequest::read(member, NATIVE_RUN_POINTER, ctx)
+        .map_err(|error| request_failure(error, ctx))
         .map_err(super::synthesis::after_package_read)?;
     request
         .check_grammar(false, NATIVE_RUN_POINTER)
@@ -584,9 +610,6 @@ pub(super) fn run_package(
     let pending = |original| super::analyze::package_input_refusal(original, package);
     // The package plan search is its own route root: the request's value
     // limits over the run's cancellation handle.
-    let bounds = fsl_replay_spine::route::route_bounds(limits, cancel);
-    let mut ctx =
-        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let (mut result, rendered, objective) = {
         let owner = PackageModelInput::of_with_native_budget(
             bare,
@@ -599,8 +622,14 @@ pub(super) fn run_package(
         let projected = owner
             .project_plan(bare, &claim.declaration, &mut ctx)
             .map_err(pending)?;
-        let objective = package_objective(bare, owner.refinement_world(), &projected)
-            .map_err(objective_failure)?;
+        let objective = package_objective(
+            bare,
+            owner.refinement_world(),
+            &projected,
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .map_err(|error| objective_failure(error, ctx))?;
         let lengths = plan_length_range(projected.domain()).map_err(lengths_failure)?;
         let input = owner.input();
         let binding = subject
@@ -643,7 +672,7 @@ pub(super) fn run_package(
                 fault: None,
             },
             &mut ctx,
-            |system, rules, result| render(None, system, rules, result),
+            |system, rules, result| render(None, system, rules, result, &ctx),
         )
         .or_else(|error| match error {
             PlanRenderFailure::Render(original) => Err(original),
@@ -717,6 +746,7 @@ pub(super) fn run_package(
         &mut result,
         rendered.as_ref(),
         Some(&mut super::package_run::output_owner(emit_output_bytes)),
+        &ctx,
     )
     .map_err(plan_failure)?;
     Ok((plan_request::exit_code(result.status), document))
@@ -755,6 +785,7 @@ fn run_hybrid_plan(
     request: &PlanRequest,
     deadline: &RouteDeadline<'_>,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    ctx: &mut EvalContext<'_>,
 ) -> super::Result<(u8, Json)> {
     let HybridPlanContext {
         package_name,
@@ -762,12 +793,10 @@ fn run_hybrid_plan(
         package,
         checked,
         engines,
-        cancel,
-        value,
         wire,
         synthesis_node,
     } = context;
-    let objective = objective(package, package_name, checked)?;
+    let objective = objective(package, package_name, checked, ctx)?;
     let header = OutcomeHeader {
         package: package_name,
         declaration,
@@ -783,16 +812,12 @@ fn run_hybrid_plan(
         )));
     };
     let deadline_ms = Some(u64::try_from(deadline.remaining().as_millis()).unwrap_or(u64::MAX));
-    // The hybrid plan is its own route root over the run's cancellation
-    // handle, which the route deadline trips.
-    let bounds = fsl_replay_spine::route::route_bounds(value, cancel);
-    let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let execution = fsl_analyze::hybrid_plan_adapter::execute_hybrid_plan(
         fsl_analyze::hybrid_plan_adapter::ExecuteHybridPlanRequest {
             package,
             checked,
             engines,
-            exec: &ctx,
+            exec: ctx,
             wire,
             synthesis_node,
             grid,
@@ -817,31 +842,36 @@ fn run_hybrid_plan(
             mut result,
             rendered,
         } => {
-            let rendered = rendered.map(
-                |rendered: fsl_analyze::hybrid_plan_adapter::HybridPlanRender| {
-                    let (initial_mode, target_mode, steps) = rendered.into_parts();
-                    RenderedPlan {
-                        steps: steps
+            let rendered = rendered
+                .map(
+                    |rendered: fsl_analyze::hybrid_plan_adapter::HybridPlanRender| {
+                        let (initial_mode, target_mode, steps) = rendered.into_parts();
+                        let steps = steps
                             .into_iter()
                             .map(|step: fsl_analyze::hybrid_plan_adapter::HybridPlanStep| {
                                 let (operation, delay) = step.into_parts();
-                                RenderedStep {
+                                Ok(RenderedStep {
                                     operation,
                                     arguments: Vec::new(),
                                     receiver: None,
                                     outcome_ordinal: None,
-                                    delay: Some(json!({
-                                        "type": "rational",
-                                        "numerator": delay.numerator().as_big().to_string(),
-                                        "denominator": delay.denominator().as_big().to_string(),
-                                    })),
-                                }
+                                    delay: Some(
+                                        plan_request::rational(&delay, ctx)
+                                            .map_err(|stop| super::ctx_stop(ctx, stop))?,
+                                    ),
+                                })
                             })
-                            .collect(),
-                        states: vec![json!({"mode": initial_mode}), json!({"mode": target_mode})],
-                    }
-                },
-            );
+                            .collect::<Result<Vec<_>, RunCause>>()?;
+                        Ok(RenderedPlan {
+                            steps,
+                            states: vec![
+                                json!({"mode": initial_mode}),
+                                json!({"mode": target_mode}),
+                            ],
+                        })
+                    },
+                )
+                .transpose()?;
             let output_admission = if matches!(
                 result.cause,
                 Some(fsl_analyze::plan_search::PlanStopCause::Cancelled(_))
@@ -855,6 +885,7 @@ fn run_hybrid_plan(
                 &mut result,
                 rendered.as_ref(),
                 output_admission,
+                ctx,
             )
             .map_err(plan_failure)?;
             Ok((plan_request::exit_code(result.status), outcome))
@@ -1142,6 +1173,7 @@ fn render<'a, T: fsl_eval::value::PlanTerms<'a>>(
     system: &ModelSystem<'_>,
     rules: &CheckedPlanReader<'a, T>,
     result: &PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>,
+    ctx: &EvalContext<'_>,
 ) -> Result<Option<RenderedPlan>, RunCause> {
     let reported_plan: Option<&fsl_analyze::plan_search::ReportedPlan<PlanStep>> =
         result.plan.as_ref();
@@ -1173,14 +1205,15 @@ fn render<'a, T: fsl_eval::value::PlanTerms<'a>>(
             Ok(RenderedStep {
                 operation: operation.name().to_owned(),
                 arguments,
-                delay: rules.timed_delay(step).map(|(delay, unit)| {
-                    json!({
-                        "type": "rational",
-                        "numerator": delay.numerator().to_string(),
-                        "denominator": delay.denominator().to_string(),
-                        "unit": unit,
+                delay: rules
+                    .timed_delay(step)
+                    .map(|(delay, unit)| {
+                        let mut delay = super::plan_request::rational(delay, ctx)
+                            .map_err(|stop| super::ctx_stop(ctx, stop))?;
+                        delay["unit"] = json!(unit);
+                        Ok(delay)
                     })
-                }),
+                    .transpose()?,
                 receiver: step.receiver().map(rendered_argument).transpose()?,
                 outcome_ordinal: step.outcome_ordinal(),
             })

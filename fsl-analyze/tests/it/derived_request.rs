@@ -9,16 +9,18 @@
 //! item on EN-1.
 
 use crate::derived_request_support::{
-    counter_body, derived_model_item, settled, settled_owned, written,
+    counter_body, derived_model_item, model_obligation, settled, settled_owned, subject_context,
+    written,
 };
+use crate::route::TestRoot;
 use filament_checked::model::capability::Capability;
 use filament_checked::model::terminal::TerminalMismatch;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::{
-    analyze_items, derived_zone_item, AnalyzeItem, AnalyzeRecord,
-    DerivedItemMismatch, Engines, TimedItem,
+    analyze_items, derived_zone_item, AnalyzeItem, AnalyzeRecord, DerivedItemMismatch, Engines,
+    TimedItem,
 };
 use fsl_analyze::model_check::manifest as en1;
 use fsl_analyze::zone_check::manifest as en6;
@@ -59,11 +61,16 @@ fn root_claim(package: &CheckedPackage, identity: &str) -> OccurrenceKey {
         .model_roots()
         .find(|(selection, _)| selection.identity == identity)
         .unwrap_or_else(|| panic!("a model_root for {identity}"));
-    OccurrenceKey::generated(key.clone())
+    OccurrenceKey::generated(
+        key,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("bounded derived claim origin")
 }
 
 /// The kinds of `written`'s items, in index order.
-fn kinds(written: &WrittenRequest<SubjectIdentity>) -> Vec<Option<ItemKind>> {
+fn kinds(written: &WrittenRequest<'_, SubjectIdentity>) -> Vec<Option<ItemKind>> {
     written.items().iter().map(RequestItem::item_kind).collect()
 }
 
@@ -88,7 +95,8 @@ fn a_dense_subjects_request_carries_its_derived_items_after_the_callers() {
         simulation: world.request(),
         proof_bounds: Vec::new(),
     };
-    let written = written(&subject, &DerivedLimits::default());
+    let written_context = subject_context(&subject);
+    let written = written(&subject, &written_context, &DerivedLimits::default());
     assert_eq!(
         kinds(&written),
         [
@@ -129,7 +137,7 @@ fn a_dense_subjects_request_carries_its_derived_items_after_the_callers() {
 #[allow(clippy::too_many_arguments)] // one run's subject, check and item
 fn zone_run<'w>(
     world: &'w World,
-    written: &WrittenRequest<SubjectIdentity>,
+    written: &WrittenRequest<'_, SubjectIdentity>,
     timed: &'w TimedSystem<'w, 'w>,
     reductions: &'w Reductions,
     max_clocks: NonZeroU64,
@@ -143,7 +151,11 @@ fn zone_run<'w>(
     let obligation = fsl_route::deadlock::ItemObligation {
         subject: native
             .subject
-            .to_settlement_scope(output_owner, TestRoot::new().bounds(), TestRoot::new().exec().builder())
+            .to_settlement_scope(
+                output_owner,
+                TestRoot::new().bounds(),
+                TestRoot::new().exec().builder(),
+            )
             .expect("the original request owner funds its scope metadata"),
         kind: native.kind.clone(),
         reductions: native.reductions.clone(),
@@ -176,6 +188,7 @@ fn zone_run<'w>(
                 "proof-replay-not-demanded",
             ),
         )),
+        value: crate::route::value_limits(),
     };
     derived_zone_item(derived, timed_item)
 }
@@ -192,10 +205,12 @@ fn analyzed(
     items: Vec<AnalyzeItem<'_>>,
     output_admission: &mut OutputAdmission,
 ) -> Vec<AnalyzeRecord> {
+    let root = crate::route::TestRoot::new();
     analyze_items(
         &Engines::fsl().expect("the layer-A manifests register"),
         items,
-        &Cancel::new(),
+        root.bounds().cancel(),
+        &root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         output_admission,
     )
@@ -217,7 +232,8 @@ fn a_dense_subjects_derived_items_settle_on_en6() {
         simulation: world.request(),
         proof_bounds: Vec::new(),
     };
-    let written = written(&subject, &DerivedLimits::default());
+    let written_context = subject_context(&subject);
+    let written = written(&subject, &written_context, &DerivedLimits::default());
     let system = world.system();
     let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
         .expect("a timed subject");
@@ -330,7 +346,8 @@ fn a_tick_subjects_derived_items_route_to_en6_alone() {
         .expect("the clause's item");
     assert_eq!(ids(clause.candidates()), [en6::BACKEND_ID]);
 
-    let written = written(&subject, &DerivedLimits::default());
+    let written_context = subject_context(&subject);
+    let written = written(&subject, &written_context, &DerivedLimits::default());
     assert_eq!(
         kinds(&written),
         [
@@ -387,10 +404,10 @@ fn a_derived_items_caller_limits_reach_en6() {
     };
     let system = world.system();
     let reductions = Reductions::default();
-    let deadlock = |written: &WrittenRequest<SubjectIdentity>, max_clocks: NonZeroU64| {
+    let deadlock = |written: &WrittenRequest<'_, SubjectIdentity>, max_clocks: NonZeroU64| {
         let mut output_owner = output_owner();
-        let timed =
-            TimedSystem::with_max_clocks(&system, "M", max_clocks, &TestRoot::new().exec()).expect("a timed subject");
+        let timed = TimedSystem::with_max_clocks(&system, "M", max_clocks, &TestRoot::new().exec())
+            .expect("a timed subject");
         let run = zone_run(
             &world,
             written,
@@ -405,8 +422,10 @@ fn a_derived_items_caller_limits_reach_en6() {
         run.map(|item| settled_owned(analyzed(vec![item], &mut output_owner).remove(0)).1)
     };
 
+    let context = subject_context(&subject);
     let one_state = written(
         &subject,
+        &context,
         &DerivedLimits::from_settings([("max_states", 1)]).expect("a member"),
     );
     let stopped = deadlock(&one_state, DEFAULT_MAX_CLOCKS).expect("the run");
@@ -417,6 +436,7 @@ fn a_derived_items_caller_limits_reach_en6() {
 
     let two_clocks = written(
         &subject,
+        &context,
         &DerivedLimits::from_settings([("max_clocks", 2)]).expect("a member"),
     );
     assert_eq!(
@@ -451,13 +471,17 @@ fn an_untimed_subjects_deadlock_item_settles_on_en1() {
     let settle = |limits: &DerivedLimits| {
         let case = case(&counter_body(DONE), &[0]);
         let item = case.model_item();
-        let written = written(&item.request.subject, limits);
+        let written_context = subject_context(&item.request.subject);
+        let written = written(&item.request.subject, &written_context, limits);
         assert_eq!(
             kinds(&written),
             [Some(ItemKind::Formula), Some(ItemKind::DeadlockFreedom)]
         );
-        let derived = &written.items()[1];
-        let obligation = written.obligation(derived.index()).expect("its obligation");
+        let derived = written.items()[1].clone();
+        let obligation = model_obligation(
+            written.obligation(derived.index()).expect("its obligation"),
+            &item.request.subject,
+        );
         assert_eq!(
             derived.occurrence(),
             &root_claim(
@@ -479,11 +503,13 @@ fn an_untimed_subjects_deadlock_item_settles_on_en1() {
             );
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            let root = crate::route::TestRoot::new();
             analyze_items(
                 &Engines::fsl().expect("the layer-A manifests register"),
-                vec![derived_model_item(derived, obligation, item)
+                vec![derived_model_item(&derived, &obligation, item)
                     .expect("the deadlock-freedom run")],
-                &Cancel::new(),
+                root.bounds().cancel(),
+                &root.exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -511,12 +537,20 @@ fn an_untimed_subjects_deadlock_item_settles_on_en1() {
 
     let opted_out = case(&counter_body("terminal Halt using v on M any;\n"), &[0]);
     let item = opted_out.model_item();
-    let written = written(&item.request.subject, &DerivedLimits::default());
+    let written_context = subject_context(&item.request.subject);
+    let written = written(
+        &item.request.subject,
+        &written_context,
+        &DerivedLimits::default(),
+    );
     assert_eq!(kinds(&written), [Some(ItemKind::Formula)]);
-    let formula = &written.items()[0];
-    let obligation = written.obligation(formula.index()).expect("its obligation");
+    let formula = written.items()[0].clone();
+    let obligation = model_obligation(
+        written.obligation(formula.index()).expect("its obligation"),
+        &item.request.subject,
+    );
     assert_eq!(
-        derived_model_item(formula, obligation, item).err(),
+        derived_model_item(&formula, &obligation, item).err(),
         Some(DerivedItemMismatch::NotDerived {
             index: formula.index()
         })
@@ -533,9 +567,18 @@ fn a_derived_model_item_refuses_a_run_over_another_subject() {
     let written_case = case(&counter_body(DONE), &[0]);
     let other_case = case(&counter_body(DONE), &[1]);
     let item = written_case.model_item();
-    let written = written(&item.request.subject, &DerivedLimits::default());
+    let written_context = subject_context(&item.request.subject);
+    let written = written(
+        &item.request.subject,
+        &written_context,
+        &DerivedLimits::default(),
+    );
     let derived = &written.items()[1];
-    let obligation = written.obligation(derived.index()).expect("its obligation");
+    let obligation = model_obligation(
+        written.obligation(derived.index()).expect("its obligation"),
+        &item.request.subject,
+    );
+    let obligation = &obligation;
     let mismatch = Some(DerivedItemMismatch::OtherItem {
         index: derived.index(),
         kind: ItemKind::DeadlockFreedom,
@@ -586,12 +629,18 @@ fn a_deadlock_verdict_is_joined_on_the_terminal_declaration() {
         &counter_body("terminal Done using v on M when { self.value = 2 };\n"),
         &[0],
     );
+    let when_subject_item = when.model_item();
+    let when_context = subject_context(&when_subject_item.request.subject);
     let written_when = written(
-        &when.model_item().request.subject,
+        &when_subject_item.request.subject,
+        &when_context,
         &DerivedLimits::default(),
     );
+    let none_subject_item = none.model_item();
+    let none_context = subject_context(&none_subject_item.request.subject);
     let written_none = written(
-        &none.model_item().request.subject,
+        &none_subject_item.request.subject,
+        &none_context,
         &DerivedLimits::default(),
     );
     let (when_item, none_item) = (&written_when.items()[1], &written_none.items()[1]);
@@ -602,6 +651,9 @@ fn a_deadlock_verdict_is_joined_on_the_terminal_declaration() {
         .obligation(none_item.index())
         .expect("its obligation");
     assert_eq!(when_obligation, none_obligation, "one obligation identity");
+    let when_obligation = model_obligation(when_obligation, &when_subject_item.request.subject);
+    let none_obligation = model_obligation(none_obligation, &none_subject_item.request.subject);
+    let (when_obligation, none_obligation) = (&when_obligation, &none_obligation);
 
     let (model, when_key) = terminal_key(
         when.model_item()
@@ -683,10 +735,12 @@ fn a_deadlock_verdict_is_joined_on_the_terminal_declaration() {
             );
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            let root = crate::route::TestRoot::new();
             analyze_items(
                 &engines,
                 vec![item],
-                &Cancel::new(),
+                root.bounds().cancel(),
+                &root.exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -745,7 +799,8 @@ fn a_derived_run_settles_only_through_its_joined_adapter() {
         simulation: timers.request(),
         proof_bounds: Vec::new(),
     };
-    let written_timers = written(&subject, &DerivedLimits::default());
+    let written_timers_context = subject_context(&subject);
+    let written_timers = written(&subject, &written_timers_context, &DerivedLimits::default());
     let system = timers.system();
     let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
         .expect("a timed subject");
@@ -762,7 +817,11 @@ fn a_derived_run_settles_only_through_its_joined_adapter() {
             obligation: fsl_route::deadlock::ItemObligation {
                 subject: native
                     .subject
-                    .to_settlement_scope(&mut output_owner, TestRoot::new().bounds(), TestRoot::new().exec().builder())
+                    .to_settlement_scope(
+                        &mut output_owner,
+                        TestRoot::new().bounds(),
+                        TestRoot::new().exec().builder(),
+                    )
                     .expect("the original owner funds its scope"),
                 kind: native.kind.clone(),
                 reductions: native.reductions.clone(),
@@ -786,6 +845,7 @@ fn a_derived_run_settles_only_through_its_joined_adapter() {
         replay: Err(fsl_replay::ReplayRefusal::Fault(
             filament_semantic_value::catalog::InternalFault::new("test", "refused-before-run"),
         )),
+        value: crate::route::value_limits(),
     };
     assert_eq!(
         fsl_analyze::analyze::zone_item(index, zone).err(),
@@ -793,22 +853,29 @@ fn a_derived_run_settles_only_through_its_joined_adapter() {
     );
 
     let item = counter.model_item();
-    let written_counter = written(&item.request.subject, &DerivedLimits::default());
-    let obligation = written_counter
-        .obligation(written_counter.items()[1].index())
-        .expect("its obligation");
-    let rpc_world = rpc(4);
-    let rpc_written = written(
-        &ModelSubject {
-            simulation: rpc_world.request(),
-            proof_bounds: Vec::new(),
-        },
+    let written_counter_context = subject_context(&item.request.subject);
+    let written_counter = written(
+        &item.request.subject,
+        &written_counter_context,
         &DerivedLimits::default(),
     );
+    let obligation = model_obligation(
+        written_counter
+            .obligation(written_counter.items()[1].index())
+            .expect("its obligation"),
+        &item.request.subject,
+    );
+    let rpc_world = rpc(4);
+    let rpc_subject = ModelSubject {
+        simulation: rpc_world.request(),
+        proof_bounds: Vec::new(),
+    };
+    let rpc_context = subject_context(&rpc_subject);
+    let rpc_written = written(&rpc_subject, &rpc_context, &DerivedLimits::default());
     let rpc_derived = &rpc_written.items()[1];
     assert_eq!(rpc_derived.item_kind(), Some(ItemKind::DeadlockFreedom));
     assert_eq!(
-        derived_model_item(rpc_derived, obligation, item).err(),
+        derived_model_item(rpc_derived, &obligation, item).err(),
         Some(DerivedItemMismatch::OtherAnchor {
             index: rpc_derived.index(),
             occurrence: rpc_derived.occurrence().clone(),
@@ -830,16 +897,18 @@ fn a_derived_run_settles_only_through_its_joined_adapter() {
 fn a_timed_deadlock_verdict_is_joined_on_the_run_and_check_packages() {
     let none = crate::zone_dense::latching_timers("");
     let when = crate::zone_dense::latching_timers("terminal Done using v on M when { true };\n");
-    let write = |world: &World| {
-        written(
-            &ModelSubject {
-                simulation: world.request(),
-                proof_bounds: Vec::new(),
-            },
-            &DerivedLimits::default(),
-        )
+    let none_subject = ModelSubject {
+        simulation: none.request(),
+        proof_bounds: Vec::new(),
     };
-    let (written_none, written_when) = (write(&none), write(&when));
+    let when_subject = ModelSubject {
+        simulation: when.request(),
+        proof_bounds: Vec::new(),
+    };
+    let none_context = subject_context(&none_subject);
+    let when_context = subject_context(&when_subject);
+    let written_none = written(&none_subject, &none_context, &DerivedLimits::default());
+    let written_when = written(&when_subject, &when_context, &DerivedLimits::default());
     let none_system = none.system();
     let when_system = when.system();
     let none_timed = TimedSystem::new(&none_system, "M", &crate::route::TestRoot::new().exec())
@@ -897,9 +966,12 @@ fn a_timed_deadlock_verdict_is_joined_on_the_run_and_check_packages() {
         &serde_json::json!({}),
     );
     let elsewhere_system = elsewhere.system();
-    let elsewhere_timed =
-        TimedSystem::new(&elsewhere_system, "M", &crate::route::TestRoot::new().exec())
-            .expect("a timed subject");
+    let elsewhere_timed = TimedSystem::new(
+        &elsewhere_system,
+        "M",
+        &crate::route::TestRoot::new().exec(),
+    )
+    .expect("a timed subject");
     assert_eq!(
         deadlock(
             &written_none,
@@ -960,7 +1032,8 @@ fn a_subject_reading_several_model_selections_has_no_derived_request_item() {
         simulation: world.concrete_request(),
         proof_bounds: Vec::new(),
     };
-    let anchored = written(&one, &DerivedLimits::default());
+    let anchored_context = subject_context(&one);
+    let anchored = written(&one, &anchored_context, &DerivedLimits::default());
     assert_eq!(
         kinds(&anchored),
         [
@@ -987,7 +1060,8 @@ fn a_subject_reading_several_model_selections_has_no_derived_request_item() {
         simulation: both,
         proof_bounds: Vec::new(),
     };
-    let unanchored = written(&both, &DerivedLimits::default());
+    let unanchored_context = subject_context(&both);
+    let unanchored = written(&both, &unanchored_context, &DerivedLimits::default());
     assert_eq!(kinds(&unanchored), [Some(ItemKind::Formula)]);
     let settled: Vec<_> = unanchored
         .unanchored()
@@ -1024,7 +1098,8 @@ fn a_subject_reading_no_model_selection_has_no_derived_request_item() {
         simulation,
         proof_bounds: Vec::new(),
     };
-    let written = written(&subject, &DerivedLimits::default());
+    let written_context = subject_context(&subject);
+    let written = written(&subject, &written_context, &DerivedLimits::default());
     assert_eq!(kinds(&written), [Some(ItemKind::Formula)]);
     let [unanchored] = written.unanchored() else {
         panic!("one unanchored item: {:?}", written.unanchored());
@@ -1086,13 +1161,23 @@ fn a_protocol_subject_over_a_timed_model_gains_no_time_lock_freedom_item() {
         },
         &record,
     );
-    let written = request.derived(&registry(), None, &DerivedLimits::default());
+    let written = request
+        .derived(
+            &registry(),
+            None,
+            &DerivedLimits::default(),
+            (
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            ),
+        )
+        .expect("bounded request derivation");
     let items: Vec<_> = written
         .items()
         .iter()
         .map(|item| {
             let obligation = written.obligation(item.index()).expect("its obligation");
-            (obligation.subject, item.item_kind())
+            (*obligation.subject, item.item_kind())
         })
         .collect();
     assert_eq!(
@@ -1107,7 +1192,7 @@ fn a_protocol_subject_over_a_timed_model_gains_no_time_lock_freedom_item() {
     let unanchored: Vec<_> = written
         .unanchored()
         .iter()
-        .map(|item| (item.subject, item.kind, item.cause))
+        .map(|item| (*item.subject, item.kind, item.cause))
         .collect();
     assert_eq!(
         unanchored,

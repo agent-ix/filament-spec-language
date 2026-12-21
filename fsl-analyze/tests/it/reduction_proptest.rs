@@ -5,6 +5,7 @@
 //! combination rather than sampled.
 
 use fsl_eval::simulation::TransitionSystem;
+use fsl_replay_base::test_support::prelude::FixtureCheckedCopy;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -18,7 +19,8 @@ pub(crate) fn reachable_states(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     limit: usize,
 ) -> Vec<fsl_eval::simulation::model::ModelSimState> {
-    let mut exec = crate::route::TestRoot::new().exec();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let mut seen = std::collections::BTreeSet::new();
     let mut states = Vec::new();
     let mut queue = system
@@ -473,7 +475,7 @@ mod generated {
                     scope.spawn(move || {
                         let candidate = match run(subject, world, skew, selection) {
                             Ok(ModelCheckOutcome::Violated { counterexample, .. }) => {
-                                Some(counterexample.as_ref().clone())
+                                Some(counterexample.as_ref().fixture_copy())
                             }
                             _ => None,
                         };
@@ -495,7 +497,7 @@ mod generated {
                 if witnesses.contains(witness) {
                     false
                 } else {
-                    witnesses.push(witness.clone());
+                    witnesses.push(witness.fixture_copy());
                     true
                 }
             })

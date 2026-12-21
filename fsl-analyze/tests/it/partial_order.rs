@@ -10,18 +10,17 @@
 //! product counts come from `check_model`, which runs every instance of the
 //! claim.
 
+use crate::route::TestRoot;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::FormulaNodeId as SourceFormulaNodeId;
-use filament_exact::{
-    Cancel, EffectiveId, ObjectId, ObjectReference, OriginalDeclarationKey, UniverseId,
-};
+use filament_exact::{EffectiveId, ObjectId, ObjectReference, OriginalDeclarationKey, UniverseId};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
-use crate::route::TestRoot;
 use fsl_analyze::model_check::{
     retain_reduced, Ample, Atoms, Choice, Por, ProductStateId, Reduction,
 };
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ModelFinding, ModelSimState, ModelSystem};
 use fsl_eval::simulation::{
@@ -33,6 +32,7 @@ use fsl_replay::{
     ModelTraceObservation, ProofBasis, ProofCertificate, Proviso, ReachedLimit, ReductionCause,
     ResultLabel, SettlementBasis, TerminalValue,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::FixtureCheckedCopy};
 use fsl_route::reductions::{Reductions, SymmetryDeclaration};
 use fsl_semantics::model::footprint::{FootprintObject, SymbolicLocation};
 use ix_trace_rs::trace;
@@ -92,6 +92,7 @@ impl<'r, 'a> Ample<ModelSystem<'a>> for ModelAmple<'_, 'r, 'a> {
         state: &ModelSimState,
         _findings: &[ModelFinding],
         successors: &[(&ModelTransition, bool)],
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Choice<ModelTransition>, ExpansionStop> {
         let mut enabled: Vec<ModelTransition> = successors
             .iter()
@@ -105,7 +106,7 @@ impl<'r, 'a> Ample<ModelSystem<'a>> for ModelAmple<'_, 'r, 'a> {
                 .filter(|(held, _)| *held == transition)
                 .all(|(_, fresh)| *fresh)
         };
-        let chosen = self.0.ample(state, &enabled, &fresh)?;
+        let chosen = self.0.ample(state, &enabled, &fresh, ctx)?;
         Ok(if chosen.len() == enabled.len() {
             Choice::All
         } else {
@@ -206,8 +207,9 @@ fn counters_por<'r, 'a>(
             guarded: false,
         }),
         instances,
-        world.extra.clauses[0].fairness(),
+        world.clause(0).fairness(),
         None,
+        &TestRoot::new().exec(),
     )
     .expect("the footprints derive")
 }
@@ -261,7 +263,7 @@ fn ample_sets_reduce_independent_bumps_to_one_interleaving() {
     assert_eq!(
         letters_with_nodes
             .0
-            .reads(provider_nodes[0])
+            .reads(provider_nodes[0], &TestRoot::new().exec())
             .expect("a footprint"),
         [SymbolicLocation::Field {
             object: FootprintObject::Receiver,
@@ -282,7 +284,8 @@ fn ample_sets_reduce_independent_bumps_to_one_interleaving() {
             .find(|(_, state)| value(state, key) == 1)
             .expect("each counter bumps")
             .0;
-        por.visible(&initial, &transition).expect("visibility")
+        por.visible(&initial, &transition, &mut TestRoot::new().exec())
+            .expect("visibility")
     };
     assert_eq!(
         (visible("a"), visible("b"), visible("c")),
@@ -399,7 +402,7 @@ fn the_deadlock_item_sees_no_visible_transition_and_reaches_the_terminal_state()
     assert_eq!(plain.kind, CounterexampleKind::Deadlock);
     assert_eq!(plain.prefix.len(), 6);
     assert!(matches!(
-        world.replay(counterexample.as_ref().clone()),
+        world.replay(counterexample.as_ref().fixture_copy()),
         ModelTraceObservation::Reproduced { .. }
     ));
 }
@@ -457,6 +460,7 @@ impl<'f> GatePor<'f> {
             &self.instances,
             self.fixture.clause(clause).fairness(),
             None,
+            &TestRoot::new().exec(),
         )
         .expect("the footprints derive")
     }
@@ -470,7 +474,10 @@ fn visible_operations(
 ) -> Vec<String> {
     let mut visible = Vec::new();
     for transition in system.transition_identities(state).expect("identities") {
-        if por.visible(state, &transition).expect("visibility") {
+        if por
+            .visible(state, &transition, &mut TestRoot::new().exec())
+            .expect("visibility")
+        {
             visible.push(operation_of(&transition));
         }
     }
@@ -534,7 +541,7 @@ fn fairness_visibility_keeps_the_fair_violation() {
             ]
         );
         assert!(matches!(
-            fixture.replay(Some(0), counterexample.as_ref().clone()),
+            fixture.replay(Some(0), counterexample.as_ref().fixture_copy()),
             ModelTraceObservation::Reproduced { .. }
         ));
     }
@@ -553,7 +560,7 @@ fn ample_at(por: &Por<'_, '_>, system: &ModelSystem<'_>, state: &ModelSimState) 
     enabled.sort();
     enabled.dedup();
     let mut chosen: Vec<String> = por
-        .ample(state, &enabled, &|_| true)
+        .ample(state, &enabled, &|_| true, &mut TestRoot::new().exec())
         .expect("an ample set")
         .iter()
         .map(operation_of)
@@ -692,7 +699,8 @@ fn the_candidate_holds_transitions_over_objects_no_state_holds_yet() {
     let fixture = por_world::makers(&[]);
     let system = fixture.system();
     let start = fixture.start();
-    let por = Por::new(&system, None, &[], &[], None).expect("the footprints derive");
+    let por = Por::new(&system, None, &[], &[], None, &TestRoot::new().exec())
+        .expect("the footprints derive");
     let mut enabled: Vec<ModelTransition> = system
         .successors(&start, &mut TestRoot::new().exec())
         .expect("expands")
@@ -752,7 +760,7 @@ fn with_no_fairness_the_arming_ample_sets_remain_and_the_violation_is_found() {
                 panic!("expected a violation, got {outcome:?}");
             };
             assert!(matches!(
-                fixture.replay(Some(1), counterexample.as_ref().clone()),
+                fixture.replay(Some(1), counterexample.as_ref().fixture_copy()),
                 ModelTraceObservation::Reproduced { .. }
             ));
             (
@@ -827,9 +835,13 @@ fn a_creation_that_adds_a_member_to_a_whole_class_is_visible() {
     let por = holder.por(0);
     let start = fixture.start();
     let spawn = named(&holder.system, &start, "spawn");
-    assert!(por.visible(&start, &spawn).expect("visibility"));
+    assert!(por
+        .visible(&start, &spawn, &mut TestRoot::new().exec())
+        .expect("visibility"));
     let toggle = named(&holder.system, &start, "toggle");
-    assert!(!por.visible(&start, &toggle).expect("visibility"));
+    assert!(!por
+        .visible(&start, &toggle, &mut TestRoot::new().exec())
+        .expect("visibility"));
 }
 
 /// The model half of FR-157-AC-4, whose `ProtocolSystem` half is not built:
@@ -869,7 +881,7 @@ fn a_strong_constraint_makes_the_same_writes_visible() {
             panic!("expected a violation, got {outcome:?}");
         };
         assert!(matches!(
-            fixture.replay(Some(3), counterexample.as_ref().clone()),
+            fixture.replay(Some(3), counterexample.as_ref().fixture_copy()),
             ModelTraceObservation::Reproduced { .. }
         ));
     }
@@ -912,6 +924,7 @@ fn the_breadth_first_proviso_prevents_ignoring_a_visible_transition() {
         &instances,
         fixture.clause(0).fairness(),
         None,
+        &TestRoot::new().exec(),
     )
     .expect("the footprints derive");
     let (states, _) = ample_sets(&system, &por, ring_state, labelled);
@@ -943,7 +956,7 @@ fn the_breadth_first_proviso_prevents_ignoring_a_visible_transition() {
         .collect();
     assert_eq!(names, ["step", "step", "bump", "step", "step", "bump"]);
     assert!(matches!(
-        fixture.replay(Some(0), counterexample.as_ref().clone()),
+        fixture.replay(Some(0), counterexample.as_ref().fixture_copy()),
         ModelTraceObservation::Reproduced { .. }
     ));
     let plain = fixture
@@ -988,7 +1001,7 @@ fn vector(
                 );
             } else {
                 assert!(matches!(
-                    fixture.replay(Some(0), counterexample.as_ref().clone()),
+                    fixture.replay(Some(0), counterexample.as_ref().fixture_copy()),
                     ModelTraceObservation::Reproduced { .. }
                 ));
             }
@@ -1004,7 +1017,8 @@ fn vector(
         })
         .collect();
     assert_eq!(runs[0], runs[1], "the reduced run is the unreduced run");
-    (runs[0].0.clone(), runs[0].1.clone())
+    let (steps, kind, _) = runs.into_iter().next().expect("one compared run");
+    (steps, kind)
 }
 
 /// FR-156-AC-5 and FR-155-AC-5's guard in a postcondition: the initial state
@@ -1131,12 +1145,15 @@ fn symmetry_and_partial_order_reduce_together_on_canonical_states() {
     let retain = || {
         retain_reduced(
             &system,
-            &stabiliser,
-            Some(&ModelAmple(&por)),
+            Reduction {
+                group: &stabiliser,
+                ample: Some(&ModelAmple(&por)),
+            },
             ExplorationLimits::default(),
             IdentityLimits::default(),
             None,
             || false,
+            &mut TestRoot::new().exec(),
         )
         .expect("the states encode")
         .graph
@@ -1150,7 +1167,11 @@ fn symmetry_and_partial_order_reduce_together_on_canonical_states() {
             .map(|(index, _)| {
                 values(
                     &graph
-                        .state_at(&system, ProductStateId::from_index(index))
+                        .state_at(
+                            &system,
+                            ProductStateId::from_index(index),
+                            &TestRoot::new().exec(),
+                        )
                         .expect("metadata restores each state"),
                 )
             })
@@ -1171,7 +1192,7 @@ fn symmetry_and_partial_order_reduce_together_on_canonical_states() {
     for edge in graph.edges() {
         let (_, b, c) = values(
             &graph
-                .state_at(&system, edge.target)
+                .state_at(&system, edge.target, &TestRoot::new().exec())
                 .expect("metadata restores each target"),
         );
         assert!(b <= c, "{b} <= {c}");
@@ -1215,7 +1236,10 @@ fn settle(world: &World, outcome: ModelCheckOutcome) -> fsl_replay::ModelCheckRe
         fsl_replay::ModelSettlementRequest {
             limits: &ModelCheckLimits::default(),
             certificate: &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-                fsl_analyze::analyze::checked_model_subject,
+                |subject| {
+                    fsl_analyze::analyze::checked_model_subject(subject, &TestRoot::new().exec())
+                        .expect("the fixture proof bounds fit")
+                },
                 &world.subject(),
                 &[],
                 &ModelCheckItem::DeadlockFreedom,
@@ -1223,8 +1247,6 @@ fn settle(world: &World, outcome: ModelCheckOutcome) -> fsl_replay::ModelCheckRe
                 fsl_replay::SmtEncodingLimits::default(),
             )
             .expect("the certificate request names the subject's package and clause"),
-            cancel: &Cancel::new(),
-            exec: &mut TestRoot::new().exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -1235,6 +1257,7 @@ fn settle(world: &World, outcome: ModelCheckOutcome) -> fsl_replay::ModelCheckRe
             )),
         },
         &mut output_owner,
+        &mut TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds")
 }
@@ -1413,9 +1436,14 @@ fn a_state_constraint_makes_the_transitions_it_reads_visible() {
         .collect();
     assert_eq!(bumps.len(), 3);
     for (constraint, expected) in [(Some("Low"), true), (None, false)] {
-        let por = Por::new(&system, None, &[], &[], constraint).expect("the footprints derive");
+        let por = Por::new(&system, None, &[], &[], constraint, &TestRoot::new().exec())
+            .expect("the footprints derive");
         for bump in &bumps {
-            assert_eq!(por.visible(&initial, bump).expect("visibility"), expected);
+            assert_eq!(
+                por.visible(&initial, bump, &mut TestRoot::new().exec())
+                    .expect("visibility"),
+                expected
+            );
         }
     }
     // Every bump visible, nothing is left out: the run is the constrained run.
@@ -1521,28 +1549,53 @@ fn a_read_free_pure_call_preserves_the_footprint_and_replayed_refutation() {
         "Maker is top-level"
     );
     let original = &object_type["original"];
-    let object = ObjectReference::new(
-        UniverseId::new(
-            fsl_foundation::node_wire::node_key_from_json(&receiver["universe"])
-                .expect("the receiver's actual universe"),
-        ),
-        EffectiveId::new(
+    let object = ObjectReference::construct(
+        UniverseId::construct(
+            fsl_foundation::node_wire::node_key_from_json(
+                &receiver["universe"],
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .expect("the receiver's actual universe"),
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("the fixture universe fits"),
+        EffectiveId::construct(
             None,
-            OriginalDeclarationKey::new(
+            OriginalDeclarationKey::construct(
                 original["package"]
                     .as_str()
-                    .expect("the receiver's package"),
-                original["node"].as_str().expect("the receiver's type"),
-            ),
-        ),
-        ObjectId::new(
+                    .expect("the receiver's package")
+                    .to_owned(),
+                original["node"]
+                    .as_str()
+                    .expect("the receiver's type")
+                    .to_owned(),
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .expect("the fixture declaration fits"),
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("the fixture type fits"),
+        ObjectId::construct(
             receiver["identity"]
                 .as_str()
-                .expect("the receiver's identity"),
+                .expect("the receiver's identity")
+                .to_owned(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the receiver's object id"),
-    );
-    let footprint = system.footprint(&spin).expect("the actual spin footprint");
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the fixture reference fits");
+    let footprint = system
+        .footprint(&spin, &TestRoot::new().exec())
+        .expect("the actual spin footprint");
     let field = Location::Field {
         object: object.clone(),
         field: por_world::key("Maker/g"),
@@ -1624,8 +1677,9 @@ fn a_guards_footprint_makes_the_transitions_it_reads_visible() {
                 guarded,
             }),
             &instances,
-            world.extra.clauses[0].fairness(),
+            world.clause(0).fairness(),
             None,
+            &TestRoot::new().exec(),
         )
         .expect("the footprints derive");
         let transition = system
@@ -1636,7 +1690,8 @@ fn a_guards_footprint_makes_the_transitions_it_reads_visible() {
             .find(|(_, state)| value(state, key) == 1)
             .expect("each counter bumps")
             .0;
-        por.visible(&initial, &transition).expect("visibility")
+        por.visible(&initial, &transition, &mut TestRoot::new().exec())
+            .expect("visibility")
     };
     assert_eq!(
         (visible(true, "a"), visible(true, "b"), visible(true, "c")),

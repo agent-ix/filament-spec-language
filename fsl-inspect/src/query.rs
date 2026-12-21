@@ -323,7 +323,7 @@ impl From<StageFailure<QueryCause>> for QueryFailure {
 fn inspect_failure(failure: InspectFailure<InspectCause>) -> QueryFailure {
     match failure {
         InspectFailure::Stage(failure) => QueryFailure::Stage(lift(failure, QueryCause::Inspect)),
-        InspectFailure::Stopped(stop) => QueryFailure::Stop(stop),
+        InspectFailure::Stop(stop) => QueryFailure::Stop(stop),
     }
 }
 
@@ -390,7 +390,13 @@ where
     }
     let mut budget = EntryBudget::bounded(limits, options.bound.get());
     let mut regions = BTreeMap::new();
-    let inspect = |failure| lift(failure, QueryCause::Inspect);
+    let inspect = |failure| crate::InspectFailure::Stage(lift(failure, QueryCause::Inspect));
+    let inspect_failure = |failure: crate::InspectFailure<crate::InspectCause>| match failure {
+        crate::InspectFailure::Stage(failure) => {
+            crate::InspectFailure::Stage(lift(failure, QueryCause::Inspect))
+        }
+        crate::InspectFailure::Stop(stop) => crate::InspectFailure::Stop(stop),
+    };
     let view: View<'a, S, T, F> = match subject {
         QuerySubject::Package { package, emission } => {
             let view = package_view(package, emission, &mut budget, cancel, bounds, storage)
@@ -470,10 +476,12 @@ where
     let omitted = budget.into_omitted();
     let rendered = match render_view(&view, options.form, sources, render_limits, bounds, storage) {
         Ok(rendered) => rendered.into_value(),
-        Err(InspectFailure::Stage(failure)) => {
-            return Err(QueryFailure::Stage(lift(failure, QueryCause::Render)));
+        Err(crate::InspectFailure::Stage(failure)) => {
+            return Err(crate::InspectFailure::Stage(lift(failure, QueryCause::Render)));
         }
-        Err(InspectFailure::Stopped(stop)) => return Err(QueryFailure::Stop(stop)),
+        Err(crate::InspectFailure::Stop(stop)) => {
+            return Err(crate::InspectFailure::Stop(stop));
+        }
     };
     Ok(Staged::new(ViewResult {
         complete: omitted.is_empty(),

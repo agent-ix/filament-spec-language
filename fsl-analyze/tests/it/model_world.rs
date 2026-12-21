@@ -21,15 +21,16 @@ use filament_checked::key::DeclarationKey;
 use filament_exact::Value;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::automaton::translate;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters, ModelSubject};
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimState, ModelSimulationRequest, ModelSystem, PopulationUniverse,
 };
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
-use fsl_eval::context::EvalContext;
 use fsl_package::CheckedPackage;
 use fsl_replay::TemporalCounterexample;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, FixtureNumberExt};
 
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -84,7 +85,7 @@ impl Domain {
     /// The integer field `name` of `object` at `state`.
     pub(crate) fn integer(&self, state: &ModelSimState, object: &str, name: &str) -> i64 {
         match self.field(state, object, name) {
-            Value::Integer(value) => value.to_string().parse().expect("a small value"),
+            Value::Integer(value) => value.fixture_to_string().parse().expect("a small value"),
             other => panic!("{object}.{name} is not an integer: {other:?}"),
         }
     }
@@ -235,7 +236,6 @@ pub(crate) struct Clause<'c> {
 /// What this file holds next to the shared world.
 pub(crate) struct ModelExtra {
     pub(crate) domain: Domain,
-    pub(crate) clauses: Vec<CheckedTemporalClause>,
     /// The native unit the package was checked from.
     pub(crate) unit: Vec<u8>,
     pub(crate) provision: fsl_analyze::analyze::SourceProvision,
@@ -343,7 +343,12 @@ impl World {
         clauses: &[Clause<'_>],
         start: &[(&str, Json)],
     ) -> Self {
-        let packages = fsl_model_intake::package_input([domain.document.as_slice()]).unwrap();
+        let packages = fsl_model_intake::package_input(
+            [domain.document.as_slice()],
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .unwrap();
         let text = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.value.complete/v1\";\n\
@@ -384,17 +389,15 @@ impl World {
             )
             .unwrap_or_else(|refusals| panic!("{unit}: the unit checks: {refusals:?}"));
         edit(&mut graph);
-        let checked: Vec<CheckedTemporalClause> = graph
-            .checked()
-            .temporal_clauses()
-            .iter()
-            .map(|node| node.clause().clone())
-            .collect();
-        assert_eq!(checked.len(), clauses.len(), "{declared}");
+        assert_eq!(
+            graph.checked().temporal_clauses().len(),
+            clauses.len(),
+            "{declared}"
+        );
         let provision =
             fsl_analyze::analyze::SourceProvision::single(graph.source(), unit.as_bytes());
         let mut world = Self {
-            package: CheckedPackage::link(graph),
+            package: std::sync::Arc::new(CheckedPackage::link(graph)),
             documents: ModelDocuments {
                 document: domain.document.clone(),
                 packages,
@@ -404,13 +407,17 @@ impl World {
             extra: ModelExtra {
                 provision,
                 domain,
-                clauses: checked,
                 unit: unit.into_bytes(),
             },
         };
         let start = world.snapshot(start);
         world.initial.push(start);
         world
+    }
+
+    /// The checked clause at `index` in the world's original package.
+    pub(crate) fn clause(&self, index: usize) -> &CheckedTemporalClause {
+        self.package.checked().temporal_clauses()[index].clause()
     }
 
     /// The binding `analyze` takes over this world's subject, with the
@@ -448,8 +455,12 @@ impl World {
         let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
             .expect("the equality rows");
         WorldHandoff {
-            identity_bytes: identities.to_bytes(&admitted).expect("identities.json"),
-            equality_bytes: equality.to_bytes(&admitted).expect("equality.json"),
+            identity_bytes: identities
+                .to_bytes(&admitted, fixture_bounds(), fixture_storage())
+                .expect("identities.json"),
+            equality_bytes: equality
+                .to_bytes(&admitted, fixture_bounds(), fixture_storage())
+                .expect("equality.json"),
             bytes,
             admitted,
             identities,
@@ -529,14 +540,20 @@ impl World {
         keys: &[&str],
         counterexample: &TemporalCounterexample,
     ) -> Vec<ModelSimState> {
-        let system = ModelSystem::new(self.subject(keys).simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
+        let system = ModelSystem::new(
+            self.subject(keys).simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("the subject admits");
         let mut current = system
             .try_initial(&mut crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")[counterexample.initial_state]
             .clone();
         let mut states = vec![current.clone()];
         for step in &counterexample.prefix {
-            let expansion = system.successors(&current, &mut crate::route::TestRoot::new().exec()).expect("the state expands");
+            let expansion = system
+                .successors(&current, &mut crate::route::TestRoot::new().exec())
+                .expect("the state expands");
             current = expansion
                 .successors
                 .into_iter()
@@ -621,6 +638,7 @@ impl ModelLetters for Letters {
     fn reads(
         &self,
         _atom: filament_checked::model::temporal::FormulaNodeId,
+        _ctx: &EvalContext<'_>,
     ) -> crate::units::Reads {
         crate::units::unread()
     }
@@ -653,7 +671,7 @@ impl ModelLetters for Letters {
         Ok(reading(guard(state, &instance.key)))
     }
 
-    fn activation_reads(&self) -> crate::units::Reads {
+    fn activation_reads(&self, _ctx: &EvalContext<'_>) -> crate::units::Reads {
         self.guard_reads.clone()
     }
 }

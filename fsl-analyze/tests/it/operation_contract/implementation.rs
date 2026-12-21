@@ -105,7 +105,8 @@ fn implementation_invariant_document(
         .unwrap();
     let context = system.declaration_key_of_type(&selected.context).unwrap();
     let (_, _, anchor) = system
-        .context_operations(selected.context.clone())
+        .context_operations(&selected.context, &crate::route::TestRoot::new().exec())
+        .expect("the context operations fit")
         .into_iter()
         .find_map(|(declaring, operation)| {
             input
@@ -343,6 +344,7 @@ fn on_both_routes(
         &bare,
         &world.documents.packages,
         Default::default(),
+        &mut preparation,
     )
     .unwrap();
     for package in [
@@ -406,7 +408,7 @@ fn implementation_replay_reads_the_actual_post_state_on_both_routes() {
         let wire = serde_json::to_vec(&violating).unwrap();
         let decoded: ContractCounterexampleDocument = serde_json::from_slice(&wire).unwrap();
         assert!(matches!(
-            fsl_replay::contract_check::read_contract_counterexample_document(request, &decoded),
+            fsl_replay::contract_check::read_contract_counterexample_document(request, &decoded, &mut crate::route::TestRoot::new().exec()),
             Ok(ReadDocument::ReplayRefused)
         ));
         let ReadDocument::Reproduced(found) = read(&decoded).expect("driver execution admits")
@@ -730,31 +732,32 @@ fn implementation_replay_preserves_evaluation_stops_and_cancellation_during_rest
             &mut crate::route::TestRoot::with_limits(crate::counter::ZERO, &Cancel::new()).exec(),
         );
         assert!(
-            matches!(result, Err(ImplementationContractRefusal::EvaluationUndecided(ref outcome))
-                if matches!(outcome.as_ref(), ClauseOutcome::Incomplete(_) | ClauseOutcome::FamilyIncomplete(_))
-            ),
-            "a real evaluator budget stop must remain typed, got {result:?}"
+            matches!(&result, Err(ImplementationContractRefusal::EvaluationUndecided(outcome))
+                if matches!(outcome.as_ref(), ClauseOutcome::KernelStopped(filament_exact::Stop::ValueLimit { .. }) | ClauseOutcome::FamilyIncomplete(_))
+            ) || matches!(&result, Err(ImplementationContractRefusal::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::ValueLimit),
+            "a real value bound stop must remain typed, got {result:?}"
         );
     });
 
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
+    let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new().with_cancel(cancel);
     let result = read_implementation_contract(
         &request,
         DriverContractReplay::from_authenticated_execution(document),
-        &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
+        &mut crate::route::TestRoot::with_cancel(fixture.bounds().cancel()).exec(),
     );
     assert!(
         matches!(
-            result,
-            Err(ImplementationContractRefusal::Cancelled(
-                filament_exact::CancelCause::Requested
-            ))
+            &result,
+            Err(ImplementationContractRefusal::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ),
         "a cancelled handle must stop the Driver reader: {result:?}"
     );
     assert_eq!(
-        cancel.tripped(),
+        fixture.bounds().cancel().cause(),
         Some(filament_exact::CancelCause::Requested)
     );
 }
@@ -798,10 +801,11 @@ fn implementation_replay_preserves_invariant_stops_and_completed_false_premises(
             &mut crate::route::TestRoot::with_limits(crate::counter::ZERO, &Cancel::new()).exec(),
         );
         assert!(
-            matches!(result, Err(ImplementationContractRefusal::EvaluationUndecided(ref outcome))
-                if matches!(outcome.as_ref(), ClauseOutcome::Incomplete(_) | ClauseOutcome::FamilyIncomplete(_))
-            ),
-            "an invariant budget stop must remain typed, got {result:?}"
+            matches!(&result, Err(ImplementationContractRefusal::EvaluationUndecided(outcome))
+                if matches!(outcome.as_ref(), ClauseOutcome::KernelStopped(filament_exact::Stop::ValueLimit { .. }) | ClauseOutcome::FamilyIncomplete(_))
+            ) || matches!(&result, Err(ImplementationContractRefusal::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::ValueLimit),
+            "an invariant value bound stop must remain typed, got {result:?}"
         );
     });
 
@@ -886,7 +890,8 @@ fn implementation_replay_binds_the_unpopulated_root_on_both_routes() {
         .unwrap();
     assert!(bound);
     let context = system.declaration_key_of_type(&selected.context).unwrap();
-    let shape = system.contract_state_shape(&context).unwrap();
+    let shape = system.contract_state_shape(&context, &crate::route::TestRoot::new().exec())
+        .expect("the state shape fits fixture limits").expect("the state shape");
     assert!(shape.populations.is_empty());
     let integer = |value: i32| json!({"type":"integer", "value":value.to_string()});
     let record = |value: i32| {
