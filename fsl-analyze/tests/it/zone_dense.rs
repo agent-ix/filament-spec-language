@@ -64,7 +64,7 @@ const CLOCKED: ClaimHeader = (TIMED, "using tt over (t: M::Call) clock \"model-t
 /// `outcome` settles V-8 naming symmetry, with no state stored.
 fn refused_symmetry(outcome: ZoneCheckOutcome<serde_json::Value>) {
     match outcome {
-        ZoneCheckOutcome::Stopped { cause, .. } => std::panic::panic_any(*cause),
+        ZoneCheckOutcome::Stopped { cause, .. } => std::panic::panic_any(cause),
         outcome => assert!(
             matches!(
                 outcome,
@@ -85,7 +85,7 @@ fn stored(outcome: &ZoneCheckOutcome<serde_json::Value>) -> u64 {
         ZoneCheckOutcome::Holds { stats, .. }
         | ZoneCheckOutcome::HoldsReduced { stats, .. }
         | ZoneCheckOutcome::Violated { stats, .. } => stats.symbolic_states,
-        ZoneCheckOutcome::Stopped { cause, .. } => std::panic::panic_any(cause),
+        ZoneCheckOutcome::Stopped { cause, .. } => std::panic::panic_any(*cause),
         other => panic!("expected a completed run, got {other:?}"),
     }
 }
