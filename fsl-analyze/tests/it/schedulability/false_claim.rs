@@ -8,6 +8,7 @@ use fsl_replay::{
     ClosedFormCheck, ClosedFormDisagreement, ClosedFormEvidence, ClosedFormOutcome, JobIterates,
     TaskSet,
 };
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use ix_trace_rs::trace;
 
 use super::{check, id, n, run, schedulable, set_name, task};
@@ -16,6 +17,7 @@ fn pair(second_wcet: i64) -> TaskSet {
     admit_task_set(
         set_name("Pair"),
         vec![task("a", 2, 5, 1), task("b", second_wcet, 7, 2)],
+        &FixtureContext::new().exec(),
     )
     .expect("an admitted task set")
 }
@@ -36,18 +38,12 @@ fn pair(second_wcet: i64) -> TaskSet {
 #[test]
 fn r45_a_schedule_forged_for_a_missed_deadline_disagrees_over_bound() {
     let neighbour = schedulable(pair(3), SchedulingPolicy::FixedPriority);
-    let ClosedFormOutcome::Schedulable(ClosedFormEvidence::FixedPoints(mut listed)) =
-        run(&neighbour)
+    let outcome = run(&neighbour);
+    assert_eq!(check(&neighbour, &outcome), ClosedFormCheck::Agrees);
+    let ClosedFormOutcome::Schedulable(ClosedFormEvidence::FixedPoints(mut listed)) = outcome
     else {
         panic!("the neighbour is schedulable");
     };
-    assert_eq!(
-        check(
-            &neighbour,
-            &ClosedFormOutcome::Schedulable(ClosedFormEvidence::FixedPoints(listed.clone()))
-        ),
-        ClosedFormCheck::Agrees
-    );
     let b = listed
         .iter_mut()
         .find(|fixpoint| fixpoint.task == id("b"))
@@ -75,8 +71,12 @@ fn r45_a_schedule_forged_for_a_missed_deadline_disagrees_over_bound() {
 #[trace("FR-248-AC-2")]
 #[test]
 fn a_response_time_over_its_bound_is_rejected() {
-    let set =
-        admit_task_set(set_name("Single"), vec![task("task", 2, 4, 1)]).expect("an admitted task set");
+    let set = admit_task_set(
+        set_name("Single"),
+        vec![task("task", 2, 4, 1)],
+        &FixtureContext::new().exec(),
+    )
+    .expect("an admitted task set");
     let response = super::subject(
         set,
         fsl_replay::ClosedFormScheduleClaim::Response {

@@ -169,14 +169,19 @@ impl Bounded {
 
     fn request(&self) -> CertificateRequest<'_> {
         let fixture = &self.fixture;
+        let root = crate::route::TestRoot::new();
         CertificateRequest {
             temporal_clock_selections: &fixture.temporal_clock_selections,
-            subject: fsl_analyze::analyze::checked_model_subject(&subject(
-                &fixture.package,
-                &fixture.documents,
-                fixture.initial.clone(),
-                &fixture.keys,
-            ))
+            subject: fsl_analyze::analyze::checked_model_subject(
+                &subject(
+                    &fixture.package,
+                    &fixture.documents,
+                    fixture.initial.clone(),
+                    &fixture.keys,
+                ),
+                &root.exec(),
+            )
+            .expect("bounded subject identity")
             .expect("the subject names its package"),
             item: fsl_analyze::model_check::ModelCheckRequest::check_item(
                 &self.item(),
@@ -187,7 +192,7 @@ impl Bounded {
                 &fixture.package,
                 &fixture.temporal_clock_selections,
                 fsl_package::EmitLimits::fixture(),
-                &filament_exact::Cancel::new(),
+                root.bounds().cancel(),
             )
             .map(Some),
             smt_encoding: fsl_replay::SmtEncodingLimits::default(),

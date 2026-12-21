@@ -69,7 +69,8 @@ pub(crate) fn order_steps_for_protocol_with_roles_selecting(
             model: crate::litmus::PACKAGE.to_owned(),
         })
         .collect();
-    let mut exec = crate::route::TestRoot::new().exec();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let model = ModelSystem::new(
         subject.model.simulation.clone(),
         &mut exec,
@@ -789,7 +790,7 @@ fn kernel_replay_items_without(
         .expect("the protocol's clause node");
     let claim = OccurrenceKey::new(
         anchor,
-        filament_exact::Origin::new(filament_exact::Role::new("declaration"), 0),
+        fsl_replay_base::test_support::fixture_origin("declaration", 0),
     );
     let invocation = filament_semantic_value::value_path::InvocationDocumentRef {
         authority: "test".to_owned(),

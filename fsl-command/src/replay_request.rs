@@ -13,7 +13,6 @@
 
 use std::collections::BTreeMap;
 
-use fsl_foundation::node_wire::{node_key_to_json, node_key_to_text};
 use fsl_foundation::Setting;
 use fsl_replay::{
     DeclaredDomain, DomainKey, DomainKind, FiniteBound, Integer, ProofBound, ReplayRequestWire,
@@ -101,10 +100,32 @@ impl LeafFailure {
     }
 }
 
-fn leaf_request_error<E>(failure: LeafFailure, pointer: &str) -> ReplayRequestReadError<E> {
-    match failure {
-        LeafFailure::Stopped(stop) => ReplayRequestReadError::Stopped(stop),
-        other => ReplayRequestReadError::Request(other.request(pointer)),
+struct LeafRead {
+    limits: ReplayLimits,
+    bounds: Bounds,
+    storage: StorageBudget,
+}
+impl LeafRead {
+    fn in_route(limits: ReplayLimits, bounds: &Bounds, storage: &StorageBudget) -> Self {
+        Self {
+            limits,
+            bounds: bounds.clone(),
+            storage: storage.clone(),
+        }
+    }
+
+    fn new(limits: ReplayLimits, cancel: &Cancel) -> Self {
+        Self {
+            limits,
+            bounds: fsl_replay_spine::route::route_bounds(
+                fsl_replay_base::limits::default_value_limits(),
+                cancel,
+            ),
+            storage: StorageBudget::new(
+                StorageClass::Builder,
+                fsl_replay_spine::route::DEFAULT_BUILDER_BYTES,
+            ),
+        }
     }
 }
 
@@ -227,22 +248,24 @@ pub struct RequestDefect {
     stop: Option<Stop>,
 }
 
-/// A replay request read can refuse a member, stop under its route bounds,
-/// or fail to supply a named byte file. Stops remain distinct from malformed
-/// request data so the route can report them as incomplete.
+/// A replay request reader failure that preserves kernel stops separately
+/// from request defects and byte-provision failures.
 #[derive(Debug)]
 pub enum ReplayRequestReadError<E> {
-    /// A member did not conform to the replay request mapping.
+    /// The request mapping is malformed.
     Request(RequestDefect),
-    /// The caller's bounds, cancellation or storage stopped the read.
-    Stopped(filament_exact::Stop),
-    /// The caller could not supply a byte provision file.
-    Provided(E),
+    /// Bounded request projection stopped in the caller's route context.
+    Stopped(Stop),
+    /// The caller could not provide a byte-provision file.
+    Provider(E),
 }
 
 impl<E> From<RequestDefect> for ReplayRequestReadError<E> {
-    fn from(defect: RequestDefect) -> Self {
-        Self::Request(defect)
+    fn from(mut defect: RequestDefect) -> Self {
+        match defect.stop.take() {
+            Some(stop) => Self::Stopped(stop),
+            None => Self::Request(defect),
+        }
     }
 }
 
@@ -297,9 +320,9 @@ impl RequestDefect {
 pub fn read<E>(
     request: &[u8],
     input_bytes: u64,
-    bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
-    provide: impl FnMut(&str, &str) -> Result<Vec<u8>, E>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+    mut provide: impl FnMut(&str, &str) -> Result<Vec<u8>, E>,
     documents: Vec<Vec<u8>>,
 ) -> Result<ReplayRequestWire, ReplayRequestReadError<E>> {
     let members: BTreeMap<String, &serde_json::value::RawValue> =
@@ -327,12 +350,11 @@ pub fn read<E>(
     }
     decode(
         &value,
-        provide,
+        |path, pointer| provide(path, pointer).map_err(ReplayRequestReadError::Provider),
         package,
         documents,
         input_bytes,
-        bounds,
-        storage,
+        &LeafRead::in_route(ReplayLimits { input_bytes }, bounds, storage),
     )
 }
 
@@ -449,39 +471,31 @@ fn node<E>(
     value: &Value,
     pointer: &str,
     graph: &fsl_replay::WireGraph,
-    bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
-) -> Result<fsl_replay::NodeKey, ReplayRequestReadError<E>> {
+    read: &LeafRead,
+) -> Result<fsl_replay::NodeKey, RequestDefect> {
     graph
-        .key_of_value(value, bounds, storage)
-        .map_err(|error| wire_graph_failure(pointer, error))
+        .key_of_value(value, &read.bounds, &read.storage)
+        .map_err(|error| wire_graph_defect(pointer, error))
 }
 
-fn leaf_node(
-    value: &Value,
+fn wire_graph_defect(
     pointer: &str,
-    graph: &fsl_replay::WireGraph,
-    read: &LeafRead<'_>,
-) -> Result<fsl_replay::NodeKey, LeafFailure> {
-    graph
-        .key_of_value(value, read.bounds, read.storage)
-        .map_err(
-            |error| match wire_graph_failure::<std::convert::Infallible>(pointer, error) {
-                ReplayRequestReadError::Request(defect) => LeafFailure::Request(defect),
-                ReplayRequestReadError::Stopped(stop) => LeafFailure::Stopped(stop),
-                ReplayRequestReadError::Provided(never) => match never {},
-            },
-        )
-}
-
-fn leaf_integer(value: &Value, pointer: &str, read: &LeafRead<'_>) -> Result<Integer, LeafFailure> {
-    let spelling = text(value, pointer)?;
-    Integer::parse_canonical(spelling, read.bounds, read.storage).map_err(|stop| match stop {
-        filament_exact::Stop::Semantic(_) => {
-            LeafFailure::Request(RequestDefect::new(pointer, "expected a canonical integer"))
-        }
-        stop => LeafFailure::Stopped(stop),
-    })
+    error: fsl_package_base::wire_id::WireGraphError,
+) -> RequestDefect {
+    use fsl_package_base::wire_id::{
+        StructuralKeyMaterializationError, WireGraphError, WireGraphPreparationError, WireIdError,
+    };
+    let stop = match error {
+        WireGraphError::Cancelled(cause) => Some(Stop::Cancelled { cause }),
+        WireGraphError::Preparation(WireGraphPreparationError::Stopped(stop))
+        | WireGraphError::Materialization(StructuralKeyMaterializationError::Stopped {
+            stop,
+            ..
+        })
+        | WireGraphError::Id(WireIdError::Stopped(stop)) => Some(stop),
+        other => return RequestDefect::new(pointer, other.to_string()),
+    };
+    RequestDefect::stopped(pointer, stop.expect("stop branch returned Some"))
 }
 
 fn source(value: &Value, pointer: &str) -> Result<(String, String), RequestDefect> {
@@ -559,26 +573,16 @@ fn sources(value: &Value, pointer: &str) -> Result<Vec<(String, String)>, Reques
         .collect()
 }
 
-fn name<E>(
+fn name(
     value: &Value,
     pointer: &str,
-    bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
-) -> Result<fsl_replay::QualifiedName, ReplayRequestReadError<E>> {
+    read: &LeafRead,
+) -> Result<fsl_replay::QualifiedName, RequestDefect> {
     let segments = text(value, pointer)?
         .split('.')
         .map(|segment| {
-            fsl_replay::Identifier::construct(segment.to_owned(), bounds, storage).map_err(|stop| {
-                match stop {
-                    filament_exact::Stop::Semantic(_) => {
-                        ReplayRequestReadError::Request(RequestDefect::new(
-                            pointer,
-                            "invalid qualified name",
-                        ))
-                    }
-                    stop => ReplayRequestReadError::Stopped(stop),
-                }
-            })
+            crate::bounded::identifier(segment.to_owned(), &read.bounds, &read.storage)
+                .map_err(|stop| RequestDefect::stopped(pointer, stop))
         })
         .collect::<Result<Vec<_>, _>>()?;
     fsl_replay::QualifiedName::new(segments)
@@ -608,19 +612,12 @@ fn decode<E>(
     raw_package: fsl_replay::ReplayPackage,
     mut documents: Vec<Vec<u8>>,
     input_bytes: u64,
-    bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
-) -> Result<ReplayRequestWire, ReplayRequestReadError<E>> {
+    read: &LeafRead,
+) -> Result<ReplayRequestWire, E> {
     let package = &value["package"];
-    let graph = fsl_replay::WireGraph::of_package_value(package, bounds, storage)
-        .map_err(|error| wire_graph_failure("/package", error))?;
-    let (mut target_wire, function_target) = decode_target_wire(value, &graph, bounds, storage)?;
-    let read = LeafRead {
-        limits: ReplayLimits { input_bytes },
-        cancel: bounds.cancel(),
-        bounds,
-        storage,
-    };
+    let graph = fsl_replay::WireGraph::of_package_value(package, &read.bounds, &read.storage)
+        .map_err(|error| wire_graph_defect("/package", error))?;
+    let (mut target_wire, function_target) = decode_target_wire(value, &graph, read)?;
     // The public request reader, rather than this adapter, decides missing or
     // conflicting target members and whether an occurrence is applicable.
     let source_value = &value["source"];
@@ -669,14 +666,13 @@ fn decode<E>(
                             &assignment["parameter"],
                             &format!("/source/assignments/{index}/parameter"),
                             &graph,
-                            bounds,
-                            storage,
+                            read,
                         )?,
                         value: witness_with(
                             &assignment["value"],
                             &format!("/source/assignments/{index}/value"),
                             &graph,
-                            &read,
+                            read,
                         )
                         .map_err(|error| {
                             leaf_request_error(error, &format!("/source/assignments/{index}/value"))
@@ -839,8 +835,7 @@ fn decode<E>(
                 &obligation["node_id"],
                 "/obligation_identity/node_id",
                 &graph,
-                bounds,
-                storage,
+                read,
             )?,
             optional(&obligation["model"], |value| {
                 text(value, "/obligation_identity/model")
@@ -876,16 +871,15 @@ fn decode<E>(
 fn decode_target_wire<E>(
     value: &Value,
     graph: &fsl_replay::WireGraph,
-    bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
-) -> Result<(RequestTargetWire, bool), ReplayRequestReadError<E>> {
+    read: &LeafRead,
+) -> Result<(RequestTargetWire, bool), RequestDefect> {
     let target = &value["replay_target"];
     let members = &target["members"];
     let target_wire = RequestTargetWire {
         members: fsl_replay::ReplayTargetMembers {
             function: members
                 .get("function")
-                .map(|value| name(value, "/replay_target/members/function", bounds, storage))
+                .map(|value| name(value, "/replay_target/members/function", read))
                 .transpose()?,
             function_owner: members
                 .get("function_owner")
@@ -909,40 +903,29 @@ fn decode_target_wire<E>(
                         object: name(
                             &value["object"],
                             "/replay_target/members/frame_operation/object",
-                            bounds,
-                            storage,
+                            read,
                         )?,
-                        operation: fsl_replay::Identifier::construct(
+                        operation: crate::bounded::identifier(
                             text(
                                 &value["operation"],
                                 "/replay_target/members/frame_operation/operation",
                             )?
                             .to_owned(),
-                            bounds,
-                            storage,
+                            &read.bounds,
+                            &read.storage,
                         )
-                        .map_err(|stop| match stop {
-                            filament_exact::Stop::Semantic(_) => {
-                                ReplayRequestReadError::Request(RequestDefect::new(
-                                    "/replay_target/members/frame_operation/operation",
-                                    "invalid identifier",
-                                ))
-                            }
-                            stop => ReplayRequestReadError::Stopped(stop),
+                        .map_err(|stop| {
+                            RequestDefect::stopped(
+                                "/replay_target/members/frame_operation/operation",
+                                stop,
+                            )
                         })?,
                     })
                 })
                 .transpose()?,
             state_clause: members
                 .get("state_clause")
-                .map(|value| {
-                    name(
-                        value,
-                        "/replay_target/members/state_clause",
-                        bounds,
-                        storage,
-                    )
-                })
+                .map(|value| name(value, "/replay_target/members/state_clause", read))
                 .transpose()?,
         },
         arguments: target["arguments"]
@@ -967,10 +950,24 @@ fn decode_target_wire<E>(
                     &value["node_id"],
                     "/replay_target/occurrence_key/node_id",
                     graph,
-                    bounds,
-                    storage,
+                    read,
                 )?,
-                origin,
+                fsl_replay::Origin::construct(
+                    fsl_replay::Role::construct(
+                        text(&value["role"], "/replay_target/occurrence_key/role")?.to_owned(),
+                        &read.bounds,
+                        &read.storage,
+                    )
+                    .map_err(|stop| {
+                        RequestDefect::stopped("/replay_target/occurrence_key/role", stop)
+                    })?,
+                    unsigned(&value["ordinal"], "/replay_target/occurrence_key/ordinal")?,
+                    &read.bounds,
+                    &read.storage,
+                )
+                .map_err(|stop| {
+                    RequestDefect::stopped("/replay_target/occurrence_key/ordinal", stop)
+                })?,
             ))
         })?,
         over: optional(&target["over"], |value| -> Result<_, ReplayRequestReadError<E>> {
@@ -1029,7 +1026,7 @@ fn declared_domain_with(
     };
     let domain = match text(&key["kind"], pointer)? {
         "node" => DomainKey::Node {
-            node: leaf_node(&key["node"], pointer, graph, read)?,
+            node: node(&key["node"], pointer, graph, read)?,
             path: array(&key["path"], pointer)?
                 .iter()
                 .enumerate()
@@ -1040,7 +1037,7 @@ fn declared_domain_with(
                 .collect::<Result<_, LeafFailure>>()?,
         },
         "population" => DomainKey::Population {
-            member_type: leaf_node(&key["member_type"], pointer, graph, read)?,
+            member_type: node(&key["member_type"], pointer, graph, read)?,
             ordinal: integer32(&key["ordinal"], pointer)?,
         },
         _ => return Err(RequestDefect::new(pointer, "unknown domain key").into()),
@@ -1055,22 +1052,12 @@ fn declared_domain_with(
         "depth" => FiniteBound::depth(unsigned(&bound["maximum"], pointer)?)
             .map_err(|error| RequestDefect::new(pointer, error.to_string()))?,
         "integer_range" => FiniteBound::integer_range(
-            leaf_integer(&bound["lower"], pointer, read)?,
-            leaf_integer(&bound["upper"], pointer, read)?,
-            read.bounds,
-            read.storage,
+            integer(&bound["lower"], pointer, read)?,
+            integer(&bound["upper"], pointer, read)?,
+            &read.bounds,
+            &read.storage,
         )
-        .map_err(|error| match error {
-            fsl_foundation::bound::EmptyFiniteBound::Stopped(stop) => LeafFailure::Stopped(stop),
-            fsl_foundation::bound::EmptyFiniteBound::InvertedIntegerRange => {
-                LeafFailure::Request(RequestDefect::new(pointer, "invalid integer range"))
-            }
-            fsl_foundation::bound::EmptyFiniteBound::ZeroDepth
-            | fsl_foundation::bound::EmptyFiniteBound::NoVariants
-            | fsl_foundation::bound::EmptyFiniteBound::DuplicateVariant(_) => {
-                LeafFailure::Request(RequestDefect::new(pointer, error.to_string()))
-            }
-        })?,
+        .map_err(|error| RequestDefect::new(pointer, error.to_string()))?,
         "variants" => FiniteBound::variants(
             array(&bound["members"], pointer)?
                 .iter()
@@ -1087,6 +1074,12 @@ fn declared_domain_with(
     ProofBound::new(domain, kind, bound)
         .map(DeclaredDomain::new)
         .map_err(|error| RequestDefect::new(pointer, error.to_string()).into())
+}
+
+fn integer(value: &Value, pointer: &str, read: &LeafRead) -> Result<Integer, RequestDefect> {
+    crate::bounded::integer(text(value, pointer)?, &read.bounds, &read.storage)
+        .map_err(|stop| RequestDefect::stopped(pointer, stop))?
+        .ok_or_else(|| RequestDefect::new(pointer, "expected a canonical integer"))
 }
 
 /// Transient corpus grammar tag. It carries no semantic value or identity;
@@ -1226,8 +1219,14 @@ fn witness_with(
                 other => LeafFailure::Request(RequestDefect::new(pointer, other.to_string())),
             })?;
             read.poll()?;
-            WitnessValue::from_wire_bytes_bounded(&bytes, read.limits, read.bounds, read.storage)
-                .map_err(|error| match error {
+            WitnessValue::from_wire_bytes_bounded(
+                &bytes,
+                read.limits,
+                &read.bounds,
+                &read.storage,
+            )
+            .map_err(
+                |error| match error {
                     fsl_replay::BoundedWitnessReadError::Bound(bound) => LeafFailure::Bound(bound),
                     fsl_replay::BoundedWitnessReadError::Stopped(stop) => {
                         LeafFailure::Stopped(stop)
@@ -1246,7 +1245,11 @@ fn witness_with(
                         }
                         LeafFailure::Request(RequestDefect::new(location, format!("{fault:?}")))
                     }
-                })
+                    fsl_replay::BoundedWitnessReadError::Stopped(stop) => {
+                        LeafFailure::Stopped(stop)
+                    }
+                },
+            )
         }
     }
 }
@@ -1257,8 +1260,8 @@ fn node_text(
     graph: &fsl_replay::WireGraph,
     read: &LeafRead<'_>,
 ) -> Result<String, LeafFailure> {
-    let node = leaf_node(value, pointer, graph, read)?;
-    node_key_to_text(&node, read.bounds, read.storage)
+    let key = node(value, pointer, graph, read)?;
+    fsl_foundation::node_wire::node_key_to_text(&key, &read.bounds, &read.storage)
         .map(|text| text.as_str().to_owned())
         .map_err(LeafFailure::Stopped)
 }
@@ -1592,7 +1595,7 @@ fn witness_leaf(
             ])
         }
         WitnessForm::Reference => {
-            let type_node = leaf_node(&value["object_type"], pointer, graph, read)?;
+            let type_node = node(&value["object_type"], pointer, graph, read)?;
             let path = Deep::new(
                 node_key_to_json(&type_node, read.bounds, read.storage)
                     .map_err(LeafFailure::Stopped)?,

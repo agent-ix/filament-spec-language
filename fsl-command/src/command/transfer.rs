@@ -38,6 +38,8 @@ pub(super) fn execute(prepared: PreparedTransfer, settle: &Settle<'_>) -> Result
         limits,
     } = prepared;
     let limits = *limits;
+    let bounds = fsl_replay_spine::route::route_bounds(limits.value, settle.cancel);
+    let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let wire::Request {
         models,
         program,
@@ -112,6 +114,7 @@ pub(super) fn execute(prepared: PreparedTransfer, settle: &Settle<'_>) -> Result
         super::SourceClockSelections::Complete,
         |_, checked, _, _, packages, _libraries, _, _, _, _, _| {
             Transfer {
+                ctx: &ctx,
                 member: &member,
                 checked: &checked,
                 packages: &packages,
@@ -127,6 +130,7 @@ pub(super) fn execute(prepared: PreparedTransfer, settle: &Settle<'_>) -> Result
 
 /// One transfer request over its compiled package.
 struct Transfer<'a> {
+    ctx: &'a fsl_eval::context::EvalContext<'a>,
     member: &'a wire::RefinementTransfer,
     checked: &'a CheckedUnit,
     packages: &'a ModelPackageInput,
@@ -216,6 +220,9 @@ impl Transfer<'_> {
                     ) => super::analyze::analyze_document_cause(error),
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::Settlement(refusal) => {
                         match refusal {
+                            fsl_replay::planner::TransferSettlementRefusal::Stopped(stop) => {
+                                super::ctx_stop(self.ctx, stop)
+                            }
                             fsl_replay::planner::TransferSettlementRefusal::Model { side, index, source } => match source {
                                 fsl_semantics::model::observation::AdmissionFailure::Refused(record)
                                 | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) => RunCause::TransferSelection {
@@ -230,7 +237,7 @@ impl Transfer<'_> {
                                     message: format!("{}: {}", fault.stage(), fault.invariant()), details: Map::new(),
                                 },
                                 fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
-                                    super::ctx_stop(&context, stop)
+                                    super::ctx_stop(self.ctx, stop)
                                 }
                             },
                             fsl_replay::planner::TransferSettlementRefusal::SelectedUniverse { side, source } => RunCause::TransferSelection {
@@ -248,7 +255,6 @@ impl Transfer<'_> {
                                 message: format!("checked transfer binding refused {reason}"), details: Map::new(),
                             },
                             fsl_replay::planner::TransferSettlementRefusal::Key(_) => RunCause::AnalyzeFault,
-                            fsl_replay::planner::TransferSettlementRefusal::Stopped(stop) => super::bare_stop(stop),
                             fsl_replay::planner::TransferSettlementRefusal::Subject(source) => RunCause::Output(source),
                             fsl_replay::planner::TransferSettlementRefusal::Universe(source) => {
                                 let message = source.to_string();
@@ -277,7 +283,7 @@ impl Transfer<'_> {
                         RunCause::AnalyzeFault
                     }
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::Stopped(stop) => {
-                        super::bare_stop(stop)
+                        super::ctx_stop(self.ctx, stop)
                     }
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::InvalidSelection(
                         reason,

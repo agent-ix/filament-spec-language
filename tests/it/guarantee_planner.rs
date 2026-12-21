@@ -126,7 +126,12 @@ fn record(chain: &Chain) -> impl Fn(&str) -> Value {
             fsl_replay::planner::EnvSupplies::Assumption(_) => None,
         })
         .expect("a scheduling member");
-    let context = fsl_foundation::node_wire::node_key_to_json(&context).expect("a node");
+    let context = fsl_foundation::node_wire::node_key_to_json(
+        &context,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("a node");
     let members: Vec<(String, String)> = chain
         .declaration
         .environment()

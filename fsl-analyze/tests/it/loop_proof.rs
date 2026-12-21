@@ -6,7 +6,7 @@
 use crate::derived_request_support::{items_of_kind, protocol_request_under};
 use crate::fill::CellStarts as _;
 use crate::protocol_system::Case;
-use filament_exact::Cancel;
+use crate::route::TestRoot;
 use fsl_analyze::analyze::{
     analyze_items, derived_protocol_item, split_records, Engines, ProtocolItem,
 };
@@ -329,6 +329,7 @@ fn analyze_case_items(
             .expect("the bounded certificate request does not stop")
             .expect("the protocol item names its package"),
             engines: Default::default(),
+            value: crate::route::value_limits(),
             replay: Ok(replay),
         };
         indexes.push((kind, derived.index()));
@@ -342,10 +343,12 @@ fn analyze_case_items(
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let root = TestRoot::new();
         analyze_items(
             &Engines::fsl().expect("EN-1 registers"),
             items,
-            &Cancel::new(),
+            root.bounds().cancel(),
+            &root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -369,7 +372,8 @@ fn analyze_case_items(
             }
         }
     }
-    let (terminals, counterexamples) = split_records(records, &case.checked);
+    let (terminals, counterexamples) =
+        split_records(records, &case.checked, &TestRoot::new().exec());
     assert_eq!(
         terminals.len(),
         kinds.len(),
@@ -735,8 +739,8 @@ fn source_loop_proof_documents_settle_both_item_kinds() {
     let mut expected_claim =
         fsl_replay::claim_locus_wire(&filament_semantic_value::provenance::OccurrenceKey::new(
             repeat_key.clone(),
-            filament_exact::Origin::new(
-                filament_exact::Role::new("declaration"),
+            fsl_replay_base::test_support::fixture_origin(
+                "declaration",
                 u64::try_from(repeat.node().index()).expect("repeat ordinal"),
             ),
         ))

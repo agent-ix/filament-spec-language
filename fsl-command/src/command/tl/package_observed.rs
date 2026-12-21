@@ -127,7 +127,7 @@ pub(in crate::command) fn initial(
 fn clause_selection(
     lowering: &TlLowering,
     initial: Option<&Initial>,
-    exec: &fsl_foundation::exec::Exec<'_>,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<ClauseRunSelection> {
     let selection: wire::ClauseRun = serde_json::from_value(super::selection(lowering))?;
     let parts = selection
@@ -139,9 +139,17 @@ fn clause_selection(
             BTreeMap::from([(super::INITIAL_KEY.to_owned(), initial.observation.clone())])
         })
         .unwrap_or_default();
-    read_clause_selection(parts, &observations, None, exec).map_err(|error| match error {
-        fsl_replay::spine::ClauseReadError::Invalid(error) => invalid(&error.at, error.reason),
-        fsl_replay::spine::ClauseReadError::Stopped(record) => super::super::stopped(record),
+    let exec = fsl_foundation::exec::Exec::route_root(
+        ctx.bounds(),
+        ctx.route().storage().clone(),
+    );
+    read_clause_selection(parts, &observations, None, &exec).map_err(|error| match error {
+        fsl_replay_spine::spine::ClauseReadError::Invalid(error) => {
+            invalid(&error.at, error.reason)
+        }
+        fsl_replay_spine::spine::ClauseReadError::Stopped(record) => {
+            crate::command::stopped(record)
+        }
     })
 }
 
@@ -154,15 +162,16 @@ pub(super) fn observe(
     lowering: &TlLowering,
     run: &PackageRun<'_>,
     initial: Option<&Initial>,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<Observation> {
     let Some(cross) = &lowering.cross else {
         return Ok(Observation::Valued(Observed::default()));
     };
-    let mut join = filament_contract_model::NativeJoinBudget::new(
+    let mut native_budget = filament_contract_model::NativeJoinBudget::new(
         run.model_limits.work_units,
-        run.model_limits.intake.input_bytes,
+        run.model_limits.work_units,
     );
-    let model = PackageModelInput::of(bare, run.packages, run.model_limits, &mut join)
+    let model = PackageModelInput::of(bare, run.packages, run.model_limits, &mut native_budget)
         .map_err(|refusal| not_read(&refusal))?;
     let bounds = fsl_replay_spine::route::route_bounds(run.accounting, run.cancel);
     let exec = fsl_replay_spine::route::route_exec(&bounds);
@@ -170,11 +179,11 @@ pub(super) fn observe(
         .temporal_run_clause_with_source(
             claim,
             filament_semantic_value::checking::CheckingLimits::default().nodes(),
-            exec.bounds(),
-            exec.storage().budget(),
+            ctx.bounds(),
+            ctx.builder(),
         )
         .map_err(|refusal| clause_not_read(&refusal))?;
-    let selection = clause_selection(lowering, initial, &exec)?;
+    let selection = clause_selection(lowering, initial, ctx)?;
     match cross {
         CrossEvaluate::Trace { .. } => trace(bare, &model, (&source_clause, key), run, selection),
         CrossEvaluate::Initial { .. } => {

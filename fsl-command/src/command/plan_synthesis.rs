@@ -173,7 +173,6 @@ fn objective_failure(
                 reason: "the checked objective's quantity unit has no source name".to_owned(),
             }
         }
-        fsl_analyze::plan_adapter::PlanObjectiveError::Stopped(stopped) => stop(stopped),
     }
 }
 
@@ -340,14 +339,13 @@ pub(super) fn run(
             #[cfg(not(feature = "test-support"))]
             None,
         ),
-        |system, rules, result| {
+        |system, rules, result, render_ctx| {
             render(
                 Some(package.checked().scope()),
                 system,
                 rules,
                 result,
-                &bounds,
-                &render_storage,
+                render_ctx,
             )
         },
     )
@@ -636,11 +634,6 @@ pub(super) fn run_package(
         Ok,
     )?;
     let package = bare.package().name();
-    let pending = |original, context| {
-        super::analyze::package_input_refusal(original, package, |stop| {
-            super::package_run::route_stop(context, stop)
-        })
-    };
     // The package plan search is its own route root: the request's value
     // limits over the run's cancellation handle.
     let bounds = fsl_replay_spine::route::route_bounds(limits, cancel);
@@ -654,11 +647,11 @@ pub(super) fn run_package(
             effective.spine.model,
             &mut budget,
         )
-        .map_err(|original| pending(original, &ctx))?
+        .map_err(|original| super::analyze::package_input_refusal(original, package, ctx))?
         .with_reference_budget(std::sync::Arc::new(std::sync::Mutex::new(budget)), identity);
         let projected = owner
-            .project_plan(bare, &claim.declaration, &mut ctx)
-            .map_err(|original| pending(original, &ctx))?;
+            .project_plan(bare, &claim.declaration, ctx)
+            .map_err(|original| super::analyze::package_input_refusal(original, package, ctx))?;
         let objective = package_objective(
             bare,
             owner.refinement_world(),
@@ -710,10 +703,8 @@ pub(super) fn run_package(
                 #[cfg(not(feature = "test-support"))]
                 fault: None,
             },
-            &mut ctx,
-            |system, rules, result| {
-                render(None, system, rules, result, &bounds, &render_storage)
-            },
+            ctx,
+            |system, rules, result, render_ctx| render(None, system, rules, result, render_ctx),
         )
         .or_else(|error| match error {
             PlanRenderFailure::Render(original) => Err(render_failure(original, &ctx)),
@@ -740,10 +731,13 @@ pub(super) fn run_package(
                 PlanExecutionError::PolicyPopulation(identity) => {
                     policy_population_failure(initial, identity)
                 }
-                PlanExecutionError::Model(PlanModelError::Admission(original)) => pending(
-                    fsl_eval::simulation::model::PendingPackageForm::Model(original),
-                    &ctx,
-                ),
+                PlanExecutionError::Model(PlanModelError::Admission(original)) => {
+                    super::analyze::package_input_refusal(
+                        fsl_eval::simulation::model::PendingPackageForm::Model(original),
+                        package,
+                        ctx,
+                    )
+                }
                 PlanExecutionError::Model(PlanModelError::PopulationOutOfBound {
                     population,
                     count,
@@ -757,7 +751,7 @@ pub(super) fn run_package(
                 ))
                 | PlanExecutionError::Search(PlanAdapterError::Search(
                     PlanSearchError::PackageInput(original),
-                )) => pending(*original, &ctx),
+                )) => super::analyze::package_input_refusal(*original, package, ctx),
                 PlanExecutionError::Search(PlanAdapterError::Search(
                     PlanSearchError::PackagePolicy(original),
                 )) => super::package_run::clause_form_not_read(&ctx, *original),
@@ -883,6 +877,9 @@ fn run_hybrid_plan(
         fsl_analyze::hybrid_plan_adapter::HybridPlanExecutionFailure::Invariant(message) => {
             method_failure(message)
         }
+        fsl_analyze::hybrid_plan_adapter::HybridPlanExecutionFailure::Stopped(stop) => {
+            super::ctx_stop(&ctx, stop)
+        }
         fsl_analyze::hybrid_plan_adapter::HybridPlanExecutionFailure::InvalidTrace {
             code,
             pointer,
@@ -920,6 +917,13 @@ fn run_hybrid_plan(
                                     "denominator": denominator.as_str(),
                                 })),
                             })
+                            .collect::<Result<Vec<_>, RunCause>>()?;
+                        Ok::<_, RunCause>(RenderedPlan {
+                            steps,
+                            states: vec![
+                                json!({"mode": initial_mode}),
+                                json!({"mode": target_mode}),
+                            ],
                         })
                         .collect::<Result<Vec<_>, Stop>>()?;
                     Ok::<_, Stop>(RenderedPlan {
@@ -976,9 +980,11 @@ fn source_failure(
     ctx: &EvalContext<'_>,
 ) -> RunCause {
     let error = match error {
-        PlanReaderError::Stopped(stop) => return intake.stop(stop),
-        PlanReaderError::Policy(refusal) => return method_failure(&refusal.to_string()),
-        other => other,
+        PlanReaderError::Policy(policy) => {
+            return plan_rule_failure(Box::new(RuleStop::NativePolicy(policy)));
+        }
+        PlanReaderError::Stopped(stop) => return super::ctx_stop(ctx, stop.clone()),
+        error => error,
     };
     let location = match &error {
         PlanReaderError::Native(stop) => {
@@ -1285,7 +1291,15 @@ fn render<'a, T: fsl_eval::value::PlanTerms<'a>>(
             Ok(RenderedStep {
                 operation: operation.name().to_owned(),
                 arguments,
-                delay,
+                delay: rules
+                    .timed_delay(step)
+                    .map(|(delay, unit)| {
+                        let mut delay = super::plan_request::rational(delay, ctx)
+                            .map_err(|stop| super::ctx_stop(ctx, stop))?;
+                        delay["unit"] = json!(unit);
+                        Ok::<_, RunCause>(delay)
+                    })
+                    .transpose()?,
                 receiver: step.receiver().map(rendered_argument).transpose()?,
                 outcome_ordinal: step.outcome_ordinal(),
             })
@@ -1389,6 +1403,7 @@ fn state_document(
 
 #[cfg(test)]
 mod tests {
+    use fsl_replay_base::test_support::prelude::FixtureContext;
     use ix_trace_rs::trace;
 
     use super::*;
@@ -1749,6 +1764,19 @@ mod tests {
             |name: &str| NodeKey::new("plan", vec![PathSegment::Text(name.to_owned())], 0).unwrap();
         let required = key("required");
         let supplied = key("supplied");
+        let fixture = FixtureContext::new();
+        let required_text = fsl_foundation::node_wire::node_key_to_text(
+            &required,
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("required node key renders within fixture bounds");
+        let supplied_text = fsl_foundation::node_wire::node_key_to_text(
+            &supplied,
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("supplied node key renders within fixture bounds");
         let refusal = Arc::new(ClauseOutcome::KernelRefused(Refusal::ForeignReference {
             required: UniverseId::new(required.clone()),
             supplied: UniverseId::new(supplied.clone()),
@@ -1776,8 +1804,8 @@ mod tests {
             let legacy = error.value().unwrap();
             assert_eq!(legacy["code"], "foreign_reference", "{legacy}");
             assert_eq!(legacy["cause"], "foreign-universe", "{legacy}");
-            assert_eq!(legacy["details"]["required"], required.to_string());
-            assert_eq!(legacy["details"]["supplied"], supplied.to_string());
+            assert_eq!(legacy["details"]["required"], required_text);
+            assert_eq!(legacy["details"]["supplied"], supplied_text);
             let document =
                 crate::outcome_format::outcome_document_value(&error.outcome_document()).unwrap();
             let diagnostic = &document["diagnostics"][0];

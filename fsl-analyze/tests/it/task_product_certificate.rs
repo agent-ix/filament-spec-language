@@ -560,15 +560,13 @@ pub(crate) fn accounted_verdict(
     (ZoneCertificateVerdict, Option<TaskProductQuotient>),
     ZoneCertificateRefusal<OccurrenceKey>,
 > {
+    let provision = crate::timed_world::package_provision(&world.package, world.request().limits.emit);
     fsl_replay::check_zone_certificate_accounted(
         ZoneCertificateRequest {
             identity: world.system().identity_limits(),
             subject: fsl_replay::checked_subject(&world.request(), Vec::new())
                 .expect("the zone subject names its package"),
-            package_provision: Ok(Some(crate::timed_world::package_provision(
-                &world.package,
-                world.request().limits.emit,
-            ))),
+            package_provision: Ok(Some(&provision)),
             model: "M",
             max_clocks: DEFAULT_MAX_CLOCKS,
             item: CertifiedItem::Schedulability {
@@ -578,7 +576,7 @@ pub(crate) fn accounted_verdict(
         &certificate.obligation,
         certificate,
         limits,
-        &mut TestRoot::with_cancel(&cancel).exec(),
+        &mut TestRoot::with_cancel(cancel).exec(),
     )
 }
 
@@ -589,15 +587,13 @@ fn verdict_with(
     limits: CertificateCheckLimits,
     cancel: &Cancel,
 ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<OccurrenceKey>> {
+    let provision = crate::timed_world::package_provision(&world.package, world.request().limits.emit);
     check_zone_certificate(
         ZoneCertificateRequest {
             identity: world.system().identity_limits(),
             subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                 .expect("the zone subject names its package"),
-            package_provision: Ok(Some(crate::timed_world::package_provision(
-                &world.package,
-                world.request().limits.emit,
-            ))),
+            package_provision: Ok(Some(&provision)),
             model: "M",
             max_clocks: DEFAULT_MAX_CLOCKS,
             item: CertifiedItem::Schedulability {
@@ -607,7 +603,7 @@ fn verdict_with(
         &certificate.obligation,
         certificate,
         limits,
-        &mut TestRoot::with_cancel(&cancel).exec(),
+        &mut TestRoot::with_cancel(cancel).exec(),
     )
 }
 

@@ -90,7 +90,7 @@ pub(super) fn value_call_items(
     function: &str,
     requirements: &Requirements,
     original: &Requirements,
-    context: &fsl_eval::context::EvalContext<'_>,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<ValueCallItems> {
     let bounds = context.bounds();
     let storage = context.builder();
@@ -110,25 +110,23 @@ pub(super) fn value_call_items(
         if row.kind != filament_contract_model::CapabilityKind::ValueValidity {
             return Err(unsupported_requirement_kind_cause());
         }
-        let node = graph
-            .key(&row.claim, bounds, storage)
-            .map_err(|error| match error {
-                fsl_package_base::wire_id::WireIdError::Stopped(stop) => {
-                    super::ctx_stop(context, stop)
-                }
-                _ => RunCause::AnalyzePackage {
-                    code: fsl_foundation::Code::UnsupportedConstruct,
-                    cause: Some("not-yet-implemented".to_owned()),
-                    pointer: Some("/call/requirements".to_owned()),
-                    message: "value-validity-record-unresolved-holder: typed requirement references have no document-held identity".to_owned(),
-                },
-            })?;
-        let role = filament_exact::Role::construct("expression".to_owned(), bounds, storage)
-            .map_err(|stop| super::ctx_stop(context, stop))?;
-        let origin =
-            filament_exact::Origin::construct(role, row.occurrence.ordinal, bounds, storage)
-                .map_err(|stop| super::ctx_stop(context, stop))?;
-        let claim = filament_semantic_value::provenance::OccurrenceKey::new(node, origin);
+        let claim = filament_semantic_value::provenance::OccurrenceKey::new(
+            graph
+                .key(&row.claim, route_ctx.bounds(), route_ctx.builder())
+                .map_err(|error| wire_key_cause(error, route_ctx))?,
+            filament_exact::Origin::construct(
+                filament_exact::Role::construct(
+                    "expression".to_owned(),
+                    route_ctx.bounds(),
+                    route_ctx.builder(),
+                )
+                .map_err(|stop| super::ctx_stop(route_ctx, stop))?,
+                row.occurrence.ordinal,
+                route_ctx.bounds(),
+                route_ctx.builder(),
+            )
+            .map_err(|stop| super::ctx_stop(route_ctx, stop))?,
+        );
         let wire = fsl_replay::claim_locus_wire(&claim).map_err(|_| RunCause::AnalyzeFault)?;
         let named = requirements.named_for(&wire);
         items.push(call_item(
@@ -213,17 +211,16 @@ pub(super) fn settle_call(
     settle: &Settle<'_>,
     certification: CertificationPolicy,
 ) -> Result<SettledRun> {
-    let bounds = fsl_replay_spine::route::route_bounds(limits.value, settle.cancel);
-    let context =
-        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let route_bounds = fsl_replay_spine::route::route_bounds(limits.value, settle.cancel);
+    let route_ctx =
+        fsl_replay_spine::route::route_ctx(&route_bounds, filament_eval::StorageLimits::default());
     let resolved = resolve_held_claims(
         checked,
         packages,
         (limits.subject.emit, limits.read),
         members.temporal_selections(),
         selection,
-        settle.cancel,
-        &context,
+        &route_ctx,
     )?;
     let original = selection;
     let selection = resolved.as_ref();
@@ -346,24 +343,18 @@ fn settle_admitted_call(
         certification,
         ..
     } = call;
+    let route_bounds = fsl_replay_spine::route::route_bounds(limits.value, settle.cancel);
+    let route_ctx =
+        fsl_replay_spine::route::route_ctx(&route_bounds, filament_eval::StorageLimits::default());
     let mut graph = fsl_analyze::analyze::DocumentGraphs::of_bytes(
         read.canonical_bytes(),
         limits.read,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
         settle.cancel,
     )
-    .map_err(|_| RunCause::AnalyzeFault)?;
-    let bounds = fsl_replay_spine::route::route_bounds(limits.value, settle.cancel);
-    let context =
-        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-    let ValueCallItems { items, selections } = value_call_items(
-        read,
-        &mut graph,
-        members.function(),
-        selection,
-        original,
-        &context,
-    )?;
+        .map_err(|_| RunCause::AnalyzeFault)?;
+    let ValueCallItems { items, selections } =
+        value_call_items(read, &mut graph, members.function(), selection, original, &route_ctx)?;
     // The settlement's allowance: one ledger the supply, the join and the
     // settlement continue. The strict reader's own ledger is internal to
     // Contract IR's `read_checked_package`, which returns no consumed ledger.
@@ -424,15 +415,25 @@ pub(super) fn read_refusal_cause(
     context: &fsl_eval::context::EvalContext<'_>,
 ) -> RunCause {
     match fsl_package::PackageAdmissionRefusal::of_import_view(refusal, None) {
-        Some(typed) => match typed.reader_failure.as_deref() {
-            Some(fsl_package::PackageAdmissionReaderFailure::Stopped(stop)) => {
-                super::ctx_stop(context, stop.clone())
-            }
-            _ => RunCause::AnalyzeRefused(Box::new(fsl_analyze::analyze::AnalyzeRefusal::Package(
-                typed,
-            ))),
-        },
+        Some(typed) => RunCause::AnalyzeRefused(Box::new(fsl_analyze::analyze::AnalyzeRefusal::Package(typed))),
         None => RunCause::AnalyzeFault,
+    }
+}
+
+fn wire_key_cause(
+    error: fsl_package_base::wire_id::WireIdError,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
+) -> RunCause {
+    match error {
+        fsl_package_base::wire_id::WireIdError::Stopped(stop) => {
+            super::ctx_stop(route_ctx, stop)
+        }
+        _ => RunCause::AnalyzePackage {
+            code: fsl_foundation::Code::UnsupportedConstruct,
+            cause: Some("not-yet-implemented".to_owned()),
+            pointer: Some("/call/requirements".to_owned()),
+            message: "value-validity-record-unresolved-holder: typed requirement references have no document-held identity".to_owned(),
+        },
     }
 }
 
@@ -490,6 +491,9 @@ fn settle_source_call(
     let mut context =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let items = source_call_items(members, selection, original)?;
+    let route_bounds = fsl_replay_spine::route::route_bounds(limits.value, settle.cancel);
+    let mut route_ctx =
+        fsl_replay_spine::route::route_ctx(&route_bounds, filament_eval::StorageLimits::default());
     let package = checked.package();
     let mut registry = fsl_route::Registry::new();
     for descriptor in settle.engines.registrations() {
@@ -497,7 +501,13 @@ fn settle_source_call(
             .register(descriptor.clone())
             .map_err(|_| RunCause::AnalyzeFault)?;
     }
-    let resolved = resolve_call_items(package, members.function(), &items, &registry, &mut context);
+    let resolved = resolve_call_items(
+        package,
+        members.function(),
+        &items,
+        &registry,
+        &mut route_ctx,
+    );
     let mut provision =
         SourceProvision::default().with_temporal_selections(members.temporal_selections().to_vec());
     for source in std::iter::once(checked.source()).chain(checked.libraries()) {
@@ -589,8 +599,7 @@ fn resolve_held_claims<'a>(
     (emit, read): (fsl_package_base::EmitLimits, fsl_package_base::V2ReadLimits),
     selections: &[fsl_package_base::TemporalClockSelection],
     selection: &'a Requirements,
-    cancel: &Cancel,
-    context: &fsl_eval::context::EvalContext<'_>,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<std::borrow::Cow<'a, Requirements>> {
     if selection
         .items
@@ -605,18 +614,18 @@ fn resolve_held_claims<'a>(
         emit,
         read,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
-        cancel,
+        route_ctx.bounds().cancel(),
         selections,
     )
     .map_err(|refusal| RunCause::AnalyzeRefused(Box::new(refusal)))?;
-    resolve_held_claims_in(&graph, selection, context)
+    resolve_held_claims_in(&graph, selection, route_ctx)
 }
 
 /// Resolve document-held selection claims against their admitted artifact's graph.
 pub(super) fn resolve_held_claims_in<'a>(
     graph: &fsl_package_base::wire_id::WireGraph,
     selection: &'a Requirements,
-    context: &fsl_eval::context::EvalContext<'_>,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<std::borrow::Cow<'a, Requirements>> {
     if selection
         .items
@@ -632,25 +641,28 @@ pub(super) fn resolve_held_claims_in<'a>(
         }
         let at = format!("/call/requirements/items/{position}/claim/node");
         let node = graph
-            .structural_value_bounded(&entry.claim["node"], context.bounds(), context.builder())
-            .map_err(|error| match error {
-                fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
-                    super::ctx_stop(context, stop)
+            .structural_value_bounded(
+                &entry.claim["node"],
+                route_ctx.bounds(),
+                route_ctx.builder(),
+            )
+            .map_err(|failure| {
+                if let fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) = &failure {
+                    return super::ctx_stop(route_ctx, stop.clone());
                 }
-                fsl_package_base::wire_id::BoundedWireGraphError::Graph(error) => {
-                    let bad = index_segments(&entry.claim).into_iter().find(|(_, index)| {
-                        index
-                            .as_u64()
-                            .and_then(|index| usize::try_from(index).ok())
-                            .is_none_or(|index| index >= graph.keys().len())
-                    });
-                    RunCause::ClauseRequest {
-                        member: bad.map_or_else(
-                            || at.clone(),
-                            |(segment, _)| format!("{at}/path/{segment}/node"),
-                        ),
-                        reason: error.to_string(),
-                    }
+                let message = failure.to_string();
+                let bad = index_segments(&entry.claim).into_iter().find(|(_, index)| {
+                    index
+                        .as_u64()
+                        .and_then(|index| usize::try_from(index).ok())
+                        .is_none_or(|index| index >= graph.keys().len())
+                });
+                RunCause::ClauseRequest {
+                    member: bad.map_or_else(
+                        || at.clone(),
+                        |(segment, _)| format!("{at}/path/{segment}/node"),
+                    ),
+                    reason: message.to_string(),
                 }
             })?;
         entry.claim["node"] = node;

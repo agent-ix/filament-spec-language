@@ -73,16 +73,18 @@ impl ReplayFailure {
         use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus, ReplayRefusal};
 
         if matches!(
-            self.refusal,
-            ReplayRefusal::NativeExpansion(ref stop)
-                if matches!(stop.kernel_stop(), Some(filament_exact::Stop::Cancelled { .. }))
-        ) && matches!(
-            self.outcome
-                .diagnostics()
-                .first()
-                .and_then(OutcomeDiagnostic::locus),
-            Some(OutcomeLocus::Input { .. })
-        ) {
+            &self.refusal,
+            ReplayRefusal::Stopped(record)
+                if matches!(record.cause, fsl_foundation::stop_record::StopCause::Cancelled | fsl_foundation::stop_record::StopCause::Deadline)
+        )
+            && matches!(
+                self.outcome
+                    .diagnostics()
+                    .first()
+                    .and_then(OutcomeDiagnostic::locus),
+                Some(OutcomeLocus::Input { .. })
+            )
+        {
             return OutcomeDocument::new(
                 fsl_replay::Operation::Replay,
                 None,
@@ -246,12 +248,18 @@ pub(super) fn run_bytes(
     cancel: &Cancel,
     deadline: &super::analyze::deadline::RouteDeadline<'_>,
 ) -> Result<RunResult> {
+    let limits = fsl_replay::ReplayLimits::default().with_input_bytes(caller.replay_input_bytes());
+    let mut route_value_limits = fsl_replay_base::limits::default_value_limits();
+    let mut route_stage_limits = std::collections::BTreeMap::new();
+    caller.apply_to_replay(&mut route_stage_limits, &mut route_value_limits);
+    let route_bounds = fsl_replay_spine::route::route_bounds(route_value_limits, cancel);
+    let route_ctx =
+        fsl_replay_spine::route::route_ctx(&route_bounds, filament_eval::StorageLimits::default());
     let cancelled = |cause| {
-        let refusal = fsl_replay::ReplayRefusal::NativeExpansion(
-            fsl_eval::simulation::ExpansionStop::from_stop(filament_exact::Stop::Cancelled {
-                cause,
-            }),
-        );
+        let refusal = fsl_replay::ReplayRefusal::Stopped(route_ctx.portable_stop(
+            filament_exact::Stop::Cancelled { cause },
+            None,
+        ));
         let outcome = fsl_replay::OutcomeDocument::from_replay_refusal_at(&refusal, request_path);
         RunCause::Replay(Box::new(ReplayFailure { refusal, outcome }))
     };
@@ -261,28 +269,21 @@ pub(super) fn run_bytes(
     };
     poll()?;
     let Object(envelope): Object<wire::Envelope<'_>> = serde_json::from_slice(bytes)?;
-    let limits = fsl_replay::ReplayLimits::default().with_input_bytes(caller.replay_input_bytes());
-    let mut value_limits = fsl_replay_base::limits::default_value_limits();
-    caller.apply_to_replay(&mut std::collections::BTreeMap::new(), &mut value_limits);
-    let bounds = fsl_replay_spine::route::route_bounds(value_limits, cancel);
-    let context =
-        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let mut intake =
         intake_with_bytes(directory, FileCounts::default(), dependent_bytes)?.with_cancel(cancel);
     let mut files = 0_usize;
     let mut request = crate::replay_request::read(
         envelope.request.get().as_bytes(),
         limits.input_bytes,
-        &bounds,
-        context.builder(),
+        route_ctx.bounds(),
+        route_ctx.builder(),
         |path, pointer| {
             deadline.poll_at(DeadlineCheckpoint::ReplayInput(files));
             if let Some(cause) = cancel.cause() {
-                let refusal = fsl_replay::ReplayRefusal::NativeExpansion(
-                    fsl_eval::simulation::ExpansionStop::from_stop(
-                        filament_exact::Stop::Cancelled { cause },
-                    ),
-                );
+                let refusal = fsl_replay::ReplayRefusal::Stopped(route_ctx.portable_stop(
+                    filament_exact::Stop::Cancelled { cause },
+                    None,
+                ));
                 let outcome =
                     fsl_replay::OutcomeDocument::from_replay_refusal_at(&refusal, request_path);
                 let diagnostics = outcome
@@ -318,14 +319,14 @@ pub(super) fn run_bytes(
         },
         Vec::new(),
     )
-    .map_err(|error| match error {
+    .map_err(|failure| match failure {
         crate::replay_request::ReplayRequestReadError::Request(defect) => {
             RunCause::ReplayRequest(defect)
         }
         crate::replay_request::ReplayRequestReadError::Stopped(stop) => {
-            super::ctx_stop(&context, stop)
+            super::ctx_stop(&route_ctx, stop)
         }
-        crate::replay_request::ReplayRequestReadError::Provided(cause) => cause,
+        crate::replay_request::ReplayRequestReadError::Provider(cause) => cause,
     })?;
     poll()?;
     caller.apply_to_replay(&mut request.stage_limits, &mut request.value_limits);
