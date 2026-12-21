@@ -2697,11 +2697,24 @@ impl RunError {
                 ])
             }
             RunCause::AnalyzeComposition(refusal) => {
-                let cause = match refusal.as_ref() {
+                let (cause, details) = match refusal.as_ref() {
                     fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(
-                        refusal,
-                    ) => Some(refusal.cause()),
-                    _ => None,
+                        request,
+                    ) => {
+                        let details = match request.as_ref() {
+                            fsl_replay::planner::RequestRefusal::Cancelled(cause) => Some(
+                                kernel_stop_details(&filament_exact::Stop::Cancelled {
+                                    cause: *cause,
+                                }),
+                            ),
+                            fsl_replay::planner::RequestRefusal::Stopped { stop, .. } => {
+                                Some(kernel_stop_details(stop))
+                            }
+                            _ => None,
+                        };
+                        (Some(request.cause()), details)
+                    }
+                    _ => (None, None),
                 };
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(
@@ -2710,9 +2723,7 @@ impl RunError {
                         None,
                         self.outcome_message(),
                     )
-                    .with_details(refusal.cancelled().map(|source| {
-                        kernel_stop_details(&filament_exact::Stop::Cancelled { cause: source })
-                    })),
+                    .with_details(details),
                 ])
             }
             RunCause::Io { .. }

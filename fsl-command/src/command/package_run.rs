@@ -928,12 +928,13 @@ fn execute_state(
     bare: &fsl_package::BarePackage<'_>,
     inputs: ClauseInputs<'_, '_>,
     mut budget: filament_contract_model::NativeJoinBudget,
+    value_limits: filament_exact::ValueLimits,
     work: StateWork,
     emit_output_bytes: u64,
     cancel: &filament_exact::Cancel,
 ) -> Result<RunResult> {
     let StateSelection::Clause(selection) = &work.selection else {
-        let result = frame::execute(bare, inputs, &mut budget, &work, cancel)?;
+        let result = frame::execute(bare, inputs, &mut budget, value_limits, &work, cancel)?;
         let mut owner = output_owner(emit_output_bytes);
         return output::clause_report(
             result,
@@ -1907,6 +1908,7 @@ fn execute_inner(
                     sources: &sources,
                 },
                 budget,
+                item_limits.value,
                 *work,
                 emit_output_bytes,
                 execution_cancel,
@@ -1952,6 +1954,7 @@ fn execute_inner(
                 &lowering,
                 &mut package_run,
             )?;
+            drop(package_run);
             let mut result = match lowered {
                 super::tl::PackageLowered::Record(record) => RunResult {
                     exit_code: record.exit_code,

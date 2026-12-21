@@ -239,9 +239,6 @@ impl RunCause {
             Self::AnalyzeMemory { .. } => Code::InvalidRuntimeInput,
             Self::AnalyzePackage { code, .. } => *code,
             Self::AnalyzeComposition(refusal) => match refusal.as_ref() {
-                fsl_analyze::analyze::document::CompositionSettlementRefusal::NativeLimit {
-                    ..
-                } => Code::StageLimitExceeded,
                 fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(refusal) => {
                     Code::from_code(refusal.code()).unwrap_or(Code::RuntimeInvariant)
                 }
