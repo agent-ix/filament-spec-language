@@ -332,17 +332,17 @@ fn a_refused_timed_guard_does_not_supply_certificate_edges() {
     );
     let system = refused.system();
     let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
-        .expect("the refused timed model");
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
     let expansion = timed
         .guarded_expansion(
             timed
                 .initial(&crate::route::TestRoot::new().exec())
-                .expect("the initial timed states construct")
+                .unwrap_or_else(|stop| std::panic::panic_any(stop))
                 .remove(0)
                 .discrete(),
             &mut crate::route::TestRoot::new().exec(),
         )
-        .expect("the initial state expands");
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
     assert!(expansion.undefined.is_some(), "one guard is undefined");
     assert!(expansion.refused.is_some(), "another guard is refused");
     let clause_node = &refused.package.checked().temporal_clauses()[0];
@@ -605,10 +605,10 @@ fn a_locked_node_is_checked_for_divergence() {
     let resetting = lock_resetting(true);
     let system = resetting.system();
     let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
-        .expect("a timed subject");
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
     let start = timed
         .initial(&crate::route::TestRoot::new().exec())
-        .expect("the fixture native initial domain constructs")
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
         .remove(0);
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
         system
@@ -617,13 +617,13 @@ fn a_locked_node_is_checked_for_divergence() {
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &crate::route::TestRoot::new().exec(),
             )
-            .expect("a state key")
+            .unwrap_or_else(|stop| std::panic::panic_any(stop))
             .1
     };
     let a = key(start.discrete());
     let (_, gone) = timed
         .steps(&start, &mut crate::route::TestRoot::new().exec())
-        .expect("decided")
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
         .into_iter()
         .find(|(step, _)| step.operation().contains("Call/go\""))
         .expect("`go` is enabled");
@@ -640,7 +640,7 @@ fn a_locked_node_is_checked_for_divergence() {
     let transition = |state: &fsl_eval::simulation::model::ModelSimState, operation: &str| {
         timed
             .guarded_steps(state, &mut crate::route::TestRoot::new().exec())
-            .expect("decided")
+            .unwrap_or_else(|stop| std::panic::panic_any(stop))
             .into_iter()
             .find(|step| step.operation().contains(&format!("Call/{operation}\"")))
             .expect("the step is enabled")
@@ -1086,10 +1086,10 @@ fn a_zeno_set_is_bounded_by_its_own_invariants() {
     let certificate = proved(claim(&plain, ZoneCheckLimits::default(), &Cancel::new()));
     let system = resetting.system();
     let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
-        .expect("a timed subject");
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
     let start = timed
         .initial(&crate::route::TestRoot::new().exec())
-        .expect("the fixture native initial domain constructs")
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
         .remove(0);
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
         system
@@ -1098,19 +1098,19 @@ fn a_zeno_set_is_bounded_by_its_own_invariants() {
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &crate::route::TestRoot::new().exec(),
             )
-            .expect("a key")
+            .unwrap_or_else(|stop| std::panic::panic_any(stop))
             .1
     };
     let (_, gone) = timed
         .steps(&start, &mut crate::route::TestRoot::new().exec())
-        .expect("decided")
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
         .into_iter()
         .find(|(step, _)| step.operation().contains("Call/go\""))
         .expect("go");
     let transition = |state: &fsl_eval::simulation::model::ModelSimState, operation: &str| {
         timed
             .guarded_steps(state, &mut crate::route::TestRoot::new().exec())
-            .expect("decided")
+            .unwrap_or_else(|stop| std::panic::panic_any(stop))
             .into_iter()
             .find(|step| step.operation().contains(&format!("Call/{operation}\"")))
             .expect("enabled")

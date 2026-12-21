@@ -405,11 +405,15 @@ fn long_run_subject_refusals() {
         "probabilistic Growth using inf on M over (s: M::Server) under every scheduler fair weak Server::grow on origin { long_run_fraction holds(s.level = 99) >= rational(1,2) }",
     );
     let stopped = FixtureContext::new().with_deadline();
-    assert!(matches!(
-        read(&fair, "Growth", stopped.bounds().cancel()),
-        Err(ProbabilityDocumentError::Stopped(ref stop))
-            if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
-    ));
+    let read_result = read(&fair, "Growth", stopped.bounds().cancel());
+    assert!(
+        matches!(
+            &read_result,
+            Err(ProbabilityDocumentError::Stopped(stop))
+                if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
+        ),
+        "deadline-limited fair read result: {read_result:?}"
+    );
 }
 
 const CYCLIC_FAIR: &str = "probabilistic Fair using inf on M over (m: M::Msg) under every scheduler fair strong Msg::send_a on origin { probability >= 0.5 [ eventually holds(m.delivered) ] }\n";

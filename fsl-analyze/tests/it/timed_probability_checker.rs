@@ -24,6 +24,6 @@ impl World {
             self.subject_input(),
             &mut crate::route::TestRoot::new().exec(),
         )
-        .expect("the subject admits")
+        .unwrap_or_else(|error| std::panic::panic_any(error))
     }
 }

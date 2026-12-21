@@ -25,7 +25,7 @@ use crate::clause_request_fixture::{
     config_version_current_selection, config_version_objects, config_version_request,
     config_version_request_for, config_version_snapshot, document_identity_json, source,
 };
-use crate::composition_fixture::ComposedUnit;
+use crate::composition_fixture::{ComposeFailure, ComposedUnit};
 use crate::config_version_fixture::{
     config_version_domain_document, config_version_domain_document_with_operations,
     config_version_population_identity, config_version_type, config_version_unit_and_packages,
@@ -65,6 +65,17 @@ use fsl_replay_spine::spine::Call;
 use fsl_replay_spine::spine::{
     CompileRefusal, DependencyInput, SpineLimits, SuppliedLibrary,
 };
+
+/// Convert a composition result for a test that expects a compile refusal.
+/// Unexpected cancellation, kernel stops and faults remain visible as test
+/// failures instead of being mistaken for compile refusals.
+fn compile_result<T>(result: Result<T, ComposeFailure>) -> Result<T, Box<CompileRefusal>> {
+    match result {
+        Ok(value) => Ok(value),
+        Err(ComposeFailure::Compile(refusal)) => Err(refusal),
+        Err(other) => panic!("expected a compile refusal, got {other:?}"),
+    }
+}
 
 fn fixture_output_owner() -> fsl_foundation::budget::OutputAdmission {
     super::output_owner(&SpineLimits::default().package.emit())
@@ -4040,19 +4051,16 @@ fn a_refused_dependency_protocol_precedes_the_importing_units_s3_check() {
          model Spec = {PACKAGE_IDENTITY:?};\n\
          refinement CasTwice using inf abstract Spec::Twice concrete Spec {{}}\n"
     );
-    let refusal = match compose(
+    let refusal = compile_result(compose(
         fsl_foundation::SourceIdentity::new("agent-ix", "test:importer"),
         "importer.native",
         unit.as_bytes(),
         &packages,
         &dependencies,
         SpineLimits::default(),
-    ) {
-        Err(crate::composition_fixture::ComposeFailure::Compile(refusal)) => *refusal,
-        Err(failure) => std::panic::panic_any(failure),
-        Ok(_) => panic!("dependency compilation refuses before the importer is checked"),
-    };
-    let CompileRefusal::Dependency { path, refusal } = refusal else {
+    ))
+    .expect_err("dependency compilation refuses before the importer is checked");
+    let CompileRefusal::Dependency { path, refusal } = *refusal else {
         panic!("the library refusal is wrapped as a dependency: {refusal:?}");
     };
     assert_eq!(

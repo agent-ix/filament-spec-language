@@ -105,12 +105,14 @@ fn an_event_position_witness_and_trap_close_only_on_the_quantified_model() {
         "type":"graph-evidence", "arm":"witness", "instance":instance,
         "paths":[{"path":initial, "source":{"type":"explored"}}]
     });
-    let result = replay("V", true, &witness, false).expect("V is terminal");
+    let result = crate::state_graph::preserve_replay_stop(replay("V", true, &witness, false))
+        .expect("V is terminal");
     assert!(
         matches!(result.settlement, GraphReplaySettlement::Reproduced),
         "{result:?}"
     );
-    let error = replay("N", true, &witness, false).expect_err("N can still step");
+    let error = crate::state_graph::preserve_replay_stop(replay("N", true, &witness, false))
+        .expect_err("N can still step");
     assert!(
         matches!(&error, ReplayRefusal::ModelTrace(reason)
             if matches!(**reason, ModelTraceRefusal::HyperShape { .. })),
@@ -119,13 +121,15 @@ fn an_event_position_witness_and_trap_close_only_on_the_quantified_model() {
     let trap = json!({
         "type":"graph-evidence", "arm":"trap", "instance":instance, "stem":initial
     });
-    let result = replay("V", false, &trap, false).expect("V has no continuation");
+    let result = crate::state_graph::preserve_replay_stop(replay("V", false, &trap, false))
+        .expect("V has no continuation");
     assert!(
         matches!(result.settlement, GraphReplaySettlement::Reproduced),
         "{result:?}"
     );
     assert_eq!(result.closure_nodes, Some(1));
-    let error = replay("V", true, &witness, true).expect_err("both universes identify the subject");
+    let error = crate::state_graph::preserve_replay_stop(replay("V", true, &witness, true))
+        .expect_err("both universes identify the subject");
     assert!(
         matches!(
             error,

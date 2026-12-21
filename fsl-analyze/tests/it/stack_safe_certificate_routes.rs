@@ -291,6 +291,10 @@ impl Counter {
 
     fn identity_limits(&self, system: &ModelSystem<'_>) -> ModelCheckLimits {
         assert_identity_state_bound(&self.clause);
+        let identity_storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Workspace,
+            320 << 20,
+        );
         let identity = ClauseIdentity::resolve_for_run(
             fsl_package::provide_package,
             &self.subject().simulation,
@@ -298,7 +302,7 @@ impl Counter {
             &self.clause,
             &[],
             fixture_bounds(),
-            fixture_storage(),
+            &identity_storage,
         )
         .expect("the same finite source emission and readback resolve the complete identity");
         let occurrence = identity.occurrence();
@@ -311,7 +315,7 @@ impl Counter {
             &occurrence.origin().ordinal().to_string(),
         ));
         let bindings = system
-            .claim_bindings(&self.clause.over().1, fixture_bounds(), fixture_storage())
+            .claim_bindings(&self.clause.over().1, fixture_bounds(), &identity_storage)
             .expect("the actual model instances admit")
             .into_instances();
         assert!(!bindings.is_empty(), "a real binding must be qualified");

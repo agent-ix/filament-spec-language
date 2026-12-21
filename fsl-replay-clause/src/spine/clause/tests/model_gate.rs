@@ -93,14 +93,14 @@ fn compile(
 ) -> (String, Result<ComposedUnit, crate::composition_fixture::ComposeFailure>) {
     let (header, packages) = header(profiles, "");
     let unit = format!("{header}{declarations}\n");
-    let compiled = crate::composition_fixture::compose(
+    let compiled = compile_result(crate::composition_fixture::compose(
         source(),
         "gate.native",
         unit.as_bytes(),
         &packages,
         &DependencyInput::default(),
         SpineLimits::default(),
-    );
+    ));
     (unit, compiled)
 }
 
@@ -306,14 +306,14 @@ fn compile_importing(
 ) -> (String, Result<ComposedUnit, crate::composition_fixture::ComposeFailure>) {
     let (header, packages) = header(unit_profiles, "import \"test/lib\" as l;\n");
     let unit = format!("{header}{unit_declarations}\n");
-    let compiled = crate::composition_fixture::compose(
+    let compiled = compile_result(crate::composition_fixture::compose(
         source(),
         "gate.native",
         unit.as_bytes(),
         &packages,
         &DependencyInput::new(vec![library]).expect("an admissible dependency input"),
         SpineLimits::default(),
-    );
+    ));
     (unit, compiled)
 }
 

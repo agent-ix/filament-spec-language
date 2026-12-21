@@ -1773,13 +1773,11 @@ impl PackageEvaluator<'_, '_> {
                 .checked_copy(self.ctx.borrow().bounds(), self.ctx.borrow().builder())
                 .map_err(|stop| halt(&self.ctx.borrow(), stop, None))?,
         );
-        let evaluation = fsl_eval::bare::evaluate_bare_expression(
-            self.world,
-            expression,
-            frame,
-            &mut self.ctx.borrow_mut(),
-        )
-        .map_err(ExpressionFault);
+        let evaluation = {
+            let mut ctx = self.ctx.borrow_mut();
+            fsl_eval::bare::evaluate_bare_expression(self.world, expression, frame, &mut ctx)
+                .map_err(ExpressionFault)
+        };
         completed(&self.ctx.borrow(), evaluation)
     }
 }

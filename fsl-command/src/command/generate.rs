@@ -22,7 +22,9 @@ use fsl_replay::{read_outcome_document, OutcomeDocumentRead};
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
-use super::analyze::deadline::{with_route_deadline, RouteDeadline, DEFAULT_DEADLINE_MS};
+use super::analyze::deadline::{
+    with_route_deadline, DeadlineCheckpoint, RouteDeadline, DEFAULT_DEADLINE_MS,
+};
 use super::RunLimits;
 use std::time::Duration;
 
@@ -3300,6 +3302,28 @@ impl From<filament_exact::Stop> for GenerateRunFailure {
     }
 }
 
+impl GenerateRunFailure {
+    fn cancel_cause(&self) -> Option<CancelCause> {
+        let stop = match self {
+            Self::Stopped(stop) | Self::PackageItem(GeneratePackageItemError::Stopped(stop)) => {
+                Some(stop)
+            }
+            Self::PackageItem(
+                GeneratePackageItemError::NativeJoin { failure, .. }
+                | GeneratePackageItemError::FunctionClauseUnread {
+                    native_join: Some(failure),
+                    ..
+                },
+            ) => failure.stop(),
+            _ => None,
+        };
+        match stop {
+            Some(filament_exact::Stop::Cancelled { cause }) => Some(*cause),
+            _ => None,
+        }
+    }
+}
+
 /// Run the ordered FSL lifecycle over an already-read native-generate
 /// document. The driver adapter supplies preparation, the ordered provider
 /// registry and generation only.
@@ -3346,7 +3370,11 @@ fn generate_admitted<E: GenerateExecutor>(
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<GenerateResult, GenerateRunFailure> {
-    bounds.poll()?;
+    let poll = || {
+        deadline.poll();
+        bounds.poll().map_err(GenerateRunFailure::from)
+    };
+    poll()?;
     if let Some(path) = output {
         match fs::symlink_metadata(path) {
             Ok(_) => {
@@ -3361,10 +3389,17 @@ fn generate_admitted<E: GenerateExecutor>(
         }
     }
     let preparation = executor.prepare(&mut inputs, &request.items, cancel);
-    bounds.poll()?;
-    let (mut prepared, mut selections, registry) = match preparation {
-        Ok(prepared) => prepared,
-        Err(settlement) => {
+    let (mut prepared, mut selections, registry) = match (preparation, poll()) {
+        (Ok(prepared), Ok(())) => prepared,
+        (preparation, Err(failure)) => {
+            if let Some(cause) = failure.cancel_cause() {
+                let registry =
+                    preparation.map_or_else(|_| Vec::new(), |(_, _, registry)| registry);
+                return cancelled_result(&request, Vec::new(), registry, cause, false);
+            }
+            return Err(failure);
+        }
+        (Err(settlement), Ok(())) => {
             let items = request
                 .items
                 .iter()
@@ -3382,30 +3417,46 @@ fn generate_admitted<E: GenerateExecutor>(
     let mut unsupported_claims: Vec<Option<UnsupportedClaim>> =
         Vec::with_capacity(request.items.len());
     for (index, item) in request.items.iter().enumerate() {
-        let resolved = fsl_semantics::check::capability_from_wire(&item.kind)
-            .map_err(|_| GenerateRunFailure::SelectionPlan)
-            .map(|kind| rows.claim_target(&item.claim, kind));
-        match resolved? {
-            Ok((context, unsupported)) => {
-                claim_contexts.push(Some(context));
-                unsupported_claims.push(unsupported);
+        let resolved = (|| -> Result<_, GenerateRunFailure> {
+            poll()?;
+            let kind = fsl_semantics::check::capability_from_wire(&item.kind)
+                .map_err(|_| GenerateRunFailure::SelectionPlan)?;
+            match rows.claim_target(&item.claim, kind) {
+                Ok((context, unsupported)) => Ok((Some(context), unsupported)),
+                Err(error) => {
+                    selections[index] = GenerateSelection::Settled(
+                        error.settlement_for_item(index, item, None, bounds, storage)?,
+                    );
+                    Ok((None, None))
+                }
             }
-            Err(error) => {
-                selections[index] = GenerateSelection::Settled(
-                    error.settlement_for_item(index, item, None, bounds, storage)?,
-                );
-                claim_contexts.push(None);
-                unsupported_claims.push(None);
-            }
-        }
+        })();
+        let (context, unsupported) = match resolved {
+            Ok(resolved) => resolved,
+            Err(failure) => match failure.cancel_cause() {
+                Some(cause) => {
+                    return cancelled_result(&request, Vec::new(), registry, cause, false);
+                }
+                None => return Err(failure),
+            },
+        };
+        claim_contexts.push(context);
+        unsupported_claims.push(unsupported);
     }
     let mut items = Vec::with_capacity(request.items.len());
     let mut output_files = Vec::new();
     let mut used_bytes = 0_u64;
-    let mut stopped: Option<GenerateSettlement> = None;
     let mut incomplete_item = false;
+    let mut stopped: Option<GenerateSettlement> = None;
     'items: for (index, (item, selection)) in request.items.iter().zip(selections).enumerate() {
-        bounds.poll()?;
+        if stopped.is_none() {
+            if let Err(failure) = poll() {
+                if let Some(cause) = failure.cancel_cause() {
+                    return cancelled_result(&request, items, registry, cause, false);
+                }
+                return Err(failure);
+            }
+        }
         if let Some(settlement) = &stopped {
             items.push(outcome_item(index, item, settlement, &[]));
             continue;
@@ -3416,53 +3467,64 @@ fn generate_admitted<E: GenerateExecutor>(
                 outcome_item(index, item, &settlement, &[])
             }
             GenerateSelection::Selected { backend } => {
-                if let Some(unsupported) = unsupported_claims[index].as_ref() {
-                    items.push(outcome_item(
-                        index,
-                        item,
-                        &unsupported.settlement(index, item, &backend, bounds, storage)?,
-                        &[],
-                    ));
-                    continue 'items;
-                }
-                bounds.poll()?;
-                bounds.poll()?;
-                let claim = claim_contexts[index]
-                    .as_ref()
-                    .ok_or(GenerateRunFailure::SelectionPlan)?;
-                let source_node = claim
-                    .occurrence()
-                    .node()
-                    .to_identity_text(bounds, storage)?;
-                let source_occurrence = claim.occurrence().render(bounds, storage)?;
-                let execution = executor.generate_item(&mut prepared, index, item, &backend, claim);
-                bounds.poll()?;
+                let selected = (|| -> Result<_, GenerateRunFailure> {
+                    if let Some(unsupported) = unsupported_claims[index].as_ref() {
+                        return Ok(GenerateExecution {
+                            settlement: unsupported
+                                .settlement(index, item, &backend, bounds, storage)?,
+                            artifacts: Vec::new(),
+                        });
+                    }
+                    let claim = claim_contexts[index]
+                        .as_ref()
+                        .ok_or(GenerateRunFailure::SelectionPlan)?;
+                    let source_node = claim
+                        .occurrence()
+                        .node()
+                        .to_identity_text(bounds, storage)?;
+                    let source_occurrence = claim.occurrence().render(bounds, storage)?;
+                    poll()?;
+                    let execution =
+                        executor.generate_item(&mut prepared, index, item, &backend, claim);
+                    poll()?;
+                    let successful = execution.settlement.result() == GenerateItemResult::Generated;
+                    let invalid = if successful == execution.artifacts.is_empty() {
+                        Some(
+                            "only a generated item may own artifacts, and it must own at least one",
+                        )
+                    } else if execution.artifacts.iter().any(|artifact| {
+                        artifact.source_map.is_empty()
+                            || artifact.source_map.iter().any(|entry| {
+                                entry.node != source_node.as_str()
+                                    || entry.occurrence != source_occurrence
+                                    || entry.start > entry.end
+                                    || entry.end
+                                        > u64::try_from(artifact.bytes.len()).unwrap_or(u64::MAX)
+                            })
+                    }) {
+                        Some("generated artifact source map is not owned by the selected claim")
+                    } else {
+                        None
+                    };
+                    poll()?;
+                    Ok(match invalid {
+                        Some(invariant) => GenerateExecution {
+                            settlement: internal_invariant_settlement(invariant),
+                            artifacts: Vec::new(),
+                        },
+                        None => execution,
+                    })
+                })();
+                let execution = match selected {
+                    Ok(execution) => execution,
+                    Err(failure) => match failure.cancel_cause() {
+                        Some(cause) => {
+                            return cancelled_result(&request, items, registry, cause, false);
+                        }
+                        None => return Err(failure),
+                    },
+                };
                 incomplete_item |= execution.settlement.result() == GenerateItemResult::Incomplete;
-                let successful = execution.settlement.result() == GenerateItemResult::Generated;
-                if successful != !execution.artifacts.is_empty() {
-                    let settlement = internal_invariant_settlement(
-                        "only a generated item may own artifacts, and it must own at least one",
-                    );
-                    items.push(outcome_item(index, item, &settlement, &[]));
-                    continue 'items;
-                }
-                if execution.artifacts.iter().any(|artifact| {
-                    artifact.source_map.is_empty()
-                        || artifact.source_map.iter().any(|entry| {
-                            entry.node != source_node.as_str()
-                                || entry.occurrence != source_occurrence
-                                || entry.start > entry.end
-                                || entry.end
-                                    > u64::try_from(artifact.bytes.len()).unwrap_or(u64::MAX)
-                        })
-                }) {
-                    let settlement = internal_invariant_settlement(
-                        "generated artifact source map is not owned by the selected claim",
-                    );
-                    items.push(outcome_item(index, item, &settlement, &[]));
-                    continue 'items;
-                }
-                bounds.poll()?;
                 let item_bytes = execution.artifacts.iter().try_fold(0_u64, |sum, artifact| {
                     let bytes = u64::try_from(artifact.bytes.len()).ok()?;
                     sum.checked_add(bytes)
@@ -3497,11 +3559,13 @@ fn generate_admitted<E: GenerateExecutor>(
         };
         items.push(settlement);
     }
-    deadline.poll();
-    bounds.poll()?;
     let result = strict_result(items.clone(), registry.clone(), Vec::new())?;
-    deadline.poll();
-    bounds.poll()?;
+    if let Err(failure) = poll() {
+        if let Some(cause) = failure.cancel_cause() {
+            return cancelled_result(&request, items, registry, cause, result.exit_code == 21);
+        }
+        return Err(failure);
+    }
     if let Some(path) = output {
         if stopped.is_none()
             && !incomplete_item
@@ -3512,6 +3576,15 @@ fn generate_admitted<E: GenerateExecutor>(
         {
             if let Err(failure) = publish_artifacts(path, &output_files, bounds, deadline) {
                 match failure {
+                    PublishFailure::Stopped(filament_exact::Stop::Cancelled { cause }) => {
+                        return cancelled_result(
+                            &request,
+                            items,
+                            registry,
+                            cause,
+                            result.exit_code == 21,
+                        );
+                    }
                     PublishFailure::Stopped(stop) => return Err(stop.into()),
                     PublishFailure::Io(source)
                         if source.kind() == std::io::ErrorKind::AlreadyExists =>
@@ -3528,6 +3601,32 @@ fn generate_admitted<E: GenerateExecutor>(
         }
     }
     Ok(result)
+}
+
+#[implements("FR-280-AC-12", "FSpec-FR-834-AC-13")]
+fn cancelled_result(
+    request: &GenerateRequest,
+    mut items: Vec<fsl_replay::outcome::GenerateOutcomeItem>,
+    registry: Vec<GenerateRegistryEntry>,
+    cause: CancelCause,
+    keep_unsupported: bool,
+) -> Result<GenerateResult, GenerateRunFailure> {
+    if request.items.is_empty() {
+        return Err(filament_exact::Stop::Cancelled { cause }.into());
+    }
+    let mut settlement = cancellation_settlement(cause);
+    if keep_unsupported {
+        settlement.result = GenerateItemResult::Unsupported;
+    }
+    // During publication, the last item owns the cancellation record. During
+    // execution, all settled siblings precede the item that stopped.
+    if items.len() == request.items.len() {
+        items.pop();
+    }
+    for (index, item) in request.items.iter().enumerate().skip(items.len()) {
+        items.push(outcome_item(index, item, &settlement, &[]));
+    }
+    strict_result(items, registry, Vec::new())
 }
 
 /// Read, admit and settle a native-generate/1 request document.
@@ -3752,7 +3851,8 @@ fn publish_artifacts(
                 std::io::ErrorKind::AlreadyExists,
             )));
         }
-        poll()?;
+        deadline.poll_at(DeadlineCheckpoint::FileStaging);
+        bounds.poll().map_err(PublishFailure::Stopped)?;
         super::output_file::rename_noreplace(&stage, path).map_err(PublishFailure::Io)
     })();
     if built.is_err() {
@@ -3939,6 +4039,25 @@ fn limit_settlement(setting: &str, limit: u64, value: u64) -> GenerateSettlement
         diagnostics: vec![diagnostic],
         last_stage: None,
     }
+}
+
+#[implements("FSpec-FR-834-AC-13")]
+fn cancellation_settlement(cause: CancelCause) -> GenerateSettlement {
+    let diagnostic = fsl_replay::outcome::OutcomeDiagnostic::new(
+        Some("cancelled"),
+        "cancelled",
+        None,
+        "generation stopped after the caller cancelled the request",
+    )
+    .with_details(Some(serde_json::Map::from_iter([(
+        "cause".to_owned(),
+        Value::String(match cause {
+            CancelCause::Requested => "requested",
+            CancelCause::Deadline => "deadline",
+        }
+        .to_owned()),
+    )])));
+    GenerateSettlement::from_diagnostic(GenerateTerminal::Incomplete, diagnostic)
 }
 
 #[cfg(test)]
@@ -4129,7 +4248,15 @@ mod tests {
             };
             let world = fixture::World::with(variant, &text);
             let request = fsl_package::EmitRequest::fixture().through_original_operation();
-            let emitted = fsl_package::emit(world.package(), &request).unwrap();
+            let cancel = filament_exact::Cancel::new();
+            let mut owner = fsl_package::UseEmissionBudget::new(
+                fsl_package::EmitLimits::fixture(),
+                &cancel,
+            );
+            let emitted = fsl_package::source_emission_operation(world.package(), &mut owner)
+                .unwrap()
+                .emit(&request)
+                .unwrap();
             let read = fsl_package::read_evaluation_emission(
                 world.package(),
                 &emitted,
@@ -5650,6 +5777,8 @@ mod tests {
     #[test]
     #[trace("FR-280-AC-12", "FSpec-FR-834-AC-13")]
     fn review_cancellation_at_real_staging_removes_files_and_empty_directory() {
+        use super::super::analyze::deadline::with_fake_now;
+
         for all_unsupported in [false, true] {
             let directory = tempfile::tempdir().unwrap();
             let request = package_request(directory.path());
@@ -5659,9 +5788,8 @@ mod tests {
             let destination = output.clone();
             let cancel = Cancel::new();
             let cancellation = cancel.clone();
-            let worker = std::thread::spawn(move || {
-                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-                loop {
+            let clock = std::sync::Arc::new(move |checkpoint| {
+                if checkpoint == DeadlineCheckpoint::FileStaging {
                     let stage = std::fs::read_dir(&parent)
                         .unwrap()
                         .filter_map(Result::ok)
@@ -5674,18 +5802,12 @@ mod tests {
                                         .ok()
                                         .as_deref()
                                         == Some(b"generated bytes"))
-                        });
-                    if let Some(stage) = stage {
-                        assert!(stage.is_dir());
-                        cancellation.cancel(CancelCause::Requested);
-                        break;
-                    }
-                    assert!(
-                        std::time::Instant::now() < deadline,
-                        "the publisher must create a real stage before timing out"
-                    );
-                    std::thread::sleep(std::time::Duration::from_millis(1));
+                        })
+                        .expect("the publisher must create a real stage");
+                    assert!(stage.is_dir());
+                    cancellation.cancel(CancelCause::Requested);
                 }
+                Duration::ZERO
             });
             let mut executor = MixedStops {
                 inner: FakeExecutor {
@@ -5703,16 +5825,17 @@ mod tests {
                 callback_stop: None,
                 cancel_prepare: false,
             };
-            let result = generate_from_path(
-                &request,
-                Some(&output),
-                &mut executor,
-                &super::super::CommandLimits::generate(),
-                RunLimits::default(),
-                &cancel,
-            )
+            let result = with_fake_now(clock, || {
+                generate_from_path(
+                    &request,
+                    Some(&output),
+                    &mut executor,
+                    &super::super::CommandLimits::generate(),
+                    RunLimits::default(),
+                    &cancel,
+                )
+            })
             .unwrap();
-            worker.join().unwrap();
             assert_eq!(result.exit_code, if all_unsupported { 21 } else { 22 });
             assert_eq!(
                 result.outcome.items()[1]["diagnostics"][0]["code"],

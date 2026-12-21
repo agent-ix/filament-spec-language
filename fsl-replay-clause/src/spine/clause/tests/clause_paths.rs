@@ -327,14 +327,14 @@ fn sum_domain_clause_refuses_unproved_prefix_and_accepts_in_domain_prefix() {
 fn count_out_of_domain_names_its_cause() {
     let compile = |one: &str| {
         let (unit, packages) = at_most_one(one);
-        compose(
+        compile_result(compose(
             source(),
             super::frame_replay::IDENTITY,
             unit.as_bytes(),
             &packages,
             &DependencyInput::default(),
             SpineLimits::default(),
-        )
+        ))
     };
     let refusal = match compile("Int[0, 1]") {
         Err(crate::composition_fixture::ComposeFailure::Compile(refusal)) => *refusal,

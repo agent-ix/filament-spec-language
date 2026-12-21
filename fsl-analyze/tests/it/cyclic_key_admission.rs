@@ -121,10 +121,22 @@ fn cyclic_and_native_preserve_raw_post_and_full_key_identity_causes() {
         integer_bits: 1,
         ..crate::route::value_limits()
     };
+    let result = admit_under(
+        &world,
+        &system,
+        limits(),
+        IdentityLimits::default(),
+        &cancel,
+        representation_bits,
+    );
     assert!(
-        matches!(admit_under(&world, &system, limits(), IdentityLimits::default(), &cancel, representation_bits),
-        Err(ProbabilityDocumentError::Stopped(ref record))
-            if record.cause == StopCause::ValueLimit && record.setting == Some("value.integer_bits"))
+        matches!(
+            &result,
+            Err(ProbabilityDocumentError::Stopped(record))
+                if record.cause == StopCause::ValueLimit
+                    && record.setting == Some("value.integer_bits")
+        ),
+        "one-bit representation admission result: {result:?}"
     );
     identity_error(
         admit(

@@ -32,7 +32,10 @@ fn assert_rejection(
     expected_locus: CertificateLocus,
 ) {
     let ZoneCertificateVerdict::Rejected(actual) = actual else {
-        panic!("expected {expected_rule:?} at {expected_locus:?}, got {actual:?}");
+        match actual {
+            ZoneCertificateVerdict::Stopped(stop) => std::panic::panic_any(stop),
+            other => panic!("expected {expected_rule:?} at {expected_locus:?}, got {other:?}"),
+        }
     };
     assert_eq!(actual.rule, expected_rule);
     let locus_matches = match (&actual.at, &expected_locus) {

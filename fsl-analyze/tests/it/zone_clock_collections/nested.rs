@@ -64,7 +64,7 @@ fn nested_initial_budget_stops_before_the_first_live_excess() {
             max_clocks,
             &crate::route::TestRoot::new().exec(),
         )
-        .unwrap();
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
         let outcome = check_timed_model(
             ZoneCheckRequest {
                 subject: &timed,
@@ -306,10 +306,10 @@ fn nested_zone_clock_argument_names_the_later_occupant() {
     let system = world.system();
     let timed =
         TimedSystem::with_max_clocks(&system, "M", max, &crate::route::TestRoot::new().exec())
-            .unwrap();
+            .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
     let wire = certificate
         .to_wire_with_source(json!({}), &timed, &crate::route::TestRoot::new().exec())
-        .unwrap();
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
     let row = &wire["bounds"][1];
     assert_eq!(slots(row), ["2", "0"]);
     assert_eq!(
@@ -343,11 +343,11 @@ fn nested_zone_rows_follow_each_restored_shape_and_bank() {
         let max = NonZeroU64::new(max).unwrap();
         let timed =
             TimedSystem::with_max_clocks(&system, "M", max, &crate::route::TestRoot::new().exec())
-                .unwrap();
+                .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
         let certificate = proved(claim_within(&world, max)).checked();
         let wire = certificate
             .to_wire_with_source(json!({}), &timed, &crate::route::TestRoot::new().exec())
-            .expect("source layout");
+            .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
         let read = |wire: &Value| {
             ZoneCertificate::from_wire_with_source(
                 wire,
@@ -362,7 +362,7 @@ fn nested_zone_rows_follow_each_restored_shape_and_bank() {
         assert_eq!(
             restored
                 .to_wire_with_source(identity, &timed, &crate::route::TestRoot::new().exec())
-                .unwrap(),
+                .unwrap_or_else(|refusal| std::panic::panic_any(refusal)),
             wire
         );
         let verdict = |cert: &ZoneCertificate<ItemObligation<serde_json::Value>>| {
@@ -388,9 +388,14 @@ fn nested_zone_rows_follow_each_restored_shape_and_bank() {
             let bound = split.lu_bounds.lower[0].as_ref().expect("later guard");
             split.lu_bounds.lower[1] = Some(fixture_integer_add(bound, &fixture_integer_value(1)));
             assert_verdict(&verdict(&split), &insufficient);
-            assert!(split
-                .to_wire_with_source(json!({}), &timed, &crate::route::TestRoot::new().exec())
-                .is_err());
+            assert!(matches!(
+                split.to_wire_with_source(
+                    json!({}),
+                    &timed,
+                    &crate::route::TestRoot::new().exec()
+                ),
+                Err(ZoneCertificateWireError::Shape(_))
+            ));
             continue;
         }
         assert_eq!(paths, [first, last]);
@@ -425,7 +430,7 @@ fn nested_zone_rows_follow_each_restored_shape_and_bank() {
         assert!(weak.lu_bounds.lower[0].take().is_some());
         let weak_wire = weak
             .to_wire_with_source(json!({}), &timed, &crate::route::TestRoot::new().exec())
-            .unwrap();
+            .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
         assert_verdict(&verdict(&read(&weak_wire).unwrap().0), &insufficient);
     }
 }
