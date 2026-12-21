@@ -6550,7 +6550,13 @@ fn run(
     let Some(work) = work else {
         return disposed(DispositionKind::Unsupported, Some(unsupported_kind(kind)));
     };
-    if let Some(source) = cancel.cause() {
+    // Sample a frontend deadline before entering this item's work. The
+    // settlement vector may contain provider answers for every item already,
+    // but those answers are not terminal records until this item is projected.
+    // If the deadline is reached at this boundary, preserve earlier records
+    // and settle this and later supported items as incomplete without asking
+    // result materialization to run under the newly cancelled context.
+    if let Some(source) = checkpoint(index).or_else(|| cancel.cause()) {
         return record(terminal(TerminalRecord::incomplete(
             index,
             backend,
