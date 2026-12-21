@@ -196,7 +196,13 @@ fn named_progress(
     let mut reverse = BTreeMap::<&[u8], Vec<&[u8]>>::new();
     let mut distances = BTreeMap::<&[u8], u64>::new();
     let mut pending = VecDeque::new();
-    for row in rows.iter().filter(|row| row.value > rational(0)) {
+    let zero = rational(0, cx)?;
+    for row in rows {
+        if super::proof_document::compare(&row.value, &zero, cx)?
+            != std::cmp::Ordering::Greater
+        {
+            continue;
+        }
         let label = row.state.as_bytes();
         let node = graph
             .states

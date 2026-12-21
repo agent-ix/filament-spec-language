@@ -39,7 +39,7 @@ use fsl_replay::{
 };
 use ix_trace_rs::implements;
 
-use super::model_graph::{self, charge, kernel_stop, poll, Graph, Question, Reading, Scope};
+use super::model_graph::{self, charge, poll, Graph, Question, Reading, Scope};
 use super::proof_mdp;
 use super::reward_admission::{self, Profile};
 use crate::exact_probabilistic::ItemExec;
@@ -80,14 +80,15 @@ impl<'a, 'e> Cx<'a, 'e> {
     ) -> R {
         let mut context = self.exec.ctx_mut();
         operation(&mut Scope {
+            item: Some(self.exec),
             exec: &mut context,
             storage: &mut self.storage,
         })
     }
 
-    pub(super) fn with_context<R>(&self, operation: impl FnOnce(&EvalContext<'e>) -> R) -> R {
-        let context = self.exec.ctx();
-        operation(&context)
+    pub(super) fn with_context<R>(&mut self, operation: impl FnOnce(&mut EvalContext<'e>) -> R) -> R {
+        let mut context = self.exec.ctx_mut();
+        operation(&mut context)
     }
 
     pub(super) fn tick(&mut self) -> Result<(), ProbabilityDocumentError> {
@@ -287,8 +288,7 @@ pub(super) fn records(
         claim,
         cx.limits,
         cx.cancel,
-        &mut cx.exec.ctx_mut(),
-        &mut cx.storage,
+        cx.exec,
     )
 }
 
@@ -396,6 +396,26 @@ pub(super) fn arithmetic(
     cx: &mut Cx<'_, '_>,
 ) -> Result<Rational, ProbabilityDocumentError> {
     poll(cx.cancel)?;
+    if let filament_exact::RationalArithmetic::Divide(left, right) = operation {
+        let value = cx
+            .exec
+            .div(left, right)
+            .map_err(|fail| match fail {
+                crate::exact_probabilistic::Fail::Stopped(record) => {
+                    ProbabilityDocumentError::Stopped(record)
+                }
+                crate::exact_probabilistic::Fail::Kernel(_) => {
+                    ProbabilityDocumentError::Malformed
+                }
+            })?
+            .ok_or(ProbabilityDocumentError::Malformed)?;
+        return super::arithmetic::owned_copy(cx.exec, &value).map_err(|fail| match fail {
+            crate::exact_probabilistic::Fail::Stopped(record) => {
+                ProbabilityDocumentError::Stopped(record)
+            }
+            crate::exact_probabilistic::Fail::Kernel(_) => ProbabilityDocumentError::Malformed,
+        });
+    }
     let value = match operation {
         filament_exact::RationalArithmetic::Add(left, right) => {
             super::arithmetic::add(cx.exec, left, right)
@@ -409,16 +429,9 @@ pub(super) fn arithmetic(
         filament_exact::RationalArithmetic::Negate(value) => {
             super::arithmetic::neg(cx.exec, value)
         }
-        filament_exact::RationalArithmetic::Divide(left, right) => cx
-            .exec
-            .div(left, right)
-            .map_err(|fail| match fail {
-                crate::exact_probabilistic::Fail::Stopped(record) => {
-                    ProbabilityDocumentError::Stopped(record)
-                }
-                crate::exact_probabilistic::Fail::Kernel(_) => ProbabilityDocumentError::Malformed,
-            })?
-            .ok_or(ProbabilityDocumentError::Malformed)?,
+        filament_exact::RationalArithmetic::Divide(_, _) => {
+            return Err(ProbabilityDocumentError::Malformed)
+        }
     }
     .map_err(|fail| match fail {
         crate::exact_probabilistic::Fail::Stopped(record) => {
@@ -602,7 +615,19 @@ pub(super) fn charged_rows<'r>(
         cx.charge(
             std::mem::size_of::<ExactProbabilityValue>().saturating_add(row.state.as_bytes().len()),
         )?;
-        copied.push(row.clone());
+        copied.push(ExactProbabilityValue {
+            state: ProbabilityProductKey::from_canonical_bytes(
+                row.state.as_bytes().to_vec(),
+            ),
+            value: super::arithmetic::owned_copy(cx.exec, &row.value).map_err(|fail| match fail {
+                crate::exact_probabilistic::Fail::Stopped(record) => {
+                    ProbabilityDocumentError::Stopped(record)
+                }
+                crate::exact_probabilistic::Fail::Kernel(_) => {
+                    ProbabilityDocumentError::Malformed
+                }
+            })?,
+        });
     }
     Ok(copied)
 }
@@ -818,7 +843,14 @@ pub(super) fn violated_values(
                 super::cyclic_admission::scalar(&complement, cx.limits.scalar_bits)?;
                 complement
             }
-            Bound::AtMost(_) => row.value.clone(),
+            Bound::AtMost(_) => super::arithmetic::owned_copy(cx.exec, &row.value).map_err(|fail| match fail {
+                crate::exact_probabilistic::Fail::Stopped(record) => {
+                    ProbabilityDocumentError::Stopped(record)
+                }
+                crate::exact_probabilistic::Fail::Kernel(_) => {
+                    ProbabilityDocumentError::Malformed
+                }
+            })?,
         };
         cx.charge(
             std::mem::size_of::<ExactProbabilityValue>().saturating_add(row.state.as_bytes().len()),

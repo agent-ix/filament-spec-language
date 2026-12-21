@@ -74,11 +74,9 @@ pub(super) fn admit<'a>(
         let stop = |refusal| {
             *failure.borrow_mut() = Some(refusal);
         };
-        if cancel.poll() {
-            if let Some(cause) = cancel.tripped() {
-                stop(ProductRefusal::Stopped(ProductStop::Cancelled(cause)));
-                return Err(());
-            }
+        if let Err(record) = exec.poll() {
+            stop(ProductRefusal::Stopped(ProductStop::Record(record)));
+            return Err(());
         }
         let next = retained.saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX));
         if next > limits.document.storage_bytes {

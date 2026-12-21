@@ -64,27 +64,72 @@ pub(super) fn refute(
             SchedulerChoice::Deterministic(enter)
         } else {
             let delay = action(&ProductAction::IdleDelay)?;
-            let self_delay = edges.iter().any(|edge| {
-                matches!(edge.choice, ProductAction::IdleDelay)
-                    && edge.to == state
-                    && arithmetic::compare(exec, &edge.probability, &zero).ok()?
-                        == std::cmp::Ordering::Greater
-            });
-            let goal_observation = edges.iter().any(|edge| {
-                matches!(edge.choice, ProductAction::IdleObserve)
-                    && targets.get(edge.to.index()) == Some(&true)
-                    && arithmetic::compare(exec, &edge.probability, &zero).ok()?
-                        == std::cmp::Ordering::Greater
-            });
+            let self_delay = match edges.iter().try_fold(false, |found, edge| {
+                if found
+                    || !matches!(edge.choice, ProductAction::IdleDelay)
+                    || edge.to != state
+                {
+                    Ok(found)
+                } else {
+                    arithmetic::compare(exec, &edge.probability, &zero)
+                        .map(|ordering| ordering == std::cmp::Ordering::Greater)
+                }
+            }) {
+                Ok(found) => found,
+                Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
+                    return Some(document_failure(
+                        ProbabilityDocumentError::Stopped(record),
+                        request.subject,
+                    ))
+                }
+                Err(crate::exact_probabilistic::Fail::Kernel(_)) => return Some(broken()),
+            };
+            let goal_observation = match edges.iter().try_fold(false, |found, edge| {
+                if found
+                    || !matches!(edge.choice, ProductAction::IdleObserve)
+                    || targets.get(edge.to.index()) != Some(&true)
+                {
+                    Ok(found)
+                } else {
+                    arithmetic::compare(exec, &edge.probability, &zero)
+                        .map(|ordering| ordering == std::cmp::Ordering::Greater)
+                }
+            }) {
+                Ok(found) => found,
+                Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
+                    return Some(document_failure(
+                        ProbabilityDocumentError::Stopped(record),
+                        request.subject,
+                    ))
+                }
+                Err(crate::exact_probabilistic::Fail::Kernel(_)) => return Some(broken()),
+            };
             if self_delay && goal_observation {
                 let observe = action(&ProductAction::IdleObserve)?;
                 if let Err(error) = cx.charge(2 * std::mem::size_of::<(ActionChoice, Rational)>()) {
                     return Some(document_failure(error, request.subject));
                 }
-                SchedulerChoice::Randomized(vec![
-                    (delay, exec.small(3, 4).ok()?),
-                    (observe, exec.small(1, 4).ok()?),
-                ])
+                let delay_weight = match exec.small(3, 4) {
+                    Ok(weight) => weight,
+                    Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
+                        return Some(document_failure(
+                            ProbabilityDocumentError::Stopped(record),
+                            request.subject,
+                        ))
+                    }
+                    Err(crate::exact_probabilistic::Fail::Kernel(_)) => return Some(broken()),
+                };
+                let observe_weight = match exec.small(1, 4) {
+                    Ok(weight) => weight,
+                    Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
+                        return Some(document_failure(
+                            ProbabilityDocumentError::Stopped(record),
+                            request.subject,
+                        ))
+                    }
+                    Err(crate::exact_probabilistic::Fail::Kernel(_)) => return Some(broken()),
+                };
+                SchedulerChoice::Randomized(vec![(delay, delay_weight), (observe, observe_weight)])
             } else {
                 SchedulerChoice::Deterministic(delay)
             }
@@ -120,7 +165,10 @@ pub(super) fn refute(
             return Some(document_failure(error, request.subject));
         }
     }
-    let chain = crate::exact_probabilistic::induced_fair_randomized_chain(product, &policy).ok()?;
+    let chain = match crate::exact_probabilistic::induced_fair_randomized_chain(product, &policy, exec) {
+        Ok(chain) => chain,
+        Err(_) => return Some(broken()),
+    };
     let solved = match decide_expected_reward(
         &chain,
         targets,
@@ -135,8 +183,16 @@ pub(super) fn refute(
     let ExtRational::Finite(value) = solved.values.get(start.index())? else {
         return None;
     };
-    if value <= threshold {
-        return None;
+    match arithmetic::compare(exec, value, threshold) {
+        Ok(std::cmp::Ordering::Greater) => {}
+        Ok(_) => return None,
+        Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
+            return Some(document_failure(
+                ProbabilityDocumentError::Stopped(record),
+                request.subject,
+            ))
+        }
+        Err(crate::exact_probabilistic::Fail::Kernel(_)) => return Some(broken()),
     }
     let included = mean_time_reachable_before_target(&chain, targets)?;
     let rank_policy = vec![Some(0); chain.states.len()];
@@ -170,6 +226,7 @@ pub(super) fn refute(
         *start,
         &vec![false; targets.len()],
         request.limits,
+        exec,
     ) {
         Ok(entries) => entries,
         Err(crate::exact_probabilistic::WitnessError::Limit { limit, value }) => {
@@ -180,28 +237,47 @@ pub(super) fn refute(
         }
         Err(_) => return Some(broken()),
     };
-    let mut scheduler = entries
-        .into_iter()
-        .map(|(state, choice)| {
-            let key = product
-                .states
-                .get(state.index())?
-                .certificate_state
-                .clone()?;
-            let choice = match choice {
-                EntryChoice::Action(action) => replay_action(request.system, &action)
-                    .map(fsl_replay::ProbabilisticSchedulerChoice::Deterministic),
-                EntryChoice::Randomized(alternatives) => alternatives
-                    .into_iter()
-                    .map(|(action, weight)| {
-                        replay_action(request.system, &action).map(|action| (action, weight))
-                    })
-                    .collect::<Option<Vec<_>>>()
-                    .map(fsl_replay::ProbabilisticSchedulerChoice::Randomized),
-            }?;
-            Some((key, choice))
-        })
-        .collect::<Option<Vec<_>>>()?;
+    let mut scheduler = Vec::with_capacity(entries.len());
+    for (state, choice) in entries {
+        let Some(key) = product
+            .states
+            .get(state.index())
+            .and_then(|state| state.certificate_state.clone())
+        else {
+            return None;
+        };
+        let choice = match choice {
+            EntryChoice::Action(action) => {
+                let Some(action) = replay_action(request.system, &action) else {
+                    return None;
+                };
+                fsl_replay::ProbabilisticSchedulerChoice::Deterministic(action)
+            }
+            EntryChoice::Randomized(alternatives) => {
+                let mut copied = Vec::with_capacity(alternatives.len());
+                for (action, weight) in alternatives {
+                    let Some(action) = replay_action(request.system, &action) else {
+                        return None;
+                    };
+                    let weight = match arithmetic::owned_copy(exec, &weight) {
+                        Ok(weight) => weight,
+                        Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
+                            return Some(document_failure(
+                                ProbabilityDocumentError::Stopped(record),
+                                request.subject,
+                            ))
+                        }
+                        Err(crate::exact_probabilistic::Fail::Kernel(_)) => {
+                            return Some(broken())
+                        }
+                    };
+                    copied.push((action, weight));
+                }
+                fsl_replay::ProbabilisticSchedulerChoice::Randomized(copied)
+            }
+        };
+        scheduler.push((key, choice));
+    }
     scheduler.sort_by(|left, right| left.0.cmp(&right.0));
     let policy = scheduler
         .iter()
@@ -230,6 +306,7 @@ pub(super) fn refute(
                 request.timed,
                 request.claim,
                 false,
+                exec,
             ) {
                 Ok(scale) => scale,
                 Err(refusal) => return Some(build_refusal(refusal, request.subject)),
