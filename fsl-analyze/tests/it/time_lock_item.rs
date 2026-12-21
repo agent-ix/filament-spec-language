@@ -28,10 +28,13 @@ fn of_kind<S: Clone>(
     derived
         .iter()
         .filter(|(item, _)| item.item_kind() == Some(kind))
-        .map(|(item, obligation)| (
-            item.checked_copy(fixture_bounds(), fixture_storage()).expect("bounded request item"),
-            obligation.clone(),
-        ))
+        .map(|(item, obligation)| {
+            (
+                item.checked_copy(fixture_bounds(), fixture_storage())
+                    .unwrap_or_else(|stop| std::panic::panic_any(stop)),
+                obligation.clone(),
+            )
+        })
         .collect()
 }
 
