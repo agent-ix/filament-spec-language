@@ -176,7 +176,6 @@ impl From<fsl_eval::simulation::model::PendingClauseForm> for ClauseItemRefusal 
 }
 
 /// The inputs of one authored-clause item.
-#[derive(Clone)]
 pub struct ClauseSubject<'a> {
     package: &'a CheckedPackage,
     input: ModelCheckInput<'a>,
@@ -260,9 +259,12 @@ impl<'a> ClauseSubject<'a> {
     #[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
     #[implements("FR-621-AC-37")]
     #[implements("FR-1030-AC-13")]
-    pub fn item(&self, index: RequestIndex) -> AnalyzeItem<'a> {
-        let subject = self.clone();
-        let claim = OccurrenceKey::new(self.node.identity().clone(), self.node.claim().clone());
+    pub fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
+        let subject = self;
+        let claim = OccurrenceKey::new(
+            subject.node.identity().clone(),
+            subject.node.claim().clone(),
+        );
         let output_claim = claim.clone();
         AnalyzeItem::new_with_output_admission(
             index,
@@ -387,11 +389,7 @@ impl<'a> ClauseSubject<'a> {
                         },
                         engines: subject.limits.engines,
                         value: subject.limits.value,
-                        replay: subject.settlement_replay_data(
-                            None,
-                            exec.bounds(),
-                            exec.builder(),
-                        ),
+                        replay: subject.settlement_replay_data(None, exec.bounds(), exec.builder()),
                     },
                     output_owner,
                     cancel,
@@ -1374,13 +1372,14 @@ pub(super) fn clause_name(
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<QualifiedName, ClauseItemRefusal> {
-    let segment = Identifier::construct(node.clause().name().to_owned(), bounds, storage)
-        .map_err(|stop| match stop {
+    let segment = Identifier::construct(node.clause().name().to_owned(), bounds, storage).map_err(
+        |stop| match stop {
             filament_exact::Stop::Semantic(filament_exact::SemanticStop::InvalidIdentifier) => {
                 ClauseItemRefusal::UnnamedClause
             }
             stop => ClauseItemRefusal::Stopped(stop),
-        })?;
+        },
+    )?;
     QualifiedName::new(vec![segment]).map_err(|_| ClauseItemRefusal::UnnamedClause)
 }
 
@@ -1494,7 +1493,7 @@ impl<'a> PackageClauseSubject<'a> {
             bounds,
             storage,
         )
-            .map_err(|_| ClauseItemRefusal::UnknownClause)?;
+        .map_err(|_| ClauseItemRefusal::UnknownClause)?;
         named(source_clause.name(), bounds, storage)?;
         Ok(Self {
             input,
@@ -1553,7 +1552,7 @@ impl<'a> PackageClauseSubject<'a> {
             occurrence: self.occurrence,
             binding: self.binding,
             limits: self.limits,
-            form: self.temporal.unwrap_or_default(),
+            form: PackageProtocolForm::Owned(self.temporal.unwrap_or_default()),
             package_bytes: self.package_bytes,
             supply: self.supply,
             protocol,
@@ -1586,7 +1585,8 @@ impl<'a> PackageClauseSubject<'a> {
                 let Some(binding) = subject.facts.time_binding() else {
                     return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
-                let form = subject.temporal.clone().unwrap_or_default();
+                let default_form = TemporalItem::default();
+                let form = subject.temporal.as_ref().unwrap_or(&default_form);
                 let simulation = subject.simulation();
                 let root = subject.limits.route_root(cancel);
                 let mut exec = root.exec();
@@ -1819,11 +1819,7 @@ impl<'a> PackageClauseSubject<'a> {
                         },
                         engines: subject.limits.engines,
                         value: subject.limits.value,
-                        replay: subject.settlement_replay_data(
-                            None,
-                            exec.bounds(),
-                            exec.builder(),
-                        ),
+                        replay: subject.settlement_replay_data(None, exec.bounds(), exec.builder()),
                     },
                     output_owner,
                     cancel,
@@ -2040,6 +2036,22 @@ impl<'a> PackageClauseSubject<'a> {
 
 /// The package-native protocol item over either an authored temporal clause
 /// or a derived protocol freedom item.
+enum PackageProtocolForm<'a> {
+    Borrowed(&'a TemporalItem),
+    Owned(TemporalItem),
+}
+
+impl core::ops::Deref for PackageProtocolForm<'_> {
+    type Target = TemporalItem;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Borrowed(form) => form,
+            Self::Owned(form) => form,
+        }
+    }
+}
+
 struct PackageProtocolWork<'a> {
     input: ModelCheckInput<'a>,
     clause: Option<filament_checked::model::temporal::CheckedTemporalClause>,
@@ -2047,7 +2059,7 @@ struct PackageProtocolWork<'a> {
     occurrence: OccurrenceKey,
     binding: SubjectBinding<'a>,
     limits: AnalyzeLimits,
-    form: TemporalItem,
+    form: PackageProtocolForm<'a>,
     package_bytes: &'a [u8],
     supply: fsl_replay::HandoffSupply<'a>,
     protocol: ProtocolBinding,
@@ -2083,7 +2095,7 @@ pub(super) fn package_protocol_freedom_item<'a>(
     supply: fsl_replay::HandoffSupply<'a>,
     binding: SubjectBinding<'a>,
     limits: AnalyzeLimits,
-    selection: PackageProtocolSelection<'_>,
+    selection: PackageProtocolSelection<'a>,
 ) -> AnalyzeItem<'a> {
     let PackageProtocolSelection {
         claim,
@@ -2101,7 +2113,7 @@ pub(super) fn package_protocol_freedom_item<'a>(
         occurrence: claim.clone(),
         binding,
         limits,
-        form: form.clone(),
+        form: PackageProtocolForm::Borrowed(form),
         package_bytes,
         supply,
         protocol,
@@ -2477,8 +2489,8 @@ impl<'a> PackageProtocolWork<'a> {
         let fault = |cause| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
         let shape = match self.clause.as_ref() {
             Some(clause) => {
-                let name = named(clause.name(), exec.bounds(), exec.builder())
-                    .map_err(clause_refusal)?;
+                let name =
+                    named(clause.name(), exec.bounds(), exec.builder()).map_err(clause_refusal)?;
                 ReplayShape {
                     target: RequestTargetWire::state_clause(name.clone()),
                     members: ReplayTargetMembers::state_clause(name),
@@ -2525,12 +2537,13 @@ fn named(
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<QualifiedName, ClauseItemRefusal> {
-    let segment = Identifier::construct(name.to_owned(), bounds, storage).map_err(|stop| match stop {
-        filament_exact::Stop::Semantic(filament_exact::SemanticStop::InvalidIdentifier) => {
-            ClauseItemRefusal::UnnamedClause
-        }
-        stop => ClauseItemRefusal::Stopped(stop),
-    })?;
+    let segment =
+        Identifier::construct(name.to_owned(), bounds, storage).map_err(|stop| match stop {
+            filament_exact::Stop::Semantic(filament_exact::SemanticStop::InvalidIdentifier) => {
+                ClauseItemRefusal::UnnamedClause
+            }
+            stop => ClauseItemRefusal::Stopped(stop),
+        })?;
     QualifiedName::new(vec![segment]).map_err(|_| ClauseItemRefusal::UnnamedClause)
 }
 

@@ -40,7 +40,12 @@ pub(super) struct ScheduleRoute<'a> {
 
 impl ScheduleRoute<'_> {
     /// The EN-7 item the source route builds over the same subject.
-    pub(super) fn item<'a>(self, index: RequestIndex, max_demand_points: u64) -> AnalyzeItem<'a> {
+    pub(super) fn item<'a>(
+        self,
+        index: RequestIndex,
+        max_demand_points: u64,
+        limits: super::super::super::AnalyzeLimits,
+    ) -> AnalyzeItem<'a> {
         match self.read {
             Some(Ok((subject, unit))) => schedule_item::subject_item(
                 index,
@@ -50,6 +55,7 @@ impl ScheduleRoute<'_> {
                 self.name,
                 unit,
                 max_demand_points,
+                limits,
             ),
             Some(Err(refusal)) => schedule_item::refused_item(index, refusal),
             None => AnalyzeItem::unadapted(
@@ -93,13 +99,12 @@ fn rational(read: &CheckedLiteralRead<'_>, exec: &EvalContext<'_>) -> Result<Rat
 }
 
 fn identifier(name: &str, exec: &EvalContext<'_>) -> Result<Identifier, Unread> {
-    Identifier::construct(name.to_owned(), exec.bounds(), exec.builder()).map_err(|stop| {
-        match stop {
-            filament_exact::Stop::Semantic(filament_exact::SemanticStop::InvalidIdentifier) => {
-                Unread::Malformed
-            }
-            stop => Unread::Stopped(stop),
+    Identifier::construct(name.to_owned(), exec.bounds(), exec.builder()).map_err(|stop| match stop
+    {
+        filament_exact::Stop::Semantic(filament_exact::SemanticStop::InvalidIdentifier) => {
+            Unread::Malformed
         }
+        stop => Unread::Stopped(stop),
     })
 }
 
@@ -144,7 +149,9 @@ fn read(
             unit = unit_name(package, deadline.type_id);
         }
         let period = rational(
-            &task.period(exec.bounds(), exec.builder()).map_err(Unread::Stopped)?,
+            &task
+                .period(exec.bounds(), exec.builder())
+                .map_err(Unread::Stopped)?,
             exec,
         )?;
         let wcet_hi = task
@@ -153,13 +160,17 @@ fn read(
         let wcet = match wcet_hi {
             Some(hi) => Wcet::Dual {
                 lo: rational(
-                    &task.wcet(exec.bounds(), exec.builder()).map_err(Unread::Stopped)?,
+                    &task
+                        .wcet(exec.bounds(), exec.builder())
+                        .map_err(Unread::Stopped)?,
                     exec,
                 )?,
                 hi: rational(&hi, exec)?,
             },
             None => Wcet::Single(rational(
-                &task.wcet(exec.bounds(), exec.builder()).map_err(Unread::Stopped)?,
+                &task
+                    .wcet(exec.bounds(), exec.builder())
+                    .map_err(Unread::Stopped)?,
                 exec,
             )?),
         };
@@ -190,11 +201,15 @@ fn read(
                 CheckedTaskCriticality::Hi => Criticality::Hi,
             },
             jitter: rational(
-                &task.jitter(exec.bounds(), exec.builder()).map_err(Unread::Stopped)?,
+                &task
+                    .jitter(exec.bounds(), exec.builder())
+                    .map_err(Unread::Stopped)?,
                 exec,
             )?,
             blocking: rational(
-                &task.blocking(exec.bounds(), exec.builder()).map_err(Unread::Stopped)?,
+                &task
+                    .blocking(exec.bounds(), exec.builder())
+                    .map_err(Unread::Stopped)?,
                 exec,
             )?,
         });

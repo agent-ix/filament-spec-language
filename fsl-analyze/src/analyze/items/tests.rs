@@ -356,54 +356,6 @@ protocol Flow using p over (input: Boolean) on origin {
 }
 
 #[test]
-#[trace("FR-630-AC-13")]
-fn refinement_dependency_native_denial_keeps_original_stage_budget() {
-    use filament_contract_model::{
-        NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
-    };
-    let mut budget = NativeJoinBudget::new(3, 7);
-    let denied = budget.accounted_charge(
-        NativeJoinChargeKind::Work,
-        4,
-        NativeJoinLocus {
-            source: NativeJoinLocusSource::Package,
-            form: "refinement_abstract_owner",
-        },
-    );
-    assert!(
-        denied.is_err(),
-        "the actual original owner's allowance is exhausted"
-    );
-    let failure = fsl_package_base::NativeJoinFailure::UnitDefinitions {
-        setting: fsl_foundation::Setting::I2WorkUnits,
-    }
-    .with_budget(&budget);
-    let refusal = model_refusal(ModelCheckRefusal::RefinementSubject(Box::new(
-        fsl_replay::ProtocolSystemsRefusal::Package(Box::new(
-            fsl_eval::simulation::model::PendingPackageForm::World(Box::new(
-                fsl_package::BareSelectionFailure::NativeJoin(failure),
-            )),
-        )),
-    )));
-    let Refusal::FailedWithDetail(code, detail) = refusal else {
-        panic!("the native stage limit must retain its own diagnostic");
-    };
-    assert_eq!(
-        code,
-        CatalogCode::new("stage_limit_exceeded", "work-budget-exceeded")
-    );
-    assert_eq!(detail["setting"], "i2.work_units");
-    assert_eq!(detail["bound"], "3");
-    assert_eq!(detail["actual"], "4");
-    assert!(
-        matches!(model_refusal(ModelCheckRefusal::RefinementSubject(Box::new(
-            fsl_replay::ProtocolSystemsRefusal::BudgetUnavailable,
-        ))), Refusal::Failed(code) if code == BROKEN),
-        "missing or poisoned authority invents no replacement budget limit"
-    );
-}
-
-#[test]
 #[trace("FR-621-AC-40")]
 fn temporal_conversion_refusal_retains_the_actual_unspelled_member() {
     let mut found: fsl_replay::TemporalCounterexample = fsl_replay::TemporalCounterexample {

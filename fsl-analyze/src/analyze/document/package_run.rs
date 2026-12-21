@@ -28,8 +28,8 @@ use filament_checked::model::capability::DeclarationFamily;
 use filament_checked::model::timed::CheckedTimeSourceRef;
 use filament_exact::{Cancel, Stop};
 use filament_semantic_value::catalog::CatalogCode;
-use fsl_eval::context::EvalContext;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::RoleBinding;
 use fsl_eval::simulation::model::{
     PackageModelInput, PendingClauseForm, PendingPackageForm, PreparedTimedSource,
@@ -51,6 +51,7 @@ use super::super::{
     AnalyzeItem, AnalyzeLimits, ClaimItem, ClauseExplorationLimits, ClauseItemRefusal, Engines,
     ItemForm, ItemOptions, NegotiatedItem, PackageClauseSubject, PackageDeadlockSubject,
     PackageInvariantSubject, PackageItemInputs, PackageStateGraphSubject, SubjectBinding,
+    TemporalItem,
 };
 use super::package_value::{
     clause_target, not_a_form, package_value_claim, ClauseTarget, ValueClaim,
@@ -1171,7 +1172,7 @@ fn with_package_settlement<R>(
     clause_claims.extend(premise_claims);
     let resolved =
         source_availability::settle(resolved, &routes, input.as_ref(), &premise_inputs, &exec)
-        .map_err(input_refusal)?;
+            .map_err(input_refusal)?;
     let family = |kind: ItemKind, claim: &OccurrenceKey| match kind {
         ItemKind::Formula if composition_claims.contains(claim) => {
             Some(DeclarationFamily::Protocol)
@@ -1903,10 +1904,7 @@ fn resolve_names<'s>(
                     });
                 }
             }
-            if unknown_kind
-                && !derived
-                && hybrid::names_hybrid(hybrid_reader, exec, name)?
-            {
+            if unknown_kind && !derived && hybrid::names_hybrid(hybrid_reader, exec, name)? {
                 return Ok(Named::Settled(invalid_kind(
                     index,
                     Some(name),
@@ -2147,9 +2145,12 @@ fn resolve_names<'s>(
             } if selection.kind.as_deref()
                 == Some(capability_wire(Capability::OperationContract)) =>
             {
-                let occurrences =
-                    super::package_operation_contract_simulation_occurrences(view, &declaration, exec)?
-                        .ok_or(PackageRunError::from(AnalyzeDocumentError::Fault))?;
+                let occurrences = super::package_operation_contract_simulation_occurrences(
+                    view,
+                    &declaration,
+                    exec,
+                )?
+                .ok_or(PackageRunError::from(AnalyzeDocumentError::Fault))?;
                 for occurrence in occurrences {
                     let index = RequestIndex::new(named.len());
                     named.push(Named::RefinementOperationContract {
@@ -2649,11 +2650,9 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
         );
         let temporal = selection.temporal.clone().unwrap_or_default();
         let mut form = temporal_settings(&temporal);
-        if let Err(member) = subject.bind_abstract_protocol(
-            &mut form,
-            self.exec.bounds(),
-            self.exec.builder(),
-        ) {
+        if let Err(member) =
+            subject.bind_abstract_protocol(&mut form, self.exec.bounds(), self.exec.builder())
+        {
             let refused = super::invalid_member(index, name, member.path());
             return Ok(Resolution::Settled(refused));
         }
@@ -4414,6 +4413,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     .engines
                     .get(fsl_foundation::Setting::ScheduleMaxDemandPoints)
                     .unwrap_or(crate::schedulability::DEFAULT_MAX_DEMAND_POINTS),
+                self.limits,
             )
         }
     }
@@ -4444,6 +4444,20 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
         let time_lock_route = matches!(route.as_ref(), Some(Route::TimeLock(_)));
         let temporal_kind = item.temporal_kind();
         let family = (self.family)(temporal_kind, &item.claim);
+        let stopped_item = |backend: &'static str, stop: filament_exact::Stop| {
+            AnalyzeItem::new(
+                item.request_index,
+                item.kind,
+                family,
+                fsl_route::Mode::Bounded,
+                backend,
+                move |_| {
+                    crate::analyze::EngineReport::Refused(
+                        crate::analyze::items::kernel_stop_refusal(stop),
+                    )
+                },
+            )
+        };
         if matches!(&route, Some(Route::Value(value)) if value.target.induction().is_some()) {
             if let Some(refusal) = super::induction::refusal(self.engines, negotiated, family) {
                 return refusal;
@@ -4492,13 +4506,26 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
             (Some(ItemForm::Probabilistic(form)), Some(Route::Probability))
                 if item.kind == Capability::ProbabilisticSatisfaction =>
             {
-                probability::item(self.input, self.binding, &self.limits, item, form, self.exec)
+                probability::item(
+                    self.input,
+                    self.binding,
+                    &self.limits,
+                    item,
+                    form,
+                    self.exec,
+                )
             }
             (Some(ItemForm::Temporal(form)), Some(Route::Refinement(subject)))
                 if item.kind == Capability::TemporalSatisfaction
                     && matches!(form.item_kind, ItemKind::Formula | ItemKind::Refinement) =>
             {
-                subject.configured(form.clone()).item(item.request_index)
+                let form = match form.checked_copy(self.exec.bounds(), self.exec.builder()) {
+                    Ok(form) => form,
+                    Err(stop) => {
+                        return stopped_item(crate::model_check::manifest::BACKEND_ID, stop)
+                    }
+                };
+                subject.configured(form).item(item.request_index)
             }
             (_, Some(Route::ProtocolAnalysis)) => super::super::request::protocol_analysis_item(
                 Box::new(self.input.package().package().clone()),
@@ -4611,13 +4638,23 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                         self.binding.clone(),
                         self.limits,
                         protocol,
-                        item.form
-                            .as_ref()
-                            .and_then(|form| match form {
-                                ItemForm::Temporal(form) => Some(form.clone()),
-                                _ => None,
-                            })
-                            .unwrap_or_default(),
+                        match item.form.as_ref().and_then(|form| match form {
+                            ItemForm::Temporal(form) => Some(form),
+                            _ => None,
+                        }) {
+                            Some(form) => {
+                                match form.checked_copy(self.exec.bounds(), self.exec.builder()) {
+                                    Ok(form) => form,
+                                    Err(stop) => {
+                                        return stopped_item(
+                                            crate::protocol_analysis::manifest::BACKEND_ID,
+                                            stop,
+                                        )
+                                    }
+                                }
+                            }
+                            None => TemporalItem::default(),
+                        },
                     ),
                 }
             }
@@ -4627,9 +4664,17 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     subject,
                     protocol: Some(protocol),
                 }),
-            ) if item.kind == Capability::TemporalSatisfaction => subject
-                .configured(form.clone())
-                .protocol_item(item.request_index, protocol),
+            ) if item.kind == Capability::TemporalSatisfaction => {
+                let form = match form.checked_copy(self.exec.bounds(), self.exec.builder()) {
+                    Ok(form) => form,
+                    Err(stop) => {
+                        return stopped_item(crate::model_check::manifest::BACKEND_ID, stop)
+                    }
+                };
+                subject
+                    .configured(form)
+                    .protocol_item(item.request_index, protocol)
+            }
             (
                 Some(ItemForm::Temporal(form)),
                 Some(Route::Clause {
@@ -4638,22 +4683,44 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                 }),
             ) if item.kind == Capability::TemporalSatisfaction => {
                 if subject.facts().time_binding().is_some() {
-                    subject
-                        .configured(form.clone())
-                        .zone_item(item.request_index)
+                    let form = match form.checked_copy(self.exec.bounds(), self.exec.builder()) {
+                        Ok(form) => form,
+                        Err(stop) => {
+                            return stopped_item(crate::zone_check::manifest::BACKEND_ID, stop)
+                        }
+                    };
+                    subject.configured(form).zone_item(item.request_index)
                 } else {
-                    subject.configured(form.clone()).item(item.request_index)
+                    let form = match form.checked_copy(self.exec.bounds(), self.exec.builder()) {
+                        Ok(form) => form,
+                        Err(stop) => {
+                            return stopped_item(crate::model_check::manifest::BACKEND_ID, stop)
+                        }
+                    };
+                    subject.configured(form).item(item.request_index)
                 }
             }
             (Some(ItemForm::Temporal(form)), Some(Route::Hyper(subject)))
                 if item.kind == Capability::TemporalSatisfaction =>
             {
-                subject.configured(form.clone()).item(item.request_index)
+                let form = match form.checked_copy(self.exec.bounds(), self.exec.builder()) {
+                    Ok(form) => form,
+                    Err(stop) => {
+                        return stopped_item(crate::model_check::manifest::BACKEND_ID, stop)
+                    }
+                };
+                subject.configured(form).item(item.request_index)
             }
             (Some(ItemForm::Temporal(form)), Some(Route::Relation(subject)))
                 if item.kind == Capability::TemporalSatisfaction =>
             {
-                subject.configured(form.clone()).item(item.request_index)
+                let form = match form.checked_copy(self.exec.bounds(), self.exec.builder()) {
+                    Ok(form) => form,
+                    Err(stop) => {
+                        return stopped_item(crate::model_check::manifest::BACKEND_ID, stop)
+                    }
+                };
+                subject.configured(form).item(item.request_index)
             }
             (
                 Some(ItemForm::Temporal(form)),
@@ -4705,7 +4772,13 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
             (Some(ItemForm::Temporal(form)), Some(Route::StateGraph(subject)))
                 if item.kind == Capability::TemporalSatisfaction =>
             {
-                subject.configured(form.clone()).item(item.request_index)
+                let form = match form.checked_copy(self.exec.bounds(), self.exec.builder()) {
+                    Ok(form) => form,
+                    Err(stop) => {
+                        return stopped_item(crate::model_check::manifest::BACKEND_ID, stop)
+                    }
+                };
+                subject.configured(form).item(item.request_index)
             }
             (_, Some(Route::OperationContract(input)))
                 if item.kind == Capability::OperationContract
@@ -4750,7 +4823,14 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     }) =>
             {
                 let form = match &item.form {
-                    Some(ItemForm::Temporal(form)) => form.clone(),
+                    Some(ItemForm::Temporal(form)) => {
+                        match form.checked_copy(self.exec.bounds(), self.exec.builder()) {
+                            Ok(form) => form,
+                            Err(stop) => {
+                                return stopped_item(crate::model_check::manifest::BACKEND_ID, stop)
+                            }
+                        }
+                    }
                     Some(
                         ItemForm::FiniteHyper(_)
                         | ItemForm::Probabilistic(_)
@@ -4986,8 +5066,7 @@ fn package_operation_contract_unbounded_name(
             let DomainKey::Node { node, path } = domain else {
                 continue;
             };
-            if path.is_empty()
-                && package.node_key(node, bounds, storage)?.as_ref() == Some(binder)
+            if path.is_empty() && package.node_key(node, bounds, storage)?.as_ref() == Some(binder)
             {
                 return Ok(Some(name.clone()));
             }
@@ -5002,10 +5081,10 @@ fn package_operation_contract_unbounded_name(
     let receiver = &declaration.context;
     let mut effective_declarations = Vec::new();
     for candidate in &declarations {
-        let selected = candidate.identity == declaration.identity
-            && candidate.claim == declaration.claim;
-        let invariant = candidate.invariant
-            && types.conforms(receiver, &candidate.context, bounds, storage)?;
+        let selected =
+            candidate.identity == declaration.identity && candidate.claim == declaration.claim;
+        let invariant =
+            candidate.invariant && types.conforms(receiver, &candidate.context, bounds, storage)?;
         let precondition = match (
             candidate.observation == filament_checked::model::observation::Observation::Pre,
             candidate.operation.as_ref(),
@@ -5357,9 +5436,9 @@ fn default_selections(
             let assume_guarantee = view
                 .composition(&row.declaration, exec.bounds(), exec.builder())
                 .is_ok_and(|composition| {
-                fsl_semantics::check::CompositionRule::from_spelling(composition.rule())
-                    == Some(fsl_semantics::check::CompositionRule::AssumeGuarantee)
-            });
+                    fsl_semantics::check::CompositionRule::from_spelling(composition.rule())
+                        == Some(fsl_semantics::check::CompositionRule::AssumeGuarantee)
+                });
             if assume_guarantee {
                 continue;
             }

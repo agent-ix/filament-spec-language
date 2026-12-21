@@ -7,12 +7,12 @@ use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
 use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::context::EvalContext;
 use fsl_eval::hyper::CheckedStepMatch;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
     CheckedHyperLetters, ExpansionLimits, ModelSimulationRequest, ModelSystem,
 };
-use fsl_eval::context::EvalContext;
 use fsl_foundation::RequestIndex;
 use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
 use fsl_replay::{
@@ -61,7 +61,7 @@ pub(super) fn hyper_item<'a>(
     provision: &'a super::SourceProvision,
     key: &OccurrenceKey,
     index: RequestIndex,
-    form: &TemporalItem,
+    form: &'a TemporalItem,
 ) -> Option<AnalyzeItem<'a>> {
     let clause = analysis
         .package
@@ -191,9 +191,8 @@ pub(super) fn hyper_item<'a>(
                             clause,
                             evaluator_clause,
                             subjects: {
-                                let mut subjects = Vec::with_capacity(
-                                    clause.identity().aliases().len(),
-                                );
+                                let mut subjects =
+                                    Vec::with_capacity(clause.identity().aliases().len());
                                 for _ in clause.identity().aliases() {
                                     let proof_bounds = match form
                                         .proof_bounds
@@ -250,14 +249,14 @@ pub(super) fn hyper_item<'a>(
                                 ));
                             }
                         };
-                            let mut simulation = simulation.clone();
-                            if let Some(provision) = provisions.get(slot).and_then(Option::as_ref) {
-                                simulation.snapshots = provision;
-                            }
-                            subjects.push(ModelSubject {
-                                simulation,
-                                proof_bounds,
-                            });
+                        let mut simulation = simulation.clone();
+                        if let Some(provision) = provisions.get(slot).and_then(Option::as_ref) {
+                            simulation.snapshots = provision;
+                        }
+                        subjects.push(ModelSubject {
+                            simulation,
+                            proof_bounds,
+                        });
                     }
                     let certificate = fsl_replay::ProductClosureRequest {
                         subject: fsl_replay::CheckedProductSubject {
@@ -408,7 +407,9 @@ fn single(
     {
         Ok(bounds) => bounds,
         Err(stop) => {
-            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop)))
+            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                stop,
+            )))
         }
     };
     let subject = ModelSubject {
@@ -444,7 +445,9 @@ fn single(
     {
         Ok(bounds) => bounds,
         Err(stop) => {
-            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop)))
+            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                stop,
+            )))
         }
     };
     let subjects = [ModelSubject {
@@ -482,34 +485,34 @@ fn single(
                 Ok(Some(named)) => named,
                 Ok(None) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
                 Err(stop) => {
-                    return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop)))
+                    return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                        stop,
+                    )))
                 }
             }
         } else {
             None
         };
-        let settled =
-            match fsl_replay::settle_existential(
-                &request,
-                instance,
-                &method,
-                output_owner,
-                &mut *exec,
-            )
-            {
-                Ok(settled) => settled,
-                Err(refusal) => {
-                    let refusal = match refusal {
-                        fsl_replay::ExistentialSettlementRefusal::Product(refusal) => {
-                            super::items::product_settlement_refusal(refusal)?
-                        }
-                        fsl_replay::ExistentialSettlementRefusal::InvalidInstance { .. } => {
-                            Refusal::Failed(BROKEN)
-                        }
-                    };
-                    return Ok(EngineReport::Refused(refusal));
-                }
-            };
+        let settled = match fsl_replay::settle_existential(
+            &request,
+            instance,
+            &method,
+            output_owner,
+            &mut *exec,
+        ) {
+            Ok(settled) => settled,
+            Err(refusal) => {
+                let refusal = match refusal {
+                    fsl_replay::ExistentialSettlementRefusal::Product(refusal) => {
+                        super::items::product_settlement_refusal(refusal)?
+                    }
+                    fsl_replay::ExistentialSettlementRefusal::InvalidInstance { .. } => {
+                        Refusal::Failed(BROKEN)
+                    }
+                };
+                return Ok(EngineReport::Refused(refusal));
+            }
+        };
         super::accounting::update(accounting, |core| {
             super::settlement::accounting::graph_parameters(core, &settled.record)
         });
@@ -538,7 +541,9 @@ fn single(
                     Ok(Ok(reference)) => reference,
                     Ok(Err(_)) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
                     Err(stop) => {
-                        return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop)))
+                        return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                            stop,
+                        )))
                     }
                 };
                 references.push((parameter.name(), reference));
@@ -681,11 +686,7 @@ fn item_binding(
         Err(NoClaimInstances::NotSimulated(NotSimulated::Stopped(stop))) => return Err(stop),
         Err(_) => return Ok(None),
     };
-    let Some(bound) = instances
-        .as_slice()
-        .iter()
-        .find(|found| &found.key == key)
-    else {
+    let Some(bound) = instances.as_slice().iter().find(|found| &found.key == key) else {
         return Ok(None);
     };
     let Ok(reference) =
@@ -710,7 +711,7 @@ pub(super) fn relation_item<'a>(
     limits: AnalyzeLimits,
     key: &OccurrenceKey,
     index: RequestIndex,
-    form: &TemporalItem,
+    form: &'a TemporalItem,
     shared: Option<crate::provider::Shared<'_>>,
     cancel: &Cancel,
 ) -> Option<AnalyzeItem<'a>> {
@@ -860,7 +861,9 @@ fn run_relation(
         {
             Ok(bounds) => bounds,
             Err(stop) => {
-                return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop)))
+                return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                    stop,
+                )))
             }
         };
         subjects.push(ModelSubject {
@@ -890,9 +893,9 @@ fn run_relation(
                 {
                     Ok(bounds) => bounds,
                     Err(stop) => {
-                        return Ok(EngineReport::Refused(
-                            super::items::kernel_stop_refusal(stop),
-                        ));
+                        return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                            stop,
+                        )));
                     }
                 };
                 request_subjects.push(ModelSubject {
@@ -1176,15 +1179,14 @@ pub(super) fn checked_hyper_subjects<'a>(
                 .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(fsl_replay::ReplayRefusal::ValueMaterialization)?;
-            fsl_replay::checked_subject(&subject.simulation, proof_bounds)
-                .ok_or_else(|| {
-                    fsl_replay::ReplayRefusal::Fault(
-                        filament_semantic_value::catalog::InternalFault::new(
-                            "hyper-item",
-                            "subject-has-checked-owner",
-                        ),
-                    )
-                })
+            fsl_replay::checked_subject(&subject.simulation, proof_bounds).ok_or_else(|| {
+                fsl_replay::ReplayRefusal::Fault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "hyper-item",
+                        "subject-has-checked-owner",
+                    ),
+                )
+            })
         })
         .collect()
 }
