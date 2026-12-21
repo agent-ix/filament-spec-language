@@ -62,9 +62,7 @@ pub fn widening_assembly_fixture(types: usize) -> WideningAssemblyFixture {
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("the benchmark unit builds");
     let selections = [unit.selections().models.as_slice()];
-    let model_limits = ModelNormalizationLimits::default()
-        .with_work_units(u64::MAX)
-        .with_ancestor_steps(u64::MAX);
+    let model_limits = ModelNormalizationLimits::default().with_ancestor_steps(u64::MAX);
     let models = admit_units_with_cancel(
         &selections,
         &packages,
