@@ -1316,10 +1316,10 @@ fn a_newly_present_reset_clock_uses_authenticated_timed_action_context() {
     let root = TestRoot::new();
     let mut exec = root.exec();
     let timed = fsl_eval::simulation::model::TimedSystem::new(&system, "M", &exec)
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     let initial = timed
         .initial(&exec)
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     assert!(!initial.is_empty());
     let mut saw_absent = false;
     for state in &initial {
@@ -1335,7 +1335,7 @@ fn a_newly_present_reset_clock_uses_authenticated_timed_action_context() {
             .expect("v place");
         saw_absent |= !timed
             .live(v, state.discrete(), &exec)
-            .unwrap_or_else(std::panic::panic_any);
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         // Ordinary data actions keep their existing fail-closed treatment
         // of a post-presence read without authenticated timed context.
         let ordinary = system
@@ -1351,14 +1351,14 @@ fn a_newly_present_reset_clock_uses_authenticated_timed_action_context() {
         assert_eq!(ordinary.limit, None);
         let actions = timed
             .actions(state.discrete(), &mut exec)
-            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .expect("decided");
         assert_eq!(actions.len(), 1);
         let posts = &actions[0].draws[0].successors;
         assert!(!posts.is_empty());
         assert!(posts
             .iter()
-            .all(|(_, post)| timed.live(v, post, &exec).unwrap_or_else(std::panic::panic_any)));
+            .all(|(_, post)| timed.live(v, post, &exec).unwrap_or_else(|error| std::panic::panic_any(error))));
     }
     assert!(saw_absent, "the source really creates a newly live clock");
     let record = settle(&world, "Upper");

@@ -63,7 +63,7 @@ fn polling(guarded: bool, invariant: bool) -> Refining {
 /// Both halves of `world`'s one refinement.
 fn check(world: &Refining) -> TimedRefinementOutcome<serde_json::Value> {
     check_timed_refinement(safety_request(world), &mut TestRoot::new().exec())
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
 }
 
 /// FR-430-AC-5: without the time invariant, the `poll` loop at
@@ -933,7 +933,7 @@ fn the_item_settles_from_its_liveness_half_once_safety_is_proved() {
         certificate_request(&violated, &provision, abstract_package),
         &obligation(&violated),
         &fsl_replay::read_stored_certificate(certificate, &crate::route::TestRoot::new().exec())
-            .unwrap_or_else(std::panic::panic_any),
+            .unwrap_or_else(|error| std::panic::panic_any(error)),
         fsl_replay::CertificateCheckLimits::default(),
         &mut TestRoot::new().exec(),
     );
@@ -1406,7 +1406,7 @@ fn the_exact_loop_search_stops_at_its_budget_and_never_holds() {
             let mut request = safety_request(&world);
             request.limits.max_symbolic_transitions = admitted + spare;
             let outcome = check_timed_refinement(request, &mut TestRoot::new().exec())
-                .unwrap_or_else(std::panic::panic_any);
+                .unwrap_or_else(|error| std::panic::panic_any(error));
             match outcome.liveness {
                 Some(TimedLivenessHalf::Checked(TimedLivenessOutcome::Stopped {
                     stats, ..

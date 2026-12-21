@@ -80,7 +80,7 @@ fn steps(counterexample: &TemporalCounterexample) -> Vec<(String, Rational)> {
 /// EN-6's safety half of `world`'s one refinement.
 pub(crate) fn safety(world: &Refining) -> TimedSafetyOutcome<serde_json::Value> {
     check_timed_refinement(safety_request(world), &mut TestRoot::new().exec())
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .safety
 }
 
@@ -296,16 +296,16 @@ fn an_abstract_clock_guard_refutes_and_replays_the_exact_delay() {
     .expect("the subjects open");
     let timed_abstract =
         TimedSystem::new(&systems.abstract_system, refinement.abstract_model(), &exec)
-            .unwrap_or_else(std::panic::panic_any);
+            .unwrap_or_else(|error| std::panic::panic_any(error));
     let abstract_steps = timed_abstract
         .guarded_steps(
             timed_abstract
                 .initial(&exec)
-                .unwrap_or_else(std::panic::panic_any)[0]
+                .unwrap_or_else(|error| std::panic::panic_any(error))[0]
                 .discrete(),
             &mut exec,
         )
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     assert!(
         abstract_steps.iter().any(|step| {
             step.operation().contains("/Call/send\"")
@@ -423,7 +423,7 @@ fn timed_hidden_fair(guard: &str) -> Refining {
 fn the_liveness_half_of_a_timed_abstract_hidden_field_is_decided() {
     let world = timed_hidden_fair("self.x >= 1 ms");
     let outcome = check_timed_refinement(safety_request(&world), &mut TestRoot::new().exec())
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     assert!(
         matches!(outcome.safety, TimedSafetyOutcome::Holds { .. }),
         "{:?}",
@@ -450,7 +450,7 @@ fn the_liveness_half_of_a_timed_abstract_hidden_field_is_decided() {
 fn a_violated_safety_half_is_reported_with_no_liveness_half() {
     let world = timed_hidden_fair("self.x >= 0 ms");
     let outcome = check_timed_refinement(safety_request(&world), &mut TestRoot::new().exec())
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     let TimedSafetyOutcome::Violated { counterexample, .. } = outcome.safety else {
         panic!("the abstract clock guard refutes: {:?}", outcome.safety);
     };
@@ -574,7 +574,7 @@ fn clock_reference_selectors_use_the_timed_profile_before_refinement_gates() {
     // so a low explicit limit makes the run end at exactly that limit.
     request.limits.max_zone_bytes = ZONE_BYTES;
     let outcome = check_timed_refinement(request, &mut TestRoot::new().exec())
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     assert!(
         matches!(
             &outcome.safety,
@@ -597,7 +597,7 @@ fn clock_reference_selectors_use_the_timed_profile_before_refinement_gates() {
 fn an_untimed_concrete_step_uses_free_delay_against_abstract_clock_time() {
     let world = free_delay_world("self.y >= 1 ms");
     let outcome = check_free_delay_refinement(safety_request(&world), &mut TestRoot::new().exec())
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .safety;
     let TimedSafetyOutcome::Violated { counterexample, .. } = outcome else {
         panic!("the zero-delay concrete send violates the timed abstract guard: {outcome:?}");
@@ -1080,7 +1080,7 @@ fn time_lock_of(world: &Refining) -> ZoneCheckOutcome<serde_json::Value> {
     )
     .expect("the system admits");
     let timed = TimedSystem::new(&system, "M", &TestRoot::new().exec())
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     check_timed_model(
         ZoneCheckRequest {
             subject: &timed,
@@ -1095,7 +1095,7 @@ fn time_lock_of(world: &Refining) -> ZoneCheckOutcome<serde_json::Value> {
         },
         &mut TestRoot::new().exec(),
     )
-    .unwrap_or_else(std::panic::panic_any)
+    .unwrap_or_else(|error| std::panic::panic_any(error))
 }
 
 /// FR-430-AC-6 (ADR-026 TV-1 read at the step's post-state): the `undo`

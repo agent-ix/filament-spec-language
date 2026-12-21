@@ -399,7 +399,7 @@ fn refusal(world: &World, claim: &str) -> ProductRefusal {
 fn initial_value(product: &ProbProduct, bound: Bound) -> Rational {
     let limits = ExactProbLimits::default();
     let result = decide_bounded_event(product, &bound, &limits, &item_exec(&limits))
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     let FhResult::Exact { values, .. } = result else {
         panic!("exact values: {result:?}");
     };
@@ -714,12 +714,12 @@ fn not_markov_evidence_uses_the_actual_filtered_digital_posts() {
     let [initial] = <[_; 1]>::try_from(
         system
             .try_initial(&mut crate::route::TestRoot::new().exec())
-            .unwrap_or_else(std::panic::panic_any),
+            .unwrap_or_else(|error| std::panic::panic_any(error)),
     )
     .expect("one initial model state");
     let actions = system
         .actions(&initial, &mut crate::route::TestRoot::new().exec())
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .expect("decided");
     let draw = actions
         .iter()
@@ -756,7 +756,7 @@ fn not_markov_evidence_uses_the_actual_filtered_digital_posts() {
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
                     &TestRoot::new().exec(),
                 )
-                .unwrap_or_else(std::panic::panic_any)
+                .unwrap_or_else(|error| std::panic::panic_any(error))
                 .1
         })
         .collect::<Vec<_>>();
@@ -1102,7 +1102,7 @@ fn reach_and_expected_reward_label_the_digital_product() {
                     &item_exec(&limits),
                 )
             }
-            .unwrap_or_else(std::panic::panic_any);
+            .unwrap_or_else(|error| std::panic::panic_any(error));
             let expected = if name == "Reach" {
                 ratio(1, 1)
             } else {
@@ -1665,12 +1665,12 @@ fn free_delay_refusal_names_product_key_and_transition() {
     let [initial] = <[_; 1]>::try_from(
         system
             .try_initial(&mut crate::route::TestRoot::new().exec())
-            .unwrap_or_else(std::panic::panic_any),
+            .unwrap_or_else(|error| std::panic::panic_any(error)),
     )
     .expect("one initial state");
     let actions = system
         .actions(&initial, &mut crate::route::TestRoot::new().exec())
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .expect("decided");
     assert!(actions
         .iter()
@@ -2816,10 +2816,10 @@ fn operation_weight_is_shared_among_tied_identities() {
         .actions(
             &system
                 .initial_states(&crate::route::TestRoot::new().exec())
-                .unwrap_or_else(std::panic::panic_any)[0],
+                .unwrap_or_else(|error| std::panic::panic_any(error))[0],
             &mut TestRoot::new().exec(),
         )
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .expect("the single-object Pair initial state is decided");
     assert_eq!(enabled.len(), 3);
     let built = product(&world, "AtLeast");
@@ -2878,10 +2878,10 @@ fn pair_population_weight_is_shared_across_all_binding_roots() {
         .actions(
             &system
                 .initial_states(&crate::route::TestRoot::new().exec())
-                .unwrap_or_else(std::panic::panic_any)[0],
+                .unwrap_or_else(|error| std::panic::panic_any(error))[0],
             &mut TestRoot::new().exec(),
         )
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .expect("the Pair initial state is decided");
     let mut enabled_identities: Vec<(String, String)> = enabled
         .iter()
@@ -3460,7 +3460,7 @@ fn a_deep_window_residual_is_keyed_by_the_builder_on_a_small_stack() {
                         item.cancel(),
                         crate::prob_world::native_operations::NativeProbabilityOperations,
                     )
-                    .unwrap_or_else(std::panic::panic_any)
+                    .unwrap_or_else(|error| std::panic::panic_any(error))
                 })
                 .expect("the thread starts")
                 .join()

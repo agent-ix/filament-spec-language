@@ -53,7 +53,7 @@ fn value_free(world: &World, targets: Vec<fsl_replay::ProbabilityProductKey>) ->
     let system = world.system();
     let timed =
         TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
-            .unwrap_or_else(std::panic::panic_any);
+            .unwrap_or_else(|error| std::panic::panic_any(error));
     let document = ProbabilityCertificateDocument {
         cyclic_dtmc: false,
         identity,

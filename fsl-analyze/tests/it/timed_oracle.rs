@@ -73,7 +73,7 @@ fn evaluate(world: &World, stamps: Vec<Rational>, late: Vec<bool>) -> TemporalOu
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
     let trace = TimedTrace::through(stamps, exact(4, 1), &exec)
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     let clause = world.package.checked().temporal_clauses()[0].clause();
     evaluate_timed_at(
         &clause,
@@ -82,7 +82,7 @@ fn evaluate(world: &World, stamps: Vec<Rational>, late: Vec<bool>) -> TemporalOu
         &mut GridLetters { late },
         &mut exec,
     )
-    .unwrap_or_else(std::panic::panic_any)
+    .unwrap_or_else(|error| std::panic::panic_any(error))
 }
 
 /// A dense falsifier probes several rational grids and compares each reading

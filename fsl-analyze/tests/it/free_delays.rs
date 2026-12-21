@@ -1960,7 +1960,9 @@ fn loop_witness_reaches_b_through_the_exit() {
         .iter()
         .all(|path| path.steps.len() == 1 && action_rows(&world, &path.steps[0].action) == exit));
     assert!(
-        produce(UnboundedObjective::Min).is_none(),
+        produce(UnboundedObjective::Min)
+            .unwrap_or_else(|error| std::panic::panic_any(error))
+            .is_none(),
         "`B` delay 1 never reaches b"
     );
 

@@ -24,6 +24,6 @@ impl World {
             self.subject_input(),
             &mut crate::route::TestRoot::new().exec(),
         )
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
     }
 }

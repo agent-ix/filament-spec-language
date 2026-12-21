@@ -345,7 +345,7 @@ fn fair_limit() -> World {
 fn initial(timed: &TimedSystem<'_, '_>, exec: &mut EvalContext<'_>) -> TimedState {
     let [initial] = &timed
         .initial(exec)
-        .unwrap_or_else(std::panic::panic_any)[..]
+        .unwrap_or_else(|error| std::panic::panic_any(error))[..]
     else {
         panic!("one original initial state");
     };
@@ -365,7 +365,7 @@ fn wait(
 ) -> TimedState {
     timed
         .delay(state, duration, exec)
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .expect("the source invariants admit this delay")
 }
 
@@ -377,7 +377,7 @@ fn take(
 ) -> TimedState {
     let posts: Vec<_> = timed
         .steps(state, exec)
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .into_iter()
         .filter(|(step, _)| step.operation().contains(&format!("Call/{operation}\"")))
         .map(|(_, post)| post)
@@ -410,7 +410,7 @@ fn live_clocks(
         .filter(|(place, _)| {
             timed
                 .live(place, state.discrete(), exec)
-                .unwrap_or_else(std::panic::panic_any)
+                .unwrap_or_else(|error| std::panic::panic_any(error))
         })
         .map(|(place, value)| {
             (
@@ -436,7 +436,7 @@ fn assert_same_discrete(
     let key = |state: &TimedState| {
         system
             .state_key(state.discrete(), IdentityLimits::default(), exec)
-            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .0
     };
     assert_eq!(key(left), key(right));
@@ -473,10 +473,10 @@ fn general_proof(world: &World, name: &str, expected: &Rational) -> Value {
     let root = TestRoot::new();
     let mut exec = root.exec();
     let timed = TimedSystem::new(&system, "M", &exec)
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     let initial = timed
         .initial(&exec)
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     assert!(!initial.is_empty(), "original initial states");
     assert!(initial.iter().all(|state| state
         .clocks()
@@ -526,7 +526,7 @@ fn general_refutation_with_initial_key(
     let root = TestRoot::new();
     let mut exec = root.exec();
     let timed = TimedSystem::new(&system, "M", &exec)
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     initial(&timed, &mut exec);
     world.checker();
     let record = settle(world, name);
@@ -616,15 +616,15 @@ fn persistent_offset_source_keeps_distinct_concrete_continuation_gains() {
     let root = TestRoot::new();
     let mut exec = root.exec();
     let timed = TimedSystem::new(&system, "M", &exec)
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     let origin = initial(&timed, &mut exec);
     assert!(timed
         .steps(&origin, &mut exec)
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .is_empty());
     assert!(timed
         .delay(&origin, &ratio(1, 1), &mut exec)
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .is_none());
     for (delta, true_duration) in [(ratio(1, 4), ratio(3, 4)), (ratio(3, 4), ratio(1, 4))] {
         let started = take(
@@ -642,18 +642,18 @@ fn persistent_offset_source_keeps_distinct_concrete_continuation_gains() {
         );
         assert!(timed
             .steps(&started, &mut exec)
-            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .is_empty());
         let boundary = wait(&timed, &started, &true_duration, &mut exec);
         assert!(timed
             .delay(&boundary, &ratio(1, 10), &mut exec)
-            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .is_none());
         let down = take(&timed, &boundary, "down", &mut exec);
         let boundary = wait(&timed, &down, &delta, &mut exec);
         assert!(timed
             .delay(&boundary, &ratio(1, 10), &mut exec)
-            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .is_none());
         let up = take(&timed, &boundary, "up", &mut exec);
         assert_eq!(
@@ -734,7 +734,7 @@ fn fresh_grid_source_executes_one_then_half_millisecond_cycle() {
     let root = TestRoot::new();
     let mut exec = root.exec();
     let timed = TimedSystem::new(&system, "M", &exec)
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     let origin = initial(&timed, &mut exec);
     assert_eq!(
         live_clocks(&timed, &origin, &exec),
@@ -742,12 +742,12 @@ fn fresh_grid_source_executes_one_then_half_millisecond_cycle() {
     );
     assert!(timed
         .steps(&origin, &mut exec)
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .is_empty());
     let boundary = wait(&timed, &origin, &ratio(1, 1), &mut exec);
     assert!(timed
         .delay(&boundary, &ratio(1, 10), &mut exec)
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .is_none());
     let grown = take(&timed, &boundary, "grow", &mut exec);
     let mut clocks = live_clocks(&timed, &grown, &exec);
@@ -761,12 +761,12 @@ fn fresh_grid_source_executes_one_then_half_millisecond_cycle() {
     );
     assert!(timed
         .steps(&grown, &mut exec)
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .is_empty());
     let boundary = wait(&timed, &grown, &ratio(1, 2), &mut exec);
     assert!(timed
         .delay(&boundary, &ratio(1, 10), &mut exec)
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .is_none());
     let finished = take(&timed, &boundary, "finish", &mut exec);
     assert_eq!(
@@ -807,23 +807,23 @@ fn fair_limit_source_keeps_b_c_excursions_and_the_strong_b_obligation() {
     let root = TestRoot::new();
     let mut exec = root.exec();
     let timed = TimedSystem::new(&system, "M", &exec)
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     let origin = initial(&timed, &mut exec);
     assert!(timed
         .steps(&origin, &mut exec)
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .is_empty());
     let boundary = wait(&timed, &origin, &ratio(1, 1), &mut exec);
     assert_eq!(
         timed
             .steps(&boundary, &mut exec)
-            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .len(),
         2
     );
     assert!(timed
         .delay(&boundary, &ratio(1, 10), &mut exec)
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .is_none());
     let a = take(&timed, &boundary, "a", &mut exec);
     assert_same_discrete(&system, &a, &origin, &exec);
@@ -834,19 +834,19 @@ fn fair_limit_source_keeps_b_c_excursions_and_the_strong_b_obligation() {
     let b = take(&timed, &boundary, "b", &mut exec);
     assert!(timed
         .steps(&b, &mut exec)
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .is_empty());
     let boundary = wait(&timed, &b, &ratio(1, 1), &mut exec);
     assert_eq!(
         timed
             .steps(&boundary, &mut exec)
-            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .len(),
         1
     );
     assert!(timed
         .delay(&boundary, &ratio(1, 10), &mut exec)
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .is_none());
     let c = take(&timed, &boundary, "c", &mut exec);
     assert_same_discrete(&system, &c, &origin, &exec);
@@ -933,7 +933,7 @@ fn observation_core_source_preserves_held_letters_through_finite_timer_return_cy
     let root = TestRoot::new();
     let mut exec = root.exec();
     let timed = TimedSystem::new(&system, "M", &exec)
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     world.checker();
     let origin = initial(&timed, &mut exec);
     let claim = crate::claims::claim_ref(world.package.checker_record(), "Upper");
@@ -964,7 +964,7 @@ fn observation_core_source_preserves_held_letters_through_finite_timer_return_cy
         .expect("empty bounds are quiescent"));
     assert!(timed
         .steps(&origin, &mut exec)
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .is_empty());
     assert_eq!(
         live_clocks(&timed, &origin, &exec),
@@ -975,7 +975,7 @@ fn observation_core_source_preserves_held_letters_through_finite_timer_return_cy
         let before_grow = wait(&timed, &origin, &ratio(n, 1), &mut exec);
         assert!(timed
             .steps(&before_grow, &mut exec)
-            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .iter()
             .all(|(step, _)| step.operation().contains("Call/grow\"")));
         assert!(timed
@@ -1009,12 +1009,12 @@ fn observation_core_source_preserves_held_letters_through_finite_timer_return_cy
             .expect("live Timer bounds delay"));
         assert!(timed
             .steps(&grown, &mut exec)
-            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .is_empty());
         let half = wait(&timed, &grown, &ratio(1, 2), &mut exec);
         assert!(timed
             .steps(&half, &mut exec)
-            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .is_empty());
         let boundary = wait(&timed, &grown, &ratio(1, 1), &mut exec);
         let mut boundary_clocks = live_clocks(&timed, &boundary, &exec);
@@ -1028,11 +1028,11 @@ fn observation_core_source_preserves_held_letters_through_finite_timer_return_cy
         );
         assert!(timed
             .delay(&boundary, &ratio(1, 10), &mut exec)
-            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .is_none());
         assert!(timed
             .steps(&boundary, &mut exec)
-            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .iter()
             .all(|(step, _)| step.operation().contains("Call/finish\"")));
         let finished = take(&timed, &boundary, "finish", &mut exec);
@@ -1096,7 +1096,7 @@ fn clock_predicate_source_tail_reads_advanced_ages_with_an_enabled_free_operatio
     let root = TestRoot::new();
     let mut exec = root.exec();
     let timed = TimedSystem::new(&system, "M", &exec)
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     let origin = initial(&timed, &mut exec);
     let claim = crate::claims::claim_ref(world.package.checker_record(), "Upper");
     let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
@@ -1141,7 +1141,7 @@ fn clock_predicate_source_tail_reads_advanced_ages_with_an_enabled_free_operatio
     assert_eq!(
         timed
             .steps(&enabled, &mut exec)
-            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .len(),
         1
     );
@@ -1368,7 +1368,7 @@ fn given_minimum_source_repeats_a_while_physical_b_remains_enabled() {
     let root = TestRoot::new();
     let mut exec = root.exec();
     let timed = TimedSystem::new(&system, "M", &exec)
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     world.checker();
     let origin = initial(&timed, &mut exec);
     let claim = crate::claims::claim_ref(world.package.checker_record(), "Fair");
@@ -1958,10 +1958,10 @@ fn general_each_waiting_lock_can_end_or_continue_before_activation() {
     let system = world.system();
     let root = TestRoot::new();
     let mut exec = root.exec();
-    let timed = TimedSystem::new(&system, "M", &exec).unwrap_or_else(std::panic::panic_any);
+    let timed = TimedSystem::new(&system, "M", &exec).unwrap_or_else(|error| std::panic::panic_any(error));
     let initials = timed
         .initial(&exec)
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     assert_eq!(
         initials.len(),
         1,
@@ -1969,11 +1969,11 @@ fn general_each_waiting_lock_can_end_or_continue_before_activation() {
     );
     let before = timed
         .delay(&initials[0], &ratio(1, 1), &mut exec)
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .unwrap();
     let actions = timed
         .actions(before.discrete(), &mut exec)
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .unwrap();
     assert_eq!(actions.len(), 1);
     assert_eq!(actions[0].draws.len(), 2);
@@ -2221,11 +2221,11 @@ fn general_losing_race_post_does_not_observe_an_undefined_predicate() {
     let root = TestRoot::new();
     let mut exec = root.exec();
     let timed = TimedSystem::new(&system, "M", &exec)
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     let first = wait(&timed, &initial(&timed, &mut exec), &ratio(1, 1), &mut exec);
     let steps = timed
         .steps(&first, &mut exec)
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     assert!(!steps.is_empty());
     assert!(steps
         .iter()
@@ -2283,7 +2283,7 @@ fn general_actual_race_post_preserves_the_undefined_predicate_refutation() {
     let root = TestRoot::new();
     let mut exec = root.exec();
     let timed = TimedSystem::new(&system, "M", &exec)
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     let expected = take(
         &timed,
         &wait(&timed, &initial(&timed, &mut exec), &ratio(1, 1), &mut exec),
@@ -2306,7 +2306,7 @@ fn general_actual_race_post_preserves_the_undefined_predicate_refutation() {
             .filter(|(place, _)| {
                 timed
                     .live(place, expected.discrete(), &exec)
-                    .unwrap_or_else(std::panic::panic_any)
+                    .unwrap_or_else(|error| std::panic::panic_any(error))
             })
             .map(|(_, value)| value.fixture_copy())
             .collect::<Vec<_>>()
@@ -2365,18 +2365,18 @@ fn general_actual_race_post_preserves_the_undefined_predicate_refutation() {
         let root = TestRoot::new();
         let mut exec = root.exec();
         let timed = TimedSystem::new(&system, "M", &exec)
-            .unwrap_or_else(std::panic::panic_any);
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         let first = initial(&timed, &mut exec);
         let pre = wait(&timed, &first, &duration, &mut exec);
         let (guarded, post) = timed
             .steps(&pre, &mut exec)
-            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .into_iter()
             .find(|(step, _)| step.operation().contains("Call/b\""))
             .unwrap();
         let action = timed
             .actions(pre.discrete(), &mut exec)
-            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .unwrap()
             .into_iter()
             .find(|action| action.identity.operation.contains("Call/b\""))
@@ -2420,7 +2420,7 @@ fn general_actual_race_post_preserves_the_undefined_predicate_refutation() {
         let key = |state: &TimedState| {
             let discrete = system
                 .state_key(state.discrete(), IdentityLimits::default(), &exec)
-                .unwrap_or_else(std::panic::panic_any)
+                .unwrap_or_else(|error| std::panic::panic_any(error))
                 .0;
             let clocks = identities
                 .iter()
@@ -2533,7 +2533,7 @@ fn general_actual_race_post_preserves_the_undefined_predicate_refutation() {
         candidate.evaluation.site.position = 2;
         candidate.evaluation.site.state_key = system
             .state_key(post.discrete(), IdentityLimits::default(), &exec)
-            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .1;
         candidate.evaluation.site.time = Some(Box::new(fsl_replay::TimedPoint {
             stamp: duration,
@@ -2544,7 +2544,7 @@ fn general_actual_race_post_preserves_the_undefined_predicate_refutation() {
                 .filter(|(place, _)| {
                     timed
                         .live(place, post.discrete(), &exec)
-                        .unwrap_or_else(std::panic::panic_any)
+                        .unwrap_or_else(|error| std::panic::panic_any(error))
                 })
                 .map(|(_, value)| value.fixture_copy())
                 .collect(),
@@ -2608,7 +2608,7 @@ fn general_virtual_wait_clock_changes_do_not_create_predicate_observations() {
     let root = TestRoot::new();
     let mut exec = root.exec();
     let timed = TimedSystem::new(&system, "M", &exec)
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     let claim = crate::claims::claim_ref(world.package.checker_record(), "Source");
     let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
         panic!("original fraction predicate");
