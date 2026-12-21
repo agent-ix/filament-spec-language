@@ -9,6 +9,7 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::SourceIdentity;
 use fsl_replay_base::hybrid_replay::real::ExactRealExt as _;
+use fsl_replay_base::test_support::prelude::*;
 use crate::certificate::exact_ops::Route;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckedHybridClaim, HybridTerm, ModeIndex, PackageDeclarations};
@@ -987,7 +988,7 @@ fn a_coefficient_at_the_cap_fits_and_one_bit_over_stops() {
     assert!(over_the_cap(meter.rational_u64(1 << 63)));
 
     let wire = |bits_value: u64| {
-        super::check::wire_ratio(&Integer::from(bits_value), &Integer::one())
+        super::check::wire_ratio(&fixture_integer_value(i128::from(bits_value)), &Integer::one())
             .expect("the route does not stop")
             .expect("a nonzero denominator")
     };

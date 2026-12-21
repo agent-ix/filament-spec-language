@@ -5,6 +5,7 @@ mod allocation;
 mod preparation;
 
 use filament_exact::{Cancel, CancelCause, Integer, Value};
+use fsl_replay_base::test_support::fixture_integer_value;
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
 use crate::route::TestRoot;
 use fsl_eval::model_subject::ModelSubject;
@@ -337,8 +338,14 @@ fn assert_replayed(
     assert_eq!(
         mapped.iter().map(fields).collect::<Vec<_>>(),
         [
-            [Integer::from(0_i64), Integer::from(0_i64)],
-            [Integer::from(1_i64), Integer::from(1_i64)]
+            [
+                fixture_integer_value(i128::from(0_i64)),
+                fixture_integer_value(i128::from(0_i64)),
+            ],
+            [
+                fixture_integer_value(i128::from(1_i64)),
+                fixture_integer_value(i128::from(1_i64)),
+            ]
         ]
     );
 }

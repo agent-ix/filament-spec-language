@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use filament_exact::{Cancel, CancelCause, ValueLimits};
 use filament_exact::{Integer, ValueType};
+use fsl_replay_base::test_support::fixture_integer_value;
 use filament_semantic_value::bound::DomainKey;
 use fsl_analyze::model_check::{
     check_model as check_model_in, ModelCheckRefusal, ModelCheckRequest,
@@ -1925,7 +1926,11 @@ fn a_proof_bound_does_not_make_an_unranged_parameter_finite() {
     assert_eq!(roots[0].1, DomainKind::Integer);
 
     let range =
-        FiniteBound::integer_range(Integer::from(0_i64), Integer::from(3_i64)).expect("a range");
+        FiniteBound::integer_range(
+            fixture_integer_value(i128::from(0_i64)),
+            fixture_integer_value(i128::from(3_i64)),
+        )
+        .expect("a range");
     let proof = ProofBound::new(roots[0].0.clone(), Some(DomainKind::Integer), range)
         .expect("an integer range pairs with an integer domain");
     let bounded = run_with(&world, universe(&["c"]), vec![proof], UNLIMITED)

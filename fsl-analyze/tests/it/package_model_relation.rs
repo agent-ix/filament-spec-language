@@ -159,24 +159,27 @@ pub(super) fn assert_tuple_evaluator_parity(
         .iter()
         .zip(descriptor.executions())
         .map(|(system, (_, operation))| {
+            let mut exec = crate::route::TestRoot::new().exec();
             let operation = fsl_semantics::model::operation::operation_text(operation)
                 .expect("checked operation identity encodes");
             let operation = operation.as_str();
-            system
-                .try_initial()
-                .expect("the fixture native initial domain constructs")
-                .into_iter()
-                .flat_map(|pre| {
-                    system
-                        .relation_successors(&pre, &Cancel::new())
-                        .expect("reachable edges")
-                        .successors
-                        .into_iter()
-                        // Each slot binds only its declared operation, as EN-1 does.
-                        .filter(move |(edge, _)| edge.transition.operation() == operation)
-                        .map(move |(edge, post)| (pre.clone(), edge, post))
-                })
-                .collect()
+            let initials = system
+                .try_initial(&mut exec)
+                .expect("the fixture native initial domain constructs");
+            let mut edges = Vec::new();
+            for pre in initials {
+                for (edge, post) in system
+                    .relation_successors(&pre, &mut exec)
+                    .expect("reachable edges")
+                    .successors
+                {
+                    // Each slot binds only its declared operation, as EN-1 does.
+                    if edge.transition.operation() == operation {
+                        edges.push((pre.clone(), edge, post));
+                    }
+                }
+            }
+            edges
         })
         .collect();
     assert!(edges.iter().all(|edges| !edges.is_empty()));

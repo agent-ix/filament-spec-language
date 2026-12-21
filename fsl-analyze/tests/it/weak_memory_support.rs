@@ -551,8 +551,9 @@ impl Case {
         subject: &ProtocolSubject<'s>,
         memory: M,
     ) -> Result<ProtocolSystem<'s, M>, ProtocolRefusal> {
-        let model = ModelSystem::new(subject.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("admits");
-        ProtocolSystem::new(model, subject, memory)
+        let mut exec = crate::route::TestRoot::new().exec();
+        let model = ModelSystem::new(subject.model.simulation.clone(), &mut exec).expect("admits");
+        ProtocolSystem::new(model, subject, memory, &mut exec)
     }
 
     fn build<'s, M: MemoryModel>(

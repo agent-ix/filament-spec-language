@@ -3,8 +3,9 @@
 
 use crate::composition_fixture::ComposedUnit;
 use crate::replay_execution::{name, parameter, request, spine, typed_input, PROFILE};
-use filament_exact::{Integer, NodeKey};
+use filament_exact::NodeKey;
 use fsl_replay_base::result::ReplaySource;
+use fsl_replay_base::test_support::prelude::fixture_integer_value;
 use fsl_replay_base::witness::WitnessValue;
 use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
 
@@ -51,5 +52,5 @@ impl Fixture {
 }
 
 pub(crate) fn int(value: i64) -> WitnessValue {
-    WitnessValue::ExactInteger(Integer::from(value))
+    WitnessValue::ExactInteger(fixture_integer_value(i128::from(value)))
 }

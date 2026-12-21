@@ -784,7 +784,8 @@ fn timed_undefined_tied_chain_stops_at_its_first_undefined_hop() {
         .find(|draw| {
             matches!(
                 draw.random.as_slice(),
-                [filament_exact::Value::Integer(value)] if value == &Integer::from(0_i64)
+                [filament_exact::Value::Integer(value)]
+                    if value == &fixture_integer_value(i128::from(0_i64))
             )
         })
         .expect("drop(0) removes the bound object");

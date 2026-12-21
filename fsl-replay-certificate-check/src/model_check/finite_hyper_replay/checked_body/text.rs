@@ -746,7 +746,7 @@ mod tests {
             ValueType::Decimal(
                 DecimalType::from_bounds(
                     Integer::zero(),
-                    Integer::from(1000_i64),
+                    fixture_integer_value(1000),
                     0,
                     2,
                     mode,
@@ -765,7 +765,7 @@ mod tests {
         };
         assert_eq!(
             value.representation().coefficient(),
-            &Integer::from(156_i64)
+            &fixture_integer_value(156)
         );
         assert_eq!(value.representation().scale(), 2);
         assert_eq!(
@@ -773,7 +773,7 @@ mod tests {
                 .expect("exact loss"),
             rational("1.555", &exec).unwrap().expect("exact decimal")
         );
-        assert_eq!(loss.rounded_coefficient(), &Integer::from(156_i64));
+        assert_eq!(loss.rounded_coefficient(), &fixture_integer_value(156));
         assert!(matches!(
             run("1.555", &target(RoundingMode::Exact), &exec),
             Err(Stop::Semantic(SemanticStop::Refused(_)))

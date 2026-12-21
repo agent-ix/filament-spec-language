@@ -9,6 +9,7 @@
 
 use crate::route::TestRoot;
 use filament_exact::{Cancel, CancelCause, Integer};
+use fsl_replay_base::test_support::fixture_integer_value;
 use fsl_analyze::zone_check::{
     check_free_delay_refinement, TimedRefinementUndecided, TimedSafetyOutcome,
 };
@@ -329,7 +330,7 @@ fn a_free_delay_refinement_certificate_has_only_the_abstract_clock() {
     let mut altered = certificate.clone();
     altered.nodes[certificate.initials[0]]
         .zone
-        .reset(1, &Integer::from(-1_i64))
+        .reset(1, &fixture_integer_value(i128::from(-1_i64)))
         .expect("the abstract clock is a zone clock");
     let rejected = check_free_delay_zone_certificate(
         certificate_request(&world),

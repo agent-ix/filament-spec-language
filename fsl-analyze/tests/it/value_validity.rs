@@ -19,6 +19,7 @@ use crate::provider_test_support::answers;
 use crate::value_validity_support::{package_of, package_with_source_mode};
 use filament_semantic_value::checking::CheckMode;
 use fsl_semantics::check::capability_wire;
+use fsl_replay_base::test_support::fixture_integer_value;
 use std::collections::{BTreeMap, HashMap};
 use std::num::NonZeroU64;
 
@@ -411,7 +412,7 @@ fn index() -> RequestIndex {
 }
 
 fn integer(n: i128) -> Value {
-    Value::Integer(Integer::from(n))
+    Value::Integer(fixture_integer_value(i128::from(n)))
 }
 
 fn engines_with(max_cases: u64) -> Engines {
@@ -941,7 +942,11 @@ fn recursive_function_body_evaluations_consume_the_item_case_budget() {
     let target = ValueTarget::select(&package, "subject", &key, TestRoot::new().bounds(), TestRoot::new().exec().builder()).unwrap();
     let node = target.parameters()[0].node();
     let only_deep_input =
-        IntegerInterval::new(Integer::from(20_i64), Integer::from(20_i64)).unwrap();
+        IntegerInterval::new(
+            fixture_integer_value(i128::from(20_i64)),
+            fixture_integer_value(i128::from(20_i64)),
+        )
+        .unwrap();
     let target = target.bounded(node, &only_deep_input, TestRoot::new().bounds(), TestRoot::new().exec().builder()).unwrap();
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
@@ -1066,7 +1071,11 @@ fn an_unsatisfiable_domain_is_inconclusive_with_the_value_check_vacuity_cause() 
     );
     let target = ValueTarget::select(&package, "subject", &key, TestRoot::new().bounds(), TestRoot::new().exec().builder()).unwrap();
     let node = target.parameters()[0].node();
-    let outside = IntegerInterval::new(Integer::from(10_i64), Integer::from(20_i64)).unwrap();
+    let outside = IntegerInterval::new(
+        fixture_integer_value(i128::from(10_i64)),
+        fixture_integer_value(i128::from(20_i64)),
+    )
+    .unwrap();
     let target = target.bounded(node, &outside, TestRoot::new().bounds(), TestRoot::new().exec().builder()).unwrap();
     assert!(matches!(
         target.parameters()[0].domain(),
@@ -1438,7 +1447,11 @@ fn an_unbounded_integer_parameter_needs_a_bound_and_a_bound_makes_it_bounded() {
     assert_eq!(disposed.kind, DispositionKind::Unsupported);
     let target = ValueTarget::select(&package, "subject", &key, TestRoot::new().bounds(), TestRoot::new().exec().builder()).unwrap();
     let node = target.parameters()[0].node();
-    let bound = IntegerInterval::new(Integer::from(-3_i64), Integer::from(3_i64)).unwrap();
+    let bound = IntegerInterval::new(
+        fixture_integer_value(i128::from(-3_i64)),
+        fixture_integer_value(i128::from(3_i64)),
+    )
+    .unwrap();
     let target = target.bounded(node, &bound, TestRoot::new().bounds(), TestRoot::new().exec().builder()).unwrap();
     assert!(matches!(
         target.parameters()[0].domain(),

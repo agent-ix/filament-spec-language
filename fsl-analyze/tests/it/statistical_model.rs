@@ -5994,9 +5994,9 @@ mod time_window_exact {
             .iter()
             .find(|row| row["state"] == initial)?;
         let part = |name: &str| -> Option<Integer> {
-            Some(Integer::from(
+            Some(fixture_integer_value(i128::from(
                 row["value"][name].as_str()?.parse::<i64>().ok()?,
-            ))
+            )))
         };
         let context = fsl_replay_base::test_support::prelude::FixtureContext::new();
         let numerator = part("numerator")?;

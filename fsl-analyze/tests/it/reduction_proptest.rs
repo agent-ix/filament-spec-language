@@ -18,16 +18,18 @@ pub(crate) fn reachable_states(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     limit: usize,
 ) -> Vec<fsl_eval::simulation::model::ModelSimState> {
+    let mut exec = crate::route::TestRoot::new().exec();
     let mut seen = std::collections::BTreeSet::new();
     let mut states = Vec::new();
     let mut queue = system
-        .try_initial()
+        .try_initial(&mut exec)
         .expect("the fixture native initial domain constructs");
     while let Some(state) = queue.pop() {
         let key = system
             .state_key(
                 &state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &exec,
             )
             .expect("state encodes")
             .0;
@@ -37,7 +39,9 @@ pub(crate) fn reachable_states(
         if states.len() == limit {
             break;
         }
-        let expansion = system.successors(&state).expect("the state expands");
+        let expansion = system
+            .successors(&state, &mut exec)
+            .expect("the state expands");
         queue.extend(expansion.successors.into_iter().map(|(_, next)| next));
         states.push(state);
     }

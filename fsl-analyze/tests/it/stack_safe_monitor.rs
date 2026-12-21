@@ -11,6 +11,7 @@ use filament_checked::construct;
 use filament_checked::model::temporal::{FormulaNode, FormulaNodeId};
 use fsl_analyze::monitor_entries::{render, spec_from_plan, EntrySpec, Expr};
 use fsl_replay::{MonitorProgram, SubformulaId, TimedMonitorPlan};
+use fsl_replay_base::test_support::FixtureContext;
 use ix_trace_rs::trace;
 
 use crate::monitor_entries::deadline_plan;
@@ -58,6 +59,7 @@ fn rebuilt(
     temporal: usize,
     operand: usize,
 ) -> TimedMonitorPlan {
+    let fixture = FixtureContext::new();
     let program = plan.program();
     let arena = program.evaluator_formula().nodes();
     let (old, node) = arena
@@ -70,7 +72,9 @@ fn rebuilt(
                 index,
                 FormulaNode::Unary {
                     operator: *operator,
-                    interval: interval.clone(),
+                    interval: interval
+                        .checked_copy(fixture.bounds(), fixture.storage())
+                        .expect("fixture interval copies within bounds"),
                     operand: id(operand),
                 },
             )),
@@ -102,7 +106,14 @@ fn rebuilt(
         program,
         plan.intervals()
             .iter()
-            .map(|(at, interval)| (moved(*at), interval.clone()))
+            .map(|(at, interval)| {
+                (
+                    moved(*at),
+                    interval
+                        .checked_copy(fixture.bounds(), fixture.storage())
+                        .expect("fixture interval copies within bounds"),
+                )
+            })
             .collect(),
         plan.buffers()
             .iter()

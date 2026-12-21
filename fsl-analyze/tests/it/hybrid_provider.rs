@@ -20,6 +20,7 @@ use fsl_analyze::analyze::{
 use fsl_analyze::provider::{self, HybridAnswer, HybridVerdict, UnsupportedConstruct};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::CheckedPackage;
+use fsl_replay_base::test_support::prelude::FixtureCheckedCopy;
 use fsl_replay::{
     CauseCodecError, DecidingElement, DisagreementCause, ExpressionSite, HybridTraceDisagreement,
     InconclusiveCause, ReplayResultVerdict, SeparatingWitnessRecord, TermLocus, TerminalRecord,
@@ -510,7 +511,7 @@ fn hybrid_disagreement_causes_round_trip_through_the_shared_codec() {
         DisagreementCause::Witness {
             proved: violation,
             replayed: violation,
-            given: Some(Box::new(witness.clone())),
+            given: Some(Box::new(witness.fixture_copy())),
             derived: None,
             failure: WitnessFailure::Mismatch,
         },

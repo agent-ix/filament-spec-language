@@ -199,7 +199,8 @@ fn r31_a_task_product_closure_over_a_reachable_deadline_miss_is_rejected_bad_sta
     // Analysis does not settle it proved: the symbolic pass stops at the miss
     // and no certificate is built.
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+    let exec = crate::route::TestRoot::new().exec();
+    let timed = TimedSystem::new(&model, "M", &exec).expect("dense timed model");
     let product = TaskProductSystem::new(timed, "OFp").expect("checked task product");
     let automaton = TaskAutomaton::new(&product);
     assert!(matches!(

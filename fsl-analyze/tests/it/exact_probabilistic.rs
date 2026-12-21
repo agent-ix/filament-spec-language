@@ -324,7 +324,12 @@ fn a_timed_undefined_read_keeps_its_complete_pre_read_product_key() {
     let input = fsl_replay::DigitalProductKeyInput::read(timed_key)
         .expect("the pre-read key is a digital product key");
     let system = world.system();
-    let timed = fsl_eval::simulation::model::TimedSystem::new(&system, &claim.subject().alias)
+    let exec = TestRoot::new().exec();
+    let timed = fsl_eval::simulation::model::TimedSystem::new(
+        &system,
+        &claim.subject().alias,
+        &exec,
+    )
         .expect("a timed subject");
     assert!(
         !input.clocks.is_empty() && input.clocks.len() == timed.places().len(),
@@ -712,7 +717,7 @@ fn no_fault_uses_exact_then_dyadic_backward_induction() {
     let context = FixtureContext::new();
     let expected = ratio(9_999_999, 10_000_000)
         .pow(
-            &Integer::from(1000_i64),
+            &fixture_integer_value(i128::from(1000_i64)),
             context.bounds(),
             context.storage(),
         )
