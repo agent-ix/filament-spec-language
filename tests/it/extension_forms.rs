@@ -12,6 +12,7 @@ use fsl_replay::spine::{
     AdmittedModels, CheckedUnit, CompileRefusal, DependencyInput, EmittedUnit,
     PackageEmissionLimits, ParseRequest, ProfileCatalogInput, SpineLimits,
 };
+use fsl_replay_base::test_support::prelude::*;
 use fsl_semantics::check::{CheckCause, ExtensionCause, NamedDeclaration};
 use fsl_semantics::library::bundle::{
     Definition, DefinitionCatalog, DefinitionRole, ReaderAuthority,
@@ -87,6 +88,7 @@ fn compile_parts(
 ) -> Result<(AdmittedModels, CheckedUnit, EmittedUnit), Box<CompileRefusal>> {
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let refusal = |failure| {
         fsl_replay::spine::refusal_or_fault(failure)
             .unwrap_or_else(|fault| panic!("the front end faulted: {fault:?}"))
@@ -111,7 +113,8 @@ fn compile_parts(
         &parsed,
         &fsl_semantics::model::intake::ModelPackageInput::default(),
         limits.model,
-        &cancel,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .map_err(refusal)?
     .into_value();
@@ -122,7 +125,8 @@ fn compile_parts(
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .map_err(refusal)?
@@ -452,6 +456,7 @@ fn compile_two_units(
 ) -> Result<(), Box<CompileRefusal>> {
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let refusal = |failure| {
         fsl_replay::spine::refusal_or_fault(failure)
             .unwrap_or_else(|fault| panic!("the front end faulted: {fault:?}"))
@@ -487,7 +492,8 @@ fn compile_two_units(
         &fsl_semantics::model::intake::ModelPackageInput::default(),
         limits.model,
         limits.source,
-        &cancel,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .map_err(refusal)?
     .into_value();
@@ -498,7 +504,8 @@ fn compile_two_units(
             &models,
             &dependencies,
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .map_err(refusal)?;
@@ -534,6 +541,7 @@ fn a_multi_unit_package_checks_each_units_extension_forms() {
 fn compile_with_library(library: &str) -> Result<(), Box<CompileRefusal>> {
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let refusal = |failure| {
         fsl_replay::spine::refusal_or_fault(failure)
             .unwrap_or_else(|fault| panic!("the front end faulted: {fault:?}"))
@@ -563,7 +571,8 @@ fn compile_with_library(library: &str) -> Result<(), Box<CompileRefusal>> {
         &parsed,
         &fsl_semantics::model::intake::ModelPackageInput::default(),
         limits.model,
-        &cancel,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .map_err(refusal)?
     .into_value();
@@ -578,7 +587,8 @@ fn compile_with_library(library: &str) -> Result<(), Box<CompileRefusal>> {
             &models,
             &dependencies,
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .map(|_| ())

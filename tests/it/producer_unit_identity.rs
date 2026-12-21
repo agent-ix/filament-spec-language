@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-use filament_exact::{Integer, Outcome, Quantity, Rational, UnitDomain};
+use filament_exact::{Outcome, Quantity, Rational, UnitDomain};
 use filament_semantic_value::quantity::{
     convert_quantity, evaluate_quantity_unit, HandoffRefusal, QuantityOperation, QuantityTarget,
     QuantityUnit, UnitScope,
@@ -13,7 +13,7 @@ use filament_semantic_value::semantic_node::IdentityRefusal;
 use filament_semantic_value::unit::{DimensionNode, NominalUnitForm, UnitGraph, UnitNode};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::{AdmittedContext, CompileUnit, EmittedUnit, ReplayLimits, StageLimits};
-use fsl_replay_base::test_support::prelude::{fixture_integer_value, fixture_rational};
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 const ROOTS: usize = 32;
@@ -83,9 +83,21 @@ fn graph(compiled: &EmittedUnit<AdmittedContext>) -> UnitGraph {
         dimensions.insert(
             nominal.key.clone(),
             if *base {
-                DimensionNode::checked(terms.clone(), nominal.declaration.clone())
+                DimensionNode::checked(
+                    terms
+                        .iter()
+                        .map(|(key, exponent)| (key.clone(), exponent.fixture_copy()))
+                        .collect(),
+                    nominal.declaration.clone(),
+                )
             } else {
-                DimensionNode::checked_derived(terms.clone(), nominal.declaration.clone())
+                DimensionNode::checked_derived(
+                    terms
+                        .iter()
+                        .map(|(key, exponent)| (key.clone(), exponent.fixture_copy()))
+                        .collect(),
+                    nominal.declaration.clone(),
+                )
             }
             .expect("the producer checked the dimension"),
         );
@@ -106,8 +118,8 @@ fn graph(compiled: &EmittedUnit<AdmittedContext>) -> UnitGraph {
             UnitNode::checked(
                 dimension.clone(),
                 target.clone(),
-                scale.clone(),
-                offset.clone(),
+                scale.fixture_copy(),
+                offset.as_ref().map(FixtureCheckedCopy::fixture_copy),
                 nominal.declaration.clone(),
             )
             .expect("the producer checked the unit"),
@@ -134,7 +146,7 @@ fn admitted_declared_root_and_its_one_term_compound_keep_distinct_arms() {
     let Outcome::Completed((compound, formed)) =
         fsl_eval::simulation::test_route::with_ctx(|ctx| {
             evaluate_quantity_unit(
-                QuantityOperation::Power(resolved, &Integer::one()),
+                QuantityOperation::Power(resolved, &fixture_integer_value(1)),
                 filament_semantic_value::semantic_node::IDENTITY_LIMITS,
                 ctx.bounds(),
                 ctx.builder(),
@@ -148,7 +160,7 @@ fn admitted_declared_root_and_its_one_term_compound_keep_distinct_arms() {
     assert_eq!(compound.unit().domain(), UnitDomain::Compound);
     assert_eq!(
         compound.unit().compound_terms(),
-        Some([(root.node().clone(), Integer::one())].as_slice())
+        Some([(root.node().clone(), fixture_integer_value(1))].as_slice())
     );
     assert_eq!(declared.unit().declared_key(), Some(root.node()));
     assert_ne!(declared.unit(), compound.unit());
@@ -273,7 +285,7 @@ fn small_admitted_root_family_completes_exact_handoff() {
         .units()
         .map(|unit| unit.node().clone())
         .collect();
-    let exponent = Integer::one();
+    let exponent = fixture_integer_value(1);
     let Err(IdentityRefusal::InputBytes { bound, required }) =
         filament_semantic_value::unit::compound_unit_id(
             roots.iter().map(|root| (root, &exponent)),

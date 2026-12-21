@@ -3,6 +3,7 @@
 use super::check;
 use fsl_foundation::Code;
 use fsl_replay::spine::DependencyInput;
+use fsl_replay_base::test_support::prelude::fixture_integer_value;
 use ix_trace_rs::trace;
 
 #[derive(Clone, Debug)]
@@ -45,7 +46,7 @@ impl Formula {
 #[test]
 #[trace("TC-053")]
 fn accepted_three_variable_guards_never_admit_an_absent_unwrap() {
-    use filament_exact::{Integer, OptionValue, Value, ValueType};
+    use filament_exact::{OptionValue, Value, ValueType};
     let atoms = [Formula::Present, Formula::A, Formula::B];
     let mut formulas = Vec::new();
     for x in &atoms {
@@ -115,7 +116,7 @@ fn accepted_three_variable_guards_never_admit_an_absent_unwrap() {
                             let x = match payload {
                                 Some(value) => OptionValue::present(
                                     ValueType::Integer,
-                                    Value::Integer(Integer::from(*value)),
+                                    Value::Integer(fixture_integer_value(i128::from(*value))),
                                 )
                                 .unwrap(),
                                 None => OptionValue::none(ValueType::Integer),
