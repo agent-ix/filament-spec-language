@@ -1123,29 +1123,6 @@ fn comparison_member_differences_are_named_and_reproducible() {
     }
 }
 
-/// QSL-4939: section 7 removes kernel charge-counter parity.
-#[trace("TC-1386", "FR-563-AC-2")]
-#[ignore = "QSL-4939: section 7 removes kernel charge-counter parity"]
-#[test]
-fn incomplete_charge_point_difference_is_removed() {
-    let corpus = inc_corpus();
-    let backend = MutationBackend(Mutation::IncompleteChargePoint);
-    let backends: [BackendEntry<'_>; 1] = [(ExecutionBackendChoice::Jit, &backend, None)];
-    let inputs = ParityInputs {
-        corpus: corpus.path().to_path_buf(),
-        seed: fsl_qualification::DEFAULT_PARITY_SEED,
-        count: 0,
-        #[cfg(feature = "test-support")]
-        clauses: Vec::new(),
-    };
-    let report = run_parity(&backends, &inputs, &ParityLimits::default(), &Cancel::new())
-        .expect("the accounting-only comparison fixture is well formed");
-    assert_eq!(
-        report.backends[0].findings[0].kind,
-        FindingKind::Difference(ParityMember::IncompleteChargePoint)
-    );
-}
-
 /// TC-1387 FR-563-AC-5: a prepare limit is a finding; an all-unsupported
 /// backend produces an empty-comparison finding.
 #[trace("TC-1387", "FR-563-AC-5")]

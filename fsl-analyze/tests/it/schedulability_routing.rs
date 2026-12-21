@@ -650,11 +650,11 @@ fn three_task_claim_records_and_package_rows_preserve_occurrence_order() {
         );
     }
 
-    let emission = fsl_package::emit(
-        &world.package,
-        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
-    )
-    .expect("the checked claims emit");
+    let emission = fsl_package::original_source_operation(&world.package)
+        .and_then(|mut operation| {
+            operation.emit(&fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()))
+        })
+        .expect("the checked claims emit");
     let admitted = match filament_contract_model::read_checked_package_bounded(
         emission.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),

@@ -24,10 +24,10 @@ use filament_checked::model::function::CallableFunction;
 use filament_checked::model::operation::CheckedOperationFrame;
 use filament_checked::model::state_clause::CheckedStateClause;
 use filament_exact::{Identifier, NodeKey, ValueType};
-use fsl_foundation::exec::Exec;
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::exec::Exec;
 use fsl_foundation::{PopulationRef, SourceIdentity};
 use fsl_package_base::CheckedPackage;
 use fsl_semantics::check::SourceCheckedGraph;
@@ -370,9 +370,20 @@ pub fn call_site<W: super::SourceWriter, S: CallSiteSelection>(
             "package-name-is-a-library-name",
         )))
     })?;
-    let refusal = |failure| match spine::refusal_or_fault(failure) {
-        Ok(refusal) => Box::new(CallSiteRefusal::from(*refusal)),
-        Err(fault) => Box::new(CallSiteRefusal::Fault(fault)),
+    let refusal = |failure| match failure {
+        fsl_foundation::diagnostic::StageFailure::Stopped(stop) => {
+            Box::new(CallSiteRefusal::KernelStop(stop))
+        }
+        other => match spine::refusal_or_fault(other) {
+            Ok(refusal) => Box::new(CallSiteRefusal::from(*refusal)),
+            Err(spine::FrontEndStop::Cancelled(cause)) => Box::new(CallSiteRefusal::KernelStop(
+                filament_exact::Stop::Cancelled { cause },
+            )),
+            Err(spine::FrontEndStop::Kernel(stop)) => {
+                Box::new(CallSiteRefusal::KernelStop(stop))
+            }
+            Err(spine::FrontEndStop::Fault(fault)) => Box::new(CallSiteRefusal::Fault(fault)),
+        },
     };
     let limits = spine::SpineLimits::default();
     let parsed = spine::parse_with_context(
@@ -554,6 +565,7 @@ impl sealed::Locate for ImportedFunctionName {
 /// The [`FunctionSite`] of `callable`, a function of `package`: its node,
 /// declaration occurrence and obligation identity, each parameter paired with
 /// its node key, and its value parity.
+#[implements("FR-277-AC-4")]
 fn function_site(
     package: &CheckedPackage,
     callable: &CallableFunction<'_>,
@@ -565,12 +577,7 @@ fn function_site(
         .parameters()
         .iter()
         .zip(keys.iter().cloned())
-        .map(|((name, _value_type), key)| {
-            Ok((
-                identifier(name, "declared-parameter-name-is-a-valid-identifier", exec)?,
-                key,
-            ))
-        })
+        .map(|((name, _value_type), key)| Ok((identifier(name, exec)?, key)))
         .collect::<Result<Vec<_>, Box<CallSiteRefusal>>>()?;
     let function = callable.identity().clone();
     let value_parity = if *callable.result() == ValueType::Boolean {
@@ -591,14 +598,12 @@ fn function_site(
     };
     Ok(FunctionSite {
         function: function.clone(),
-        declaration: declaration_occurrence(function.clone(), exec.bounds(), exec.storage().budget())
-            .map_err(|stop| match stop {
-                filament_exact::Stop::Semantic(_) => Box::new(CallSiteRefusal::Fault(InternalFault::new(
-                    "replay",
-                    "declaration-role-is-a-valid-role",
-                ))),
-                other => stopped(exec, other),
-            })?,
+        declaration: declaration_occurrence(
+            function.clone(),
+            exec.bounds(),
+            exec.storage().budget(),
+        )
+        .map_err(|stop| stopped(exec, stop))?,
         obligation_identity: ObligationIdentity::new(function, None, 0),
         parameters,
         value_parity,
@@ -752,11 +757,7 @@ fn operation_site(
     Ok(OperationSite {
         frame_operation: FrameOperation {
             object,
-            operation: identifier(
-                operation.declaration().name(),
-                "declared-operation-name-is-a-valid-identifier",
-                exec,
-            )?,
+            operation: identifier(operation.declaration().name(), exec)?,
         },
         anchor: frame.anchor().clone(),
         frame: frame_node.clone(),
@@ -771,10 +772,13 @@ fn operation_site(
 }
 
 /// `clause`'s declared name, `state_clause` node and `claim` occurrence.
-fn clause_site(clause: &CheckedStateClause, exec: &Exec) -> Result<ClauseSite, Box<CallSiteRefusal>> {
+fn clause_site(
+    clause: &CheckedStateClause,
+    exec: &Exec,
+) -> Result<ClauseSite, Box<CallSiteRefusal>> {
     let node = clause.identity().clone();
     Ok(ClauseSite {
-        name: identifier(clause.name(), "declared-clause-name-is-a-valid-identifier", exec)?,
+        name: identifier(clause.name(), exec)?,
         occurrence: OccurrenceKey::new(node.clone(), clause.claim().clone()),
         node,
     })
@@ -782,29 +786,50 @@ fn clause_site(clause: &CheckedStateClause, exec: &Exec) -> Result<ClauseSite, B
 
 /// A declared name as an `Identifier`; a checked declaration's name always
 /// is one, so a refusal is the broken `invariant`.
-fn identifier(
-    name: &str,
-    invariant: &'static str,
-    exec: &Exec,
-) -> Result<Identifier, Box<CallSiteRefusal>> {
-    Identifier::construct(name.to_owned(), exec.bounds(), exec.storage().budget()).map_err(
-        |stop| match stop {
-            filament_exact::Stop::Semantic(_) => {
-                Box::new(CallSiteRefusal::Fault(InternalFault::new("replay", invariant)))
-            }
-            other => stopped(exec, other),
-        },
-    )
+#[implements("FR-277-AC-4")]
+fn identifier(name: &str, exec: &Exec) -> Result<Identifier, Box<CallSiteRefusal>> {
+    Identifier::construct(name.to_owned(), exec.bounds(), exec.storage().budget())
+        .map_err(|stop| stopped(exec, stop))
 }
 
-/// A kernel stop met while locating, carried as the stop record (R7): never
-/// a refusal row or a fault.
+/// A kernel stop met while locating: use the route record when the kernel
+/// stop has one, and otherwise carry the original kernel stop unchanged.
+#[implements("FR-121-AC-17", "FR-277-AC-4")]
 fn stopped(exec: &Exec, stop: filament_exact::Stop) -> Box<CallSiteRefusal> {
     match exec.stop_record(stop) {
         Ok(record) => Box::new(CallSiteRefusal::Stopped(record)),
-        Err(_) => Box::new(CallSiteRefusal::Fault(InternalFault::new(
-            "call-site",
-            "semantic-stop-while-locating",
-        ))),
+        Err(fsl_foundation::stop_record::NotAStop(stop)) => {
+            Box::new(CallSiteRefusal::KernelStop(stop))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use filament_exact::{Cancel, Needed, PhysicalStop, Stop, StorageBudget, StorageClass};
+    use fsl_foundation::exec::{Exec, StorageOwner};
+    use ix_trace_rs::trace;
+
+    use super::{stopped, CallSiteRefusal};
+
+    #[trace("FR-277-AC-4")]
+    #[test]
+    fn call_site_keeps_an_unrecordable_physical_stop() {
+        let bounds = crate::route::route_bounds(crate::route::test_limits(), &Cancel::new());
+        let exec = Exec::route_root(
+            &bounds,
+            StorageOwner::new(
+                StorageBudget::new(StorageClass::Builder, 1 << 20),
+                "storage.builder_bytes",
+            ),
+        );
+        let stop = Stop::Physical(PhysicalStop::Capacity {
+            requested: Needed::Exact(83),
+        });
+
+        assert!(matches!(
+            *stopped(&exec, stop.clone()),
+            CallSiteRefusal::KernelStop(actual) if actual == stop
+        ));
     }
 }

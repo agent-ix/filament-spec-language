@@ -24,6 +24,9 @@ use fsl_semantics::model::intake::{meaning, ModelPackageDocument, ModelPackageIn
 use fsl_semantics::model::reward::{RewardEvaluationFailure, RewardEvaluator};
 use serde_json::{json, Value as Json};
 
+#[path = "kernel.rs"]
+mod kernel;
+
 struct PopulationFixtureRewardEvaluator;
 
 impl RewardEvaluator for PopulationFixtureRewardEvaluator {
@@ -269,13 +272,13 @@ pub(crate) fn check_with_checker(
     .expect("S1 parses the unit");
     assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
     let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let models = crate::kernel::admit_unit(
+    let models = kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
     )
     .expect("the model selection admits");
-    let assembled = crate::kernel::assemble(
+    let assembled = kernel::assemble(
         parsed.source().reference().clone(),
         crate::TEST_PACKAGE_NAME.to_owned(),
         built,

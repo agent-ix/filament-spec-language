@@ -953,11 +953,11 @@ fn bare_terminal_keys(
     package: &CheckedPackage,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
 ) -> filament_checked::model::terminal::TerminalKeys {
-    let emission = fsl_package::emit(
-        package,
-        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
-    )
-    .expect("emits");
+    let emission = fsl_package::original_source_operation(package)
+        .and_then(|mut operation| {
+            operation.emit(&fsl_package::EmitRequest::new(EmitLimits::fixture()))
+        })
+        .expect("emits");
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
         packages,
@@ -1060,7 +1060,10 @@ fn two_aliases_of_one_identity_keep_their_terminals_apart() {
         "the run's input keys its declarations as the graph does"
     );
 
-    let emission = fsl_package::emit(&both, &fsl_package::EmitRequest::new(EmitLimits::fixture()))
+    let emission = fsl_package::original_source_operation(&both)
+        .and_then(|mut operation| {
+            operation.emit(&fsl_package::EmitRequest::new(EmitLimits::fixture()))
+        })
         .expect("emits");
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),

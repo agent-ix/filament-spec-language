@@ -5,6 +5,7 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_package::{
     emit_verification_plans, read_verification_plan, CheckedPackage, VerificationPlanRefusal,
 };
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_semantics::check::PackageDeclarations;
 use ix_trace_rs::trace;
 
@@ -22,6 +23,7 @@ const SOURCE_WITH_PLAN: &str = "language \"ix:native\" edition \"1-draft\";\n\
 
 fn checked(source_text: &str) -> CheckedPackage {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
+    let fixture = FixtureContext::new();
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("agent-ix", "test:qsl-2509"),
@@ -37,16 +39,16 @@ fn checked(source_text: &str) -> CheckedPackage {
             "../../../fixtures/package-facade/verification-plan-model.semantic-ir.json"
         )
         .as_slice()],
-        fsl_replay_base::test_support::fixture_bounds(),
-        fsl_replay_base::test_support::fixture_storage(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the selected model package is admitted");
     let models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
         &model_packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        fsl_replay_base::test_support::fixture_bounds(),
-        fsl_replay_base::test_support::fixture_storage(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the unit's model selection resolves");
     let declarations = PackageDeclarations::assemble(
@@ -55,8 +57,8 @@ fn checked(source_text: &str) -> CheckedPackage {
         unit,
         models,
         Vec::new(),
-        fsl_replay_base::test_support::fixture_bounds(),
-        fsl_replay_base::test_support::fixture_storage(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the unit assembles");
     CheckedPackage::link(
@@ -86,7 +88,12 @@ fn emission_keeps_package_identity_and_writes_the_plan_graph() {
         "a verify declaration does not change checked package identity"
     );
 
-    let plans = emit_verification_plans(&with).expect("the plans emit");
+    let plans = emit_verification_plans(
+        &with,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the plans emit");
     assert_eq!(plans.len(), 1);
     let plan = &plans[0];
     assert_eq!(plan.format, "filament.verification-plan/v1");
@@ -170,7 +177,11 @@ fn emission_keeps_package_identity_and_writes_the_plan_graph() {
 #[test]
 fn strict_reader_refuses_a_plan_bound_to_another_package() {
     let package = checked(SOURCE_WITH_PLAN);
-    let mut document = emit_verification_plans(&package)
+    let mut document = emit_verification_plans(
+        &package,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
         .expect("the plans emit")
         .remove(0);
     document.package = "other/package".into();

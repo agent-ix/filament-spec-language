@@ -50,12 +50,25 @@ impl CaseSpec {
             &format!("{}.native", self.case_id),
             &self.text,
         );
-        let compiled = admission::compile(&source, &[]).map_err(|code| {
-            format!(
-                "{}: the unit does not compile: {code}\n{}",
-                self.case_id, self.text
-            )
-        })?;
+        let compiled = match admission::compile(&source, &[]) {
+            Ok(compiled) => compiled,
+            Err(admission::CompileFailure::Stopped(stop)) => {
+                return Err(format!(
+                    "{}: bounded compile stopped before producing an artifact: {stop:?}",
+                    self.case_id
+                ));
+            }
+            Err(
+                admission::CompileFailure::Refused(code)
+                | admission::CompileFailure::DependencyInput(code)
+                | admission::CompileFailure::Artifact(code),
+            ) => {
+                return Err(format!(
+                    "{}: the unit does not compile: {code}\n{}",
+                    self.case_id, self.text
+                ));
+            }
+        };
         Ok(CaseRecord::new(CaseMembers {
             case_id: self.case_id.clone(),
             source,

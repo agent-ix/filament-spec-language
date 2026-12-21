@@ -126,8 +126,8 @@ pub(super) fn m_actor_model() -> SelectedModel {
         normalize(
             &package,
             ModelNormalizationLimits::UNLIMITED,
-            crate::check::test_exact::bounds(),
-            crate::check::test_exact::storage(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
         )
     else {
         panic!("the M::Actor fixture normalizes");

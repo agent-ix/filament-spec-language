@@ -1147,13 +1147,12 @@ fn identity_lookup_preserves_ids_without_admitting_missing_clock_selections() {
     }
 
     assert!(matches!(
-        fsl_package::emit(
-            &world.package,
-            &fsl_package::EmitRequest {
+        fsl_package::original_source_operation(&world.package).and_then(|mut operation| {
+            operation.emit(&fsl_package::EmitRequest {
                 temporal_selections: Some(&[]),
                 ..fsl_package::EmitRequest::new(EmitLimits::fixture())
-            }
-        ),
+            })
+        }),
         Err(fsl_package::EmitRefusal::MissingTemporalClockSelection { .. })
     ));
     let without_selection = StateGraphIdentity::resolve(
@@ -1205,23 +1204,22 @@ fn identity_lookup_preserves_ids_without_admitting_missing_clock_selections() {
     .expect("explicit selections permit complete hyper identity read-back");
     // Identity lookup has not supplied the absent clock rows to strict emission.
     assert!(matches!(
-        fsl_package::emit(
-            &world.package,
-            &fsl_package::EmitRequest {
+        fsl_package::original_source_operation(&world.package).and_then(|mut operation| {
+            operation.emit(&fsl_package::EmitRequest {
                 temporal_selections: Some(&[]),
                 ..fsl_package::EmitRequest::new(EmitLimits::fixture())
-            }
-        ),
+            })
+        }),
         Err(fsl_package::EmitRefusal::MissingTemporalClockSelection { .. })
     ));
-    fsl_package::emit(
-        &world.package,
-        &fsl_package::EmitRequest {
-            temporal_selections: Some(&selections),
-            ..fsl_package::EmitRequest::new(EmitLimits::fixture())
-        },
-    )
-    .expect("the explicit temporal and hyper trace rows permit strict emission");
+    fsl_package::original_source_operation(&world.package)
+        .and_then(|mut operation| {
+            operation.emit(&fsl_package::EmitRequest {
+                temporal_selections: Some(&selections),
+                ..fsl_package::EmitRequest::new(EmitLimits::fixture())
+            })
+        })
+        .expect("the explicit temporal and hyper trace rows permit strict emission");
 }
 
 /// The identity a lookup finds on a held strict read of the package's own
@@ -1253,14 +1251,14 @@ fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
         selections.push(selection);
     }
     let emit = EmitLimits::fixture();
-    let emission = fsl_package::emit(
-        package,
-        &fsl_package::EmitRequest {
-            temporal_selections: Some(&selections),
-            ..fsl_package::EmitRequest::new(emit)
-        },
-    )
-    .expect("the package emits");
+    let emission = fsl_package::original_source_operation(package)
+        .and_then(|mut operation| {
+            operation.emit(&fsl_package::EmitRequest {
+                temporal_selections: Some(&selections),
+                ..fsl_package::EmitRequest::new(emit)
+            })
+        })
+        .expect("the package emits");
     let read = fsl_package::read_evaluation_emission(
         package,
         &emission,
@@ -3340,12 +3338,6 @@ fn a_claim_the_request_package_does_not_hold_settles_failed() {
             .collect(),
     )
     .expect("the selected foreign owner");
-    let cancelled = Cancel::new();
-    cancelled.cancel(CancelCause::Requested);
-    let replay_stop = crate::route::TestRoot::with_cancel(&cancelled)
-        .exec()
-        .poll()
-        .expect_err("the replay context observes cancellation");
     let record = transact(&mut instance, |native| {
         settle_state_graph(
             native,
@@ -3356,7 +3348,12 @@ fn a_claim_the_request_package_does_not_hold_settles_failed() {
                     world.claim("ReachesTwo"),
                     &[],
                 ),
-                replay: Err(fsl_replay::ReplayRefusal::Stopped(replay_stop)),
+                replay: Err(fsl_replay::ReplayRefusal::Fault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "test",
+                        "unresolved-claim-has-no-replay",
+                    ),
+                )),
             },
             &mut graph_output_owner,
             &mut crate::route::TestRoot::new().exec(),
@@ -3561,19 +3558,19 @@ fn a_state_graph_claim_root_read_one_under_i2_input_bytes_names_the_setting() {
         &mut graph_output_owner,
     );
     let mut instance = OwnedInstance::in_slot(&mut result.items[0], 0);
-    let size = fsl_package::emit(
-        &world.package,
-        &fsl_package::EmitRequest {
-            temporal_selections: Some(&crate::fill::tcb_01_event_position_selection(
-                &world.package,
-            )),
-            ..fsl_package::EmitRequest::new(EmitLimits::fixture())
-        },
-    )
-    .expect("the package emits")
-    .package()
-    .bytes()
-    .len();
+    let size = fsl_package::original_source_operation(&world.package)
+        .and_then(|mut operation| {
+            operation.emit(&fsl_package::EmitRequest {
+                temporal_selections: Some(&crate::fill::tcb_01_event_position_selection(
+                    &world.package,
+                )),
+                ..fsl_package::EmitRequest::new(EmitLimits::fixture())
+            })
+        })
+        .expect("the package emits")
+        .package()
+        .bytes()
+        .len();
     let mut settle_under = |bound: usize| {
         let mut subject = world.subject(AB);
         subject.simulation.limits.emit =

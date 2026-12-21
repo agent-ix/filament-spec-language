@@ -2159,6 +2159,7 @@ impl CompileStop {
             StageFailure::RefusedWithPayload(refusal, _) => Self::of_code(refusal.code()),
             StageFailure::Limit(_) | StageFailure::LimitWithPayload(..) => Self::Refused,
             StageFailure::Cancelled(cause) => Self::Stopped(Stop::Cancelled { cause }),
+            StageFailure::Stopped(stop) => Self::Stopped(stop),
             StageFailure::Fault(_) => Self::Fault,
         }
     }

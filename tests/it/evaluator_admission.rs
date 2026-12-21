@@ -65,13 +65,10 @@ fn case_record(
 fn compile_code(source: &Source, dependencies: &[Dependency]) -> String {
     let refusal = match compile(source, dependencies) {
         Ok(_) => panic!("the malformed source must fail compilation"),
-        Err(refusal) => refusal,
+        Err(super::evaluator_harness::admission::CompileFailure::Refused(refusal)) => refusal,
+        Err(refusal) => panic!("the malformed source stopped outside catalog refusal: {refusal:?}"),
     };
     refusal
-        .split(':')
-        .next()
-        .expect("the compile refusal starts with its catalog code")
-        .to_owned()
 }
 
 #[test]

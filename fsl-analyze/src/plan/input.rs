@@ -186,7 +186,7 @@ impl<'a> ResolvedPlan<'a> {
                             exec.bounds(),
                             exec.builder(),
                         )
-                        .map_err(|stop| StageFailure::Refused(PlanRefusal::Stopped(stop)))?,
+                        .map_err(StageFailure::Stopped)?,
                         value_bits: false,
                         package_selection: None,
                         callable: None,
@@ -518,14 +518,14 @@ fn package_claim<'p>(
                     exec.bounds(),
                     exec.builder(),
                 )
-                .map_err(|stop| StageFailure::Refused(PlanRefusal::Stopped(stop)))?;
+                .map_err(StageFailure::Stopped)?;
                 let origin = filament_exact::Origin::construct(
                     role,
                     node.claim.occurrence.ordinal,
                     exec.bounds(),
                     exec.builder(),
                 )
-                .map_err(|stop| StageFailure::Refused(PlanRefusal::Stopped(stop)))?;
+                .map_err(StageFailure::Stopped)?;
                 return Ok((
                     declaring,
                     candidate,
@@ -563,7 +563,7 @@ fn source_claim(
         let occurrences = declaring
             .checker_record()
             .occurrences(exec.bounds(), exec.builder())
-            .map_err(|stop| StageFailure::Refused(PlanRefusal::Stopped(stop)))?;
+            .map_err(StageFailure::Stopped)?;
         for (key, origin, _) in occurrences {
             let identity = fsl_package_base::wire_id::structural_id(&key);
             package_found |= identity.package.as_ref() == node.claim.node.package.as_str();
@@ -660,9 +660,9 @@ fn package_callable(
         };
         let role =
             filament_exact::Role::construct(occurrence.role.as_wire().to_owned(), bounds, storage)
-                .map_err(|stop| StageFailure::Refused(PlanRefusal::Stopped(stop)))?;
+                .map_err(StageFailure::Stopped)?;
         let origin = filament_exact::Origin::construct(role, occurrence.ordinal, bounds, storage)
-            .map_err(|stop| StageFailure::Refused(PlanRefusal::Stopped(stop)))?;
+            .map_err(StageFailure::Stopped)?;
         let declaration = OccurrenceKey::new(key.clone(), origin);
         if !read_parameters {
             return Ok((key, false, Some(index)));

@@ -4,7 +4,7 @@
 
 use filament_exact::{
     Bounds, Cancel, EffectiveId, Identifier, NodeKey, Origin, OriginalDeclarationKey, PathSegment,
-    Role, StorageBudget, StorageClass,
+    Role, Stop, StorageBudget, StorageClass,
 };
 use fsl_eval::simulation::model::ReferenceExecution;
 
@@ -21,15 +21,19 @@ pub(crate) fn wire() -> (&'static Bounds, &'static StorageBudget) {
     (bounds, storage)
 }
 
-/// A node key; `None` when the kernel refuses its identity.
-pub(crate) fn try_node(package: &str, path: Vec<PathSegment>, ordinal: u64) -> Option<NodeKey> {
+/// A node key, preserving the kernel's refusal when it cannot admit the identity.
+pub(crate) fn try_node(
+    package: &str,
+    path: Vec<PathSegment>,
+    ordinal: u64,
+) -> Result<NodeKey, Stop> {
     let (bounds, storage) = wire();
-    NodeKey::construct(package.to_owned(), path, ordinal, bounds, storage).ok()
+    NodeKey::construct(package.to_owned(), path, ordinal, bounds, storage)
 }
 
 /// A node key the kernel admits.
 pub(crate) fn node_key(package: &str, path: Vec<PathSegment>, ordinal: u64) -> NodeKey {
-    try_node(package, path, ordinal).expect("an admitted node key")
+    try_node(package, path, ordinal).expect("the fixture node key is admitted")
 }
 
 /// The occurrence `role#ordinal`.
