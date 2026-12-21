@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Native source identity, effective certification, and byte-read cap refusal.
+//! Native source identity, effective certification, and bounded retention.
 
 use super::*;
 use crate::model_check::outcome::AppliedReduction;
@@ -17,12 +17,9 @@ use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 #[cfg(test)]
 use ix_trace_rs::trace;
 
-/// Create the fixture's output owner with the supplied byte ceiling.
-pub fn owner(bytes: u64) -> OutputAdmission {
-    OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 1_000_000,
-        output_bytes: bytes,
-    })
+/// Create the fixture's output owner with the supplied projected-node bound.
+pub fn owner(projected_nodes: u64) -> OutputAdmission {
+    OutputAdmission::new(OutputAdmissionLimits { projected_nodes })
 }
 
 /// Build the original reduction-basis proof with this certification.
@@ -94,7 +91,7 @@ fn read_proof_cap_owned_zero_grant_moves_basis_and_preserves_record_metadata() {
     };
     let warning_buffer = warnings.as_ptr();
     let output = owner(0);
-    let before = (output.work_units(), output.output_bytes());
+    let before = output.projected_nodes();
     let _ = allocation_counter::measure(|| {});
     let mut result = None;
     let measured = allocation_counter::measure(|| {
@@ -106,7 +103,7 @@ fn read_proof_cap_owned_zero_grant_moves_basis_and_preserves_record_metadata() {
         returned.load_buffering_diagnostics().unwrap().native(),
         stream
     ));
-    assert_eq!((output.work_units(), output.output_bytes()), before);
+    assert_eq!(output.projected_nodes(), before);
     assert!(matches!(
         returned.storage_value(),
         TerminalValue::Proved { .. }
@@ -135,10 +132,10 @@ fn read_proof_cap_retention_and_withholding_reuse_one_original_source() {
     let mut output = owner(200_000);
     let (native, certified_sibling) = native.try_split_for_retention(&mut output).unwrap();
     let capped = native.cap_certification_from_bytes();
-    assert!(output.output_bytes() > 0);
-    let before = (output.work_units(), output.output_bytes());
+    assert_eq!(output.projected_nodes(), 1);
+    let before = output.projected_nodes();
     let (left, right) = capped.try_split_for_retention(&mut output).unwrap();
-    assert_eq!((output.work_units(), output.output_bytes()), before);
+    assert_eq!(output.projected_nodes(), before);
     let (TerminalValue::ProofView(left_view), TerminalValue::ProofView(right_view)) =
         (&left, &right)
     else {
@@ -154,7 +151,7 @@ fn read_proof_cap_retention_and_withholding_reuse_one_original_source() {
     let box_pointer = std::ptr::from_ref(record.as_ref());
     let withheld = record.require_certified(&mut output).unwrap();
     assert_eq!(std::ptr::from_ref(withheld.as_ref()), box_pointer);
-    assert_eq!((output.work_units(), output.output_bytes()), before);
+    assert_eq!(output.projected_nodes(), before);
     let TerminalValue::Inconclusive(InconclusiveCause::RetainedProofNotCertified(proof)) =
         withheld.value()
     else {
@@ -177,11 +174,11 @@ fn read_proof_cap_preserves_other_certifications_nonproofs_and_vacuity() {
     for certification in [Certification::Trusted, Certification::Uncertified] {
         let native = proof(certification);
         let original_basis = basis_buffer(&native);
-        let before = (output.work_units(), output.output_bytes());
+        let before = output.projected_nodes();
         let unchanged = native.cap_certification_from_bytes();
         assert_eq!(unchanged.certification(), Some(certification));
         assert_eq!(basis_buffer(&unchanged), original_basis);
-        assert_eq!((output.work_units(), output.output_bytes()), before);
+        assert_eq!(output.projected_nodes(), before);
     }
     for native in [
         TerminalValue::Tested,
@@ -190,11 +187,11 @@ fn read_proof_cap_preserves_other_certifications_nonproofs_and_vacuity() {
     ] {
         let category = native.category();
         let label = crate::ItemLabel::of(&native);
-        let before = (output.work_units(), output.output_bytes());
+        let before = output.projected_nodes();
         let unchanged = native.cap_certification_from_bytes();
         assert_eq!(unchanged.category(), category);
         assert_eq!(crate::ItemLabel::of(&unchanged), label);
-        assert_eq!((output.work_units(), output.output_bytes()), before);
+        assert_eq!(output.projected_nodes(), before);
     }
     let native = TerminalValue::Proved {
         basis: ProofBasis::Checks { success_checks: 0 },
@@ -211,10 +208,10 @@ fn read_proof_cap_preserves_other_certifications_nonproofs_and_vacuity() {
     );
     assert!(capped.vacuous_proof_cause().is_some());
     assert!(capped.inconclusive_cause().is_some());
-    let before = (output.work_units(), output.output_bytes());
+    let before = output.projected_nodes();
     let unchanged = Box::new(TerminalRecord::from_value(RequestIndex::new(17), capped))
         .require_certified(&mut output)
         .unwrap();
     assert!(unchanged.value().vacuous_proof_cause().is_some());
-    assert_eq!((output.work_units(), output.output_bytes()), before);
+    assert_eq!(output.projected_nodes(), before);
 }
