@@ -475,6 +475,7 @@ impl<'p> CompositionView<'p> {
 
     /// Resolve every authenticated component package holding this scheduling
     /// context under the caller's bounded execution context.
+    #[implements("FR-940-AC-65", "FR-1051-AC-43")]
     pub fn supply_contexts(
         &self,
         supply: &CheckedFairnessSupply,

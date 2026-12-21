@@ -228,12 +228,16 @@ impl NativeResult {
     pub(super) fn transfer_document(
         document: &super::wire::RefinementTransferDocument,
         ctx: &fsl_eval::context::EvalContext<'_>,
+        projected: &mut fsl_foundation::budget::OutputAdmission,
     ) -> super::Result<Self> {
         document
-            .to_json_bounded(ctx.bounds(), ctx.builder())
+            .to_json_bounded(ctx.bounds(), projected, ctx.builder())
             .map(Self::ordinary)
             .map_err(|error| match error {
                 super::wire::BoundedWireError::Stopped(stop) => super::ctx_stop(ctx, stop),
+                super::wire::BoundedWireError::ProjectedNodes(failure) => {
+                    RunCause::PlanOutputAdmission(failure)
+                }
                 super::wire::BoundedWireError::Json(error) => RunCause::Output(error),
             })
     }
@@ -248,13 +252,17 @@ impl NativeResult {
     pub(super) fn model_based_test_document(
         document: &super::wire::ModelBasedTestDocument,
         ctx: &fsl_eval::context::EvalContext<'_>,
+        projected: &mut fsl_foundation::budget::OutputAdmission,
     ) -> super::Result<Self> {
         document
-            .to_json_bounded(ctx.bounds(), ctx.builder())
+            .to_json_bounded(ctx.bounds(), projected, ctx.builder())
             .map(Self::ordinary)
             .map_err(|error| match error {
                 super::wire::BoundedModelResultWriteError::Stopped(stop) => {
                     super::ctx_stop(ctx, stop)
+                }
+                super::wire::BoundedModelResultWriteError::ProjectedNodes(failure) => {
+                    RunCause::PlanOutputAdmission(failure)
                 }
                 super::wire::BoundedModelResultWriteError::Json(error) => RunCause::Output(error),
             })
@@ -1055,9 +1063,9 @@ fn project_clause_incomplete(
         let ctx =
             fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         cause
-            .project_fields(ctx.bounds(), ctx.builder(), &mut |bytes| {
+            .project_fields(ctx.bounds(), ctx.builder(), &mut |_bytes| {
                 output_owner
-                    .admit_output_materialization(bytes)
+                    .admit_projected_nodes(1)
                     .map_err(fsl_replay::CauseCodecError::IncompleteProjectionAdmission)
             })
             .map_err(|failure| {
@@ -1689,80 +1697,6 @@ mod tests {
             .expect("wrapping, native encoding and normal cleanup complete");
     }
 
-    #[test]
-    #[trace("FR-255-AC-68")]
-    fn projected_output_byte_denials_keep_the_original_codec_classification_and_counters() {
-        use fsl_foundation::budget::{
-            OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits,
-        };
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 5,
-        });
-        owner.admit_output_bytes(4).unwrap();
-        let failure = owner.admit_output_bytes(2).unwrap_err();
-        let cause = super::super::analyze::analyze_document_cause(
-            fsl_analyze::analyze::document::AnalyzeDocumentError::CauseCodec(
-                fsl_replay::CauseCodecError::OutputAdmission(failure),
-            ),
-        );
-        let error = RunError {
-            operation: fsl_replay::Operation::Analyze,
-            recording_retained: None,
-            cause,
-            sources: crate::Sources::default(),
-        };
-        let Some(original) = error.cause.codec_failure() else {
-            panic!("the original codec source must survive the command boundary");
-        };
-        let original_failure = original
-            .output_admission_failure()
-            .expect("original policy denial");
-        let pointer = std::ptr::from_ref(original_failure);
-        assert!(matches!(
-            original_failure,
-            OutputAdmissionFailure::OutputBytes {
-                limit: 5,
-                consumed: 4,
-                requested: 2
-            }
-        ));
-        let (code, cause, setting, limit, consumed) = (
-            "stage_limit_exceeded",
-            "output-bytes-exceeded",
-            "emit.output_bytes",
-            5,
-            4,
-        );
-        assert_eq!(error.category(), Category::Incomplete);
-        let rendered = super::error(&error, false).expect("canonical command output");
-        assert_eq!(rendered["stage"], "output");
-        assert_eq!(rendered["code"], code);
-        assert_eq!(rendered["cause"], cause);
-        assert_eq!(
-            rendered["details"],
-            serde_json::json!({
-                "setting": setting,
-                "kind": cause, "bound": limit.to_string(), "actual": (consumed + 2).to_string(),
-            })
-        );
-        let document =
-            crate::outcome_format::outcome_document_value(&error.outcome_document()).unwrap();
-        assert!(document["last_stage"].is_null());
-        assert_eq!(document["category"], "incomplete");
-        assert_eq!(document["diagnostics"][0]["code"], code);
-        assert_eq!(document["diagnostics"][0]["cause"], cause);
-        assert_eq!(document["diagnostics"][0]["details"], rendered["details"]);
-        let bytes =
-            crate::outcome_format::outcome_document_bytes(&error.outcome_document()).unwrap();
-        let read = fsl_replay::read_outcome_document(&bytes).expect("output owner wire");
-        assert_eq!(read.diagnostics()[0]["details"], rendered["details"]);
-        let Some(original) = error.cause.codec_failure() else {
-            unreachable!()
-        };
-        assert!(std::ptr::eq(
-            original.output_admission_failure().unwrap(),
-            pointer
-        ));
     }
 
     #[test]
@@ -2155,9 +2089,18 @@ mod tests {
     #[trace("FR-090-AC-27")]
     fn family_incomplete_source_call_renders_owned_snapshot() {
         let observation_limits = fsl_foundation::budget::OutputAdmissionLimits {
-            output_bytes: 4096,
+            projected_nodes: 4096,
         };
         let owner = fsl_foundation::budget::OutputAdmission::new(observation_limits);
+        let cancel = filament_exact::Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_replay_base::limits::default_value_limits(),
+            &cancel,
+        );
+        let ctx = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits::default(),
+        );
         #[derive(Debug)]
         struct DynamicFields;
 
@@ -2195,6 +2138,7 @@ mod tests {
             Some(filament_eval::ExecutionBackendChoice::Interpreter),
             None,
             Some(owner),
+            &ctx,
         )
         .expect("the declared observation owner admits the original source projection");
         assert_eq!(

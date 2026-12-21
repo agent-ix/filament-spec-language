@@ -18,6 +18,31 @@ pub struct CompositionModelContext<'a> {
     identity: &'a EffectiveId,
     node: NodeKey,
 }
+
+/// Borrowed joined model facts resolved under one bounded execution context.
+/// Unlike [`CompositionModelContext`], this view retains no copied node key.
+pub struct BoundedCompositionModelContext<'a> {
+    document: &'a str,
+    identity: &'a EffectiveId,
+    node: &'a NodeKey,
+}
+
+impl BoundedCompositionModelContext<'_> {
+    /// The selected domain document from the authenticated joining row.
+    pub fn selected_document(&self) -> &str {
+        self.document
+    }
+
+    /// The selected effective object identity.
+    pub fn identity(&self) -> &EffectiveId {
+        self.identity
+    }
+
+    /// The borrowed structural declaration identity.
+    pub fn node(&self) -> &NodeKey {
+        self.node
+    }
+}
 impl CompositionModelContext<'_> {
     /// The actual selected domain document from the authenticated joining row.
     pub fn selected_document(&self) -> &str {
@@ -66,6 +91,79 @@ pub enum CompositionModelContextRefusal {
 }
 
 impl<'p> BarePackage<'p> {
+    /// Resolve authenticated model targets as one borrowed semantic context.
+    /// Each owner and declaration row is visited under `bounds`; the result
+    /// borrows its witness rows and performs no projected key allocation.
+    #[implements("FR-940-AC-65", "FR-1051-AC-43")]
+    pub fn model_context_bounded<'a>(
+        &'a self,
+        candidates: &[OwnedNodeRef<'p>],
+        bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+    ) -> Result<BoundedCompositionModelContext<'a>, CompositionModelContextRefusal> {
+        let locus = NativeJoinLocus {
+            source: filament_contract_model::NativeJoinLocusSource::Package,
+            form: "composition_model_context",
+        };
+        let stopped = |stop| CompositionModelContextRefusal::Native(NativeRowError::stopped(stop, locus));
+        bounds.poll().map_err(stopped)?;
+        let mut common: Option<BoundedCompositionModelContext<'a>> = None;
+        for candidate in candidates {
+            bounds.poll().map_err(stopped)?;
+            let mut selected_owner = None;
+            for view in std::iter::once(self).chain(self.dependency_views()) {
+                bounds.poll().map_err(stopped)?;
+                if view.package().admission_binding() == candidate.owner().admission_binding() {
+                    if selected_owner.is_some() {
+                        return Err(CompositionModelContextRefusal::DuplicateOwner);
+                    }
+                    selected_owner = Some(view);
+                }
+            }
+            let owner = selected_owner.ok_or(CompositionModelContextRefusal::MissingOwner)?;
+            let (_, identities) = owner
+                .witness()
+                .map_err(CompositionModelContextRefusal::Selection)?;
+            bounds.poll().map_err(stopped)?;
+            let structural = owner
+                .package()
+                .structural_key(candidate.node())
+                .ok_or(CompositionModelContextRefusal::MissingObject)?;
+            let mut found = None;
+            for row in identities.declaration_rows() {
+                bounds.poll().map_err(stopped)?;
+                if row.structural_node == *structural {
+                    if found.is_some() {
+                        return Err(CompositionModelContextRefusal::DuplicateDeclaration);
+                    }
+                    found = Some(row);
+                }
+            }
+            let row = found.ok_or(CompositionModelContextRefusal::MissingObject)?;
+            let SelectedExactIdentity::Object(identity) = &row.exact_identity else {
+                return Err(CompositionModelContextRefusal::MissingObject);
+            };
+            let selected = BoundedCompositionModelContext {
+                document: &row.selected_document,
+                identity,
+                node: &row.structural_node,
+            };
+            if let Some(previous) = &common {
+                if !bounded_equal_text(previous.document, selected.document, bounds)
+                    .map_err(stopped)?
+                    || !bounded_equal_effective(previous.identity, selected.identity, bounds)
+                        .map_err(stopped)?
+                    || previous.node != selected.node
+                {
+                    return Err(CompositionModelContextRefusal::ConflictingContexts);
+                }
+            } else {
+                common = Some(selected);
+            }
+        }
+        common.ok_or(CompositionModelContextRefusal::MissingObject)
+    }
+
     /// Project authenticated owner-bound model targets to one common semantic
     /// context. Every actual candidate is inspected. Equal facts collapse
     /// regardless of candidate order; missing or differing facts refuse.
@@ -125,6 +223,44 @@ impl<'p> BarePackage<'p> {
         }
         drop(ledger);
         common_rows(&rows, native, locus)
+    }
+}
+
+fn bounded_equal_text(
+    left: &str,
+    right: &str,
+    bounds: &filament_exact::Bounds,
+) -> Result<bool, filament_exact::Stop> {
+    let (mut left, mut right) = (left.bytes(), right.bytes());
+    loop {
+        bounds.poll()?;
+        match (left.next(), right.next()) {
+            (Some(a), Some(b)) if a == b => {}
+            (None, None) => return Ok(true),
+            _ => return Ok(false),
+        }
+    }
+}
+
+fn bounded_equal_effective(
+    left: &EffectiveId,
+    right: &EffectiveId,
+    bounds: &filament_exact::Bounds,
+) -> Result<bool, filament_exact::Stop> {
+    let (mut left, mut right) = (left.owner_chain().iter(), right.owner_chain().iter());
+    loop {
+        bounds.poll()?;
+        match (left.next(), right.next()) {
+            (Some(a), Some(b)) => {
+                if !bounded_equal_text(a.package(), b.package(), bounds)?
+                    || !bounded_equal_text(a.node(), b.node(), bounds)?
+                {
+                    return Ok(false);
+                }
+            }
+            (None, None) => return Ok(true),
+            _ => return Ok(false),
+        }
     }
 }
 

@@ -1427,7 +1427,6 @@ fn with_package_settlement<R>(
                 family: &family,
                 inputs: &premise_inputs,
                 operation_contract_type_aliases: &operation_contract_type_aliases,
-                composition_budget: &reference_budget,
                 invocation: invocation.as_ref(),
                 source_observation: source_observation.as_ref(),
                 streamed,
@@ -4328,8 +4327,6 @@ struct WorkInputs<'w, 'a> {
     engines: &'w Engines,
     /// The package route context retained for item-local bounded reads.
     exec: &'w EvalContext<'w>,
-    composition_budget:
-        &'w std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
     /// The admitted bytes a provider's request carries, held when a provider
     /// decides an item.
     admitted: Option<std::sync::Arc<crate::provider::AdmittedProviderPackage>>,
@@ -4534,7 +4531,8 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                             std::sync::Arc::clone(admitted),
                             crate::provider::PackageCompositionProviderInput {
                                 package: self.input.package(),
-                                budget: std::sync::Arc::clone(self.composition_budget),
+                                bounds: self.exec.bounds(),
+                                storage: self.exec.builder(),
                                 family,
                                 packages: self.binding.packages,
                                 routed,

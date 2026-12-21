@@ -19,7 +19,7 @@ use filament_contract_model::{
     CheckedTraversalBudget, NativeJoinBudget, NativeJoinLocus, ProtocolForm, SelectedExactIdentity,
     StateForm, TemporalForm,
 };
-use filament_exact::{Bounds, EffectiveId, NodeKey, StorageBudget};
+use filament_exact::{Bounds, EffectiveId, NodeKey, StorageBudget, StorageLease};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation,
@@ -372,6 +372,54 @@ impl FairnessWork for UnmeteredFairness<'_> {
     }
 }
 
+struct BoundedFairness<'a> {
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
+    lease: Option<StorageLease>,
+}
+
+impl BoundedFairness<'_> {
+    fn retain(&mut self, bytes: usize) -> Result<(), BareFairnessRefusal> {
+        let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
+        let total = self
+            .lease
+            .as_ref()
+            .map_or(0, StorageLease::bytes)
+            .saturating_add(bytes);
+        let next = self
+            .storage
+            .reserve(total)
+            .map_err(|stop| NativeRowError::stopped(stop, NativeJoinLocus {
+                source: filament_contract_model::NativeJoinLocusSource::Package,
+                form: "temporal_clause_constraints",
+            }))?;
+        self.lease = Some(next);
+        Ok(())
+    }
+}
+
+impl FairnessWork for BoundedFairness<'_> {
+    type Error = BareFairnessRefusal;
+    fn visit(&mut self) -> Result<(), Self::Error> {
+        self.bounds.poll().map_err(|stop| NativeRowError::stopped(stop, NativeJoinLocus {
+            source: filament_contract_model::NativeJoinLocusSource::Package,
+            form: "temporal_clause_constraints",
+        }).into())
+    }
+    fn items(&mut self, count: usize) -> Result<(), Self::Error> {
+        self.visit()?;
+        self.retain(count.saturating_mul(std::mem::size_of::<usize>()))
+    }
+    fn text(&mut self, value: &str) -> Result<(), Self::Error> {
+        self.visit()?;
+        self.retain(value.len())
+    }
+    fn node(&mut self, value: &CheckedNodeId) -> Result<(), Self::Error> {
+        let _ = value;
+        self.visit()
+    }
+}
+
 struct MeteredFairness<'a, 'l> {
     budget: &'a mut NativeLedger<'l>,
     locus: NativeJoinLocus,
@@ -548,6 +596,72 @@ impl<'p> BarePackage<'p> {
                         .ok_or_else(|| {
                             BareClauseRefusal::from(fault("fairness-operation-name-is-admitted"))
                         })?;
+                work.visit()?;
+                declaring.push(identity);
+                Ok(fsl_semantics::check::ClauseConstraint {
+                    constraint,
+                    context: node,
+                    operation,
+                })
+            },
+        )?;
+        Ok(BareClauseConstraints {
+            constraints,
+            declaring,
+        })
+    }
+
+    /// Read complete operation fairness facts under the caller's bounded
+    /// execution and storage owners. Kernel Stops remain typed in the
+    /// existing refusal's `Stopped` variant.
+    #[implements("FR-940-AC-74", "FR-1051-AC-43")]
+    pub fn temporal_clause_constraints_bounded<'a>(
+        &'a self,
+        declaration: &CheckedNodeId,
+        bounds: &'a Bounds,
+        storage: &'a StorageBudget,
+    ) -> Result<BareClauseConstraints<'a>, BareFairnessRefusal> {
+        let mut work = BoundedFairness {
+            bounds,
+            storage,
+            lease: None,
+        };
+        work.visit()?;
+        if self.package().node_kind(declaration)
+            != Some(CheckedNodeKind::Temporal(TemporalForm::TemporalClause))
+        {
+            return Err(BareClauseRefusal::from(fault("fairness-clause-is-admitted")).into());
+        }
+        let term = self
+            .package()
+            .term(declaration)
+            .ok_or_else(|| BareClauseRefusal::from(fault("fairness-clause-is-admitted")))?;
+        let mut keys = crate::wire_id::StructuralKeys::default();
+        let CheckedTerm::Application { arguments, .. } = term else {
+            return Err(BareClauseRefusal::from(fault("fairness-clause-is-admitted")).into());
+        };
+        let [_, _, _, _, CheckedTerm::Aggregate { members, .. }, _] = arguments.as_slice() else {
+            return Err(BareClauseRefusal::from(fault("fairness-clause-is-admitted")).into());
+        };
+        work.items(members.len())?;
+        let mut declaring = Vec::new();
+        declaring.try_reserve_exact(members.len())?;
+        let constraints = self.read_clause_fairness_with(
+            declaration,
+            term,
+            &mut work,
+            false,
+            |context, name, identity, constraint, work| {
+                let node = keys
+                    .key(context, bounds, storage)
+                    .map_err(BareClauseRefusal::from)?;
+                work.text(name)?;
+                let operation = crate::exact::identifier(name, bounds, storage)
+                    .map_err(|stop| NativeRowError::stopped(stop, NativeJoinLocus {
+                        source: filament_contract_model::NativeJoinLocusSource::Package,
+                        form: "temporal_clause_constraints",
+                    }))?
+                    .ok_or_else(|| BareClauseRefusal::from(fault("fairness-operation-name-is-admitted")))?;
                 work.visit()?;
                 declaring.push(identity);
                 Ok(fsl_semantics::check::ClauseConstraint {

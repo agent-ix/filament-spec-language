@@ -1352,6 +1352,97 @@ pub fn strongly_connected_components(
     composition_components_core(successors, &mut CompositionProvision::new(budget))
 }
 
+/// Return strongly connected components in Tarjan completion order under the
+/// caller's bounded execution and storage owners.
+#[implements("FR-1044-AC-6", "FR-1051-AC-43")]
+pub fn strongly_connected_components_bounded(
+    successors: &[Vec<usize>],
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<Vec<usize>>, BoundedCompositionGraphRefusal> {
+    let mut provision = BoundedCompositionProvision {
+        bounds,
+        storage,
+        held: None,
+    };
+    let mut components = crate::check::scc::components(successors, &mut provision).map_err(
+        |error| match error {
+            crate::check::scc::Error::Meter(refusal) => refusal,
+            crate::check::scc::Error::InvalidSuccessor { row, index, len } => {
+                CompositionGraphRefusal::IndexOutOfRange { row, index, len }.into()
+            }
+            crate::check::scc::Error::Allocation(error) => {
+                CompositionGraphRefusal::Allocation(error).into()
+            }
+        },
+    )?;
+    for component in &mut components {
+        component.sort_unstable();
+    }
+    Ok(components)
+}
+
+/// Why bounded composition graph traversal stopped or refused malformed data.
+#[derive(Debug, thiserror::Error)]
+pub enum BoundedCompositionGraphRefusal {
+    /// The caller's bounds or storage owner stopped traversal.
+    #[error("composition graph stopped: {0:?}")]
+    Stopped(Stop),
+    /// The adjacency list is malformed or a paid allocation failed.
+    #[error(transparent)]
+    Graph(#[from] CompositionGraphRefusal),
+}
+
+struct BoundedCompositionProvision<'a> {
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
+    held: Option<StorageLease>,
+}
+
+impl crate::check::scc::Meter for BoundedCompositionProvision<'_> {
+    type Error = BoundedCompositionGraphRefusal;
+
+    fn charge(
+        &mut self,
+        kind: crate::check::scc::ChargeKind,
+        amount: u128,
+        _row: Option<usize>,
+    ) -> Result<(), Self::Error> {
+        use crate::check::scc::ChargeKind;
+        match kind {
+            ChargeKind::WorkRootVisit
+            | ChargeKind::WorkAdmission
+            | ChargeKind::WorkRootLoop
+            | ChargeKind::WorkTraversal
+            | ChargeKind::WorkStack
+            | ChargeKind::WorkEdge
+            | ChargeKind::WorkOutput => {
+                let count = usize::try_from(amount).unwrap_or(usize::MAX);
+                for _ in 0..count {
+                    self.bounds.poll().map_err(BoundedCompositionGraphRefusal::Stopped)?;
+                }
+            }
+            ChargeKind::Storage => {
+                let bytes = u64::try_from(
+                    amount.saturating_mul(std::mem::size_of::<usize>() as u128),
+                )
+                .unwrap_or(u64::MAX);
+                let total = self
+                    .held
+                    .as_ref()
+                    .map_or(0, StorageLease::bytes)
+                    .saturating_add(bytes);
+                let next = self
+                    .storage
+                    .reserve(total)
+                    .map_err(BoundedCompositionGraphRefusal::Stopped)?;
+                self.held = Some(next);
+            }
+        }
+        Ok(())
+    }
+}
+
 struct CompositionProvision<'a> {
     budget: &'a mut NativeJoinBudget,
     visits: u64,

@@ -2582,7 +2582,8 @@ enum ProviderSelection<'a> {
 
 struct PackageCompositionScope<'a> {
     package: &'a fsl_package::BarePackage<'a>,
-    budget: std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
+    bounds: &'a filament_exact::Bounds,
+    storage: &'a filament_exact::StorageBudget,
 }
 
 enum CompositionScope<'a> {
@@ -2703,7 +2704,8 @@ pub(crate) fn package_composition_provider_item<'a>(
                 input.target,
                 Some(PackageCompositionScope {
                     package: input.package,
-                    budget: input.budget,
+                    bounds: input.bounds,
+                    storage: input.storage,
                 }),
             ),
         },
@@ -2713,7 +2715,8 @@ pub(crate) fn package_composition_provider_item<'a>(
 /// What [`package_composition_provider_item`] builds an item from.
 pub(crate) struct PackageCompositionProviderInput<'a> {
     pub(crate) package: &'a fsl_package::BarePackage<'a>,
-    pub(crate) budget: std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
+    pub(crate) bounds: &'a filament_exact::Bounds,
+    pub(crate) storage: &'a filament_exact::StorageBudget,
     pub(crate) family: Option<filament_checked::model::capability::DeclarationFamily>,
     pub(crate) packages: &'a ModelPackageInput,
     pub(crate) routed: Option<RequirementItem>,
@@ -3717,7 +3720,7 @@ fn finish_supported(
             ProviderVerdict::Mismatch(claimed) if composition_scope.is_some() => {
                 if let Some(scope) = composition_scope {
                     use fsl_replay::settle::mismatch::{
-                        settle_package_interface_mismatch, settle_source_interface_mismatch,
+                        settle_package_interface_mismatch_bounded, settle_source_interface_mismatch,
                         MismatchSettlementRefusal,
                     };
                     let mut native_denial = None;
@@ -3733,29 +3736,26 @@ fn finish_supported(
                             )
                         }
                         CompositionScope::Admitted(scope, claim) => {
-                            let mut ledger = scope.budget.lock().map_err(|_| {
-                                crate::analyze::AnalyzeRefusal::InterfaceMismatchLedger
-                            })?;
-                            let result = settle_package_interface_mismatch(
+                            let result = settle_package_interface_mismatch_bounded(
                                 index,
                                 engine.id().clone(),
                                 scope.package,
                                 &claim,
                                 &claimed,
-                                &mut ledger,
+                                scope.bounds,
+                                scope.storage,
                                 output,
                             );
                             if let Err(MismatchSettlementRefusal::Package(
                                 fsl_replay::settle::mismatch::PackageMismatchRefusal::Stopped(stop),
                             )) = &result
                             {
-                                let locus = filament_contract_model::NativeJoinLocus {
-                                    source: filament_contract_model::NativeJoinLocusSource::Package,
-                                    form: "interface-mismatch",
-                                };
                                 native_denial = Some(fsl_package_base::NativeRowError::stopped(
                                     stop.clone(),
-                                    locus,
+                                    filament_contract_model::NativeJoinLocus {
+                                        source: filament_contract_model::NativeJoinLocusSource::Package,
+                                        form: "interface-mismatch",
+                                    },
                                 ));
                             }
                             result

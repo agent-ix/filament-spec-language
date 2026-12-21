@@ -127,14 +127,13 @@ enum StateSelection {
 /// The output stage's own bound on the nodes it projects into one result. It
 /// is a count of the output stage, not a share of evaluation work, and no
 /// request setting raises it.
-pub(super) const OUTPUT_WORK_UNITS: u64 = 1_000_000;
+pub(super) const OUTPUT_PROJECTED_NODES: u64 = 1_000_000;
 
 /// The owner of one result's output: the projected nodes the output stage
-/// admits and the canonical bytes `emit.output_bytes` admits.
-pub(super) fn output_owner(output_bytes: u64) -> fsl_foundation::budget::OutputAdmission {
+/// admits. Canonical bytes use the route's storage owner.
+pub(super) fn output_owner() -> fsl_foundation::budget::OutputAdmission {
     fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: OUTPUT_WORK_UNITS,
-        output_bytes,
+        projected_nodes: OUTPUT_PROJECTED_NODES,
     })
 }
 
@@ -2178,11 +2177,17 @@ fn execute_inner(
             if let Some(outcome) =
                 fsl_replay::spine::relationship_call_outcome(admission, &producer)
             {
+                let output_bounds = route_bounds(call.accounting, execution_cancel);
+                let output_context = fsl_replay_spine::route::route_ctx(
+                    &output_bounds,
+                    filament_eval::StorageLimits::default(),
+                );
                 let mut result = output::spine_run_result_for_package(
                     &selection,
                     &call.function,
                     outcome,
                     Some(output_owner(emit_output_bytes)),
+                    &output_context,
                 )?;
                 result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
                 return Ok(result);
@@ -2253,12 +2258,18 @@ fn execute_inner(
     } else {
         None
     };
+    let output_bounds = route_bounds(call.accounting, execution_cancel);
+    let output_context = fsl_replay_spine::route::route_ctx(
+        &output_bounds,
+        filament_eval::StorageLimits::default(),
+    );
     let mut result = output::spine_run_result_for_package_with_items(
         &selection,
         &call.function,
         outcome,
         settled,
         Some(output_owner(emit_output_bytes)),
+        &output_context,
     )?;
     result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
     Ok(result)

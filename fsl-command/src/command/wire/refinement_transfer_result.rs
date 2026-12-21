@@ -9,6 +9,7 @@
 //! type.
 
 use filament_exact::NodeKey;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_foundation::node_wire::{node_key_from_json, node_key_to_json};
 use fsl_foundation::wire_format::WireFormat;
 use fsl_replay::planner::StepForStep;
@@ -147,6 +148,9 @@ pub enum BoundedWireError {
     /// The bounded node projection stopped.
     #[error("bounded wire conversion stopped")]
     Stopped(filament_exact::Stop),
+    /// The request's projected-node ceiling was reached.
+    #[error("projected-node output limit reached")]
+    ProjectedNodes(OutputAdmissionFailure),
     /// The private DTO could not be encoded as JSON.
     #[error("wire DTO could not be encoded: {0}")]
     Json(#[from] serde_json::Error),
@@ -181,8 +185,12 @@ impl RefinementTransferDocument {
     pub fn to_json_bounded(
         &self,
         bounds: &filament_exact::Bounds,
+        output: &mut OutputAdmission,
         storage: &filament_exact::StorageBudget,
     ) -> Result<serde_json::Value, BoundedWireError> {
+        output
+            .admit_projected_nodes(1)
+            .map_err(BoundedWireError::ProjectedNodes)?;
         let node = node_key_to_json(&self.refinement_transfer.refinement.node, bounds, storage)
             .map_err(BoundedWireError::Stopped)?;
         serde_json::to_value(RefinementTransferDto {

@@ -78,7 +78,7 @@ pub use fsl_package_read::checked_views;
 pub use fsl_package_read::clock_authority::{ClockDeclarationTableError, ClockDeclarations};
 #[cfg(feature = "std")]
 pub use fsl_package_read::composition_context::{
-    CompositionModelContext, CompositionModelContextRefusal,
+    BoundedCompositionModelContext, CompositionModelContext, CompositionModelContextRefusal,
 };
 #[cfg(feature = "std")]
 pub use fsl_package_read::composition_view::{

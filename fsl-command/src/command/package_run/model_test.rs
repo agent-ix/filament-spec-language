@@ -315,8 +315,8 @@ pub(super) fn execute(
                 format: fsl_replay::spine::Label::new(),
                 model_based_test: result,
             },
-        )
-        .map_err(RunCause::Output)?,
+            &ctx,
+        )?,
         outcome: None,
         requirements: None,
         sources: crate::Sources::default(),

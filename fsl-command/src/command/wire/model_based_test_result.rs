@@ -17,6 +17,7 @@ use fsl_eval::simulation::model::{
     ModelOperationCoverageEntry,
 };
 use fsl_foundation::node_wire::node_key_to_json;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 pub use fsl_foundation::node_wire::WireNodeId;
 use fsl_foundation::serde_object::{omitted_not_null, required_nullable as nullable};
 use fsl_foundation::wire_format::WireFormat;
@@ -53,6 +54,9 @@ pub enum BoundedModelResultWriteError {
     /// A node-key projection stopped under the supplied execution context.
     #[error("bounded result projection stopped")]
     Stopped(filament_exact::Stop),
+    /// The request's projected-node ceiling was reached.
+    #[error("projected-node output limit reached")]
+    ProjectedNodes(OutputAdmissionFailure),
     /// A plain JSON member could not be encoded.
     #[error("result member could not be encoded: {0}")]
     Json(#[from] serde_json::Error),
@@ -65,6 +69,7 @@ impl ModelBasedTestDocument {
     pub fn to_json_bounded(
         &self,
         bounds: &filament_exact::Bounds,
+        output: &mut OutputAdmission,
         storage: &filament_exact::StorageBudget,
     ) -> Result<serde_json::Value, BoundedModelResultWriteError> {
         let record = &self.model_based_test;
@@ -77,12 +82,12 @@ impl ModelBasedTestDocument {
         );
         body.insert(
             "clause".to_owned(),
-            project_node(&record.clause, bounds, storage)?,
+            project_node(&record.clause, bounds, output, storage)?,
         );
         body.insert("profile".to_owned(), json(&record.profile)?);
         body.insert("result".to_owned(), json(&record.result)?);
         if let Some(cause) = &record.cause {
-            body.insert("cause".to_owned(), cause_json(cause, bounds, storage)?);
+            body.insert("cause".to_owned(), cause_json(cause, bounds, output, storage)?);
         }
         if let Some(diagnostic) = &record.diagnostic {
             body.insert("diagnostic".to_owned(), json(diagnostic)?);
@@ -90,7 +95,7 @@ impl ModelBasedTestDocument {
         if let Some(counterexample) = &record.counterexample {
             body.insert(
                 "counterexample".to_owned(),
-                counterexample_json(counterexample, bounds, storage)?,
+                counterexample_json(counterexample, bounds, output, storage)?,
             );
         }
         if let Some(retained) = &record.retained {
@@ -101,7 +106,7 @@ impl ModelBasedTestDocument {
         body.insert("limits".to_owned(), json(&record.limits)?);
         body.insert(
             "provenance".to_owned(),
-            provenance_json(&record.provenance, bounds, storage)?,
+            provenance_json(&record.provenance, bounds, output, storage)?,
         );
         body.insert(
             "partitions".to_owned(),
@@ -109,7 +114,7 @@ impl ModelBasedTestDocument {
                 record
                     .partitions
                     .iter()
-                    .map(|partition| partition_json(partition, bounds, storage))
+                    .map(|partition| partition_json(partition, bounds, output, storage))
                     .collect::<Result<_, _>>()?,
             ),
         );
@@ -138,20 +143,34 @@ fn json<T: Serialize>(value: &T) -> Result<serde_json::Value, BoundedModelResult
 fn project_node(
     node: &WireNodeId,
     bounds: &filament_exact::Bounds,
+    output: &mut OutputAdmission,
     storage: &filament_exact::StorageBudget,
 ) -> Result<serde_json::Value, BoundedModelResultWriteError> {
-    node_key_to_json(&node.0, bounds, storage).map_err(BoundedModelResultWriteError::Stopped)
+    project_node_key(&node.0, bounds, output, storage)
+}
+
+fn project_node_key(
+    node: &filament_exact::NodeKey,
+    bounds: &filament_exact::Bounds,
+    output: &mut OutputAdmission,
+    storage: &filament_exact::StorageBudget,
+) -> Result<serde_json::Value, BoundedModelResultWriteError> {
+    output
+        .admit_projected_nodes(1)
+        .map_err(BoundedModelResultWriteError::ProjectedNodes)?;
+    node_key_to_json(node, bounds, storage).map_err(BoundedModelResultWriteError::Stopped)
 }
 
 fn cause_json(
     cause: &Cause,
     bounds: &filament_exact::Bounds,
+    output: &mut OutputAdmission,
     storage: &filament_exact::StorageBudget,
 ) -> Result<serde_json::Value, BoundedModelResultWriteError> {
     match cause {
         Cause::UndefinedEvaluation { at, cause } => Ok(serde_json::json!({
             "type": "undefined-evaluation",
-            "where": { "locus": locus_json(&at.locus, bounds, storage)? },
+            "where": { "locus": locus_json(&at.locus, bounds, output, storage)? },
             "cause": cause,
         })),
         _ => json(cause),
@@ -161,11 +180,11 @@ fn cause_json(
 fn locus_json(
     locus: &DocumentLocus,
     bounds: &filament_exact::Bounds,
+    output: &mut OutputAdmission,
     storage: &filament_exact::StorageBudget,
 ) -> Result<serde_json::Value, BoundedModelResultWriteError> {
     Ok(serde_json::json!({
-        "node": node_key_to_json(&locus.node.0, bounds, storage)
-            .map_err(BoundedModelResultWriteError::Stopped)?,
+        "node": project_node_key(&locus.node.0, bounds, output, storage)?,
         "occurrence": json(&locus.occurrence)?,
     }))
 }
@@ -173,6 +192,7 @@ fn locus_json(
 fn counterexample_json(
     counterexample: &Counterexample,
     bounds: &filament_exact::Bounds,
+    output: &mut OutputAdmission,
     storage: &filament_exact::StorageBudget,
 ) -> Result<serde_json::Value, BoundedModelResultWriteError> {
     match counterexample {
@@ -182,7 +202,7 @@ fn counterexample_json(
                 .iter()
                 .map(|assigned| {
                     Ok(serde_json::json!({
-                        "parameter": project_node(&assigned.parameter, bounds, storage)?,
+                        "parameter": project_node(&assigned.parameter, bounds, output, storage)?,
                         "value": assigned.value,
                     }))
                 })
@@ -191,7 +211,7 @@ fn counterexample_json(
         }
         Counterexample::Trace(trace) => Ok(trace.0.clone()),
         Counterexample::Contract(document) => {
-            contract_counterexample_json(document, bounds, storage)
+            contract_counterexample_json(document, bounds, output, storage)
         }
     }
 }
@@ -199,6 +219,7 @@ fn counterexample_json(
 fn contract_counterexample_json(
     document: &ContractCounterexampleDocument,
     bounds: &filament_exact::Bounds,
+    output: &mut OutputAdmission,
     storage: &filament_exact::StorageBudget,
 ) -> Result<serde_json::Value, BoundedModelResultWriteError> {
     let executions = document
@@ -209,8 +230,7 @@ fn contract_counterexample_json(
             value.insert(
                 "operation".to_owned(),
                 match &execution.operation {
-                    Some(node) => node_key_to_json(&node.0, bounds, storage)
-                        .map_err(BoundedModelResultWriteError::Stopped)?,
+                    Some(node) => project_node_key(&node.0, bounds, output, storage)?,
                     None => serde_json::Value::Null,
                 },
             );
@@ -234,7 +254,7 @@ fn contract_counterexample_json(
     Ok(serde_json::json!({
         "type": document.kind,
         "obligation": document.obligation,
-        "violated": locus_json(&document.violated, bounds, storage)?,
+        "violated": locus_json(&document.violated, bounds, output, storage)?,
         "bound": document.bound,
         "executions": executions,
     }))
@@ -243,6 +263,7 @@ fn contract_counterexample_json(
 fn provenance_json(
     provenance: &Provenance,
     bounds: &filament_exact::Bounds,
+    output: &mut OutputAdmission,
     storage: &filament_exact::StorageBudget,
 ) -> Result<serde_json::Value, BoundedModelResultWriteError> {
     let roots = provenance
@@ -250,7 +271,7 @@ fn provenance_json(
         .iter()
         .map(|entry| {
             Ok(serde_json::json!({
-                "root": root_json(&entry.root, bounds, storage)?,
+                "root": root_json(&entry.root, bounds, output, storage)?,
                 "measures": entry.measures,
                 "values": entry.values,
             }))
@@ -272,10 +293,11 @@ fn provenance_json(
 fn root_json(
     root: &Root,
     bounds: &filament_exact::Bounds,
+    output: &mut OutputAdmission,
     storage: &filament_exact::StorageBudget,
 ) -> Result<serde_json::Value, BoundedModelResultWriteError> {
     Ok(serde_json::json!({
-        "node": project_node(&root.node, bounds, storage)?,
+        "node": project_node(&root.node, bounds, output, storage)?,
         "path": root.path,
     }))
 }
@@ -283,6 +305,7 @@ fn root_json(
 fn partition_json(
     partition: &Partition,
     bounds: &filament_exact::Bounds,
+    output: &mut OutputAdmission,
     storage: &filament_exact::StorageBudget,
 ) -> Result<serde_json::Value, BoundedModelResultWriteError> {
     let mut value = match partition {
@@ -292,7 +315,7 @@ fn partition_json(
             value,
             first_case,
         } => serde_json::json!({
-            "status": "covered", "root": root_json(root, bounds, storage)?,
+            "status": "covered", "root": root_json(root, bounds, output, storage)?,
             "kind": kind, "value": value, "first_case": first_case,
         }),
         Partition::Refused {
@@ -301,7 +324,7 @@ fn partition_json(
             value,
             first_case,
         } => serde_json::json!({
-            "status": "refused", "root": root_json(root, bounds, storage)?,
+            "status": "refused", "root": root_json(root, bounds, output, storage)?,
             "kind": kind, "value": value, "first_case": first_case,
         }),
         Partition::Uncovered {
@@ -313,7 +336,7 @@ fn partition_json(
             stopped_by,
         } => {
             serde_json::json!({
-                "status": "uncovered", "root": root_json(root, bounds, storage)?,
+                "status": "uncovered", "root": root_json(root, bounds, output, storage)?,
                 "kind": kind, "value": value, "reason": reason,
                 "bounds": limits, "stopped_by": stopped_by,
             })

@@ -128,7 +128,8 @@ pub use clock_order::{
     clock_part_order, sort_clock_constraints, ClockConstraintOrder, ClockStepOrder, SlotMaximum,
 };
 pub use composition::{
-    composition_components, strongly_connected_components, CheckedComponent, CheckedComposition,
+    composition_components, strongly_connected_components, strongly_connected_components_bounded,
+    BoundedCompositionGraphRefusal, CheckedComponent, CheckedComposition,
     ClauseRef, ComponentGuaranteeKey, ComponentPackages, ComponentSubject, CompositionClauseFacts,
     CompositionCycle, CompositionGraphErrorCode, CompositionGraphRefusal, CompositionGuarantee,
     CompositionItem, CompositionName, CompositionPremise, CompositionRefusal, CompositionSlot,
