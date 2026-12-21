@@ -142,7 +142,7 @@ fn assert_long_run_dense_limit(name: &str) {
     let rows = 1_u64 << bits.len();
     let dense_bytes = rows * (rows + 1) * std::mem::size_of::<Q>() as u64;
     let bound = dense_bytes / 2;
-    let item = ItemExec::new(
+    let mut item = ItemExec::new(
         fsl_replay_spine::route::route_ctx(
             root.bounds(),
             filament_eval::StorageLimits {
@@ -155,7 +155,7 @@ fn assert_long_run_dense_limit(name: &str) {
     let ProbBuild::Built(product) = build_product_with_key_budget(
         product_request,
         IdentityLimits::default(),
-        &item,
+        &mut item,
         &cancel,
         crate::prob_world::native_operations::NativeProbabilityOperations,
     )

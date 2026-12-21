@@ -86,7 +86,6 @@ pub(super) fn value_row(
     state: ProbStateId,
     value: &Rational,
     candidate: &mut CandidateBudget<'_, '_>,
-    exec: &ItemExec<'_>,
 ) -> Result<ExactProbabilityValue, ProbabilityDocumentError> {
     let key = key(product, state)?;
     candidate.reserve(
@@ -96,7 +95,7 @@ pub(super) fn value_row(
     )?;
     Ok(ExactProbabilityValue {
         state: key.clone(),
-        value: crate::analyze::exact::arithmetic::owned_copy(exec, value)
+        value: crate::analyze::exact::arithmetic::owned_copy(candidate.item(), value)
             .map_err(arithmetic_error)?,
     })
 }
@@ -109,13 +108,11 @@ pub(super) fn document(
     parts: &[(&ProbProduct, &LongRunResult)],
     fairness: Vec<FairnessRecord>,
     candidate: &mut CandidateBudget<'_, '_>,
-    exec: &ItemExec<'_>,
     mut action: impl FnMut(
         usize,
         ProbStateId,
         &crate::exact_probabilistic::ProductAction,
         &mut CandidateBudget<'_, '_>,
-        &fsl_eval::context::EvalContext<'_>,
     ) -> Result<fsl_replay::ProductAction, ProbabilityDocumentError>,
 ) -> Result<GeneralLongRunDocument, ProbabilityDocumentError> {
     let Subject {
@@ -149,7 +146,7 @@ pub(super) fn document(
             let ExtRational::Finite(value) = &solution.values[state.index()] else {
                 return Err(ProbabilityDocumentError::Malformed);
             };
-            let row = value_row(product, state, value, candidate, exec)?;
+            let row = value_row(product, state, value, candidate)?;
             if product
                 .labels
                 .get(state.index())
@@ -166,7 +163,7 @@ pub(super) fn document(
             .as_deref()
             .ok_or(ProbabilityDocumentError::Malformed)?;
         for (component, pair) in solution.components.iter().zip(&solution.gain_bias) {
-            if bounded_compare(&component.rho, &pair.gain, exec)? != std::cmp::Ordering::Equal
+            if bounded_compare(&component.rho, &pair.gain, candidate.item())? != std::cmp::Ordering::Equal
                 || component.states.len() != pair.bias.len()
             {
                 return Err(ProbabilityDocumentError::Malformed);
@@ -179,17 +176,17 @@ pub(super) fn document(
                     commits = false;
                     break;
                 };
-                if bounded_compare(value, &component.rho, exec)? != std::cmp::Ordering::Equal {
+                if bounded_compare(value, &component.rho, candidate.item())? != std::cmp::Ordering::Equal {
                     commits = false;
                     break;
                 }
             }
             for (state, value) in &pair.bias {
-                bias.push(value_row(product, *state, value, candidate, exec)?);
+                bias.push(value_row(product, *state, value, candidate)?);
             }
-            sort(&mut bias, |row| &row.state, exec.cancel())?;
+            sort(&mut bias, |row| &row.state, candidate.item().cancel())?;
             let anchor = crate::analyze::exact::arithmetic::owned_copy(
-                exec,
+                candidate.item(),
                 &bias
                     .first()
                     .ok_or(ProbabilityDocumentError::Malformed)?
@@ -199,14 +196,14 @@ pub(super) fn document(
             for row in &mut bias {
                 candidate
                     .reserve(rational_bytes(&row.value).saturating_add(rational_bytes(&anchor)))?;
-                row.value = bounded_subtract(&row.value, &anchor, exec)?;
+                row.value = bounded_subtract(&row.value, &anchor, candidate.item())?;
             }
             for state in &component.states {
                 let slot = committed
                     .get_mut(state.index())
                     .ok_or(ProbabilityDocumentError::Malformed)?;
                 *slot = commits;
-                let choice = selected_action(product, *state, selected, exec)?;
+                let choice = selected_action(product, *state, selected, candidate.item())?;
                 let state_key = key(product, *state)?;
                 candidate.reserve(
                     std::mem::size_of::<LongRunPolicyRow>() + state_key.as_bytes().len(),
@@ -218,11 +215,10 @@ pub(super) fn document(
                         *state,
                         &choice,
                         candidate,
-                        &exec.ctx(),
                     )?),
                 });
             }
-            sort(&mut core, |row| &row.state, exec.cancel())?;
+            sort(&mut core, |row| &row.state, candidate.item().cancel())?;
             candidate.reserve(
                 std::mem::size_of::<LongRunProbabilityComponent>()
                     .saturating_add(rational_bytes(&component.rho))
@@ -238,9 +234,9 @@ pub(super) fn document(
             )?;
             components.push(LongRunProbabilityComponent {
                 zero_weight: None,
-                value: crate::analyze::exact::arithmetic::owned_copy(exec, &component.rho)
+                value: crate::analyze::exact::arithmetic::owned_copy(candidate.item(), &component.rho)
                     .map_err(arithmetic_error)?,
-                gain: crate::analyze::exact::arithmetic::owned_copy(exec, &pair.gain)
+                gain: crate::analyze::exact::arithmetic::owned_copy(candidate.item(), &pair.gain)
                     .map_err(arithmetic_error)?,
                 bias,
                 policy: Some(core),
@@ -253,12 +249,12 @@ pub(super) fn document(
         // The original rank owner is shared with the reset family. It proves
         // proper selected routing through positive-support distance, without
         // requiring every random outcome to decrease at each step.
-        let ranks = ranks(product, selected, &committed, candidate, exec)?;
+        let ranks = ranks(product, selected, &committed, candidate)?;
         for state in product.ids() {
             if committed[state.index()] || product.decided.iter().any(|(at, _)| *at == state) {
                 continue;
             }
-            let choice = selected_action(product, state, selected, exec)?;
+            let choice = selected_action(product, state, selected, candidate.item())?;
             let state_key = key(product, state)?;
             candidate.reserve(
                 std::mem::size_of::<LongRunPolicyRow>()
@@ -276,16 +272,15 @@ pub(super) fn document(
                     state,
                     &choice,
                     candidate,
-                    &exec.ctx(),
                 )?),
             });
         }
     }
-    sort(&mut values, |row| &row.state, exec.cancel())?;
-    sort(&mut predicate_states, |row| row, exec.cancel())?;
-    sort(&mut ranking, |row| &row.0, exec.cancel())?;
-    sort(&mut policy, |row| &row.state, exec.cancel())?;
-    sort(&mut components, |row| &row.bias[0].state, exec.cancel())?;
+    sort(&mut values, |row| &row.state, candidate.item().cancel())?;
+    sort(&mut predicate_states, |row| row, candidate.item().cancel())?;
+    sort(&mut ranking, |row| &row.0, candidate.item().cancel())?;
+    sort(&mut policy, |row| &row.state, candidate.item().cancel())?;
+    sort(&mut components, |row| &row.bias[0].state, candidate.item().cancel())?;
     Ok(GeneralLongRunDocument {
         certificate: LongRunProbabilityDocument {
             identity,

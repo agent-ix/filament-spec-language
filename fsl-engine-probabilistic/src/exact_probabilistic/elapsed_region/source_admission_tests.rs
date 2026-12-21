@@ -52,7 +52,7 @@ pub(super) fn run_scenario<'model, S: Scenario<'model>>(name: &str, scenario: &m
 /// The system of `request`, admitted under `item`.
 fn admitted<'model>(
     request: ModelSimulationRequest<'model>,
-    item: &ItemExec<'_>,
+    item: &mut ItemExec<'_>,
 ) -> ModelSystem<'model> {
     crate::exact_probabilistic::admit_in_scope(request, item, item.cancel())
         .expect("the system admits")

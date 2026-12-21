@@ -10,14 +10,13 @@ use fsl_replay::{
 
 #[implements("FR-196-AC-15", "FR-204-AC-46", "FSpec-FR-725-AC-15")]
 #[implements("FR-204-AC-45")]
-fn denominator<'item: 'exec, 'exec>(
+fn denominator(
     part: &mut ConditionalPart,
     identity: fsl_package_base::ObligationIdentity,
     timed: &TimedSystem<'_, '_>,
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
-    candidate: &mut CandidateBudget<'item, 'exec>,
-    exec: &'item ItemExec<'exec>,
+    candidate: &mut CandidateBudget<'_, '_>,
 ) -> Result<ProbabilityCertificateDocument, Failure> {
     let count = part.post.states.len();
     candidate.reserve(count.saturating_mul(std::mem::size_of::<Option<Rational>>()))?;
@@ -30,7 +29,7 @@ fn denominator<'item: 'exec, 'exec>(
         candidate.poll()?;
         let active = part.source.active(state(&part.source.product, original)?);
         if active || !part.can_activate[original] {
-            terminal[at] = Some(match if active { exec.one() } else { exec.zero() } {
+            terminal[at] = Some(match if active { candidate.item().one() } else { candidate.item().zero() } {
                 Ok(value) => value,
                 Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
                     return Err(Failure::Numerical(UnboundedError::Stopped(Stopped(record))))
@@ -59,7 +58,7 @@ fn denominator<'item: 'exec, 'exec>(
         &terminal,
         UnboundedObjective::Min,
         limits,
-        exec,
+        candidate.item(),
     );
     let solved = match solved {
         Ok(solved) => solved,
@@ -74,7 +73,6 @@ fn denominator<'item: 'exec, 'exec>(
         &committed,
         |state| part.can_activate[part.original[state.index()]],
         candidate,
-        exec,
     );
     part.post.decided = decided;
     let ranks = ranks?;
@@ -89,7 +87,7 @@ fn denominator<'item: 'exec, 'exec>(
         let ExtRational::Finite(value) = &solved.values[at.index()] else {
             return Err(ProbabilityDocumentError::Malformed.into());
         };
-        let row = document::value_row(&part.post, at, value, candidate, exec)?;
+        let row = document::value_row(&part.post, at, value, candidate)?;
         candidate.reserve(
             row.state.as_bytes().len() + std::mem::size_of::<(ProbabilityProductKey, u64)>(),
         )?;
@@ -103,9 +101,9 @@ fn denominator<'item: 'exec, 'exec>(
         ));
         values.push(row);
     }
-    sort(&mut targets, |key| key, exec.cancel())?;
-    sort(&mut values, |row| &row.state, exec.cancel())?;
-    sort(&mut ranking, |(key, _)| key, exec.cancel())?;
+    sort(&mut targets, |key| key, candidate.item().cancel())?;
+    sort(&mut values, |row| &row.state, candidate.item().cancel())?;
+    sort(&mut ranking, |(key, _)| key, candidate.item().cancel())?;
     Ok(ProbabilityCertificateDocument {
         cyclic_dtmc: true,
         identity,
@@ -134,7 +132,7 @@ fn denominator<'item: 'exec, 'exec>(
 #[implements("FR-196-AC-15", "FR-204-AC-46", "FSpec-FR-725-AC-15")]
 #[implements("FSpec-FR-421-AC-19")]
 #[implements("FR-204-AC-45")]
-pub(super) fn prepare<'item: 'exec, 'exec>(
+pub(super) fn prepare(
     originals: Vec<(kernel::Source, Option<ObjectReference>, ObjectReference)>,
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -142,8 +140,7 @@ pub(super) fn prepare<'item: 'exec, 'exec>(
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
     document_limits: ProbabilityDocumentLimits,
-    candidate: &mut CandidateBudget<'item, 'exec>,
-    exec: &'item ItemExec<'exec>,
+    candidate: &mut CandidateBudget<'_, '_>,
     accounting: &mut accounting::Capture,
 ) -> Result<(Vec<ConditionalPart>, GeneralLongRunDocument), Failure> {
     let identity = crate::engine_kernel::claim_identity::claim_identity(claim)
@@ -169,7 +166,7 @@ pub(super) fn prepare<'item: 'exec, 'exec>(
             grid,
             limits,
             candidate,
-            exec,
+            candidate.item(),
             objective,
             accounting,
         )?;
@@ -200,7 +197,7 @@ pub(super) fn prepare<'item: 'exec, 'exec>(
             grid,
             limits,
             candidate,
-            exec,
+            candidate.item(),
         )?;
         for (_, _, root) in &part.source.product.initial {
             candidate.poll()?;
@@ -225,7 +222,7 @@ pub(super) fn prepare<'item: 'exec, 'exec>(
             else {
                 return Err(ProbabilityDocumentError::Malformed.into());
             };
-            let quotient = exec
+            let quotient = candidate.item()
                 .div(numerator, &probability.value)?
                 .ok_or(ProbabilityDocumentError::Malformed)?;
             if quotient.max_part_bits() > limits.max_rational_bits {
@@ -237,7 +234,7 @@ pub(super) fn prepare<'item: 'exec, 'exec>(
             )?;
             part.roots.push((
                 *root,
-                crate::analyze::exact::arithmetic::owned_copy(exec, &quotient)?,
+                crate::analyze::exact::arithmetic::owned_copy(candidate.item(), &quotient)?,
             ));
         }
         if let Some(merged) = &mut denominator_document {
@@ -249,7 +246,7 @@ pub(super) fn prepare<'item: 'exec, 'exec>(
         }
         parts.push(part);
     }
-    let fairness = fairness_records::fair_records(system, claim, document_limits, exec)?;
+    let fairness = fairness_records::fair_records(system, claim, document_limits, candidate.item_mut())?;
     let subject = || document::Subject {
         identity: identity.clone(),
         claim,
@@ -262,8 +259,7 @@ pub(super) fn prepare<'item: 'exec, 'exec>(
         &[],
         fairness.clone(),
         candidate,
-        exec,
-        |_, _, _, _, _| Err(ProbabilityDocumentError::Malformed),
+        |_, _, _, _| Err(ProbabilityDocumentError::Malformed),
     )?;
     for part in &parts {
         for at in part.post.ids() {
@@ -283,19 +279,18 @@ pub(super) fn prepare<'item: 'exec, 'exec>(
                 *root,
                 value,
                 candidate,
-                exec,
             )?);
         }
     }
     sort(
         &mut outer.certificate.predicate_states,
         |key| key,
-        exec.cancel(),
+        candidate.item().cancel(),
     )?;
     sort(
         &mut outer.certificate.values,
         |row| &row.state,
-        exec.cancel(),
+        candidate.item().cancel(),
     )?;
     if parts.iter().all(|part| part.roots.is_empty()) {
         outer.conditional = Some(ProbabilityConditional::Vacuous);
@@ -313,8 +308,7 @@ pub(super) fn prepare<'item: 'exec, 'exec>(
         &borrowed,
         fairness,
         candidate,
-        exec,
-        |part, state, choice, candidate, exec| {
+        |part, state, choice, candidate| {
             action(
                 system,
                 &parts[part].source,
@@ -324,24 +318,23 @@ pub(super) fn prepare<'item: 'exec, 'exec>(
                 )?,
                 choice,
                 candidate,
-                exec,
             )
         },
     )?;
     let mut denominator = denominator_document.ok_or(ProbabilityDocumentError::Malformed)?;
-    sort(&mut denominator.targets, |key| key, exec.cancel())?;
-    sort(&mut denominator.values, |row| &row.state, exec.cancel())?;
-    sort(&mut denominator.ranking, |(key, _)| key, exec.cancel())?;
+    sort(&mut denominator.targets, |key| key, candidate.item().cancel())?;
+    sort(&mut denominator.values, |row| &row.state, candidate.item().cancel())?;
+    sort(&mut denominator.ranking, |(key, _)| key, candidate.item().cancel())?;
     outer.conditional = Some(ProbabilityConditional::Ratio {
         numerator: write_general_long_run_probability_certificate(
             &numerator,
             document_limits,
-            exec.cancel(),
+            candidate.item().cancel(),
         )?,
         denominator: fsl_replay::write_general_activation_probability_certificate(
             &denominator,
             document_limits,
-            exec.cancel(),
+            candidate.item().cancel(),
         )?,
     });
     Ok((parts, outer))
