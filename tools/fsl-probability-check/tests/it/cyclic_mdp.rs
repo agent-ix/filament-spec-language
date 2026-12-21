@@ -3,6 +3,7 @@
 use super::bounded::{
     alter_keys, document, mutate, request_with, request_with_mode, run, swap_source,
 };
+use filament_exact::Stop;
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -38,7 +39,7 @@ fn source(a: &str, b: &str, op: &str, threshold: &str, target: &str) -> String {
 /// the cheaper retry action that invalidates a forged bound.
 #[trace("TC-3151", "FSpec-FR-411-AC-8", "FSpec-FR-412-AC-5", "FR-201-AC-67")]
 #[test]
-fn a_partial_mdp_reward_lower_checks_every_enabled_action() {
+fn a_partial_mdp_reward_lower_checks_every_enabled_action() -> Result<(), Stop> {
     let source = source("0: 1, 1: 1", "0: 1, 1: 1", ">=", "1.5", "m.delivered")
         .replace(
             "probability >= 1.5 [ eventually holds(m.delivered) ]",
@@ -55,6 +56,7 @@ fn a_partial_mdp_reward_lower_checks_every_enabled_action() {
     let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = &settlement else {
         panic!("a partial reward lower settles terminal: {settlement:?}");
     };
+    let expected = super::fixture_rational(2, 1)?;
     let comparison = match record.value() {
         fsl_replay::TerminalValue::Proved {
             basis:
@@ -67,7 +69,7 @@ fn a_partial_mdp_reward_lower_checks_every_enabled_action() {
             certification: fsl_replay::Certification::Certified,
         } => Some(super::fixture_compare_rationals(
             lower.value(),
-            &super::fixture_rational(2, 1),
+            &expected,
         )),
         _ => None,
     };
@@ -132,6 +134,7 @@ fn a_partial_mdp_reward_lower_checks_every_enabled_action() {
         assert_eq!(output["rule"], "inequality-fails", "{output}");
         assert_eq!(output["at"]["product_key"], initial, "{output}");
     }
+    Ok(())
 }
 
 fn proof(source: &str) -> Value {

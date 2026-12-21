@@ -6,6 +6,7 @@
 //! model, as the other suites of this binary produce theirs.
 
 use super::bounded::{document, key, mutate, replace_source, request_with, run};
+use filament_exact::Stop;
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -300,7 +301,7 @@ fn measure_bounds_are_checked_over_a_prefix(one_state: ExactProbLimits) {
 /// certificates the checker accepts.
 #[trace("TC-2065", "FR-201-AC-51")]
 #[test]
-fn value_bounds_certificates_are_accepted() {
+fn value_bounds_certificates_are_accepted() -> Result<(), Stop> {
     let source = likely(
         "inf",
         "Even",
@@ -330,6 +331,7 @@ fn value_bounds_certificates_are_accepted() {
     let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = settlement else {
         panic!("partial evidence settles with a terminal record: {settlement:?}");
     };
+    let one = super::fixture_rational(1, 1)?;
     let comparison = match record.value() {
         fsl_replay::TerminalValue::Proved {
             basis:
@@ -341,7 +343,7 @@ fn value_bounds_certificates_are_accepted() {
             ..
         } => Some(super::fixture_compare_rationals(
             value.value(),
-            &super::fixture_rational(1, 1),
+            &one,
         )),
         _ => None,
     };
@@ -381,6 +383,7 @@ fn value_bounds_certificates_are_accepted() {
     let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = shifted_settlement else {
         panic!("partial shifted proof settles: {shifted_settlement:?}");
     };
+    let three_fifths = super::fixture_rational(3, 5)?;
     let comparison = match record.value() {
         fsl_replay::TerminalValue::Proved {
             basis:
@@ -392,7 +395,7 @@ fn value_bounds_certificates_are_accepted() {
             ..
         } => Some(super::fixture_compare_rationals(
             value.value(),
-            &super::fixture_rational(3, 5),
+            &three_fifths,
         )),
         _ => None,
     };
@@ -403,6 +406,7 @@ fn value_bounds_certificates_are_accepted() {
         ),
         "the shifted partial proof has the expected upper bound; comparison: {comparison:?}; record: {record:?}"
     );
+    Ok(())
 }
 
 /// A finite-horizon quantile over every scheduler: its certificate is

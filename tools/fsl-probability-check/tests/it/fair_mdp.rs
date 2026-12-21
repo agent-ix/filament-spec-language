@@ -3,6 +3,7 @@
 //! independent `fsl-probability-check` process.
 
 use super::bounded::{document, mutate, request_with, requests_with_mode, run};
+use filament_exact::Stop;
 use fsl_analyze::analyze::AnalysisSettlement;
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
 use fsl_replay::{ProofBasis, TerminalValue};
@@ -51,7 +52,7 @@ fn rational_rows(document: &Value) -> Vec<String> {
 /// source fair objective, including the omitted zero-valued continuation.
 #[trace("TC-3151", "FSpec-FR-411-AC-8", "FSpec-FR-412-AC-5", "FR-201-AC-67")]
 #[test]
-fn a_partial_fair_lower_is_checked_with_its_source_fairness() {
+fn a_partial_fair_lower_is_checked_with_its_source_fairness() -> Result<(), Stop> {
     let source = fair_w_source()
         .replace("rational(1,2)", "rational(2,5)")
         .replace(
@@ -64,6 +65,7 @@ fn a_partial_fair_lower_is_checked_with_its_source_fairness() {
     let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = &settlement else {
         panic!("a partial fair lower settles terminal: {settlement:?}");
     };
+    let one = super::fixture_rational(1, 1)?;
     let comparison = match record.value() {
         TerminalValue::Proved {
             basis:
@@ -75,7 +77,7 @@ fn a_partial_fair_lower_is_checked_with_its_source_fairness() {
             certification: fsl_replay::Certification::Certified,
         } => Some(super::fixture_compare_rationals(
             upper.value(),
-            &super::fixture_rational(1, 1),
+            &one,
         )),
         _ => None,
     };
@@ -143,6 +145,7 @@ fn a_partial_fair_lower_is_checked_with_its_source_fairness() {
         });
         assert_ne!(run(&stripped).0, 0, "source fairness cannot be erased");
     }
+    Ok(())
 }
 
 /// When the target is the omitted branch, its least continuation is zero.
