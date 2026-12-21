@@ -81,8 +81,8 @@ impl Forms<'_> {
                     self.exec.bounds(),
                     self.exec.storage().budget(),
                 )
-                    .map(Value::JsonObject)
-                    .map_err(|_| defect(Code::InvalidRuntimeInput, "invalid-value", path))?;
+                .map(Value::JsonObject)
+                .map_err(|stop| self.read_stop(stop, path))?;
                 self.leaf(json, value_type, path)
             }
             ValueType::Text(declared) => {
@@ -119,13 +119,13 @@ impl Forms<'_> {
             }
             ValueType::Timestamp => {
                 native(object, "timestamp", &["nanoseconds"], path)?;
-                filament_exact::Timestamp::from_canonical_text(string_member(
-                    object,
-                    "nanoseconds",
-                    path,
-                )?, self.exec.bounds(), self.exec.storage().budget())
+                filament_exact::Timestamp::from_canonical_text(
+                    string_member(object, "nanoseconds", path)?,
+                    self.exec.bounds(),
+                    self.exec.storage().budget(),
+                )
                 .map(Value::Timestamp)
-                .map_err(|_| defect(Code::InvalidRuntimeInput, "invalid-value", path))
+                .map_err(|stop| self.read_stop(stop, path))
             }
             ValueType::Quantity(_)
             | ValueType::BoundedQuantity(_)
@@ -227,12 +227,9 @@ impl Forms<'_> {
         path.pop();
         let kind = collection.kind();
         if kind.is_unique() {
-            if let Some(later) = first_duplicate(
-                &elements,
-                self.exec.bounds(),
-                self.exec.storage().budget(),
-            )
-            .map_err(|stop| self.read_stop(stop, path))?
+            if let Some(later) =
+                first_duplicate(&elements, self.exec.bounds(), self.exec.storage().budget())
+                    .map_err(|stop| self.read_stop(stop, path))?
             {
                 path.push(tag);
                 path.push(&later.to_string());
@@ -455,7 +452,7 @@ impl Forms<'_> {
                     self.exec.bounds(),
                     self.exec.storage().budget(),
                 )
-                .map_err(|_| defect(Code::InvalidRuntimeInput, "invalid-value", path))
+                .map_err(|error| self.construction_stop(error, path))
         })();
         path.pop();
         path.pop();
@@ -528,7 +525,7 @@ impl Forms<'_> {
                     self.exec.bounds(),
                     self.exec.storage().budget(),
                 )
-                .map_err(|_| defect(Code::InvalidRuntimeInput, "invalid-value", path))
+                .map_err(|error| self.construction_stop(error, path))
         })();
         path.pop();
         path.pop();
@@ -545,12 +542,7 @@ impl Forms<'_> {
         let case = string_member_of(payload, "case", path, "variant")?;
         let (_, member) = self
             .types
-            .union_member_named(
-                &own,
-                case,
-                self.exec.bounds(),
-                self.exec.storage().budget(),
-            )
+            .union_member_named(&own, case, self.exec.bounds(), self.exec.storage().budget())
             .map_err(|stop| self.read_stop(stop, path))?
             .ok_or_else(|| invalid_at2(path, "variant", "case"))?;
         let positions = member.positions();
@@ -604,7 +596,7 @@ impl Forms<'_> {
                     self.exec.bounds(),
                     self.exec.storage().budget(),
                 )
-                .map_err(|_| defect(Code::InvalidRuntimeInput, "invalid-value", path))
+                .map_err(|error| self.construction_stop(error, path))
         })();
         path.pop();
         path.pop();

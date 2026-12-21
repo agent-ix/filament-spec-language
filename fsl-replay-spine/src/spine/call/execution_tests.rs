@@ -15,6 +15,7 @@ use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::{Category, InternalFault};
 use filament_semantic_value::incomplete::IncompleteCoded;
 use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
+use fsl_eval::context::EvalContext;
 use fsl_eval::execution::{
     CallLimits, EntrySelection, ExecuteLimits, ExecuteRequest, ExecuteSelection, ExecutionBackend,
     Interpreter, PrepareFailure, PrepareLimits, PrepareMeter, PreparedCall, PreparedEntries,
@@ -22,7 +23,6 @@ use fsl_eval::execution::{
 };
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::diagnostic::LimitExceeded;
-use fsl_eval::context::EvalContext;
 use fsl_foundation::QualifiedName;
 use fsl_foundation::{Setting, SourceIdentity};
 use fsl_replay_base::limits::CallerLimitsExt as _;
@@ -198,7 +198,11 @@ fn integer_text(value: &Integer) -> String {
         filament_exact::StorageClass::Builder,
         crate::route::DEFAULT_BUILDER_BYTES,
     );
-    value.to_decimal_text(&bounds, &storage).unwrap().as_str().to_owned()
+    value
+        .to_decimal_text(&bounds, &storage)
+        .unwrap()
+        .as_str()
+        .to_owned()
 }
 
 fn copy_value(value: &Value) -> Value {
@@ -207,7 +211,9 @@ fn copy_value(value: &Value) -> Value {
         filament_exact::StorageClass::Builder,
         crate::route::DEFAULT_BUILDER_BYTES,
     );
-    value.checked_copy(&bounds, &storage).expect("fixture value copy")
+    value
+        .checked_copy(&bounds, &storage)
+        .expect("fixture value copy")
 }
 
 fn copy_value_type(value_type: &filament_exact::ValueType) -> filament_exact::ValueType {
@@ -216,7 +222,9 @@ fn copy_value_type(value_type: &filament_exact::ValueType) -> filament_exact::Va
         filament_exact::StorageClass::Builder,
         crate::route::DEFAULT_BUILDER_BYTES,
     );
-    value_type.checked_copy(&bounds, &storage).expect("type copy")
+    value_type
+        .checked_copy(&bounds, &storage)
+        .expect("type copy")
 }
 
 fn copy_unsupported_cause(cause: &UnsupportedCause) -> UnsupportedCause {
@@ -225,7 +233,10 @@ fn copy_unsupported_cause(cause: &UnsupportedCause) -> UnsupportedCause {
         UnsupportedCause::EnvironmentRefused(refusal) => {
             UnsupportedCause::EnvironmentRefused(*refusal)
         }
-        UnsupportedCause::Untranslatable { construct, location } => {
+        UnsupportedCause::Untranslatable {
+            construct,
+            location,
+        } => {
             let bounds = crate::route::test_bounds();
             let storage = filament_exact::StorageBudget::new(
                 filament_exact::StorageClass::Builder,
@@ -237,7 +248,9 @@ fn copy_unsupported_cause(cause: &UnsupportedCause) -> UnsupportedCause {
                 }
                 UntranslatableConstruct::ValueType(value_type) => {
                     UntranslatableConstruct::ValueType(Box::new(
-                        value_type.checked_copy(&bounds, &storage).expect("type copy"),
+                        value_type
+                            .checked_copy(&bounds, &storage)
+                            .expect("type copy"),
                     ))
                 }
                 UntranslatableConstruct::Operation(key) => {
@@ -365,7 +378,7 @@ impl ExecutionBackend for Stub {
                             entry.clone(),
                             UnsupportedEntry {
                                 backend: ExecutionBackendChoice::Jit,
-                            cause: copy_unsupported_cause(cause),
+                                cause: copy_unsupported_cause(cause),
                             },
                         )
                     })
@@ -399,7 +412,9 @@ impl PreparedEntries for StubPrepared<'_> {
             .iter()
             .find(|(listed, _)| listed.name() == Some(entry))
         {
-            return Err(CallFailure::Unsupported(copy_unsupported_entry(unsupported)));
+            return Err(CallFailure::Unsupported(copy_unsupported_entry(
+                unsupported,
+            )));
         }
         self.interpreted.set(self.interpreted.get() + 1);
         self.inner.call(PreparedCall {
@@ -425,7 +440,9 @@ impl PreparedEntries for StubPrepared<'_> {
             .iter()
             .find(|(listed, _)| listed.name() == Some(clause))
         {
-            return Err(CallFailure::Unsupported(copy_unsupported_entry(unsupported)));
+            return Err(CallFailure::Unsupported(copy_unsupported_entry(
+                unsupported,
+            )));
         }
         self.interpreted.set(self.interpreted.get() + 1);
         self.inner.evaluate(clause, input, ctx, cancel)
@@ -445,7 +462,9 @@ impl PreparedEntries for StubPrepared<'_> {
             .iter()
             .find(|(listed, _)| listed.kind() == fsl_eval::execution::EntryKind::Expression)
         {
-            return Err(CallFailure::Unsupported(copy_unsupported_entry(unsupported)));
+            return Err(CallFailure::Unsupported(copy_unsupported_entry(
+                unsupported,
+            )));
         }
         self.interpreted.set(self.interpreted.get() + 1);
         self.inner
@@ -1376,20 +1395,19 @@ fn run_with_backends_projects_fields_and_preserves_the_output_owners_denial() {
     let CallOutcome::FamilyIncomplete(mut exhausted) = exhausted else {
         panic!("the original source remains available until projection");
     };
-    let denied = filament_exact::StorageBudget::new(
-        filament_exact::StorageClass::Builder,
-        1,
-    );
+    let denied = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1);
     let result = exhausted.project_fields(&bounds, &denied, &mut |_| Ok::<_, ()>(()));
     assert!(matches!(
         result,
-        Err(fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Projection(
-            filament_semantic_value::catalog::projection::ProjectionError::Stopped(
-                filament_exact::Stop::Physical(
-                    filament_exact::PhysicalStop::WorkspaceLimit { .. }
+        Err(
+            fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Projection(
+                filament_semantic_value::catalog::projection::ProjectionError::Stopped(
+                    filament_exact::Stop::Physical(
+                        filament_exact::PhysicalStop::WorkspaceLimit { .. }
+                    )
                 )
             )
-        ))
+        )
     ));
     assert!(matches!(
         exhausted.fields,
@@ -1487,7 +1505,10 @@ fn an_unsupplied_backend_refuses_as_unsupported() {
         backend: ExecutionBackendChoice::Jit,
         cause: UnsupportedCause::NotSupplied,
     };
-    assert_eq!(failure, CallFailure::Unsupported(copy_unsupported_entry(&expected)));
+    assert_eq!(
+        failure,
+        CallFailure::Unsupported(copy_unsupported_entry(&expected))
+    );
     assert_eq!(failure.category(), Category::Unsupported);
     assert_eq!(failure.category().exit_code(), 21);
 
@@ -1546,7 +1567,7 @@ fn an_entry_the_chosen_backend_lists_unsupported_is_returned() {
         &backends,
         &limits(),
         &mut ctx,
-            &mut supplied(SuppliedLimits::default(), cancel.clone()),
+        &mut supplied(SuppliedLimits::default(), cancel.clone()),
         &cancel,
     )
     .expect_err("seven is unsupported on the stand-in");
@@ -1665,7 +1686,7 @@ fn mismatched_implementation_kind_refuses_before_prepare() {
             &backends,
             &limits(),
             &mut ctx,
-        &mut supplied(SuppliedLimits::default(), cancel.clone()),
+            &mut supplied(SuppliedLimits::default(), cancel.clone()),
             &cancel,
         )
         .expect_err("mismatched kind cannot dispatch");

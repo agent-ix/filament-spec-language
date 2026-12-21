@@ -3,15 +3,7 @@
 
 use super::*;
 use filament_exact::{Bounds, Cancel, CancelCause, StorageBudget, StorageClass};
-use filament_semantic_value::supplied_stop::{SuppliedCause, SuppliedLimits, SuppliedRun};
 use ix_trace_rs::trace;
-use std::sync::Mutex;
-
-fn supplied_run(limits: SuppliedLimits, cancel: Cancel) -> Mutex<SuppliedRun> {
-    let bounds = Bounds::new(crate::route::test_limits(), cancel);
-    let storage = StorageBudget::new(StorageClass::Builder, crate::route::DEFAULT_BUILDER_BYTES);
-    Mutex::new(SuppliedRun::new(limits, bounds, storage).unwrap())
-}
 
 fn kind_error(
     forms: &Forms<'_>,
@@ -19,10 +11,6 @@ fn kind_error(
     ty: &ValueType,
     prior: bool,
 ) -> (Code, &'static str, String) {
-    let run = supplied_run(
-        SuppliedLimits::default(),
-        Cancel::new(),
-    );
     let result = if prior {
         let normalized = ConvertedJson(
             forms
@@ -30,11 +18,7 @@ fn kind_error(
                     form,
                     ty,
                     &mut Path::new(),
-                    &mut Position {
-                        argument: 0,
-                        next: 0,
-                        run: &run,
-                    },
+                    &mut Conversion::new(forms.exec).unwrap(),
                 )
                 .expect("bounded prior normalization reaches native validation"),
         );
@@ -49,7 +33,7 @@ fn kind_error(
             })
             .map(|value| (value, Json::Null))
     } else {
-        forms.read_canonical_with_form(form, ty, 0, &run)
+        forms.read_canonical_with_form(form, ty)
     };
     match result {
         Err(ReadStop::Defect(defect)) => (defect.code, defect.cause, defect.path),
@@ -125,20 +109,19 @@ fn convert(
     prior: bool,
 ) -> Result<Json, String> {
     let cancel = Cancel::new();
-    let run = supplied_run(SuppliedLimits::default(), cancel.clone());
     if cancelled {
         cancel.cancel(CancelCause::Requested);
     }
-    let mut position = Position {
-        argument: 3,
-        next: 0,
-        run: &run,
-    };
-    let result = if prior {
-        forms.oracle_canonical_input(form, ty, &mut Path::new(), &mut position)
-    } else {
-        forms.canonical_input(form, ty, &mut Path::new(), &mut position)
-    };
+    let bounds = Bounds::new(crate::route::test_limits(), cancel);
+    let exec = crate::route::route_exec(&bounds);
+    let conversion_exec = if cancelled { &exec } else { forms.exec };
+    let result = Conversion::new(conversion_exec).and_then(|mut conversion| {
+        if prior {
+            forms.oracle_canonical_input(form, ty, &mut Path::new(), &mut conversion)
+        } else {
+            forms.canonical_input(form, ty, &mut Path::new(), &mut conversion)
+        }
+    });
     if cancelled {
         assert!(
             matches!(
@@ -146,8 +129,7 @@ fn convert(
                 Err(ReadStop::Refusal(refusal))
                     if matches!(
                         refusal.as_ref(),
-                        super::super::super::RunRefusal::Supplied(stop)
-                            if stop.cause == SuppliedCause::Cancelled(CancelCause::Requested)
+                        super::super::super::RunRefusal::Cancelled(CancelCause::Requested)
                     )
             ),
             "conversion must report the caller cancellation: {result:?}"
@@ -168,19 +150,19 @@ fn canonical_mixed_conversion_matches_prior_output_errors_and_polls() {
         let actual = convert(&forms, &canonical, &ty, false, false);
         assert_eq!(actual, expected);
         assert_eq!(actual.as_ref().unwrap(), &native);
-        let value = forms
-            .read_canonical(
-                &canonical,
-                &ty,
-                3,
-            &supplied_run(SuppliedLimits::default(), Cancel::new()),
-            )
-            .unwrap();
+        let value = forms.read_canonical(&canonical, &ty).unwrap();
         let prior = forms.read(&native, &ty).unwrap();
         let bounds = crate::route::test_bounds();
-        let storage = StorageBudget::new(StorageClass::Builder, crate::route::DEFAULT_BUILDER_BYTES);
-        assert!(matches!(types.admits(&ty, &value, &bounds, &storage), Ok(true)));
-        assert!(matches!(types.admits(&ty, &prior, &bounds, &storage), Ok(true)));
+        let storage =
+            StorageBudget::new(StorageClass::Builder, crate::route::DEFAULT_BUILDER_BYTES);
+        assert!(matches!(
+            types.admits(&ty, &value, &bounds, &storage),
+            Ok(true)
+        ));
+        assert!(matches!(
+            types.admits(&ty, &prior, &bounds, &storage),
+            Ok(true)
+        ));
         assert_eq!(forms.write(&value).unwrap(), forms.write(&prior).unwrap());
         assert_eq!(
             convert(&forms, &canonical, &ty, true, false),
@@ -232,10 +214,7 @@ fn canonical_map_stops_before_later_entry_validation_and_disposes_completed_chil
     ] {
         let form = json!({"type":"map","entries":entries});
         let expected = convert(&forms, &form, &ty, false, true);
-        assert_eq!(
-            convert(&forms, &form, &ty, false, false),
-            expected
-        );
+        assert_eq!(convert(&forms, &form, &ty, false, false), expected);
     }
 }
 
@@ -251,17 +230,11 @@ fn record_children_refuse_before_later_field_descriptors_are_validated() {
     form["fields"][1]["name"] = Json::Bool(false);
     let expected = convert(&forms, &form, &ty, false, true);
     assert!(expected.is_err(), "the first child's kind is invalid");
-    assert_eq!(
-        convert(&forms, &form, &ty, false, false),
-        expected
-    );
+    assert_eq!(convert(&forms, &form, &ty, false, false), expected);
     form["fields"][0]["value"]["elements"][0] = json!({"type":"integer","value":"7"});
     let expected = convert(&forms, &form, &ty, false, true);
     assert!(expected.is_err(), "the later field descriptor is invalid");
-    assert_eq!(
-        convert(&forms, &form, &ty, false, false),
-        expected
-    );
+    assert_eq!(convert(&forms, &form, &ty, false, false), expected);
 }
 
 #[test]
@@ -348,7 +321,8 @@ fn deep_mixed_native_and_canonical_reads_and_refusals_use_a_small_stack() {
         .stack_size(512 * 1024)
         .spawn(|| {
             let bounds = crate::route::test_bounds();
-            let storage = StorageBudget::new(StorageClass::Builder, crate::route::DEFAULT_BUILDER_BYTES);
+            let storage =
+                StorageBudget::new(StorageClass::Builder, crate::route::DEFAULT_BUILDER_BYTES);
             let types = TypeEnvironment::bounded(
                 [],
                 [],
@@ -430,11 +404,7 @@ fn deep_mixed_native_and_canonical_reads_and_refusals_use_a_small_stack() {
             }
             let read = forms.read(&native.0, &ty).unwrap();
             assert!(deepest_boolean(&read));
-            let run = supplied_run(
-                    SuppliedLimits::default(),
-                    Cancel::new(),
-                );
-            let read_canonical = forms.read_canonical(&canonical.0, &ty, 0, &run).unwrap();
+            let read_canonical = forms.read_canonical(&canonical.0, &ty).unwrap();
             assert!(deepest_boolean(&read_canonical));
             // Change only the deepest value. Both paths must descend all levels.
             let mut current = &mut canonical.0;
@@ -447,7 +417,7 @@ fn deep_mixed_native_and_canonical_reads_and_refusals_use_a_small_stack() {
                 };
             }
             current["value"] = Json::Bool(false);
-            let changed = forms.read_canonical(&canonical.0, &ty, 0, &run).unwrap();
+            let changed = forms.read_canonical(&canonical.0, &ty).unwrap();
             assert!(!deepest_boolean(&changed));
             current = &mut canonical.0;
             for _ in 0..100_000 {
@@ -459,7 +429,7 @@ fn deep_mixed_native_and_canonical_reads_and_refusals_use_a_small_stack() {
                 };
             }
             current["value"] = Json::String("wrong".into());
-            let Err(ReadStop::Defect(error)) = forms.read_canonical(&canonical.0, &ty, 0, &run)
+            let Err(ReadStop::Defect(error)) = forms.read_canonical(&canonical.0, &ty)
             else {
                 panic!("the deepest Boolean must refuse");
             };

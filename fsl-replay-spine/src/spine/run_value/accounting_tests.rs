@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Genuine call-world acceptance for canonical conversion accounting.
 
+use super::fixture::fixture;
 use crate::reference_codec::ReferenceCodec;
 use filament_exact::{StorageBudget, StorageClass};
 use fsl_package::ReferenceCatalog;
 use serde_json::json;
-use super::fixture::fixture;
 
 /// Review FND-002: a genuine catalog obeys the caller rather than a hidden64.
 #[test]
@@ -14,13 +14,9 @@ fn review_fix_codec_depth_policy_has_no_implicit_ceiling() {
     let models = fixture._compiled.models.selected_models();
     let bounds = crate::route::test_bounds();
     let storage = StorageBudget::new(StorageClass::Builder, crate::route::DEFAULT_BUILDER_BYTES);
-    let catalog = ReferenceCatalog::from_checked_call(
-        &fixture._compiled.package,
-        models,
-        &bounds,
-        &storage,
-    )
-    .unwrap();
+    let catalog =
+        ReferenceCatalog::from_checked_call(&fixture._compiled.package, models, &bounds, &storage)
+            .unwrap();
     let codec = ReferenceCodec::for_checked_call(
         &catalog,
         &fixture._compiled.package,
@@ -43,9 +39,7 @@ fn review_fix_codec_depth_policy_has_no_implicit_ceiling() {
         })
     ));
     assert_eq!(
-        codec
-            .encode_value(&value, resources, usize::MAX)
-            .unwrap(),
+        codec.encode_value(&value, resources, usize::MAX).unwrap(),
         value
     );
 }
