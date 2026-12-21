@@ -953,6 +953,29 @@ fn replay_transition_path(
         .map_err(ProtocolWalkFailure::StateJson)
 }
 
+fn unrecovered_successor<'a>(
+    system: &ProtocolSystem<'_, Sc>,
+    cends: &'a [(ProtocolTransition, ProtocolState<Sc>)],
+) -> Result<Option<&'a (ProtocolTransition, ProtocolState<Sc>)>, ProtocolWalkFailure> {
+    for cend in cends {
+        let Some(record) = system
+            .binder_record_json(&cend.0)
+            .map_err(ProtocolWalkFailure::Expansion)?
+        else {
+            continue;
+        };
+        if named_member(&record, "bal")
+            .and_then(scalar_text)
+            .map(str::to_owned)
+            .as_deref()
+            == Some("1")
+        {
+            return Ok(Some(cend));
+        }
+    }
+    Ok(None)
+}
+
 fn replace_named_scalar(value: &mut serde_json::Value, name: &str, from: &str, to: &str) -> bool {
     match value {
         serde_json::Value::Object(object) => {
@@ -1188,18 +1211,8 @@ fn a_recovery_predicate_over_the_recovery_view_is_evaluated() {
         "each cend has one successor per recovery record"
     );
 
-    let (unrecovered, _) = cends
-        .iter()
-        .find(|(transition, _)| {
-            protocol_system
-                .binder_record_json(transition)
-                .ok()
-                .flatten()
-                .and_then(|record| named_member(&record, "bal").cloned())
-                .and_then(|balance| scalar_text(&balance).map(str::to_owned))
-                .as_deref()
-                == Some("1")
-        })
+    let (unrecovered, _) = unrecovered_successor(&protocol_system, &cends)
+        .expect("the successor selector preserves an expansion Stop")
         .expect("bal 1 gives an unrecovered successor");
     path.push(
         fsl_eval::simulation::protocol::transition_json(unrecovered)
