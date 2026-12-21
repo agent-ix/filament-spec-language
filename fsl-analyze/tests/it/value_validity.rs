@@ -594,7 +594,7 @@ fn assert_matches_vector(
     model: &Json,
     record: AnalyzeRecord,
     package: &CheckedPackage,
-    claim_node: &str,
+    claim_node: &filament_exact::NodeKey,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) {
     let id = id_of(case);
@@ -633,7 +633,7 @@ fn assert_matches_vector(
                     // `expression` occurrence of its own, never the claim.
                     assert_eq!(at.locus.origin().role().as_str(), "expression", "{id}");
                     assert_ne!(
-                        at.locus.node().to_string(),
+                        at.locus.node(),
                         claim_node,
                         "{id}: not the claim"
                     );
@@ -664,10 +664,6 @@ fn assert_matches_vector(
         );
         assert_eq!(item["cause"]["cause"], reason, "{id}");
     }
-}
-
-fn claim_node(package: &CheckedPackage, function: &str) -> String {
-    wire_of(package, function).to_string()
 }
 
 // ---- the vectors ----
@@ -722,7 +718,7 @@ fn the_clause_vectors_settle_as_the_vectors_state() {
         );
         let engines = engines_with(registry_default(&case));
         let item_limit = case["item"]["check_limit"].as_u64();
-        let node = claim_node(&package, "subject");
+        let node = wire_of(&package, "subject");
         // Searched by the arm, unless the vector's point is a reported
         // candidate that is not itself a violation.
         let candidate = case.get("candidate").map(|c| candidate_of(model, c));
@@ -1049,7 +1045,12 @@ fn an_undefined_subexpression_is_located_at_its_own_occurrence() {
     assert_ne!(at.locus, key);
     assert_eq!(at.reason, NATIVE_ZERO_DIVISOR_CAUSE);
     // Capture the actual observed node before the record is consumed for spelling.
-    let observed_node = at.locus.node().to_string();
+    let observed_node = format!(
+        "node {:?}, occurrence {}/{}",
+        at.locus.node(),
+        at.locus.origin().role().as_str(),
+        at.locus.origin().ordinal(),
+    );
     // The assignment is the first violating one in enumeration order.
     let first = [integer(-1), integer(0)];
     assert_eq!(found.reproduced.assignment().len(), first.len());
@@ -1060,9 +1061,7 @@ fn an_undefined_subexpression_is_located_at_its_own_occurrence() {
         .expect("the item has a wire representation");
     assert_eq!(written["cause"]["kind"], "undefined-evaluation");
     assert_eq!(written["cause"]["cause"], NATIVE_ZERO_DIVISOR_CAUSE);
-    assert!(written["cause"]["where"]
-        .as_str()
-        .is_some_and(|where_| where_.contains(&observed_node)));
+    assert_eq!(written["cause"]["where"], observed_node);
 }
 
 #[trace("FSpec-TC-973", "FSpec-FR-484-AC-7")]
@@ -2273,9 +2272,7 @@ impl ExternalProvider for Fake {
             };
             answers(
                 request,
-                (0..request.items().len())
-                    .map(|_| copy_verdict(&verdict))
-                    .collect(),
+                (0..request.items().len()).map(|_| copy_verdict(&verdict)),
             )
         })
     }
@@ -2499,7 +2496,10 @@ fn a_record_claims_routed_item_is_its_record_item_at_the_request_index() {
         at,
         &key,
         Some(&backend),
+        fixture_bounds(),
+        fixture_storage(),
     )
+    .expect("routing fits fixture bounds")
     .expect("the record's item");
     let record = fsl_route::request::items_from_requirements(
         package.checker_record().requirements(),
@@ -2545,10 +2545,7 @@ impl ExternalProvider for Serializing {
                 .lock()
                 .expect("the record")
                 .push(serde_json::to_value(request).expect("the request serializes"));
-            answers(
-                request,
-                vec![ProviderVerdict::Proved; request.items().len()],
-            )
+            answers(request, (0..request.items().len()).map(|_| ProviderVerdict::Proved))
         })
     }
 }
@@ -2863,9 +2860,7 @@ impl ExternalProvider for Cancelling {
             };
             answers(
                 request,
-                (0..request.items().len())
-                    .map(|_| copy_verdict(&verdict))
-                    .collect(),
+                (0..request.items().len()).map(|_| copy_verdict(&verdict)),
             )
         })
     }

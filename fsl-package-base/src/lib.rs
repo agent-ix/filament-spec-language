@@ -92,7 +92,7 @@ pub use read_limits::V2ReadLimits;
 mod use_emission_budget;
 #[cfg(feature = "std")]
 #[doc(hidden)]
-pub use use_emission_budget::UseEmissionBudgetState;
+pub use use_emission_budget::{SourceUseOwnerIdentity, UseEmissionBudgetState};
 
 #[cfg(feature = "std")]
 mod verification_plan;

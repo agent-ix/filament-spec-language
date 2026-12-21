@@ -566,16 +566,7 @@ fn item_path_is_declared(item_path: &str, paths: &[String]) -> bool {
 }
 
 fn same_replacement_item(key: &ApiKey, origin: &ApiKey) -> bool {
-    if key.kind != origin.kind {
-        return false;
-    }
-    key.path == origin.path
-        // This method moved from the checked_v2 module into read_limits with
-        // NativeJoinLimits. Keep the one known path move explicit so a matching
-        // owner/member suffix in an unrelated module or type cannot be accepted.
-        || (key.kind == "method"
-            && key.path == "read_limits::NativeJoinLimits::budget"
-            && origin.path == "checked_v2::NativeJoinLimits::budget")
+    key.kind == origin.kind && key.path == origin.path
 }
 
 /// Create the initial baseline for the current unused public items.
@@ -8698,20 +8689,20 @@ mod tests {
 
     #[test]
     #[trace("FR-060-AC-11")]
-    fn cross_crate_method_replacement_requires_the_exact_module_move() {
+    fn cross_crate_method_replacement_requires_the_exact_item_path() {
         let api = |package: &str, path: &str| ApiKey {
             package: package.to_owned(),
             kind: "method".to_owned(),
             path: path.to_owned(),
         };
-        let target = api("fsl-package-base", "read_limits::NativeJoinLimits::budget");
-        let origin = api("fsl-package", "checked_v2::NativeJoinLimits::budget");
+        let target = api("fsl-package-base", "read_limits::V2ReadLimits::bounded");
+        let origin = api("fsl-package", "read_limits::V2ReadLimits::bounded");
         assert!(same_replacement_item(&target, &origin));
 
-        let wrong_module = api("fsl-package", "other::NativeJoinLimits::budget");
+        let wrong_module = api("fsl-package", "other::V2ReadLimits::bounded");
         assert!(!same_replacement_item(&target, &wrong_module));
 
-        let wrong_type = api("fsl-package", "checked_v2::DifferentLimits::budget");
+        let wrong_type = api("fsl-package", "read_limits::OtherLimits::bounded");
         assert!(!same_replacement_item(&target, &wrong_type));
     }
 
