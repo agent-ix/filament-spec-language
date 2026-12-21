@@ -1107,6 +1107,7 @@ fn subject(
     let mut remaining_weight_edges = limits.edges;
     let cx = RefCell::new(cx);
     let stopped = RefCell::new(None);
+    let meter = cx.borrow().meter;
     let key_of = |state: &ModelSimState| {
         let encoded = (|| {
             #[cfg(feature = "test-support")]
@@ -1135,7 +1136,7 @@ fn subject(
         limits.states,
         limits.edges,
         cancel,
-        cx.borrow().meter,
+        meter,
         false,
         &key_of,
         &mut |bytes| {
