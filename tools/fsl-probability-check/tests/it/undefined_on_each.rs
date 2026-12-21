@@ -20,7 +20,7 @@ const DOMAIN: &[u8] = include_bytes!("../fixtures/link.semantic-ir.json");
 const SNAPSHOT: &[u8] = include_bytes!("../fixtures/link.snapshot.json");
 const SOURCE: &str = include_str!("../fixtures/link.native");
 
-fn request(guard: &str, target: &str, name: &str) -> Value {
+fn request(guard: &str, target: &str, name: &str) -> Result<Value, filament_exact::Stop> {
     let source = format!(
         "{}\nfunction q using v(x: Integer): Integer pure {{ 1 div x }}\n\
          probabilistic E using inf on M under Even on each (k: M::Msg) when ({guard}) \
@@ -78,7 +78,7 @@ fn request(guard: &str, target: &str, name: &str) -> Value {
         },
     );
     let cancel = Cancel::new();
-    let record = super::bounded::with_route(&cancel, |ctx| {
+    let mut record = super::bounded::with_route(&cancel, |ctx| {
         analyze_items(
             &Engines::fsl().expect("the exact engine registers"),
             vec![exact_probabilistic_item(
@@ -106,11 +106,14 @@ fn request(guard: &str, target: &str, name: &str) -> Value {
         terminal.value().native_value(),
         fsl_replay::TerminalValue::Refuted
     ));
-    let expected_counterexample = record
-        .probabilistic_counterexample
-        .as_ref()
-        .and_then(|counterexample| counterexample.wire.clone().ok())
-        .expect("the analyzer emits a reproduced undefined witness");
+    let expected_counterexample = match record.probabilistic_counterexample.take() {
+        Some(counterexample) => match counterexample.wire {
+            Ok(wire) => wire,
+            Err(fsl_replay::CounterexampleWireError::Stopped(stop)) => return Err(stop),
+            Err(error) => panic!("the analyzer spells its reproduced undefined witness: {error:?}"),
+        },
+        None => panic!("the analyzer emits a reproduced undefined witness"),
+    };
     let request = json!({
         "source": {"authority":"test", "identity":name, "content":source},
         "package_name":"bounded-fixture",
@@ -133,53 +136,61 @@ fn request(guard: &str, target: &str, name: &str) -> Value {
         "limits":{"bytes":1000000,"storage_bytes":8000000,"states":100,"edges":1000,
                    "scalar_bits":128,"expansion":100000,"stages":{}},
     });
-    request
+    Ok(request)
 }
 
-fn assert_replayed(guard: &str, target: &str, name: &str) {
-    let (code, output) = super::bounded::run(&request(guard, target, name));
+fn assert_replayed(guard: &str, target: &str, name: &str) -> Result<(), filament_exact::Stop> {
+    let request = request(guard, target, name)?;
+    let (code, output) = super::bounded::run(&request);
     assert_eq!(code, 0, "{output}");
     assert_eq!(output["status"], "reproduced", "{output}");
     assert_eq!(output["evidence"], "undefined-path", "{output}");
     assert_eq!(output["instance"], "m", "{output}");
     assert_eq!(output["position"], 0, "{output}");
+    Ok(())
 }
 
 /// FR-875-AC-9: the independent checker re-evaluates the reachable guard.
 #[trace("FR-875-AC-9")]
 #[test]
-fn a_kernel_undefined_on_each_guard_is_replayed_in_another_process() {
+fn a_kernel_undefined_on_each_guard_is_replayed_in_another_process(
+) -> Result<(), filament_exact::Stop> {
     assert_replayed(
         "q(k.attempts) > 0",
         "k.delivered",
         "bounded-certificate-source",
-    );
+    )?;
+    Ok(())
 }
 
 /// FR-875-AC-10: the independent checker re-evaluates the active target.
 #[trace("FR-875-AC-10")]
 #[test]
-fn a_kernel_undefined_on_each_target_is_replayed_in_another_process() {
+fn a_kernel_undefined_on_each_target_is_replayed_in_another_process(
+) -> Result<(), filament_exact::Stop> {
     assert_replayed(
         "not k.delivered",
         "q(k.attempts) > 0",
         "bounded-certificate-source",
-    );
+    )?;
+    Ok(())
 }
 
 /// FR-875: the checker refuses an analyzer witness that does not match its
 /// independently rebuilt checked-subject evidence.
 #[trace("FR-875-AC-9", "FR-875-AC-10")]
 #[test]
-fn a_tampered_on_each_undefined_witness_is_rejected_in_another_process() {
+fn a_tampered_on_each_undefined_witness_is_rejected_in_another_process(
+) -> Result<(), filament_exact::Stop> {
     let mut request = request(
         "q(k.attempts) > 0",
         "k.delivered",
         "bounded-certificate-source",
-    );
+    )?;
     request["expected_counterexample"]["instance"]["identity"] = json!("forged");
     let (code, output) = super::bounded::run(&request);
     assert_eq!(code, 1, "{output}");
     assert_eq!(output["status"], "rejected", "{output}");
     assert_eq!(output["reason"], "undefined witness mismatch", "{output}");
+    Ok(())
 }
