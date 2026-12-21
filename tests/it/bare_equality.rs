@@ -574,11 +574,6 @@ fn related_calls_are_named_by_record_position() {
     ));
 }
 
-#[test]
-#[ignore = "QSL-4939: bounded execution removed paid-work charge parity observations"]
-// QSL-4939: the live related-call test retains its shared root and semantic result checks.
-fn related_call_paid_work_charge_parity_is_removed() {}
-
 /// FR-533-AC-21 (vectors): FSpec's published protocol-location vectors
 /// `PL-04-case-guard`, `PL-04b-case-guard-shared`, `PL-05-related-end` and
 /// `PL-05b-related-end-shared` carry the origin names `protocol_site` builds
@@ -889,11 +884,6 @@ fn tied_case_guards_take_their_own_origin_in_either_label_order() {
     }
 }
 
-#[test]
-#[ignore = "QSL-4939: bounded execution removed paid-work charge and per-binder ledger observations"]
-// QSL-4939: the live tied-guard test retains its origin and result assertions.
-fn tied_case_guard_paid_work_charge_parity_is_removed() {}
-
 /// FR-533-AC-14 (missing rows half): with the rows of `case yes guard`
 /// removed, `cases.guard[1]` refuses `MissingLocationProjection` at the
 /// `Node` locus of the `got.ready` application and `cases.guard[0]` and
@@ -1029,11 +1019,6 @@ fn a_slot_without_rows_under_its_origin_refuses_missing_location_projection() {
         );
     }
 }
-
-#[test]
-#[ignore = "QSL-4939: bounded execution removed Meter charge-counter observations on admission refusal"]
-// QSL-4939: the live test retains typed refusal and exact locus assertions.
-fn slot_admission_paid_work_counter_untouched_assertions_are_removed() {}
 
 /// FR-390-AC-65 (selection level): a slot is named by (control node, member,
 /// index) alone: equal triples select the same root, distinct indexes of one
@@ -1382,11 +1367,6 @@ fn the_retry_relation_evaluates_from_the_handoff_files_alone() {
     assert!(is_boolean(&completed(result), true));
 }
 
-#[test]
-#[ignore = "QSL-4939: bounded execution removed work-unit counter and untouched-ledger observations"]
-// QSL-4939: the live relation test preserves equality and refusal semantics.
-fn retry_relation_paid_work_ledger_assertions_are_removed() {}
-
 /// FR-390-AC-67 (through the real walk): the slot walk of `Refund`'s
 /// `recovery.predicate` reaches a `Node` refusal (the `recovered.total`
 /// operand of its `=`, whose record type the identity rows cannot project)
@@ -1632,8 +1612,3 @@ fn equality_slots_reuse_the_decisions_retained_by_exact_budget_admission() {
         );
     }
 }
-
-#[test]
-#[ignore = "QSL-4939: bounded execution removed exact native paid-work budget consumption checks"]
-// QSL-4939: the live test retains admitted slot projection and result assertions.
-fn equality_slot_exact_paid_work_budget_assertions_are_removed() {}

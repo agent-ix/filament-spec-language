@@ -427,14 +427,14 @@ mod zone_document_tests {
     #[trace("FR-128-AC-20")]
     fn replay_materialization_denial_keeps_the_analyzer_document() {
         let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
+            work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             output_bytes: 0,
         });
         let original = crate::analyze::copy_replay_documents([b"x".as_slice()], &mut owner)
-            .expect_err("the request owner denies the first replay document visit");
+            .expect_err("the request owner denies the first replay document byte");
         assert!(matches!(
             original.output_admission_failure(),
-            Some(fsl_foundation::budget::OutputAdmissionFailure::Work {
+            Some(fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
                 limit: 0,
                 consumed: 0,
                 requested: 1
@@ -450,15 +450,12 @@ mod zone_document_tests {
         .expect("the replay denial serializes through the canonical analyzer writer");
         assert_eq!(document["last_stage"], "S6c");
         assert_eq!(document["diagnostics"][0]["code"], "stage_limit_exceeded");
-        assert_eq!(document["diagnostics"][0]["cause"], "work-budget-exceeded");
-        assert_eq!(
-            document["diagnostics"][0]["details"],
-            serde_json::json!({
-                "kind": "work-budget-exceeded", "bound": "0", "actual": "1",
-                "setting": "accounting.work_units",
-            }),
-        );
-        assert_eq!((owner.work_units(), owner.output_bytes()), (0, 0));
+        assert_eq!(document["diagnostics"][0]["cause"], "output-bytes-exceeded");
+        let details = &document["diagnostics"][0]["details"];
+        assert_eq!(details["setting"], "emit.output_bytes");
+        assert_eq!(details["kind"], "output-bytes-exceeded");
+        assert_eq!(details["bound"], "0");
+        assert_eq!(details["actual"], "1");
     }
 
     #[test]

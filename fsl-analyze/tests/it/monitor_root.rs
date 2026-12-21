@@ -556,9 +556,10 @@ fn ticks_beyond_the_program_integers_derive_no_plan() {
         "0".repeat(40)
     );
     let tiny_rate = MonitorTarget {
-        max_event_rate: Some(
-            Rational::new(Integer::from(1_i64), Integer::from(10_i128.pow(30))).expect("nonzero"),
-        ),
+        max_event_rate: Some(fsl_replay_base::test_support::fixture_rational(
+            1,
+            10_i128.pow(30),
+        )),
         ..target()
     };
     let refusal = root_of(&authored(&huge), "C", &tiny_rate).unwrap_err();

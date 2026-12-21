@@ -45,7 +45,7 @@ pub(super) fn invariant_item<'a>(
     exec: &EvalContext<'_>,
 ) -> Result<Option<AnalyzeItem<'a>>, filament_exact::Stop> {
     let (package, input) = (analysis.package, &analysis.model);
-    let clause = package.checked().state_clauses().iter().find(|clause| {
+    let Some(clause) = package.checked().state_clauses().iter().find(|clause| {
         clause.is_invariant()
             && clause.identity() == claim.node()
             && clause.claim() == claim.origin()

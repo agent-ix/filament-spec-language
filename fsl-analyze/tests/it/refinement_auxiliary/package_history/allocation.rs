@@ -85,8 +85,13 @@ fn assert_route(
     let mut output = crate::analyze_cli_support::output_admission_for_limits(
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),
     );
-    let record = settle_refinement_safety(outcome, &replay, &mut output)
-        .expect("the analyze safety result settles");
+    let record = settle_refinement_safety(
+        outcome,
+        &replay,
+        &mut output,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the analyze safety result settles");
     assert_eq!(record.label(), ResultLabel::Inconclusive);
     assert!(matches!(
         record.value(),

@@ -6,7 +6,6 @@ use crate::timed_world::world;
 use crate::timed_world::World;
 use crate::timed_world::DENSE;
 use crate::timed_world::PACKAGE;
-use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::zone_check::check_timed_model;
@@ -215,6 +214,8 @@ pub(crate) fn deadlock_result(
 ) -> Result<Outcome, ZoneCheckRefusal> {
     let system: ModelSystem<'_> = world.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     check_timed_model(
         ZoneCheckRequest {
             subject: &timed,
@@ -227,7 +228,7 @@ pub(crate) fn deadlock_result(
             limits: ZoneCheckLimits::default(),
             reductions,
         },
-        &Cancel::new(),
+        &mut exec,
     )
 }
 
@@ -378,6 +379,8 @@ pub(crate) fn check_over(
             claim: fsl_replay::node_occurrence(node),
         },
     };
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     check_zone_certificate(
         ZoneCertificateRequest {
             identity: world.system().identity_limits(),
@@ -394,7 +397,7 @@ pub(crate) fn check_over(
         &certificate.obligation,
         certificate,
         limits,
-        &Cancel::new(),
+        &mut exec,
     )
 }
 
@@ -413,6 +416,8 @@ pub(crate) fn request(world: &World) -> Result<Outcome, ZoneCheckRefusal> {
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let node = &world.package.checked().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("letters");
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     check_timed_model(
         ZoneCheckRequest {
             subject: &timed,
@@ -428,6 +433,6 @@ pub(crate) fn request(world: &World) -> Result<Outcome, ZoneCheckRefusal> {
             limits: ZoneCheckLimits::default(),
             reductions: &Reductions::default(),
         },
-        &Cancel::new(),
+        &mut exec,
     )
 }

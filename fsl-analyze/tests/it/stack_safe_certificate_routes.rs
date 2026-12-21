@@ -29,6 +29,7 @@ use fsl_replay::{
     ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ProofBasis, ProofCertificate,
     TemporalCertificateCheck, TerminalValue,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use fsl_route::{request::ExtentClassification, routing::RouteDisposition, Candidate};
 use fsl_semantics::check::{HybridFormula, HybridTerm};
 use fsl_semantics::model::observation::DocumentRef;
@@ -39,11 +40,9 @@ use crate::counter;
 use crate::stack_safe_support::{deep_unit, on_small_stack};
 
 const DEPTH: usize = 100_000;
-// Flat-ID sorting and source/use joins charge identifier bytes at O(N log N).
-// This fixed-depth qualification profile grants finite producer work and
-// metadata storage; each test still requires a complete proof and independent
+// This fixed-depth qualification profile grants finite metadata storage;
+// each test still requires a complete proof and independent
 // acceptance. The default 16 MiB storage refused at a use-location record.
-const USE_LOCATION_WORK: u64 = 2 * 1024 * 1024 * 1024;
 const USE_LOCATION_STORAGE: u64 = 128 * 1024 * 1024;
 
 #[derive(Default)]
@@ -273,7 +272,6 @@ impl Counter {
             vec![self.initial.clone()],
             &["c"],
         );
-        subject.simulation.limits.emit.use_location_work_units = USE_LOCATION_WORK;
         subject.simulation.limits.emit.use_location_storage = USE_LOCATION_STORAGE;
         subject.simulation.limits.emit =
             subject.simulation.limits.emit.with_read(deep_read_limits());
@@ -292,7 +290,8 @@ impl Counter {
             &self.package,
             &self.clause,
             &[],
-            &Cancel::new(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the same finite source emission and readback resolve the complete identity");
         let occurrence = identity.occurrence();
@@ -305,7 +304,7 @@ impl Counter {
             &occurrence.origin().ordinal().to_string(),
         ));
         let bindings = system
-            .claim_bindings(&self.clause.over().1)
+            .claim_bindings(&self.clause.over().1, fixture_bounds(), fixture_storage())
             .expect("the actual model instances admit")
             .into_instances();
         assert!(!bindings.is_empty(), "a real binding must be qualified");
@@ -344,7 +343,7 @@ impl Counter {
                 smt_run: Default::default(),
                 reductions: Default::default(),
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("the deep source's proof request admits");
         match outcome {
@@ -388,7 +387,7 @@ fn stack_safe_closure_certificate_deep() {
         );
         let system = world.system();
         let site = &world.package.checked().temporal_clauses()[0];
-        let letters = system.clause_letters(site).expect("source atom letters");
+        let letters = system.clause_letters(site, &TestRoot::new().exec()).expect("source atom letters");
         let limits = world.identity_limits(&system);
         eprintln!(
             "closure deep: proof production started at {:?}",
@@ -434,7 +433,7 @@ fn stack_safe_component_certificate_deep() {
         let world = Counter::new(true);
         let system = world.system();
         let site = &world.package.checked().temporal_clauses()[0];
-        let letters = system.clause_letters(site).expect("source atom letters");
+        let letters = system.clause_letters(site, &TestRoot::new().exec()).expect("source atom letters");
         let limits = world.identity_limits(&system);
         let ProofCertificate::Component(certificate) = world.proof(&letters, limits) else {
             panic!("the liveness clause produces a component certificate")
@@ -471,6 +470,8 @@ fn stack_safe_prove_provider_deep() {
             fsl_replay::node_occurrence(site),
             Capability::TemporalSatisfaction,
             ExtentClassification::Bounded,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the source claim selects");
         item.backend = Some(backend);
@@ -487,7 +488,6 @@ fn stack_safe_prove_provider_deep() {
             .set(Setting::IdentityInputBytes, identity.input_bytes));
         limits.subject.emit.output_bytes = u64::try_from(deep_read_limits().artifact_bytes)
             .expect("the finite artifact allowance fits the emission byte counter");
-        limits.subject.emit.use_location_work_units = USE_LOCATION_WORK;
         limits.subject.emit.use_location_storage = USE_LOCATION_STORAGE;
         limits.read = deep_read_limits();
         limits.subject.emit = limits.subject.emit.with_read(limits.read);
@@ -639,6 +639,7 @@ fn stack_safe_hybrid_certificate_deep() {
             fsl_replay::HybridCertificateExpect::Inductive,
             &certificate,
         )
+        .expect("the bounded enclosure reads")
         .expect("the enclosure has the declared mode and variable");
         eprintln!(
             "hybrid deep: independent check started at {:?}",

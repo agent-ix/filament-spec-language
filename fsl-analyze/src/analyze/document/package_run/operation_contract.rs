@@ -98,7 +98,9 @@ impl<'a> PackageOperationContractInput<'a> {
                 })
                 .collect();
             if owned.is_empty() {
-                return Ok(Err(OperationContractFact::SourceOwnedOperationContractRecord));
+                return Ok(Err(
+                    OperationContractFact::SourceOwnedOperationContractRecord,
+                ));
             }
             for (owner, row) in owned {
                 let Some((record, _)) = super::super::package_value::operation_contract_record(
@@ -108,7 +110,9 @@ impl<'a> PackageOperationContractInput<'a> {
                     exec.builder(),
                 )?
                 else {
-                    return Ok(Err(OperationContractFact::SourceOwnedOperationContractRecord));
+                    return Ok(Err(
+                        OperationContractFact::SourceOwnedOperationContractRecord,
+                    ));
                 };
                 if record.invariant != invariant_clauses.contains(clause)
                     || (!record.invariant
@@ -253,7 +257,8 @@ fn relation_operation_contract_extent(
             operation_key.operation.as_str(),
             exec.bounds(),
             exec.builder(),
-        )? else {
+        )?
+        else {
             return Ok(Err(OperationContractFact::RelationOperationSignature));
         };
         roots.extend(

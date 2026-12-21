@@ -3,14 +3,15 @@
 use super::long_run_certificate::produce;
 use crate::long_run_support::limits;
 use crate::prob_world::{self, Model, Operation, World};
-use filament_exact::{Cancel, CancelCause, Integer, Rational};
-use fsl_analyze::analyze::claim_identity;
 use crate::route::TestRoot;
+use filament_exact::{Cancel, CancelCause};
+use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
 use fsl_replay::{
     read_probability_proof_document, ExactProbabilityCertificateCheck, ProbabilityDocumentError,
     ProofBasis, TerminalValue,
 };
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 pub(crate) fn model(initial: i64, target: &str, bound: &str, trap: bool) -> Model {
     let package = "test/mdp-reward";
@@ -68,10 +69,7 @@ fn native_mixed_infinity_exact_minimum_is_certified() {
     else {
         panic!("expected an exact proof: {records:#?}");
     };
-    assert_eq!(
-        value.value(),
-        &Rational::new(Integer::from(1_i64), Integer::from(1_i64)).unwrap()
-    );
+    assert_eq!(value.value(), &fixture_rational(1, 1));
     let bytes = terminal
         .exact_certificate_document()
         .expect("the proof retains its independently checked document");
@@ -160,9 +158,6 @@ fn initial_target_stops_query_and_real_reward_phases_preserve_cancellation() {
     let bytes = produce(&initial, "Cost");
     let document = read_probability_proof_document(&bytes, limits(), &mut exec).unwrap();
     assert_eq!(document.document().values.len(), 1);
-    assert_eq!(
-        document.document().values[0].value,
-        filament_exact::Rational::from_integer(0_i64.into())
-    );
+    assert_eq!(document.document().values[0].value, fixture_rational(0, 1));
     assert_eq!(document.document().ranking[0].1, 0);
 }

@@ -127,7 +127,7 @@ fn missing_import_precedes_normalization_and_the_document_admission_callback() {
                 .expect("unique built-in backend");
         }
         let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-        limits.subject.normalization.work_units = 0;
+        limits.subject.normalization.declaration_records = 0;
         let binding = SubjectBinding {
             universe_selectors: Vec::new(),
             packages: &supplied,
@@ -152,6 +152,7 @@ fn missing_import_precedes_normalization_and_the_document_admission_callback() {
             &[checked.checker_record().source().clone()],
             &binding,
             &limits,
+            &mut crate::route::TestRoot::new().exec(),
         );
         if reductions {
             assert!(

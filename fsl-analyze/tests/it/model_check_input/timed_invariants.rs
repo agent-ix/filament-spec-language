@@ -35,11 +35,13 @@ fn admitted_quantified_time_invariant_bounds_live_slots_and_is_vacuous_when_empt
         .expect("admitted universal invariant input");
         let mut request = world.request();
         request.input = input.input();
-        let package_system = ModelSystem::new(request, &mut crate::route::TestRoot::new().exec())
-            .expect("package model system");
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
+        let package_system = ModelSystem::new(request, &mut exec).expect("package model system");
         let source_system = world.system();
-        let source = TimedSystem::new(&source_system, "M").expect("source timed model");
-        let package = TimedSystem::new(&package_system, "test/timed").expect("package timed model");
+        let source = TimedSystem::new(&source_system, "M", &exec).expect("source timed model");
+        let package =
+            TimedSystem::new(&package_system, "test/timed", &exec).expect("package timed model");
         assert_eq!(
             source.places().len(),
             3,
@@ -56,8 +58,8 @@ fn admitted_quantified_time_invariant_bounds_live_slots_and_is_vacuous_when_empt
                 "the admitted invariant retains the original place identity"
             );
         }
-        let source_initial = source.initial().expect("source initial clocks");
-        let package_initial = package.initial().expect("package initial clocks");
+        let source_initial = source.initial(&exec).expect("source initial clocks");
+        let package_initial = package.initial(&exec).expect("package initial clocks");
         assert_eq!(source_initial.len(), 1);
         assert_eq!(package_initial.len(), 1);
         assert_eq!(
@@ -82,10 +84,10 @@ fn admitted_quantified_time_invariant_bounds_live_slots_and_is_vacuous_when_empt
         for delay in [9_i64, 10] {
             let duration = Rational::from_integer(Integer::from(delay));
             let source_delayed = source
-                .delay(&source_initial[0], &duration)
+                .delay(&source_initial[0], &duration, &mut exec)
                 .expect("source invariant delay check");
             let package_delayed = package
-                .delay(&package_initial[0], &duration)
+                .delay(&package_initial[0], &duration, &mut exec)
                 .expect("admitted invariant delay check");
             let allowed = live_count == 0 || delay == 9;
             assert_eq!(

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Hand-valued dense-time oracle cases for timed analysis regressions.
 
-use filament_exact::{Integer, Rational};
+use filament_exact::Rational;
 use fsl_eval::context::EvalContext;
 use fsl_eval::temporal::{
     evaluate_timed_at, AtomReading, LetterStop, TemporalLetters, TemporalOutcome, TemporalPosition,
     TimedTrace,
 };
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 use crate::timed_world::{self, World};
@@ -28,7 +29,7 @@ const CLAIM: &str = "temporal Dense using tt over (c: M::Call) clock \"model-tim
 }\n";
 
 fn exact(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("rational")
+    fixture_rational(numerator, denominator)
 }
 
 struct GridLetters {
@@ -69,10 +70,10 @@ fn world() -> World {
 
 fn evaluate(world: &World, stamps: Vec<Rational>, late: Vec<bool>) -> TemporalOutcome {
     assert_eq!(stamps.len(), late.len());
-    let trace = TimedTrace::through(stamps, exact(4, 1)).expect("complete timed trace");
-    let clause = world.package.checked().temporal_clauses()[0].clause();
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
+    let trace = TimedTrace::through(stamps, exact(4, 1), &exec).expect("complete timed trace");
+    let clause = world.package.checked().temporal_clauses()[0].clause();
     evaluate_timed_at(
         &clause,
         &trace,
@@ -94,7 +95,7 @@ fn bounded_eventually_matches_hand_values_on_multiple_rational_grids() {
         let late = vec![false; stamps.len()];
         assert!(
             matches!(
-                evaluate(&world, stamps.clone(), late),
+                evaluate(&world, stamps.iter().map(FixtureCheckedCopy::fixture_copy).collect(), late),
                 TemporalOutcome::Violated { at } if at == TemporalPosition::new(0)
             ),
             "an all-false trace must falsify eventually on a {divisions}-part grid"

@@ -9,6 +9,7 @@ use filament_exact::{
     evaluate_decimal, order_numbers, Decimal, DecimalOperation, DecimalResult, DecimalType,
     IllTyped, IllTypedCause, OrderedOperands, OrderingOperator, RoundingMode,
 };
+use fsl_replay_base::test_support::prelude::*;
 use filament_exact::{
     Bounds, Cancel, Integer, LimitKind, Needed, Outcome, Refusal, SemanticStop, Stop,
     StorageBudget, StorageClass, Undefined, ValueLimits,
@@ -18,11 +19,11 @@ use num_bigint::BigInt;
 use num_traits::Pow;
 
 fn dec(coefficient: i64, scale: u32) -> Decimal {
-    Decimal::new(Integer::from(coefficient), scale)
+    Decimal::new(fixture_integer_value(i128::from(coefficient)), scale)
 }
 
 fn int(value: &Integer) -> i128 {
-    value.to_string().parse().unwrap()
+    value.fixture_to_string().parse().unwrap()
 }
 
 fn pair(decimal: &Decimal) -> ((i128, u32), (i128, u32)) {
@@ -69,7 +70,14 @@ fn completed(outcome: Outcome<DecimalResult>) -> DecimalResult {
 
 /// `Decimal[lower,upper;0,scale;mode]`.
 fn target(lower: i64, upper: i64, scale: u64, mode: RoundingMode) -> DecimalType {
-    DecimalType::new(Integer::from(lower), Integer::from(upper), 0, scale, mode).unwrap()
+    DecimalType::new(
+        fixture_integer_value(i128::from(lower)),
+        fixture_integer_value(i128::from(upper)),
+        0,
+        scale,
+        mode,
+    )
+    .unwrap()
 }
 
 /// `Decimal[-1000,1000;0,scale;mode]`.
@@ -297,15 +305,10 @@ fn d09_exact_bound_succeeds_and_each_named_denial_is_incomplete() {
 }
 
 /// Trace: FSpec-TC-185
-#[test]
-#[ignore = "QSL-4939: section 7 removes the decimal paid-work charge ledger and injected denial hooks"]
-// QSL-4939: the retained arithmetic cases cover value semantics; only ledger checks were removed.
-fn d09_paid_work_charge_ledger_and_injected_denials_are_removed() {}
-
 fn declared(lower: i64, upper: i64, min: u64, max: u64) -> Result<DecimalType, IllTyped> {
     DecimalType::new(
-        Integer::from(lower),
-        Integer::from(upper),
+        fixture_integer_value(i128::from(lower)),
+        fixture_integer_value(i128::from(upper)),
         min,
         max,
         RoundingMode::Exact,
@@ -418,11 +421,6 @@ fn d13_discarded_zero_digits_are_not_a_rounding_step() {
     }
 }
 
-#[test]
-#[ignore = "QSL-4939: section 7 removes decimal paid-work charge telemetry and injected work denials"]
-// QSL-4939: this ignored case covered only paid-work telemetry and denial.
-fn d13_paid_work_charge_ledger_and_denial_are_removed() {}
-
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-3", "FSpec-FR-140-AC-6")]
 #[test]
 fn d14_strict_exact_refuses_before_rounding() {
@@ -442,11 +440,6 @@ fn d14_strict_exact_refuses_before_rounding() {
     ));
 }
 
-#[test]
-#[ignore = "QSL-4939: section 7 removes the decimal paid-work charge ordering and denial hook"]
-// QSL-4939: value and rounding assertions remain in the adjacent live case.
-fn d14_paid_work_charge_order_and_denial_are_removed() {}
-
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-5", "FSpec-FR-140-AC-6")]
 #[test]
 fn d15_zero_divisor_is_undefined_after_the_operands_charge() {
@@ -465,11 +458,6 @@ fn d15_zero_divisor_is_undefined_after_the_operands_charge() {
         )))
     );
 }
-
-#[test]
-#[ignore = "QSL-4939: section 7 removes the decimal paid-work denial before undefined division"]
-// QSL-4939: this case asserted only paid-work denial precedence.
-fn d15_paid_work_denial_precedence_is_removed() {}
 
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-5", "FSpec-FR-140-AC-6")]
 #[test]
@@ -496,11 +484,6 @@ fn d16_membership_refusal_follows_rounding_and_precedes_retention() {
         )))
     ));
 }
-
-#[test]
-#[ignore = "QSL-4939: section 7 removes the decimal paid-work ordering and denial hooks"]
-// QSL-4939: semantic ordering remains covered by the live D16 case.
-fn d16_paid_work_order_and_denial_are_removed() {}
 
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-2", "FSpec-FR-140-AC-6")]
 #[test]
@@ -622,11 +605,6 @@ fn d20_decimal_ordering_charges_the_aligned_coefficients() {
     );
 }
 
-#[test]
-#[ignore = "QSL-4939: section 7 removes decimal ordering charge telemetry"]
-// QSL-4939: only removed charge telemetry was asserted here.
-fn d20_ordering_paid_work_ledger_is_removed() {}
-
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-1", "FSpec-FR-140-AC-6")]
 #[test]
 fn d21_decimal_ordering_measures_the_retained_representation() {
@@ -645,25 +623,19 @@ fn d21_decimal_ordering_measures_the_retained_representation() {
     );
 }
 
-#[test]
-#[ignore = "QSL-4939: section 7 removes decimal ordering charge telemetry"]
-// QSL-4939: only removed charge telemetry was asserted here.
-fn d21_ordering_paid_work_ledger_is_removed() {}
-
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-1")]
 #[test]
 fn comparison_decides_extreme_scales_by_sign_and_aligned_magnitude() {
     use std::cmp::Ordering::{Equal, Greater, Less};
-    let smallest = dec(1, u32::MAX);
     let cases = [
-        (smallest.clone(), dec(0, 0), Greater),
+        (dec(1, u32::MAX), dec(0, 0), Greater),
         (dec(-1, u32::MAX), dec(0, 0), Less),
         (dec(0, u32::MAX), dec(0, 0), Equal),
-        (smallest.clone(), dec(1, u32::MAX - 1), Less),
+        (dec(1, u32::MAX), dec(1, u32::MAX - 1), Less),
         (dec(10, u32::MAX), dec(1, u32::MAX - 1), Equal),
         (dec(11, u32::MAX), dec(1, u32::MAX - 1), Greater),
         (dec(-5, u32::MAX), dec(-1, u32::MAX - 1), Greater),
-        (smallest.clone(), dec(-1, 0), Greater),
+        (dec(1, u32::MAX), dec(-1, 0), Greater),
         (dec(999, 3), dec(1, 0), Less),
         (dec(1001, 3), dec(1, 0), Greater),
         (dec(-1001, 3), dec(-1, 0), Less),
@@ -747,11 +719,6 @@ fn working_scales_above_the_target_never_materialize_the_excess_power() {
     assert_eq!(loss.mode(), RoundingMode::NearestEven);
 }
 
-#[test]
-#[ignore = "QSL-4939: section 7 removes decimal work-charge telemetry"]
-// QSL-4939: only removed work-charge telemetry was asserted here.
-fn working_scale_paid_work_charge_ledger_is_removed() {}
-
 /// Value limits of D22/D23 with the text and unit counters at zero.
 fn retain_limits(integer_bits: u64, decimal_digits: u64, scale_expansion: u64) -> ValueLimits {
     ValueLimits {
@@ -805,11 +772,6 @@ fn d22_result_retention_charges_the_target_scale_upscale_analytically() {
     );
 }
 
-#[test]
-#[ignore = "QSL-4939: section 7 removes decimal result-retention paid-work telemetry"]
-// QSL-4939: retained-result behavior stays covered by the live D22 case.
-fn d22_result_retention_paid_work_ledger_is_removed() {}
-
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-6")]
 #[test]
 fn d23_the_largest_target_scale_is_sized_without_materializing_its_power() {
@@ -830,13 +792,8 @@ fn d23_the_largest_target_scale_is_sized_without_materializing_its_power() {
     );
 }
 
-#[test]
-#[ignore = "QSL-4939: section 7 removes decimal result-retention paid-work telemetry"]
-// QSL-4939: retained-result behavior stays covered by the live D23 case.
-fn d23_result_retention_paid_work_ledger_is_removed() {}
-
 fn big(value: &BigInt) -> Integer {
-    value.to_string().parse().unwrap()
+    fixture_integer(&value.to_string())
 }
 
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-3")]
@@ -858,14 +815,14 @@ fn loss_records_strip_large_powers_of_five_exactly() {
         let loss = result
             .loss()
             .expect("a nonzero discarded digit records a loss");
-        (loss.exact_numerator().clone(), loss.exact_denominator())
+        (loss.exact_numerator().fixture_copy(), loss.exact_denominator())
     };
     let pow = |base: u32, exponent: u32| BigInt::from(base).pow(exponent);
     let large = pow(5, 4096) * 7;
     // 5^4096 × 7 / 10^5000 = 7 / (2^5000 × 5^904).
     assert_eq!(
         loss_of(&large, 5000),
-        (Integer::from(7_i64), big(&(pow(2, 5000) * pow(5, 904))))
+        (fixture_integer_value(7), big(&(pow(2, 5000) * pow(5, 904))))
     );
     // The scale caps stripping: 5^4096 × 7 / 10^100 = 5^3996 × 7 / 2^100.
     assert_eq!(
@@ -875,7 +832,10 @@ fn loss_records_strip_large_powers_of_five_exactly() {
     for (coefficient, numerator, denominator) in [(1, 1_i64, 1000_i64), (5, 1, 200), (75, 3, 40)] {
         assert_eq!(
             loss_of(&BigInt::from(coefficient), 3),
-            (Integer::from(numerator), Integer::from(denominator))
+            (
+                fixture_integer_value(i128::from(numerator)),
+                fixture_integer_value(i128::from(denominator)),
+            )
         );
     }
 }
@@ -1077,8 +1037,3 @@ fn generated_operations_match_the_exact_rational_oracle_and_every_denial() {
     // Every oracle class, including ties and recurring quotients, was exercised.
     assert!(checked.iter().all(|count| *count > 100), "{checked:?}");
 }
-
-#[test]
-#[ignore = "QSL-4939: section 7 removes generated decimal paid-work denial checks"]
-// QSL-4939: generated decimal value checks remain live; only paid-work denial was removed.
-fn generated_decimal_paid_work_denial_checks_are_removed() {}

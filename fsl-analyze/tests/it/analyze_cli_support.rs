@@ -740,6 +740,7 @@ pub(crate) fn native_with_search_controls_cancel(
         &[package.checker_record().source().clone()],
         &binding,
         &limits,
+        &mut crate::route::TestRoot::with_limits(limits.value, &filament_exact::Cancel::new()).exec(),
     );
     settle_run(
         AnalyzeRun {
