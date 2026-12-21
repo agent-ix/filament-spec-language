@@ -12,6 +12,11 @@ use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::intake::{ModelPackageDocument, ModelPackageInput};
 use serde_json::{json, Value};
 
+// Keep this shared fixture independent of its host integration binary's
+// crate-root modules. The wrapper supplies bounded contexts for these calls.
+#[path = "kernel.rs"]
+mod kernel;
+
 pub(crate) fn package_input<'a>(
     documents: impl IntoIterator<Item = &'a [u8]>,
 ) -> ModelPackageInput {
@@ -711,7 +716,7 @@ pub(crate) fn version_number_identity() -> String {
 /// `Int[0, 1000]`.
 pub(crate) fn version_number_bound() -> ValueType {
     ValueType::Int(
-        crate::kernel::interval(Integer::from(0_i64), Integer::from(1000_i64))
+        kernel::interval(Integer::from(0_i64), Integer::from(1000_i64))
             .expect("0 <= 1000 is a nonempty interval"),
     )
 }
@@ -948,7 +953,7 @@ pub(crate) fn admit_and_assemble_with_profiles(
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let (unit, packages) = config_unit_with_profiles(document, profiles, body);
     let built = parse_and_build(&unit);
-    let models = crate::kernel::admit_unit(
+    let models = kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
@@ -974,7 +979,7 @@ pub(crate) fn admit_and_assemble_with_profiles(
     .source()
     .reference()
     .clone();
-    crate::kernel::assemble(
+    kernel::assemble(
         raw,
         crate::TEST_PACKAGE_NAME.to_owned(),
         built,
@@ -1023,9 +1028,9 @@ pub(crate) fn try_assemble_units(
         .map(|(_, unit)| unit.selections().models.as_slice())
         .collect();
     let selected =
-        crate::kernel::admit_units(&selections, &packages, ModelNormalizationLimits::default())
+        kernel::admit_units(&selections, &packages, ModelNormalizationLimits::default())
             .expect("each unit's model selection admits");
-    crate::kernel::assemble_units(
+    kernel::assemble_units(
         crate::TEST_PACKAGE_NAME.to_owned(),
         units,
         selected,
@@ -1441,7 +1446,7 @@ pub(crate) fn admit(
 > {
     let (unit, packages) = config_unit(document);
     let built = parse_and_build(&unit);
-    crate::kernel::admit_unit(
+    kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
@@ -1456,7 +1461,7 @@ pub(crate) fn admit_and_assemble(document: &[u8]) -> Result<PackageDeclarations,
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let (unit, packages) = config_unit(document);
     let built = parse_and_build(&unit);
-    let models = crate::kernel::admit_unit(
+    let models = kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
@@ -1473,7 +1478,7 @@ pub(crate) fn admit_and_assemble(document: &[u8]) -> Result<PackageDeclarations,
     .source()
     .reference()
     .clone();
-    crate::kernel::assemble(
+    kernel::assemble(
         raw,
         crate::TEST_PACKAGE_NAME.to_owned(),
         built,

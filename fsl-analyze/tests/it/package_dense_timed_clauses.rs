@@ -11,6 +11,28 @@ use crate::analyze_cli_support::{
 
 const DENSE: &str = "dimension Time;\nunit ms : Time = rational(1, 1);\ntime M dense unit ms;\n";
 
+fn copied_occurrence(
+    occurrence: &filament_semantic_value::provenance::OccurrenceKey,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> filament_semantic_value::provenance::OccurrenceKey {
+    let role = filament_exact::Role::construct(
+        occurrence.origin().role().as_str().to_owned(),
+        bounds,
+        storage,
+    )
+    .expect("fixture occurrence role copies within bounds");
+    let origin = filament_exact::Origin::construct(role, occurrence.origin().ordinal(), bounds, storage)
+        .expect("fixture occurrence origin copies within bounds");
+    filament_semantic_value::provenance::OccurrenceKey::new(
+        occurrence
+            .node()
+            .checked_copy(bounds, storage)
+            .expect("fixture occurrence node copies within bounds"),
+        origin,
+    )
+}
+
 #[trace("FR-1051-AC-43")]
 #[test]
 fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
@@ -574,7 +596,11 @@ fn package_model_clause_retains_timed_binding_and_classification() {
                     },
                     obligation: ItemObligation {
                         subject: (),
-                        kind: ObligationKind::Authored(claim.clone()),
+                        kind: ObligationKind::Authored(copied_occurrence(
+                            &claim,
+                            fixture_bounds(),
+                            fixture_storage(),
+                        )),
                         reductions: ObligationReductions::default(),
                     },
                     limits: ZoneCheckLimits::default(),
@@ -732,7 +758,11 @@ fn package_model_clause_retains_timed_binding_and_classification() {
                 .expect("package letters");
             let obligation = ItemObligation {
                 subject: (),
-                kind: ObligationKind::Authored(claim.clone()),
+                kind: ObligationKind::Authored(copied_occurrence(
+                    &claim,
+                    fixture_bounds(),
+                    fixture_storage(),
+                )),
                 reductions: ObligationReductions::default(),
             };
             let outcome = check_timed_model(
@@ -776,15 +806,25 @@ fn package_model_clause_retains_timed_binding_and_classification() {
                     )
                 };
             assert!(matches!(
-                check(claim.clone(), &certificate),
+                check(
+                    copied_occurrence(&claim, fixture_bounds(), fixture_storage()),
+                    &certificate,
+                ),
                 Ok(fsl_replay::ZoneCertificateVerdict::Accepted)
             ));
             let foreign = filament_semantic_value::provenance::OccurrenceKey::new(
-                claim.node().clone(),
+                claim
+                    .node()
+                    .checked_copy(fixture_bounds(), fixture_storage())
+                    .expect("foreign occurrence node copies within fixture bounds"),
                 fixture_origin("claim", claim.origin().ordinal() + 1),
             );
             let mut forged = *certificate;
-            forged.obligation.kind = ObligationKind::Authored(foreign.clone());
+            forged.obligation.kind = ObligationKind::Authored(copied_occurrence(
+                &foreign,
+                fixture_bounds(),
+                fixture_storage(),
+            ));
             assert!(matches!(
                 check(foreign, &forged),
                 Err(fsl_replay::ZoneCertificateRefusal::IdentityMismatch { .. })

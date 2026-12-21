@@ -962,7 +962,15 @@ pub(super) fn prepare(
                 libraries.iter().map(|(_, source)| source),
                 *refusal,
             ),
-            Err(fault) => RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(fault))),
+            Err(fsl_replay::spine::FrontEndStop::Cancelled(cause)) => {
+                RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(cause)))
+            }
+            Err(fsl_replay::spine::FrontEndStop::Kernel(stop)) => {
+                RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::KernelStop(stop)))
+            }
+            Err(fsl_replay::spine::FrontEndStop::Fault(fault)) => {
+                RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(fault)))
+            }
         },
     };
     let cancel = intake.cancel.clone();

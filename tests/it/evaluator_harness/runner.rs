@@ -20,8 +20,8 @@ use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, Value};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::context::{EvalContext, StorageSettings};
 use fsl_eval::value::CheckedPackageEvaluation;
-use fsl_foundation::QualifiedName;
 use fsl_forms::Expression;
+use fsl_foundation::QualifiedName;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 
 use super::admission::{Admitted, StdAdmission};
@@ -105,14 +105,11 @@ impl CaseEvaluator for StdSide<'_> {
         let bounds = Bounds::new(admitted.limits(), Cancel::new());
         let mut context = route_context(&bounds);
         let arguments = copy_arguments(admitted, context.bounds(), context.builder())?;
-        let function = QualifiedName::unqualified(
-            admitted.name(),
-            context.bounds(),
-            context.builder(),
-        )
-        .map_err(|error| NoRecord {
-            reason: format!("the admitted function name remains bounded: {error:?}"),
-        })?;
+        let function =
+            QualifiedName::unqualified(admitted.name(), context.bounds(), context.builder())
+                .map_err(|error| NoRecord {
+                    reason: format!("the admitted function name remains bounded: {error:?}"),
+                })?;
         let result = CheckedPackageEvaluation::call(
             admitted.package(),
             &function,
@@ -167,9 +164,11 @@ fn copy_arguments(
         .arguments()
         .iter()
         .map(|argument| {
-            argument.checked_copy(bounds, storage).map_err(|stop| NoRecord {
-                reason: format!("an admitted argument remains bounded: {stop:?}"),
-            })
+            argument
+                .checked_copy(bounds, storage)
+                .map_err(|stop| NoRecord {
+                    reason: format!("an admitted argument remains bounded: {stop:?}"),
+                })
         })
         .collect()
 }
@@ -221,11 +220,8 @@ fn run_no_std_entry(
             )
             .and_then(filament_eval::Session::run),
         Entry::Clause(regime) => {
-            let expression = checked_call_expression(
-                admitted,
-                context.bounds(),
-                context.builder(),
-            )?;
+            let expression =
+                checked_call_expression(admitted, context.bounds(), context.builder())?;
             let request = ClauseRequest::new(ClauseForm::Expression(expression), regime);
             registry
                 .begin_clause(
@@ -339,14 +335,11 @@ pub(crate) fn run_entry(admitted: &Admitted, entry: Entry) -> Result<ComparedRec
     let arguments = copy_arguments(admitted, context.bounds(), context.builder())?;
     let result = match entry {
         Entry::Reference => {
-            let function = QualifiedName::unqualified(
-                admitted.name(),
-                context.bounds(),
-                context.builder(),
-            )
-            .map_err(|error| NoRecord {
-                reason: format!("the admitted function name remains bounded: {error:?}"),
-            })?;
+            let function =
+                QualifiedName::unqualified(admitted.name(), context.bounds(), context.builder())
+                    .map_err(|error| NoRecord {
+                        reason: format!("the admitted function name remains bounded: {error:?}"),
+                    })?;
             CheckedPackageEvaluation::call(
                 admitted.package(),
                 &function,

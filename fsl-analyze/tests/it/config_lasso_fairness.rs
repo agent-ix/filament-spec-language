@@ -17,7 +17,7 @@ use fsl_replay::{
     ModelTraceObservation, ModelTraceReplayResult, ModelTraceSubject, ModelTraceValue,
     ReplayLimits, ReplayRefusal, TemporalCounterexample,
 };
-use fsl_replay_base::test_support::prelude::FixtureCheckedCopy;
+use fsl_replay_base::test_support::prelude::{FixtureCheckedCopy, FixtureContext};
 use ix_trace_rs::trace;
 
 use crate::example_units::{config, decide, receiver, violated, EACH, WHOLE};
@@ -30,8 +30,30 @@ fn replay(
     payload: TemporalCounterexample,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     let node = &world.package.checked().temporal_clauses()[0];
-    let clause_node = node.identity().clone();
-    let occurrence = OccurrenceKey::new(clause_node.clone(), node.claim().clone());
+    let fixture = FixtureContext::new();
+    let clause_node = node
+        .identity()
+        .checked_copy(fixture.bounds(), fixture.storage())
+        .expect("fixture clause identity copies within bounds");
+    let role = filament_exact::Role::construct(
+        node.claim().role().as_str().to_owned(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("fixture claim role copies within bounds");
+    let origin = filament_exact::Origin::construct(
+        role,
+        node.claim().ordinal(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("fixture claim origin copies within bounds");
+    let occurrence = OccurrenceKey::new(
+        node.identity()
+            .checked_copy(fixture.bounds(), fixture.storage())
+            .expect("fixture occurrence identity copies within bounds"),
+        origin,
+    );
     crate::model_intake_support::replay_model_trace(
         request(
             &world.package,

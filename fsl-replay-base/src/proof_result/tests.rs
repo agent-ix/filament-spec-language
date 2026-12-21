@@ -49,6 +49,29 @@ fn retained_refinement_parity_rejects_other_original_settlements() {
 }
 
 #[test]
+#[trace("FR-069-AC-4", "FR-277-AC-4")]
+fn retained_raw_kernel_stop_keeps_its_exact_cause() {
+    use filament_exact::{Needed, PhysicalStop, Stop, StorageBudget, StorageClass};
+
+    let stop = Stop::Physical(PhysicalStop::Capacity {
+        requested: Needed::Exact(59),
+    });
+    let storage = StorageBudget::new(StorageClass::Builder, 4096);
+    let retained = RetainedOutput::admit(
+        IncompleteCause::KernelStopped(stop.clone()),
+        crate::test_support::fixture_bounds(),
+        &storage,
+    )
+    .expect("a raw stop fits in the retained incomplete cause");
+
+    assert!(matches!(
+        retained.as_ref(),
+        IncompleteCause::KernelStopped(actual) if actual == &stop
+    ));
+    assert_eq!(retained.as_str(), "stopped");
+}
+
+#[test]
 #[ix_trace_rs::trace("FR-146-AC-7", "FR-146-AC-8", "FSpec-FR-331-AC-87")]
 fn shared_certificate_locus_admits_once_and_returns_original_on_denial() {
     use filament_exact::{length_amount, Needed, PhysicalStop, Stop, StorageBudget, StorageClass};

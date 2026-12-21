@@ -12,6 +12,7 @@ use fsl_foundation::bound::DomainKind;
 use fsl_foundation::{BackendId, Setting, SourceIdentity};
 use fsl_replay::spine::DependencyInput;
 use fsl_replay::{compile_package, ReplayLimits, StageLimits};
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_route::request::items_from_requirements;
 use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin, Registry};
 use ix_trace_rs::trace;
@@ -60,20 +61,22 @@ fn a_union_unit_recompiles_to_its_emitted_package() {
     }
 
     let stages: StageLimits = [(Setting::S1InputBytes, 1 << 20)].into_iter().collect();
-    let fixture = fsl_replay_base::test_support::FixtureContext::new();
-    let exec = fixture.exec();
-    let recompiled = compile_package(fsl_replay::CompileRequest::new(
-        fsl_replay::CompileUnit {
-            source: identity(),
-            package_name: "union-nodes".to_owned(),
-            path: "unit.native",
-            bytes: original.sources()[0].text().as_bytes(),
-        },
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &DependencyInput::default(),
-        stages,
-        ReplayLimits::default(),
-    ), &exec)
+    let fixture = FixtureContext::new();
+    let recompiled = compile_package(
+        fsl_replay::CompileRequest::new(
+            fsl_replay::CompileUnit {
+                source: identity(),
+                package_name: "union-nodes".to_owned(),
+                path: "unit.native",
+                bytes: original.sources()[0].text().as_bytes(),
+            },
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
+            &DependencyInput::default(),
+            stages,
+            ReplayLimits::default(),
+        ),
+        &fixture.exec(),
+    )
     .expect("the retained source recompiles");
     assert_eq!(recompiled.package().bytes(), original.package().bytes());
 }
