@@ -336,11 +336,13 @@ impl ExactRational {
     ) -> Result<Self, filament_exact::Stop> {
         let numerator = value.numerator().to_decimal_text(bounds, storage)?;
         let denominator = value.denominator().to_decimal_text(bounds, storage)?;
-        Ok(Self(Box::new(crate::result::terminal_data::ExactRationalParts {
-            numerator: numerator.as_str().to_owned(),
-            denominator: denominator.as_str().to_owned(),
-            value,
-        })))
+        Ok(Self(Box::new(
+            crate::result::terminal_data::ExactRationalParts {
+                numerator: numerator.as_str().to_owned(),
+                denominator: denominator.as_str().to_owned(),
+                value,
+            },
+        )))
     }
 
     /// The reduced rational value.
@@ -628,7 +630,7 @@ impl IncompleteCause {
             | Self::SharedFamilySemanticIncomplete(_) => "family-semantic-incomplete",
             Self::TimedOut => "timed-out",
             Self::Cancelled { .. } => "cancelled",
-            Self::Stopped { .. } => "stopped",
+            Self::Stopped { .. } | Self::KernelStopped(_) => "stopped",
             Self::ResourceExhausted | Self::LimitReached { .. } => "limit-reached",
             Self::PrecisionBudget { .. } => "precision-budget",
             Self::IdleTailUndecided(_) => crate::result::terminal_data::IdleTailUndecided::CAUSE,
@@ -1082,10 +1084,14 @@ impl SharedCertificateLocus {
         let reserve = || {
             let mut lease = RetainedOutput::<CertificateLocus>::reserve(bounds, storage)?;
             if let CertificateLocus::CertificatePointer(pointer) = &locus {
-                let requested = lease.bytes().checked_add(filament_exact::length_amount(pointer.capacity()))
-                    .ok_or(filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
-                        requested: filament_exact::Needed::Unrepresentable,
-                    }))?;
+                let requested = lease
+                    .bytes()
+                    .checked_add(filament_exact::length_amount(pointer.capacity()))
+                    .ok_or(filament_exact::Stop::Physical(
+                        filament_exact::PhysicalStop::Capacity {
+                            requested: filament_exact::Needed::Unrepresentable,
+                        },
+                    ))?;
                 lease.resize(requested)?;
             }
             Ok(lease)
@@ -3335,7 +3341,11 @@ impl<A> TerminalStorage<A> {
     }
 
     pub(crate) fn warning_count(&self) -> usize {
-        self.warnings.len() + usize::from(matches!(self.cross_check, Some(CrossCheckRun::Absent { .. })))
+        self.warnings.len()
+            + usize::from(matches!(
+                self.cross_check,
+                Some(CrossCheckRun::Absent { .. })
+            ))
     }
 
     /// The output bytes needed to materialize warnings for a second owner.
@@ -3534,7 +3544,9 @@ impl<A> TerminalStorage<A> {
         } else {
             let original = std::mem::replace(&mut self.value, TerminalValue::Failed);
             let lease = held
-                .split(filament_exact::length_amount(TerminalValue::retention_bytes()))
+                .split(filament_exact::length_amount(
+                    TerminalValue::retention_bytes(),
+                ))
                 .expect("the prepared observation reserves the terminal source");
             let shared = RetainedOutput::from_reserved(original, lease);
             self.value = TerminalValue::Shared(std::sync::Arc::clone(&shared));

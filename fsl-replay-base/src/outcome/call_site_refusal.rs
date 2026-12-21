@@ -3,7 +3,7 @@
 //! selection spells. The spine's `call_site` produces it; the outcome
 //! diagnostic reads it.
 
-use filament_exact::Identifier;
+use filament_exact::{Identifier, Stop};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_foundation::stop_record::StopRecord;
@@ -308,6 +308,10 @@ pub enum CallSiteRefusal {
     /// site. It is no refusal of the request and no verdict (R7).
     #[error("the call-site search stopped")]
     Stopped(Box<StopRecord>),
+    /// The kernel stopped call-site selection without a portable route stop
+    /// record. Keep the original kernel stop intact through the caller.
+    #[error("the kernel stopped call-site selection: {0:?}")]
+    KernelStop(Stop),
 }
 
 impl CallSiteRefusal {
@@ -316,6 +320,7 @@ impl CallSiteRefusal {
     /// gives the same refusal. A compile, intake, import or library refusal
     /// keeps the code of the refusal it was built from, as
     /// `ReplayRefusal::Recompile` does.
+    #[implements("FR-121-AC-17")]
     pub fn code(&self) -> Code {
         match self {
             Self::Compile { code, .. }
@@ -335,10 +340,12 @@ impl CallSiteRefusal {
             Self::AmbiguousOperation { .. } => Code::AmbiguousDeclaration,
             Self::Fault(_) => Code::RuntimeInvariant,
             Self::Stopped(record) => stop_record_catalog(record).0,
+            Self::KernelStop(stop) => crate::shared_wire::diagnostic::stop_catalog(stop).0,
         }
     }
 
     /// The catalog cause under [`Self::code`], where the refusal names one.
+    #[implements("FR-121-AC-17")]
     pub fn cause(&self) -> Option<&'static str> {
         match self {
             Self::DependencyInput(refusal) => refusal.cause(),
@@ -358,6 +365,7 @@ impl CallSiteRefusal {
             | Self::Dependency { cause, .. } => *cause,
             Self::Fault(_) => None,
             Self::Stopped(record) => Some(stop_record_catalog(record).1),
+            Self::KernelStop(stop) => Some(crate::shared_wire::diagnostic::stop_catalog(stop).1),
         }
     }
 
@@ -464,6 +472,9 @@ impl From<&CallSiteRefusal> for TerminalValue {
                     stop: record.clone(),
                 })
             }
+            CallSiteRefusal::KernelStop(stop) => Self::Incomplete(
+                crate::result::terminal_data::IncompleteCause::KernelStopped(stop.clone()),
+            ),
             CallSiteRefusal::Compile { .. }
             | CallSiteRefusal::ModelIntake { .. }
             | CallSiteRefusal::DependencyInput(_)
@@ -483,5 +494,33 @@ impl From<&CallSiteRefusal> for TerminalValue {
                 code: DeclineCode::Fsl(refusal.code()),
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use filament_exact::{Needed, PhysicalStop, Stop};
+    use ix_trace_rs::trace;
+
+    use super::CallSiteRefusal;
+    use crate::proof_result::TerminalValue;
+    use crate::result::terminal_data::IncompleteCause;
+
+    #[trace("FR-121-AC-17")]
+    #[test]
+    fn physical_call_site_stop_survives_terminal_conversion() {
+        let stop = Stop::Physical(PhysicalStop::Capacity {
+            requested: Needed::Exact(83),
+        });
+        let refusal = CallSiteRefusal::KernelStop(stop.clone());
+
+        let TerminalValue::Incomplete(IncompleteCause::KernelStopped(actual)) =
+            TerminalValue::from(&refusal)
+        else {
+            panic!("a physical stop remains incomplete and carries the raw stop")
+        };
+        assert_eq!(actual, stop);
+        assert_eq!(refusal.code(), crate::Code::ResourceExhausted);
+        assert_eq!(refusal.cause(), Some("reservation-size-overflow"));
     }
 }

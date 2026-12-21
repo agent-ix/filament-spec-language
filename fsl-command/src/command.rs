@@ -545,7 +545,7 @@ pub fn prepare_check_position(
             PositionCheckOptions {
                 package_name: package_name(source.source().identity()),
                 limits: inputs.limits,
-        output_limits: limits,
+                output_limits: limits,
                 bounds: intake.bounds.clone(),
                 storage: intake.storage.clone(),
                 integer_division: inputs.integer_division,
@@ -5045,7 +5045,9 @@ fn compile_outcome_inner(
                 .handoff
                 .as_ref()
                 .and_then(|handoff| handoff.native_join.as_ref())
-                .map_or(fsl_replay_spine::route::DEFAULT_BUILDER_BYTES, |owner| owner.storage),
+                .map_or(fsl_replay_spine::route::DEFAULT_BUILDER_BYTES, |owner| {
+                    owner.storage
+                }),
         );
         let exec = fsl_foundation::exec::Exec::route_root(
             &bounds,
@@ -5463,10 +5465,7 @@ fn stage_compile_handoff(
     .map_err(|error| handoff_write_cause(error, intake))
 }
 
-fn handoff_write_cause(
-    error: crate::checked_handoff::Error,
-    intake: &Intake<'_>,
-) -> RunCause {
+fn handoff_write_cause(error: crate::checked_handoff::Error, intake: &Intake<'_>) -> RunCause {
     match error {
         crate::checked_handoff::Error::Cancelled(cause) => {
             RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(cause)))
@@ -5903,7 +5902,12 @@ fn complete_sources(
                     &selection,
                     &intake.exec(),
                 )
-                .map_err(RunCause::CallSite)?;
+                .map_err(|refusal| match *refusal {
+                    fsl_replay::CallSiteRefusal::KernelStop(stop) => RunCause::SpineRun(Box::new(
+                        fsl_replay::spine::RunRefusal::KernelStop(stop),
+                    )),
+                    refusal => RunCause::CallSite(Box::new(refusal)),
+                })?;
             }
             let artifact = CompileArtifact::Package(emitted.package().clone());
             let handoff_temporal_selections = if request.handoff.is_some() {
@@ -6930,10 +6934,8 @@ fn prepare_run_bytes_with_sources(
         tl::decode(member)?;
     }
     if let Some(member) = &request.model_based_test {
-        let bounds = fsl_replay_spine::route::route_bounds(
-            overrides::item_limits(overrides).value,
-            cancel,
-        );
+        let bounds =
+            fsl_replay_spine::route::route_bounds(overrides::item_limits(overrides).value, cancel);
         let ctx =
             fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         model_based_test::decode(member, ctx.bounds(), ctx.builder()).map_err(
@@ -8021,7 +8023,10 @@ mod tests {
             admission_text.contains("projected_nodes limit 1 reached"),
             "{admission_text}"
         );
-        assert!(!admission_text.contains("ProjectedNodes"), "{admission_text}");
+        assert!(
+            !admission_text.contains("ProjectedNodes"),
+            "{admission_text}"
+        );
 
         let emission =
             RunCause::AnalyzeEmission(fsl_analyze::analyze::GraphUnavailable::NotEmitted);
@@ -8160,12 +8165,8 @@ mod tests {
         let sources = [FormalSource::new(source, formal)];
         let selections = [("acme/orders".to_owned(), PathBuf::from("orders.json"))];
         let directory = tempfile::tempdir().expect("a temporary intake root");
-        let intake = intake_with_bytes(
-            directory.path(),
-            FileCounts::default(),
-            bytes.len(),
-        )
-        .expect("the bounded input fixture is admitted");
+        let intake = intake_with_bytes(directory.path(), FileCounts::default(), bytes.len())
+            .expect("the bounded input fixture is admitted");
         let packages = package_input_from_formal_sources(&intake, &selections, &sources)
             .expect("command package inputs are assembled");
         let (_, _) = fsl_semantics::model::intake::admit(
