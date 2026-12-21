@@ -25,7 +25,8 @@ fn ratio(numerator: i64, denominator: i64) -> Rational {
 /// budget below 8 × 16 bits, the working budget of the fair solve.
 fn settle_with_budget(world: &World, claim: &str, max_rational_bits: u64) -> AnalyzeRecord {
     let mut request = world.request(claim, ModelCheckLimits::default());
-    request.limits.max_rational_bits = max_rational_bits;
+    let mut value_limits = crate::route::value_limits();
+    value_limits.integer_bits = max_rational_bits;
     request.limits.max_precision_bits = 16;
     {
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
@@ -39,7 +40,7 @@ fn settle_with_budget(world: &World, claim: &str, max_rational_bits: u64) -> Ana
             vec![exact_probabilistic_item(
                 fsl_foundation::RequestIndex::new(0),
                 request,
-                crate::route::value_limits(),
+                value_limits,
             )],
             analysis_root.bounds().cancel(),
             &analysis_root.exec(),

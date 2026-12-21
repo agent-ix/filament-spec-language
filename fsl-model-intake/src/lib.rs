@@ -72,7 +72,6 @@ fn package_input_inner<'a>(
     let mut original_bytes = BTreeMap::new();
     let context = ParserContext::new();
     for bytes in documents {
-        bounds.poll().map_err(ReadFailure::Stopped)?;
         if model_unit::looks_like_model_unit(&context, bytes) {
             let compiled = model_unit::compile_model_unit_bytes(&context, bytes, bounds, storage)?;
             insert_compiled_document(&mut input, compiled, bounds, storage)?;
@@ -200,7 +199,6 @@ pub fn package_input_shared(
     let mut input = ModelPackageInput::new();
     let context = ParserContext::new();
     for bytes in documents {
-        bounds.poll().map_err(ReadFailure::Stopped)?;
         if model_unit::looks_like_model_unit(&context, bytes.as_slice()) {
             let compiled =
                 model_unit::compile_model_unit_bytes(&context, bytes.as_slice(), bounds, storage)?;

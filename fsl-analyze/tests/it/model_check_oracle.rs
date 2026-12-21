@@ -64,7 +64,11 @@ mod catalogue_verdicts {
     }
 
     fn holds(outcome: &ModelCheckOutcome) -> bool {
-        matches!(outcome, ModelCheckOutcome::Holds { .. })
+        match outcome {
+            ModelCheckOutcome::Holds { .. } => true,
+            ModelCheckOutcome::Violated { .. } => false,
+            other => panic!("expected a normal Holds or Violated outcome, got {other:?}"),
+        }
     }
 
     /// Re-execute every recorded edge and compare its model-state projection

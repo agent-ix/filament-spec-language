@@ -1180,7 +1180,7 @@ mod charge_tests {
     #[test]
     fn fair_zero_states_of_a_cycle_are_every_state() {
         super::super::proof_document::pass_fixtures::run(u64::MAX, &cycle)
-            .expect("the pass completes");
+            .unwrap_or_else(std::panic::panic_any);
     }
 
     /// Two zero-state key copies of one byte each.

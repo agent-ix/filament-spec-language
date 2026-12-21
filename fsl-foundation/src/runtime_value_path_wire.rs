@@ -6,7 +6,7 @@ use crate::value_wire::{
     validate_element_shape, ValueWireContext, ValueWireError,
 };
 use alloc::{borrow::ToOwned, boxed::Box, string::String, vec::Vec};
-use filament_exact::{NodeKey, Origin, PathSegmentView, Role};
+use filament_exact::{NodeKey, NodeKeyView, Origin, PathSegmentView, Role};
 use filament_semantic_value::{
     provenance::OccurrenceKey,
     value_path::{
@@ -299,7 +299,6 @@ impl RuntimeValuePathWire {
 
     /// Validate the path's package-independent identifiers at strict read.
     pub fn validate_shape(&self, w: &WireLimits<'_>) -> Result<(), ValueWireError> {
-        w.bounds.poll()?;
         match &self.root.subject {
             SubjectWire::Object {
                 universe,
@@ -370,7 +369,6 @@ impl RuntimeValuePathWire {
             }
         }
         for step in &self.steps {
-            w.bounds.poll()?;
             match step {
                 StepWire::Reference { object } => {
                     spelled(
@@ -409,7 +407,6 @@ impl RuntimeValuePathWire {
     #[implements("FSpec-FR-207-AC-13")]
     /// Preserve every native root and ordered traversal step.
     pub fn of(path: &RuntimeValuePath, w: &WireLimits<'_>) -> Result<Self, ValueWireError> {
-        w.bounds.poll()?;
         let observation = &path.observation;
         Ok(Self {
             kind: PathKind::RuntimeValue,
@@ -470,7 +467,6 @@ impl RuntimeValuePathWire {
                 .steps
                 .iter()
                 .map(|step| {
-                    w.bounds.poll()?;
                     Ok(match step {
                         ValuePathStep::Field(name) => StepWire::Field { name: name.clone() },
                         ValuePathStep::OptionValue => StepWire::OptionValue,
@@ -503,7 +499,6 @@ impl RuntimeValuePathWire {
     pub fn read(self, keys: ValueWireContext<'_>) -> Result<RuntimeValuePath, ValueWireError> {
         let limits = keys.limits();
         let w = &limits;
-        w.bounds.poll()?;
         let PathKind::RuntimeValue = self.kind;
         let observation = self.root.observation;
         Ok(RuntimeValuePath {
@@ -564,7 +559,6 @@ impl RuntimeValuePathWire {
                 .steps
                 .into_iter()
                 .map(|step| {
-                    w.bounds.poll()?;
                     Ok(match step {
                         StepWire::Field { name } => ValuePathStep::Field(name),
                         StepWire::OptionValue => ValuePathStep::OptionValue,
@@ -593,7 +587,6 @@ pub fn path_output_work(
     path: &RuntimeValuePath,
     w: &WireLimits<'_>,
 ) -> Result<u64, ValueWireError> {
-    w.bounds.poll()?;
     let mut units = 1_usize
         .checked_add(path.observation.authority.len())
         .and_then(|units| units.checked_add(path.observation.identity.len()))
@@ -601,8 +594,8 @@ pub fn path_output_work(
     match &path.subject {
         ValuePathSubject::Object(object) => {
             let (universe_text, universe_nodes) =
-                node_text_complexity(object.universe().root_type(), w)?;
-            let (type_text, type_nodes) = effective_text_complexity(object.object_type(), w)?;
+                node_text_complexity(object.universe().root_type())?;
+            let (type_text, type_nodes) = effective_text_complexity(object.object_type())?;
             units = add_path_work(units, universe_text)?;
             units = add_path_work(units, type_text)?;
             units = add_path_work(units, object.object().as_str().len())?;
@@ -632,17 +625,16 @@ pub fn path_output_work(
             }
         }
         ValuePathSubject::Population(universe) => {
-            let (text, nodes) = node_text_complexity(universe.root_type(), w)?;
+            let (text, nodes) = node_text_complexity(universe.root_type())?;
             units = add_path_work(add_path_work(units, text)?, nodes)?;
         }
         ValuePathSubject::Built(occurrence) => {
-            let (text, nodes) = node_text_complexity(occurrence.node(), w)?;
+            let (text, nodes) = node_text_complexity(occurrence.node())?;
             units = add_path_work(add_path_work(units, text)?, nodes)?;
             units = add_path_work(units, occurrence.origin().role().as_str().len())?;
         }
     }
     for step in &path.steps {
-        w.bounds.poll()?;
         units = units
             .checked_add(1)
             .ok_or(ValueWireError::PathAdmissionSizeOverflow)?;
@@ -660,8 +652,8 @@ pub fn path_output_work(
             }
             ValuePathStep::Reference(object) => {
                 let (universe_text, universe_nodes) =
-                    node_text_complexity(object.universe().root_type(), w)?;
-                let (type_text, type_nodes) = effective_text_complexity(object.object_type(), w)?;
+                    node_text_complexity(object.universe().root_type())?;
+                let (type_text, type_nodes) = effective_text_complexity(object.object_type())?;
                 units = add_path_work(units, universe_text)?;
                 units = add_path_work(units, type_text)?;
                 units = add_path_work(units, object.object().as_str().len())?;
@@ -678,68 +670,62 @@ fn add_path_work(units: usize, amount: usize) -> Result<usize, ValueWireError> {
         .ok_or(ValueWireError::PathAdmissionSizeOverflow)
 }
 
-fn node_text_complexity(
-    node: &NodeKey,
-    w: &WireLimits<'_>,
-) -> Result<(usize, usize), ValueWireError> {
-    let mut pending = alloc::vec![node.view()];
-    let mut text = 0_usize;
-    let mut nodes = 0_usize;
-    while let Some(view) = pending.pop() {
-        w.bounds.poll()?;
-        text = add_path_work(text, view.package().len())?;
-        nodes = add_path_work(nodes, 1)?;
+fn node_text_complexity(node: &NodeKey) -> Result<(usize, usize), ValueWireError> {
+    fn visit(view: NodeKeyView<'_>) -> Result<(usize, usize), ValueWireError> {
+        let mut text = view.package().len();
+        let mut nodes = 1_usize;
         for segment in view.path() {
-            w.bounds.poll()?;
             match segment {
                 PathSegmentView::Text(segment) => text = add_path_work(text, segment.len())?,
-                PathSegmentView::Node(node) => pending.push(node),
+                PathSegmentView::Node(node) => {
+                    let (nested_text, nested_nodes) = visit(node)?;
+                    text = add_path_work(text, nested_text)?;
+                    nodes = add_path_work(nodes, nested_nodes)?;
+                }
             }
         }
+        Ok((text, nodes))
     }
-    Ok((text, nodes))
+    visit(node.view())
 }
 
 fn effective_text_complexity(
     identity: &filament_exact::EffectiveId,
-    w: &WireLimits<'_>,
 ) -> Result<(usize, usize), ValueWireError> {
-    let mut text = 0_usize;
-    let mut count = 0_usize;
-    for original in identity.owner_chain() {
-        w.bounds.poll()?;
-        text = add_path_work(
-            add_path_work(text, original.package().len())?,
-            original.node().len(),
-        )?;
-        count = add_path_work(count, 1)?;
-    }
+    let (text, count) =
+        identity
+            .owner_chain()
+            .iter()
+            .try_fold((0_usize, 0_usize), |(text, count), original| {
+                Ok::<_, ValueWireError>((
+                    add_path_work(
+                        add_path_work(text, original.package().len())?,
+                        original.node().len(),
+                    )?,
+                    add_path_work(count, 1)?,
+                ))
+            })?;
     Ok((text, count))
 }
 
 /// Count identity structures retained by path projection.
-pub fn path_identity_count(
-    path: &RuntimeValuePath,
-    w: &WireLimits<'_>,
-) -> Result<usize, ValueWireError> {
-    w.bounds.poll()?;
+pub fn path_identity_count(path: &RuntimeValuePath) -> Result<usize, ValueWireError> {
     let mut count = match &path.subject {
         ValuePathSubject::Object(object) => {
-            let (_, universe) = node_text_complexity(object.universe().root_type(), w)?;
-            let (_, declarations) = effective_text_complexity(object.object_type(), w)?;
+            let (_, universe) = node_text_complexity(object.universe().root_type())?;
+            let (_, declarations) = effective_text_complexity(object.object_type())?;
             add_path_work(universe, declarations)?
         }
         ValuePathSubject::Invocation { .. } => 1,
-        ValuePathSubject::Population(universe) => node_text_complexity(universe.root_type(), w)?.1,
+        ValuePathSubject::Population(universe) => node_text_complexity(universe.root_type())?.1,
         ValuePathSubject::Built(occurrence) => {
-            add_path_work(node_text_complexity(occurrence.node(), w)?.1, 1)?
+            add_path_work(node_text_complexity(occurrence.node())?.1, 1)?
         }
     };
     for step in &path.steps {
-        w.bounds.poll()?;
         if let ValuePathStep::Reference(object) = step {
-            let (_, universe) = node_text_complexity(object.universe().root_type(), w)?;
-            let (_, declarations) = effective_text_complexity(object.object_type(), w)?;
+            let (_, universe) = node_text_complexity(object.universe().root_type())?;
+            let (_, declarations) = effective_text_complexity(object.object_type())?;
             count = add_path_work(count, add_path_work(universe, declarations)?)?;
         }
     }
@@ -771,7 +757,7 @@ impl RuntimeValuePathWire {
             .ok()
             .and_then(|n| n.checked_mul(6))
             .ok_or(ValueWireError::PathAdmissionSizeOverflow)?;
-        let identities = path_identity_count(path, w)?;
+        let identities = path_identity_count(path)?;
         let structures = path
             .steps
             .len()

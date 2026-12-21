@@ -724,19 +724,14 @@ pub fn context_of(
         table,
     } = unit_tables(package.checker_record(), exec)?;
     let dimension_equivalences = dimension_equivalence_table(package.checker_record(), exec)?;
-    let mut nodes = BTreeSet::new();
-    for node in package.checker_record().semantic_graph().nodes() {
-        bounds.poll()?;
-        nodes.insert(node.key());
-    }
-    for key in units.keys() {
-        bounds.poll()?;
-        nodes.insert(key.clone());
-    }
-    for key in dimensions.keys() {
-        bounds.poll()?;
-        nodes.insert(key.clone());
-    }
+    let nodes = package
+        .checker_record()
+        .semantic_graph()
+        .nodes()
+        .map(fsl_semantics::check::SemanticNode::key)
+        .chain(units.keys().cloned())
+        .chain(dimensions.keys().cloned())
+        .collect();
     let mut foreign = BTreeMap::new();
     let mut foreign_composites = BTreeMap::new();
     let mut foreign_units = BTreeMap::new();
@@ -749,34 +744,27 @@ pub fn context_of(
             continue;
         }
         for declaration in enum_table(dependency.checker_record(), exec)?.into_keys() {
-            bounds.poll()?;
             foreign
                 .entry(declaration)
                 .or_insert_with(|| dependency_name.clone());
         }
         for declaration in composite_table(dependency.checker_record(), exec)?.into_keys() {
-            bounds.poll()?;
             foreign_composites
                 .entry(declaration)
                 .or_insert_with(|| dependency_name.clone());
         }
         let (unit_keys, dimension_keys) = unit_keys(dependency.checker_record(), bounds)?;
         for declaration in unit_keys {
-            bounds.poll()?;
             foreign_units
                 .entry(declaration)
                 .or_insert_with(|| dependency_name.clone());
         }
         for declaration in dimension_keys {
-            bounds.poll()?;
             foreign_dimensions
                 .entry(declaration)
                 .or_insert_with(|| dependency_name.clone());
         }
-        for child in dependency.dependencies().iter() {
-            bounds.poll()?;
-            pending.push(child);
-        }
+        pending.extend(dependency.dependencies().iter());
     }
     let graph = emitted_graph(package_bytes.bytes(), bounds, storage)?;
     Ok(AdmittedContext {
@@ -1140,13 +1128,11 @@ fn union_members(
     };
     let mut members = Vec::new();
     for member in declared {
-        bounds.poll()?;
         let binding = member
             .member()
             .ok_or_else(|| InternalFault::new("replay", "every-admitted-union-is-sealed"))?;
         let mut payload = Vec::new();
         for position in member.positions() {
-            bounds.poll()?;
             payload.push(position.checked_copy(bounds, storage)?);
         }
         members.push(AdmittedUnionMember {

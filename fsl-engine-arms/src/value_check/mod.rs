@@ -274,7 +274,6 @@ impl Digit {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Option<Self>, Halt> {
-        bounds.poll()?;
         match domain {
             ParameterDomain::Integers(Some(interval)) => Ok(Some(Self::Integer(
                 interval.lower().checked_copy(bounds, storage)?,
@@ -297,7 +296,6 @@ impl Digit {
     ) -> Result<Option<Vec<Self>>, Halt> {
         let mut digits = Vec::with_capacity(domains.len());
         for domain in domains {
-            bounds.poll()?;
             let Some(digit) = Self::first(domain, bounds, storage)? else {
                 return Ok(None);
             };
@@ -315,7 +313,6 @@ impl Digit {
         storage: &StorageBudget,
     ) -> Result<Option<Self>, Halt> {
         while let Some((_, domains)) = cases.get(case) {
-            bounds.poll()?;
             if let Some(payload) = Self::firsts(domains.iter(), bounds, storage)? {
                 return Ok(Some(Self::Union { case, payload }));
             }
@@ -333,7 +330,6 @@ impl Digit {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<bool, Halt> {
-        bounds.poll()?;
         match (self, domain) {
             (Self::Integer(current), ParameterDomain::Integers(Some(interval))) => {
                 if *current < *interval.upper() {
@@ -356,7 +352,6 @@ impl Digit {
                 };
                 let domains = &cases.get(*case).ok_or_else(|| Halt::Fault(misplaced()))?.1;
                 for (digit, domain) in payload.iter_mut().zip(domains).rev() {
-                    bounds.poll()?;
                     if digit.advance(domain, bounds, storage)? {
                         return Ok(true);
                     }
@@ -423,7 +418,6 @@ impl Digit {
     ) -> Result<Vec<Value>, Halt> {
         let mut values = Vec::with_capacity(digits.len());
         for (digit, domain) in digits.iter().zip(domains) {
-            bounds.poll()?;
             values.push(digit.value(domain, bounds, storage)?);
         }
         Ok(values)
@@ -485,28 +479,24 @@ fn check_target<T: ValueTargetService>(
 ) -> Result<ValueOutcome<T::Evidence>, ValueRefusal> {
     let form = target.form();
     let budget = budget.get();
-    let bounds = ctx.bounds();
-    let storage = ctx.builder().clone();
-    let mut domains = Vec::new();
-    let mut requires_bound = false;
-    let mut unsupported_domain = false;
-    for domain in target.parameter_domains() {
-        if let Err(stop) = bounds.poll() {
-            return halted(Halt::Stop(stop), ctx);
-        }
-        requires_bound |= matches!(domain, ParameterDomain::Unbounded);
-        unsupported_domain |= matches!(domain, ParameterDomain::Unsupported(_));
-        domains.push(domain);
-    }
-    if requires_bound {
+    let domains: Vec<&ParameterDomain> = target.parameter_domains().collect();
+    if domains
+        .iter()
+        .any(|d| matches!(d, ParameterDomain::Unbounded))
+    {
         return Err(ValueRefusal::RequiresBound);
     }
-    if unsupported_domain {
+    if domains
+        .iter()
+        .any(|d| matches!(d, ParameterDomain::Unsupported(_)))
+    {
         return Err(ValueRefusal::Unsupported(
             form,
             ValueCheckUnsupported::ParameterDomain,
         ));
     }
+    let bounds = ctx.bounds();
+    let storage = ctx.builder().clone();
     let mut digits = match Digit::firsts(domains.iter().copied(), bounds, &storage) {
         Ok(Some(digits)) => digits,
         Ok(None) => return Ok(ValueOutcome::Vacuous),
@@ -519,9 +509,6 @@ fn check_target<T: ValueTargetService>(
         return Ok(outcome);
     }
     loop {
-        if let Err(stop) = bounds.poll() {
-            return halted(Halt::Stop(stop), ctx);
-        }
         if cases >= budget {
             return Ok(ValueOutcome::MaxCases(budget));
         }
@@ -563,9 +550,6 @@ fn check_target<T: ValueTargetService>(
         // Advance the odometer, the last parameter fastest.
         let mut advanced = false;
         for (digit, domain) in digits.iter_mut().zip(&domains).rev() {
-            if let Err(stop) = bounds.poll() {
-                return halted(Halt::Stop(stop), ctx);
-            }
             match digit.advance(domain, bounds, &storage) {
                 Ok(true) => {
                     advanced = true;

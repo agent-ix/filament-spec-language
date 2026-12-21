@@ -259,13 +259,12 @@ fn at_member(member: &str) -> Value {
 
 /// The `{state, choice}` hint naming the action the checker reported as
 /// `action` at `state`.
-fn hint(state: &Value, action: &Value) -> Value {
+fn hint(state: &Value, action: &Value) -> Result<Value, Stop> {
     let body = serde_json::to_vec(action).unwrap();
     let parsed = super::bounded::with_route(&filament_exact::Cancel::new(), |ctx| {
         fsl_replay::ProductAction::parse(&body, ctx.bounds(), ctx.builder())
-    })
-    .unwrap_or_else(|stop| std::panic::panic_any(stop))
-    .expect("the fixture action is canonical");
+    })?;
+    let parsed = parsed.unwrap_or_else(|refusal| panic!("the fixture action is canonical: {refusal:?}"));
     let fsl_replay::ProductAction::Identity(schedule) = parsed else {
         panic!("an identity action: {action}");
     };
@@ -273,7 +272,7 @@ fn hint(state: &Value, action: &Value) -> Value {
     let transition = schedule.transition_identity(limits).unwrap();
     let choice: Value =
         serde_json::from_slice(&transition.canonical_bytes(limits).unwrap()).unwrap();
-    json!({"state": state, "choice": choice})
+    Ok(json!({"state": state, "choice": choice}))
 }
 
 /// The single policy row a checker output reports at `state`.
@@ -449,9 +448,11 @@ fn a_partial_lower_over_the_cyclic_chain_proves_without_a_counterpart() -> Resul
     else {
         panic!("a certified partial value-bounds proof: {record:?}");
     };
+    let expected_lower = ratio(7, 16)?;
+    let expected_upper = ratio(1, 1)?;
     assert_eq!(
         (lower.value(), upper.value()),
-        (&ratio(7, 16), &ratio(1, 1))
+        (&expected_lower, &expected_upper)
     );
 
     let emitted = document(claim);
@@ -804,7 +805,7 @@ fn w_proofs() -> (Value, Value, Keys) {
 #[trace("TC-3212", "FR-1042-AC-14")]
 #[trace("TC-3212", "FR-1042-AC-17")]
 #[test]
-fn cyclic_mdp_bounds_check_hinted_and_selected_policies() {
+fn cyclic_mdp_bounds_check_hinted_and_selected_policies() -> Result<(), Stop> {
     let (maximum, minimum, Keys { s, .. }) = w_proofs();
 
     // Maximum (1/2), `probability <= rational(3,5)`: the claim-side `upper`
@@ -846,7 +847,7 @@ fn cyclic_mdp_bounds_check_hinted_and_selected_policies() {
         &minimum_at_most,
         "upper",
         &[(&s, rational(1, 4))],
-        Some(json!([hint(&s, &wait)])),
+        Some(json!([hint(&s, &wait)?])),
         true,
     );
     let (code, output) = run(&mismatched);
@@ -864,7 +865,7 @@ fn cyclic_mdp_bounds_check_hinted_and_selected_policies() {
             &minimum,
             "upper",
             &[(&s, rational(0, 1))],
-            Some(json!([hint(&s, &wait)])),
+            Some(json!([hint(&s, &wait)?])),
             false,
         ),
         rational(0, 1),
@@ -879,7 +880,7 @@ fn cyclic_mdp_bounds_check_hinted_and_selected_policies() {
             &minimum,
             "upper",
             &[(&s, rational(1, 4))],
-            Some(json!([hint(&s, &wait)])),
+            Some(json!([hint(&s, &wait)?])),
             false,
         ),
         rational(1, 4),
@@ -894,7 +895,7 @@ fn cyclic_mdp_bounds_check_hinted_and_selected_policies() {
             &maximum,
             "lower",
             &[(&s, rational(7, 16))],
-            Some(json!([hint(&s, &go)])),
+            Some(json!([hint(&s, &go)?])),
             false,
         ),
         rational(7, 16),
@@ -905,7 +906,7 @@ fn cyclic_mdp_bounds_check_hinted_and_selected_policies() {
             &maximum,
             "lower",
             &[(&s, rational(7, 16))],
-            Some(json!([hint(&s, &wait)])),
+            Some(json!([hint(&s, &wait)?])),
             false,
         ),
         "rank-broken",
@@ -916,7 +917,7 @@ fn cyclic_mdp_bounds_check_hinted_and_selected_policies() {
             &maximum,
             "lower",
             &[(&s, rational(1, 1))],
-            Some(json!([hint(&s, &wait)])),
+            Some(json!([hint(&s, &wait)?])),
             false,
         ),
         "rank-broken",
@@ -935,7 +936,7 @@ fn cyclic_mdp_bounds_check_hinted_and_selected_policies() {
             &minimum,
             "upper",
             &[(&s, rational(1, 4))],
-            Some(json!([hint(&s, &wait)])),
+            Some(json!([hint(&s, &wait)?])),
             false,
         ),
         rational(1, 4),
@@ -946,7 +947,7 @@ fn cyclic_mdp_bounds_check_hinted_and_selected_policies() {
             &minimum,
             "upper",
             &[(&s, rational(1, 4))],
-            Some(json!([hint(&s, &go)])),
+            Some(json!([hint(&s, &go)?])),
             false,
         ),
         "inequality-fails",
@@ -954,7 +955,7 @@ fn cyclic_mdp_bounds_check_hinted_and_selected_policies() {
     );
     // AC-14: a hint naming an action not enabled at `s` rejects even though
     // `wait` satisfies.
-    let mut disabled = hint(&s, &go);
+    let mut disabled = hint(&s, &go)?;
     let operation = disabled["choice"]["operation"].as_str().unwrap().to_owned();
     disabled["choice"]["operation"] = json!(operation.replace("send_b", "send_c"));
     rejected(
@@ -983,12 +984,13 @@ fn cyclic_mdp_bounds_check_hinted_and_selected_policies() {
             &maximum,
             "upper",
             &[(&s, rational(3, 5))],
-            Some(json!([hint(&s, &go)])),
+            Some(json!([hint(&s, &go)?])),
             true,
         ),
         "malformed",
         at_member("policy"),
     );
+    Ok(())
 }
 
 /// An `eventually` chain with no cycle before its target, under `Even`:
