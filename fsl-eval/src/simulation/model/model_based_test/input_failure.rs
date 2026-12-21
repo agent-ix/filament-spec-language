@@ -16,8 +16,8 @@ pub(super) fn package_failure_catalog(error: &ModelBasedTestError) -> Option<Cat
         }
         ModelBasedTestError::PackageClause { failure, .. } => match failure.as_ref() {
             super::super::PendingClauseForm::Use(original) => original.catalog_code(),
-            super::super::PendingClauseForm::BudgetUnavailable => {
-                code(Code::RuntimeInvariant, "invocation-ledger-unavailable")
+            super::super::PendingClauseForm::ReferenceExecutionUnavailable => {
+                code(Code::RuntimeInvariant, "reference-execution-unavailable")
             }
             super::super::PendingClauseForm::Read(BareClauseRefusal::Pending { .. }) => {
                 code(Code::UnknownRequiredFeature, "unsupported-feature")

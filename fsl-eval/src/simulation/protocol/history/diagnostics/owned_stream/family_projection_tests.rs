@@ -41,7 +41,7 @@ pub(super) fn native_family(
         .expect("actual function");
     let points =
         super::super::prepare_source_points(source.checked(), &[], diagnostics.owner, &producers)
-            .unwrap_or_else(|_| panic!("original point table"));
+            .unwrap_or_else(|error| panic!("original point table: {error:?}"));
     drop(producers);
     let original = source
         .evaluate_join_predicate_with_points_diagnostic(
