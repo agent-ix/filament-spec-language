@@ -55,9 +55,8 @@ pub struct PackageRun<'a, 'p> {
     pub objects: &'a ObjectEnvironment,
     /// Where the call reads the package's selected models from.
     pub views: PackageViews<'a>,
-    /// The caller's cumulative native allowance, which enum form lookup
-    /// spends too.
-    pub joins: Option<&'a mut filament_contract_model::NativeJoinBudget>,
+    /// Require admitted value forms and a catalog for canonical references.
+    pub strict_value_forms: bool,
     /// Caller-admitted rendering sources. Source paths and text supply no
     /// package semantics or authentication.
     pub sources: &'a [fsl_foundation::Source],
@@ -80,7 +79,7 @@ impl<'a, 'p> PackageRun<'a, 'p> {
             call,
             objects,
             views,
-            joins: None,
+            strict_value_forms: false,
             sources: &[],
             cancel,
         }
@@ -144,7 +143,7 @@ fn run_package_resolving(
         call,
         objects,
         views: source,
-        mut joins,
+        strict_value_forms,
         sources,
         cancel,
     } = request;
@@ -206,7 +205,10 @@ fn run_package_resolving(
         }
         // Any other projection failure is the call's own refusal, as the
         // bare package's evaluation entry reports it.
-        Err(_) => return Err(call_failure(package, &name, objects, &mut ctx)),
+        Err(failure) => match failure.into_stop() {
+            Ok(stop) => return Err(stopped(stop)),
+            Err(_) => return Err(call_failure(package, &name, objects, &mut ctx)),
+        },
     };
     let selected = projection.selected_function().ok_or_else(|| {
         Box::new(RunRefusal::Fault(InternalFault::new(
@@ -227,7 +229,10 @@ fn run_package_resolving(
         .map_err(stopped)?;
     let world = match package.world(&bounds, &storage) {
         Ok(world) => world,
-        Err(_) => return Err(call_failure(package, &name, objects, &mut ctx)),
+        Err(failure) => match failure.into_stop() {
+            Ok(stop) => return Err(stopped(stop)),
+            Err(_) => return Err(call_failure(package, &name, objects, &mut ctx)),
+        },
     };
     let bound_objects;
     let objects = match (call.snapshot.as_ref(), views) {
@@ -246,12 +251,15 @@ fn run_package_resolving(
     let universe_of = |declared: &filament_exact::EffectiveId| {
         objects.population_universe_for_type(declared).cloned()
     };
-    let catalog = match (call.canonical_values, views, joins.as_deref_mut()) {
-        (true, Some(models), Some(joins)) => Some(
-            fsl_package_read::reference_catalog::ReferenceCatalog::from_admitted_call(package.package(), models, joins)
-                .map_err(|cause| match bounds.poll() {
-                    Err(stop) => stopped(stop),
-                    Ok(()) => super::run_value::catalog_refusal(cause),
+    let catalog = match (call.canonical_values, views, strict_value_forms) {
+        (true, Some(models), true) => Some(
+            fsl_package_read::reference_catalog::ReferenceCatalog::from_admitted_call(
+                package.package(), models, &bounds, &storage,
+            )
+                .map_err(|cause| match cause {
+                    fsl_package_read::reference_catalog::ReferenceCatalogError::Denied(stop) =>
+                        stopped(stop),
+                    cause => super::run_value::catalog_refusal(cause),
                 })?,
         ),
         _ => None,
@@ -323,7 +331,7 @@ fn run_package_resolving(
                     -> Result<filament_exact::ObjectReference, super::run_value::ReadStop>
         }),
     });
-    let forms = Forms::from_admitted(world.types(), world.source_enums(), joins.is_some(), &route)
+    let forms = Forms::from_admitted(world.types(), world.source_enums(), strict_value_forms, &route)
         .with_canonical_writer(&encode)
         .in_world(package.package().name(), object_world.as_ref());
     // Enum scope is admitted before arguments. Existing form and argument
@@ -623,7 +631,9 @@ mod tests {
 
         let mut aligned_budget = read_limits.native_join_budget();
         let equality =
-            fsl_package_read::source_read::equality_witness(emitted.emission(), &admitted, &mut aligned_budget)
+            fsl_package_read::source_read::equality_witness(
+                emitted.emission(), &admitted, aligned_budget.bounds(), aligned_budget.storage(),
+            )
                 .expect("the genuine emission supplies its equality witness");
         let aligned_identities = fsl_package_read::ReadIdentityRows::of_rows(
             &admitted,

@@ -568,7 +568,7 @@ fn actual_s3_over_parameter_and_single_admitted_instance_drive_replay() {
         let root = crate::route::TestRoot::new();
         let mut exec = root.exec();
         assert!(matches!(
-            subject.replay_witness(&witness.item, witness, &ExactProbLimits::default(), &mut exec),
+            subject.replay_witness(&witness.item, witness, &ExactProbLimits::default(), exec.bounds().cancel()),
             Ok(ProbabilityWitnessReplay::Reproduced(_))
         ));
         // FR-125: only a universe key an initial record admits is an instance,
@@ -596,7 +596,7 @@ fn actual_s3_over_parameter_and_single_admitted_instance_drive_replay() {
             &foreign_initial.item,
             &foreign_initial,
             &ExactProbLimits::default(),
-            &mut exec,
+            exec.bounds().cancel(),
         );
         assert!(
             matches!(replayed, Err(ProbabilityWitnessError::Refused)),
@@ -607,7 +607,7 @@ fn actual_s3_over_parameter_and_single_admitted_instance_drive_replay() {
             &witness.item,
             witness,
             &ExactProbLimits::default(),
-            &mut exec,
+            exec.bounds().cancel(),
         );
         assert!(
             matches!(
@@ -673,7 +673,7 @@ fn cancellation_inside_qualified_expansion_step_and_predicate_returns_no_token()
                         &witness.item,
                         &witness,
                         &ExactProbLimits::default(),
-                        &control_exec,
+                        control_exec.bounds().cancel(),
                         &mut probe,
                     )
                     .unwrap();
@@ -691,7 +691,7 @@ fn cancellation_inside_qualified_expansion_step_and_predicate_returns_no_token()
                     &witness.item,
                     &witness,
                     &ExactProbLimits::default(),
-                    &cancelled,
+                    cancelled.bounds().cancel(),
                     &mut probe,
                 );
                 assert!(probe.has_reached(entered));

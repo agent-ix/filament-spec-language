@@ -15,13 +15,12 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use ix_trace_rs::implements;
 
-use filament_contract_model::NativeJoinBudget;
-
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::population::PopulationDomain;
 use filament_checked::node::AuthoredBound;
 use filament_exact::{
-    Bounds, EffectiveId, NodeKey, ObjectReference, Stop, StorageBox, StorageBudget, Value, ValueType,
+    Bounds, EffectiveId, NodeKey, ObjectReference, Stop, StorageBox, StorageBudget, StorageLease,
+    Value, ValueType,
 };
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::relationship_extent::RelationshipExtent;
@@ -1111,6 +1110,7 @@ pub struct StateModel {
     // Only actual original fields() products enter this native owner cache.
     // Effective identity is the same first-view resolution used by state_fields.
     shared_fields: Mutex<BTreeMap<EffectiveId, Arc<Vec<StateField>>>>,
+    _retained_storage: Option<StorageLease>,
 }
 
 #[derive(Clone, Debug)]
@@ -1188,23 +1188,6 @@ pub enum RetainedModelFailure {
     /// Wrapper allocation failed after its reservation was admitted.
     #[error("retained model wrapper allocation failed")]
     Allocation,
-}
-
-/// One step of wrapper work under the invocation's bounds.
-fn retain_work(budget: &NativeJoinBudget) -> Result<(), RetainedModelFailure> {
-    budget
-        .bounds()
-        .poll()
-        .map_err(RetainedModelFailure::Stopped)
-}
-
-/// Reserve `bytes` of wrapper storage on the invocation's storage owner.
-fn retain_storage(budget: &NativeJoinBudget, bytes: usize) -> Result<(), RetainedModelFailure> {
-    budget
-        .storage()
-        .reserve(filament_exact::length_amount(bytes))
-        .map(drop)
-        .map_err(RetainedModelFailure::Stopped)
 }
 
 impl StateModel {
@@ -1372,24 +1355,6 @@ impl StateModel {
         Ok((key.as_ref() == Some(node)).then_some(context))
     }
 
-    /// Move the genuine owners into one shared invocation container, reserving
-    /// its fixed control block before allocation on the caller's native ledger.
-    /// The existing vector, payloads, maps and original meters are moved intact.
-    ///
-    /// # Errors
-    /// Returns the original native denial before allocating the shared owner.
-    pub fn retain_normalized_models(
-        models: Vec<NormalizedModel>,
-        budget: &NativeJoinBudget,
-    ) -> Result<Arc<Vec<NormalizedModel>>, RetainedModelFailure> {
-        retain_work(budget)?;
-        retain_storage(
-            budget,
-            std::mem::size_of::<Vec<NormalizedModel>>() + 2 * std::mem::size_of::<usize>(),
-        )?;
-        Ok(Arc::new(models))
-    }
-
     /// Construct a state model by borrowing the actual selected owners. The
     /// supplied type environment is moved; no model or identity map is copied
     /// and every inspection consumes that owner's original normalization meter.
@@ -1405,14 +1370,15 @@ impl StateModel {
         selections: &[filament_checked::model::domain_package::DomainPackageRef],
         types: TypeEnvironment,
         owners: &Arc<Vec<NormalizedModel>>,
-        budget: &NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, RetainedModelFailure> {
-        Self::reserve_retained_wrapper(budget)?;
+        let lease = Self::reserve_retained_wrapper(selections.len(), size_of::<TypeEnvironment>(), bounds, storage)?;
         Self::from_retained_parts(
             selections,
             StateTypes::Owned(Box::new(types)),
             owners,
-            Some(budget),
+            Some((bounds, lease)),
         )
     }
 
@@ -1427,21 +1393,31 @@ impl StateModel {
         selections: &[filament_checked::model::domain_package::DomainPackageRef],
         types: &Arc<TypeEnvironment>,
         owners: &Arc<Vec<NormalizedModel>>,
-        budget: &NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, RetainedModelFailure> {
-        Self::reserve_retained_wrapper(budget)?;
-        retain_work(budget)?;
+        let lease = Self::reserve_retained_wrapper(selections.len(), 0, bounds, storage)?;
         Self::from_retained_parts(
             selections,
             StateTypes::Shared(types.clone()),
             owners,
-            Some(budget),
+            Some((bounds, lease)),
         )
     }
 
-    fn reserve_retained_wrapper(budget: &NativeJoinBudget) -> Result<(), RetainedModelFailure> {
-        retain_work(budget)?;
-        retain_storage(budget, std::mem::size_of::<Self>())
+    fn reserve_retained_wrapper(
+        selections: usize,
+        owned_type_bytes: usize,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<StorageLease, RetainedModelFailure> {
+        bounds.poll().map_err(RetainedModelFailure::Stopped)?;
+        let bytes = selections.checked_mul(size_of::<ModelView>())
+            .and_then(|views| views.checked_add(owned_type_bytes))
+            .ok_or(RetainedModelFailure::Stopped(Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                requested: filament_exact::Needed::Unrepresentable,
+            })))?;
+        storage.reserve(filament_exact::length_amount(bytes)).map_err(RetainedModelFailure::Stopped)
     }
 
     #[implements("FR-940-AC-61")]
@@ -1449,27 +1425,24 @@ impl StateModel {
         selections: &[filament_checked::model::domain_package::DomainPackageRef],
         types: StateTypes,
         owners: &Arc<Vec<NormalizedModel>>,
-        budget: Option<&NativeJoinBudget>,
+        bounded: Option<(&Bounds, StorageLease)>,
     ) -> Result<Self, RetainedModelFailure> {
-        if let Some(budget) = budget {
-            retain_storage(
-                budget,
-                selections
-                    .len()
-                    .saturating_mul(std::mem::size_of::<ModelView>()),
-            )?;
-        }
+        let poll = || {
+            if let Some((bounds, _)) = bounded.as_ref() {
+                bounds.poll().map_err(RetainedModelFailure::Stopped)?;
+            }
+            Ok(())
+        };
         let mut views: Vec<ModelView> = Vec::new();
         views
             .try_reserve_exact(selections.len())
             .map_err(|_| RetainedModelFailure::Allocation)?;
         let mut limits = None::<(usize, ModelNormalizationLimits)>;
         for (selection, requested) in selections.iter().enumerate() {
-            if let Some(budget) = budget {
-                retain_work(budget)?;
-            }
+            poll()?;
             let mut selected = None;
             for (index, owner) in owners.iter().enumerate() {
+                poll()?;
                 let actual = owner.view().model_selection();
                 let mut work = |units| {
                     owner.charge_reference_work(
@@ -1503,9 +1476,7 @@ impl StateModel {
             }
             let index = selected.ok_or(RetainedModelFailure::Selection { selection })?;
             for previous in &views {
-                if let Some(budget) = budget {
-                    retain_work(budget)?;
-                }
+                poll()?;
                 if std::ptr::eq::<EffectiveView>(&previous.view, owners[index].view()) {
                     return Err(RetainedModelFailure::Selection { selection });
                 }
@@ -1535,6 +1506,7 @@ impl StateModel {
             normalized_models: Some(owners.clone()),
             population_domains: Vec::new(),
             shared_fields: Mutex::new(BTreeMap::new()),
+            _retained_storage: bounded.map(|(_, lease)| lease),
         })
     }
 
@@ -1678,12 +1650,7 @@ impl StateModel {
                     "wrong-model-selection",
                 )))
             }
-            RetainedModelFailure::Stopped(_) => {
-                AdmissionFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
-                    "model-preparation",
-                    "native-denial-without-native-ledger",
-                ))
-            }
+            RetainedModelFailure::Stopped(stop) => AdmissionFailure::Stopped(stop),
         })
     }
 
@@ -1810,6 +1777,7 @@ impl StateModel {
             normalized_models: None,
             population_domains: Vec::new(),
             shared_fields: Mutex::new(BTreeMap::new()),
+            _retained_storage: None,
         })
     }
 
@@ -1829,6 +1797,7 @@ impl StateModel {
             normalized_models: None,
             population_domains: Vec::new(),
             shared_fields: Mutex::new(BTreeMap::new()),
+            _retained_storage: None,
         }
     }
 

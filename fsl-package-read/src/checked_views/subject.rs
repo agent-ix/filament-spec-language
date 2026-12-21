@@ -499,11 +499,11 @@ impl<'p> TemporalSubjectView<'p> {
     /// capture absent from the reachable graph keeps its initializer's type.
     /// The actual checked package
     /// is the projection authority; caller-created maps cannot supply types.
-    /// All captures charge the same caller-owned native `budget`.
+    /// Every capture uses the caller's bounds and storage owner.
     ///
     /// # Errors
     ///
-    /// The original owner projection refusal, including a denied native charge.
+    /// The original projection refusal or caller stop.
     /// A map containing owner results from another package is not an input:
     ///
     /// ```compile_fail,E0308
@@ -513,37 +513,33 @@ impl<'p> TemporalSubjectView<'p> {
     ///         filament_contract_model::CheckedNodeId,
     ///         Result<filament_contract_model::ExactTypeProjection,
     ///             filament_contract_model::ExactTypeProjectionError>>,
-    ///     budget: &mut filament_contract_model::NativeJoinBudget,
+    ///     bounds: &filament_exact::Bounds,
+    ///     storage: &filament_exact::StorageBudget,
     /// ) {
-    ///     let _ = view.capture_value_types(foreign, budget);
+    ///     let _ = view.capture_value_types(foreign, bounds, storage);
     /// }
     /// ```
     #[implements("FR-337-AC-12", "FR-338-AC-27")]
     pub fn capture_value_types(
         &self,
         identities: &filament_contract_model::SelectedExactIdentities,
-        budget: &mut filament_contract_model::NativeJoinBudget,
-    ) -> Result<Vec<filament_exact::ValueType>, filament_contract_model::ExactTypeProjectionError>
-    {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<filament_exact::ValueType>, filament_contract_model::ExactTypeProjectionBoundedError> {
         self.captures
             .iter()
             .enumerate()
             .map(|(index, initializer)| {
-                let projected = self.package.project_exact_type(
+                let projected = self.package.project_exact_type_bounded(
                     self.capture_parameters[index].unwrap_or(initializer),
                     identities,
-                    budget,
+                    bounds,
+                    storage,
                 )?;
                 projected
                     .value_type()
-                    .checked_copy(budget.bounds(), budget.storage())
-                    .map_err(|stop| filament_contract_model::ExactTypeProjectionError {
-                        code: filament_contract_model::ExactTypeProjectionErrorCode::Stopped,
-                        requested: None,
-                        at: None,
-                        form: None,
-                        stop: Some(stop),
-                    })
+                    .checked_copy(bounds, storage)
+                    .map_err(filament_contract_model::ExactTypeProjectionBoundedError::Stopped)
             })
             .collect()
     }

@@ -331,7 +331,9 @@ impl RunCause {
     #[implements("FR-255-AC-68")]
     pub fn category(&self) -> filament_semantic_value::catalog::Category {
         match self {
-            Self::NativeStop(_) => filament_semantic_value::catalog::Category::Incomplete,
+            Self::NativeStop(stop) => fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop)
+                .0
+                .category(),
             Self::ClauseOutput(_) if let Some(original) = self.codec_failure() => {
                 original.catalog().0.category()
             }

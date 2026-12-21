@@ -1668,7 +1668,7 @@ enum ClosedFirst {
     /// A semantic family incomplete result.
     FamilyIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// A semantic family incomplete result retained in its original Arc.
-    FamilyIncompleteShared(std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
+    FamilyIncompleteShared(fsl_foundation::semantic_incomplete::SharedSemanticIncomplete),
 }
 
 /// FR-183 "Undefined evaluation" over closed executions, re-derived by the

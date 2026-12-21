@@ -325,7 +325,6 @@ fn run_with_accounting(
         let state_constraint = request.reductions.constraint.is_some();
         let run = crate::model_check::check_state_graph_with_accounting(
             request,
-            owner,
             Some(accounting),
             &mut *exec,
         )
@@ -641,7 +640,7 @@ fn run_digital(
             return no_timed_graph_decision(read, undecided_cause(&ZoneUndecided::from(vacuity)))
         }
         DigitalGraphExecution::Holds(completion) => {
-            let (record, completion) = match fsl_replay::settle::model_check::digital_graph_settle::settle_digital_graph_completion(*completion, output_owner) {
+            let (record, completion) = match fsl_replay::settle::model_check::digital_graph_settle::settle_digital_graph_completion(*completion, &exec) {
                 Ok(result) => result,
                 Err(failure) => {
                     let (_, failure) = *failure;

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use crate::source_model_read::{SourceModel, SourceModelFault};
 use crate::BarePackage;
 use filament_contract_model::{
-    CheckedNodeId, NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource,
+    CheckedNodeId, NativeJoinLocus, NativeJoinLocusSource,
 };
 use filament_exact::NodeKey;
 use filament_exact::{Bounds, StorageBudget};
@@ -179,7 +179,10 @@ impl<'p> UnavailableSourceModels<'p> {
         if !source_objects {
             return Ok((available, unavailable));
         }
-        let groups = package.source_model_inputs(bounds, storage)?;
+        let groups = match keys {
+            Some(keys) => package.source_model_inputs_prepared(bounds, storage, Some(keys))?,
+            None => package.source_model_inputs(bounds, storage)?,
+        };
         let mut preparation = InputPreparation::new(bounds, storage, locus(0));
         let mut units = Vec::new();
         for (row, group) in groups.into_iter().enumerate() {
@@ -284,151 +287,6 @@ impl<'p> UnavailableSourceModels<'p> {
         Ok((available, unavailable))
     }
 
-    /// Read source availability from this package's authenticated source rows.
-    #[implements("FR-940-AC-77")]
-    pub fn read(
-        package: &'p BarePackage<'p>,
-        source_objects: bool,
-        retain_unavailable: bool,
-        budget: &mut NativeJoinBudget,
-        keys: Option<&fsl_package_base::wire_id::WireGraph>,
-    ) -> Result<(SourceModel, Self), SourceModelInputReadError> {
-        let mut available = SourceModel::default();
-        let mut unavailable = Self {
-            package,
-            timed_nodes: Vec::new(),
-            models: Vec::new(),
-            dependents: BTreeMap::new(),
-            task_dependents: BTreeMap::new(),
-            keys: Vec::new(),
-            task_keys: Vec::new(),
-        };
-        if !source_objects {
-            return Ok((available, unavailable));
-        }
-        let groups = package.source_model_inputs_with_native_budget(budget, keys)?;
-        let mut preparation = InputPreparation::of(budget, locus(0));
-        let mut units = Vec::new();
-        for (row, group) in groups.into_iter().enumerate() {
-            charge(&mut preparation, row, NativeChargeKind::Work, 1)?;
-            let mut declarations = Vec::new();
-            for declaration in &group.declarations {
-                charge(&mut preparation, row, NativeChargeKind::Work, 1)?;
-                room(&mut preparation, row, &mut declarations)?;
-                declarations.push(copy_id(&mut preparation, row, declaration)?);
-            }
-            room(&mut preparation, row, &mut units)?;
-            units.push((
-                copy_text(&mut preparation, row, &group.identity)?,
-                declarations,
-            ));
-            let input = match group.input {
-                Ok(model) if retain_unavailable && !model.unread.is_empty() => {
-                    let unread = &model.unread[0];
-                    native_row::text_length(
-                        &mut preparation,
-                        locus(row),
-                        unread
-                            .object
-                            .len()
-                            .saturating_add(2)
-                            .saturating_add(unread.operation.len()),
-                    )
-                    .map_err(|stop| SourceModelInputReadError::Preparation(stop.into()))?;
-                    charge(&mut preparation, row, NativeChargeKind::Work, 0)?;
-                    Err(SourceModelFault::UnreadParameter {
-                        operation: format!("{}::{}", unread.object, unread.operation),
-                        parameter: copy_text(&mut preparation, row, &unread.parameter)?,
-                        node: copy_id(&mut preparation, row, &unread.node)?,
-                    })
-                }
-                other => other,
-            };
-            match input {
-                Ok(model) => {
-                    for package in model.packages {
-                        room(&mut preparation, row, &mut available.packages)?;
-                        available.packages.push(package);
-                    }
-                    for unread in model.unread {
-                        room(&mut preparation, row, &mut available.unread)?;
-                        available.unread.push(unread);
-                    }
-                }
-                Err(fault) if !retain_unavailable => {
-                    return Err(SourceModelInputReadError::Source(fault))
-                }
-                Err(fault) => {
-                    room(&mut preparation, row, &mut unavailable.models)?;
-                    unavailable.models.push(UnavailableModel {
-                        identity: group.identity,
-                        declarations: group.declarations,
-                        fault,
-                    });
-                }
-            }
-        }
-        if unavailable.models.is_empty() {
-            return Ok((available, unavailable));
-        }
-        unavailable.read_dependencies(package, &units, &mut preparation, keys)?;
-        let mut unavailable_identities = Vec::new();
-        for (row, (identity, declarations)) in units.iter().enumerate() {
-            let mut depends = false;
-            for declaration in declarations {
-                charge(&mut preparation, row, NativeChargeKind::Work, 1)?;
-                for candidate in unavailable.dependents.keys() {
-                    let equal = fsl_package_base::wire_id::compare_node_ids_native(
-                        candidate,
-                        declaration,
-                        &mut preparation,
-                    )
-                    .map_err(|error| SourceModelInputReadError::Preparation(error.into()))?
-                    .is_eq();
-                    if equal {
-                        depends = true;
-                        break;
-                    }
-                }
-                if depends {
-                    break;
-                }
-            }
-            if depends {
-                room(&mut preparation, row, &mut unavailable_identities)?;
-                unavailable_identities.push(identity.as_str());
-            }
-        }
-        let mut retained = Vec::new();
-        for (row, package) in available.packages.into_iter().enumerate() {
-            charge(&mut preparation, row, NativeChargeKind::Work, 1)?;
-            let mut denied = false;
-            for identity in &unavailable_identities {
-                charge(
-                    &mut preparation,
-                    row,
-                    NativeChargeKind::Work,
-                    package
-                        .model_selection
-                        .identity
-                        .len()
-                        .saturating_add(identity.len())
-                        .saturating_add(1) as u128,
-                )?;
-                if package.model_selection.identity == *identity {
-                    denied = true;
-                    break;
-                }
-            }
-            if !denied {
-                room(&mut preparation, row, &mut retained)?;
-                retained.push(package);
-            }
-        }
-        available.packages = retained;
-        Ok((available, unavailable))
-    }
-
     #[implements("FR-940-AC-77")]
     fn read_dependencies(
         &mut self,
@@ -466,52 +324,6 @@ impl<'p> UnavailableSourceModels<'p> {
 
     /// Retain probabilistic rows whose original source dependencies remain available.
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
-    pub fn retain_available(
-        &self,
-        nodes: &mut PackageProbabilistic,
-        budget: &NativeJoinBudget,
-    ) -> Result<(), SourceModelInputReadError> {
-        let mut preparation = InputPreparation::of(budget, locus(0));
-        charge(&mut preparation, 0, NativeChargeKind::Work, 1)?;
-        if self.models.is_empty() {
-            return Ok(());
-        }
-        retain_rows(
-            &mut nodes.random_parameters,
-            &mut preparation,
-            |row, preparation| {
-                self.contains_funded(&row.declaring, preparation)
-                    .map(|denied| !denied)
-            },
-        )?;
-        retain_rows(
-            &mut nodes.workloads,
-            &mut preparation,
-            |row, preparation| {
-                if self.contains_funded(&row.model, preparation)? {
-                    return Ok(false);
-                }
-                for weight in &row.weights {
-                    charge(preparation, 0, NativeChargeKind::Work, 1)?;
-                    if self.contains_funded(&weight.declaring, preparation)? {
-                        return Ok(false);
-                    }
-                }
-                Ok(true)
-            },
-        )?;
-        retain_rows(&mut nodes.delays, &mut preparation, |row, preparation| {
-            self.contains_funded(&row.declaring, preparation)
-                .map(|denied| !denied)
-        })?;
-        retain_rows(&mut nodes.rewards, &mut preparation, |row, preparation| {
-            self.contains_funded(&row.declaring, preparation)
-                .map(|denied| !denied)
-        })?;
-        Ok(())
-    }
-
-    /// Bounded counterpart of [`Self::retain_available`].
     pub fn retain_available_bounded(
         &self,
         nodes: &mut PackageProbabilistic,

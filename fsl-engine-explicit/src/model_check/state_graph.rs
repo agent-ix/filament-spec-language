@@ -63,7 +63,7 @@ use crate::model_check::exec;
 use crate::model_check::refusal::fault;
 use crate::model_check::refusal::ModelCheckRefusal;
 use fsl_engine_kernel::engine_kernel::subject::published_item_budget;
-use fsl_foundation::budget::{Budget, OutputAdmission};
+use fsl_foundation::budget::Budget;
 use fsl_foundation::stop_record::StopRecord;
 
 #[implements("FR-621-AC-37")]
@@ -558,12 +558,12 @@ pub(super) struct Halt {
 
 impl Halt {
     #[implements("FSpec-FR-331-AC-87")]
-    pub(super) fn into_end(self, owner: &mut OutputAdmission) -> Result<RunEnd, ModelCheckRefusal> {
+    pub(super) fn into_end(self, ctx: &EvalContext<'_>) -> Result<RunEnd, ModelCheckRefusal> {
         RunEnd::Stopped {
             cause: self.cause,
             limit: self.limit,
         }
-        .try_into_shared(owner)
+        .try_into_shared(ctx.bounds(), ctx.builder())
         .map_err(
             |(original, failure)| ModelCheckRefusal::GraphStopRetention {
                 original: Box::new(original),
@@ -742,10 +742,9 @@ pub(super) fn cancelled_by(source: filament_exact::CancelCause) -> Halt {
 #[implements("FR-621-AC-37")]
 pub fn check_state_graph(
     request: StateGraphRequest<'_>,
-    output_owner: &mut OutputAdmission,
     ctx: &mut EvalContext<'_>,
 ) -> Result<StateGraphRun, ModelCheckRefusal> {
-    check_state_graph_with_accounting(request, output_owner, None, ctx)
+    check_state_graph_with_accounting(request, None, ctx)
 }
 
 /// Whether the item's claim is a `possible` claim.
@@ -760,7 +759,6 @@ fn is_possible(item: &StateGraphItem<'_>) -> bool {
 #[implements("FR-126-AC-26", "FR-126-AC-35", "FR-169-AC-8", "FR-621-AC-37")]
 pub fn check_state_graph_with_accounting(
     request: StateGraphRequest<'_>,
-    output_owner: &mut OutputAdmission,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<StateGraphRun, ModelCheckRefusal> {
@@ -910,7 +908,7 @@ pub fn check_state_graph_with_accounting(
                 halt,
                 seed,
                 (false, None),
-                output_owner,
+                ctx,
             );
         }
     };
@@ -933,7 +931,7 @@ pub fn check_state_graph_with_accounting(
                     halt,
                     seed,
                     (false, None),
-                    output_owner,
+                    ctx,
                 );
             }
             Err(super::reduce::ClosureRefusal::Encoding(refusal)) => {
@@ -970,7 +968,7 @@ pub fn check_state_graph_with_accounting(
             halt,
             seed,
             (phase_zero_started, Some(&sampled)),
-            output_owner,
+            ctx,
         );
     }
     let por_instances: Vec<ModelInstance> = views
@@ -1019,7 +1017,7 @@ pub fn check_state_graph_with_accounting(
         fingerprint,
         spill_memory_ceiling_bytes: ceiling,
     }
-    .run(initial, output_owner, accounting, ctx)?;
+    .run(initial, accounting, ctx)?;
     let items = views
         .iter()
         .zip(&request.items)
@@ -1250,9 +1248,9 @@ fn stopped_before_exploring(
     halt: Halt,
     seed: u64,
     (phase_zero_started, sampled): (bool, Option<&sample::Sampled>),
-    output_owner: &mut OutputAdmission,
+    ctx: &EvalContext<'_>,
 ) -> Result<StateGraphRun, ModelCheckRefusal> {
-    let end = halt.into_end(output_owner)?;
+    let end = halt.into_end(ctx)?;
     let mut graph = explore::empty(retained_end(&end)?);
     #[cfg(feature = "test-support")]
     let graph_generated = system.generated_initial_count();
@@ -1320,7 +1318,7 @@ fn preserve_native_stop_shape(run: &mut StateGraphRun) {
         let RunEnd::StoppedShared { cause, limit } = end else {
             return;
         };
-        if matches!(cause.as_ref(), IncompleteCause::ResourceExhausted) {
+        if matches!(cause.as_ref().as_ref(), IncompleteCause::ResourceExhausted) {
             *end = RunEnd::Stopped {
                 cause: IncompleteCause::ResourceExhausted,
                 limit: *limit,
@@ -1334,7 +1332,7 @@ fn preserve_native_stop_shape(run: &mut StateGraphRun) {
             cause,
             limit,
             stats,
-        } if matches!(cause.as_ref(), IncompleteCause::ResourceExhausted) => {
+        } if matches!(cause.as_ref().as_ref(), IncompleteCause::ResourceExhausted) => {
             ModelCheckOutcome::Stopped {
                 cause: IncompleteCause::ResourceExhausted,
                 limit,

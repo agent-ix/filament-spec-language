@@ -2357,7 +2357,11 @@ fn fair_freedelays_weak_minimum_and_component_projection() {
         .find(|component| component.states.contains(&state))
         .expect("the stay loop is a fair end component without constraints");
     assert_eq!(stay_component.states, vec![state]);
-    assert_eq!(stay_component.actions, vec![(state, wait)]);
+    let [(action_state, action)] = stay_component.actions.as_slice() else {
+        panic!("the stay component has one action: {:?}", stay_component.actions);
+    };
+    assert_eq!(*action_state, state);
+    assert_eq!(&**action, &wait);
 }
 
 /// FR-200-AC-11 (TC-635): two given rows retain their separate probabilities

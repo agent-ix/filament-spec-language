@@ -22,7 +22,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
+use filament_contract_model::NativeJoinLocus;
 use filament_exact::{Bounds, Identifier, NodeKey, Stop, StorageBudget, StorageLease};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{
@@ -1323,141 +1323,83 @@ impl CompositionGraphRefusal {
     }
 }
 
-/// Return every strongly connected component, including isolated singletons.
-///
-/// Uses the source checker's iterative Tarjan walk: roots and successors are
-/// visited in supplied order, each component's row indices are sorted, and
-/// components retain completion order. Work charges cover row/edge visits,
-/// stack steps and sorted output members. Logical storage covers every working
-/// container and each reserved entry, including returned component buffers.
-/// Input adjacency is borrowed, never copied. No cache or allowance is reset.
-///
-/// # Errors
-///
-/// Returns the first native denial, an invalid successor index, or a paid
-/// reservation failure. Malformed adjacency never indexes outside a row.
-pub fn composition_components(
+/// Return strongly connected components, including isolated singletons, in
+/// Tarjan completion order. The caller's bounds and storage owner govern the
+/// traversal, and each component's row indices are sorted.
+#[implements("FR-1044-AC-6", "FR-1051-AC-43")]
+pub fn strongly_connected_components_bounded(
     successors: &[Vec<usize>],
-    budget: &mut NativeJoinBudget,
-) -> Result<Vec<Vec<usize>>, CompositionGraphRefusal> {
-    strongly_connected_components(successors, budget)
-}
-
-/// Return strongly connected components in Tarjan completion order, using
-/// the caller's cumulative native work and storage allowance.
-pub fn strongly_connected_components(
-    successors: &[Vec<usize>],
-    budget: &mut NativeJoinBudget,
-) -> Result<Vec<Vec<usize>>, CompositionGraphRefusal> {
-    composition_components_core(successors, &mut CompositionProvision::new(budget))
-}
-
-struct CompositionProvision<'a> {
-    budget: &'a mut NativeJoinBudget,
-    visits: u64,
-    storage: Option<StorageLease>,
-}
-
-impl<'a> CompositionProvision<'a> {
-    fn new(budget: &'a mut NativeJoinBudget) -> Self {
-        Self {
-            budget,
-            visits: 0,
-            storage: None,
-        }
-    }
-
-    fn locus(row: Option<usize>) -> NativeJoinLocus {
-        NativeJoinLocus {
-            source: row.map_or(
-                NativeJoinLocusSource::Package,
-                NativeJoinLocusSource::AdapterRow,
-            ),
-            form: "composition_components",
-        }
-    }
-
-    fn visit(&mut self, amount: u128, row: Option<usize>) -> Result<(), CompositionGraphRefusal> {
-        let limit = self.budget.visit_limit();
-        match u64::try_from(amount)
-            .ok()
-            .and_then(|amount| self.visits.checked_add(amount))
-            .filter(|visits| *visits <= limit)
-        {
-            Some(visits) => {
-                self.visits = visits;
-                Ok(())
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<Vec<usize>>, BoundedCompositionGraphRefusal> {
+    let mut provision = BoundedCompositionProvision {
+        bounds,
+        held: storage.reserve(0).map_err(BoundedCompositionGraphRefusal::Stopped)?,
+    };
+    let mut components = crate::check::scc::components(successors, &mut provision).map_err(
+        |error| match error {
+            crate::check::scc::Error::Meter(refusal) => refusal,
+            crate::check::scc::Error::InvalidSuccessor { row, index, len } => {
+                CompositionGraphRefusal::IndexOutOfRange { row, index, len }.into()
             }
-            None => Err(CompositionGraphRefusal::Visits {
-                limit,
-                locus: Self::locus(row),
-            }),
-        }
-    }
-
-    fn reserve(
-        &mut self,
-        entries: u128,
-        row: Option<usize>,
-    ) -> Result<(), CompositionGraphRefusal> {
-        let refuse = |stop| CompositionGraphRefusal::Storage {
-            stop,
-            locus: Self::locus(row),
-        };
-        let bytes = entries
-            .saturating_mul(std::mem::size_of::<usize>() as u128)
-            .min(u128::from(u64::MAX)) as u64;
-        let lease = self.budget.storage().reserve(bytes).map_err(refuse)?;
-        match &mut self.storage {
-            Some(held) => held
-                .merge(lease)
-                .expect("one storage owner backs the composition walk"),
-            None => self.storage = Some(lease),
-        }
-        Ok(())
-    }
-}
-
-#[implements("FR-1044-AC-6")]
-fn composition_components_core(
-    successors: &[Vec<usize>],
-    provision: &mut CompositionProvision<'_>,
-) -> Result<Vec<Vec<usize>>, CompositionGraphRefusal> {
-    use crate::check::scc::Error;
-    let mut components =
-        crate::check::scc::components(successors, provision).map_err(|error| match error {
-            Error::Meter(refusal) => refusal,
-            Error::InvalidSuccessor { row, index, len } => {
-                CompositionGraphRefusal::IndexOutOfRange { row, index, len }
+            crate::check::scc::Error::Allocation(error) => {
+                CompositionGraphRefusal::Allocation(error).into()
             }
-            Error::Allocation(error) => CompositionGraphRefusal::Allocation(error),
-        })?;
-    // Composition components kept ascending members in the previous kernel.
+        },
+    )?;
     for component in &mut components {
+        bounds.poll().map_err(BoundedCompositionGraphRefusal::Stopped)?;
         component.sort_unstable();
     }
     Ok(components)
 }
 
-impl crate::check::scc::Meter for CompositionProvision<'_> {
-    type Error = CompositionGraphRefusal;
+/// Why bounded composition graph traversal stopped or refused malformed data.
+#[derive(Debug, thiserror::Error)]
+pub enum BoundedCompositionGraphRefusal {
+    /// The caller's bounds or storage owner stopped traversal.
+    #[error("composition graph stopped: {0:?}")]
+    Stopped(Stop),
+    /// The adjacency list is malformed or a paid allocation failed.
+    #[error(transparent)]
+    Graph(#[from] CompositionGraphRefusal),
+}
+
+struct BoundedCompositionProvision<'a> {
+    bounds: &'a Bounds,
+    held: StorageLease,
+}
+
+impl crate::check::scc::Meter for BoundedCompositionProvision<'_> {
+    type Error = BoundedCompositionGraphRefusal;
 
     fn charge(
         &mut self,
         kind: crate::check::scc::ChargeKind,
         amount: u128,
-        row: Option<usize>,
+        _row: Option<usize>,
     ) -> Result<(), Self::Error> {
         use crate::check::scc::ChargeKind;
         match kind {
-            ChargeKind::WorkRootVisit | ChargeKind::WorkEdge => Ok(()),
-            ChargeKind::WorkAdmission
+            ChargeKind::WorkRootVisit
+            | ChargeKind::WorkAdmission
             | ChargeKind::WorkRootLoop
             | ChargeKind::WorkTraversal
             | ChargeKind::WorkStack
-            | ChargeKind::WorkOutput => self.visit(amount, row),
-            ChargeKind::Storage => self.reserve(amount, row),
+            | ChargeKind::WorkEdge
+            | ChargeKind::WorkOutput => self.bounds.poll().map_err(BoundedCompositionGraphRefusal::Stopped)?,
+            ChargeKind::Storage => {
+                let bytes = u64::try_from(
+                    amount.saturating_mul(std::mem::size_of::<usize>() as u128),
+                )
+                .unwrap_or(u64::MAX);
+                let total = self.held.bytes().saturating_add(bytes);
+                self.held
+                    .resize(total)
+                    .map_err(BoundedCompositionGraphRefusal::Stopped)?;
+            }
         }
+        Ok(())
     }
 }
 

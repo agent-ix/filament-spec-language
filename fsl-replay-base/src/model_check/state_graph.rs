@@ -10,9 +10,8 @@ use std::collections::BTreeSet;
 
 use crate::identity::{DeclaredDomain, ProfileSelection};
 use filament_checked::model::state_graph::{StateGraphForm, StateGraphFormView};
-use filament_exact::{NodeKey, ObjectReference, ValueLimits};
+use filament_exact::{Bounds, NodeKey, ObjectReference, Stop, StorageBudget, ValueLimits};
 use fsl_eval::simulation::SampleProvenance;
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_foundation::BackendId;
 use fsl_foundation::ReductionKind;
 use fsl_package_base::ObligationIdentity;
@@ -525,8 +524,9 @@ pub struct StateGraphInstanceOutcome {
 pub trait StateGraphInstanceOutcomeExt: Sized {
     fn try_into_shared_end(
         self,
-        output: &mut OutputAdmission,
-    ) -> Result<Self, (Self, OutputAdmissionFailure)>;
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, (Self, Stop)>;
 }
 
 impl StateGraphInstanceOutcomeExt for StateGraphInstanceOutcome {
@@ -538,8 +538,9 @@ impl StateGraphInstanceOutcomeExt for StateGraphInstanceOutcome {
     )]
     fn try_into_shared_end(
         self,
-        output: &mut OutputAdmission,
-    ) -> Result<Self, (Self, OutputAdmissionFailure)> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, (Self, Stop)> {
         let Self {
             over,
             outcome,
@@ -549,7 +550,7 @@ impl StateGraphInstanceOutcomeExt for StateGraphInstanceOutcome {
         } = self;
         let (outcome, failure) = match outcome {
             StateGraphOutcome::WitnessedUnchecked { paths, end, open } => {
-                let (end, failure) = match end.try_into_shared(output) {
+                let (end, failure) = match end.try_into_shared(bounds, storage) {
                     Ok(end) => (end, None),
                     Err((end, failure)) => (end, Some(failure)),
                 };
@@ -559,7 +560,7 @@ impl StateGraphInstanceOutcomeExt for StateGraphInstanceOutcome {
                 )
             }
             StateGraphOutcome::NoDecision { end, open } => {
-                let (end, failure) = match end.try_into_shared(output) {
+                let (end, failure) = match end.try_into_shared(bounds, storage) {
                     Ok(end) => (end, None),
                     Err((end, failure)) => (end, Some(failure)),
                 };

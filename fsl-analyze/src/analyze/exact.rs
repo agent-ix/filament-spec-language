@@ -259,7 +259,7 @@ impl ExactReport {
         self,
         index: RequestIndex,
         backend: BackendId,
-        output_owner: &mut fsl_foundation::budget::OutputAdmission,
+        exec: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<SettledExactReport, super::AnalyzeRefusal> {
         let mut backend_basis = None;
         let (record, evidence) = match self {
@@ -320,7 +320,7 @@ impl ExactReport {
                 None,
             ),
             Self::Rejected { rule, at } => {
-                let at = fsl_replay::SharedCertificateLocus::try_new(at, output_owner).map_err(
+                let at = fsl_replay::SharedCertificateLocus::try_new(at, exec.bounds(), exec.builder()).map_err(
                     |(at, failure)| super::AnalyzeRefusal::CertificateRetention {
                         rejection: fsl_replay::CertificateRejection { rule, at },
                         failure,

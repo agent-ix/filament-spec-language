@@ -14,6 +14,7 @@ use fsl_eval::simulation::model::TerminalClass;
 use fsl_eval::simulation::protocol::{ProtocolState, Sc};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::budget::OutputAdmission;
+use fsl_foundation::identity_text::WireLimits;
 use ix_trace_rs::implements;
 
 use super::arena::vocabulary::FindingValue;
@@ -110,8 +111,9 @@ pub fn replay_realizability_counterexample(
     // The closed protocol wire view owns the identity comparison. Admit its
     // bounded materialization from the same request owner before cloning the
     // expected record's spelling into that view.
-    owner.admit_output_materialization(expected_record.measured_bytes())?;
     let (bounds, storage) = (ctx.bounds(), ctx.builder());
+    bounds.poll()?;
+    let _expected_storage = storage.reserve(filament_exact::length_amount(expected_record.measured_bytes()))?;
     let expected_wire = fsl_replay_base::result::wire::witness_record::ProtocolWitnessWire::of(
         &expected_record,
         &fsl_foundation::identity_text::WireLimits { bounds, storage },
@@ -142,16 +144,16 @@ pub fn replay_realizability_counterexample(
             if !within(history_a.steps.len()) || !within(history_b.steps.len()) {
                 return Ok(Err(RealizabilityDisagreement::BeyondBounds));
             }
-            let (end_a, seen_a) = match walk(arena, history_a, owner, ctx)? {
+            let (end_a, seen_a) = match walk(arena, history_a, ctx)? {
                 Ok(end) => end,
                 Err(disagreement) => return Ok(Err(disagreement)),
             };
-            let (end_b, seen_b) = match walk(arena, history_b, owner, ctx)? {
+            let (end_b, seen_b) = match walk(arena, history_b, ctx)? {
                 Ok(end) => end,
                 Err(disagreement) => return Ok(Err(disagreement)),
             };
-            let moves_a = moves(arena, &end_a, role, owner, ctx)?;
-            let moves_b = moves(arena, &end_b, role, owner, ctx)?;
+            let moves_a = moves(arena, &end_a, role, ctx)?;
+            let moves_b = moves(arena, &end_b, role, ctx)?;
             if moves_a.finding || moves_b.finding {
                 return Ok(Err(RealizabilityDisagreement::FindingOnPlay));
             }
@@ -162,7 +164,7 @@ pub fn replay_realizability_counterexample(
             {
                 return Ok(Err(RealizabilityDisagreement::BeyondBounds));
             }
-            if !seen_a.same_observations(&seen_b, role, owner)? {
+            if !seen_a.same_observations(&seen_b, role, ctx.bounds())? {
                 return Ok(Err(RealizabilityDisagreement::Distinguishable));
             }
             if action_a == action_b {
@@ -191,7 +193,7 @@ pub fn replay_realizability_counterexample(
                 if !within(defeat.play.steps.len()) {
                     return Ok(Err(RealizabilityDisagreement::BeyondBounds));
                 }
-                let (end, _) = match walk(arena, &defeat.play, owner, ctx)? {
+                let (end, _) = match walk(arena, &defeat.play, ctx)? {
                     Ok(end) => end,
                     Err(disagreement) => return Ok(Err(disagreement)),
                 };
@@ -209,7 +211,6 @@ pub fn replay_realizability_counterexample(
 fn walk(
     arena: &Arena<'_, '_>,
     play: &Play,
-    owner: &mut OutputAdmission,
     ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<Walked, ArenaError> {
     let states = arena
@@ -219,8 +220,9 @@ fn walk(
     let Some(initial) = states.into_iter().nth(play.initial) else {
         return Ok(Err(RealizabilityDisagreement::StepNotSuccessor { at: 0 }));
     };
-    let seen = arena.bind(&initial, Seen::new(arena.names.roles().len()), owner)?;
-    walk_from(arena, (initial, seen), &play.steps, owner, ctx)
+    let wire = WireLimits::new(ctx.bounds(), ctx.builder());
+    let seen = arena.bind(&initial, Seen::new(arena.names.roles().len(), &wire)?, wire.bounds)?;
+    walk_from(arena, (initial, seen), &play.steps, ctx)
 }
 
 /// The end state of `steps` from `state`, each step the successor at its
@@ -233,7 +235,6 @@ fn walk_from(
     arena: &Arena<'_, '_>,
     (mut state, mut seen): (ProtocolState<Sc>, Seen),
     steps: &[PlayStep],
-    owner: &mut OutputAdmission,
     ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<Walked, ArenaError> {
     for (at, step) in steps.iter().enumerate() {
@@ -241,9 +242,11 @@ fn walk_from(
         if finding_value(&expansion.findings).is_some() {
             return Ok(Err(RealizabilityDisagreement::FindingOnPlay));
         }
+        let wire = WireLimits::new(ctx.bounds(), ctx.builder());
+        let mut classified_storage = wire.storage.reserve(0)?;
         let mut classified = Vec::with_capacity(expansion.successors.len());
         for (transition, _) in &expansion.successors {
-            classified.push(arena.classify(transition, owner)?);
+            classified.push(arena.classify(transition, wire.bounds, &mut classified_storage)?);
         }
         let Some((transition, next)) = expansion.successors.into_iter().nth(step.successor) else {
             return Ok(Err(RealizabilityDisagreement::StepNotSuccessor { at }));
@@ -258,8 +261,8 @@ fn walk_from(
         if taken.is_some() && classified.iter().any(|held| identity(held) != taken) {
             return Ok(Err(RealizabilityDisagreement::Avoidable));
         }
-        let extended = seen.extended(classified[step.successor].as_ref(), owner)?;
-        seen = arena.bind(&next, extended, owner)?;
+        let extended = seen.extended(classified[step.successor].as_ref(), &wire)?;
+        seen = arena.bind(&next, extended, wire.bounds)?;
         state = next;
     }
     Ok(Ok((state, seen)))
@@ -292,16 +295,17 @@ struct Moves {
     sole: bool,
     /// The state has a successor.
     open: bool,
+    _storage: filament_exact::StorageLease,
 }
 
 fn moves(
     arena: &Arena<'_, '_>,
     state: &ProtocolState<Sc>,
     role: usize,
-    owner: &mut OutputAdmission,
     ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<Moves, ArenaError> {
     let (expansion, terminal) = arena.system.successors_and_terminal(state, ctx)?;
+    let mut storage = ctx.builder().reserve(0)?;
     let mut enabled = BTreeSet::new();
     if expansion.successors.is_empty()
         && terminal == TerminalClass::Intended
@@ -311,7 +315,7 @@ fn moves(
     }
     let mut sole = true;
     for (transition, _) in &expansion.successors {
-        match arena.classify(transition, owner)? {
+        match arena.classify(transition, ctx.bounds(), &mut storage)? {
             Some(taken) if taken.role == role => {
                 enabled.insert(taken.action);
             }
@@ -323,5 +327,6 @@ fn moves(
         finding: finding_value(&expansion.findings).is_some(),
         sole,
         open: !expansion.successors.is_empty(),
+        _storage: storage,
     })
 }

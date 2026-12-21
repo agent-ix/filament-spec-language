@@ -102,11 +102,13 @@ fn fair_reachability_refutes_with_fair_evidence_under_a_small_fitting_budget() {
         .as_ref()
         .expect("strict replay accepted the fair counterexample")
         .evidence();
-    let system = fsl_eval::simulation::model::ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec())
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let system = fsl_eval::simulation::model::ModelSystem::new(world.subject().simulation, &mut exec)
         .expect("checked W model");
-    let initial = &system.try_initial(&mut crate::route::TestRoot::new().exec()).expect("the initial states construct")[0];
+    let initial = &system.try_initial(&mut exec).expect("the initial states construct")[0];
     let actions = system
-        .actions(initial)
+        .actions(initial, &mut exec)
         .expect("initial actions")
         .expect("resolved initial actions");
     let drift = actions
@@ -156,11 +158,13 @@ fn fair_reachability_refutes_past_the_rational_budget_with_fair_evidence() {
         .as_ref()
         .expect("strict replay accepted the fair counterexample")
         .evidence();
-    let system = fsl_eval::simulation::model::ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec())
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let system = fsl_eval::simulation::model::ModelSystem::new(world.subject().simulation, &mut exec)
         .expect("checked R model");
-    let initial = &system.try_initial(&mut crate::route::TestRoot::new().exec()).expect("the initial states construct")[0];
+    let initial = &system.try_initial(&mut exec).expect("the initial states construct")[0];
     let actions = system
-        .actions(initial)
+        .actions(initial, &mut exec)
         .expect("initial actions")
         .expect("resolved initial actions");
     let go = actions
@@ -441,7 +445,7 @@ fn a_cyclic_fair_product_proves_value_bounds_past_the_rational_budget() {
                         &serde_json::to_vec(&forged).expect("JSON"),
                         fsl_replay::CertificateRole::Counterpart,
                         fsl_replay::ProbabilityDocumentLimits::for_interval(&request_limits),
-                        &mut exec,
+                        exec.bounds().cancel(),
                     )
                     .expect("the forged upper is checked");
                 let ExactProbabilityCertificateCheck::Rejected(rejection) = &checked else {

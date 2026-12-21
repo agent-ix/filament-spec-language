@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Command admission and diagnosis for a checked-handoff operation frame.
 
-use filament_contract_model::NativeJoinBudget;
-use filament_exact::Cancel;
+use filament_exact::{Cancel, StorageBudget};
 use fsl_package::BarePackage;
 use fsl_replay_clause::spine::clause::{ClauseRunReport, PackageFrameFailure, PackageFrameRun};
 use fsl_semantics::model::observation::Provisions;
@@ -14,7 +13,7 @@ use super::{unsupported_over_package, ClauseInputs, Result, StateSelection, Stat
 pub(super) fn execute(
     bare: &BarePackage<'_>,
     inputs: ClauseInputs<'_, '_>,
-    budget: &mut NativeJoinBudget,
+    storage: &StorageBudget,
     value_limits: filament_exact::ValueLimits,
     work: &StateWork,
     cancel: &Cancel,
@@ -44,7 +43,7 @@ pub(super) fn execute(
             sources: inputs.sources,
             cancel,
         },
-        budget,
+        storage,
     )
     .map_err(|failure| match failure {
         PackageFrameFailure::Model(failure) => {

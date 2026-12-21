@@ -759,23 +759,20 @@ impl<'p> BarePackage<'p> {
         &self,
         anchor: &CheckedNodeId,
         clause: SourceOperationClause,
-        native: &mut filament_contract_model::NativeJoinBudget,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<ReaderProtocolProjection, BareSourceOperationFailure> {
         let stopped = |failure| {
             BareSourceOperationFailure::NativeJoin(Box::new(
-                fsl_package_base::NativeJoinFailure::Rows(failure).with_budget(native),
+                fsl_package_base::NativeJoinFailure::Rows(failure),
             ))
         };
-        let mut ledger = crate::native_row::NativeLedger::of(&*native)
+        let mut ledger = crate::native_row::NativeLedger::new(bounds, storage)
             .map_err(crate::row_ledger::stopped("source-operation-clause"))
             .map_err(stopped)?;
         let budget = &mut ledger;
         let package = self.package();
         let (supply, _) = self.witness()?;
-        let (bounds, storage) = {
-            use filament_contract_model::CheckedTraversalBudget;
-            (native.bounds(), native.storage())
-        };
         let graph = wire_graph(package, bounds, storage).map_err(BareSelectionFailure::wire(
             "source-operation-clause-has-structural-keys",
         ))?;

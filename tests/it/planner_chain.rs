@@ -374,8 +374,15 @@ impl Chain {
         request: &Value,
         limits: &ReadLimits,
     ) -> Result<SettlementRequest, RequestRefusal> {
-        let dependencies = dependency_graphs(&self.package, fsl_package::EmitLimits::new(1 << 26))
-            .expect("the dependency closure has graphs");
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let dependencies = dependency_graphs(
+            &self.package,
+            fsl_package::EmitLimits::new(1 << 26),
+            fixture.bounds(),
+            fixture.storage(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .expect("the dependency closure has graphs");
         read_settlement_request(
             &self.package,
             &dependencies,

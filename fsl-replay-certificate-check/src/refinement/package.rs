@@ -686,10 +686,14 @@ step Impl::Counter::retryB -> stutter;
         let admitted = read.admitted();
         let mut budget = fsl_package_base::V2ReadLimits::fixture().native_join_budget();
         let identities =
-            fsl_package_read::source_read::identity_rows(&emitted, admitted, &mut budget)
+            fsl_package_read::source_read::identity_rows(
+                &emitted, admitted, budget.bounds(), budget.storage(),
+            )
                 .expect("original identities");
         let equality =
-            fsl_package_read::source_read::equality_witness(&emitted, admitted, &mut budget)
+            fsl_package_read::source_read::equality_witness(
+                &emitted, admitted, budget.bounds(), budget.storage(),
+            )
                 .expect("original equality");
         let bare = BarePackage::new(admitted)
             .with_supply(
@@ -700,11 +704,12 @@ step Impl::Counter::retryB -> stutter;
                 &mut budget,
             )
             .expect("the package joins its own identity supply");
-        let unread_transition = match PackageModelInput::of(
+        let unread_transition = match PackageModelInput::of_bounded(
             &bare,
             world.package_provision(),
             ModelNormalizationLimits::default(),
-            &mut budget,
+            budget.bounds(),
+            budget.storage(),
         ) {
             Err(fsl_eval::simulation::model::PendingPackageForm::Form {
                 form: fsl_package_read::model_input_form::UnreadModelForm::State,

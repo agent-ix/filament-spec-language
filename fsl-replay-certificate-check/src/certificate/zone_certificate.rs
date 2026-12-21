@@ -1895,8 +1895,11 @@ fn bare_from_abstract_model_join_supply<'p, O>(
             },
             join_budget,
         )
-        .map_err(|_| Halt::Refusal(ZoneCertificateRefusal::UnsupportedItem))?;
-    match bare.has_refinement_supply(join_budget) {
+        .map_err(|failure| match failure.into_stop() {
+            Ok(stop) => Halt::Kernel(stop),
+            Err(_) => Halt::Refusal(ZoneCertificateRefusal::UnsupportedItem),
+        })?;
+    match bare.has_refinement_supply(join_budget.bounds(), join_budget.storage()) {
         Ok(true) => {}
         Ok(false) => return Err(Halt::Refusal(ZoneCertificateRefusal::UnsupportedItem)),
         Err(error) => {

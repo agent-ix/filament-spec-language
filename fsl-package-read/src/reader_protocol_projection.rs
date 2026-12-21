@@ -95,9 +95,10 @@ impl ReaderProtocolProjection {
         &mut self,
         package: &CheckedPackageV2,
         root: &filament_contract_model::CheckedUseLocationRoot,
-        budget: &mut filament_contract_model::NativeJoinBudget,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<(), crate::bare_term::BareUseProjectionRefusal> {
-        let mut ledger = crate::native_row::NativeLedger::of(&*budget)
+        let mut ledger = crate::native_row::NativeLedger::new(bounds, storage)
             .map_err(crate::row_ledger::stopped("consuming_use_projection"))
             .map_err(crate::occurrence_source::UseSourceRefusal::from)?;
         Ok(self.pair_visits(
@@ -105,7 +106,7 @@ impl ReaderProtocolProjection {
             root,
             &mut ledger,
             Origin::Expression,
-            &mut crate::occurrence_source::NativeKeys::new(budget),
+            &mut crate::occurrence_source::NativeKeys::new(),
         )?)
     }
 
@@ -1315,7 +1316,7 @@ pub(crate) fn project_package(
     // holds them while the budget keeps paying for dependency witnesses.
     let bounds = budget.bounds().clone();
     let storage = budget.storage().clone();
-    let mut index = source_index(admitted, emission, identities, budget, &bounds, &storage)?;
+    let mut index = source_index(admitted, emission, identities, &bounds, &storage)?;
     for (admitted, emission) in dependencies {
         let supplied = crate::source_read::SourceWitnessSupplier::new(emission)
             .supply(admitted, budget)
@@ -1340,7 +1341,7 @@ pub(crate) fn project_package(
         index
             .dependencies
             .push(source_index(
-                admitted, emission, identities, budget, &bounds, &storage,
+                admitted, emission, identities, &bounds, &storage,
             )?);
     }
     project_index(&index, admitted, package, requests)
@@ -1350,22 +1351,23 @@ fn source_index<'wire>(
     admitted: &'wire CheckedPackageV2,
     emission: &fsl_package_base::Emission,
     identities: filament_contract_model::SelectedExactIdentities,
-    budget: &mut filament_contract_model::NativeJoinBudget,
     bounds: &'wire filament_exact::Bounds,
     storage: &'wire filament_exact::StorageBudget,
 ) -> Result<WireIndex<'wire>, PackageRefusal> {
     let mut projections = BTreeMap::new();
     for node in &admitted.resolved_graph().nodes {
-        let projection = admitted.project_exact_type(&node.node_id, &identities, budget);
-        if let Err(denial) = &projection {
-            if fsl_semantics::model::intake::is_native_budget_denial(denial) {
-                return Err(PackageRefusal::Exhausted(denial.clone().into()));
-            }
-        }
+        use filament_contract_model::ExactTypeProjectionBoundedError::{Refused, Stopped};
+        let projection = match admitted.project_exact_type_bounded(
+            &node.node_id, &identities, bounds, storage,
+        ) {
+            Ok(projection) => Ok(projection),
+            Err(Refused(refusal)) => Err(refusal),
+            Err(Stopped(stop)) => return Err(package_stopped("reader-slot-type")(stop)),
+        };
         projections.insert(node.node_id.clone(), projection);
     }
     let equality =
-        admit_equality_decisions(admitted, ProjectionSource::Source { emission }, budget)
+        admit_equality_decisions(admitted, ProjectionSource::Source { emission }, bounds, storage)
             .map_err(PackageRefusal::Exhausted)?;
     WireIndex::new(
         Held::Owned(equality),
@@ -1599,12 +1601,17 @@ pub type EqualityDecisions = BTreeMap<
 fn admit_equality_decisions_impl(
     admitted: &CheckedPackageV2,
     source: ProjectionSource<'_>,
-    budget: &mut filament_contract_model::NativeJoinBudget,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<EqualityDecisions, fsl_package_base::NativeJoinFailure> {
+    use filament_contract_model::AdmittedEqualityBoundedReadError;
+
+    let stopped = crate::row_ledger::stopped("equality_decisions");
+    bounds.poll().map_err(stopped)?;
     let mut decisions = BTreeMap::new();
     let rows = match &source {
         ProjectionSource::Source { emission } => {
-            Some(crate::source_read::equality_rows(emission, budget)?)
+            Some(crate::source_read::equality_rows(emission, bounds, storage)?)
         }
         _ => None,
     };
@@ -1612,6 +1619,7 @@ fn admit_equality_decisions_impl(
         return Ok(decisions);
     };
     for decision in &data.equality_decisions {
+        bounds.poll().map_err(crate::row_ledger::stopped("equality_decisions"))?;
         let result = match &source {
             ProjectionSource::Source { emission } => {
                 let result = crate::source_read::admitted_equality_from(
@@ -1620,30 +1628,25 @@ fn admit_equality_decisions_impl(
                     admitted,
                     &decision.application,
                     &decision.occurrence,
-                    budget,
+                    bounds,
+                    storage,
                 );
                 match result {
                     Ok(value) => Ok(value),
-                    Err(error)
-                        if matches!(
-                            error.code,
-                            filament_contract_model::AdmittedEqualityReadErrorCode::WorkLimit
-                                | filament_contract_model::AdmittedEqualityReadErrorCode::Stopped
-                        ) || error.stop.is_some() =>
-                    {
-                        return Err(fsl_package_base::NativeJoinFailure::Equality(error))
+                    Err(AdmittedEqualityBoundedReadError::Stopped(stop)) => {
+                        return Err(crate::row_ledger::stopped("equality_decisions")(stop).into());
                     }
-                    Err(_) => Err(EqualityWitnessRefusal::Unknown),
+                    Err(AdmittedEqualityBoundedReadError::Refused(_)) => Err(EqualityWitnessRefusal::Unknown),
                 }
             }
             ProjectionSource::Bytes { equality: None } => Err(EqualityWitnessRefusal::Missing),
             ProjectionSource::Bytes {
                 equality: Some(rows),
-            } => match rows.decision(admitted, &decision.application, budget) {
+            } => match rows.decision(admitted, &decision.application, bounds, storage) {
                 Ok(value) => Ok(value),
                 Err(crate::equality_file::EqualityDecisionFailure::Witness(error)) => Err(error),
-                Err(crate::equality_file::EqualityDecisionFailure::Exhausted(error)) => {
-                    return Err(fsl_package_base::NativeJoinFailure::Equality(error));
+                Err(crate::equality_file::EqualityDecisionFailure::Stopped(stop)) => {
+                    return Err(crate::row_ledger::stopped("equality_decisions")(stop).into());
                 }
             },
         };
@@ -1656,9 +1659,10 @@ fn admit_equality_decisions_impl(
 pub(crate) fn admit_equality_decisions(
     admitted: &CheckedPackageV2,
     source: ProjectionSource<'_>,
-    budget: &mut filament_contract_model::NativeJoinBudget,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<EqualityDecisions, fsl_package_base::NativeJoinFailure> {
-    admit_equality_decisions_impl(admitted, source, budget)
+    admit_equality_decisions_impl(admitted, source, bounds, storage)
 }
 
 #[cfg(feature = "test-support")]
@@ -1666,9 +1670,10 @@ pub(crate) fn admit_equality_decisions(
 pub fn admit_equality_decisions(
     admitted: &CheckedPackageV2,
     source: ProjectionSource<'_>,
-    budget: &mut filament_contract_model::NativeJoinBudget,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<EqualityDecisions, fsl_package_base::NativeJoinFailure> {
-    admit_equality_decisions_impl(admitted, source, budget)
+    admit_equality_decisions_impl(admitted, source, bounds, storage)
 }
 
 /// A table an index borrows from its caller or owns outright. Unlike `Cow`,
@@ -8418,7 +8423,7 @@ pub fn route_types_of(
     let mut budget = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
     let bounds = budget.bounds().clone();
     let storage = budget.storage().clone();
-    let index = source_index(admitted, emission, identities, &mut budget, &bounds, &storage)
+    let index = source_index(admitted, emission, identities, &bounds, &storage)
         .map_err(RouteTypesRefusal::from)?;
     let stopped = |stop| {
         RouteTypesRefusal::Exhausted(fsl_package_base::NativeJoinFailure::Rows(

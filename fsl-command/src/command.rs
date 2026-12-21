@@ -522,8 +522,7 @@ pub fn prepare_check_position(
             settle_source_check(Err(cause), crate::Sources::from_sources(intake.sources))
         })?;
     let limits = fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: package_run::OUTPUT_WORK_UNITS,
-        output_bytes: inputs.limits.package.output_bytes,
+        projected_nodes: package_run::OUTPUT_PROJECTED_NODES,
     };
     Ok(match prepared {
         PreparedSourceCheck::DomainUnit => {
@@ -546,7 +545,7 @@ pub fn prepare_check_position(
             PositionCheckOptions {
                 package_name: package_name(source.source().identity()),
                 limits: inputs.limits,
-                output_work_units: limits.work_units,
+        output_limits: limits,
                 bounds: intake.bounds.clone(),
                 storage: intake.storage.clone(),
                 integer_division: inputs.integer_division,
@@ -1032,7 +1031,7 @@ pub enum PreparedRun {
 
 /// The direct model-based test record and sources admitted to produce it.
 pub struct PreparedModelBasedTestRun {
-    record: wire::ModelBasedTestResultRecord,
+    value: NativeResult,
     exit_code: u8,
     sources: crate::Sources,
 }
@@ -3806,12 +3805,7 @@ fn run_extracted_clause_bytes(
     let accounting = request.accounting;
     require_interpreter(execution_backend)?;
     let (extraction, map) = extraction_record(&request.source, &value)?;
-    let mut output_owner = package_run::output_owner(
-        fsl_package_base::internal::emit_limit_values(
-            &overrides::item_limits(overrides).subject.emit,
-        )
-        .0,
-    );
+    let mut output_owner = package_run::output_owner();
     let (report, selection) = fsl_replay_clause::spine::clause::run_clause_retaining_selection(
         request, cancel,
     )
@@ -7643,7 +7637,7 @@ fn execute_lowering(
                     )));
                 }
             }
-            let mut output_owner = package_run::output_owner(emit_output_bytes);
+            let mut output_owner = package_run::output_owner();
             return output::clause_report(
                 report,
                 &selection,
@@ -7702,11 +7696,7 @@ fn execute_prepared(
         PreparedRun::ModelBasedTest(prepared) => {
             return Ok(RunResult {
                 exit_code: prepared.exit_code,
-                value: NativeResult::model_based_test_document(&wire::ModelBasedTestDocument {
-                    format: fsl_replay::spine::Label::new(),
-                    model_based_test: prepared.record,
-                })
-                .map_err(RunCause::Output)?,
+                value: prepared.value,
                 outcome: None,
                 requirements: None,
                 sources: prepared.sources,
@@ -7737,7 +7727,7 @@ fn execute_prepared(
                 member: "clause".to_owned(),
                 reason: error.to_string(),
             })?;
-            let mut output_owner = package_run::output_owner(emit_output_bytes);
+            let mut output_owner = package_run::output_owner();
             let mut result = output::clause_report(
                 report,
                 &selection,
@@ -7799,7 +7789,7 @@ fn execute_prepared(
             outcome.outcome,
             outcome.backend,
             None,
-            Some(package_run::output_owner(prepared.emit_output_bytes)),
+            Some(package_run::output_owner()),
         )?;
         result.sources = crate::Sources::from_sources(
             std::iter::once(source.source().clone())
@@ -7843,7 +7833,7 @@ fn execute_prepared(
         outcome,
         backend,
         Some(settled?),
-        Some(package_run::output_owner(prepared.emit_output_bytes)),
+        Some(package_run::output_owner()),
     )?;
     result.sources = crate::Sources::from_sources(
         std::iter::once(source.source().clone())
@@ -8025,7 +8015,7 @@ mod tests {
         );
 
         let admission = RunCause::PlanOutputAdmission(
-            fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
+            fsl_foundation::budget::OutputAdmissionFailure::ProjectedNodes {
                 limit: 1,
                 consumed: 1,
                 requested: 2,
@@ -8033,10 +8023,10 @@ mod tests {
         );
         let admission_text = admission.to_string();
         assert!(
-            admission_text.contains("output_bytes limit 1 reached"),
+            admission_text.contains("projected_nodes limit 1 reached"),
             "{admission_text}"
         );
-        assert!(!admission_text.contains("OutputBytes"), "{admission_text}");
+        assert!(!admission_text.contains("ProjectedNodes"), "{admission_text}");
 
         let emission =
             RunCause::AnalyzeEmission(fsl_analyze::analyze::GraphUnavailable::NotEmitted);

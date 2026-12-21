@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Byte-read certification policy over the original admitted proof source.
 
-use std::sync::Arc;
-
 use ix_trace_rs::implements;
 
-use super::{Certification, ProofBasis, TerminalValue};
+use super::{Certification, ProofBasis, SharedOutput, TerminalValue};
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod tests;
@@ -14,7 +12,7 @@ pub mod tests;
 /// Cloning shares only its already admitted handle and fixed scalar metadata.
 #[derive(Clone, Debug)]
 pub struct RetainedProofView {
-    original: Arc<TerminalValue>,
+    original: SharedOutput<TerminalValue>,
     certification: Certification,
 }
 
@@ -41,13 +39,13 @@ impl RetainedProofView {
 
     test_support_public!(pub(crate),
     #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
-    fn source(&self) -> &Arc<TerminalValue> {
+    fn source(&self) -> &SharedOutput<TerminalValue> {
         &self.original
     }
     );
 
     #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
-    pub(super) fn into_parts(self) -> (Arc<TerminalValue>, Certification) {
+    pub(super) fn into_parts(self) -> (SharedOutput<TerminalValue>, Certification) {
         (self.original, self.certification)
     }
 }
@@ -69,7 +67,7 @@ impl TerminalValue {
 
     /// The original admitted proof source used by the canonical basis writer.
     #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
-    pub(crate) fn proof_source(&self) -> Option<&Arc<TerminalValue>> {
+    pub(crate) fn proof_source(&self) -> Option<&SharedOutput<TerminalValue>> {
         match self {
             Self::Shared(source) if self.proof_view().is_some() => Some(source),
             Self::ProofView(view) => Some(view.source()),

@@ -40,10 +40,11 @@ pub fn selected_ir_model_enum_shape_rows(
 /// Convert one selected collection row for an integration-test assertion.
 pub fn selected_source_collection_row_to_ir(
     row: &fsl_package_base::SelectedSourceCollectionRow,
-    budget: &mut filament_contract_model::NativeJoinBudget,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
     locus: filament_contract_model::NativeJoinLocus,
 ) -> Result<filament_contract_model::SelectedSourceCollectionRow, crate::NativeRowError> {
-    fsl_package_base::selected_source_collection_row_to_ir(row, budget, locus)
+    fsl_package_base::selected_source_collection_row_to_ir(row, bounds, storage, locus)
 }
 
 /// One explicit observer supplied for one emission. Production entrypoints
@@ -250,7 +251,7 @@ pub(crate) fn source_use_cancel_for_test(
 ) -> Result<filament_exact::Cancel, SourceUseTestSupportError> {
     owner
         .lock()
-        .map(|state| state.cancel.clone())
+        .map(|state| state.bounds.cancel().clone())
         .map_err(|_| SourceUseTestSupportError::Poisoned)
 }
 

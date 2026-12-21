@@ -4,7 +4,7 @@
 use super::*;
 use filament_checked::model::temporal::{AggregateKind, AggregateWindow, CheckedAggregate};
 use filament_contract_model::{CheckedLiteralValue, CheckedUseLocationSlot as Slot};
-use filament_contract_model::{CheckedTerm, NativeJoinBudget};
+use filament_contract_model::CheckedTerm;
 use filament_exact::NodeKey;
 
 #[implements("FR-531-AC-76", "FR-531-AC-77")]
@@ -226,11 +226,12 @@ impl BarePackage<'_> {
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         slot: &Slot,
-        budget: &mut NativeJoinBudget,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Option<BareClauseTerm>, BareUseProjectionRefusal> {
         if component(slot).is_none() {
             return Err(fault("aggregate-consuming-slot-is-selected").into());
         }
-        self.project_clause_term_for_use(claim, ClauseTerm::Aggregate(*slot), budget)
+        self.project_clause_term_for_use(claim, ClauseTerm::Aggregate(*slot), bounds, storage)
     }
 }

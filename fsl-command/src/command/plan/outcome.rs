@@ -257,7 +257,7 @@ fn step_value(step: &StepDisposition) -> Value {
 pub fn dispositions(
     outcome: fsl_analyze::plan::PlanOutcome,
     package: &str,
-    exec: &fsl_eval::context::EvalContext<'_>,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> CommandResult<Vec<StepDisposition>> {
     let mut output_owner = outcome.output_admission;
     outcome
@@ -274,7 +274,7 @@ pub fn dispositions(
                 result: disposition
                     .result
                     .as_mut()
-                    .map(|result| result_value(result, package, &mut output_owner, exec))
+                    .map(|result| result_value(result, package, &mut output_owner, route_ctx))
                     .transpose()?,
             })
         })
@@ -311,7 +311,7 @@ fn result_value(
     result: &mut PlanResult,
     package: &str,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
-    exec: &fsl_eval::context::EvalContext<'_>,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> CommandResult<Value> {
     let json_error = |error| RunCause::clause_output(NativeRunResultError::Json(error));
     Ok(match result {
@@ -329,7 +329,7 @@ fn result_value(
                 .map_err(json_error)?;
             let mut value = super::super::RunError::new(
                 fsl_replay::Operation::Analyze,
-                super::super::analyze::package_run_cause(*failure, package, exec),
+                super::super::analyze::package_run_cause(*failure, package, route_ctx),
                 crate::Sources::default(),
             )
             .value()
@@ -346,8 +346,12 @@ fn result_value(
             value
         }
         PlanResult::Analysis(record) => {
-            let mut entry = fsl_replay::OutcomeItem::wire_from_terminal_using(record, output_owner)
-                .map_err(|error| RunCause::clause_output(NativeRunResultError::from(error)))?;
+            let wire = fsl_foundation::identity_text::WireLimits::new(route_ctx.bounds(), route_ctx.builder());
+            let mut entry = fsl_replay::OutcomeItem::wire_from_terminal_using(record, output_owner, &wire)
+                .map_err(|error| match error {
+                    fsl_replay::CauseCodecError::Stopped(stop) => super::super::ctx_stop(route_ctx, stop),
+                    error => RunCause::clause_output(NativeRunResultError::from(error)),
+                })?;
             if let (fsl_replay::TerminalValue::Measured(verdict), Some(members)) =
                 (record.value(), entry.as_object_mut())
             {
@@ -377,8 +381,15 @@ fn result_value(
                 "pointer":error.pointer(), "message":error.to_string()}})
         }
         PlanResult::ModelBasedTest(record) => {
-            let record = super::super::model_based_test::result_record(record, package, exec)?;
-            serde_json::to_value(record).map_err(json_error)?
+            use super::super::wire::model_based_test_result::BoundedModelResultWriteError;
+
+            super::super::model_based_test::result_record(record, package, route_ctx)?
+                .to_json_bounded(route_ctx.bounds(), output_owner, route_ctx.builder())
+                .map_err(|error| match error {
+                    BoundedModelResultWriteError::Stopped(stop) => super::super::ctx_stop(route_ctx, stop),
+                    BoundedModelResultWriteError::ProjectedNodes(failure) => RunCause::PlanOutputAdmission(failure),
+                    BoundedModelResultWriteError::Json(error) => json_error(error),
+                })?
         }
         PlanResult::NotRun {
             code,

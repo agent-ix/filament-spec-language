@@ -942,8 +942,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
         let mut exec = route_root.exec();
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-                output_bytes: fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
+                projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             },
         );
         let mut settled = super::analyze_items_with_diagnostics_and_checkpoint(

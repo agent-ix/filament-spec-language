@@ -421,6 +421,9 @@ fn native_join_refusal(
     budget: &filament_contract_model::NativeJoinBudget,
     invariant: &'static str,
 ) -> ReplayRefusal {
+    if let Some(stop) = failure.stop() {
+        return ReplayRefusal::ValueMaterialization(stop.clone());
+    }
     match failure.with_budget(budget).limit() {
         Some(limit) => ReplayRefusal::Recompile {
             refusal: Box::new(crate::spine::CompileRefusal::Limit(limit.clone())),
@@ -430,8 +433,7 @@ fn native_join_refusal(
     }
 }
 
-/// Reconstruct with the invocation's original optional ledger and cancellation.
-/// The guard is released before the input retains the shared ledger handle.
+/// Reconstruct with the current route bounds and the invocation's storage owner.
 #[implements("FR-1051-AC-43", "FR-531-AC-69")]
 pub(crate) fn package_model_input<'p>(
     bare: &'p fsl_package_read::bare::BarePackage<'p>,
@@ -443,21 +445,16 @@ pub(crate) fn package_model_input<'p>(
     use fsl_eval::simulation::model::{PackageModelInput, PendingPackageForm};
     use fsl_package_read::BareSelectionFailure;
 
-    let mut guard = reference_budget
-        .map(|(shared, _)| shared.lock().map_err(|_| fault("package-route-budget")))
+    let original_storage = reference_budget
+        .map(|(shared, _)| shared.lock()
+            .map(|budget| budget.storage().clone())
+            .map_err(|_| fault("package-route-budget")))
         .transpose()?;
-    // Without the caller's ledger the join runs under the route's own bounds
-    // and storage owner, with no separate visit ceiling.
-    let mut route_budget = guard.is_none().then(|| {
-        filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX)
-            .with_execution(ctx.bounds(), ctx.builder())
-    });
-    let budget = match (guard.as_deref_mut(), route_budget.as_mut()) {
-        (Some(budget), _) | (None, Some(budget)) => budget,
-        (None, None) => return Err(fault("package-route-budget")),
-    };
-    PackageModelInput::of_with_native_budget(bare, packages, normalization, budget).map_err(
-        |failure| match failure {
+    let storage = original_storage.as_ref().unwrap_or_else(|| ctx.builder());
+    PackageModelInput::of_bounded(bare, packages, normalization, ctx.bounds(), storage).map_err(
+        |failure| match failure.into_stop() {
+            Ok(stop) => stop_refusal(ctx, stop),
+            Err(failure) => match failure {
             PendingPackageForm::ImportedUse(failure) => ReplayRefusal::ConsumingUse { failure },
             PendingPackageForm::Model(original) => ReplayRefusal::Admission(original),
             PendingPackageForm::Operations(original) => match &original.errors()[0].cause {
@@ -481,15 +478,12 @@ pub(crate) fn package_model_input<'p>(
                 let BareSelectionFailure::NativeJoin(original) = *failure else {
                     return fault("package-route-input");
                 };
-                match guard.as_deref().or(route_budget.as_ref()) {
-                    Some(budget) => native_join_refusal(*original, budget, "package-route-input"),
-                    None => match original.limit() {
+                match original.limit() {
                         Some(limit) => ReplayRefusal::Recompile {
                             refusal: Box::new(crate::spine::CompileRefusal::Limit(limit.clone())),
                             pointer: None,
                         },
                         None => fault("package-route-input"),
-                    },
                 }
             }
             PendingPackageForm::Preparation(failure) => match *failure {
@@ -499,6 +493,7 @@ pub(crate) fn package_model_input<'p>(
                 _ => fault("package-route-input"),
             },
             _ => fault("package-route-input"),
+            },
         },
     )
 }
@@ -2472,8 +2467,7 @@ fn loop_proof_failure(
         Evaluated::Undefined => Replayed::Undefined,
         Evaluated::VariantDidNotDecrease => Replayed::VariantDidNotDecrease,
         Evaluated::VariantBelowFloor => Replayed::VariantBelowFloor,
-        Evaluated::EvaluationIncomplete | Evaluated::EvaluationRefused => return None,
-        Evaluated::FamilyIncomplete(_) => return None,
+        Evaluated::EvaluationRefused | Evaluated::FamilyIncomplete(_) => return None,
     })
 }
 
@@ -4514,6 +4508,17 @@ pub fn stop_refusal(ctx: &EvalContext<'_>, stop: Stop) -> ReplayRefusal {
         Ok(record) => ReplayRefusal::Stopped(record),
         Err(_) => fault("a-limit-or-cancel-is-a-portable-stop"),
     }
+}
+
+pub(super) fn reserve_scratch(
+    ctx: &EvalContext<'_>,
+    held: &mut filament_exact::StorageLease,
+    bytes: usize,
+) -> Result<(), ReplayRefusal> {
+    ctx.bounds().poll().map_err(|stop| stop_refusal(ctx, stop))?;
+    let requested = held.bytes().checked_add(filament_exact::length_amount(bytes))
+        .ok_or(ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
+    held.resize(requested).map_err(|stop| stop_refusal(ctx, stop))
 }
 
 /// The occurrence origin `role`/`ordinal`, retained under the route.

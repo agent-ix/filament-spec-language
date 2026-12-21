@@ -363,7 +363,12 @@ fn weighted_availability_checks_ratio_gain_bias_and_strict_objective() {
         }
         let mut bad = read_weighted_long_run_probability_certificate(&bytes, limits(), &Cancel::new())
             .expect("the original certificate reads");
-        bad.weight.name = filament_exact::Identifier::new("other").unwrap();
+        bad.weight.name = filament_exact::Identifier::construct(
+            "other".to_owned(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .unwrap();
         let bytes = write_weighted_long_run_probability_certificate(&bad, limits(), &Cancel::new())
             .unwrap();
         assert!(matches!(

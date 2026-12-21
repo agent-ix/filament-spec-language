@@ -15,21 +15,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::type_node::{CheckedTypeNode, CompositeForm};
-use filament_contract_model::NativeJoinBudget;
 use filament_exact::{
     Bounds, EnumShape, Identifier, Integer, InvalidIdentifier, NodeKey, Rational, SemanticStop,
     Stop, StorageBudget, UnionMember, UnitId, ValueType, VariantId,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{CompositeDeclaration, CompositeShape};
-use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::quantity::{QuantityUnit, UnitTable};
 use filament_semantic_value::unit::{NominalUnitForm, NominalUnitNode};
 use fsl_foundation::diagnostic::FaultEnvelope;
 use fsl_foundation::Code;
 use fsl_package_base::wire_id::{
-    StructuralKeyMaterializationError, WireGraph, WireGraphError, WireGraphPreparationError,
-    WireIdError,
+    BoundedWireGraphError, StructuralKeyMaterializationError, WireGraph, WireGraphError, WireIdError,
 };
 use fsl_package_base::CheckedPackage;
 use fsl_semantics::check::{Owner, SourceCheckedGraph};
@@ -628,8 +625,7 @@ pub enum AdmittedResource {
     /// A kernel bound of the caller stopped building the admitted context.
     #[error("a kernel bound stopped building the admitted context")]
     Stopped(Stop),
-    /// Reading the emitted package graph reached the caller's native join
-    /// budget or identity limit.
+    /// Reading the emitted package graph reached an identity limit.
     #[error("the emitted package graph reached a limit: {0}")]
     Graph(#[source] Box<WireGraphError>),
 }
@@ -703,10 +699,8 @@ pub fn classify(refusal: CompileRefusal) -> AdmittedRefusal {
     }
 }
 
-/// The admitted context of `package`, built under the caller's native join
-/// budget: its value bounds and live storage owner fund every copy, and its
-/// ledger funds reading the emitted graph. A stop of the caller's bounds or
-/// storage stays a stop ([`AdmittedResource::Stopped`]).
+/// The admitted context of `package`, built under the caller's value bounds
+/// and live storage owner. Those owners also fund reading the emitted graph.
 ///
 /// # Errors
 ///
@@ -717,9 +711,11 @@ pub fn context_of(
     package: &CheckedPackage,
     name: &LibraryName,
     package_bytes: &fsl_package_base::EmittedPackage,
-    native: &NativeJoinBudget,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<AdmittedContext, AdmittedRefusal> {
-    let exec = (native.bounds(), native.storage());
+    bounds.poll()?;
+    let exec = (bounds, storage);
     let enums = enum_table(package.checker_record(), exec)?;
     let composites = composite_table(package.checker_record(), exec)?;
     let UnitTables {
@@ -743,6 +739,7 @@ pub fn context_of(
     let mut visited = BTreeSet::new();
     let mut pending: Vec<_> = package.dependencies().iter().collect();
     while let Some((dependency_name, dependency)) = pending.pop() {
+        bounds.poll()?;
         if !visited.insert(dependency_name.clone()) {
             continue;
         }
@@ -769,7 +766,7 @@ pub fn context_of(
         }
         pending.extend(dependency.dependencies().iter());
     }
-    let graph = emitted_graph(package_bytes.bytes(), native)?;
+    let graph = emitted_graph(package_bytes.bytes(), bounds, storage)?;
     Ok(AdmittedContext {
         package: name.clone(),
         package_bytes: package_bytes.clone(),
@@ -788,30 +785,25 @@ pub fn context_of(
     })
 }
 
-/// The emitted package's graph, read under the caller's native join budget
-/// and its cancellation. A stop of the caller's bounds or storage stays a
-/// stop; an identity limit is a graph limit; any other failure is a fault.
-fn emitted_graph(bytes: &[u8], native: &NativeJoinBudget) -> Result<WireGraph, AdmittedRefusal> {
-    WireGraph::read_package_bytes_accounted(
-        bytes,
-        native,
-        IdentityLimits::default(),
-        native.bounds().cancel(),
-    )
-    .map_err(|error| match error {
-        WireGraphError::Cancelled(cause) => Stop::Cancelled { cause }.into(),
-        WireGraphError::Materialization(StructuralKeyMaterializationError::Stopped {
-            stop,
-            ..
-        })
-        | WireGraphError::Materialization(StructuralKeyMaterializationError::Wire(
-            WireIdError::Stopped(stop),
-        ))
-        | WireGraphError::Preparation(WireGraphPreparationError::Stopped(stop)) => stop.into(),
-        limit @ WireGraphError::IdentityLimit(_) => {
+fn emitted_graph(
+    bytes: &[u8],
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<WireGraph, AdmittedRefusal> {
+    WireGraph::read_package_bytes_bounded(bytes, bounds, storage).map_err(|error| match error {
+        BoundedWireGraphError::Stop(stop) => stop.into(),
+        BoundedWireGraphError::Graph(WireGraphError::Cancelled(cause)) => {
+            Stop::Cancelled { cause }.into()
+        }
+        BoundedWireGraphError::Graph(WireGraphError::Materialization(
+            StructuralKeyMaterializationError::Wire(WireIdError::Stopped(stop)),
+        )) => stop.into(),
+        BoundedWireGraphError::Graph(limit @ WireGraphError::IdentityLimit(_)) => {
             AdmittedRefusal::Resource(AdmittedResource::Graph(Box::new(limit)))
         }
-        _ => InternalFault::new("replay", "emitted-node-ids-rebuild-structural-keys").into(),
+        BoundedWireGraphError::Graph(_) => {
+            InternalFault::new("replay", "emitted-node-ids-rebuild-structural-keys").into()
+        }
     })
 }
 
