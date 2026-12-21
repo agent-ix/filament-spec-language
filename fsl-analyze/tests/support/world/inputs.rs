@@ -23,7 +23,7 @@ use fsl_semantics::model::intake::{ModelPackageInput, UnitIntakeCause};
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef};
 use serde_json::{json, Value as Json};
 
-fn package_input_or_panic<T, E: std::fmt::Debug>(
+pub(crate) fn package_input_or_panic<T, E: std::fmt::Debug>(
     result: Result<T, fsl_model_intake::ReadFailure<E>>,
 ) -> T {
     match result {
