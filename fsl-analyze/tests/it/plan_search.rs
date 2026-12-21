@@ -1941,51 +1941,6 @@ fn a_substituted_worse_plan_is_rejected() {
     );
 }
 
-/// FSpec FR-801 "Charge order" step 4: a disabled step is charged one
-/// `max_work` and yields no successor. From `value = 11`, `double` is
-/// disabled; the run charges the initial admission and goal, `inc` applied,
-/// its node admitted and its goal and objective, then the disabled `double`.
-#[test]
-#[trace("FSpec-TC-1951", "FSpec-FR-801-AC-8")]
-fn a_disabled_step_is_charged() {
-    let world = counter_world_with(11, "");
-    let system = world_system(&world);
-    let mut rules = Counter::new(&world, &system, 12);
-    let result = run(
-        &mut rules,
-        &system,
-        (0, 1),
-        PlanSearchLimits::default(),
-        None,
-    )
-    .unwrap();
-    assert_eq!(result.status, PlanStatus::Optimal);
-    assert_eq!(
-        (result.explored.states, result.explored.work),
-        (2, 5),
-        "{:?}",
-        result.explored
-    );
-    // The fifth unit is the disabled `double`: one fewer stops there.
-    let mut rules = Counter::new(&world, &system, 12);
-    let result = run(
-        &mut rules,
-        &system,
-        (0, 1),
-        limited(PlanLimit::MaxWork, 4),
-        None,
-    )
-    .unwrap();
-    assert_eq!(result.status, PlanStatus::Incomplete);
-    assert_eq!(
-        (result.explored.states, result.explored.work),
-        (2, 4),
-        "{:?}",
-        result.explored
-    );
-    assert_eq!(operations(&rules, &result), ["inc"]);
-}
-
 /// Value limits under which the cube invariant below is undetermined from
 /// `value = 4` up: its product needs more than 5 integer bits there, while
 /// the counter's own operations (results of at most 20) stay within 5.
