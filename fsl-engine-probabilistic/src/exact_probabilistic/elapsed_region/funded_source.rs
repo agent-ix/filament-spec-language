@@ -14,7 +14,7 @@ where
     'ctx: 'setup,
     'ctx: 'owner,
 {
-    pub(super) fn caller_admission(
+    pub(in crate::exact_probabilistic) fn caller_admission(
         &self,
     ) -> Option<&Rc<RefCell<AdmissionOwner<'setup, 'call, 'owner, 'ctx, N>>>> {
         match &self.owner {
