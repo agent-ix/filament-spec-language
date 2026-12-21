@@ -19,10 +19,7 @@ fn conversion_error(refusal: ReplayRefusal) -> AnalyzeReadError {
         ReplayRefusal::Stopped(record) => {
             replay_stop(fsl_replay_base::outcome::Stop::Stopped(record))
         }
-        ReplayRefusal::ValueMaterialization(filament_exact::Stop::Cancelled { cause }) => {
-            AnalyzeReadError::Cancelled(cause)
-        }
-        ReplayRefusal::ValueMaterialization(_) => AnalyzeReadError::ReplayLimit,
+        ReplayRefusal::ValueMaterialization(stop) => AnalyzeReadError::Stopped(stop),
         ReplayRefusal::Fault(fault) => AnalyzeReadError::Evaluation(fault),
         ReplayRefusal::Storage { .. } => AnalyzeReadError::ReplayLimit,
         ReplayRefusal::UnsupportedHelper(_) => {
@@ -113,9 +110,11 @@ fn resolve_names(
             .copied()
             .flatten()
             .ok_or(INVALID_VALUE)?;
-        *name = fsl_foundation::node_wire::node_key_to_text(key)
-            .map_err(|_| INVALID_VALUE)?
-            .into();
+        *name = Value::String(
+            fsl_foundation::node_wire::node_key_to_text(key, ctx.bounds(), ctx.builder())?
+                .as_str()
+                .to_owned(),
+        );
     }
     Ok(())
 }
@@ -129,7 +128,8 @@ pub(super) fn replay(
     remaining: &mut u64,
 ) -> Result<ValueCounterexample, AnalyzeReadError> {
     resolve_names(target, counterexample, ctx)?;
-    let mut assignments = fsl_replay::read_assignment_counterexample(counterexample)?;
+    let mut assignments =
+        fsl_replay::read_assignment_counterexample(counterexample, ctx.bounds(), ctx.builder())??;
     let parameters = match assignments.len() {
         1 => obligation.base_parameters(),
         2 => obligation.step_parameters(),
