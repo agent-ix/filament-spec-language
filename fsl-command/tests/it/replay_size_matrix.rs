@@ -95,8 +95,8 @@ impl EmitterProbeStats {
     }
 }
 
-fn unlimited_scalar_limits() -> filament_exact::ScalarLimits {
-    filament_exact::ScalarLimits {
+fn unlimited_scalar_limits() -> filament_exact::ValueLimits {
+    filament_exact::ValueLimits {
         integer_bits: u64::MAX,
         decimal_digits: u64::MAX,
         scale_expansion: u64::MAX,
@@ -105,9 +105,6 @@ fn unlimited_scalar_limits() -> filament_exact::ScalarLimits {
         normalized_scalars: u64::MAX,
         unit_edges: u64::MAX,
         value_occurrences: u64::MAX,
-        work_units: u64::MAX,
-        result_units: u64::MAX,
-        projection_bytes: u64::MAX,
     }
 }
 
@@ -222,7 +219,7 @@ fn request_wire(
         package: ReplayPackage::read(package, u64::MAX).expect("the checked package reads"),
         dependencies: vec![],
         replay_target: RequestTargetWire::function(name, site.declaration.clone()),
-        source: ReplaySource::Input(Vec::new()),
+        source: ReplaySource::Input(Vec::new()).into(),
         invocation: Some(invocation.clone()),
         observation: Some(filament_semantic_value::value_path::ObservationIdentity {
             authority: "test".to_owned(),
@@ -232,7 +229,7 @@ fn request_wire(
         obligation_identity: site.obligation_identity().clone(),
         backend: "kani-backend-1".to_owned(),
         state_environment: StateEnvironment::new(vec![]),
-        accounting_limits: unlimited_scalar_limits(),
+        value_limits: unlimited_scalar_limits(),
         stage_limits: [
             Setting::EmitOutputBytes,
             Setting::I2InputBytes,
@@ -396,12 +393,12 @@ fn assert_command_replay(wire: ReplayRequestWire) {
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
             work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-            output_bytes: wire.accounting_limits.projection_bytes,
+            output_bytes: u64::MAX,
         },
     );
     let in_process = fsl_replay::replay(fsl_replay::ReplayJob::new(
         fsl_replay::decode_replay_request(
-            wire.clone(),
+            wire.fixture_copy(),
             ReplayLimits::default().with_input_bytes(WIDE),
         ),
         &packages,
@@ -440,7 +437,7 @@ fn command_replay_with_exact_input_bound(wire: &ReplayRequestWire) -> Value {
     // FR-071 charges the package, target, backend and provided source bytes;
     // the fixed-size JSON envelope punctuation is not part of that counter.
     let exact_input_bytes = match fsl_replay::decode_replay_request(
-        wire.clone(),
+        wire.fixture_copy(),
         ReplayLimits::default().with_input_bytes(0),
     ) {
         Err(ReplayRequestRefusal::BoundExceeded(limit)) => {
@@ -494,7 +491,7 @@ fn timed_command_replay_with_exact_input_bound(
 
     let decode_started = Instant::now();
     let exact_input_bytes = match fsl_replay::decode_replay_request(
-        wire.clone(),
+        wire.fixture_copy(),
         ReplayLimits::default().with_input_bytes(0),
     ) {
         Err(ReplayRequestRefusal::BoundExceeded(limit)) => {
@@ -534,7 +531,7 @@ fn timed_command_replay_with_exact_input_bound(
 
 fn set_s1_input_bytes_from_serialized_request(wire: &mut ReplayRequestWire) -> (usize, u64) {
     let reader_bytes = match fsl_replay::decode_replay_request(
-        wire.clone(),
+        wire.fixture_copy(),
         ReplayLimits::default().with_input_bytes(0),
     ) {
         Err(ReplayRequestRefusal::BoundExceeded(limit)) => {
