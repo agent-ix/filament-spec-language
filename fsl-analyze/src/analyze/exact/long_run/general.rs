@@ -35,14 +35,14 @@ struct Part {
 }
 
 #[implements("FR-204-AC-44", "FR-204-AC-45")]
-fn refine_source_locks(
+fn refine_source_locks<'item>(
     source: &mut kernel::Source,
     timed: &TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
     grid: &kernel::Grid,
     needed: &[bool],
     limits: &ExactProbLimits,
-    exec: &ItemExec<'_>,
+    exec: &'item ItemExec<'item>,
 ) -> Result<bool, kernel::SourceError> {
     source.mark_ready_source_locks(
         timed,
@@ -64,7 +64,7 @@ fn refine_source_locks(
     reason = "Borrow the existing original source, cover and candidate owners."
 )]
 #[implements("FR-204-AC-44", "FR-204-AC-45", "FR-921-AC-33")]
-fn complete_source_locks(
+fn complete_source_locks<'item>(
     source: &mut kernel::Source,
     accepting: &[Vec<usize>],
     timed: &TimedSystem<'_, '_>,
@@ -72,7 +72,7 @@ fn complete_source_locks(
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
     candidate: &mut CandidateBudget<'_, '_>,
-    exec: &ItemExec<'_>,
+    exec: &'item ItemExec<'item>,
 ) -> Result<(), Failure> {
     let count = source.product.states.len();
     let mut observed = Vec::new();
@@ -177,7 +177,7 @@ pub(in crate::analyze::exact) fn run(
         candidate.admission(),
     ) {
         Ok(grid) => grid,
-        Err(error) => return reset_long_run::build_error(error, subject),
+        Err(error) => return reset_long_run::build_error(error, subject, route),
     };
     let bindings = match reset_long_run::bindings(&system, claim, route) {
         Ok(bindings) => bindings,
@@ -227,12 +227,13 @@ pub(in crate::analyze::exact) fn run(
                 return build_refusal(*error, subject, route)
             }
             Err(kernel::SourceError::Kernel(error)) => {
-                return reset_long_run::build_error(*error, subject)
+                return reset_long_run::build_error(*error, subject, route)
             }
             Err(kernel::SourceError::Timed(error)) => {
                 return reset_long_run::build_error(
                     crate::exact_probabilistic::reset_long_run::timed_error(error, route),
                     subject,
+                    route,
                 )
             }
         };
@@ -263,12 +264,13 @@ pub(in crate::analyze::exact) fn run(
                 return build_refusal(*error, subject, route)
             }
             Err(Failure::Source(kernel::SourceError::Kernel(error))) => {
-                return reset_long_run::build_error(*error, subject)
+                return reset_long_run::build_error(*error, subject, route)
             }
             Err(Failure::Source(kernel::SourceError::Timed(error))) => {
                 return reset_long_run::build_error(
                     crate::exact_probabilistic::reset_long_run::timed_error(error, route),
                     subject,
+                    route,
                 )
             }
         };
@@ -429,7 +431,7 @@ pub(in crate::analyze::exact) fn run(
         accounting::document(accounting, document_limits),
         cancel,
     );
-    checked_report(checked, certificate, None, None, subject)
+    checked_report(checked, certificate, None, None, subject, route)
 }
 
 fn holds(
