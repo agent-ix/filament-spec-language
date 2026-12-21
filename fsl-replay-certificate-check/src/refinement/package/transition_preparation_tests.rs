@@ -3,10 +3,10 @@
 
 use super::*;
 use crate::refinement_cas::{key, packages, Variant, CAS, SPEC};
-use filament_contract_model::{CheckedNativeTraversalBudget, CheckedNodeKind, StateForm};
+use filament_contract_model::{CheckedNodeKind, StateForm};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::SourceIdentity;
-use fsl_package_base::{wire_id::WireGraph, CheckedPackage, V2ReadLimits};
+use fsl_package_base::{CheckedPackage, V2ReadLimits};
 use fsl_package_read::ImportedClauseFailure;
 use fsl_replay_base::test_support::prelude::*;
 use fsl_semantics::{
@@ -141,10 +141,11 @@ fn two_emitted_boolean_transitions_are_covered_and_cancellation_is_preserved() {
         assert_eq!(admitted_bounds.len(), 1);
         assert_eq!(admitted_bounds[0].maximum, 3);
     }
-    let mut budget = limits.native_join_budget();
-    let identities = fsl_package_read::source_read::identity_rows(&emitted, admitted, &mut budget)
+    let fixture = FixtureContext::new();
+    let (bounds, storage) = (fixture.bounds(), fixture.storage());
+    let identities = fsl_package_read::source_read::identity_rows(&emitted, admitted, bounds, storage)
         .expect("original identities");
-    let equality = fsl_package_read::source_read::equality_witness(&emitted, admitted, &mut budget)
+    let equality = fsl_package_read::source_read::equality_witness(&emitted, admitted, bounds, storage)
         .expect("original equality");
     let bare = BarePackage::new(admitted)
         .with_supply(
@@ -152,7 +153,8 @@ fn two_emitted_boolean_transitions_are_covered_and_cancellation_is_preserved() {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            bounds,
+            storage,
         )
         .expect("original package joins its witnesses");
     let node = nodes
@@ -166,34 +168,37 @@ fn two_emitted_boolean_transitions_are_covered_and_cancellation_is_preserved() {
         &[view],
         &models,
         ModelNormalizationLimits::default(),
-        &mut budget,
+        bounds,
+        storage,
     )
     .expect("both transitions are covered by their actual operation clauses");
-    let world = bare
-        .world(budget.bounds(), budget.storage())
-        .expect("original model world");
-    let graph = WireGraph::try_of_admitted_package_native(
-        admitted,
-        &mut CheckedNativeTraversalBudget::new(budget.bounds(), budget.storage()),
-    )
-    .expect("original structural keys");
+    let world = bare.world(bounds, storage).expect("original model world");
+    let graph = fsl_package_read::internal::read::wire_graph(admitted, bounds, storage)
+        .expect("original structural keys");
     assert!(bare
-        .first_unread_protocol_refinement_form(
+        .first_unread_protocol_refinement_form_bounded(
             &[view],
             Some((input.refinement_model(), &world, &graph)),
-            &budget,
+            bounds,
+            storage,
             false,
         )
         .expect("both transition clauses project")
         .is_none());
 
-    let interrupted = limits.native_join_budget();
+    let interrupted = FixtureContext::new();
     interrupted
         .bounds()
         .cancel()
         .cancel(filament_exact::CancelCause::Requested);
     let Err(ImportedClauseFailure::Preparation(failure)) =
-        bare.first_unread_protocol_refinement_form(&[view], None, &interrupted, false)
+        bare.first_unread_protocol_refinement_form_bounded(
+            &[view],
+            None,
+            interrupted.bounds(),
+            interrupted.storage(),
+            false,
+        )
     else {
         panic!("pre-cancelled preparation may not visit a transition");
     };
@@ -206,6 +211,3 @@ fn two_emitted_boolean_transitions_are_covered_and_cancellation_is_preserved() {
     ));
 }
 
-#[test]
-#[ignore = "QSL-4939: bounded traversal no longer exposes cumulative consumed work or first-unpaid charge details"]
-fn native_preparation_reports_exact_work_boundary_and_first_unpaid_charge() {}
