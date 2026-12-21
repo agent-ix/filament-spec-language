@@ -4,6 +4,34 @@
 
 use ix_trace_rs::trace;
 
+fn bounded_rational(numerator: i128, denominator: i128) -> filament_exact::Rational {
+    let limit = 1 << 20;
+    let bounds = filament_exact::Bounds::new(
+        filament_exact::ValueLimits {
+            integer_bits: limit,
+            decimal_digits: limit,
+            scale_expansion: limit,
+            text_input_bytes: limit,
+            text_scalars: limit,
+            normalized_scalars: limit,
+            unit_edges: limit,
+            value_occurrences: limit,
+        },
+        filament_exact::Cancel::new(),
+    );
+    let storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, limit);
+    let numerator_text = numerator.to_string();
+    let numerator = filament_exact::Integer::parse_canonical(&numerator_text, &bounds, &storage)
+        .expect("the fixture numerator is admitted");
+    let denominator_text = denominator.to_string();
+    let denominator =
+        filament_exact::Integer::parse_canonical(&denominator_text, &bounds, &storage)
+            .expect("the fixture denominator is admitted");
+    filament_exact::Rational::from_parts(&numerator, &denominator, &bounds, &storage)
+        .expect("the fixture rational is admitted")
+}
+
 const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction f using v(x: Int[0, 9]): Integer pure { x + 5 }\n";
 
 fn evidence_for(
@@ -359,13 +387,7 @@ function f using v(x: Integer): Integer pure { x }\n";
         )
         .expect("decode checked schedulability replay request");
 
-        let rational = |value: i64| {
-            filament_exact::Rational::new(
-                filament_exact::Integer::from(value),
-                filament_exact::Integer::from(1_i64),
-            )
-            .expect("nonzero denominator")
-        };
+        let rational = |value: i64| bounded_rational(i128::from(value), 1);
         // EN-7's input record: the checker admits its own subject from the package.
         let subject = fsl_replay::ScheduleSubject {
             task_set: fsl_replay::TaskSet {
@@ -756,16 +778,8 @@ dimension Time;\n\
 unit ms : Time = rational(1, 1);\n\
 time M dense unit ms;\n\
 temporal T using t over (r: M::Widget) clock \"model-time\" on origin { eventually[0 ms, 1 ms] holds(r.code > 0) }\n";
-        let one = filament_exact::Rational::new(
-            filament_exact::Integer::from(1_u64),
-            filament_exact::Integer::from(1_u64),
-        )
-        .expect("nonzero denominator");
-        let zero = filament_exact::Rational::new(
-            filament_exact::Integer::from(0_u64),
-            filament_exact::Integer::from(1_u64),
-        )
-        .expect("nonzero denominator");
+        let one = bounded_rational(1, 1);
+        let zero = bounded_rational(0, 1);
         let target = fsl_replay::MonitorTarget {
             counter: "counter".into(),
             unit: "ms".into(),
@@ -819,11 +833,7 @@ dimension Time;\n\
 unit ms : Time = rational(1, 1);\n\
 time M dense unit ms;\n\
 temporal T using t over (r: M::Widget) clock \"model-time\" on origin { eventually[0 ms, 1 ms] holds(r.code > 0) }\n";
-        let zero = filament_exact::Rational::new(
-            filament_exact::Integer::from(0_u64),
-            filament_exact::Integer::from(1_u64),
-        )
-        .expect("nonzero denominator");
+        let zero = bounded_rational(0, 1);
         let target = fsl_replay::MonitorTarget {
             counter: "counter".into(),
             unit: "ms".into(),

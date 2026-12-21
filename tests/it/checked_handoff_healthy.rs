@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use filament_exact::{
-    admit_text, Cancel, FieldValue, Integer, NodeKey, ObjectId, ObjectReference, Outcome,
+    admit_text, Cancel, FieldValue, NodeKey, ObjectId, ObjectReference, Outcome,
     PathSegment, TextPayload, TextProfile, TextType, UniverseId, Value,
 };
 use filament_semantic_value::object_closure::ObjectClosure;
