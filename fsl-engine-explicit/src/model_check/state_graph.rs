@@ -780,7 +780,13 @@ pub fn check_state_graph_with_accounting(
             ) {
                 if let Some(halt) = cancelled(ctx) {
                     capture_stop(accounting.as_deref_mut(), &halt);
-                    return stopped_before_admission(&request.items, request.deadlock_freedom, halt, seed, ctx);
+                    return stopped_before_admission(
+                        &request.items,
+                        request.deadlock_freedom,
+                        halt,
+                        seed,
+                        ctx,
+                    );
                 }
             }
             return Err(ModelCheckRefusal::Admission(Box::new(failure)));
