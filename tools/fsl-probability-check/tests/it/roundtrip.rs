@@ -74,7 +74,8 @@ fn compile_source(
     let identity = SourceIdentity::new("test", "certificate-source");
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
-    let packages = fsl_model_intake::package_input([DOMAIN]).unwrap();
+    super::bounded::with_route(&cancel, |ctx| {
+    let packages = fsl_model_intake::package_input([DOMAIN], ctx.bounds(), ctx.builder()).unwrap();
     let parsed = spine::parse_with_context(
         &ParseRequest {
             source: &identity,
@@ -87,7 +88,7 @@ fn compile_source(
     )
     .unwrap()
     .into_value();
-    let models = spine::select(&parsed, &packages, limits.model, &cancel)
+    let models = spine::select(&parsed, &packages, limits.model, ctx.bounds(), ctx.builder())
         .unwrap()
         .into_value();
     let checked = spine::check(
@@ -97,12 +98,14 @@ fn compile_source(
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            ctx.bounds(),
+            ctx.builder(),
         ),
     )
     .unwrap()
     .into_value();
     (checked, packages)
+    })
 }
 
 fn proof_request_with(
@@ -176,23 +179,27 @@ fn proof_source_request(
     );
     let subject = super::bounded::checker(package, &simulation);
     let engines = Engines::fsl().unwrap();
-    let mut records = analyze_items(
-        &engines,
-        vec![exact_probabilistic_item(
-            RequestIndex::new(0),
-            ProductRequest {
-                subject: ModelSubject {
-                    simulation,
-                    proof_bounds: Vec::new(),
+    let mut records = super::bounded::with_route(&cancel, |ctx| {
+        analyze_items(
+            &engines,
+            vec![exact_probabilistic_item(
+                RequestIndex::new(0),
+                ProductRequest {
+                    subject: ModelSubject {
+                        simulation,
+                        proof_bounds: Vec::new(),
+                    },
+                    claim,
+                    limits: ExactProbLimits::default(),
                 },
-                claim,
-                limits: ExactProbLimits::default(),
-            },
-        )],
-        &cancel,
-        fsl_replay::CertificationPolicy::AdmitAny,
-        &mut output_owner,
-    )
+                fsl_replay::CallerLimits::default().value,
+            )],
+            &cancel,
+            ctx,
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_owner,
+        )
+    })
     .expect("the fixture output owner admits the exact proof analysis");
     let record = records.remove(0);
     let evidence = record
@@ -284,7 +291,7 @@ fn source_request(source: &str, item: &ObligationIdentity, certificate: String) 
     json!({
         "source": {"authority": identity.authority, "identity": identity.identity, "content": source},
         "package_name": "certificate-fixture",
-        "item": {"node_id": fsl_foundation::node_wire::node_key_to_json(item.node()).unwrap(), "model": item.model().map(|model| model.as_str()), "ordinal": item.ordinal()},
+        "item": {"node_id": super::bounded::node_id_json(item.node()), "model": item.model().map(|model| model.as_str()), "ordinal": item.ordinal()},
         "byte_provision": [["test", "certificate-source", source.as_bytes()]],
         "documents": [DOMAIN, SNAPSHOT],
         "initial": [{"authority":"test", "identity":"s0"}],
@@ -410,7 +417,7 @@ fn rebind_identity_to_source(request: &mut Value, source: &str) {
     let (checked, _) = compile_source(source);
     let claim = super::bounded::claim_named(checked.package().checker_record(), "Likely");
     let item = claim_identity(claim).unwrap();
-    let identity = json!({"node_id":fsl_foundation::node_wire::node_key_to_json(item.node()).unwrap(), "model":item.model().map(|model| model.as_str()), "ordinal":item.ordinal()});
+    let identity = json!({"node_id":super::bounded::node_id_json(item.node()), "model":item.model().map(|model| model.as_str()), "ordinal":item.ordinal()});
     super::bounded::swap_source(request, source);
     request["item"] = identity.clone();
     change_certificate(request, |document| {

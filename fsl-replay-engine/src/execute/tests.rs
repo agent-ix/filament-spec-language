@@ -46,14 +46,12 @@ fn replay_operator_parity_with_input(
     limits: ReplayLimits,
 ) -> crate::execute::operator_parity::OperatorParityReport {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
-    let mut owner = test_output_owner(&wire);
     crate::execute::operator_parity::replay_operator_parity(
         wire,
         &packages,
         claim,
         limits,
         &Cancel::new(),
-        &mut owner,
     )
 }
 
@@ -63,20 +61,18 @@ fn replay_value_parity_with_input(
     limits: ReplayLimits,
 ) -> crate::execute::ValueParityReport {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
-    let mut owner = test_output_owner(&wire);
     crate::execute::replay_value_parity(
         wire,
         &packages,
         claim,
         limits,
         &Cancel::new(),
-        &mut owner,
     )
 }
 
 use crate::replay_jobs::{
     replay, replay_with_cancel, replay_with_cancel_and_temporal_selections,
-    replay_with_temporal_selections, test_output_owner,
+    replay_with_temporal_selections,
 };
 mod application_claim;
 mod child_composite;
@@ -99,22 +95,22 @@ fn runtime_value_path_comparison_preserves_leaf_diagnostics() {
 
     let cases = [
         (
-            CompareFailure::Admission(OutputAdmissionFailure::Work {
+            CompareFailure::Admission(OutputAdmissionFailure::ProjectedNodes {
                 limit: 9,
                 consumed: 8,
                 requested: 2,
             }),
             Code::StageLimitExceeded,
-            "work-budget-exceeded",
+            "node-count-exceeded",
         ),
         (
-            CompareFailure::Admission(OutputAdmissionFailure::OutputBytes {
-                limit: 20,
-                consumed: 19,
-                requested: 2,
-            }),
-            Code::StageLimitExceeded,
-            "output-bytes-exceeded",
+            CompareFailure::Stopped(Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit {
+                class: filament_exact::StorageClass::Workspace,
+                bound: 20,
+                requested: filament_exact::Needed::Exact(21),
+            })),
+            Code::ResourceExhausted,
+            "insufficient-next-charge",
         ),
         (
             CompareFailure::IncomparableMapKey,
@@ -135,15 +131,6 @@ fn runtime_value_path_comparison_preserves_leaf_diagnostics() {
     }
 }
 
-/// The replay accessors preserve original policy denials and report only
-/// physical allocation requests from the runtime-value and materialization
-/// carriers.
-#[trace("FR-259-AC-6", "FR-259-AC-7", "FR-286-AC-21", "FR-286-AC-43")]
-#[test]
-#[ignore = "QSL-4939: section 7 removes the value-funding callback and its denial accessors"]
-fn runtime_value_path_funding_accessors_preserve_native_failures() {
-}
-
 /// A protocol witness codec refusal keeps its catalog pair and request-owner
 /// counters on the replay refusal rather than being collapsed into a fault.
 #[trace("FR-531-AC-69", "FR-286-AC-21", "FR-286-AC-43")]
@@ -152,17 +139,17 @@ fn witness_codec_refusal_preserves_native_admission_diagnostic() {
     use fsl_foundation::budget::OutputAdmissionFailure;
 
     let refusal = ReplayRefusal::WitnessCodec(fsl_replay_base::result::CauseCodecError::OutputAdmission(
-        OutputAdmissionFailure::Work {
+        OutputAdmissionFailure::ProjectedNodes {
             limit: 17,
             consumed: 16,
             requested: 2,
         },
     ));
     assert_eq!(refusal.code(), Code::StageLimitExceeded);
-    assert_eq!(refusal.cause(), Some("work-budget-exceeded"));
+    assert_eq!(refusal.cause(), Some("node-count-exceeded"));
     assert!(matches!(
         refusal.output_admission_failure(),
-        Some(OutputAdmissionFailure::Work {
+        Some(OutputAdmissionFailure::ProjectedNodes {
             limit: 17,
             consumed: 16,
             requested: 2,
@@ -2962,14 +2949,6 @@ fn tc_904_a_raised_replay_input_bound_admits_what_the_default_refuses_for_a_valu
     let raised = ReplayLimits::default().with_input_bytes(above);
     let report = replay_generated(wire, integer(4), raised);
     assert!(matches!(report.result(), ValueParityResult::Agrees { .. }));
-}
-
-/// QSL-4939 section 7 removes the evaluator accounting override this test
-/// compared; bounded value limits remain covered by the neighboring tests.
-#[trace("TC-921", "FR-255-AC-11")]
-#[test]
-#[ignore = "QSL-4939: section 7 removes evaluator work accounting overrides"]
-fn tc_921_a_split_accounting_limit_gives_the_same_claim_settlement_and_charges() {
 }
 
 /// FR-357-AC-1: an integer function whose generated value differs from

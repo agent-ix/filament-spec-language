@@ -2080,9 +2080,7 @@ mod shared_family_projection_tests {
         }))
     }
     fn owner(projected_nodes: u64) -> OutputAdmission {
-        OutputAdmission::new(OutputAdmissionLimits {
-            projected_nodes,
-        })
+        OutputAdmission::new(OutputAdmissionLimits { projected_nodes })
     }
 
     fn resources() -> (filament_exact::Bounds, filament_exact::StorageBudget) {
@@ -2103,12 +2101,13 @@ mod shared_family_projection_tests {
         let owned_visits = Arc::new(AtomicUsize::new(0));
         let mut owned = source(&owned_visits, true);
         let mut owned_owner = owner(1_000_000);
-        owned
-            .project_fields(&bounds, &storage, &mut |bytes| {
-                let _ = bytes;
-                owned_owner.admit_projected_nodes(1)
-            })
-            .unwrap();
+        fsl_replay_base::result::keep_incomplete_fields_json(
+            &mut owned,
+            &mut owned_owner,
+            &bounds,
+            &storage,
+        )
+        .unwrap();
         let (owned_wire, _) = verdict_wire(
             &TemporalVerdict::FamilyIncomplete(Box::new(owned)),
             None,
@@ -2117,14 +2116,13 @@ mod shared_family_projection_tests {
         )
         .unwrap();
         let shared_visits = Arc::new(AtomicUsize::new(0));
-        let original = Arc::new(
+        let original =
             fsl_foundation::semantic_incomplete::RetainedSemanticIncomplete::admit(
                 Box::new(source(&shared_visits, true)),
                 &bounds,
                 &storage,
             )
-            .unwrap(),
-        );
+            .expect("retain the fixture family cause");
         let original_pointer = original.source.as_deref().unwrap() as *const dyn IncompleteCoded;
         let original_path = original.source_value_path().unwrap() as *const RuntimeValuePath;
         let mut shared_owner = owner(1_000_000);
@@ -2150,19 +2148,18 @@ mod shared_family_projection_tests {
             original.source_value_path().unwrap() as *const _
         );
         assert_eq!(Arc::strong_count(&original), 2);
-        let mut denied = owner(2);
+        let mut denied = owner(1);
         assert!(matches!(
             retained_family_wire(&original, Some(&mut denied), wire_limits),
-            Err(CauseCodecError::IncompleteProjectionAdmission(
+            Err(CauseCodecError::OutputAdmission(
                 OutputAdmissionFailure::ProjectedNodes {
-                    limit: 2,
-                    consumed: 2,
-                    requested: 1,
-                    ..
+                    limit: 1,
+                    consumed: 1,
+                    requested: 2,
                 }
             ))
         ));
-        assert_eq!(denied.projected_nodes(), 2);
+        assert_eq!(denied.projected_nodes(), 1);
         assert!(matches!(original.fields, IncompleteFields::Unprojected));
         let cached_visits = Arc::new(AtomicUsize::new(0));
         let mut cached = source(&cached_visits, true);
@@ -2240,7 +2237,7 @@ mod shared_family_projection_tests {
         )
         .unwrap();
         assert_eq!(replay, actual["temporal"]);
-        let mut denied = owner(2);
+        let mut denied = owner(1);
         assert!(matches!(
             crate::spine::temporal_disposition_json(
                 Ok(TemporalOutcome::FamilyIncompleteShared(Arc::clone(
@@ -2251,15 +2248,14 @@ mod shared_family_projection_tests {
                 wire_limits,
             ),
             Err(NativeRunResultError::Witness(
-                CauseCodecError::IncompleteProjectionAdmission(OutputAdmissionFailure::ProjectedNodes {
-                    limit: 2,
-                    consumed: 2,
-                    requested: 1,
-                    ..
+                CauseCodecError::OutputAdmission(OutputAdmissionFailure::ProjectedNodes {
+                    limit: 1,
+                    consumed: 1,
+                    requested: 2,
                 })
             ))
         ));
-        assert_eq!(denied.projected_nodes(), 2);
+        assert_eq!(denied.projected_nodes(), 1);
         assert!(matches!(original.fields, IncompleteFields::Unprojected));
         assert_eq!(Arc::strong_count(&original), 1);
         let mut pending = source(&Arc::new(AtomicUsize::new(0)), true);

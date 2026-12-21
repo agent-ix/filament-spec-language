@@ -241,8 +241,12 @@ fn at_member(member: &str) -> Value {
 /// `action` at `state`.
 fn hint(state: &Value, action: &Value) -> Value {
     let body = serde_json::to_vec(action).unwrap();
-    let fsl_replay::ProductAction::Identity(schedule) =
-        fsl_replay::ProductAction::parse(&body).unwrap()
+    let parsed = super::bounded::with_route(&filament_exact::Cancel::new(), |ctx| {
+        fsl_replay::ProductAction::parse(&body, ctx.bounds(), ctx.builder())
+    })
+    .expect("the fixture action fits the bounded context")
+    .expect("the fixture action is canonical");
+    let fsl_replay::ProductAction::Identity(schedule) = parsed
     else {
         panic!("an identity action: {action}");
     };
@@ -405,7 +409,7 @@ fn a_partial_chain_that_settles_nothing_stops_at_max_states() {
 )]
 #[test]
 fn a_partial_lower_over_the_cyclic_chain_proves_without_a_counterpart() {
-    let ratio = |n: i64, d: i64| Rational::new(Integer::from(n), Integer::from(d)).unwrap();
+    let ratio = super::fixture_rational;
     let (requests, settlement) = partial_chain(ratio(7, 16));
     let [claim] = requests.as_slice() else {
         panic!("one claim-side document and no counterpart: {settlement:?}");
@@ -521,7 +525,7 @@ type FalseRow<'a> = (&'a dyn Fn(&mut Value), &'a str, &'a Value);
 #[test]
 fn a_partial_lower_checked_over_its_named_states_refuses_a_false_document() {
     let (requests, settlement) =
-        partial_chain(Rational::new(Integer::from(7_i64), Integer::from(16_i64)).unwrap());
+        partial_chain(super::fixture_rational(7, 16));
     let [claim] = requests.as_slice() else {
         panic!("one claim-side document: {settlement:?}");
     };
@@ -623,9 +627,12 @@ fn partial_chain(value: Rational) -> (Vec<Value>, AnalysisSettlement) {
             let s = certificate
                 .values
                 .iter_mut()
-                .find(|entry| entry.value != Rational::from_integer(Integer::from(1_i64)))
+                .find(|entry| {
+                    super::fixture_compare_rationals(&entry.value, &super::fixture_rational(1, 1))
+                        .is_ne()
+                })
                 .expect("the undecided initial state");
-            s.value = value.clone();
+            s.value = super::fixture_copy_rational(&value);
         },
     )
 }
@@ -1332,7 +1339,10 @@ fn a_partial_lower_the_analyzer_writes_over_a_whole_graph_ranks_its_named_states
             let unnamed = certificate
                 .values
                 .iter()
-                .position(|row| row.value == Rational::from_integer(Integer::from(0_i64)))
+                .position(|row| {
+                    super::fixture_compare_rationals(&row.value, &super::fixture_rational(0, 1))
+                        .is_eq()
+                })
                 .expect("a state of value 0");
             certificate.values.remove(unnamed);
         },
@@ -1421,7 +1431,7 @@ fn partial_proof(source: &str, max_states: usize, upper: (i64, i64)) -> Value {
     };
     assert_eq!(
         end.value(),
-        &Rational::new(Integer::from(upper.0), Integer::from(upper.1)).unwrap()
+        &super::fixture_rational(upper.0, upper.1)
     );
     assert!(*precision_bits > 0, "FSpec's PositiveCount");
     let [claim] = requests.as_slice() else {
@@ -1720,17 +1730,20 @@ fn a_fraction_or_fair_lower_over_a_stopped_graph_stays_stopped() {
 /// shifted value raised by `9/10 - 1/3 = 17/30` and bound to the claim at
 /// level `1/3`, where the maximum is exactly 0.
 fn tight_zero(proof: Value) -> Value {
-    let shift = Rational::new(Integer::from(17_i64), Integer::from(30_i64)).unwrap();
+    let shift = super::fixture_rational(17, 30);
     let mut request = edit(&proof, |doc| {
         for row in doc["values"].as_array_mut().unwrap() {
             let part = |name: &str| row["value"][name].as_str().unwrap().parse::<i64>().unwrap();
-            let value = Rational::new(
-                Integer::from(part("numerator")),
-                Integer::from(part("denominator")),
-            )
-            .unwrap()
-            .add(&shift);
-            row["value"] = json!({"numerator": value.numerator().to_string(), "denominator": value.denominator().to_string()});
+            let numerator = part("numerator");
+            let denominator = part("denominator");
+            let shifted = super::fixture_rational(
+                numerator * 30 + 17 * denominator,
+                denominator * 30,
+            );
+            row["value"] = json!({
+                "numerator": super::fixture_integer_text(shifted.numerator()),
+                "denominator": super::fixture_integer_text(shifted.denominator())
+            });
         }
         // A bound document wraps the objective an `exact` one states.
         let objective = if doc["kind"] == "exact" {
@@ -1899,15 +1912,20 @@ fn from_two_initials(
             claim,
             limits: exact,
         },
+        fsl_replay::CallerLimits::default().value,
     );
     let engines = fsl_analyze::analyze::Engines::fsl().unwrap();
+    let cancel = filament_exact::Cancel::new();
+    super::bounded::with_route(&cancel, |ctx| {
     fsl_analyze::analyze::analyze_items(
         &engines,
         vec![item],
-        &filament_exact::Cancel::new(),
+        &cancel,
+        ctx,
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_owner,
     )
+    })
     .expect("the explicit fixture output owner admits analysis")
     .remove(0)
     .settlement
@@ -2131,10 +2149,11 @@ fn an_at_least_quantile_certified_by_bounds_takes_the_upper_document_as_the_clai
     else {
         panic!("proved by bounds: {:?}", record.value());
     };
-    let exact = Rational::new(Integer::from(-17_i64), Integer::from(30_i64)).unwrap();
-    let zero = Rational::from_integer(Integer::from(0_i64));
-    assert!(lower.value() <= &exact && &exact <= upper.value());
-    assert!(upper.value() < &zero, "{upper:?}");
+    let exact = super::fixture_rational(-17, 30);
+    let zero = super::fixture_rational(0, 1);
+    assert!(super::fixture_compare_rationals(lower.value(), &exact).is_le());
+    assert!(super::fixture_compare_rationals(&exact, upper.value()).is_le());
+    assert!(super::fixture_compare_rationals(upper.value(), &zero).is_lt(), "{upper:?}");
     assert_eq!(requests.len(), 2);
     for request in &requests {
         let kind = if request["claim_side"] == true {

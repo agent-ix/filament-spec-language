@@ -1,5 +1,89 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #![forbid(unsafe_code)]
+
+pub(crate) fn fixture_rational(numerator: i64, denominator: i64) -> filament_exact::Rational {
+    let cancel = filament_exact::Cancel::new();
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay::CallerLimits::default().value,
+        &cancel,
+    );
+    let context = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits {
+            pending_bytes: 1 << 28,
+            builder_bytes: 1 << 28,
+        },
+    );
+    filament_exact::Rational::from_parts(
+        &filament_exact::Integer::from(numerator),
+        &filament_exact::Integer::from(denominator),
+        context.bounds(),
+        context.builder(),
+    )
+    .expect("the small fixture rational fits the bounded context")
+}
+
+pub(crate) fn fixture_compare_rationals(
+    left: &filament_exact::Rational,
+    right: &filament_exact::Rational,
+) -> std::cmp::Ordering {
+    let cancel = filament_exact::Cancel::new();
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay::CallerLimits::default().value,
+        &cancel,
+    );
+    let context = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits {
+            pending_bytes: 1 << 28,
+            builder_bytes: 1 << 28,
+        },
+    );
+    left.compare(right, context.bounds(), context.builder())
+        .expect("the small fixture rationals compare within bounds")
+}
+
+pub(crate) fn fixture_copy_rational(value: &filament_exact::Rational) -> filament_exact::Rational {
+    let cancel = filament_exact::Cancel::new();
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay::CallerLimits::default().value,
+        &cancel,
+    );
+    let context = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits {
+            pending_bytes: 1 << 28,
+            builder_bytes: 1 << 28,
+        },
+    );
+    filament_exact::Rational::from_parts(
+        value.numerator(),
+        value.denominator(),
+        context.bounds(),
+        context.builder(),
+    )
+    .expect("the fixture rational copy fits the bounded context")
+}
+
+pub(crate) fn fixture_integer_text(value: &filament_exact::Integer) -> String {
+    let cancel = filament_exact::Cancel::new();
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay::CallerLimits::default().value,
+        &cancel,
+    );
+    let context = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits {
+            pending_bytes: 1 << 28,
+            builder_bytes: 1 << 28,
+        },
+    );
+    value
+        .to_decimal_text(context.bounds(), context.builder())
+        .expect("the small fixture integer text fits the bounded context")
+        .to_string()
+}
+
 mod bounded;
 mod launcher;
 mod source_substitution;

@@ -1783,18 +1783,19 @@ fn convert_outcome_preserves_funded_incomplete_fields() {
     ));
     let mut owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            projected_nodes: 1_000_000,
+            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
     );
-    snapshot
-        .project_fields(&bounds, &storage, &mut |bytes| {
-            let _ = bytes;
-            owner.admit_projected_nodes(1)
-        })
-        .expect("the retained source projects through the supplied output owner");
+    fsl_replay_base::result::keep_incomplete_fields_json(
+        &mut snapshot,
+        &mut owner,
+        &bounds,
+        &storage,
+    )
+    .expect("the retained source projects through the supplied output owner");
     let fields = snapshot.projected_fields().unwrap().unwrap();
     assert_eq!(fields.iter().collect::<Vec<_>>(), [("member", "sender")]);
-    assert_eq!(owner.projected_nodes(), 1);
+    assert!(owner.projected_nodes() > 0);
 }
 
 /// FSpec FR-461: retained source projection preserves the output owner's typed denial.

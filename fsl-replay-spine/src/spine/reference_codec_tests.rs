@@ -221,12 +221,7 @@ fn reference_catalog_genuine_config_version_source_and_admitted_roundtrip() {
     );
     let read = read.expect("source emission and strict package admission");
     let mut joins = NativeJoinBudget::new(10_000_000, 10_000_000);
-    let source_catalog = ReferenceCatalog::from_source(
-        &read,
-        system.reference_model(),
-        &bounds,
-        &storage,
-    )
+    let source_catalog = ReferenceCatalog::from_source(&read, system.reference_model(), &bounds, &storage)
         .expect("source-authenticated catalog");
     let codec =
         ReferenceCodec::new(&source_catalog, &system).expect("actual runtime owner binding");
@@ -1019,11 +1014,12 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
     };
     use fsl_package::{
         BarePackage, BareSupply, EmitLimits, ReadEqualityRows, ReadIdentityRows, ReferenceCatalog,
-        V2ReadLimits,
+        ReferenceCatalogError, V2ReadLimits,
     };
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::domain_package::DomainPackageRecord;
     use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
+    use filament_contract_model::NativeJoinBudget;
     use serde_json::json;
 
     let bounds = crate::route::test_bounds();
@@ -1121,7 +1117,6 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
         .iter()
         .find(|owner| owner.view().model_selection().identity == source.model_selection.identity)
         .unwrap();
-    let mut joins = fsl_package::NativeJoinBudget::new(10_000_000, 10_000_000);
     let catalog =
         ReferenceCatalog::from_checked_model(checked, system.reference_model(), &bounds, &storage)
             .unwrap();
@@ -1144,7 +1139,6 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
         owner
     ));
     let native = system.object_reference(&derived, "c", &ctx).unwrap();
-    let cancel = Cancel::new();
     let observation = system
         .observe(
             system
@@ -1194,6 +1188,16 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
             ..
         })
     ));
+    let cancel = Cancel::new();
+    cancel.cancel(filament_exact::CancelCause::Requested);
+    let cancelled = filament_exact::Bounds::new(crate::route::test_limits(), cancel);
+    assert!(matches!(
+        ReferenceCatalog::from_checked_model(checked, system.reference_model(), &cancelled, &storage),
+        Err(ReferenceCatalogError::Denied(filament_exact::Stop::Cancelled {
+            cause: filament_exact::CancelCause::Requested,
+        }))
+    ));
+
     let emission = fsl_package::emit(
         checked,
         &fsl_package::EmitRequest::original(EmitLimits::new(16_777_216)),
@@ -1214,6 +1218,7 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
     let equality = fsl_package::equality_witness(&emission, read.admitted(), &bounds, &storage).unwrap();
     let identity_bytes = identities.to_bytes(read.admitted(), &bounds, &storage).unwrap();
     let equality_bytes = equality.to_bytes(read.admitted(), &bounds, &storage).unwrap();
+    let mut joins = fsl_package::NativeJoinBudget::new(10_000_000, 10_000_000);
     let identities = ReadIdentityRows::read(&identity_bytes, read.admitted(), &mut joins).unwrap();
     let equality = ReadEqualityRows::read(&equality_bytes, read.admitted(), &bounds, &storage).unwrap();
     let bare = BarePackage::new(read.admitted())
@@ -1282,6 +1287,17 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
             reason: ReferenceFailure::MissingObservation,
             ..
         })
+    ));
+    let denied = StorageBudget::new(StorageClass::Builder, 0);
+    assert!(matches!(
+        ReferenceCatalog::from_bare_model(&bare, admitted.reference_model(), &bounds, &denied),
+        Err(ReferenceCatalogError::Denied(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::WorkspaceLimit {
+                class: StorageClass::Builder,
+                bound: 0,
+                ..
+            }
+        )))
     ));
 }
 

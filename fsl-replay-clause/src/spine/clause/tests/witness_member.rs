@@ -119,12 +119,7 @@ fn history_path(report: &super::super::ClauseRunReport, identity: &str) -> Runti
 #[test]
 fn tc_740_a_member_domain_records_the_stored_member() {
     let fixture = FixtureContext::new();
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let report = run_current("MemberAll", &[0, 600, 700]);
     let witness = report.witness.as_ref().expect("the forall is refuted");
     assert_eq!(witness.index, Some(1));
@@ -152,12 +147,7 @@ fn tc_740_a_member_domain_records_the_stored_member() {
 #[trace("TC-740", "FR-265-AC-7")]
 #[test]
 fn tc_740_a_converted_member_keeps_the_stored_position() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let report = run_current("ConvertedAll", &[700, 0, 600]);
     let witness = report.witness.as_ref().expect("the forall is refuted");
     assert_eq!(witness.index, Some(2));
@@ -174,12 +164,7 @@ fn tc_740_a_converted_member_keeps_the_stored_position() {
 #[trace("TC-740", "FR-265-AC-7")]
 #[test]
 fn tc_740_a_precondition_names_the_pre_observation_in_both_forms() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let pre_call = run_pre_call(&[0, 600, 700]);
     let invocation = run_invocation(&[0, 600, 700]);
     let witness = pre_call.witness.as_ref().expect("the forall is refuted");
@@ -203,12 +188,7 @@ fn tc_740_a_precondition_names_the_pre_observation_in_both_forms() {
 #[trace("TC-740", "FR-265-AC-7")]
 #[test]
 fn tc_740_an_optional_member_domain_records_the_option_value_step() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let report = run_current("MaybeAll", &[0, 600, 700]);
     let witness = report.witness.as_ref().expect("the forall is refuted");
     assert_eq!(witness.index, Some(1));
