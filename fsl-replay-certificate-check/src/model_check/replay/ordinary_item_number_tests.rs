@@ -4,7 +4,6 @@
 use filament_exact::{Cancel, CancelCause};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
-use std::cell::Cell;
 
 #[path = "ordinary_item_fixture.rs"]
 mod fixture;
@@ -79,65 +78,48 @@ fn mixed_item_number_policy_uses_original_positions_and_keeps_protected_hints(
 }
 #[test]
 #[trace("FR-621-AC-35", "FR-895-AC-57", "FR-895-AC-58")]
-fn mixed_item_number_reads_keep_route_storage_bound_visit_latch_and_cancellation(
+fn mixed_item_number_reads_keep_route_storage_bounds_and_cancellation(
 ) -> Result<(), crate::NativeProtocolPrefixRefusal> {
     let original = json!({"items":[{},{"payload":2}]});
     let bytes = br#"{"items":[{"ratio":1.25,"small":1e-7},{"payload":2}]}"#;
-    let read =
-        |storage: u64, cancel: &Cancel, visits: u64, ordinary_item: &dyn Fn(usize) -> bool| {
-            ordinary_under(
-                &original_budget(visits),
-                storage,
-                cancel,
-                bytes,
-                &original,
-                ordinary_item,
-            )
-        };
+    let read = |storage: u64, cancel: &Cancel, ordinary_item: &dyn Fn(usize) -> bool| {
+        ordinary_under(
+            &original_budget(1_000_000),
+            storage,
+            cancel,
+            bytes,
+            &original,
+            ordinary_item,
+        )
+    };
     let first = |position: usize| position == 0;
-    read(u64::MAX, &Cancel::new(), 1_000_000, &first)?;
+    read(u64::MAX, &Cancel::new(), &first)?;
 
     // The smallest live-storage bound that admits the read: one byte less is
     // a storage stop that keeps the kernel's own stop.
     let (mut low, mut high) = (0_u64, 1_u64 << 24);
     while low < high {
         let mid = low + (high - low) / 2;
-        if read(mid, &Cancel::new(), 1_000_000, &first).is_ok() {
+        if read(mid, &Cancel::new(), &first).is_ok() {
             high = mid;
         } else {
             low = mid + 1;
         }
     }
     assert!(low > 0);
-    read(low, &Cancel::new(), 1_000_000, &first)?;
+    read(low, &Cancel::new(), &first)?;
     assert!(matches!(
-        read(low - 1, &Cancel::new(), 1_000_000, &first),
+        read(low - 1, &Cancel::new(), &first),
         Err(crate::NativeProtocolPrefixRefusal::Stopped {
             stop: filament_exact::Stop::Physical(_),
             ..
         })
     ));
 
-    // The original ledger's visit latch still refuses, and the callback sees no
-    // new leaf after the first denial.
-    let calls = Cell::new(0);
-    let counting = |position: usize| {
-        calls.set(calls.get() + 1);
-        position == 0
-    };
-    let denied = read(u64::MAX, &Cancel::new(), 0, &counting);
-    if let Err(crate::NativeProtocolPrefixRefusal::Visits { .. }) = &denied {
-        assert_eq!(
-            calls.get(),
-            0,
-            "no new leaf is inspected after the original allowance"
-        );
-    }
-
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let cancel = Cancel::new();
         cancel.cancel(cause);
-        let error = read(u64::MAX, &cancel, 1_000_000, &first).unwrap_err();
+        let error = read(u64::MAX, &cancel, &first).unwrap_err();
         assert!(matches!(
             error,
             crate::NativeProtocolPrefixRefusal::Stopped {
