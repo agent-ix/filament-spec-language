@@ -1120,11 +1120,7 @@ mod tests {
         let values = match evaluate(&grid, &inside, &policy, &mut work, &exec) {
             Ok(Some(values)) => values,
             Ok(None) => panic!("the policy is proper"),
-            Err(Stop::NativeConstruction(_)) => panic!("native construction stopped"),
-            Err(Stop::Declined) => panic!("the bounded arithmetic declined"),
-            Err(Stop::Limit(limit, bound)) => panic!("search limit {limit:?} at {bound}"),
-            Err(Stop::Cancelled(cause)) => panic!("evaluation cancelled: {cause:?}"),
-            Err(Stop::Execution(failure)) => panic!("bounded execution stopped: {failure:?}"),
+            Err(stop) => std::panic::panic_any(stop),
         };
         let expected = match q_integer(&exec, 4) {
             Ok(value) => value,
@@ -1179,10 +1175,10 @@ mod tests {
             Err(stop) => stop,
             Ok(_) => panic!("over the iteration limit"),
         };
-        assert!(matches!(
-            stop,
-            Stop::Limit(ModelCheckLimit::ExactProbMaxIterations, 1)
-        ));
+        match stop {
+            Stop::Limit(ModelCheckLimit::ExactProbMaxIterations, 1) => {}
+            other => std::panic::panic_any(other),
+        }
     }
 
     /// A tripped cancellation stops the elimination before it solves.
@@ -1224,6 +1220,9 @@ mod tests {
             Err(stop) => stop,
             Ok(_) => panic!("cancelled"),
         };
-        assert!(matches!(stop, Stop::Cancelled(_)));
+        match stop {
+            Stop::Cancelled(CancelCause::Requested) => {}
+            other => std::panic::panic_any(other),
+        }
     }
 }

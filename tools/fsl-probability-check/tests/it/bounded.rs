@@ -268,10 +268,9 @@ fn try_compile_with_mode(
     })
 }
 
-pub(super) fn node_id_json(key: &filament_exact::NodeKey) -> Value {
+pub(super) fn node_id_json(key: &filament_exact::NodeKey) -> Result<Value, filament_exact::Stop> {
     with_route(&Cancel::new(), |ctx| {
         fsl_foundation::node_wire::node_key_to_json(key, ctx.bounds(), ctx.builder())
-            .unwrap_or_else(std::panic::panic_any)
     })
 }
 
@@ -299,7 +298,7 @@ pub(super) fn request(
     source: &str,
     snapshot: &[u8],
     exact: ExactProbLimits,
-) -> (Option<Value>, AnalysisSettlement) {
+) -> Result<(Option<Value>, AnalysisSettlement), filament_exact::Stop> {
     request_with(source, snapshot, exact, DOMAIN)
 }
 
@@ -308,7 +307,7 @@ pub(super) fn request_with(
     snapshot: &[u8],
     exact: ExactProbLimits,
     domain: &[u8],
-) -> (Option<Value>, AnalysisSettlement) {
+) -> Result<(Option<Value>, AnalysisSettlement), filament_exact::Stop> {
     request_with_mode(source, snapshot, exact, domain, false)
 }
 
@@ -318,10 +317,10 @@ pub(super) fn request_with_mode(
     exact: ExactProbLimits,
     domain: &[u8],
     kernel: bool,
-) -> (Option<Value>, AnalysisSettlement) {
-    let (mut requests, settlement) = requests_with_mode(source, snapshot, exact, domain, kernel);
+) -> Result<(Option<Value>, AnalysisSettlement), filament_exact::Stop> {
+    let (mut requests, settlement) = requests_with_mode(source, snapshot, exact, domain, kernel)?;
     let first = (!requests.is_empty()).then(|| requests.remove(0));
-    (first, settlement)
+    Ok((first, settlement))
 }
 
 /// One checker request for the settled record's certificate document and, for a
@@ -332,7 +331,7 @@ pub(super) fn requests_with_mode(
     exact: ExactProbLimits,
     domain: &[u8],
     kernel: bool,
-) -> (Vec<Value>, AnalysisSettlement) {
+) -> Result<(Vec<Value>, AnalysisSettlement), filament_exact::Stop> {
     requests_for(
         source,
         snapshot,
@@ -350,7 +349,7 @@ pub(super) fn refutation_request(
     snapshot: &[u8],
     exact: ExactProbLimits,
     domain: &[u8],
-) -> (Option<Value>, AnalysisSettlement) {
+) -> Result<(Option<Value>, AnalysisSettlement), filament_exact::Stop> {
     let (mut requests, settlement) = requests_for(
         source,
         snapshot,
@@ -358,8 +357,8 @@ pub(super) fn refutation_request(
         domain,
         false,
         Offering::Counterexample(None),
-    );
-    (requests.pop(), settlement)
+    )?;
+    Ok((requests.pop(), settlement))
 }
 
 /// The solver's certificate, altered before the core's checker sees it.
@@ -376,7 +375,7 @@ pub(super) fn refutation_offering(
     exact: ExactProbLimits,
     domain: &[u8],
     offered: &dyn Fn(&mut fsl_replay::ProbabilisticCounterexample),
-) -> (Vec<Value>, AnalysisSettlement) {
+) -> Result<(Vec<Value>, AnalysisSettlement), filament_exact::Stop> {
     requests_for(
         source,
         snapshot,
@@ -396,7 +395,7 @@ pub(super) fn requests_offering(
     exact: ExactProbLimits,
     domain: &[u8],
     offered: Tamper<'_>,
-) -> (Vec<Value>, AnalysisSettlement) {
+) -> Result<(Vec<Value>, AnalysisSettlement), filament_exact::Stop> {
     requests_for(
         source,
         snapshot,
@@ -414,7 +413,7 @@ fn requests_for(
     domain: &[u8],
     kernel: bool,
     offering: Offering<'_>,
-) -> (Vec<Value>, AnalysisSettlement) {
+) -> Result<(Vec<Value>, AnalysisSettlement), filament_exact::Stop> {
     let identity = SourceIdentity::new("test", "bounded-certificate-source");
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
@@ -645,14 +644,15 @@ fn requests_for(
         .collect()
     };
     if documents.is_empty() {
-        return (Vec::new(), record.settlement);
+        return Ok((Vec::new(), record.settlement));
     }
     let item = claim_identity(claim).unwrap();
     let wire = |(position, bytes): (usize, &[u8])| {
-        json!({
+        let node_id = node_id_json(item.node())?;
+        Ok::<_, filament_exact::Stop>(json!({
             "source": {"authority":identity.authority, "identity":identity.identity, "content":source},
             "package_name":"bounded-fixture",
-            "item":{"node_id":node_id_json(item.node()), "model":item.model().map(|model|model.as_str()), "ordinal":item.ordinal()},
+            "item":{"node_id":node_id, "model":item.model().map(|model|model.as_str()), "ordinal":item.ordinal()},
             "byte_provision":[["test","bounded-certificate-source",source.as_bytes()]],
             "documents":[domain,snapshot],
             "initial":[{"authority":"test","identity":"s0"}],
@@ -660,11 +660,11 @@ fn requests_for(
             "certificate":String::from_utf8(bytes.to_vec()).unwrap(),
             "claim_side":position == 0 && !counterexample,
             "limits":{"bytes":1_000_000,"storage_bytes":8_000_000,"states":100,"edges":1000,"scalar_bits":128,"expansion":100_000,"stages":{}},
-        })
+        }))
     };
     // The claim-side document comes first; a value-bounds proof's counterpart follows.
-    let requests = documents.into_iter().enumerate().map(wire).collect();
-    (requests, record.settlement)
+    let requests = documents.into_iter().enumerate().map(wire).collect::<Result<Vec<_>, _>>()?;
+    Ok((requests, record.settlement))
 }
 
 /// FR-1042-AC-23: the separate checker replays a finite-horizon fraction mean.
@@ -1137,7 +1137,8 @@ pub(super) fn alter_keys(document: &mut Value, change: impl Fn(&mut Value)) {
 
 #[trace("TC-636", "FR-201-AC-12", "FR-282-AC-13")]
 #[test]
-fn bounded_deliver_exact_minimum_maximum_and_workload_cross_the_process_boundary() {
+fn bounded_deliver_exact_minimum_maximum_and_workload_cross_the_process_boundary(
+) -> Result<(), filament_exact::Stop> {
     for (scheduler, operator, threshold, beyond, numerator, denominator, loss_n, loss_d) in [
         (
             "every scheduler",
@@ -1198,7 +1199,7 @@ fn bounded_deliver_exact_minimum_maximum_and_workload_cross_the_process_boundary
         let (checked, _) = compile_source(&source);
         let claim = claim_named(checked.package().checker_record(), "Likely");
         let item = claim_identity(claim).unwrap();
-        let identity = json!({"node_id":node_id_json(item.node()), "model":item.model().map(|model| model.as_str()), "ordinal":item.ordinal()});
+        let identity = json!({"node_id":node_id_json(item.node())?, "model":item.model().map(|model| model.as_str()), "ordinal":item.ordinal()});
         stronger["item"] = identity.clone();
         let context = fsl_eval::automaton::StateContext {
             root: fsl_eval::automaton::ContextRoot::Clause(
@@ -1277,6 +1278,7 @@ fn bounded_deliver_exact_minimum_maximum_and_workload_cross_the_process_boundary
         assert_eq!(code, 1, "{result}");
         assert_eq!(result["rule"], "threshold-missed");
     }
+    Ok(())
 }
 
 fn cyclic_source(horizon: u64, threshold: &str) -> String {
@@ -1798,30 +1800,40 @@ fn bounded_wrong_source_and_precision_budget_rows_never_accept_while_a_decided_i
 
 /// Keep the offered evidence while naming the actual edited checked claim.
 /// The canonical writer preserves the profile and all numerical assertions.
-pub(super) fn replace_kernel_source_and_rebind(request: &mut Value, source: &str) {
+pub(super) fn replace_kernel_source_and_rebind(
+    request: &mut Value,
+    source: &str,
+) -> Result<(), filament_exact::Stop> {
     replace_source_and_rebind_with_mode(
         request,
         source,
         Some(filament_semantic_value::checking::CheckMode::Kernel),
-    );
+    )
 }
 
 /// Put `source` into the request and re-bind the certificate to the claim it
 /// now names: the one source swap that keeps the evidence valid.
-pub(super) fn replace_source(request: &mut Value, source: &str) {
-    replace_source_and_rebind_with_mode(request, source, None);
+pub(super) fn replace_source(
+    request: &mut Value,
+    source: &str,
+) -> Result<(), filament_exact::Stop> {
+    replace_source_and_rebind_with_mode(request, source, None)
 }
 
 /// [`replace_source`] over the request's current source with the one
 /// occurrence of `needle` replaced by `with`; panics unless `needle` occurs
 /// exactly once.
-pub(super) fn replace_source_once(request: &mut Value, needle: &str, with: &str) {
+pub(super) fn replace_source_once(
+    request: &mut Value,
+    needle: &str,
+    with: &str,
+) -> Result<(), filament_exact::Stop> {
     let edited = fsl_certificate_mutation::replace_once(
         request["source"]["content"].as_str().unwrap(),
         needle,
         with,
     );
-    replace_source(request, &edited);
+    replace_source(request, &edited)
 }
 
 /// Put `source` into the request WITHOUT re-binding the certificate: the
@@ -1836,13 +1848,13 @@ fn replace_source_and_rebind_with_mode(
     request: &mut Value,
     source: &str,
     check_mode: Option<filament_semantic_value::checking::CheckMode>,
-) {
+) -> Result<(), filament_exact::Stop> {
     let previous_source = request["source"]["content"].as_str().unwrap().to_owned();
     let domain: Vec<u8> = serde_json::from_value(request["documents"][0].clone()).unwrap();
     let (checked, packages) = compile_with_mode(source, &domain, check_mode);
     let claim = claim_named(checked.package().checker_record(), "Likely");
     let item = claim_identity(claim).unwrap();
-    let identity = json!({"node_id": node_id_json(item.node()), "model": item.model().map(|model| model.as_str()), "ordinal": item.ordinal()});
+    let identity = json!({"node_id": node_id_json(item.node())?, "model": item.model().map(|model| model.as_str()), "ordinal": item.ordinal()});
     let mut certified: Value =
         serde_json::from_str(request["certificate"].as_str().unwrap()).unwrap();
     if certified["objective"]["profile"] == "filament.probability-objective/on-each-reachability/v1"
@@ -1863,7 +1875,7 @@ fn replace_source_and_rebind_with_mode(
         request["byte_provision"][0][2] = json!(source.as_bytes());
         request["item"] = identity;
         request["certificate"] = json!(serde_json::to_string(&certified).unwrap());
-        return;
+        return Ok(());
     }
     let limits = fsl_replay::ProbabilityDocumentLimits {
         bytes: request["limits"]["bytes"].as_u64().unwrap(),
@@ -2035,8 +2047,9 @@ fn replace_source_and_rebind_with_mode(
     let bytes = fsl_replay::write_probability_proof_document(&proof, limits, &cancel).unwrap();
     request["source"]["content"] = json!(source);
     request["byte_provision"][0][2] = json!(source.as_bytes());
-    request["item"] = json!({"node_id": node_id_json(item.node()), "model": item.model().map(|model| model.as_str()), "ordinal": item.ordinal()});
+    request["item"] = json!({"node_id": node_id_json(item.node())?, "model": item.model().map(|model| model.as_str()), "ordinal": item.ordinal()});
     request["certificate"] = json!(String::from_utf8(bytes).unwrap());
+    Ok(())
 }
 
 #[trace("TC-3195", "FR-201-AC-57")]

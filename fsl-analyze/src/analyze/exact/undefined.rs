@@ -1142,13 +1142,13 @@ mod receipt_tests {
             &cancel,
             candidate::NativeProbabilityOperations,
         )
-        .expect("actual producer build") else {
+        .unwrap_or_else(std::panic::panic_any) else {
             panic!("first actual undefined post");
         };
         let system = world.system();
         let (witness, spelled) =
             materialize_inner(&system, claim, &path, None, &limits, &cancel, &exec)
-                .expect("original materialization");
+                .unwrap_or_else(std::panic::panic_any);
         assert_eq!(witness.evaluation.site.position, path.position);
         assert_eq!(witness.evaluation.cause, path.cause);
         assert_eq!(
@@ -1164,27 +1164,26 @@ mod receipt_tests {
         assert_eq!(key[7][1].as_array().unwrap().len(), 1);
         let mut changed = path.clone();
         changed.initial = u32::MAX;
-        assert!(matches!(
-            materialize_inner(&system, claim, &changed, None, &limits, &cancel, &exec),
-            Err(ProbabilityWitnessError::Refused)
-        ));
+        match materialize_inner(&system, claim, &changed, None, &limits, &cancel, &exec) {
+            Err(ProbabilityWitnessError::Refused) => {}
+            Err(other) => std::panic::panic_any(other),
+            Ok(_) => panic!("the invalid initial-state witness is refused"),
+        }
         let mut missing_choice = path.clone();
         missing_choice.steps[0].choice = None;
-        assert!(
-            matches!(
-                materialize_inner(
-                    &system,
-                    claim,
-                    &missing_choice,
-                    None,
-                    &limits,
-                    &cancel,
-                    &exec
-                ),
-                Err(ProbabilityWitnessError::Refused)
-            ),
-            "a timed receipt cannot fall back to Identity(selected)"
-        );
+        match materialize_inner(
+            &system,
+            claim,
+            &missing_choice,
+            None,
+            &limits,
+            &cancel,
+            &exec,
+        ) {
+            Err(ProbabilityWitnessError::Refused) => {}
+            Err(other) => std::panic::panic_any(other),
+            Ok(_) => panic!("a timed receipt cannot fall back to Identity(selected)"),
+        }
 
         let every_claim = crate::test_claims::claim_ref(world.package.checker_record(), "EveryQ");
         let ProbBuild::Undefined(every_path) = crate::exact_probabilistic::build_product(
@@ -1200,7 +1199,7 @@ mod receipt_tests {
             &cancel,
             candidate::NativeProbabilityOperations,
         )
-        .expect("original Every producer") else {
+        .unwrap_or_else(std::panic::panic_any) else {
             panic!("Every A reaches the same actual undefined read");
         };
         let (every_witness, _) = materialize_inner(
@@ -1212,7 +1211,7 @@ mod receipt_tests {
             &cancel,
             &exec,
         )
-        .expect("native tied decision materialization");
+        .unwrap_or_else(std::panic::panic_any);
         let decision = every_path
             .steps
             .iter()
@@ -1245,7 +1244,7 @@ mod receipt_tests {
         let mut exec = root.exec();
         let initial = system
             .try_initial(&mut exec)
-            .expect("the fixture initial domain constructs")
+            .unwrap_or_else(std::panic::panic_any)
             .remove(0);
         let (raw, _) = system
             .state_key(
@@ -1253,9 +1252,13 @@ mod receipt_tests {
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &exec,
             )
-            .unwrap();
-        let key = keys::model_state_key(None, &raw, limits.document, &cancel).unwrap();
-        let actions = system.actions(&initial, &mut exec).unwrap().unwrap();
+            .unwrap_or_else(std::panic::panic_any);
+        let key = keys::model_state_key(None, &raw, limits.document, &cancel)
+            .unwrap_or_else(std::panic::panic_any);
+        let actions = system
+            .actions(&initial, &mut exec)
+            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|undecided| std::panic::panic_any(undecided));
         assert_eq!(actions.len(), 2);
         let first = fsl_replay::ProductAction::Identity(
             fsl_replay::Schedule::of(&system, &actions[0].identity).unwrap(),

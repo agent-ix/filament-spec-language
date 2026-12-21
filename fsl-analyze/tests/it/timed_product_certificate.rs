@@ -878,10 +878,16 @@ fn workload_infinite_mean_time_is_certified() {
     assert_eq!(doc["objective"]["targets"], json!([]));
     let key = doc["identity"].clone();
     doc["values"] = json!([{"state": key, "value": {"numerator": "3", "denominator": "1"}}]);
-    assert!(!matches!(
-        check(&world, "MeanTime", &doc),
-        Ok(ExactProbabilityCertificateCheck::AcceptedInfinite(_))
-    ));
+    let checked = check(&world, "MeanTime", &doc);
+    assert!(
+        matches!(
+            &checked,
+            Ok(ExactProbabilityCertificateCheck::Rejected(rejection))
+                if rejection.rule == fsl_replay::ProbabilityCertificateRule::Malformed
+                    && rejection.at == fsl_replay::ProbabilityCertificateLocus::Member("values")
+        ),
+        "an extra value row is malformed: {checked:?}"
+    );
 }
 
 /// FR-204-AC-24: a scheduler could always pick `send`, so only the workload

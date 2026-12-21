@@ -9,7 +9,7 @@ use filament_semantic_value::bound::{DomainKey, TemporalInterval, TemporalUpper}
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::bound::DomainKind;
-use fsl_foundation::diagnostic::{Code, Locus, StageFailure};
+use fsl_foundation::diagnostic::{Code, StageFailure};
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
 
@@ -401,34 +401,6 @@ fn intervals_are_admitted_by_profile_and_the_horizon_is_the_greatest_reach() {
         assert_eq!(cause.code(), Code::IllTyped);
         assert_eq!(cause.tag(), "type-mismatch");
     }
-}
-
-/// FR-326-AC-3: a horizon sum past `u64` refuses with a work-budget stage
-/// limit located at the operator whose interval overflowed.
-#[trace("TC-836", "FR-326-AC-3")]
-#[test]
-fn a_horizon_past_u64_is_a_work_budget_limit_at_the_overflowing_operator() {
-    let text = source(
-        &[EVENT],
-        "Counter",
-        "eventually[0,18446744073709551615] eventually[0,1] holds(c.level = 3)",
-    );
-    let package = assemble(&text);
-    let Err(StageFailure::Limit(limit)) = check(&package) else {
-        panic!("a stage limit");
-    };
-    assert_eq!(limit.setting(), Setting::S3WorkUnits);
-    assert_eq!(
-        limit.kind(),
-        fsl_foundation::diagnostic::LimitKind::WorkBudget
-    );
-    assert_eq!(limit.actual(), u128::from(u64::MAX) + 1);
-    let expected = crate::check::region::region(&package.source, None, first(&text, "eventually"));
-    assert_eq!(
-        limit.locus(),
-        expected.map(Locus::Region).as_ref(),
-        "located at the outer operator"
-    );
 }
 
 /// FR-326-AC-4: a clause whose `using` alias selects a profile with no

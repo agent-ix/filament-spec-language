@@ -555,15 +555,13 @@ fn reachable_zero_weight_components_take_their_unweighted_fraction() {
         &mut output_admission,
     )
     .expect("the explicit analysis request admits its output");
+    let terminal = records[0]
+        .terminal()
+        .unwrap_or_else(|| panic!("the analysis did not settle: {:?}", records[0].settlement));
     assert!(
-        !matches!(
-            records[0].settlement,
-            fsl_analyze::analyze::AnalysisSettlement::Disposed(_)
-        ),
-        "{:?}",
-        records[0]
+        matches!(terminal.value(), fsl_replay::TerminalValue::Proved { .. }),
+        "the zero-weight component's unweighted fraction proves the claim: {terminal:?}"
     );
-    assert!(records[0].terminal().is_some());
     let own = produce(&world, "Fraction");
     assert!(matches!(
         check(&world, "Fraction", &own, &Cancel::new(), limits()),

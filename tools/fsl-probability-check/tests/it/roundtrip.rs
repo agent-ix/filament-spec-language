@@ -60,7 +60,7 @@ impl Negotiate for SupportedCandidate {
     }
 }
 
-fn proof_request(claim: &str) -> Value {
+fn proof_request(claim: &str) -> Result<Value, filament_exact::Stop> {
     proof_request_with(claim, |_, _, _, _, _| {})
 }
 
@@ -123,7 +123,7 @@ fn proof_request_with(
         &[u8],
         ProbabilityDocumentLimits,
     ),
-) -> Value {
+) -> Result<Value, filament_exact::Stop> {
     let source = format!("{SOURCE}{claim}");
     proof_source_request(&source, inspect)
 }
@@ -137,7 +137,7 @@ fn proof_source_request(
         &[u8],
         ProbabilityDocumentLimits,
     ),
-) -> Value {
+) -> Result<Value, filament_exact::Stop> {
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
     let (checked, packages) = compile_source(source);
@@ -292,12 +292,16 @@ fn proof_source_request(
 
 /// The checker's source request for `certificate` over `source`, naming
 /// `item`.
-fn source_request(source: &str, item: &ObligationIdentity, certificate: String) -> Value {
+fn source_request(
+    source: &str,
+    item: &ObligationIdentity,
+    certificate: String,
+) -> Result<Value, filament_exact::Stop> {
     let identity = SourceIdentity::new("test", "certificate-source");
-    json!({
+    Ok(json!({
         "source": {"authority": identity.authority, "identity": identity.identity, "content": source},
         "package_name": "certificate-fixture",
-        "item": {"node_id": super::bounded::node_id_json(item.node()), "model": item.model().map(|model| model.as_str()), "ordinal": item.ordinal()},
+        "item": {"node_id": super::bounded::node_id_json(item.node())?, "model": item.model().map(|model| model.as_str()), "ordinal": item.ordinal()},
         "byte_provision": [["test", "certificate-source", source.as_bytes()]],
         "documents": [DOMAIN, SNAPSHOT],
         "initial": [{"authority":"test", "identity":"s0"}],
@@ -305,7 +309,7 @@ fn source_request(source: &str, item: &ObligationIdentity, certificate: String) 
         "certificate": certificate,
         "claim_side": true,
         "limits": {"bytes":1_000_000,"storage_bytes":8_000_000, "states":100, "edges":1000, "scalar_bits":128, "expansion":100_000, "stages":{}},
-    })
+    }))
 }
 
 #[trace("TC-764", "FR-282-AC-12", "FR-201-AC-11")]
@@ -424,16 +428,17 @@ fn alter_keys(document: &mut Value, change: impl Fn(&mut Value)) {
 /// `bounded::replace_source` on purpose: this file's requests carry roundtrip
 /// certificates, whose formula and keys the bounded re-binding rewrites in a way
 /// these tests do not accept (routing the calls through it fails three of them).
-fn rebind_identity_to_source(request: &mut Value, source: &str) {
+fn rebind_identity_to_source(request: &mut Value, source: &str) -> Result<(), filament_exact::Stop> {
     let (checked, _) = compile_source(source);
     let claim = super::bounded::claim_named(checked.package().checker_record(), "Likely");
     let item = claim_identity(claim).unwrap();
-    let identity = json!({"node_id":super::bounded::node_id_json(item.node()), "model":item.model().map(|model| model.as_str()), "ordinal":item.ordinal()});
+    let identity = json!({"node_id":super::bounded::node_id_json(item.node())?, "model":item.model().map(|model| model.as_str()), "ordinal":item.ordinal()});
     super::bounded::swap_source(request, source);
     request["item"] = identity.clone();
     change_certificate(request, |document| {
         document["identity"] = identity;
     });
+    Ok(())
 }
 
 #[trace("TC-764", "FR-201-AC-11", "FR-282-AC-11")]
