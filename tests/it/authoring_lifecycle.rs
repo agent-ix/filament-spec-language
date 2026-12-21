@@ -2351,10 +2351,7 @@ fn checked_query_failures(catalog: &ProfileCatalog) {
         );
     }
 
-    for (setting, expected_cause) in [
-        ("accounting.work_units", "work-budget-exceeded"),
-        ("emit.output_bytes", "output-bytes-exceeded"),
-    ] {
+    for (setting, expected_cause) in [("emit.output_bytes", "output-bytes-exceeded")] {
         let limits = StageLimits::default().with_named(setting, 0).unwrap();
         let denied = position_inputs(&owner, limits, &cancel);
         for (requested, failure) in [
@@ -2373,23 +2370,12 @@ fn checked_query_failures(catalog: &ProfileCatalog) {
             let DocumentFailure::OutputLimit { cause, region } = failure else {
                 panic!("the authoring output owner must retain the original denial for {setting}");
             };
-            let attempted = match (setting, &cause) {
-                (
-                    "accounting.work_units",
-                    OutputAdmissionFailure::Work {
-                        limit: 0,
-                        consumed: 0,
-                        requested,
-                    },
-                )
-                | (
-                    "emit.output_bytes",
-                    OutputAdmissionFailure::OutputBytes {
-                        limit: 0,
-                        consumed: 0,
-                        requested,
-                    },
-                ) => *requested,
+            let attempted = match &cause {
+                OutputAdmissionFailure::OutputBytes {
+                    limit: 0,
+                    consumed: 0,
+                    requested,
+                } => *requested,
                 _ => panic!("wrong output denial owner or counters: {cause:?}"),
             };
             assert!(attempted > 0);

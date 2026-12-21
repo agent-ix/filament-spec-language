@@ -6,8 +6,13 @@ use filament_exact::{Integer, Rational};
 use fsl_eval::simulation::model::{ClockValuation, TimedState, TimedSystem};
 use serde_json::{json, Value};
 
-fn mixed_live_clocks(timed: &TimedSystem<'_, '_>) -> TimedState {
-    let initial = timed.initial().expect("the original finite initial domain");
+fn mixed_live_clocks(
+    timed: &TimedSystem<'_, '_>,
+    exec: &fsl_eval::context::EvalContext<'_>,
+) -> TimedState {
+    let initial = timed
+        .initial(exec)
+        .expect("the original finite initial domain");
     let [initial] = initial.as_slice() else {
         panic!("one original snapshot state");
     };
@@ -59,9 +64,11 @@ fn admitted_unbounded_family_preserves_disjunctive_body_at_each_live_slot() {
         ),
         &json!({"ts": {"sequence": [timer("0"), timer("1")]}}),
     );
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let source_system = world.system();
-    let source = TimedSystem::new(&source_system, "M").expect("source timed family");
-    let source_state = mixed_live_clocks(&source);
+    let source = TimedSystem::new(&source_system, "M", &exec).expect("source timed family");
+    let source_state = mixed_live_clocks(&source, &exec);
     let live = source
         .places()
         .iter()
@@ -75,7 +82,9 @@ fn admitted_unbounded_family_preserves_disjunctive_body_at_each_live_slot() {
         !live.iter().all(|value| **value < five) && !live.iter().all(|value| **value > seven),
         "neither uniform alternative holds across the two live clocks"
     );
-    let source_steps = source.steps(&source_state).expect("original family guard");
+    let source_steps = source
+        .steps(&source_state, &mut exec)
+        .expect("original family guard");
     assert_eq!(
         source_steps.len(),
         1,
@@ -92,9 +101,9 @@ fn admitted_unbounded_family_preserves_disjunctive_body_at_each_live_slot() {
     .expect("strict admitted package retains the original family body");
     let mut request = world.request();
     request.input = input.input();
-    let package_system = ModelSystem::new(request, &mut crate::route::TestRoot::new().exec())
-        .expect("package model system");
-    let package = TimedSystem::new(&package_system, "test/timed").expect("admitted timed family");
+    let package_system = ModelSystem::new(request, &mut exec).expect("package model system");
+    let package =
+        TimedSystem::new(&package_system, "test/timed", &exec).expect("admitted timed family");
     assert_eq!(package.places().len(), source.places().len());
     for index in 0..source.places().len() {
         assert_eq!(
@@ -103,13 +112,13 @@ fn admitted_unbounded_family_preserves_disjunctive_body_at_each_live_slot() {
             "the quantified body retains each original place identity"
         );
     }
-    let package_state = mixed_live_clocks(&package);
+    let package_state = mixed_live_clocks(&package, &exec);
     assert_eq!(
         package_state.clocks().values(),
         source_state.clocks().values()
     );
     let package_steps = package
-        .steps(&package_state)
+        .steps(&package_state, &mut exec)
         .expect("admitted family guard");
     assert_eq!(
         package_steps.len(),

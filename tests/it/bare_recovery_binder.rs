@@ -520,11 +520,6 @@ fn a_supply_for_an_introduced_binder_is_refused_as_unknown() {
     assert_eq!(refused.record.catalog.cause(), "unknown-member");
 }
 
-#[test]
-#[ignore = "QSL-4939: bounded execution removed untouched paid-work counter assertions on admission failure"]
-// QSL-4939: the live extra-binder test retains the typed admission refusal.
-fn extra_binder_admission_paid_work_counters_are_removed() {}
-
 /// One recover condition of `Full` and the supplies it is evaluated over:
 /// (receipts, target, activated, expected).
 type Supplies = [(&'static [i64], i64, bool, bool)];
@@ -929,11 +924,6 @@ fn assert_case_arm_union(unrelated: &str) {
         );
     }
 }
-
-#[test]
-#[ignore = "QSL-4939: bounded execution removed paid-work ledger equality between source and bare routes"]
-// QSL-4939: the live union tests retain source/bare value parity and refusal behavior.
-fn case_arm_union_paid_work_ledger_parity_is_removed() {}
 
 /// A binder the body never reads is no source and the predicate evaluates
 /// (it is not a refusal), also nested inside another query.

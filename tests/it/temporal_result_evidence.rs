@@ -409,11 +409,6 @@ fn issued_full_result_borrows_preserve_outputs_and_do_not_evaluate_again() {
     });
 }
 
-#[test]
-#[ignore = "QSL-4939: section 7 removes temporal-evidence paid-work ledger assertions"]
-// QSL-4939: the preceding live test preserves issued-result and correction semantics.
-fn issued_full_result_paid_work_ledger_is_removed() {}
-
 /// FR-526-AC-22 (TC-1321 row 22): the result is `True` and `support` is
 /// exactly the two entries (position 0, `a`) and (position 0, `b`), each
 /// naming position 0's observation; a reading that merges entries by

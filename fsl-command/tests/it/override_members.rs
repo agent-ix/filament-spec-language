@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use fsl_command::command::{self, RequestOverrides, RunError};
-use fsl_foundation::{AccountingSetting, Setting};
+use fsl_foundation::Setting;
 use ix_trace_rs::trace;
 use serde_json::value::RawValue;
 use serde_json::{json, Value};
@@ -266,33 +266,6 @@ fn a_route_refuses_a_setting_it_never_reads() {
     }
 }
 
-/// FR-255-AC-38: no export or `check` evaluates under an
-/// accounting counter, so each refuses one.
-#[test]
-#[trace("FR-255-AC-37", "FR-255-AC-38")]
-fn a_route_that_charges_no_counter_refuses_one() {
-    let accounting = BTreeMap::from([(AccountingSetting::WorkUnits, 5)]);
-    let overrides = RequestOverrides {
-        accounting: Some(&accounting),
-        ..Default::default()
-    };
-    for (route, request) in [
-        ("export", from_source("export", export())),
-        ("package export", from_package("export", export())),
-        (
-            "export_evidence",
-            from_source("export_evidence", evidence()),
-        ),
-        ("check", json!({"argv": ["check", "unit.native"]})),
-    ] {
-        assert_unapplied(
-            &run_error(&request, &overrides),
-            route,
-            "accounting.work_units",
-        );
-    }
-}
-
 /// FR-255-AC-38: a compile evaluates nothing, so it refuses an accounting
 /// counter and an observation setting; a model unit compile reads only its
 /// own declarations, so it refuses a stage setting.
@@ -308,24 +281,14 @@ fn a_compile_refuses_what_it_never_reads() {
     command::compile(&fsl_command::command::CompileRequest::new(&path))
         .map(|outcome| outcome.package_bytes().to_vec())
         .expect("the control compile completes");
-    let accounting = BTreeMap::from([(AccountingSetting::WorkUnits, 5)]);
     let observation = BTreeMap::from([(Setting::ObservationInputBytes, 1)]);
-    for (overrides, member) in [
-        (
-            RequestOverrides {
-                accounting: Some(&accounting),
-                ..Default::default()
-            },
-            "accounting.work_units",
-        ),
-        (
-            RequestOverrides {
-                limits: Some(&observation),
-                ..Default::default()
-            },
-            "observation.input_bytes",
-        ),
-    ] {
+    for (overrides, member) in [(
+        RequestOverrides {
+            limits: Some(&observation),
+            ..Default::default()
+        },
+        "observation.input_bytes",
+    )] {
         let error = command::compile(&fsl_command::command::CompileRequest {
             overrides,
             ..fsl_command::command::CompileRequest::new(&path)

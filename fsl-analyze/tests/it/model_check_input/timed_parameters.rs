@@ -77,25 +77,35 @@ fn admitted_clock_parameters_preserve_each_frame_scoped_instance() {
             ModelNormalizationLimits::default(),
         )
         .expect("admitted Clock parameter input");
-        let source = ModelSystem::new(world.request(), &mut crate::route::TestRoot::new().exec())
-            .expect("original source model");
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
+        let source = ModelSystem::new(world.request(), &mut exec).expect("original source model");
         let mut request = world.request();
         request.input = owner.input();
-        let package = ModelSystem::new(request, &mut crate::route::TestRoot::new().exec())
-            .expect("same selected package model");
-        let source = TimedSystem::new(&source, "M").expect("source timed subject");
-        let package = TimedSystem::new(&package, "test/timed").expect("package timed subject");
+        let package = ModelSystem::new(request, &mut exec).expect("same selected package model");
+        let source = TimedSystem::new(&source, "M", &exec).expect("source timed subject");
+        let package =
+            TimedSystem::new(&package, "test/timed", &exec).expect("package timed subject");
         let outcomes = [&source, &package].map(|timed| {
-            let initial = timed.initial().expect("initial state");
+            let initial = timed.initial(&exec).expect("initial state");
             assert_eq!(initial.len(), 1);
             if !resets {
-                assert!(timed.steps(&initial[0]).expect("initial guard").is_empty());
+                assert!(timed
+                    .steps(&initial[0], &mut exec)
+                    .expect("initial guard")
+                    .is_empty());
             }
             let delayed = timed
-                .delay(&initial[0], &Rational::from_integer(Integer::from(2_i64)))
+                .delay(
+                    &initial[0],
+                    &Rational::from_integer(Integer::from(2_i64)),
+                    &mut exec,
+                )
                 .expect("delay check")
                 .expect("no invariant restricts delay");
-            let steps = timed.steps(&delayed).expect("parameter-bound steps");
+            let steps = timed
+                .steps(&delayed, &mut exec)
+                .expect("parameter-bound steps");
             assert_eq!(
                 steps.len(),
                 expected,
@@ -120,7 +130,9 @@ fn admitted_clock_parameters_preserve_each_frame_scoped_instance() {
                     );
                     (
                         step.transition().arguments().to_vec(),
-                        timed.state_key(&next).expect("canonical timed state"),
+                        timed
+                            .state_key(&next, &exec)
+                            .expect("canonical timed state"),
                     )
                 })
                 .collect::<Vec<_>>()
