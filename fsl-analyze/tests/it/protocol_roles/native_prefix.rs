@@ -1705,15 +1705,20 @@ fn native_prefix_supplied_value_reference_resolves_authentic_members_and_rejects
     let allowance = budget(VISITS, STORAGE);
     let cancel = Cancel::new();
     let system = original(&world, Some(&allowance), Some(&cancel));
-    let model = system.model().reference_model();
+    let model = system.model();
     let declared = model
         .type_identity(&crate::fill::key("Cell"))
         .expect("original Cell");
     let unrelated = model
         .type_identity(&crate::fill::key("Idle"))
         .expect("original unrelated Idle universe");
+    let bounds = original_fixture_bounds(&system);
+    let ctx = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits::default(),
+    );
     let expected = model
-        .object_reference(&crate::fill::key("Cell"), "c")
+        .object_reference(&crate::fill::key("Cell"), "c", &ctx)
         .expect("original authored member oracle");
     with_producer_native_protocol_prefix(&system, &allowance, 0, &[], &cancel, |prefix| {
         assert_eq!(

@@ -20,7 +20,7 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Integer, Value};
+use filament_exact::{StorageBox, Value};
 use fsl_eval::context::EvalContext;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::simulation::model::{
@@ -28,6 +28,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
+use fsl_replay_base::test_support::{fixture_integer_value, FixtureContext};
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -629,8 +630,13 @@ impl Unit {
     }
 
     fn packages(&self) -> fsl_semantics::model::intake::ModelPackageInput {
-        fsl_model_intake::package_input([self.documents.0.as_slice(), self.documents.1.as_slice()])
-            .unwrap()
+        let fixture = FixtureContext::new();
+        fsl_model_intake::package_input(
+            [self.documents.0.as_slice(), self.documents.1.as_slice()],
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .unwrap()
     }
 
     /// The domain documents for the abstract model and the concrete model.
@@ -702,10 +708,13 @@ impl Unit {
         .expect("S1 parses the unit");
         assert_eq!(parsed.diagnostics(), [], "the unit is admissible: {text}");
         let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
+        let fixture = FixtureContext::new();
         let models = admit_unit(
             &built.selections().models,
             &packages,
             ModelNormalizationLimits::default(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("the model selections admit")
         .with_parsed_operation_clauses(|text| {
@@ -723,6 +732,8 @@ impl Unit {
             built,
             models,
             Vec::new(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("the unit assembles");
         let declarations = match internals {
@@ -992,6 +1003,7 @@ impl<'u> World<'u> {
 
     fn objects(&self, package: &str, objects: &[(&str, &[(&str, Value)])]) -> ModelState {
         let owner = self.unit.object;
+        let fixture = FixtureContext::new();
         ModelState {
             populations: BTreeMap::from([(
                 ring_queue::key(package, self.unit.population),
@@ -1011,7 +1023,13 @@ impl<'u> World<'u> {
                                                     package,
                                                     &format!("{owner}/{name}"),
                                                 ),
-                                                value.clone(),
+                                                StorageBox::admitted(
+                                                    value.checked_copy(fixture.bounds(), fixture.storage())
+                                                        .expect("the fixture field copies"),
+                                                    fixture.bounds(),
+                                                    fixture.storage(),
+                                                )
+                                                .expect("the fixture field fits"),
                                             )
                                         })
                                         .collect(),
@@ -1028,7 +1046,7 @@ impl<'u> World<'u> {
 
 /// The integer `value` as a state field.
 pub fn int(value: i64) -> Value {
-    Value::Integer(Integer::from(value))
+    Value::Integer(fixture_integer_value(i128::from(value)))
 }
 
 /// The boolean `value` as a state field.

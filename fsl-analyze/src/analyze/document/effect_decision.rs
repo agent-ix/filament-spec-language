@@ -886,10 +886,13 @@ mod tests {
         .into_replay_error();
         assert_eq!(replay.code().as_str(), "resource_exhausted");
         assert_eq!(replay.cause(), Some("allocation-failed"));
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
         let refusal = super::super::super::items::model_refusal(
             crate::model_check::refusal::ModelCheckRefusal::Admission(Box::new(
                 allocation_failure(422),
             )),
+            &exec,
         );
         assert!(matches!(
             refusal,

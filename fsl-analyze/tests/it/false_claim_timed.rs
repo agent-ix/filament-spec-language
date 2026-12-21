@@ -5,9 +5,9 @@
 //! computed by the definitional reference from the checked package, never by
 //! the analyzer.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Cancel, Rational};
 use fsl_analyze::analyze::{
     analyze_items, exact_probabilistic_item, exact_probabilistic_item_tampered,
     exact_probabilistic_item_witness_tampered, AnalyzeRecord, Engines,
@@ -20,6 +20,7 @@ use fsl_replay::{
     ExactProbabilityCertificateCheck, InconclusiveCause, ProbabilityCertificateRule,
     ProbabilityDocumentError, ProbabilityProductKey, TerminalValue,
 };
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -28,7 +29,7 @@ use crate::timed_world::{self, World};
 const PROFILES: &str = "profile ev = \"filament.temporal.timed/v1\";\n";
 
 pub(crate) fn rational(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+    fixture_rational(numerator, denominator)
 }
 
 fn product_request<'a>(world: &'a World, claim: &str) -> ProductRequest<'a> {
@@ -48,7 +49,11 @@ pub(crate) fn settle(world: &World, claim: &str) -> AnalyzeRecord {
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    let item = exact_probabilistic_item(RequestIndex::new(0), product_request(world, claim));
+    let item = exact_probabilistic_item(
+        RequestIndex::new(0),
+        product_request(world, claim),
+        crate::route::value_limits(),
+    );
     {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
@@ -130,9 +135,13 @@ fn seed_qsl_3444_the_reference_fires_the_strict_witness_and_analysis_refutes_the
     );
 }
 
-/// The paths of the witness analysis refutes `claim` with.
-fn refuting_witness(world: &World, claim: &str) -> fsl_replay::ProbabilisticCounterexample {
-    let captured = RefCell::new(None);
+/// Inspect the typed witness analysis refutes `claim` with.
+fn inspect_refuting_witness(
+    world: &World,
+    claim: &str,
+    inspect: impl Fn(&fsl_replay::ProbabilisticCounterexample),
+) {
+    let inspected = Cell::new(false);
     let engines = Engines::fsl().expect("the linked engines are admitted");
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
@@ -140,7 +149,11 @@ fn refuting_witness(world: &World, claim: &str) -> fsl_replay::ProbabilisticCoun
     let item = exact_probabilistic_item_witness_tampered(
         RequestIndex::new(0),
         product_request(world, claim),
-        |witness| *captured.borrow_mut() = Some(witness.clone()),
+        |witness| {
+            inspect(witness);
+            inspected.set(true);
+        },
+        crate::route::value_limits(),
     );
     let record = {
         let mut output_admission =
@@ -161,7 +174,7 @@ fn refuting_witness(world: &World, claim: &str) -> fsl_replay::ProbabilisticCoun
         "{claim} is refuted: {:?}",
         terminal.value()
     );
-    captured.into_inner().expect("a refutation has a witness")
+    assert!(inspected.get(), "a refutation has a witness");
 }
 
 /// On the digital route (no strict constraint) an operation that only resets a
@@ -188,24 +201,25 @@ fn a_digital_clock_only_operation_is_recorded_and_resets_its_clock() {
         PROFILES,
         &body,
     );
-    let witness = refuting_witness(&world, "Max");
-    assert!(!witness.paths.is_empty());
-    for path in &witness.paths {
-        let operations: Vec<&str> = path
-            .steps
-            .iter()
-            .filter_map(|step| {
-                let action = step.action.as_ref()?;
-                assert!(step.transition.is_some(), "{action:?}");
-                Some(action.operation.as_str())
-            })
-            .collect();
-        let [.., reset, third] = operations.as_slice() else {
-            panic!("a reset then third: {operations:?}");
-        };
-        assert!(reset.contains("Call/first"), "{operations:?}");
-        assert!(third.contains("Call/third"), "{operations:?}");
-    }
+    inspect_refuting_witness(&world, "Max", |witness| {
+        assert!(!witness.paths.is_empty());
+        for path in &witness.paths {
+            let operations: Vec<&str> = path
+                .steps
+                .iter()
+                .filter_map(|step| {
+                    let action = step.action.as_ref()?;
+                    assert!(step.transition.is_some(), "{action:?}");
+                    Some(action.operation.as_str())
+                })
+                .collect();
+            let [.., reset, third] = operations.as_slice() else {
+                panic!("a reset then third: {operations:?}");
+            };
+            assert!(reset.contains("Call/first"), "{operations:?}");
+            assert!(third.contains("Call/third"), "{operations:?}");
+        }
+    });
 }
 
 /// The refuting witness's stated delays meet every guard: each operation step
@@ -223,31 +237,41 @@ fn a_strict_two_clock_refutation_carries_delays_that_meet_every_guard() {
     let one = rational(1, 1);
     for (third_floor, floor) in [("1 ms", rational(1, 1)), ("1.5 ms", rational(3, 2))] {
         let world = two_clock_world(third_floor);
-        let witness = refuting_witness(&world, "Max");
-        assert!(!witness.paths.is_empty());
-        for path in &witness.paths {
-            // y is the time since the start; x since the last `first`.
-            let mut y = zero.clone();
-            let mut x = zero.clone();
-            let mut thirds = 0;
-            for step in &path.steps {
-                y = y.add(&step.elapsed);
-                x = x.add(&step.elapsed);
-                assert!(y <= rational(3, 1), "{third_floor}: invariant, y = {y:?}");
-                let Some(action) = &step.action else {
-                    continue;
-                };
-                assert!(step.transition.is_some(), "{third_floor}: {action:?}");
-                if action.operation.contains("Call/first") {
-                    assert!(x > zero && x < one, "{third_floor}: first at x = {x:?}");
-                    x = zero.clone();
-                } else {
-                    assert!(x < one && y > floor, "{third_floor}: third at {x:?}, {y:?}");
-                    thirds += 1;
+        inspect_refuting_witness(&world, "Max", |witness| {
+            assert!(!witness.paths.is_empty());
+            for path in &witness.paths {
+                // y is the time since the start; x since the last `first`.
+                let mut y = zero.fixture_copy();
+                let mut x = zero.fixture_copy();
+                let mut thirds = 0;
+                for step in &path.steps {
+                    y = fixture_add(&y, &step.elapsed);
+                    x = fixture_add(&x, &step.elapsed);
+                    assert!(
+                        !fixture_less(&rational(3, 1), &y),
+                        "{third_floor}: invariant, y = {y:?}"
+                    );
+                    let Some(action) = &step.action else {
+                        continue;
+                    };
+                    assert!(step.transition.is_some(), "{third_floor}: {action:?}");
+                    if action.operation.contains("Call/first") {
+                        assert!(
+                            fixture_less(&zero, &x) && fixture_less(&x, &one),
+                            "{third_floor}: first at x = {x:?}"
+                        );
+                        x = zero.fixture_copy();
+                    } else {
+                        assert!(
+                            fixture_less(&x, &one) && fixture_less(&floor, &y),
+                            "{third_floor}: third at {x:?}, {y:?}"
+                        );
+                        thirds += 1;
+                    }
                 }
+                assert_eq!(thirds, 1, "{third_floor}: third sets `late`");
             }
-            assert_eq!(thirds, 1, "{third_floor}: third sets `late`");
-        }
+        });
     }
 }
 
@@ -266,6 +290,7 @@ fn settle_tampered(
         RequestIndex::new(0),
         product_request(world, claim),
         tamper,
+        crate::route::value_limits(),
     );
     {
         let mut output_admission =
@@ -346,7 +371,7 @@ fn assert_initial_value_rejected(world: &World, claim: &str, value: Rational) {
         for entry in &mut certificate.values {
             if timed_world::is_window_origin(entry.state.as_bytes()) {
                 assert_eq!(entry.value, rational(0, 1), "the true value is 0");
-                entry.value = value.clone();
+                entry.value = value.fixture_copy();
                 forged.borrow_mut().push(entry.state.clone());
             }
         }
@@ -443,7 +468,7 @@ fn check(
             states: 128,
             edges: 1024,
             scalar_bits: 128,
-            accounting: fsl_replay::AccountingLimits::default().0,
+            state_edge_visits: ExactProbLimits::default().max_state_edge_visits,
         },
         &Cancel::new(),
     )
@@ -597,8 +622,9 @@ fn the_concrete_witness_run_of_a_window_key_is_read_on_the_model_clocks_only() {
         PROFILES,
         &body,
     );
-    let witness = refuting_witness(&world, "Win");
-    assert!(!witness.paths.is_empty(), "the reproduced witness is kept");
+    inspect_refuting_witness(&world, "Win", |witness| {
+        assert!(!witness.paths.is_empty(), "the reproduced witness is kept");
+    });
 }
 
 /// QSL-3445's world: the elapsed quantile `0.4 ... <= 1 ms` of
@@ -650,16 +676,18 @@ fn seed_qsl_3445_the_elapsed_quantile_is_refuted_and_never_proved() {
 #[trace("FR-1051-AC-17")]
 #[test]
 fn seed_qsl_3445_the_digital_route_declines_with_the_adr_038_reason() {
-    use fsl_analyze::exact_probabilistic::route_conditions;
+    use fsl_analyze::exact_probabilistic::{route_conditions, ItemExec};
     use fsl_eval::simulation::model::{
         en5_admission, en5_route, Admission, ClaimForm, DelayClass, ReadFrom, RegionCause,
         RouteChoice, TimedSystem,
     };
     let world = seed_3445_world();
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let root = crate::route::TestRoot::new();
+    let item = ItemExec::new(root.exec(), ExactProbLimits::default().max_state_edge_visits);
+    let timed = TimedSystem::new(&system, "M", &root.exec()).expect("a timed subject");
     let claim = crate::claims::claim_ref(world.package.checker_record(), "Quantile");
-    let conditions = route_conditions(&system, &timed, claim, &Cancel::new())
+    let conditions = route_conditions(&system, &timed, claim, &item)
         .expect("the route conditions read without a native expansion stop")
         .expect("the claim's delays are not continuous");
     assert_eq!(conditions.delays, DelayClass::Free);
@@ -688,7 +716,7 @@ fn seed_qsl_3445_the_digital_route_declines_with_the_adr_038_reason() {
             states: 4096,
             edges: 65_536,
             scalar_bits: 128,
-            accounting: fsl_replay::AccountingLimits::default().0,
+            state_edge_visits: ExactProbLimits::default().max_state_edge_visits,
         },
         &Cancel::new(),
     );
@@ -715,32 +743,37 @@ fn seed_qsl_3445_the_digital_route_declines_with_the_adr_038_reason() {
 #[test]
 fn seed_qsl_3445_the_region_witness_takes_first_at_a_half_and_measures_three_halves() {
     let world = seed_3445_world();
-    let witness = refuting_witness(&world, "Quantile");
-    assert_eq!(witness.paths.len(), 2, "the lost and the kept draw");
-    let half = rational(1, 2);
-    for path in &witness.paths {
-        let mut now = rational(0, 1);
-        let (mut first_at, mut start_at, mut late_at) = (None, None, None);
-        for step in &path.steps {
-            now = now.add(&step.elapsed);
-            let Some(action) = &step.action else {
-                continue;
-            };
-            let slot = if action.operation.contains("Call/first") {
-                &mut first_at
-            } else if action.operation.contains("Call/start") {
-                &mut start_at
-            } else {
-                &mut late_at
-            };
-            assert!(slot.is_none(), "{:?}", action.operation);
-            *slot = Some(now.clone());
+    inspect_refuting_witness(&world, "Quantile", |witness| {
+        assert_eq!(witness.paths.len(), 2, "the lost and the kept draw");
+        let half = rational(1, 2);
+        for path in &witness.paths {
+            let mut now = rational(0, 1);
+            let (mut first_at, mut start_at, mut late_at) = (None, None, None);
+            for step in &path.steps {
+                now = fixture_add(&now, &step.elapsed);
+                let Some(action) = &step.action else {
+                    continue;
+                };
+                let slot = if action.operation.contains("Call/first") {
+                    &mut first_at
+                } else if action.operation.contains("Call/start") {
+                    &mut start_at
+                } else {
+                    &mut late_at
+                };
+                assert!(slot.is_none(), "{:?}", action.operation);
+                *slot = Some(now.fixture_copy());
+            }
+            assert_eq!(first_at, Some(half.fixture_copy()), "first at 1/2 ms");
+            let inflight = start_at.unwrap_or_else(|| half.fixture_copy());
+            let late = late_at.expect("the path reaches late");
+            assert_eq!(
+                fixture_sub(&late, &inflight),
+                rational(3, 2),
+                "the measure is 3/2 ms"
+            );
         }
-        assert_eq!(first_at, Some(half.clone()), "first at 1/2 ms");
-        let inflight = start_at.unwrap_or_else(|| half.clone());
-        let late = late_at.expect("the path reaches late");
-        assert_eq!(late.sub(&inflight), rational(3, 2), "the measure is 3/2 ms");
-    }
+    });
 }
 
 /// FR-204's `Retx` on the digital route: `send(lost)` needs `x >= 1 ms`,
@@ -836,7 +869,7 @@ fn seed_qsl_3445_a_forged_region_certificate_of_margin_one_tenth_is_rejected() {
         let rows = RefCell::new(Vec::new());
         let record = settle_tampered(&world, "Quantile", |certificate| {
             for entry in &mut certificate.values {
-                entry.value = lie.clone();
+                entry.value = lie.fixture_copy();
                 rows.borrow_mut().push(entry.state.clone());
             }
         });

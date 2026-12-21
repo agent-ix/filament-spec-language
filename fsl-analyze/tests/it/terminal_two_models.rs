@@ -1505,7 +1505,8 @@ fn settled_records(
     world: &Two,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> [fsl_analyze::analyze::AnalyzeRecord; 2] {
-    use fsl_analyze::analyze::{analyze_items, derived_model_item, Engines};
+    use crate::derived_request_support::derived_model_item;
+    use fsl_analyze::analyze::{analyze_items, Engines};
     use fsl_route::deadlock::ModelStateGraphItem;
 
     let selection = world

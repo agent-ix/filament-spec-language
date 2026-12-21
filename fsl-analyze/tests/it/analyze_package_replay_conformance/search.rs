@@ -28,14 +28,12 @@ fn package_item(
     let bytes = read("checked-package");
     let identity_bytes = read("identities");
     let equality_bytes = std::fs::read(ws.path("handoff/equality.json")).ok();
-    let mut budget = fsl_package::V2ReadLimits::bounded(1 << 24)
-        .native_join_limits()
-        .budget();
+    let mut budget = fsl_package::V2ReadLimits::bounded(1 << 24).native_join_budget();
     let checked = compiled.admitted();
     let identities = ReadIdentityRows::read(&identity_bytes, checked, &mut budget).unwrap();
     let equality = equality_bytes
         .as_deref()
-        .map(|rows| ReadEqualityRows::read(rows, checked).unwrap());
+        .map(|rows| ReadEqualityRows::read(rows, checked, budget.bounds(), budget.storage()).unwrap());
     let bare = BarePackage::new(checked)
         .with_canonical_bytes(&bytes)
         .with_supply(

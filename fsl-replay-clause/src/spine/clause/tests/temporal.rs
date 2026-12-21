@@ -889,7 +889,7 @@ fn a_temporal_run_refuses_consequent_events_typed() {
 
 /// `Reaches` run at S6a on a lasso where it holds is evidence for that trace
 /// only: it settles no truth and derives no witness, so nothing joins it to a
-/// requested item. This is the report half of FR-332-AC-4; the accounting
+/// requested item. This is the report half of FR-332-AC-4; the execution
 /// record half does not exist in FSL yet, so the test is not tagged.
 #[test]
 fn a_clause_run_over_a_trace_settles_no_item() {
@@ -1502,7 +1502,7 @@ fn timestamped_cover_and_execution_come_from_the_trace_input() {
 /// records one root visit, three atom reads and three scan positions.
 #[trace("TC-1295", "FR-501-AC-12")]
 #[test]
-fn timestamped_window_charges_exact_visits_and_keeps_first_decisive_result() {
+fn timestamped_window_visits_and_first_result_survive_a_value_stop() {
     let full = report(timestamped(&[0, 2, 5], &[0, 1, 0], 5, Some(5)));
     assert!(matches!(outcome(&full), TemporalVerdict::Holds));
     assert_eq!(full.usage.temporal_visits, 7);
@@ -1521,6 +1521,25 @@ fn timestamped_window_charges_exact_visits_and_keeps_first_decisive_result() {
         actual => panic!("expected Violated, got {actual:?}"),
     };
     assert!(full_siblings.usage.temporal_visits > 0);
+
+    let mut value_limited_siblings = timestamped_with(
+        Unit::TimestampedEach,
+        &[0, 10],
+        &[0, 0],
+        12,
+        Some(12),
+    );
+    value_limited_siblings.accounting.integer_bits = 0;
+    let value_limited_siblings = report(value_limited_siblings);
+    let TemporalVerdict::Incomplete(stop) = outcome(&value_limited_siblings) else {
+        panic!(
+            "the value bound stops the sibling scan before a verdict: {:?}",
+            value_limited_siblings.disposition
+        );
+    };
+    assert_integer_bits_stop(stop);
+    assert_eq!(value_limited_siblings.disposition.truth(), None);
+    assert!(value_limited_siblings.usage.temporal_visits > 0);
 }
 
 /// FR-501-AC-7/18 (TC-1295): order-sensitive operators require comparable
@@ -2811,6 +2830,24 @@ fn timestamped_category_label_and_exit_come_from_one_mapping() {
     assert_eq!(pick(&[1, 3]), 10);
     assert_eq!(pick(&[0, 3]), 11);
     assert_eq!(pick(&[0, 2]), 0);
+
+    let mut stopped_request = timestamped(&[0], &[0], 5, Some(5));
+    stopped_request.accounting.integer_bits = 0;
+    let stopped = report(stopped_request);
+    let TemporalVerdict::Incomplete(stop) = outcome(&stopped) else {
+        panic!("the value limit stops before a verdict: {:?}", stopped.disposition);
+    };
+    assert_integer_bits_stop(stop);
+    assert_eq!(stopped.disposition.category(), Category::Incomplete);
+    assert_eq!(stopped.category_label(), "incomplete");
+    assert_eq!(exit_code(&stopped), 22);
+    let ClauseDisposition::Temporal(stopped_verdict) = &stopped.disposition else {
+        panic!("expected a temporal verdict, got {:?}", stopped.disposition);
+    };
+    assert_eq!(
+        crate::spine::clause::temporal_batch_exit_code([verdicts[3], stopped_verdict]),
+        22
+    );
 }
 
 /// FR-285-AC-11 (TC-769 step 10): a pending finite-window clause is the

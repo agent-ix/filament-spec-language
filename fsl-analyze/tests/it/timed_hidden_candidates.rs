@@ -6,7 +6,7 @@
 //! post candidates of the rows whose guard holds, and FR-245's checker
 //! recomputes both with code of its own.
 
-use filament_exact::{Cancel, Integer};
+use filament_exact::Cancel;
 use fsl_analyze::zone_check::{
     check_timed_refinement, TimedLivenessHalf, TimedLivenessOutcome, TimedRefinementUndecided,
     TimedSafetyOutcome, ZoneCheckLimits, ZoneUndecided,
@@ -15,10 +15,10 @@ use fsl_replay::settle::zone_check::settle_timed_refinement;
 use fsl_replay::{
     check_zone_certificate, CertEdge, CertificateCheckLimits, CertificateRule, Certification,
     DivergentTarget, InconclusiveCause, ProofBasis, RefinementFailure, RefinementTraceSettlement,
-    SilentMove, Taken, TemporalCounterexample, TerminalValue, ZoneCertificate,
-    ZoneCertificateVerdict,
+    SilentMove, Taken, TemporalCounterexample, TerminalValue, ZoneCertificateVerdict,
 };
 use fsl_route::deadlock::ItemObligation;
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 use crate::timed_refinement::{
@@ -93,12 +93,14 @@ fn certified(world: &Refining) -> Certificate {
 }
 
 fn checked(world: &Refining, certificate: &Certificate) -> ZoneCertificateVerdict {
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     check_zone_certificate(
         certificate_request(world),
         &obligation(world),
-        &fsl_replay::read_stored_certificate(&certificate).expect("a matrix"),
+        &fsl_replay::read_stored_certificate(certificate, &exec).expect("a matrix"),
         CertificateCheckLimits::default(),
-        &Cancel::new(),
+        &mut exec,
     )
     .expect("the check runs")
 }
@@ -153,7 +155,7 @@ fn timed_hidden_a_tampered_alive_set_is_rejected() {
         .abstract_states
         .clone();
     let single = single_positions(&certificate);
-    let mut altered = certificate.clone();
+    let mut altered = certificate;
     for &at in &single {
         altered.refinement.as_mut().expect("a part").positions[at]
             .abstract_states
@@ -181,14 +183,15 @@ fn timed_hidden_an_unjustified_death_edge_is_rejected() {
                 .position(|node| node.automaton_state == at && !node.locked)
         })
         .expect("a node with one alive candidate");
-    let mut altered = certificate.clone();
+    let initial = certificate.initials[0];
+    let mut altered = certificate;
     altered.edges.push(CertEdge {
         from: single,
         transition: None,
         task_transition: None,
         part: Some(0),
         horizon: None,
-        to: certificate.initials[0],
+        to: initial,
         silent: Some(SilentMove::Dies {
             candidates: vec![0],
         }),
@@ -224,10 +227,10 @@ fn timed_hidden_a_failing_survivor_guard_is_refuted_with_a_counterexample() {
     let step = counterexample.prefix.first().expect("the failing send");
     let delay = step.delay.as_ref().expect("an exact delay");
     let (one, five) = (
-        filament_exact::Rational::from_integer(filament_exact::Integer::one()),
-        filament_exact::Rational::from_integer(filament_exact::Integer::from(5_i64)),
+        fixture_rational(1, 1),
+        fixture_rational(5, 1),
     );
-    assert!(delay >= &one && delay < &five, "{delay:?}");
+    assert!(!fixture_less(delay, &one) && fixture_less(delay, &five), "{delay:?}");
 }
 
 /// The KEY soundness case. The candidate with `h` set takes the send with no
@@ -300,32 +303,36 @@ fn timed_hidden_a_stutter_and_a_guarded_step_split_the_zone() {
             _ => None,
         })
         .expect("a partitioned edge carries both stutter and guarded rows");
+    let row_count = rows.len();
+    let mut extra = rows[0].clone();
+    let mut certificate = certificate;
     let mut missing_row_rejected = false;
-    for remove in 0..rows.len() {
-        let mut altered = certificate.clone();
-        let Some(Taken::CandidateSteps(altered_rows)) =
-            altered.refinement.as_mut().expect("refinement part").taken[edge].as_mut()
-        else {
-            panic!("the partitioned edge retains candidate rows");
+    for remove in 0..row_count {
+        let removed = match &mut certificate.refinement.as_mut().expect("refinement part").taken[edge] {
+            Some(Taken::CandidateSteps(rows)) => rows.remove(remove),
+            _ => panic!("the partitioned edge retains candidate rows"),
         };
-        altered_rows.remove(remove);
-        if matches!(
-            checked(&world, &altered),
+        let rejected = matches!(
+            checked(&world, &certificate),
             ZoneCertificateVerdict::Rejected(_)
-        ) {
+        );
+        match &mut certificate.refinement.as_mut().expect("refinement part").taken[edge] {
+            Some(Taken::CandidateSteps(rows)) => rows.insert(remove, removed),
+            _ => panic!("the partitioned edge retains candidate rows"),
+        }
+        if rejected {
             missing_row_rejected = true;
             break;
         }
     }
     assert!(missing_row_rejected, "a missing required row is rejected");
 
-    let mut forged = certificate.clone();
+    let mut forged = certificate;
     let Some(Taken::CandidateSteps(forged_rows)) =
         forged.refinement.as_mut().expect("refinement part").taken[edge].as_mut()
     else {
         panic!("the partitioned edge retains candidate rows");
     };
-    let mut extra = rows[0].clone();
     extra.pre_candidate = usize::MAX;
     forged_rows.push(extra);
     assert!(matches!(
@@ -494,8 +501,7 @@ fn timed_hidden_simultaneous_deaths_are_one_edge_the_checker_accepts() {
 
 /// The certificate without edge `index`, its `taken` row and the witness
 /// indices shifted with it.
-fn without_edge(certificate: &Certificate, index: usize) -> Certificate {
-    let mut altered = certificate.clone();
+fn without_edge(mut altered: Certificate, index: usize) -> Certificate {
     altered.edges.remove(index);
     altered
         .refinement
@@ -544,7 +550,7 @@ fn timed_hidden_a_removed_death_edge_is_rejected() {
     let index = unwitnessed_edge(&certificate, |edge| {
         matches!(edge.silent, Some(SilentMove::Dies { .. }))
     });
-    let altered = without_edge(&certificate, index);
+    let altered = without_edge(certificate, index);
     match checked(&world, &altered) {
         ZoneCertificateVerdict::Rejected(rejection) => {
             assert_eq!(rejection.rule, CertificateRule::SuccessorMissing);
@@ -649,7 +655,7 @@ fn timed_hidden_a_time_locked_dead_region_is_a_required_locked_node() {
         &(checked(&world, &certificate)),
         &(ZoneCertificateVerdict::Accepted),
     );
-    let altered = without_edge(&certificate, index);
+    let altered = without_edge(certificate, index);
     match checked(&world, &altered) {
         ZoneCertificateVerdict::Rejected(rejection) => {
             assert_eq!(rejection.rule, CertificateRule::SuccessorMissing);
@@ -943,6 +949,7 @@ fn an_undelayed_failure_into_a_locked_successor_is_completeness_only() {
         &outcome,
         crate::timed_refinement::settlement_request(&world, &replay),
         &mut output_admission,
+        &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -983,14 +990,14 @@ fn timed_hidden_a_landing_lock_is_judged_after_the_delay() {
         .find(|edge| edge.transition.is_some() && edge.from == certificate.initials[0])
         .expect("the send edge")
         .to;
-    let mut forged = certificate.clone();
+    let mut forged = certificate;
     let node = &mut forged.nodes[landed];
     node.locked = true;
     node.automaton_state = reserved;
     // The undelayed landing zone: x at most 2.
-    let two = Integer::from_big(forged.scale.as_big() + forged.scale.as_big());
+    let two = fixture_integer_add(&forged.scale, &forged.scale);
     crate::timed_zone_checker::edit_zone(&mut forged.nodes[landed].zone, |zone| {
-        zone.constrain(1, 0, &two, false).expect("a clock");
+        zone.constrain(1, 0, &two, false, &FixtureContext::new().exec()).expect("a clock");
     });
     assert!(
         matches!(
@@ -1068,7 +1075,7 @@ fn timed_hidden_a_dead_initial_entry_is_required_and_locked() {
     );
     let dead = *certificate.initials.last().expect("two initial nodes");
     assert!(certificate.nodes[dead].locked);
-    let mut unlocked = certificate.clone();
+    let mut unlocked = certificate;
     unlocked.nodes[dead].locked = false;
     match checked(&world, &unlocked) {
         ZoneCertificateVerdict::Rejected(rejection) => {
@@ -1076,7 +1083,8 @@ fn timed_hidden_a_dead_initial_entry_is_required_and_locked() {
         }
         other => panic!("an unlocked dead initial entry is rejected: {other:?}"),
     }
-    let mut omitted = certificate.clone();
+    unlocked.nodes[dead].locked = true;
+    let mut omitted = unlocked;
     omitted.initials.pop();
     match checked(&world, &omitted) {
         ZoneCertificateVerdict::Rejected(rejection) => {
@@ -1210,6 +1218,7 @@ fn timed_hidden_a_survivor_that_satisfies_the_claim_holds_both_halves() {
         &outcome,
         crate::timed_refinement::settlement_request(&world, &replay),
         &mut output_admission,
+        &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -1236,10 +1245,10 @@ fn timed_hidden_a_survivor_that_violates_the_claim_is_a_lasso_through_the_death(
     let first = counterexample
         .prefix
         .first()
-        .and_then(|step| step.delay.clone())
+        .and_then(|step| step.delay.as_ref())
         .expect("a delayed first step");
     assert!(
-        first > filament_exact::Rational::from_integer(Integer::from(2_i64)),
+        fixture_less(&fixture_rational(2, 1), first),
         "the lasso passes the death at y = 2: {first:?}"
     );
     assert_reproduced(&world, &counterexample);
@@ -1262,9 +1271,9 @@ fn free_poll_replays_a_lasso_past_the_candidate_death_instant() {
     let delay = counterexample
         .prefix
         .first()
-        .and_then(|step| step.delay.clone())
+        .and_then(|step| step.delay.as_ref())
         .expect("first poll has a delay");
-    assert!(delay > filament_exact::Rational::from_integer(Integer::from(2_i64)));
+    assert!(fixture_less(&fixture_rational(2, 1), delay));
     assert_reproduced(&world, &counterexample);
 }
 

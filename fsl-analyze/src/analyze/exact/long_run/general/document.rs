@@ -268,7 +268,7 @@ pub(super) fn document(
         // The original rank owner is shared with the reset family. It proves
         // proper selected routing through positive-support distance, without
         // requiring every random outcome to decrease at each step.
-        let ranks = ranks(product, selected, &committed, candidate, &exec.ctx())?;
+        let ranks = ranks(product, selected, &committed, candidate, exec)?;
         for state in product.ids() {
             if committed[state.index()] || product.decided.iter().any(|(at, _)| *at == state) {
                 continue;

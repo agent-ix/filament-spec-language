@@ -510,11 +510,15 @@ mod tests {
                     bytes: source.to_vec(),
                 },
                 package_name: "fixture".to_owned(),
-                packages: fsl_model_intake::package_input([include_bytes!(
-                    "../../examples/config-version/model.semantic-ir.json"
-                )
-                .as_slice()])
-                .unwrap(),
+                packages: {
+                    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+                    fsl_model_intake::package_input(
+                        [include_bytes!("../../examples/config-version/model.semantic-ir.json").as_slice()],
+                        fixture.bounds(),
+                        fixture.storage(),
+                    )
+                    .unwrap()
+                },
                 dependencies: DependencyInput::default(),
                 snapshots: BTreeMap::from([(reference.clone(), snapshot)]),
                 invocations: BTreeMap::new(),

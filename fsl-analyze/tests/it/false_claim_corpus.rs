@@ -7,13 +7,25 @@
 //! timed, hyper and quantile seeds are not yet run that way.
 
 use fsl_analyze::analyze::claim_identity;
+use fsl_replay_base::test_support::{
+    fixture_bounds, fixture_key, fixture_object_reference, fixture_rational, fixture_storage,
+};
 use ix_trace_rs::trace;
+
+fn coin_receiver(package: &str, object_type: &filament_exact::EffectiveId) -> filament_exact::Value {
+    let node = fixture_key(
+        package,
+        vec![filament_exact::PathSegment::Text("Coin".to_owned())],
+        0,
+    );
+    let universe = filament_exact::UniverseId::construct(node, fixture_bounds(), fixture_storage())
+        .expect("the fixture universe is admitted");
+    filament_exact::Value::Reference(fixture_object_reference(universe, object_type.clone(), "c"))
+}
 
 #[test]
 fn reference_interprets_a_checked_postcondition_over_pre_and_current_states() {
-    use filament_exact::{
-        Integer, NodeKey, ObjectId, ObjectReference, PathSegment, UniverseId, Value,
-    };
+    use filament_exact::{Integer, Value};
 
     let mut model = crate::prob_world::coin("");
     model.body.push_str(
@@ -29,14 +41,7 @@ fn reference_interprets_a_checked_postcondition_over_pre_and_current_states() {
         .checked()
         .state_clause("Increment")
         .expect("the named postcondition is in the checked graph");
-    let receiver = Value::Reference(ObjectReference::new(
-        UniverseId::new(
-            NodeKey::new("test/coin", vec![PathSegment::Text("Coin".to_owned())], 0)
-                .expect("the fixture identity is well formed"),
-        ),
-        clause.context().clone(),
-        ObjectId::new("c").expect("the fixture object id is non-empty"),
-    ));
+    let receiver = coin_receiver("test/coin", clause.context());
     let before = fsl_definitional_reference::ReferenceFiniteState::new([(
         "c".to_owned(),
         "v".to_owned(),
@@ -63,9 +68,7 @@ fn reference_interprets_a_checked_postcondition_over_pre_and_current_states() {
 #[trace("FR-1051-AC-19")]
 #[test]
 fn reference_refuses_an_uninterpreted_conjunct_even_after_false() {
-    use filament_exact::{
-        Integer, NodeKey, ObjectId, ObjectReference, PathSegment, UniverseId, Value,
-    };
+    use filament_exact::{Integer, Value};
 
     let mut model = crate::prob_world::coin("");
     model
@@ -81,14 +84,7 @@ fn reference_refuses_an_uninterpreted_conjunct_even_after_false() {
         .checked()
         .state_clause("Refuse")
         .expect("the expression is present in the checked graph");
-    let receiver = Value::Reference(ObjectReference::new(
-        UniverseId::new(
-            NodeKey::new("test/coin", vec![PathSegment::Text("Coin".to_owned())], 0)
-                .expect("the seed receiver identity is valid"),
-        ),
-        clause.context().clone(),
-        ObjectId::new("c").expect("the seed object id is non-empty"),
-    ));
+    let receiver = coin_receiver("test/coin", clause.context());
     let state = fsl_definitional_reference::ReferenceFiniteState::new([(
         "c".to_owned(),
         "v".to_owned(),
@@ -111,9 +107,7 @@ fn reference_refuses_an_uninterpreted_conjunct_even_after_false() {
 #[trace("FR-1051-AC-17")]
 #[test]
 fn qsl_923_reference_refutes_the_never_set_output_lasso() {
-    use filament_exact::{
-        Integer, NodeKey, ObjectId, ObjectReference, PathSegment, UniverseId, Value,
-    };
+    use filament_exact::{Integer, Value};
 
     let mut model = crate::prob_world::coin("");
     model
@@ -129,14 +123,7 @@ fn qsl_923_reference_refutes_the_never_set_output_lasso() {
         .checked()
         .state_clause("Output")
         .expect("the seed's output predicate is in the checked graph");
-    let receiver = Value::Reference(ObjectReference::new(
-        UniverseId::new(
-            NodeKey::new("test/coin", vec![PathSegment::Text("Coin".to_owned())], 0)
-                .expect("the seed receiver identity is valid"),
-        ),
-        atom.context().clone(),
-        ObjectId::new("c").expect("the seed object id is non-empty"),
-    ));
+    let receiver = coin_receiver("test/coin", atom.context());
     let state = fsl_definitional_reference::ReferenceFiniteState::new([(
         "c".to_owned(),
         "v".to_owned(),
@@ -165,9 +152,7 @@ fn qsl_923_reference_refutes_the_never_set_output_lasso() {
 #[trace("FR-1051-AC-17")]
 #[test]
 fn qsl_3324_reference_does_not_invent_an_observation_during_a_race_delay() {
-    use filament_exact::{
-        Integer, NodeKey, ObjectId, ObjectReference, PathSegment, Rational, UniverseId, Value,
-    };
+    use filament_exact::{Integer, Value};
 
     let mut model = crate::prob_world::coin("");
     model
@@ -183,14 +168,7 @@ fn qsl_3324_reference_does_not_invent_an_observation_during_a_race_delay() {
         .checked()
         .state_clause("P")
         .expect("P is a checked state predicate");
-    let receiver = Value::Reference(ObjectReference::new(
-        UniverseId::new(
-            NodeKey::new("test/coin", vec![PathSegment::Text("Coin".to_owned())], 0)
-                .expect("the seed receiver identity is valid"),
-        ),
-        predicate.context().clone(),
-        ObjectId::new("c").expect("the seed object id is non-empty"),
-    ));
+    let receiver = coin_receiver("test/coin", predicate.context());
     let at_start = fsl_definitional_reference::ReferenceFiniteState::new([(
         "c".to_owned(),
         "v".to_owned(),
@@ -203,7 +181,7 @@ fn qsl_3324_reference_does_not_invent_an_observation_during_a_race_delay() {
         Value::Integer(Integer::one()),
     )])
     .expect("P becomes true after the race delay");
-    let time = |value| Rational::from_integer(Integer::from(value));
+    let time = |value: i64| fixture_rational(value, 1);
     let path = fsl_definitional_reference::ReferenceTimedTrace::new(vec![
         (time(0_i64), at_start),
         (time(3_i64), after_race),
@@ -228,8 +206,6 @@ fn qsl_3324_reference_does_not_invent_an_observation_during_a_race_delay() {
 #[trace("FR-1051-AC-17")]
 #[test]
 fn qsl_3444_reference_evaluates_the_strict_two_clock_witness() {
-    use filament_exact::{Integer, Rational};
-
     let document =
         crate::timed_world::document(&["x", "y"], &[("first", &["x"]), ("third", &["late"])]);
     let body = format!(
@@ -246,9 +222,7 @@ fn qsl_3444_reference_evaluates_the_strict_two_clock_witness() {
         &body,
     );
     let timed = &world.package.checked().timed_models()[0];
-    let rational = |n, d| {
-        Rational::new(Integer::from(n), Integer::from(d)).expect("nonzero rational denominator")
-    };
+    let rational = |n: i64, d: i64| fixture_rational(n, d);
     let before = fsl_definitional_reference::ReferenceClockState::new(
         timed,
         vec![rational(0_i64, 1_i64), rational(0_i64, 1_i64)],
@@ -290,12 +264,9 @@ fn qsl_3444_reference_evaluates_the_strict_two_clock_witness() {
 #[trace("FR-1051-AC-17")]
 #[test]
 fn qsl_3445_hand_derivation_gives_zero_mass_for_the_elapsed_quantile_bound() {
-    use filament_exact::{Integer, Rational};
     use fsl_definitional_reference::ReferenceMeasureOutcome;
 
-    let rational = |n: i64, d: i64| {
-        Rational::new(Integer::from(n), Integer::from(d)).expect("nonzero rational denominator")
-    };
+    let rational = |n: i64, d: i64| fixture_rational(n, d);
     let outcomes = [
         ReferenceMeasureOutcome {
             measure: rational(3, 2),
@@ -308,10 +279,10 @@ fn qsl_3445_hand_derivation_gives_zero_mass_for_the_elapsed_quantile_bound() {
     ];
     let mass = fsl_definitional_reference::measure_mass_at_most(
         &outcomes,
-        &Rational::from_integer(Integer::one()),
+        &fixture_rational(1, 1),
     )
     .expect("the two path weights sum exactly to one");
-    assert_eq!(mass, Rational::from_integer(Integer::zero()));
+    assert_eq!(mass, fixture_rational(0, 1));
 }
 
 /// The exception in FR-1051-AC-17's QSL-3445 clause, checked: the definitional
@@ -324,13 +295,9 @@ fn qsl_3445_hand_derivation_gives_zero_mass_for_the_elapsed_quantile_bound() {
 #[trace("FR-1051-AC-17")]
 #[test]
 fn qsl_3445_reference_refuses_the_skew_model_with_the_data_guard_construct() {
-    use filament_exact::{Integer, Rational};
-
     let world = crate::false_claim_timed::seed_3445_world();
     let timed = &world.package.checked().timed_models()[0];
-    let rational = |n: i64, d: i64| {
-        Rational::new(Integer::from(n), Integer::from(d)).expect("nonzero rational denominator")
-    };
+    let rational = |n: i64, d: i64| fixture_rational(n, d);
     let start = fsl_definitional_reference::ReferenceClockState::new(
         timed,
         vec![rational(0, 1), rational(0, 1)],
@@ -351,9 +318,7 @@ fn qsl_3445_reference_refuses_the_skew_model_with_the_data_guard_construct() {
 #[trace("FR-1051-AC-17")]
 #[test]
 fn qsl_3478_reference_finds_no_path_from_the_trapped_phase() {
-    use filament_exact::{
-        Integer, NodeKey, ObjectId, ObjectReference, PathSegment, UniverseId, Value,
-    };
+    use filament_exact::{Integer, Value};
 
     let mut model = crate::prob_world::coin("");
     model.operations[0].name = "step";
@@ -373,14 +338,7 @@ fn qsl_3478_reference_finds_no_path_from_the_trapped_phase() {
         .checked()
         .state_clause("Stay")
         .expect("the stuttering post is checked");
-    let receiver = Value::Reference(ObjectReference::new(
-        UniverseId::new(
-            NodeKey::new("test/coin", vec![PathSegment::Text("Coin".to_owned())], 0)
-                .expect("the seed receiver identity is valid"),
-        ),
-        clause.context().clone(),
-        ObjectId::new("c").expect("the seed object id is non-empty"),
-    ));
+    let receiver = coin_receiver("test/coin", clause.context());
     let states = fsl_definitional_reference::ReferenceFiniteState::enumerate(vec![(
         "c".to_owned(),
         "v".to_owned(),
@@ -406,9 +364,7 @@ fn qsl_3478_reference_finds_no_path_from_the_trapped_phase() {
 
 #[test]
 fn reference_interprets_checked_random_support_probability_and_reward() {
-    use filament_exact::{
-        Integer, NodeKey, ObjectId, ObjectReference, PathSegment, UniverseId, Value,
-    };
+    use filament_exact::{Integer, Value};
 
     let mut model = crate::prob_world::coin("");
     model.body.push_str(
@@ -432,14 +388,7 @@ fn reference_interprets_checked_random_support_probability_and_reward() {
         .iter()
         .find(|reward| reward.name() == "Benefit")
         .expect("the operation reward expression is checked");
-    let receiver = Value::Reference(ObjectReference::new(
-        UniverseId::new(
-            NodeKey::new("test/coin", vec![PathSegment::Text("Coin".to_owned())], 0)
-                .expect("the seed receiver identity is valid"),
-        ),
-        clause.context().clone(),
-        ObjectId::new("c").expect("the seed object id is non-empty"),
-    ));
+    let receiver = coin_receiver("test/coin", clause.context());
     let state = fsl_definitional_reference::ReferenceFiniteState::new([(
         "c".to_owned(),
         "v".to_owned(),
@@ -474,11 +423,11 @@ fn reference_interprets_checked_random_support_probability_and_reward() {
         reward.body().root(),
     )
     .expect("the reference evaluates the checked integer reward");
-    let half = filament_exact::Rational::new(Integer::one(), Integer::from(2_i64)).unwrap();
+    let half = fixture_rational(1, 2);
     assert_eq!(probability, half);
     assert_eq!(
         expected_reward,
-        filament_exact::Rational::from_integer(Integer::from(3_i64))
+        fixture_rational(3, 1)
     );
 }
 
@@ -488,9 +437,7 @@ fn reference_interprets_checked_random_support_probability_and_reward() {
 #[trace("FR-1051-AC-17")]
 #[test]
 fn qsl_3414_reference_builds_the_one_step_mdp_from_checked_support() {
-    use filament_exact::{
-        Integer, NodeKey, ObjectId, ObjectReference, PathSegment, UniverseId, Value,
-    };
+    use filament_exact::{Integer, Value};
 
     let mut model = crate::prob_world::tossed_coin("");
     model.operations[0].deletes = false;
@@ -509,14 +456,7 @@ fn qsl_3414_reference_builds_the_one_step_mdp_from_checked_support() {
         .checked()
         .state_clause("Activate")
         .expect("the activation relation is checked");
-    let receiver = Value::Reference(ObjectReference::new(
-        UniverseId::new(
-            NodeKey::new("test/tossed", vec![PathSegment::Text("Coin".to_owned())], 0)
-                .expect("the seed receiver identity is valid"),
-        ),
-        clause.context().clone(),
-        ObjectId::new("c").expect("the seed object id is non-empty"),
-    ));
+    let receiver = coin_receiver("test/tossed", clause.context());
     let locals = [receiver, Value::Integer(Integer::zero())];
     let states = fsl_definitional_reference::ReferenceFiniteState::enumerate(vec![(
         "c".to_owned(),
@@ -536,7 +476,7 @@ fn qsl_3414_reference_builds_the_one_step_mdp_from_checked_support() {
         .expect("one-step finite path enumeration is exact");
     assert_eq!(
         value,
-        filament_exact::Rational::new(Integer::one(), Integer::from(2_i64)).unwrap()
+        fixture_rational(1, 2)
     );
     // Hand derivation: only b=1 activates the target, with weight 1 of total
     // weight 2; b=0 keeps the initial value 0.
@@ -549,9 +489,7 @@ fn qsl_3414_reference_builds_the_one_step_mdp_from_checked_support() {
 /// success mass of 1/2 cannot prove a lower bound of 3/4.
 #[test]
 fn bounded_probability_neighbour_of_qsl_3414_is_not_proved_above_the_reference_value() {
-    use filament_exact::{
-        Cancel, Integer, NodeKey, ObjectId, ObjectReference, PathSegment, UniverseId, Value,
-    };
+    use filament_exact::{Cancel, Integer, Value};
     use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
     use fsl_foundation::RequestIndex;
     use fsl_replay::{ModelCheckLimits, TerminalValue};
@@ -575,14 +513,7 @@ fn bounded_probability_neighbour_of_qsl_3414_is_not_proved_above_the_reference_v
         .checked()
         .state_clause("Activate")
         .expect("the activation clause is checked");
-    let receiver = Value::Reference(ObjectReference::new(
-        UniverseId::new(
-            NodeKey::new("test/tossed", vec![PathSegment::Text("Coin".to_owned())], 0)
-                .expect("the fixture identity is valid"),
-        ),
-        clause.context().clone(),
-        ObjectId::new("c").expect("the fixture object id is valid"),
-    ));
+    let receiver = coin_receiver("test/tossed", clause.context());
     let states = fsl_definitional_reference::ReferenceFiniteState::enumerate(vec![(
         "c".to_owned(),
         "v".to_owned(),
@@ -596,8 +527,9 @@ fn bounded_probability_neighbour_of_qsl_3414_is_not_proved_above_the_reference_v
         graph,
         "toss",
         "b",
-        &[receiver.clone(), Value::Integer(Integer::zero())],
-        states.clone(),
+        &[receiver.checked_copy(fixture_bounds(), fixture_storage())
+            .expect("the fixture receiver is admitted"), Value::Integer(Integer::zero())],
+        states.iter().map(|state| state.try_copy().expect("the finite state is admitted")).collect(),
     )
     .expect("the checked support fixes each post-state");
     let reference_verdict = |name: &str| {
@@ -624,6 +556,7 @@ fn bounded_probability_neighbour_of_qsl_3414_is_not_proved_above_the_reference_v
     let item = exact_probabilistic_item(
         RequestIndex::new(0),
         world.request("FalseBound", ModelCheckLimits::default()),
+        output_limits.value,
     );
     let record = {
         let mut output_admission =
@@ -652,6 +585,7 @@ fn bounded_probability_neighbour_of_qsl_3414_is_not_proved_above_the_reference_v
     let proof_item = exact_probabilistic_item(
         RequestIndex::new(0),
         world.request("TrueBound", ModelCheckLimits::default()),
+        output_limits.value,
     );
     let proof = {
         let mut output_admission =
@@ -677,6 +611,7 @@ fn bounded_probability_neighbour_of_qsl_3414_is_not_proved_above_the_reference_v
         states: 128,
         edges: 1024,
         scalar_bits: 128,
+        state_edge_visits: fsl_replay::ExactProbLimits::default().max_state_edge_visits,
     };
     let mut candidate =
         fsl_replay::read_probability_certificate(proof_bytes, limits, &Cancel::new())
@@ -753,8 +688,6 @@ fn bounded_probability_neighbour_of_qsl_3414_is_not_proved_above_the_reference_v
 
 #[test]
 fn reference_interprets_checked_clock_guards_invariants_and_zero_resets() {
-    use filament_exact::{Integer, Rational};
-
     let document = crate::timed_world::document(&["x"], &[("tick", &["x"])]);
     let body = format!(
         "{}pre Ready using v on M::Call::tick {{ self.x >= 1 ms }}\n\
@@ -768,10 +701,7 @@ fn reference_interprets_checked_clock_guards_invariants_and_zero_resets() {
         &body,
     );
     let timed = &world.package.checked().timed_models()[0];
-    let clock = |numerator: i64| {
-        Rational::new(Integer::from(numerator), Integer::from(2_i64))
-            .expect("positive rational clock value")
-    };
+    let clock = |numerator: i64| fixture_rational(numerator, 2);
     let state = fsl_definitional_reference::ReferenceClockState::new(timed, vec![clock(3)])
         .expect("one clock at 3/2 ms");
     assert!(state
@@ -785,7 +715,7 @@ fn reference_interprets_checked_clock_guards_invariants_and_zero_resets() {
             .apply_zero_resets(timed, 0)
             .expect("the checked postcondition resets x to zero")
             .values()[0],
-        Rational::from_integer(Integer::zero())
+        fixture_rational(0, 1)
     );
     let delayed = state.delay(&clock(2)).expect("one unit of dense time");
     assert!(!delayed
@@ -1203,9 +1133,7 @@ fn reference_accepts_a_conjunctive_integer_clock_subject() {
 /// before any path is enumerated.
 #[test]
 fn reference_refuses_a_bounded_claim_past_its_horizon_bound() {
-    use filament_exact::{
-        Integer, NodeKey, ObjectId, ObjectReference, PathSegment, UniverseId, Value,
-    };
+    use filament_exact::{Integer, Value};
 
     let mut model = crate::prob_world::tossed_coin("");
     model.operations[0].deletes = false;
@@ -1225,14 +1153,7 @@ fn reference_refuses_a_bounded_claim_past_its_horizon_bound() {
         .checked()
         .state_clause("Activate")
         .expect("the activation clause is checked");
-    let receiver = Value::Reference(ObjectReference::new(
-        UniverseId::new(
-            NodeKey::new("test/tossed", vec![PathSegment::Text("Coin".to_owned())], 0)
-                .expect("the fixture identity is valid"),
-        ),
-        clause.context().clone(),
-        ObjectId::new("c").expect("the fixture object id is valid"),
-    ));
+    let receiver = coin_receiver("test/tossed", clause.context());
     let states = fsl_definitional_reference::ReferenceFiniteState::enumerate(vec![(
         "c".to_owned(),
         "v".to_owned(),
@@ -1246,8 +1167,9 @@ fn reference_refuses_a_bounded_claim_past_its_horizon_bound() {
         graph,
         "toss",
         "b",
-        &[receiver.clone(), Value::Integer(Integer::zero())],
-        states.clone(),
+        &[receiver.checked_copy(fixture_bounds(), fixture_storage())
+            .expect("the fixture receiver is admitted"), Value::Integer(Integer::zero())],
+        states.iter().map(|state| state.try_copy().expect("the finite state is admitted")).collect(),
     )
     .expect("the checked support fixes each post-state");
     let refusal = fsl_definitional_reference::decide_bounded_probability_claim(

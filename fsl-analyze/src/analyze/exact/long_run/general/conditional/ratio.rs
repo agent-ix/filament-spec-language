@@ -211,6 +211,7 @@ pub(super) fn prepare(
             exec,
         )?;
         for (_, _, root) in &part.source.product.initial {
+            candidate.poll(&mut exec.ctx_mut())?;
             let original = part.mapped[root.index()].ok_or(ProbabilityDocumentError::Malformed)?;
             let key = part.post.states[original]
                 .certificate_state
@@ -275,7 +276,6 @@ pub(super) fn prepare(
         system,
         claim,
         document_limits,
-        exec.cancel(),
         exec,
     )?;
     let subject = || document::Subject {

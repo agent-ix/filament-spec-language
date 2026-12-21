@@ -10,6 +10,12 @@ use serde_json::json;
 
 use super::*;
 
+fn with_test_exec<T>(run: impl FnOnce(&EvalContext<'_>) -> T) -> T {
+    let root = crate::test_context::TestRoot::new();
+    let exec = root.exec();
+    run(&exec)
+}
+
 fn assert_handed_off_accounting<Record>(
     mut record: crate::analyze::AnalyzeRecord<Record>,
     accounting: Result<
@@ -378,13 +384,13 @@ fn refinement_dependency_native_denial_keeps_original_stage_budget() {
         setting: fsl_foundation::Setting::I2WorkUnits,
     }
     .with_budget(&budget);
-    let refusal = model_refusal(ModelCheckRefusal::RefinementSubject(Box::new(
+    let refusal = with_test_exec(|exec| model_refusal(ModelCheckRefusal::RefinementSubject(Box::new(
         fsl_replay::ProtocolSystemsRefusal::Package(Box::new(
             fsl_eval::simulation::model::PendingPackageForm::World(Box::new(
                 fsl_package::BareSelectionFailure::NativeJoin(failure),
             )),
         )),
-    )));
+    )), exec));
     let Refusal::FailedWithDetail(code, detail) = refusal else {
         panic!("the native stage limit must retain its own diagnostic");
     };
@@ -396,9 +402,9 @@ fn refinement_dependency_native_denial_keeps_original_stage_budget() {
     assert_eq!(detail["bound"], "3");
     assert_eq!(detail["actual"], "4");
     assert!(
-        matches!(model_refusal(ModelCheckRefusal::RefinementSubject(Box::new(
+        with_test_exec(|exec| matches!(model_refusal(ModelCheckRefusal::RefinementSubject(Box::new(
             fsl_replay::ProtocolSystemsRefusal::BudgetUnavailable,
-        ))), Refusal::Failed(code) if code == BROKEN),
+        )), exec), Refusal::Failed(code) if code == BROKEN)),
         "missing or poisoned authority invents no replacement budget limit"
     );
 }
@@ -463,9 +469,9 @@ fn a_clause_root_limit_refusal_keeps_its_setting_bound_and_actual() {
         1_000,
         1_001,
     );
-    let refusal = model_refusal(ModelCheckRefusal::Item(ItemRefusal::ClauseRoot(
+    let refusal = with_test_exec(|exec| model_refusal(ModelCheckRefusal::Item(ItemRefusal::ClauseRoot(
         ClauseRootRefusal::Limit(limit),
-    )));
+    )), exec));
     let Refusal::FailedWithDetail(code, detail) = refusal else {
         panic!("a failed refusal carrying the limit");
     };
@@ -656,10 +662,10 @@ fn symmetry_declines_invalid_value() {
 fn a_refused_holds_atom_and_an_unobservable_state_settle_failed_with_their_own_code() {
     use filament_exact::{BoundViolation, CardinalityBound, CollectionKind, Refusal as Kernel};
 
-    let failed = |refusal: ModelCheckRefusal| match model_refusal(refusal) {
+    let failed = |refusal: ModelCheckRefusal| with_test_exec(|exec| match model_refusal(refusal, exec) {
         Refusal::Failed(code) => code,
         _ => panic!("expected failed"),
-    };
+    });
     let above = Kernel::CardinalityOutOfBound {
         violation: BoundViolation::AboveMaximum,
         kind: CollectionKind::Set,
@@ -712,14 +718,14 @@ fn a_refused_holds_atom_and_an_unobservable_state_settle_failed_with_their_own_c
 #[trace("TC-763", "FR-281-AC-11")]
 #[test]
 fn model_refusals_are_unsupported_only_for_unsupported_codes() {
-    let unsupported = |refusal: ModelCheckRefusal| match model_refusal(refusal) {
+    let unsupported = |refusal: ModelCheckRefusal| with_test_exec(|exec| match model_refusal(refusal, exec) {
         Refusal::Unsupported(code) => Some(code.to_string()),
         _ => None,
-    };
-    let failed = |refusal: ModelCheckRefusal| match model_refusal(refusal) {
+    });
+    let failed = |refusal: ModelCheckRefusal| with_test_exec(|exec| match model_refusal(refusal, exec) {
         Refusal::Failed(code) => Some(code.to_string()),
         _ => None,
-    };
+    });
     let not_yet = Some("unsupported_construct/not-yet-implemented".to_owned());
     let broken = Some("runtime_invariant/established-invariant-broken".to_owned());
     // QSL-2850: a routing fault is the engine's own (`failed`), never a form
@@ -813,15 +819,15 @@ fn model_refusals_are_unsupported_only_for_unsupported_codes() {
         }),
         Some("invalid_runtime_input/invalid-value".to_owned())
     );
-    assert!(matches!(
+    assert!(with_test_exec(|exec| matches!(
         model_refusal(ModelCheckRefusal::Admission(Box::new(
             AdmissionFailure::Refused(Box::new(record(
                 Code::InvalidRuntimeInput,
                 "wrong-role-mapping",
             )))
-        ))),
+        )), exec),
         Refusal::Declined(..)
-    ));
+    )));
 }
 
 /// FR-281's table for EN-4: a refused predicate is not intercepted, so
@@ -952,7 +958,7 @@ fn identity_resource_refusals_survive_every_translation_wrapper() {
                 KeyRefusal::Canonical(error.clone()),
             ))),
         ] {
-            let Refusal::Identity(actual) = model_refusal(refusal) else {
+            let Refusal::Identity(actual) = with_test_exec(|exec| model_refusal(refusal, exec)) else {
                 panic!("typed identity resource refusal")
             };
             assert_eq!(actual, error);
