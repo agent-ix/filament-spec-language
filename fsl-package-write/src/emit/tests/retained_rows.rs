@@ -679,6 +679,8 @@ fn the_writers_renames_reach_the_rows_it_carries() {
         &wire_plan,
         crate::V2ReadLimits::fixture(),
         crate::EmitLimits::fixture(),
+        &bounds,
+        &storage,
     )
     .expect("the plan root is written");
 

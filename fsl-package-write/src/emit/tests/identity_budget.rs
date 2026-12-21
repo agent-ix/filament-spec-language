@@ -332,21 +332,16 @@ function fromRush using v(e: M::RushOrderPlaced): Integer pure {{ occurredAt(e) 
             record_document.as_slice(),
         )
         .expect("the selected record domain evidence");
-    let rate = {
-        let (b, s) = crate::emit::tests::execution();
-        filament_exact::Rational::from_parts(&1_i64.into(), &500_i64.into(), &b, &s)
-            .expect("a rational")
-    };
-    let zero = {
-        let (b, s) = crate::emit::tests::execution();
-        filament_exact::Rational::from_parts(
-            &0_i64.into(),
-            &filament_exact::Integer::from(1_i64),
-            &b,
-            &s,
-        )
-        .expect("a rational")
-    };
+    let (bounds, storage) = execution();
+    let rate = filament_exact::Rational::from_parts(&1_i64.into(), &500_i64.into(), &bounds, &storage)
+        .expect("a rational");
+    let zero = filament_exact::Rational::from_parts(
+        &0_i64.into(),
+        &filament_exact::Integer::from(1_i64),
+        &bounds,
+        &storage,
+    )
+    .expect("a rational");
     let plan = MonitorPlanWire {
         clause: key,
         formula,
@@ -373,6 +368,8 @@ function fromRush using v(e: M::RushOrderPlaced): Integer pure {{ occurredAt(e) 
         &plan,
         V2ReadLimits::fixture(),
         crate::EmitLimits::fixture(),
+        &bounds,
+        &storage,
     )
     .expect("real writer carry");
     // This writer fixture exercises final carry and rename. Its separate

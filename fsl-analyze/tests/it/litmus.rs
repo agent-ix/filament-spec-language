@@ -831,6 +831,8 @@ pub(crate) fn package_importing_helper(body: &str) -> CheckedPackage {
         &mut AdmittedPackages::default(),
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the library's import view is admitted");
     let text = unit_text_with(PROTOCOL_PROFILE, body).replace(

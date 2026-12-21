@@ -380,8 +380,10 @@ fn emit_and_read(package: &CheckedPackage) -> Result<EmittedRead, Error> {
         &mut admitted,
         V2ReadLimits::bounded(READ_STORAGE_BYTES),
         fsl_package::EmitLimits::new(PACKAGE_OUTPUT_BYTES),
+        &bounds,
+        &storage,
     )
-    .map_err(|refusal| Error::Admission(format!("{refusal:?}")))?;
+    .map_err(import_view_failure)?;
     let admitted = admitted
         .package(&library)
         .ok_or_else(|| Error::Admission("the read recorded no admitted package".to_owned()))?
@@ -518,6 +520,29 @@ fn package_input_failure(failure: ReadFailure) -> Error {
         ReadFailure::Refused(refusal) => Error::Admission(format!("{refusal:?}")),
         ReadFailure::Stopped(stop) => Error::Stopped(stop),
     }
+}
+
+fn import_view_failure(failure: fsl_package::ImportViewRefusal) -> Error {
+    use fsl_foundation::diagnostic::StageFailure;
+    use fsl_package::{EmitRefusal, ImportViewRefusal, V2ReadRefusal};
+
+    let stop = match &failure {
+        ImportViewRefusal::RootEmission { refusal }
+        | ImportViewRefusal::Emission {
+            refusal: Some(refusal),
+            ..
+        } => match refusal.as_ref() {
+            EmitRefusal::Stopped(stop) => Some(stop.as_ref().clone()),
+            _ => None,
+        },
+        ImportViewRefusal::Read { refusal, .. } => match refusal.as_ref() {
+            StageFailure::Refused(V2ReadRefusal::Stopped(stop)) => Some(stop.as_ref().clone()),
+            StageFailure::Cancelled(cause) => Some(Stop::Cancelled { cause: *cause }),
+            _ => None,
+        },
+        _ => None,
+    };
+    stop.map_or_else(|| Error::Admission(format!("{failure:?}")), Error::Stopped)
 }
 
 /// Writes the v2 package of every case of [`CASES`] and variant of

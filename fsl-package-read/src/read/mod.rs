@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use filament_contract_model::{
-    read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
+    read_checked_package_bounded, CheckedPackageDispatchResult, CheckedPackageEvidence,
     CheckedPackageIncomplete, CheckedPackageLimit, CheckedPackageRefusalCode, CheckedPackageV2,
     CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRef, CheckedSourceRegion,
 };
@@ -74,8 +74,10 @@ pub(crate) fn admitted_packages_from_map(
 ///
 /// The artifact identity must occur in the admitted root source map. Dependency
 /// emissions are read only after their own dependencies, with exact package
-/// identities selected by each package lock.
+/// identities selected by each package lock. Every read uses the caller's
+/// bounds and live storage owner.
 #[implements("FR-640-AC-17")]
+#[allow(clippy::too_many_arguments, reason = "The package binding, evidence and route resources are explicit.")]
 pub fn read_import_view(
     package: &EmittedPackage,
     artifact_identity: RawSourceRef,
@@ -84,7 +86,14 @@ pub fn read_import_view(
     admitted: &mut AdmittedPackages,
     limits: V2ReadLimits,
     closure: &ClosureProvision,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<ImportView, ImportViewRefusal> {
+    let stopped = |stop| ImportViewRefusal::Read {
+        package: identity.clone(),
+        refusal: Box::new(stopped_stage_failure(stop)),
+    };
+    bounds.poll().map_err(stopped)?;
     let mut pending: Vec<(LibraryName, bool)> = package
         .identity()
         .lock
@@ -104,6 +113,7 @@ pub fn read_import_view(
     // been verified yet, so do not infer acyclicity from the supplied map.
     let mut active = BTreeSet::from([identity.clone()]);
     while let Some((dependency, expanded)) = pending.pop() {
+        bounds.poll().map_err(stopped)?;
         if !expanded && active.contains(&dependency) {
             return Err(ImportViewRefusal::DependencyCycle {
                 identity: dependency,
@@ -165,13 +175,15 @@ pub fn read_import_view(
             emission.artifact_identity().clone(),
             limits,
             &evidence,
+            bounds,
+            storage,
         )
         .map_err(|refusal| ImportViewRefusal::Read {
             package: dependency.clone(),
             refusal: Box::new(refusal),
         })?
         .into_value();
-        if !source_map_has_identity(&read, emission.artifact_identity())? {
+        if !source_map_has_identity(&read, emission.artifact_identity(), bounds, storage)? {
             return Err(ImportViewRefusal::ArtifactIdentity {
                 package: dependency,
                 identity: emission.artifact_identity().clone(),
@@ -201,13 +213,15 @@ pub fn read_import_view(
         artifact_identity.clone(),
         limits,
         &evidence,
+        bounds,
+        storage,
     )
     .map_err(|refusal| ImportViewRefusal::Read {
         package: identity.clone(),
         refusal: Box::new(refusal),
     })?
     .into_value();
-    if !source_map_has_identity(&read, &artifact_identity)? {
+    if !source_map_has_identity(&read, &artifact_identity, bounds, storage)? {
         return Err(ImportViewRefusal::ArtifactIdentity {
             package: identity,
             identity: artifact_identity,
@@ -264,13 +278,11 @@ fn add_dependency_evidence(
 fn source_map_has_identity(
     read: &V2Read,
     expected: &RawSourceRef,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<bool, ImportViewRefusal> {
     let package = &*read.admitted;
-    // The keys are rebuilt under the read's own effective limits.
-    let (bounds, storage) = read
-        .effective_limits
-        .execution_resources(&filament_exact::Cancel::new());
-    let graph = wire_graph(package, &bounds, &storage).map_err(|error| {
+    let graph = wire_graph(package, bounds, storage).map_err(|error| {
         ImportViewRefusal::Read {
             package: LibraryName::of_package(package),
             refusal: Box::new(match error {
@@ -282,12 +294,17 @@ fn source_map_has_identity(
             }),
         }
     })?;
-    Ok(graph.keys().iter().any(|node| {
+    let found = graph.keys().iter().any(|node| {
         read.source_map
             .occurrences(node)
             .flat_map(|(_, regions)| regions.iter())
             .any(|region| region.source() == expected)
-    }))
+    });
+    bounds.poll().map_err(|stop| ImportViewRefusal::Read {
+        package: LibraryName::of_package(package),
+        refusal: Box::new(stopped_stage_failure(stop)),
+    })?;
+    Ok(found)
 }
 
 pub use clause_root::ClauseRootUnresolved;
@@ -401,28 +418,11 @@ pub(crate) fn unless_stopped<T, E>(
     }
 }
 
-/// The stage failure of a stopped strict read: a cancellation, the live
-/// storage setting that stopped it, or a fault naming the bounded stop.
+/// The stage failure of a stopped strict read, retaining the kernel stop.
 pub(crate) fn stopped_stage_failure<P>(
     stop: filament_exact::Stop,
 ) -> StageFailure<fsl_package_base::V2ReadRefusal, P> {
-    use filament_exact::{Needed, PhysicalStop, Stop};
-    match stop {
-        Stop::Cancelled { cause } => StageFailure::Cancelled(cause),
-        Stop::Physical(PhysicalStop::WorkspaceLimit {
-            bound, requested, ..
-        }) => StageFailure::Limit(LimitExceeded::new(
-            fsl_foundation::Setting::I2ReadStorageBytes,
-            bound,
-            match requested {
-                Needed::Exact(amount) | Needed::AtLeast(amount) => u128::from(amount),
-                Needed::Unrepresentable => u128::MAX,
-            },
-        )),
-        Stop::ValueLimit { .. } | Stop::Physical(_) | Stop::Semantic(_) => StageFailure::Fault(
-            InternalFault::new("I2", "the-bounded-strict-read-stopped"),
-        ),
-    }
+    StageFailure::Refused(V2ReadRefusal::Stopped(Box::new(stop)))
 }
 
 pub(crate) fn raw_source_ref(source: &CheckedSourceRef) -> Result<RawSourceRef, SourceMapDefect> {
@@ -671,16 +671,19 @@ fn refused(refusal: V2ReadRefusal) -> V2ReadOutcome {
 /// here rather than read from the bytes.
 /// `evidence` supplies selected domain package documents, admitted
 /// dependency packages and supported features. The caller supplies the
-/// package's expected library name from its manifest or import declaration.
+/// package's expected name and the resources shared by its strict read.
 pub fn read_checked_package_v2_at(
     bytes: &[u8],
     identity: LibraryName,
     artifact_identity: RawSourceRef,
     limits: V2ReadLimits,
     evidence: &CheckedPackageEvidence,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> V2ReadOutcome {
     #[cfg(any(test, feature = "test-support"))]
     STRICT_READ_COUNT.with(|count| count.set(count.get() + 1));
+    bounds.poll().map_err(stopped_stage_failure)?;
     if bytes.len() > fsl_package_base::internal::read_limit_values(&limits).0 {
         // No locus: the byte ceiling refuses before the artifact is decoded.
         return Err(StageFailure::Limit(LimitExceeded::new(
@@ -690,10 +693,7 @@ pub fn read_checked_package_v2_at(
             u128::try_from(bytes.len()).unwrap_or(u128::MAX),
         )));
     }
-    // The read's keys and source map are built under its own limits.
-    let (bounds, storage) = limits.execution_resources(&filament_exact::Cancel::new());
-    let (bounds, storage) = (&bounds, &storage);
-    match read_checked_package(bytes, limits.for_ir(), evidence) {
+    match read_checked_package_bounded(bytes, limits.for_ir(), evidence, bounds, storage) {
         CheckedPackageDispatchResult::AdmittedV2(package) => {
             if package.name() != identity.as_str() {
                 return refused(fsl_package_base::V2ReadRefusal::IdentityMismatch {
@@ -871,7 +871,16 @@ pub fn read_checked_package_v2(
             )));
         }
     };
-    read_checked_package_v2_at(bytes, identity, artifact_identity, limits, evidence)
+    let (bounds, storage) = limits.execution_resources(&filament_exact::Cancel::new());
+    read_checked_package_v2_at(
+        bytes,
+        identity,
+        artifact_identity,
+        limits,
+        evidence,
+        &bounds,
+        &storage,
+    )
 }
 
 #[cfg(any(test, feature = "test-support"))]

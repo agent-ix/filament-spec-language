@@ -3978,6 +3978,7 @@ fn s4_state_package_reads_back_through_i2() {
         .unwrap_or_else(|refusal| panic!("emission refused: {refusal:?}"));
     let library = LibraryName::new("fixture".to_owned()).unwrap();
     let mut admitted = fsl_package::AdmittedPackages::default();
+    let fixture = FixtureContext::new();
     let view = fsl_package::read_import_view(
         &first.package,
         &emission,
@@ -3986,6 +3987,8 @@ fn s4_state_package_reads_back_through_i2() {
         &mut admitted,
         fsl_package_base::V2ReadLimits::fixture(),
         EmitLimits::fixture(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .unwrap_or_else(|refusal| panic!("I2 read refused: {refusal:?}"));
     let _ = view;

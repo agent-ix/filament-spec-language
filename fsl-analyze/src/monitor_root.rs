@@ -324,7 +324,13 @@ pub fn emit_plan_root(
         &wire,
         request.limits.imports,
         request.limits.package.emit(),
-    )?;
+        request.bounds,
+        request.storage,
+    )
+    .map_err(|error| match error {
+        EmitRefusal::Stopped(stop) => PlanRootRefusal::Stopped(*stop),
+        other => PlanRootRefusal::Write(other),
+    })?;
     Ok(PlanRoot {
         plan,
         settings: request.settings.clone(),

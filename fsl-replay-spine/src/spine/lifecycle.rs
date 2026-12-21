@@ -4634,20 +4634,35 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
                         &mut self.admitted,
                         self.limits.imports,
                         &closure,
+                        self.bounds,
+                        self.storage,
                     )
                 })
                 .map_err(|refusal| {
-                unwind(
-                    &libraries,
-                    Box::new(CompileRefusal::Import {
-                        refusal: ImportRefusal::View {
-                            identity: done.identity.clone(),
-                            refusal: Box::new(refusal),
+                    use fsl_package_read::ImportViewRefusal;
+                    let refusal = match refusal {
+                        ImportViewRefusal::Read { package, refusal } => match *refusal {
+                            StageFailure::Refused(pkg::V2ReadRefusal::Stopped(stop)) => {
+                                return emit_refusal(pkg::EmitRefusal::Stopped(stop));
+                            }
+                            refusal => ImportViewRefusal::Read {
+                                package,
+                                refusal: Box::new(refusal),
+                            },
                         },
-                        region: at_import,
-                    }),
-                )
-            })?;
+                        refusal => refusal,
+                    };
+                    unwind(
+                        &libraries,
+                        Box::new(CompileRefusal::Import {
+                            refusal: ImportRefusal::View {
+                                identity: done.identity.clone(),
+                                refusal: Box::new(refusal),
+                            },
+                            region: at_import,
+                        }),
+                    )
+                })?;
             let library = Arc::new(ResolvedLibrary {
                 package: Arc::new(package),
                 view,

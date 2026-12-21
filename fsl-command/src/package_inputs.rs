@@ -449,12 +449,22 @@ fn formal_identity(path: &Path) -> Result<filament_contract_model::SourceIdentit
 
 /// The refusal a failed stage becomes.
 fn refusal(failure: spine::FrontEndFailure) -> Error {
+    use fsl_semantics::model::intake::{UnitIntakeCause, UnitIntakeRefusal};
+
     match failure {
         fsl_foundation::diagnostic::StageFailure::Cancelled(cause) => {
             Error::Stopped(filament_exact::Stop::Cancelled { cause })
         }
         failure => match spine::refusal_or_fault(failure) {
             Ok(refusal) => match *refusal {
+                spine::CompileRefusal::Intake {
+                    refusal:
+                        UnitIntakeRefusal {
+                            cause: UnitIntakeCause::Stopped(stop),
+                            ..
+                        },
+                    ..
+                } => Error::Stopped(stop),
                 spine::CompileRefusal::Emit(fsl_package::EmitRefusal::Stopped(stop), _) => {
                     Error::Stopped(*stop)
                 }

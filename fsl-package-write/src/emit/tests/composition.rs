@@ -121,6 +121,7 @@ fn dependency_source(identity: &str, unit: &str, dependencies: &[&Dependency]) -
     );
     let emission = emit_checked(&package).expect("the dependency emits");
     let identity = LibraryName::new(identity).expect("a library identity");
+    let (bounds, storage) = execution();
     let view = crate::read_import_view(
         &package,
         &emission,
@@ -129,6 +130,8 @@ fn dependency_source(identity: &str, unit: &str, dependencies: &[&Dependency]) -
         &mut crate::read::AdmittedPackages::default(),
         crate::V2ReadLimits::fixture(),
         crate::EmitLimits::fixture(),
+        &bounds,
+        &storage,
     )
     .expect("the dependency import view is admitted");
     Dependency {
@@ -360,6 +363,7 @@ fn public_reader_admits_root_with_provided_closure_evidence() {
     let models = crate::emit::tests::model_input([bytes.as_slice()]).expect("the model package");
     let closure = crate::provide_closure(&package, crate::EmitLimits::fixture())
         .expect("the producer supplies root admission evidence and dependencies");
+    let (bounds, storage) = execution();
 
     fsl_package_read::read_import_view(
         emission.package(),
@@ -369,6 +373,8 @@ fn public_reader_admits_root_with_provided_closure_evidence() {
         &mut fsl_package_read::AdmittedPackages::default(),
         crate::V2ReadLimits::fixture(),
         &closure,
+        &bounds,
+        &storage,
     )
     .expect("the public byte reader admits the root and its closure");
 }
@@ -699,6 +705,7 @@ fn a_composition_over_dependency_components_is_emitted_and_admitted() {
     }));
     let bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
     let models = crate::emit::tests::model_input([bytes.as_slice()]).expect("the model package");
+    let (bounds, storage) = execution();
     crate::read_import_view(
         &package,
         &emission,
@@ -707,6 +714,8 @@ fn a_composition_over_dependency_components_is_emitted_and_admitted() {
         &mut crate::read::AdmittedPackages::default(),
         crate::V2ReadLimits::fixture(),
         crate::EmitLimits::fixture(),
+        &bounds,
+        &storage,
     )
     .expect("IR admits the composition against its component packages");
 }
@@ -720,6 +729,7 @@ fn an_admitted_dependency_is_not_emitted_again_for_a_later_closure_read() {
     let models = crate::emit::tests::model_input([bytes.as_slice()]).expect("the model package");
     let mut admitted = crate::read::AdmittedPackages::default();
 
+    let (bounds, storage) = execution();
     for dependency in [&world.producer, &world.consumer] {
         let emission = emit_checked(&dependency.package).expect("the dependency emits");
         crate::read_import_view(
@@ -730,6 +740,8 @@ fn an_admitted_dependency_is_not_emitted_again_for_a_later_closure_read() {
             &mut admitted,
             crate::V2ReadLimits::fixture(),
             crate::EmitLimits::fixture(),
+            &bounds,
+            &storage,
         )
         .expect("the dependency is admitted into the shared cache");
     }
@@ -743,6 +755,8 @@ fn an_admitted_dependency_is_not_emitted_again_for_a_later_closure_read() {
         &mut admitted,
         crate::V2ReadLimits::fixture(),
         crate::EmitLimits::new(0),
+        &bounds,
+        &storage,
     )
     .expect("cached dependencies need no second emission");
 }
@@ -792,6 +806,7 @@ fn a_selected_composition_profile_is_retained_in_the_body_and_lock() {
     })));
     let bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
     let models = crate::emit::tests::model_input([bytes.as_slice()]).expect("the model package");
+    let (bounds, storage) = execution();
     crate::read_import_view(
         &package,
         &emission,
@@ -800,6 +815,8 @@ fn a_selected_composition_profile_is_retained_in_the_body_and_lock() {
         &mut crate::read::AdmittedPackages::default(),
         crate::V2ReadLimits::fixture(),
         crate::EmitLimits::fixture(),
+        &bounds,
+        &storage,
     )
     .expect("strict admission retains the selected body and lock binding");
 }
@@ -1611,6 +1628,7 @@ fn a_transitive_component_operand_uses_a_local_index() {
     let model_bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
     let models =
         crate::emit::tests::model_input([model_bytes.as_slice()]).expect("the model package");
+    let (bounds, storage) = execution();
     crate::read_import_view(
         &package,
         &emission,
@@ -1619,6 +1637,8 @@ fn a_transitive_component_operand_uses_a_local_index() {
         &mut crate::read::AdmittedPackages::default(),
         crate::V2ReadLimits::fixture(),
         crate::EmitLimits::fixture(),
+        &bounds,
+        &storage,
     )
     .expect("the package with a transitive component operand is admitted");
     let composition = nodes
@@ -1843,6 +1863,7 @@ fn mixed_closure_refuses_an_active_dependency_before_reading_bytes() {
         package.evidence().clone(),
     );
     let before = crate::read::strict_read_count();
+    let (bounds, storage) = execution();
     let result = fsl_package_read::read_import_view(
         package.package(),
         package.artifact_identity().clone(),
@@ -1851,6 +1872,8 @@ fn mixed_closure_refuses_an_active_dependency_before_reading_bytes() {
         &mut fsl_package_read::AdmittedPackages::default(),
         crate::V2ReadLimits::fixture(),
         &closure,
+        &bounds,
+        &storage,
     );
     assert!(matches!(
         result,
@@ -1880,6 +1903,7 @@ fn a_diamond_reads_each_completed_dependency_once() {
     let models = crate::emit::tests::model_input([bytes.as_slice()]).expect("the model package");
     let mut admitted = crate::read::AdmittedPackages::default();
     let before = crate::read::strict_read_count();
+    let (bounds, storage) = execution();
     crate::read_import_view(
         &root.package,
         &emission,
@@ -1888,6 +1912,8 @@ fn a_diamond_reads_each_completed_dependency_once() {
         &mut admitted,
         crate::V2ReadLimits::fixture(),
         crate::EmitLimits::fixture(),
+        &bounds,
+        &storage,
     )
     .expect("the full diamond admits");
     assert!(admitted.package(&shared.identity).is_some());

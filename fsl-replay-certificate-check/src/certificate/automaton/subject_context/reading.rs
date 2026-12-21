@@ -136,13 +136,18 @@ pub(crate) fn over_for_run(
         library.clone(),
         simulation.packages,
         &mut admitted,
-        simulation.limits.emit.read_limits().with_storage(0),
+        simulation.limits.emit.read_limits(),
         &provision.closure,
+        exec.bounds(),
+        exec.builder(),
     )
     .map_err(|error| match error {
         fsl_package_read::ImportViewRefusal::Read { refusal, .. } => match *refusal {
             StageFailure::Limit(limit) | StageFailure::LimitWithPayload(limit, _) => {
                 ClauseRootRefusal::Limit(limit)
+            }
+            StageFailure::Refused(fsl_package_base::V2ReadRefusal::Stopped(stop)) => {
+                ClauseRootRefusal::Stopped(*stop)
             }
             other => ClauseRootRefusal::Package(format!("{other:?}")),
         },

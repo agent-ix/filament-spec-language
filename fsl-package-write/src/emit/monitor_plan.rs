@@ -354,6 +354,7 @@ fn formula_nodes(
 /// fact rows, temporal binding rows, omissions) is carried onto the returned
 /// emission, re-keyed to the nodes this writer renames, so a consumer of the
 /// plan root never rebuilds or re-acquires them.
+#[allow(clippy::too_many_arguments, reason = "The emitter and strict reader share the caller's execution resources.")]
 pub fn emit_monitor_plan_over(
     retained: &Emission,
     identity: fsl_semantics::library::LibraryName,
@@ -361,6 +362,8 @@ pub fn emit_monitor_plan_over(
     plan: &MonitorPlanWire<'_>,
     limits: fsl_package_base::V2ReadLimits,
     emit: crate::checked::EmitLimits,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Emission, EmitRefusal> {
     let read = crate::read::read_checked_package_v2_at(
         fsl_package_base::EmittedPackage::bytes(fsl_package_base::Emission::package(retained)),
@@ -368,10 +371,15 @@ pub fn emit_monitor_plan_over(
         fsl_package_base::Emission::artifact_identity(retained).clone(),
         limits,
         evidence,
+        bounds,
+        storage,
     )
     .map_err(|failure| {
         use fsl_foundation::diagnostic::StageFailure;
         match failure {
+            StageFailure::Refused(fsl_package_base::V2ReadRefusal::Stopped(stop)) => {
+                fsl_package_base::EmitRefusal::Stopped(stop)
+            }
             // The reader's own refusal of the producer's base package
             // (QSL-1822): a typed refusal, not a broken invariant.
             StageFailure::Refused(read) => {

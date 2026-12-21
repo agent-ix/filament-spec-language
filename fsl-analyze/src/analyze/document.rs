@@ -8581,8 +8581,60 @@ mod verdict_locus_tests;
 #[cfg(test)]
 mod funded_projection_error_tests {
     use super::*;
+    use filament_exact::{Needed, PhysicalStop, Stop, StorageClass};
     use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-621-AC-37")]
+    fn graph_stop_projection_preserves_the_original_builder_stop_and_disposition() {
+        let route_root = crate::test_context::TestRoot::new();
+        let ordinary = route_root.exec();
+        let exec = fsl_replay_spine::route::route_ctx(
+            ordinary.bounds(),
+            filament_eval::StorageLimits {
+                builder_bytes: 0,
+                ..filament_eval::StorageLimits::default()
+            },
+        );
+        let unavailable = super::super::GraphUnavailable::EmitRefused(Box::new(
+            fsl_package_base::EmitRefusal::OutputLimit(fsl_foundation::diagnostic::LimitExceeded::new(
+                fsl_foundation::Setting::EmitOutputBytes,
+                0,
+                1,
+            )),
+        ));
+        let mut record = unavailable_graph_record(RequestIndex::new(3), &unavailable)
+            .expect("bounded emission establishes an unavailable-graph disposition");
+        let original_category = record.value().category();
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 });
+        let error = unavailable_graph_item(
+            &mut record,
+            Value::String("claim".into()),
+            &exec,
+            &mut owner,
+        )
+        .expect_err("zero builder capacity cannot retain the incomplete cause");
+        let AnalyzeDocumentError::CauseCodec(fsl_replay::CauseCodecError::Stopped(stop)) = &error
+        else {
+            panic!("projection preserves the original kernel stop: {error:?}");
+        };
+        let Stop::Physical(PhysicalStop::WorkspaceLimit {
+            class: StorageClass::Builder,
+            bound: 0,
+            requested: Needed::Exact(requested),
+        }) = stop
+        else {
+            panic!("the item retains its exact builder refusal: {stop:?}");
+        };
+        assert!(*requested > 0);
+        assert_eq!(stop, &exec.builder().reserve(*requested).unwrap_err());
+        assert_eq!(exec.builder().live(), 0);
+        assert_eq!(record.request_index(), RequestIndex::new(3));
+        assert!(record.backend().is_none());
+        assert!(record.settled_by_disposition());
+        assert_eq!(record.value().category(), original_category);
+    }
 
     #[test]
     #[trace("FR-621-AC-37")]
@@ -8596,9 +8648,7 @@ mod funded_projection_error_tests {
         )
         .expect("the native unavailable-graph disposition is well formed");
         let original_category = record.value().category();
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            projected_nodes: 100,
-        });
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 });
         let item = unavailable_graph_item(
             &mut record,
             Value::String("claim".into()),
@@ -8607,7 +8657,7 @@ mod funded_projection_error_tests {
         )
         .expect("the declared sufficient owner admits the same native projection");
         assert_eq!(item["request_index"], 3);
-        assert!(owner.projected_nodes() > 0);
+        assert_eq!(owner.projected_nodes(), 0);
         assert_eq!(item["accounting"]["request_index"], 3);
         assert_eq!(item["record"]["settled_by"], "disposition");
         assert!(record.settled_by_disposition());
