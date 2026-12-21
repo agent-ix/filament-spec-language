@@ -35,7 +35,6 @@ use crate::{
     InspectFailure, NodeSelector, RenderCause, RenderForm, RenderSources, Rendered,
     View,
 };
-use crate::render::RenderError;
 
 /// The wire identity of the format a `view-request/1` document asks for.
 pub(crate) const REQUEST_FORMAT: &str = "view-request/1";
@@ -324,7 +323,7 @@ impl From<StageFailure<QueryCause>> for QueryFailure {
 fn inspect_failure(failure: InspectFailure<InspectCause>) -> QueryFailure {
     match failure {
         InspectFailure::Stage(failure) => QueryFailure::Stage(lift(failure, QueryCause::Inspect)),
-        InspectFailure::Stop(stop) => QueryFailure::Stop(stop),
+        InspectFailure::Stopped(stop) => QueryFailure::Stop(stop),
     }
 }
 
@@ -471,10 +470,10 @@ where
     let omitted = budget.into_omitted();
     let rendered = match render_view(&view, options.form, sources, render_limits, bounds, storage) {
         Ok(rendered) => rendered.into_value(),
-        Err(RenderError::Failure(failure)) => {
+        Err(InspectFailure::Stage(failure)) => {
             return Err(QueryFailure::Stage(lift(failure, QueryCause::Render)));
         }
-        Err(RenderError::Stopped(stop)) => return Err(QueryFailure::Stop(stop)),
+        Err(InspectFailure::Stopped(stop)) => return Err(QueryFailure::Stop(stop)),
     };
     Ok(Staged::new(ViewResult {
         complete: omitted.is_empty(),
@@ -515,8 +514,6 @@ impl ViewRequestCause {
 /// Why a `view-request/1` document is not a query.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ViewDocumentError {
-    /// The bounded checked identity projection stopped.
-    Stopped(Stop),
     /// The document is not a well-formed `view-request/1`.
     Malformed {
         /// The JSON Pointer of the member, empty for the document.
@@ -726,9 +723,9 @@ impl ViewDocument {
         emission: &'a Emission,
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
-    ) -> Result<BoundQuery<'a>, ViewDocumentError> {
+    ) -> Result<BoundQuery<'a>, InspectFailure<ViewDocumentError>> {
         if let Some(cause) = unsupported_form(self.view.name(), self.options.form) {
-            return Err(ViewDocumentError::Render(cause));
+            return Err(StageFailure::Refused(ViewDocumentError::Render(cause)).into());
         }
         let unknown = |member: &'static str, value: &Value| ViewDocumentError::Invalid {
             cause: ViewRequestCause::UnknownViewSubject,
@@ -736,12 +733,12 @@ impl ViewDocument {
             value: value.clone(),
         };
         if self.package != json!(package_id) {
-            return Err(unknown("/package", &self.package));
+            return Err(StageFailure::Refused(unknown("/package", &self.package)).into());
         }
         let subject = match self.view {
             DocumentView::Package => {
                 if self.subject != self.package {
-                    return Err(unknown("/subject", &self.subject));
+                    return Err(StageFailure::Refused(unknown("/subject", &self.subject)).into());
                 }
                 QuerySubject::Package { package, emission }
             }
@@ -749,15 +746,13 @@ impl ViewDocument {
                 let wanted = self.subject.as_str().unwrap_or_default();
                 let mut found = None;
                 for node in package.checker_record().semantic_graph().nodes() {
-                    if bounded_node_text(&node.key(), bounds, storage)
-                        .map_err(ViewDocumentError::Stopped)?
-                        == wanted
-                    {
+                    if bounded_node_text(&node.key(), bounds, storage)? == wanted {
                         found = Some(node);
                         break;
                     }
                 }
-                let node = found.ok_or_else(|| unknown("/subject", &self.subject))?;
+                let node = found
+                    .ok_or_else(|| StageFailure::Refused(unknown("/subject", &self.subject)))?;
                 match view {
                     DocumentView::Node => QuerySubject::Node {
                         package,
@@ -765,11 +760,12 @@ impl ViewDocument {
                         root: NodeSelector::Node(node.key()),
                     },
                     _ => {
-                        return Err(ViewDocumentError::Incompatible(
+                        return Err(StageFailure::Refused(ViewDocumentError::Incompatible(
                             InspectCause::IncompatibleSelection {
                                 selector: view.name().to_owned(),
                             },
                         ))
+                        .into())
                     }
                 }
             }

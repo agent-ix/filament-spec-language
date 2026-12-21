@@ -145,7 +145,7 @@ fn public_compile_strictly_reads_derived_state_conjunctions() {
 
     let model_bytes = std::fs::read(directory.path().join("switch.semantic-ir.json"))
         .expect("read the exact model document used by compilation");
-    let model_documents = fsl_model_intake::package_input([model_bytes.as_slice()])
+    let model_documents = crate::fixture_package_input([model_bytes.as_slice()])
         .expect("the public compiler's model input is admissible");
     let admitted = fsl_package::admit_checked_package(
         outcome.package_bytes(),

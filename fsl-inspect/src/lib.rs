@@ -9,7 +9,7 @@
 use alloc::{string::String, vec::Vec};
 use core::fmt;
 use filament_contract_model::CheckedNodeId;
-use filament_exact::{Cancel, NodeKey, Stop};
+use filament_exact::{Cancel, NodeKey};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
 use filament_semantic_value::provenance::OccurrenceKey;
 #[cfg(test)]
@@ -97,14 +97,13 @@ pub enum InspectCause {
     },
 }
 
-/// Inspection failure with bounded identity projection stops kept distinct
-/// from typed selection refusals and entry limits.
+/// An inspection refusal or a bounded operation stop.
 #[derive(Debug)]
-pub enum InspectFailure<C> {
-    /// A selection refusal, cancellation, or inspection entry limit.
+pub enum InspectFailure<C = InspectCause> {
+    /// The inspection stage refused or reached its entry limit.
     Stage(StageFailure<C>),
-    /// A bounded node or occurrence wire-text projection stopped.
-    Stop(Stop),
+    /// A bounded identity or value operation stopped.
+    Stopped(filament_exact::Stop),
 }
 
 impl<C> From<StageFailure<C>> for InspectFailure<C> {
@@ -113,10 +112,18 @@ impl<C> From<StageFailure<C>> for InspectFailure<C> {
     }
 }
 
-impl<C> From<Stop> for InspectFailure<C> {
-    fn from(stop: Stop) -> Self {
-        Self::Stop(stop)
+impl<C> From<filament_exact::Stop> for InspectFailure<C> {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Stopped(stop)
     }
+}
+
+pub(crate) fn node_selector_text(
+    key: &NodeKey,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<String, filament_exact::Stop> {
+    Ok(fsl_foundation::node_wire::node_key_to_text(key, bounds, storage)?.as_str().into())
 }
 
 impl CatalogCoded for InspectCause {
@@ -247,9 +254,7 @@ pub(crate) use result_views::{
 mod fault;
 mod render;
 pub(crate) use render::render_view;
-pub use render::{
-    render_outcome, stage_word, RenderCause, RenderError, RenderForm, RenderSources, Rendered,
-};
+pub use render::{render_outcome, stage_word, RenderCause, RenderForm, RenderSources, Rendered};
 
 /// Inspect a checked package, using the package's typed emission metadata.
 #[cfg(test)]
@@ -258,17 +263,11 @@ pub(crate) fn inspect_package<'a>(
     emission: &'a Emission,
     limits: InspectLimits,
     cancel: &Cancel,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<Staged<View<'a>>, InspectFailure<InspectCause>> {
     let mut budget = EntryBudget::new(limits);
-    let bounds = filament_exact::Bounds::new(
-        filament_exact::ValueLimits::default(),
-        cancel.clone(),
-    );
-    let storage = filament_exact::StorageBudget::new(
-        filament_exact::StorageClass::Builder,
-        u64::MAX,
-    );
-    package_view(package, emission, &mut budget, cancel, &bounds, &storage)
+    package_view(package, emission, &mut budget, cancel, bounds, storage)
         .map(|view| Staged::new(View::Package(view)))
 }
 
@@ -301,15 +300,10 @@ pub(crate) fn package_view<'a>(
     }
     let mut exports = Vec::new();
     for node in graph.semantic_graph().nodes() {
+        let node_text = node_selector_text(&node.key(), bounds, storage)?;
         if node.declaration().is_some()
-            && budget.admit_projected(cancel, || {
-                Ok(OmittedEntry::named(
-                    "node",
-                    fsl_foundation::identity_text::node_text(
-                        node.key(),
-                        &fsl_foundation::identity_text::WireLimits::new(bounds, storage),
-                    )?,
-                ))
+            && budget.admit(cancel, || {
+                OmittedEntry::named("node", node_text)
             })?
         {
             exports.push(node);
@@ -317,12 +311,8 @@ pub(crate) fn package_view<'a>(
     }
     let mut requirements = Vec::new();
     for (key, record) in graph.requirements() {
-        if budget.admit_projected(cancel, || {
-            Ok(OmittedEntry::named(
-                "requirement",
-                occurrence_text(key, bounds, storage)?,
-            ))
-        })? {
+        let key_text = key.render(bounds, storage)?;
+        if budget.admit(cancel, || OmittedEntry::named("requirement", key_text))? {
             requirements.push((key, record));
         }
     }
@@ -351,17 +341,11 @@ pub(crate) fn inspect_node<'a>(
     selector: &NodeSelector,
     limits: InspectLimits,
     cancel: &Cancel,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<Staged<View<'a>>, InspectFailure<InspectCause>> {
     let mut budget = EntryBudget::new(limits);
-    let bounds = filament_exact::Bounds::new(
-        filament_exact::ValueLimits::default(),
-        cancel.clone(),
-    );
-    let storage = filament_exact::StorageBudget::new(
-        filament_exact::StorageClass::Builder,
-        u64::MAX,
-    );
-    node_view(package, emission, selector, &mut budget, cancel, &bounds, &storage)
+    node_view(package, emission, selector, &mut budget, cancel, bounds, storage)
         .map(|view| Staged::new(View::Node(view)))
 }
 
@@ -375,20 +359,12 @@ fn take_occurrence<'a>(
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<Option<OccurrenceView<'a>>, InspectFailure<InspectCause>> {
-    let kept = budget.admit_projected(cancel, || {
-        Ok(OmittedEntry::named(
-            "occurrence",
-            occurrence_text(key, bounds, storage)?,
-        ))
-    })?;
+    let key_text = key.render(bounds, storage)?;
+    let kept = budget.admit(cancel, || OmittedEntry::named("occurrence", key_text))?;
     let mut kept_regions = 0;
     for region in regions {
-        let admitted = budget.admit_projected(cancel, || {
-            Ok(OmittedEntry::Region {
-                occurrence: occurrence_text(key, bounds, storage)?,
-                region: region.clone(),
-            })
-        })?;
+        let omitted = OmittedEntry::region(key, region, bounds, storage)?;
+        let admitted = budget.admit(cancel, || omitted)?;
         if kept && admitted {
             kept_regions += 1;
         }
@@ -438,49 +414,43 @@ fn node_view_with_source_map<'a>(
         NodeSelector::Node(key) => (key, None),
         NodeSelector::Occurrence(key) => (key.node(), Some(key)),
     };
-    let mut matching_node = None;
-    for candidate in graph.semantic_graph().nodes() {
-        bounds.poll()?;
-        if candidate.key() == node_key {
-            matching_node = Some(candidate);
-            break;
-        }
-    }
-    let Some(node) = matching_node else {
+    let node_text = node_selector_text(node_key, bounds, storage)?;
+    let owned_node = fsl_foundation::node_wire::node_key_from_view(
+        node_key.view(),
+        bounds,
+        storage,
+    )?;
+    let Some(node) = graph.semantic_graph().node(owned_node) else {
         return Err(StageFailure::Refused(InspectCause::UnknownNode {
-            selector: node_text(node_key, bounds, storage)?,
-        })
-        .into());
+            selector: node_text,
+        }).into());
     };
-    let mut omitted = false;
-    for candidate in emission.omitted() {
-        if id_names_key(&candidate.node, node_key, bounds, storage)? {
-            omitted = true;
+    let mut omitted_match = false;
+    for omitted in emission.omitted() {
+        if id_names_key(&omitted.node, node_key, bounds, storage)? {
+            omitted_match = true;
             break;
         }
     }
-    if omitted {
+    if omitted_match {
         return Err(StageFailure::Refused(InspectCause::SourceCorrespondence {
-            selector: node_text(node_key, bounds, storage)?,
-        })
-        .into());
+            selector: node_text.clone(),
+        }).into());
     }
     let mut occurrences = Vec::new();
     match selected_occurrence {
         Some(key) => match source_map.regions(key) {
             Some(regions) => {
-                occurrences.extend(take_occurrence(
-                    key, regions, budget, cancel, bounds, storage,
-                )?);
+                occurrences.extend(take_occurrence(key, regions, budget, cancel, bounds, storage)?);
             }
             None => {
                 let cause = if source_map.occurrences(node_key).next().is_some() {
                     InspectCause::UnknownOccurrence {
-                        selector: occurrence_text(key, bounds, storage)?,
+                        selector: key.render(bounds, storage)?,
                     }
                 } else {
                     InspectCause::SourceCorrespondence {
-                        selector: occurrence_text(key, bounds, storage)?,
+                        selector: key.render(bounds, storage)?,
                     }
                 };
                 return Err(StageFailure::Refused(cause).into());
@@ -490,15 +460,12 @@ fn node_view_with_source_map<'a>(
             let mut found = false;
             for (key, regions) in source_map.occurrences(node_key) {
                 found = true;
-                occurrences.extend(take_occurrence(
-                    key, regions, budget, cancel, bounds, storage,
-                )?);
+                occurrences.extend(take_occurrence(key, regions, budget, cancel, bounds, storage)?);
             }
             if !found {
                 return Err(StageFailure::Refused(InspectCause::SourceCorrespondence {
-                    selector: node_text(node_key, bounds, storage)?,
-                })
-                .into());
+                    selector: node_text,
+                }).into());
             }
         }
     }
@@ -508,13 +475,9 @@ fn node_view_with_source_map<'a>(
         .collect::<alloc::collections::BTreeSet<_>>();
     let mut requirements = Vec::new();
     for (key, record) in graph.requirements() {
+        let key_text = key.render(bounds, storage)?;
         if selected.contains(key)
-            && budget.admit_uncharged_projected(|| {
-                Ok(OmittedEntry::named(
-                    "requirement",
-                    occurrence_text(key, bounds, storage)?,
-                ))
-            })?
+            && budget.admit_uncharged(|| OmittedEntry::named("requirement", key_text))
         {
             requirements.push((key, record));
         }
@@ -532,51 +495,6 @@ pub(crate) fn check_cancel<C>(cancel: &Cancel) -> Result<(), StageFailure<C>> {
     } else {
         Ok(())
     }
-}
-
-fn node_text(
-    key: &NodeKey,
-    bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
-) -> Result<String, Stop> {
-    fsl_foundation::identity_text::node_text(
-        key,
-        &fsl_foundation::identity_text::WireLimits::new(bounds, storage),
-    )
-}
-
-fn occurrence_text(
-    key: &OccurrenceKey,
-    bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
-) -> Result<String, Stop> {
-    use core::fmt::Write;
-
-    let node = node_text(key.node(), bounds, storage)?;
-    let role = key.origin().role().as_str();
-    let ordinal = key.origin().ordinal();
-    let capacity = node.len().saturating_add(role.len()).saturating_add(64);
-    bounds.poll()?;
-    let _lease = storage.reserve(capacity as u128)?;
-    let mut text = String::new();
-    text.try_reserve_exact(capacity).map_err(|_| {
-        Stop::Physical(filament_exact::PhysicalStop::Allocation {
-            requested_bytes: capacity,
-        })
-    })?;
-    write!(
-        &mut text,
-        "{}:{node}{}:{role}#{ordinal}",
-        node.len(),
-        role.len(),
-    )
-    .map_err(|_| {
-        Stop::Physical(filament_exact::PhysicalStop::Capacity {
-            requested: filament_exact::Needed::Unrepresentable,
-        })
-    })?;
-    bounds.poll()?;
-    Ok(text)
 }
 
 /// The cumulative entry budget of one view. It always enforces the resource
@@ -660,32 +578,6 @@ impl EntryBudget {
         }
     }
 
-    pub(crate) fn admit_projected<C>(
-        &mut self,
-        cancel: &Cancel,
-        omit: impl FnOnce() -> Result<OmittedEntry, Stop>,
-    ) -> Result<bool, InspectFailure<C>> {
-        self.charge(cancel)?;
-        self.admit_uncharged_projected(omit).map_err(Into::into)
-    }
-
-    pub(crate) fn admit_uncharged_projected(
-        &mut self,
-        omit: impl FnOnce() -> Result<OmittedEntry, Stop>,
-    ) -> Result<bool, Stop> {
-        match &mut self.frontier {
-            None => Ok(true),
-            Some(frontier) if frontier.kept < frontier.bound => {
-                frontier.kept += 1;
-                Ok(true)
-            }
-            Some(frontier) => {
-                frontier.omitted.push(omit()?);
-                Ok(false)
-            }
-        }
-    }
-
     /// The entries the bound left out, in the order they were met.
     pub(crate) fn into_omitted(self) -> Vec<OmittedEntry> {
         self.frontier
@@ -713,7 +605,7 @@ fn id_names_key(
     key: &NodeKey,
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
-) -> Result<bool, Stop> {
+) -> Result<bool, filament_exact::Stop> {
     match fsl_package_base::wire_id::structural_key(id, bounds, storage) {
         Ok(named) => Ok(named == *key),
         Err(fsl_package_base::wire_id::WireIdError::Stopped(stop)) => Err(stop),
@@ -732,15 +624,6 @@ pub(crate) mod tests {
     use fsl_foundation::{diagnostic::StageFailure, setting::Setting};
     use fsl_semantics::check::PackageDeclarations;
     use ix_trace_rs::trace;
-
-    fn wire_context(
-        cancel: &Cancel,
-    ) -> (filament_exact::Bounds, filament_exact::StorageBudget) {
-        (
-            filament_exact::Bounds::new(filament_exact::ValueLimits::default(), cancel.clone()),
-            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, u64::MAX),
-        )
-    }
 
     fn fixture_node(name: &str) -> NodeKey {
         NodeKey::new(
@@ -847,7 +730,7 @@ pub(crate) mod tests {
                 },
                 &Cancel::new(),
             ),
-            Err(super::InspectFailure::Stage(StageFailure::Limit(limit)))
+            Err(StageFailure::Limit(limit))
                 if limit.setting() == Setting::InspectMaxViewEntries
                     && limit.configured_bound() == selected_entries - 1
                     && limit.actual() == u128::from(selected_entries)
@@ -914,7 +797,7 @@ pub(crate) mod tests {
                 },
                 &Cancel::new(),
             ),
-            Err(super::InspectFailure::Stage(StageFailure::Limit(limit)))
+            Err(StageFailure::Limit(limit))
                 if limit.setting() == Setting::InspectMaxViewEntries
                     && limit.actual() == u128::from(selected_entries)
         ));
@@ -929,8 +812,8 @@ pub(crate) mod tests {
         )
         .expect_err("unknown checked identity refuses");
         assert!(
-            matches!(refusal, super::InspectFailure::Stage(StageFailure::Refused(InspectCause::UnknownNode { selector }))
-            if !selector.is_empty())
+            matches!(refusal, StageFailure::Refused(InspectCause::UnknownNode { selector })
+            if selector == absent.to_string())
         );
 
         let absent_occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
@@ -947,7 +830,7 @@ pub(crate) mod tests {
         .expect_err("absent occurrence on a known node refuses separately");
         assert!(matches!(
             refusal,
-            super::InspectFailure::Stage(StageFailure::Refused(InspectCause::UnknownOccurrence { .. }))
+            StageFailure::Refused(InspectCause::UnknownOccurrence { .. })
         ));
     }
 
@@ -989,17 +872,13 @@ pub(crate) mod tests {
         .expect("the synthetic source map has distinct occurrences");
 
         let mut budget = EntryBudget::new(InspectLimits::default());
-        let cancel = Cancel::new();
-        let (bounds, storage) = wire_context(&cancel);
         let all = node_view_with_source_map(
             &package,
             &emission,
             &source_map,
             &NodeSelector::Node(node_key.clone()),
             &mut budget,
-            &cancel,
-            &bounds,
-            &storage,
+            &Cancel::new(),
         )
         .expect("node selection is inspectable");
         assert_eq!(all.occurrences.len(), 2);
@@ -1009,17 +888,13 @@ pub(crate) mod tests {
         assert_eq!(all.occurrences[1].regions, second_regions.as_slice());
 
         let mut budget = EntryBudget::new(InspectLimits::default());
-        let cancel = Cancel::new();
-        let (bounds, storage) = wire_context(&cancel);
         let one = node_view_with_source_map(
             &package,
             &emission,
             &source_map,
             &NodeSelector::Occurrence(first.clone()),
             &mut budget,
-            &cancel,
-            &bounds,
-            &storage,
+            &Cancel::new(),
         )
         .expect("occurrence selection is inspectable");
         assert_eq!(one.occurrences.len(), 1);
@@ -1037,8 +912,6 @@ pub(crate) mod tests {
             ),
         ] {
             let mut budget = EntryBudget::new(InspectLimits::default());
-            let cancel = Cancel::new();
-            let (bounds, storage) = wire_context(&cancel);
             assert!(matches!(
                 node_view_with_source_map(
                     &package,
@@ -1046,13 +919,11 @@ pub(crate) mod tests {
                     &source_map,
                     &NodeSelector::Occurrence(absent),
                     &mut budget,
-                    &cancel,
-                    &bounds,
-                    &storage,
+                    &Cancel::new(),
                 ),
-                Err(super::InspectFailure::Stage(StageFailure::Refused(
+                Err(StageFailure::Refused(
                     InspectCause::UnknownOccurrence { .. }
-                )))
+                ))
             ));
         }
     }

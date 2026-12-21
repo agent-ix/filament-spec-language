@@ -28,7 +28,7 @@ fn staged_authority_matches_a_separate_direct_native_owner_call_in_complete_byte
     let descriptor = json!({"fixture":"plan-authority",
         "authority_limits":[maximum.max_input_bytes,maximum.max_output_bytes,maximum.max_depth,maximum.max_string_bytes,maximum.max_population_entries,maximum.max_positions,maximum.max_capture_bindings,maximum.max_required_sources,maximum.max_bundle_components,maximum.max_replacements,maximum.max_conflicts,maximum.max_lineage_children,maximum.max_visited_fields],
         "read_limits":[67108864,1000000,10000000,10000000,10000,1000000000],
-        "order_bytes":1048576,"budget":[100000000,100000000,100000000],"locus":[37,"fsl_authority_selection"],
+        "order_bytes":1048576,"locus":[37,"fsl_authority_selection"],
         "program":"monitor.native","models":["model.json"],"progress":"progress.json","events":null,
         "source":["agent-ix","monitor-root"],"checked_source":["agent-ix","monitor-root"],
         "package":"fixture","clause":"C",
@@ -143,17 +143,14 @@ fn staged_authority_matches_a_separate_direct_native_owner_call_in_complete_byte
         &expected,
         compilation,
         &fsl_replay::Cancel::new(),
-        |execution, native, budget| {
+        |execution, native, _budget| {
             let native = native.expect("the actual native authority result is alive");
             let admitted = native
                 .as_ref()
                 .expect("the positive component is actually admitted");
-            let budget = budget.expect("the original paid ledger is alive");
             let original_order = admitted.admitted_order().as_ptr();
             let original_progress = admitted.progress().bytes().as_ptr();
             let original_association = admitted.progress_context().as_ptr();
-            let original_charge = budget.consumed();
-            let original_read = budget.read_storage_consumed();
             let report = settle_execution(&vector, execution);
             assert_eq!(report.0.outcome, VectorOutcome::Passed);
             // These real owner borrows remain usable after full comparison and
@@ -165,8 +162,6 @@ fn staged_authority_matches_a_separate_direct_native_owner_call_in_complete_byte
                 admitted.checked_tick_period().unwrap().numerator.as_ref(),
                 "2"
             );
-            assert_eq!(budget.consumed(), original_charge);
-            assert_eq!(budget.read_storage_consumed(), original_read);
             report
         },
     );
@@ -185,8 +180,6 @@ fn staged_authority_matches_a_separate_direct_native_owner_call_in_complete_byte
         "/payload/association_bytes",
         "/payload/original_source/identity",
         "/payload/checked_tick_period/numerator",
-        "/budget/consumed/work",
-        "/budget/read_storage_consumed",
     ] {
         let mut changed = value.clone();
         *changed.pointer_mut(pointer).unwrap() =
