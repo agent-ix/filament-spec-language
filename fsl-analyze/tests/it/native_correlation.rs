@@ -411,24 +411,28 @@ fn weak_correlation_routes<M: fill::Explored + Clone>(
     expected_actions: (bool, bool, bool),
 ) {
     fixture.with_routes(true, |source, package| {
+        let mut source_exec = crate::route::TestRoot::new().exec();
         let source = ProtocolSystem::new(
             ModelSystem::new(
                 source.model.simulation.clone(),
-                &mut crate::route::TestRoot::new().exec(),
+                &mut source_exec,
             )
             .expect("source model"),
             source,
             memory.clone(),
+            &mut source_exec,
         )
         .expect("source correlation supports this resolved memory model");
+        let mut package_exec = crate::route::TestRoot::new().exec();
         let package = ProtocolSystem::new_package(
             ModelSystem::new(
                 package.model.simulation.clone(),
-                &mut crate::route::TestRoot::new().exec(),
+                &mut package_exec,
             )
             .expect("package model"),
             package,
             memory,
+            &mut package_exec,
         )
         .expect("package correlation supports the source form");
         let workers = std::num::NonZeroUsize::new(1).expect("one worker");
@@ -445,10 +449,10 @@ fn weak_correlation_routes<M: fill::Explored + Clone>(
                 .expect("each source state has the same package state, queues and memory");
             assert_eq!(state.steps.len(), counterpart.steps.len());
             let (source_expansion, _) = source
-                .successors_bounded(&state.state)
+                .successors_bounded(&state.state, &mut source_exec)
                 .expect("source expansion");
             let (package_expansion, _) = package
-                .successors_bounded(&counterpart.state)
+                .successors_bounded(&counterpart.state, &mut package_exec)
                 .expect("package expansion");
             assert!(source
                 .model()

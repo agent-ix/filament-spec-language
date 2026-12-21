@@ -269,7 +269,12 @@ fn package_release_backing_admits_task_product_candidates() {
     );
 
     let model_bytes = crate::counter::document(false);
-    let packages = fsl_model_intake::package_input([model_bytes.as_slice()])
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let packages = fsl_model_intake::package_input(
+        [model_bytes.as_slice()],
+        fixture.bounds(),
+        fixture.storage(),
+    )
         .expect("the counter model package is admitted");
     let mut evidence = filament_contract_model::CheckedPackageEvidence::new();
     for feature in package["lock"]["required_features"]
@@ -294,12 +299,19 @@ fn package_release_backing_admits_task_product_candidates() {
         filament_contract_model::CheckedPackageV2ReadResult::Admitted(package) => package,
         other => panic!("the emitted package is admitted: {other:?}"),
     };
-    let mut budget = filament_contract_model::NativeJoinBudget::new(1 << 40, 1 << 24);
+    let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 24);
+    let mut budget = filament_contract_model::NativeJoinBudget::new(1 << 40, 1 << 24)
+        .with_execution(fixture.bounds(), &storage);
     let identity_bytes = std::fs::read(ws.path("handoff/identities.json")).expect("identity rows");
     let identity_rows = fsl_package::ReadIdentityRows::read(&identity_bytes, &checked, &mut budget)
         .expect("the package identity rows are admitted");
     let equality_bytes = std::fs::read(ws.path("handoff/equality.json")).expect("equality rows");
-    let equality_rows = fsl_package::ReadEqualityRows::read(&equality_bytes, &checked)
+    let equality_rows = fsl_package::ReadEqualityRows::read(
+        &equality_bytes,
+        &checked,
+        fixture.bounds(),
+        &storage,
+    )
         .expect("the package equality rows are admitted");
     let bare = fsl_package::BarePackage::new(&checked)
         .with_canonical_bytes(&bytes)
@@ -311,7 +323,8 @@ fn package_release_backing_admits_task_product_candidates() {
             &mut budget,
         )
         .expect("the package supply joins");
-    let admitted_claims = fsl_package::schedulability_roots(bare.package())
+    let admitted_claims = fsl_package::schedulability_roots(bare.package(), fixture.bounds(), &storage)
+        .expect("the schedulability roots fit the fixture bounds")
         .expect("the admitted package has schedulability roots");
     let release_claim = admitted_claims
         .iter()
@@ -394,7 +407,7 @@ fn package_release_backing_admits_task_product_candidates() {
             source_observation: None,
         },
         &capture,
-        &filament_exact::Cancel::new(),
+        fixture.bounds().cancel(),
     );
     let settled = match &result {
         Ok(run) => format!("settled exit={} items={:?}", run.exit_code, run.items),

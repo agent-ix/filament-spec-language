@@ -315,7 +315,7 @@ fn recording_payload_publication_preserves_original_rows_and_actual_recovery_sum
                     workflow_bindings: None,
                 },
                 budget,
-                cancel,
+                &mut crate::route::TestRoot::with_cancel(cancel).exec(),
                 NativeJoinLocus {
                     source: NativeJoinLocusSource::PreparationOutput(0),
                     form: "recording-publication-original-oracle",
@@ -386,7 +386,6 @@ fn recording_payload_publication_preserves_original_rows_and_actual_recovery_sum
             let run = crate::analyze_cli_support::analyze_under(
                 &path,
                 &[
-                    (fsl_foundation::Setting::I2WorkUnits, 1_000_000_000),
                     (fsl_foundation::Setting::I2NativeJoinStorage, 1_000_000_000),
                     (fsl_foundation::Setting::I2ReadStorageBytes, 1_000_000_000),
                 ],

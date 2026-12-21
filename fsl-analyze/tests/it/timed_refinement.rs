@@ -5,6 +5,7 @@
 
 mod false_claim;
 
+use crate::route::TestRoot;
 use filament_exact::{Cancel, Rational};
 use fsl_analyze::zone_check::{
     check_free_delay_refinement, check_timed_model, check_timed_refinement, TimedLivenessHalf,
@@ -22,7 +23,6 @@ use fsl_replay_base::test_support::prelude::*;
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::{ObligationReductions, Reductions};
 use ix_trace_rs::trace;
-use crate::route::TestRoot;
 
 use fsl_semantics::model::intake::meaning;
 use serde_json::{json, Value as Json};
@@ -79,7 +79,7 @@ fn steps(counterexample: &TemporalCounterexample) -> Vec<(String, Rational)> {
 
 /// EN-6's safety half of `world`'s one refinement.
 pub(crate) fn safety(world: &Refining) -> TimedSafetyOutcome<serde_json::Value> {
-    check_timed_refinement(safety_request(world), &Cancel::new())
+    check_timed_refinement(safety_request(world), &mut TestRoot::new().exec())
         .expect("EN-6 takes the refinement")
         .safety
 }
@@ -88,7 +88,6 @@ pub(crate) fn safety(world: &Refining) -> TimedSafetyOutcome<serde_json::Value> 
 pub(crate) fn replay_request<'w, 'r>(
     world: &'w Refining,
     abstract_initial: Vec<fsl_semantics::model::observation::DocumentRef>,
-    _cancel: &'r Cancel,
 ) -> fsl_replay::RefinementReplayRequest<'w, 'r> {
     fsl_replay::RefinementReplayRequest {
         subject: fsl_replay::SimulationCertificateRequest {
@@ -295,15 +294,16 @@ fn an_abstract_clock_guard_refutes_and_replays_the_exact_delay() {
         &mut exec,
     )
     .expect("the subjects open");
-    let timed_abstract = TimedSystem::new(&systems.abstract_system, refinement.abstract_model(), &exec)
-        .expect("the abstract model is timed");
+    let timed_abstract =
+        TimedSystem::new(&systems.abstract_system, refinement.abstract_model(), &exec)
+            .expect("the abstract model is timed");
     let abstract_steps = timed_abstract
         .guarded_steps(
             timed_abstract
                 .initial(&exec)
                 .expect("the fixture native initial domain constructs")[0]
                 .discrete(),
-                &mut exec,
+            &mut exec,
         )
         .expect("the abstract initial state expands");
     assert!(
@@ -422,7 +422,7 @@ fn timed_hidden_fair(guard: &str) -> Refining {
 #[test]
 fn the_liveness_half_of_a_timed_abstract_hidden_field_is_decided() {
     let world = timed_hidden_fair("self.x >= 1 ms");
-    let outcome = check_timed_refinement(safety_request(&world), &Cancel::new())
+    let outcome = check_timed_refinement(safety_request(&world), &mut TestRoot::new().exec())
         .expect("the safety half is decided");
     assert!(
         matches!(outcome.safety, TimedSafetyOutcome::Holds { .. }),
@@ -449,7 +449,7 @@ fn the_liveness_half_of_a_timed_abstract_hidden_field_is_decided() {
 #[test]
 fn a_violated_safety_half_is_reported_with_no_liveness_half() {
     let world = timed_hidden_fair("self.x >= 0 ms");
-    let outcome = check_timed_refinement(safety_request(&world), &Cancel::new())
+    let outcome = check_timed_refinement(safety_request(&world), &mut TestRoot::new().exec())
         .expect("the safety half is decided");
     let TimedSafetyOutcome::Violated { counterexample, .. } = outcome.safety else {
         panic!("the abstract clock guard refutes: {:?}", outcome.safety);
@@ -573,7 +573,7 @@ fn clock_reference_selectors_use_the_timed_profile_before_refinement_gates() {
     // refusal). The product of this fixture grows past any small zone budget,
     // so a low explicit limit makes the run end at exactly that limit.
     request.limits.max_zone_bytes = ZONE_BYTES;
-    let outcome = check_timed_refinement(request, &Cancel::new())
+    let outcome = check_timed_refinement(request, &mut TestRoot::new().exec())
         .expect("the hidden abstract field and the selector bound are both admitted");
     assert!(
         matches!(
@@ -596,7 +596,7 @@ fn clock_reference_selectors_use_the_timed_profile_before_refinement_gates() {
 #[test]
 fn an_untimed_concrete_step_uses_free_delay_against_abstract_clock_time() {
     let world = free_delay_world("self.y >= 1 ms");
-    let outcome = check_free_delay_refinement(safety_request(&world), &Cancel::new())
+    let outcome = check_free_delay_refinement(safety_request(&world), &mut TestRoot::new().exec())
         .expect("the free-delay refinement is admitted")
         .safety;
     let TimedSafetyOutcome::Violated { counterexample, .. } = outcome else {
@@ -613,11 +613,7 @@ fn an_untimed_concrete_step_uses_free_delay_against_abstract_clock_time() {
     ));
     assert!(matches!(
         replay_free_delay_refinement_trace(
-            &replay_request(
-                &world,
-                vec![world.abstract_initial.clone()],
-                &filament_exact::Cancel::new()
-            ),
+            &replay_request(&world, vec![world.abstract_initial.clone()],),
             &counterexample,
             &mut TestRoot::new().exec(),
         ),
@@ -658,10 +654,7 @@ fn an_abstract_time_invariant_refutes_at_its_crossing_delay() {
         counterexample.refinement.as_ref(),
         Some(RefinementFailure::AbstractTimeInvariant { .. })
     ));
-    assert_eq!(
-        counterexample.prefix[0].delay,
-        Some(fixture_rational(4, 1))
-    );
+    assert_eq!(counterexample.prefix[0].delay, Some(fixture_rational(4, 1)));
     assert!(matches!(
         replay(&world, &counterexample),
         RefinementTraceSettlement::Reproduced {
@@ -784,11 +777,7 @@ pub(crate) fn replay_attempt(
     payload: &TemporalCounterexample,
 ) -> Result<RefinementTraceSettlement, fsl_replay::ReplayRefusal> {
     replay_timed_refinement_trace(
-        &replay_request(
-            world,
-            world.abstract_initials.clone(),
-            &filament_exact::Cancel::new(),
-        ),
+        &replay_request(world, world.abstract_initials.clone()),
         payload,
         fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
         &mut TestRoot::new().exec(),
@@ -871,11 +860,7 @@ fn a_timed_refinement_counterexample_with_an_early_step_is_refused() {
     };
     counterexample.prefix[0].delay = Some(fixture_rational(0, 1));
     assert!(replay_timed_refinement_trace(
-        &replay_request(
-            &free,
-            vec![free.abstract_initial.clone()],
-            &filament_exact::Cancel::new()
-        ),
+        &replay_request(&free, vec![free.abstract_initial.clone()],),
         &counterexample,
         fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
         &mut TestRoot::new().exec(),
@@ -1081,7 +1066,11 @@ fn undo_world_with(retried: bool, invariant: bool, idle: bool) -> Refining {
 
 /// The time-lock-freedom item of `world`'s concrete model.
 fn time_lock_of(world: &Refining) -> ZoneCheckOutcome<serde_json::Value> {
-    let system = ModelSystem::new(world.concrete_request(), &mut crate::route::TestRoot::new().exec()).expect("the system admits");
+    let system = ModelSystem::new(
+        world.concrete_request(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the system admits");
     let timed = TimedSystem::new(&system, "M", &TestRoot::new().exec()).expect("a timed subject");
     check_timed_model(
         ZoneCheckRequest {
@@ -1095,7 +1084,7 @@ fn time_lock_of(world: &Refining) -> ZoneCheckOutcome<serde_json::Value> {
             limits: ZoneCheckLimits::default(),
             reductions: &Reductions::default(),
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("EN-6 takes the item")
 }
@@ -1269,7 +1258,7 @@ fn analyzed_with_reference_budget(
             .with_reference_budget(budget, identity);
     }
     let replay_cancel = Cancel::new();
-    let mut replay = replay_request(world, vec![world.abstract_initial.clone()], &replay_cancel);
+    let mut replay = replay_request(world, vec![world.abstract_initial.clone()]);
     replay.subject.concrete = fsl_replay::checked_subject(&request.concrete, Vec::new())
         .expect("the original timed subject and its reference ledger");
     let item = TimedRefinementItem {
@@ -1291,6 +1280,7 @@ fn analyzed_with_reference_budget(
             item,
         )],
         &replay_cancel,
+        &TestRoot::with_cancel(&replay_cancel).exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )

@@ -240,16 +240,22 @@ fn cancellation_of_a_tie_check_keeps_the_callers_cause() {
         filament_exact::CancelCause::Requested,
         filament_exact::CancelCause::Deadline,
     ] {
-        let cancel = Cancel::new();
-        cancel.cancel(cause);
+        let fixture = if cause == CancelCause::Deadline {
+            FixtureContext::new().with_deadline()
+        } else {
+            let cancel = Cancel::new();
+            cancel.cancel(cause);
+            FixtureContext::new().with_cancel(cancel)
+        };
+        let cancel = fixture.bounds().cancel();
         let result = tie.checker().check_document(
             tie.package.checked().probabilistic_model().claims(),
             &claim_identity(request(&tie, CLAIM).claim).expect("claim"),
             &serde_json::to_vec(&offer).expect("certificate JSON"),
             limits,
-            &cancel,
+            cancel,
         );
-        assert_eq!(cancel.tripped(), Some(cause));
+        assert_eq!(cancel.cause(), Some(cause));
         assert!(
             matches!(result, Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause),
             "{result:?}"
@@ -290,14 +296,13 @@ fn a_tie_requires_the_complete_check() {
             "{expected:?}: {result:?}"
         );
     }
-    let cancel = Cancel::new();
-    cancel.cancel(filament_exact::CancelCause::Deadline);
+    let fixture = FixtureContext::new().with_deadline();
     let result = tie.checker().check_document(
         tie.package.checked().probabilistic_model().claims(),
         &claim_identity(request(&tie, CLAIM).claim).expect("claim"),
         &serde_json::to_vec(&offer).expect("certificate JSON"),
         limits,
-        &cancel,
+        fixture.bounds().cancel(),
     );
     assert!(
         matches!(

@@ -361,6 +361,7 @@ fn qsl4565_distinct_weighted_and_zero_component_biases_preserve_half() {
         );
         let cancel = Cancel::new();
         cancel.cancel(filament_exact::CancelCause::Requested);
+        let fixture = FixtureContext::new().with_cancel(cancel);
         assert!(matches!(
             world.checker().check_document_as(
                 world.package.checked().probabilistic_model().claims(),
@@ -368,7 +369,7 @@ fn qsl4565_distinct_weighted_and_zero_component_biases_preserve_half() {
                 &bytes,
                 CertificateRole::Claim,
                 limits(),
-                &cancel
+                fixture.bounds().cancel()
             ),
             Err(fsl_replay::ProbabilityDocumentError::Cancelled(
                 filament_exact::CancelCause::Requested
@@ -418,6 +419,7 @@ fn timed_result(
             crate::route::value_limits(),
         )],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut owner,
     )

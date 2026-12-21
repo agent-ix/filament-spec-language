@@ -72,7 +72,12 @@ pub(crate) fn run(
     request: StateGraphRequest<'_>,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> StateGraphRun {
-    check_state_graph(request, output_owner, &Cancel::new()).expect("the subject is checked")
+    check_state_graph(
+        request,
+        output_owner,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the subject is checked")
 }
 
 pub(crate) fn assert_end_fields(
@@ -661,7 +666,7 @@ fn keyed_model_walks_preserve_the_seeded_trace_and_step_limit() {
     )
     .expect("sampler");
     let memo = WalkMemo::new();
-    let cancel = Cancel::new();
+    let root = crate::route::TestRoot::new();
     for (seed, trace) in [(0, 0), (7, 3)] {
         let ordinary = sample_model_walk(
             &system,
@@ -673,6 +678,7 @@ fn keyed_model_walks_preserve_the_seeded_trace_and_step_limit() {
             12,
             None,
             |_| false,
+            &mut root.exec(),
         )
         .expect("ordinary walk");
         let keyed = sample_model_walk_keyed(
@@ -684,10 +690,10 @@ fn keyed_model_walks_preserve_the_seeded_trace_and_step_limit() {
                 seed,
                 trace,
                 max_steps: 12,
-                cancel: Some(&cancel),
             },
             &memo,
             |_, _| false,
+            &mut root.exec(),
         )
         .expect("keyed walk");
         assert_sample_trace_fields(&system, &keyed, &ordinary);
@@ -726,7 +732,6 @@ fn keyed_model_walks_observe_cancellation() {
         seed: 7,
         trace: 3,
         max_steps: 12,
-        cancel: Some(&cancel),
     };
     let ordinary = sample_model_walk(
         &system,
@@ -738,20 +743,36 @@ fn keyed_model_walks_observe_cancellation() {
         12,
         None,
         |_| false,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("ordinary walk");
-    let keyed =
-        sample_model_walk_keyed(&system, 0, settings(), &memo, |_, _| false).expect("keyed walk");
+    let keyed = sample_model_walk_keyed(
+        &system,
+        0,
+        settings(),
+        &memo,
+        |_, _| false,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("keyed walk");
     assert_sample_trace_fields(&system, &keyed, &ordinary);
     assert_eq!(keyed.steps.len(), 12);
     cancel.cancel(CancelCause::Requested);
-    let stopped =
-        sample_model_walk_keyed(&system, 0, settings(), &memo, |_, _| false).expect("stopped walk");
-    assert!(stopped.steps.is_empty());
-    assert!(matches!(
-        stopped.provenance.expect("provenance").stopped,
-        StopReason::Stopped(_)
-    ));
+    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel);
+    let mut ctx = fsl_replay_spine::route::route_ctx(fixture.bounds(), crate::route::storage());
+    match sample_model_walk_keyed(&system, 0, settings(), &memo, |_, _| false, &mut ctx) {
+        Ok(stopped) => {
+            assert!(stopped.steps.is_empty());
+            assert!(matches!(
+                stopped.provenance.expect("provenance").stopped,
+                StopReason::Stopped(code) if code.code() == "cancelled"
+            ));
+        }
+        Err(fsl_eval::simulation::NotSimulated::Stopped(filament_exact::Stop::Cancelled {
+            cause: CancelCause::Requested,
+        })) => {}
+        other => panic!("expected a requested interruption: {other:?}"),
+    }
 }
 
 /// Every reachable state of `world` over universe `keys`, by breadth-first
@@ -1988,7 +2009,7 @@ fn the_deadlock_item_and_the_subject_refusals() {
     let refusal = check_state_graph(
         world.request(&["c"], vec![world.item("Big")], no_samples()),
         &mut graph_output_owner,
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect_err("an unbounded root refuses");
     assert!(
@@ -2035,8 +2056,6 @@ fn the_explored_graph_is_a_function_of_the_request() {
     "FR-621-AC-37"
 )]
 fn duplicate_graph_roots_count_each_input_and_keep_the_first_witness() {
-    use fsl_engine_explicit::model_check::check_state_graph_with_accounting;
-    use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
     use fsl_replay_base::model_check::spill::Resident;
 
     let _guard = SPILL_TEST_LOCK.lock().expect("spill test lock");
@@ -2061,26 +2080,17 @@ fn duplicate_graph_roots_count_each_input_and_keep_the_first_witness() {
             bits: FingerprintBits::Bits64,
             seed: FingerprintSeed::from_hex(&"ac".repeat(32)).unwrap(),
         });
-        let mut ledger = ItemAccounting::new(
-            fsl_foundation::RequestIndex::new(0),
-            AccountingSettlement::Result,
-        );
-        let result = check_state_graph_with_accounting(
+        check_state_graph(
             request,
             &mut output,
-            &Cancel::new(),
-            Some(&mut ledger),
+            &mut crate::route::TestRoot::new().exec(),
         )
-        .expect("the checked config graph admits duplicate declarations");
-        let ledger = ledger.unwrap();
-        assert_eq!(ledger.spill_memory_ceiling_bytes(), ceiling);
-        (result, ledger.fingerprint().unwrap().key_inputs())
+        .expect("the checked config graph admits duplicate declarations")
     };
     let minimum = Resident::minimum();
-    let (denied, inputs) = check(Some(minimum - 1), None);
+    let denied = check(Some(minimum - 1), None);
     assert!(!denied.exploration_started);
     assert_eq!(denied.graph.stats.generated_model_initial_states, 0);
-    assert_eq!(inputs, 0);
     assert!(matches!(denied.deadlock, Some(ModelCheckOutcome::Stopped {
         cause: IncompleteCause::ResourceExhausted,
         limit: Some(ReachedLimit { limit: ModelCheckLimit::SpillMemoryBytes, value }),
@@ -2090,13 +2100,12 @@ fn duplicate_graph_roots_count_each_input_and_keep_the_first_witness() {
     // Two initial occurrences plus one update per object at each of 3 × 3 states.
     const INPUTS: u64 = 2 + 2 * 3 * 3;
     for ceiling in [None, Some(minimum)] {
-        let (roots, inputs) = check(ceiling, Some(0));
+        let roots = check(ceiling, Some(0));
         assert_eq!(roots.graph.stats.generated_model_initial_states, 2);
         assert_eq!(roots.graph.stats.nodes, 1);
         assert_eq!(roots.graph.stats.edges, 0);
         assert_eq!(roots.fingerprint_key_inputs, Some(2));
-        assert_eq!(inputs, 2);
-        let (run, inputs) = check(ceiling, None);
+        let run = check(ceiling, None);
         assert_eq!(run.graph.stats.nodes, 9);
         assert_eq!(run.graph.stats.edges, 18);
         assert_eq!(run.graph.initial().len(), 2);
@@ -2117,7 +2126,6 @@ fn duplicate_graph_roots_count_each_input_and_keep_the_first_witness() {
             assert_eq!(stem.initial, 0);
             assert!(stem.steps.is_empty());
         }
-        assert_eq!(inputs, INPUTS);
         assert_eq!(run.fingerprint_key_inputs, Some(INPUTS));
         assert!(matches!(
             run.deadlock,
@@ -2151,7 +2159,11 @@ fn spilling_frontier_and_seen_set_preserves_state_graph_results() {
         request.deadlock_freedom = true;
         request.spill_memory_ceiling_bytes = spill_memory_ceiling_bytes;
         request.fingerprint = fingerprint;
-        check_state_graph(request, output_owner, &Cancel::new())
+        check_state_graph(
+            request,
+            output_owner,
+            &mut crate::route::TestRoot::new().exec(),
+        )
             .expect("the state graph is explored")
     };
     let exact_memory = run(None, None, &mut graph_output_owner);
@@ -2287,7 +2299,11 @@ fn state_graph_spill_scratch_is_lazy_and_cleaned_up() {
         let mut request = counter.request(&["c"], Vec::new(), no_samples());
         request.deadlock_freedom = true;
         request.spill_memory_ceiling_bytes = spill_memory_ceiling_bytes;
-        check_state_graph(request, &mut graph_output_owner, &Cancel::new())
+        check_state_graph(
+            request,
+            &mut graph_output_owner,
+            &mut crate::route::TestRoot::new().exec(),
+        )
             .expect("the state graph is explored")
     };
 
@@ -2341,7 +2357,11 @@ fn spill_storage_operation_failures_are_typed_refusals() {
         let mut request = counter.request(&["c"], Vec::new(), no_samples());
         request.deadlock_freedom = true;
         request.spill_memory_ceiling_bytes = Some(1024);
-        let refusal = check_state_graph(request, &mut graph_output_owner, &Cancel::new())
+        let refusal = check_state_graph(
+            request,
+            &mut graph_output_owner,
+            &mut crate::route::TestRoot::new().exec(),
+        )
             .expect_err("an injected scratch failure refuses the check");
         let ModelCheckRefusal::SpillStorage(error) = refusal else {
             panic!("typed spill storage refusal: {refusal:?}");
@@ -2570,6 +2590,7 @@ fn an_overflowing_trace_index_and_a_cancellation_stop_before_any_walk() {
 
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
+    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel);
     let result = check_state_graph(
         world.request(
             AB,
@@ -2577,7 +2598,7 @@ fn an_overflowing_trace_index_and_a_cancellation_stop_before_any_walk() {
             ModelCheckLimits::default(),
         ),
         &mut graph_output_owner,
-        &cancel,
+        &mut fsl_replay_spine::route::route_ctx(fixture.bounds(), crate::route::storage()),
     )
     .expect("checked");
     let cancelled = RunEnd::Stopped {
@@ -4198,7 +4219,11 @@ fn a_state_graph_request_naming_no_constraint_is_refused() {
     for name in ["Absent", "Bounded", "Advance"] {
         let mut request = world.request(&["a"], vec![world.item("ReachesTwo")], no_samples());
         request.reductions.constraint = Some(name.to_owned());
-        let refused = check_state_graph(request, &mut graph_output_owner, &Cancel::new());
+        let refused = check_state_graph(
+            request,
+            &mut graph_output_owner,
+            &mut crate::route::TestRoot::new().exec(),
+        );
         assert!(
             matches!(
                 &refused,

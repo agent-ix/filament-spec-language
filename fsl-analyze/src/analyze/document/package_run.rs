@@ -4487,7 +4487,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
         let time_lock_route = matches!(route.as_ref(), Some(Route::TimeLock(_)));
         let temporal_kind = item.temporal_kind();
         let family = (self.family)(temporal_kind, &item.claim);
-        let stopped_item = |backend: &'static str, stop: filament_exact::Stop| {
+        let stopped_item = |backend: &str, stop: filament_exact::Stop| {
             AnalyzeItem::new(
                 item.request_index,
                 item.kind,
@@ -4515,13 +4515,19 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                 });
                 match (provider, &self.admitted) {
                     (Some(backend), Some(admitted)) => {
-                        let routed = crate::provider::routed_composition_item(
+                        let routed = match crate::provider::routed_composition_item(
                             self.engines.registrations(),
                             item.request_index,
                             &item.claim,
                             item.backend.as_ref(),
-                        )
-                        .map(|routed| routed.with_options(item.options.backend_options.clone()));
+                            self.exec.bounds(),
+                            self.exec.builder(),
+                        ) {
+                            Ok(routed) => routed.map(|routed| {
+                                routed.with_options(item.options.backend_options.clone())
+                            }),
+                            Err(stop) => return stopped_item(backend.id().as_str(), stop),
+                        };
                         crate::provider::package_composition_provider_item(
                             item.request_index,
                             backend.id(),
@@ -4795,8 +4801,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     &item.claim,
                     form,
                     self.exec,
-                )
-                {
+                ) {
                     Ok(subject) => subject.item(item.request_index),
                     Err(stop) => stopped_item(crate::model_check::manifest::BACKEND_ID, stop),
                 }
@@ -4904,19 +4909,25 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                 if let (Some(backend), Some(admitted)) = (backend, &self.admitted) {
                     // FR-644-AC-8: the provider is sent the request the
                     // source route sends, over the admitted bytes.
-                    let routed = record
-                        .or_else(|| {
-                            target.clause_extent().zip(result_bound).and_then(|bounds| {
-                                crate::provider::routed_package_clause_item(
-                                    self.engines.registrations(),
-                                    item.request_index,
-                                    &item.claim,
-                                    bounds,
-                                    item.backend.as_ref(),
-                                )
-                            })
-                        })
-                        .map(|routed| routed.with_options(item.options.backend_options.clone()));
+                    let routed = if let Some(record) = record {
+                        Some(record)
+                    } else if let Some(bounds) = target.clause_extent().zip(result_bound) {
+                        match crate::provider::routed_package_clause_item(
+                            self.engines.registrations(),
+                            item.request_index,
+                            &item.claim,
+                            bounds,
+                            item.backend.as_ref(),
+                            self.exec.bounds(),
+                            self.exec.builder(),
+                        ) {
+                            Ok(routed) => routed,
+                            Err(stop) => return stopped_item(backend.id().as_str(), stop),
+                        }
+                    } else {
+                        None
+                    }
+                    .map(|routed| routed.with_options(item.options.backend_options.clone()));
                     crate::provider::package_provider_item(
                         item.request_index,
                         backend.id(),
@@ -5589,10 +5600,14 @@ fn append_protocol_defaults(
         ));
     }
     let mut has_race_candidate = || {
-        let input =
+        let Ok(input) =
             PackageModelInput::of(view, binding.packages, limits.subject.normalization, budget)
-                .ok()?;
-        let protocol = protocol_binding(subject, &input).ok()??;
+        else {
+            return Ok(None);
+        };
+        let Ok(Some(protocol)) = protocol_binding(subject, &input) else {
+            return Ok(None);
+        };
         super::super::protocol_item::package_race_candidate(
             &input.input(),
             binding,
@@ -5601,9 +5616,15 @@ fn append_protocol_defaults(
             exec,
         )
     };
-    let candidate = has_race_candidate().transpose().map_err(|(stop, bound)| {
-        AnalyzeDocumentError::from(super::super::AnalyzeRefusal::ProtocolSelection { stop, bound })
-    })?;
+    let candidate = has_race_candidate()
+        .map_err(|stop| super::stopped(exec, stop))?
+        .transpose()
+        .map_err(|(stop, bound)| {
+            AnalyzeDocumentError::from(super::super::AnalyzeRefusal::ProtocolSelection {
+                stop,
+                bound,
+            })
+        })?;
     if candidate == Some(true) {
         items.push(derived(
             protocol.to_owned(),

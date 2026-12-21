@@ -16,7 +16,7 @@
 //! is enabled, and a later `first` at `t'` in [`t`, 1) leaves the same trap.
 
 use filament_checked::model::state_graph::{StateGraphForm, StateGraphFormView};
-use filament_exact::{Cancel, Rational, ValueType};
+use filament_exact::{Rational, ValueType};
 use fsl_eval::simulation::model::{TimedSystem, DEFAULT_MAX_CLOCKS};
 use fsl_replay::{
     check_state_graph_certificate, CertificateCheckLimits, CertifiedItem,
@@ -163,7 +163,7 @@ fn settle(claim_name: &str) -> Settled {
     let graph = fsl_engine_zone::zone_check::explore_timed_state_graph(
         &timed,
         fsl_engine_zone::zone_check::ZoneCheckLimits::default(),
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the timed state graph is explored");
     let decision = fsl_engine_zone::zone_check::decide_timed_state_graph(
@@ -172,7 +172,7 @@ fn settle(claim_name: &str) -> Settled {
         claim,
         Some(&over),
         fsl_engine_zone::zone_check::ZoneCheckLimits::default(),
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the timed state graph claim is decided");
     let (refuted, honest_nodes) = match decision {
@@ -220,7 +220,7 @@ fn settle(claim_name: &str) -> Settled {
             &obligation,
             &fsl_replay::read_stored_certificate(&certificate, &exec).expect("a matrix"),
             CertificateCheckLimits::default(),
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .map(|checked| checked.into_observations())
         .unwrap_or_else(|_| panic!("the check entry decides the certificate"))

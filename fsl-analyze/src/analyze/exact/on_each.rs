@@ -16,7 +16,7 @@
 
 use filament_checked::model::state_graph::StatePredicate;
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::NonZeroUsize;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
@@ -75,13 +75,27 @@ pub enum OnEach {
 }
 
 /// One positive-probability step of an instance's phase graph.
-#[derive(Clone)]
 struct Edge {
     to: Key,
     probability: Rational,
     action: ScheduledIdentity,
     transition: ModelTransition,
     draw: Vec<filament_exact::Value>,
+}
+
+fn copy_edge(edge: &Edge, exec: &ItemExec<'_>) -> Result<Edge, ProbabilityDocumentError> {
+    Ok(Edge {
+        to: edge.to.clone(),
+        probability: super::arithmetic::owned_copy(exec, &edge.probability)
+            .map_err(super::candidate::arithmetic_error)?,
+        action: super::copy_scheduled_identity(exec, &edge.action)?,
+        transition: edge.transition.clone(),
+        draw: super::copy_values(exec, &edge.draw).map_err(super::candidate::arithmetic_error)?,
+    })
+}
+
+fn copy_trail(trail: &[Edge], exec: &ItemExec<'_>) -> Result<Vec<Edge>, ProbabilityDocumentError> {
+    trail.iter().map(|edge| copy_edge(edge, exec)).collect()
 }
 
 /// One state of an instance's phase graph.
@@ -209,19 +223,23 @@ impl Instances {
     fn of(
         system: &ModelSystem<'_>,
         claim: fsl_replay::ClaimRef<'_>,
-        exec: &mut EvalContext<'_>,
+        exec: &ItemExec<'_>,
     ) -> Result<Self, ProbabilityDocumentError> {
         let Some(value_type) = claim.activation().value_type() else {
             return Err(ProbabilityDocumentError::Unsupported);
         };
         let overs = match &claim.over() {
             None => vec![None],
-            Some(over) => references(system, over.1)?.into_iter().map(Some).collect(),
+            Some(over) => references(system, over.1, exec)?
+                .into_iter()
+                .map(Some)
+                .collect(),
         };
+        let mut context = exec.ctx_mut();
         Ok(Self {
-            initials: system.try_initial(exec)?,
+            initials: system.try_initial(&mut context)?,
             overs,
-            each: references(system, value_type)?,
+            each: references(system, value_type, exec)?,
         })
     }
 }
@@ -232,17 +250,29 @@ impl Instances {
 fn references(
     system: &ModelSystem<'_>,
     value_type: &filament_exact::ValueType,
+    exec: &ItemExec<'_>,
 ) -> Result<Vec<ObjectReference>, ProbabilityDocumentError> {
     let filament_exact::ValueType::Reference(object) = value_type else {
         return Err(ExactProbabilityGraphError::UnsupportedBinding.into());
     };
-    let instances: Vec<ModelInstance> = system.instances(value_type).map_err(not_simulated)?;
+    let instances: Vec<ModelInstance> = system
+        .instances(value_type, exec.bounds(), exec.storage())
+        .map_err(not_simulated)?;
     instances
         .iter()
         .map(|instance| {
-            system
-                .written_reference(object.clone(), instance)
-                .map_err(|_| ExactProbabilityGraphError::ExpansionRefused.into())
+            let reference = system
+                .written_reference(object.clone(), instance, exec.bounds(), exec.storage())
+                .map_err(|stop| match exec.fail(stop) {
+                    crate::exact_probabilistic::Fail::Stopped(record) => {
+                        ProbabilityDocumentError::Stopped(record)
+                    }
+                    crate::exact_probabilistic::Fail::Kernel(_) => {
+                        ProbabilityDocumentError::Malformed
+                    }
+                })?
+                .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
+            Ok(reference)
         })
         .collect()
 }
@@ -613,7 +643,7 @@ fn row(
     state: &WalkState,
     numerator: bool,
     rows: &Rows,
-    arith: &mut Arith<'_>,
+    arith: &mut Arith<'_, '_>,
 ) -> Result<Rational, ProbabilityDocumentError> {
     match (numerator, state.active, state.terminal) {
         (false, true, _) | (true, true, Some(true)) => arith.integer(1),
@@ -641,7 +671,7 @@ fn row(
 /// other one more than its highest successor.
 fn solve(
     roots: &[Root],
-    arith: &mut Arith<'_>,
+    arith: &mut Arith<'_, '_>,
 ) -> Result<(Rows, Rows, BTreeMap<Key, u64>), ProbabilityDocumentError> {
     let mut numerator = Rows::new();
     let mut denominator = Rows::new();
@@ -684,7 +714,7 @@ fn conditioned(
     root: &Key,
     numerator: &Rows,
     denominator: &Rows,
-    arith: &mut Arith<'_>,
+    arith: &mut Arith<'_, '_>,
 ) -> Result<Option<Rational>, ProbabilityDocumentError> {
     let (Some(upper), Some(lower)) = (numerator.get(root), denominator.get(root)) else {
         return Err(ProbabilityDocumentError::Malformed);
@@ -698,7 +728,7 @@ fn conditioned(
 fn meets(
     bound: &Bound,
     value: &Rational,
-    arith: &Arith<'_>,
+    arith: &Arith<'_, '_>,
 ) -> Result<bool, ProbabilityDocumentError> {
     let (threshold, ordering) = match bound {
         Bound::AtLeast(threshold) => (threshold, Ordering::Greater),
@@ -729,6 +759,46 @@ fn values(
         .collect()
 }
 
+fn document_values(
+    values: &[ExactProbabilityValue],
+    exec: &ItemExec<'_>,
+) -> Result<Vec<DocumentValue>, ProbabilityDocumentError> {
+    values
+        .iter()
+        .map(|row| {
+            let numerator = row
+                .value
+                .numerator()
+                .to_decimal_text(exec.bounds(), exec.storage())
+                .map_err(|stop| match exec.fail(stop) {
+                    crate::exact_probabilistic::Fail::Stopped(record) => {
+                        ProbabilityDocumentError::Stopped(record)
+                    }
+                    crate::exact_probabilistic::Fail::Kernel(_) => {
+                        ProbabilityDocumentError::Malformed
+                    }
+                })?;
+            let denominator = row
+                .value
+                .denominator()
+                .to_decimal_text(exec.bounds(), exec.storage())
+                .map_err(|stop| match exec.fail(stop) {
+                    crate::exact_probabilistic::Fail::Stopped(record) => {
+                        ProbabilityDocumentError::Stopped(record)
+                    }
+                    crate::exact_probabilistic::Fail::Kernel(_) => {
+                        ProbabilityDocumentError::Malformed
+                    }
+                })?;
+            Ok(DocumentValue {
+                state: row.state.clone(),
+                numerator: numerator.as_str().to_owned(),
+                denominator: denominator.as_str().to_owned(),
+            })
+        })
+        .collect()
+}
+
 /// Settle every instance of the `on each` claim `claim` (the obligation
 /// `item`) over `system`. `max_paths` bounds a refutation's path set
 /// (`exact_prob.max_witness_paths`).
@@ -750,12 +820,12 @@ pub fn on_each_outcome(
     poll(cancel)?;
     // No initial state, then no instance, settle before the profile is
     // admitted (FR-125 "Instancing", FR-875-AC-1).
-    match instancing(system, claim)? {
+    match instancing(system, claim, exec.bounds(), exec.storage())? {
         OnEachInstances::NoInitialState => return Ok(OnEach::NoInitialState),
         OnEachInstances::NoInstance => return Ok(OnEach::NoInstance),
         OnEachInstances::Some => {}
     }
-    let instances = Instances::of(system, claim, &mut exec.ctx_mut())?;
+    let instances = Instances::of(system, claim, exec)?;
     let subject = {
         let context = exec.ctx();
         admit(system, claim, &context)?
@@ -811,7 +881,12 @@ pub fn on_each_outcome(
         _ => return Err(ProbabilityDocumentError::Malformed),
     }
     let parts = if activating {
-        Some((values(&numerator, exec)?, values(&denominator, exec)?))
+        let numerator = values(&numerator, exec)?;
+        let denominator = values(&denominator, exec)?;
+        Some((
+            document_values(&numerator, exec)?,
+            document_values(&denominator, exec)?,
+        ))
     } else {
         None
     };
@@ -886,7 +961,7 @@ fn refutes(
     bound: &Bound,
     violating: &Rational,
     not_activated: &Rational,
-    arith: &mut Arith<'_>,
+    arith: &mut Arith<'_, '_>,
 ) -> Result<bool, ProbabilityDocumentError> {
     let one = arith.integer(1)?;
     let rest = arith.apply(RationalArithmetic::Subtract(&one, not_activated))?;
@@ -906,25 +981,6 @@ struct Frontier {
     trail: Vec<Edge>,
 }
 
-impl PartialEq for Frontier {
-    fn eq(&self, other: &Self) -> bool {
-        self.cmp(other) == Ordering::Equal
-    }
-}
-impl Eq for Frontier {}
-impl PartialOrd for Frontier {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-impl Ord for Frontier {
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.probability
-            .cmp(&other.probability)
-            .then(other.order.cmp(&self.order))
-    }
-}
-
 /// The failing instance's path set, most probable first, until it refutes.
 fn evidence(
     system: &ModelSystem<'_>,
@@ -932,7 +988,7 @@ fn evidence(
     bound: &Bound,
     item: &ObligationIdentity,
     max_paths: u64,
-    arith: &mut Arith<'_>,
+    arith: &mut Arith<'_, '_>,
 ) -> Result<ProbabilisticCounterexample, ProbabilityDocumentError> {
     let reachable = activatable(&root.walk, arith.cancel)?;
     let mut paths: Vec<Vec<Edge>> = Vec::new();
@@ -941,14 +997,23 @@ fn evidence(
     let one = arith.integer(1)?;
     let zero = arith.integer(0)?;
     let mut order = 0_usize;
-    let mut frontier = BinaryHeap::from([Frontier {
+    let mut frontier = vec![Frontier {
         probability: one,
         order,
         at: root.walk.root.clone(),
         trail: Vec::new(),
-    }]);
+    }];
     // Most probable first; the graph is acyclic, so every trail ends.
-    while let Some(node) = frontier.pop() {
+    while !frontier.is_empty() {
+        let mut best = 0;
+        for index in 1..frontier.len() {
+            match arith.compare(&frontier[index].probability, &frontier[best].probability)? {
+                Ordering::Greater => best = index,
+                Ordering::Equal if frontier[index].order < frontier[best].order => best = index,
+                _ => {}
+            }
+        }
+        let node = frontier.swap_remove(best);
         poll(arith.cancel)?;
         let state = root
             .walk
@@ -982,8 +1047,8 @@ fn evidence(
                         &node.probability,
                         &edge.probability,
                     ))?;
-                    let mut trail = node.trail.clone();
-                    trail.push(edge.clone());
+                    let mut trail = copy_trail(&node.trail, arith.exec)?;
+                    trail.push(copy_edge(edge, arith.exec)?);
                     frontier.push(Frontier {
                         probability: chance,
                         order,
@@ -1032,9 +1097,12 @@ fn path_of(
                 .map_err(|_| ProbabilityDocumentError::Malformed)?;
             Ok(ProbabilityWitnessStep {
                 choice: ProductAction::Identity(schedule),
-                action: Some(edge.action.clone()),
+                action: Some(super::copy_scheduled_identity(exec, &edge.action)?),
                 transition: Some(edge.transition.clone()),
-                draw: Some(edge.draw.clone()),
+                draw: Some(
+                    super::copy_values(exec, &edge.draw)
+                        .map_err(super::candidate::arithmetic_error)?,
+                ),
                 post: post.clone(),
                 post_key: edge.to.clone(),
                 resolved: None,
@@ -1060,12 +1128,14 @@ struct Document<'a> {
     parts: Option<RatioParts<'a>>,
 }
 
+struct DocumentValue {
+    state: Key,
+    numerator: String,
+    denominator: String,
+}
+
 /// The `ratio` mode's numerator values, denominator values and shared ranks.
-type RatioParts<'a> = (
-    &'a [ExactProbabilityValue],
-    &'a [ExactProbabilityValue],
-    &'a [(Key, u64)],
-);
+type RatioParts<'a> = (&'a [DocumentValue], &'a [DocumentValue], &'a [(Key, u64)]);
 
 impl Document<'_> {
     fn head<S: Sink + ?Sized>(
@@ -1098,7 +1168,7 @@ impl Document<'_> {
 
     fn part<S: Sink + ?Sized>(
         &self,
-        rows: &[ExactProbabilityValue],
+        rows: &[DocumentValue],
         ranking: &[(Key, u64)],
         writer: &mut Writer<'_, S>,
     ) -> Result<(), filament_canonical::Error> {
@@ -1113,9 +1183,9 @@ impl Document<'_> {
             writer.name("value")?;
             writer.begin_object()?;
             writer.name("numerator")?;
-            writer.string(&row.value.numerator().to_string())?;
+            writer.string(&row.numerator)?;
             writer.name("denominator")?;
-            writer.string(&row.value.denominator().to_string())?;
+            writer.string(&row.denominator)?;
             writer.end_object()?;
             writer.end_object()?;
         }

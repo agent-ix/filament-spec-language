@@ -83,11 +83,11 @@ use filament_exact::{Bounds, Cancel, ObjectReference, ValueLimits};
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ExpansionLimits, SubjectRunLimits};
 use fsl_eval::simulation::protocol::ProtocolTransition;
 use fsl_foundation::budget::{Budget, DiagnosticGrant};
 use fsl_foundation::diagnostic::exit_category_of;
-use fsl_eval::context::EvalContext;
 use fsl_foundation::{BackendId, RequestIndex, Setting};
 use fsl_package::CheckedPackage;
 use fsl_replay::planner::InterfaceMismatchWire;
@@ -782,7 +782,10 @@ pub fn checked_model_subject<'a>(
         .iter()
         .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(fsl_replay::checked_subject(&subject.simulation, proof_bounds))
+    Ok(fsl_replay::checked_subject(
+        &subject.simulation,
+        proof_bounds,
+    ))
 }
 
 /// The binding of each of `subjects`, in order: what a product closure
@@ -2052,10 +2055,13 @@ impl DocumentGraphs {
             selections,
         );
         match package_read {
-            Ok(read) => {
-                Self::of_bytes(read.emission().package().bytes(), read_limits, identity, cancel)
-                    .map_err(AnalyzeRefusal::Emission)
-            }
+            Ok(read) => Self::of_bytes(
+                read.emission().package().bytes(),
+                read_limits,
+                identity,
+                cancel,
+            )
+            .map_err(AnalyzeRefusal::Emission),
             Err(crate::provider::NotAdmitted::Refused(refusal)) => {
                 Err(AnalyzeRefusal::Package(refusal))
             }
@@ -3057,7 +3063,8 @@ impl AnalyzeRefusal {
                     ModelKeyError::Stopped(filament_exact::Stop::Physical(
                         filament_exact::PhysicalStop::Allocation { requested_bytes },
                     )) => Some(*requested_bytes),
-                    ModelKeyError::Stopped(_) | ModelKeyError::SizeOverflow
+                    ModelKeyError::Stopped(_)
+                    | ModelKeyError::SizeOverflow
                     | ModelKeyError::Unsupported(_)
                     | ModelKeyError::Encoding(_)
                     | ModelKeyError::Origins(_)
@@ -3091,7 +3098,8 @@ impl AnalyzeRefusal {
                     }
                     AdmissionFailure::Fault(fault) => fault.category(),
                     AdmissionFailure::Stopped(stop) => {
-                        let (code, _) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop);
+                        let (code, _) =
+                            fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop);
                         code.category()
                     }
                 };
@@ -5797,7 +5805,7 @@ fn undefined_cause(
     if let Some(undefined) = value.and_then(|found| found.reproduced.violation().undefined.as_ref())
     {
         return Some((
-                format!(
+            format!(
                 "node {:?}, occurrence {}/{}",
                 undefined.locus.node(),
                 undefined.locus.origin().role().as_str(),
@@ -5974,8 +5982,9 @@ fn analyze_items_with_context(
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
     checkpoint: ItemCheckpoint<'_>,
 ) -> Result<Vec<AnalyzeRecord>, AnalyzeRefusal> {
-    let mut settled = crate::provider::settle_items(engines, &items, cancel, exec, output_admission)
-        .map_err(AnalyzeRefusal::ProviderOutputAdmission)?;
+    let mut settled =
+        crate::provider::settle_items(engines, &items, cancel, exec, output_admission)
+            .map_err(AnalyzeRefusal::ProviderOutputAdmission)?;
     let records: Vec<AnalyzeRecord> = items
         .into_iter()
         .map(|item| {
@@ -6029,6 +6038,7 @@ pub fn test_support_state_graph_item<'a>(
     source: StateGraphItemSource<'a>,
     target: &StateGraphItemTarget<'_>,
     cancel: &Cancel,
+    exec: &EvalContext<'_>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Option<AnalyzeRecord>, AnalyzeRefusal> {
     let StateGraphItemSource { limits, provision } = source;
@@ -6048,6 +6058,7 @@ pub fn test_support_state_graph_item<'a>(
         engines,
         vec![item],
         cancel,
+        exec,
         fsl_replay::CertificationPolicy::AdmitAny,
         output_admission,
     )?

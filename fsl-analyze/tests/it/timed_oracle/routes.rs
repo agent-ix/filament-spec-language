@@ -180,6 +180,7 @@ fn exact_item_record<'a>(
         &engines,
         vec![item],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -257,7 +258,7 @@ pub(super) fn sampled(world: &World, claim: &str) -> Answer {
             symmetry: Vec::new(),
             timed_sampling: TimedSampling::default(),
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     );
     let verdict = match outcome {
         Ok(StatisticalOutcome::Completed(verdict)) => match verdict.decision {

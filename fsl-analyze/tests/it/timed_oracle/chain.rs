@@ -1409,6 +1409,7 @@ fn settled_under(bound: &str, limits: ExactProbLimits) -> TerminalValue {
             crate::route::value_limits(),
         )],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -1580,6 +1581,7 @@ fn refuting_witness(world: &World, claim: &str) -> fsl_replay::ProbabilisticCoun
         &engines,
         vec![item],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut admission,
     )

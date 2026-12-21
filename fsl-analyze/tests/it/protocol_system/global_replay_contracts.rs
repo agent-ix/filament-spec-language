@@ -314,7 +314,6 @@ fn diagnostic_global_replay_preserves_original_cancellation_and_byte_ceiling_on_
         "P",
         |source, package, _| {
             for route in [source, package] {
-                let original_cancel = Cancel::new();
                 let limits = ModelCheckLimits::default();
                 let certificate = fsl_analyze::model_check::protocol_certificate_request(
                     crate::package_protocol_forms::copied_subject(route),
@@ -347,24 +346,41 @@ fn diagnostic_global_replay_preserves_original_cancellation_and_byte_ceiling_on_
                 assert!(fields["actual"].parse::<u128>().unwrap() > 0);
                 assert_eq!(fields["setting"], "replay.input_bytes");
                 request.replay_limits = ReplayLimits::default();
+                let ConformanceCounterexample::Protocol(ref payload) = payload else {
+                    panic!("a protocol counterexample was constructed");
+                };
                 for cause in [
                     filament_exact::CancelCause::Requested,
                     filament_exact::CancelCause::Deadline,
                 ] {
-                    let cancelled = Cancel::new();
-                    cancelled.cancel(cause);
-                    let refusal = replay_counterexample(
-                        ConformanceReplaySelection::Protocol(&request),
-                        &payload,
-                        &mut TestRoot::with_cancel(&cancelled).exec(),
+                    let fixture = if cause == filament_exact::CancelCause::Deadline {
+                        FixtureContext::new().with_deadline()
+                    } else {
+                        let cancel = Cancel::new();
+                        cancel.cancel(cause);
+                        FixtureContext::new().with_cancel(cancel)
+                    };
+                    let refusal = fsl_replay::replay_global_conformance(
+                        &request,
+                        payload,
+                        &mut fsl_replay_spine::route::route_ctx(
+                            fixture.bounds(),
+                            crate::route::storage(),
+                        ),
                     )
                     .expect_err("the original handle remains interrupted");
-                    assert_eq!(refusal.code().code(), "cancelled");
+                    let ReplayRefusal::Stopped(record) = refusal else {
+                        panic!("expected a bounded interruption, got {refusal:?}");
+                    };
                     assert_eq!(
-                        refusal.catalog_fields().unwrap()["source"],
+                        record.cause,
                         match cause {
-                            filament_exact::CancelCause::Requested => "requested",
-                            filament_exact::CancelCause::Deadline => "deadline",
+                            filament_exact::CancelCause::Requested => {
+                                fsl_foundation::stop_record::StopCause::Cancelled
+                            }
+                            filament_exact::CancelCause::Deadline => {
+                                fsl_foundation::stop_record::StopCause::Deadline
+                            }
                         }
                     );
                 }

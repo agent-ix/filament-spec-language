@@ -216,6 +216,7 @@ fn same_identity_release_and_mode_aliases_are_bound_before_no_release_closure() 
 /// Compare the release-free proof with the full timed source graph explored
 /// independently of the scheduler in the release-backed world.
 fn assert_source_closure(timed: &TimedSystem<'_, '_>, certificate: &Certificate) {
+    let exec = crate::route::TestRoot::new().exec();
     let graph = fsl_analyze::zone_check::explore_timed_state_graph(
         timed,
         fsl_analyze::zone_check::ZoneCheckLimits::default(),
@@ -228,7 +229,7 @@ fn assert_source_closure(timed: &TimedSystem<'_, '_>, certificate: &Certificate)
     for (node, stored) in graph.nodes.iter().zip(&certificate.nodes) {
         let (_, key) = timed
             .system()
-            .state_key(&node.state, timed.system().identity_limits())
+            .state_key(&node.state, timed.system().identity_limits(), &exec)
             .unwrap();
         assert_eq!(key, stored.state_key);
         assert_eq!(producer_zone(&node.zone), stored.zone);

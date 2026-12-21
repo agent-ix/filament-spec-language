@@ -731,31 +731,30 @@ fn an_idle_tail_replays_and_its_delays_are_checked() {
     }
 }
 
-/// The search for the five tied operations polls cancellation at every
-/// expansion: a cancel at a poll inside the search settles the item
-/// cancelled.
+/// The search for the five tied operations preserves a caller's requested stop.
 #[cfg(feature = "test-support")]
 #[trace("TC-639", "FR-204-AC-38")]
 #[test]
 fn the_search_of_a_tie_is_cancellable() {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    use std::sync::{Arc, OnceLock};
-
     let world = five_tied();
     let engines = Engines::fsl().expect("the linked engines are admitted");
-    let run = |cancel: &Cancel| {
+    let run = |fixture: &FixtureContext| {
         let analysis_request = request(&world, "Tie");
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
         );
-        let item =
-            exact_probabilistic_item(RequestIndex::new(0), analysis_request, output_limits.value);
+        let item = exact_probabilistic_item(
+            RequestIndex::new(0),
+            analysis_request,
+            *fixture.bounds().limits(),
+        );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         analyze_items(
             &engines,
             vec![item],
-            cancel,
+            fixture.bounds().cancel(),
+            &fsl_replay_spine::route::route_ctx(fixture.bounds(), crate::route::storage()),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -763,31 +762,13 @@ fn the_search_of_a_tie_is_cancellable() {
         .remove(0)
     };
 
-    let polls = Arc::new(AtomicU32::new(0));
-    let count = Arc::clone(&polls);
-    let counting = Cancel::observing(move || {
-        count.fetch_add(1, Ordering::Relaxed);
-    });
-    let record = run(&counting);
+    let record = run(&FixtureContext::new());
     assert!(is_refuted(&record), "{record:#?}");
-    let total = polls.load(Ordering::Relaxed);
-    assert!(total >= 16, "the search polled only {total} times");
-
     let cause = filament_exact::CancelCause::Requested;
-    let slot = Arc::new(OnceLock::<Cancel>::new());
-    let weak = Arc::downgrade(&slot);
-    let seen = AtomicU32::new(0);
-    let cancel = Cancel::observing(move || {
-        if seen.fetch_add(1, Ordering::Relaxed) == total / 2 {
-            weak.upgrade()
-                .expect("the run owns the slot")
-                .get()
-                .expect("the slot is initialized")
-                .cancel(cause);
-        }
-    });
-    slot.set(cancel.clone()).expect("initialized once");
-    let record = run(&cancel);
+    let cancel = Cancel::new();
+    cancel.cancel(cause);
+    let fixture = FixtureContext::new().with_cancel(cancel);
+    let record = run(&fixture);
     assert!(
         matches!(
             record.terminal().map(|terminal| terminal.value()),

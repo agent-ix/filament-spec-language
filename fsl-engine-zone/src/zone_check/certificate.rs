@@ -88,7 +88,16 @@ pub fn state_graph_certificate<S>(
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
                     ctx,
                 )
-                .map_err(|_| ZoneCheckRefusal::Fault("state-graph-certificate-key"))?;
+                .map_err(|error| match error {
+                    fsl_eval::simulation::StateKeyError::Stopped(stop) => {
+                        ZoneCheckRefusal::NativeConstruction(
+                            fsl_eval::simulation::ExpansionStop::from_stop(stop),
+                        )
+                    }
+                    fsl_eval::simulation::StateKeyError::Encoding(_) => {
+                        ZoneCheckRefusal::Fault("state-graph-certificate-key")
+                    }
+                })?;
             Ok(StoredCertNode {
                 state_key: fsl_eval::simulation::StateKey::from_canonical_bytes(bytes),
                 automaton_state: 0,

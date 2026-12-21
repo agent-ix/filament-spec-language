@@ -189,10 +189,12 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
         records.extend({
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            let analysis_root = crate::route::TestRoot::new();
             analyze_items(
                 &engines,
                 vec![item],
-                &Cancel::new(),
+                analysis_root.bounds().cancel(),
+                &analysis_root.exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -499,10 +501,12 @@ fn timed_undefined_unique_winner_differs_from_the_race_representative() {
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &Engines::fsl().unwrap(),
             vec![exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits())],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -625,10 +629,12 @@ fn assert_first_tied_undefined_hop(world: &crate::timed_world::World) {
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &engines,
             vec![exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits())],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -837,6 +843,7 @@ fn timed_undefined_tied_chain_stops_at_its_first_undefined_hop() {
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &engines,
             vec![exact_probabilistic_item(
@@ -851,7 +858,8 @@ fn timed_undefined_tied_chain_stops_at_its_first_undefined_hop() {
                 },
                 crate::route::value_limits(),
             )],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -958,6 +966,7 @@ fn timed_region_undefined_replays_its_exact_clock_key() {
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &engines,
             vec![exact_probabilistic_item(
@@ -972,7 +981,8 @@ fn timed_region_undefined_replays_its_exact_clock_key() {
                 },
                 crate::route::value_limits(),
             )],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1082,6 +1092,7 @@ fn timed_bounded_undefined_replay_checks_repeated_product_keys() {
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &engines,
             vec![exact_probabilistic_item(
@@ -1096,7 +1107,8 @@ fn timed_bounded_undefined_replay_checks_repeated_product_keys() {
                 },
                 crate::route::value_limits(),
             )],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
