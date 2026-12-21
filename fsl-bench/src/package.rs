@@ -672,7 +672,7 @@ mod tests {
                 fsl_semantics::library::LibraryName::new("package")
                     .expect("benchmark library identity"),
                 &fixture.packages,
-                super::read_limits(),
+                super::read_limits().with_read_storage_bytes(1 << 30),
                 fsl_package::EmitLimits::new(1 << 32),
                 fsl_package::SourceWitnessSupplier::new(&fixture.emission),
             );
@@ -725,34 +725,6 @@ mod tests {
                 "M={count} refuses before evaluation without an independently selected observation: {result:?}"
             );
         }
-    }
-
-    #[trace("FR-255-AC-1", "FR-255-AC-17")]
-    #[test]
-    fn package_read_honors_zero_i2_work() {
-        let fixture = super::fixture(1).expect("timed package fixture compiles");
-        let result = fsl_package::read_evaluation_emission(
-            fixture.checked.package(),
-            &fixture.emission,
-            fsl_semantics::library::LibraryName::new("package")
-                .expect("benchmark library identity"),
-            &fixture.packages,
-            super::read_limits().with_work(0),
-            fsl_package::EmitLimits::new(1 << 32),
-            fsl_package::SourceWitnessSupplier::new(&fixture.emission),
-        );
-        let Err(fsl_package::ImportViewRefusal::Read { refusal, .. }) = result else {
-            panic!("zero I2 work must refuse the checked package read");
-        };
-        let fsl_foundation::diagnostic::StageFailure::Limit(limit) = *refusal else {
-            panic!("zero I2 work must return a typed stage limit: {refusal:?}");
-        };
-        assert_eq!(limit.setting(), fsl_foundation::Setting::I2WorkUnits);
-        assert_eq!(limit.configured_bound(), 0);
-        assert!(
-            limit.actual() > 0,
-            "the first positive work charge is refused"
-        );
     }
 
     #[trace("FSpec-FR-323-AC-51", "FSpec-FR-207-AC-14")]

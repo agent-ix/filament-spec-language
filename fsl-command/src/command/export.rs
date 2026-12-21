@@ -622,15 +622,19 @@ fn compile_and_map<'a>(
             .map_err(admission_cause)?;
             super::handoff::supply_extension_definitions(&mut evidence, definition_catalog)
                 .map_err(super::handoff::AdmissionFailure::for_run)?;
+            let read = super::package_read_exec(intake.bounds(), spine_limits.imports);
             let admitted = fsl_package::admit_checked_package_with_catalog(
                 emitted.package().bytes(),
                 &evidence,
                 definition_catalog,
-                overrides.spine_limits().imports,
-                intake.bounds(),
-                intake.storage(),
+                spine_limits.imports,
+                read.bounds(),
+                read.storage().budget(),
             )
-            .map_err(admission_cause)?;
+            .map_err(|refusal| {
+                super::package_read_stopped(&refusal, &read)
+                    .unwrap_or_else(|| admission_cause(refusal))
+            })?;
             let selection = MapSelection::new(
                 request.target,
                 &request.obligations,
