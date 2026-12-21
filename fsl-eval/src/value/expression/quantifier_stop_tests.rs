@@ -51,18 +51,20 @@ fn source_and_package_stops(clause: &str, body: &str) -> bool {
         EmitLimits::fixture(),
     )
     .expect("the package reads");
+    let (witness_bounds, witness_storage) = fsl_package_base::V2ReadLimits::fixture()
+        .execution_resources(&filament_exact::Cancel::new());
     let identities = fsl_package::identity_rows(
         read.emission(),
         read.admitted(),
-        source_context.bounds(),
-        source_context.builder(),
+        &witness_bounds,
+        &witness_storage,
     )
     .expect("identity rows");
     let equality = fsl_package::equality_witness(
         read.emission(),
         read.admitted(),
-        source_context.bounds(),
-        source_context.builder(),
+        &witness_bounds,
+        &witness_storage,
     )
     .expect("equality witness");
     let bare = BarePackage::new(read.admitted())
@@ -71,7 +73,8 @@ fn source_and_package_stops(clause: &str, body: &str) -> bool {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            &witness_bounds,
+            &witness_storage,
         )
         .expect("the package supplies its identities")
         .with_call_model(
@@ -85,7 +88,8 @@ fn source_and_package_stops(clause: &str, body: &str) -> bool {
         &bare,
         &checked.packages,
         ModelNormalizationLimits::default(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        &witness_bounds,
+        &witness_storage,
     )
     .expect("the package's model input prepares");
     let input = prepared.input();

@@ -304,9 +304,9 @@ fn architecture_fixture_binds_references_through_spine_i2() {
             .package()
             .checker_record()
             .field_domain(
-                &filament_exact::Identifier::new("M").unwrap(),
-                &filament_exact::Identifier::new("Pump").unwrap(),
-                &filament_exact::Identifier::new("id").unwrap(),
+                &fsl_replay_base::test_support::fixture_identifier("M"),
+                &fsl_replay_base::test_support::fixture_identifier("Pump"),
+                &fsl_replay_base::test_support::fixture_identifier("id"),
             )
             .expect("field binding has no internal fault")
             .is_some(),
@@ -341,15 +341,14 @@ fn architecture_fixture_binds_references_through_spine_i2() {
             .model
             .clone()
     };
-    let sys = filament_exact::NodeKey::new(
+    let sys = fsl_replay_base::test_support::fixture_key(
         PACKAGE,
         ["model", "object_type", &format!("ix://{PACKAGE}/Sys")]
             .into_iter()
             .map(|segment| filament_exact::PathSegment::Text(segment.to_owned()))
             .collect(),
         0,
-    )
-    .expect("a structural key");
+    );
     assert_eq!(
         role_model("Outlet"),
         sys,

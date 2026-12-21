@@ -1322,15 +1322,20 @@ pub(super) fn run_bytes(
                 )
             })?;
     let definition_catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
-    let mut budget = read_limits.native_join_budget();
     let admitted = fsl_package::admit_checked_package_with_catalog(
         compiled.emitted.package().bytes(),
         &evidence,
         &definition_catalog,
         read_limits,
-        &mut budget,
+        intake.bounds(),
+        intake.storage(),
     )
     .map_err(|failure| {
+        if let Some(fsl_package::PackageAdmissionReaderFailure::Stopped(stop)) =
+            failure.reader_failure.as_deref()
+        {
+            return super::RunCause::NativeStop(stop.clone());
+        }
         if let Some(limit) = failure.limit {
             // A reader limit is the stage-limit name the request may raise, not a malformed request.
             return super::RunCause::PackageReadLimit {
@@ -1477,7 +1482,8 @@ pub(super) fn run_bytes(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            bounds,
+            storage,
         )
         .map_err(|failure| match failure.into_stop() {
             Ok(stop) => super::RunCause::NativeStop(stop),
@@ -1625,7 +1631,7 @@ fn run_package_synthesis(
         )
     });
     let bare = fsl_package::BarePackage::new(&admitted.package)
-        .with_dependency_artifacts(&admitted.dependencies, &mut budget)
+        .with_dependency_artifacts(&admitted.dependencies, budget.bounds(), budget.storage())
         .and_then(|package| {
             package
                 .with_supply(
@@ -1633,7 +1639,8 @@ fn run_package_synthesis(
                         identities: &identities,
                         equality: admitted.equality.as_ref(),
                     },
-                    &mut budget,
+                    budget.bounds(),
+                    budget.storage(),
                 )
                 .map_err(fsl_package_base::DependencyJoinRefusal::from)
         })

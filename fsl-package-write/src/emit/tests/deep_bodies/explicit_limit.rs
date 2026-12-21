@@ -4,9 +4,10 @@
 use super::*;
 use filament_checked::node::{Arithmetic, NodeKind};
 use filament_contract_model::{
-    CheckedBodyLocationOrigin, CheckedKeyOrdinal, CheckedPackageReadLimits, CheckedPackageV2,
-    CheckedPackageV2BudgetedReadResult, NativeJoinBudget,
+    read_checked_package_bounded, CheckedBodyLocationOrigin, CheckedKeyOrdinal,
+    CheckedPackageDispatchResult, CheckedPackageReadLimits,
 };
+use filament_exact::{StorageBudget, StorageClass};
 use filament_semantic_value::location::ExpressionLocation;
 
 #[derive(Clone, Copy, Debug)]
@@ -50,16 +51,12 @@ fn source(family: Family, count: usize) -> String {
 /// references of 256 bytes including field punctuation, type and location rows.
 /// Authored identifier/source text, including JSON's at-most-sixfold escaping,
 /// gets 128 bytes per source byte; fixed library/envelope records get 1 MiB.
-/// The reader's fixed decoding/canonical/validation passes get 128 charges per
-/// allowed wire byte; typed storage gets 16 bytes per allowed wire byte. The
-/// 64 MiB constant covers the operation catalog and fixed setup in both meters.
-/// The cursor visits fixed-width terms/references and delta entries; 1024 per
-/// shape item covers setup, pending-vector growth, visits and path growth.
+/// Typed reader storage gets 16 bytes per allowed wire byte. The 64 MiB
+/// constant covers the operation catalog and fixed setup.
 /// These coefficients are independent of count/depth and measured output.
 #[derive(Debug)]
 struct Ceilings {
     bytes: u64,
-    read_work: u64,
     storage: u64,
     shape: u64,
 }
@@ -74,7 +71,6 @@ fn ceilings(
     let bytes = (1 << 20) + 8192 * shape + 128 * u64::try_from(source_bytes).unwrap();
     Ceilings {
         bytes,
-        read_work: (64 << 20) + 128 * bytes + 1024 * shape,
         storage: (64 << 20) + 16 * bytes,
         shape,
     }
@@ -191,12 +187,11 @@ fn qualify(family: Family, count: usize, require_default_denial: bool) {
         edges,
     );
     eprintln!(
-        "PREDECLARED family={family:?} count={count} source_bytes={} body_nodes={} edges={edges} shape={} bytes={} read_work={} storage={}",
+        "PREDECLARED family={family:?} count={count} source_bytes={} body_nodes={} edges={edges} shape={} bytes={} storage={}",
         text.len(),
         body.len(),
         limits.shape,
         limits.bytes,
-        limits.read_work,
         limits.storage
     );
     rss(family, count, "checked");
@@ -269,37 +264,28 @@ fn qualify(family: Family, count: usize, require_default_denial: bool) {
     drop(emission);
     drop(package);
     rss(family, count, "released");
-    let mut budget = NativeJoinBudget::new(limits.read_work, limits.storage);
+    let (bounds, _) = execution();
+    let storage = StorageBudget::new(StorageClass::Workspace, limits.storage);
     let read_limits = CheckedPackageReadLimits {
         bytes: limits.bytes,
         nodes: limits.shape * 32 + 4096,
         edges: limits.shape * 64 + 4096,
         occurrences: limits.shape * 64 + 4096,
         diagnostics: limits.shape + 4096,
-        work: limits.read_work,
+        ..CheckedPackageReadLimits::bounded()
     };
     rss(family, count, "before-read");
-    let admitted =
-        match CheckedPackageV2::read_with_budget(wire.bytes(), read_limits, &evidence, &mut budget)
-        {
-            CheckedPackageV2BudgetedReadResult::Admitted(package) => package,
-            CheckedPackageV2BudgetedReadResult::Refused(refusal) => panic!(
-                "{family:?}: strict read refused code={:?} cause={:?}",
-                refusal.code, refusal.cause
-            ),
-            CheckedPackageV2BudgetedReadResult::Incomplete(failure) => {
-                panic!("{family:?}: strict read incomplete {failure:?}")
-            }
-            CheckedPackageV2BudgetedReadResult::CatalogUnavailable(_) => {
-                panic!("{family:?}: catalog unavailable")
-            }
-            CheckedPackageV2BudgetedReadResult::Stopped(stop) => {
-                panic!("{family:?}: strict read stopped {stop:?}")
-            }
-        };
-    let visits = budget.visits();
-    let read_storage = budget.storage().live();
-    assert!(visits <= limits.read_work);
+    let admitted = match read_checked_package_bounded(
+        wire.bytes(),
+        read_limits,
+        &evidence,
+        &bounds,
+        &storage,
+    ) {
+        CheckedPackageDispatchResult::AdmittedV2(package) => package,
+        other => panic!("{family:?}: strict read did not admit: {other:?}"),
+    };
+    let read_storage = storage.live();
     assert!(read_storage <= limits.storage);
     let rows = &admitted.checked_term_data().unwrap().body_locations;
     assert_eq!(rows.len(), count);
@@ -326,7 +312,6 @@ fn qualify(family: Family, count: usize, require_default_denial: bool) {
     );
     assert_eq!(*index, 0);
     rss(family, count, "read");
-    let (bounds, storage) = crate::emit::tests::execution();
     let mut cursor = admitted
         .body_locations_with_native_budget(function, &bounds, &storage)
         .unwrap();
@@ -367,7 +352,7 @@ fn qualify(family: Family, count: usize, require_default_denial: bool) {
     assert!(cursor.next_location().unwrap().is_none());
     rss(family, count, "walked");
     eprintln!(
-        "MEASURED family={family:?} count={count} bytes={actual_bytes} rows={} relative_entries={entries} strict_visits={visits} strict_read_storage={read_storage}",
+        "MEASURED family={family:?} count={count} bytes={actual_bytes} rows={} relative_entries={entries} strict_read_storage={read_storage}",
         rows.len()
     );
 }
@@ -424,13 +409,15 @@ fn row_preflight_names_the_first_unpaid_byte_and_legacy_whole_path_refuses() {
     location.remove("down");
     location.insert("path".to_owned(), json!([]));
     let bytes = super::super::wire_bytes(&wire).unwrap();
-    let result = CheckedPackageV2::read_with_budget(
+    let (bounds, storage) = execution();
+    let result = read_checked_package_bounded(
         &bytes,
         CheckedPackageReadLimits::bounded(),
         emitted.evidence(),
-        &mut NativeJoinBudget::new(100_000_000, 100_000_000),
+        &bounds,
+        &storage,
     );
-    let CheckedPackageV2BudgetedReadResult::Refused(refusal) = result else {
+    let CheckedPackageDispatchResult::Refused(refusal) = result else {
         panic!("legacy whole path must refuse")
     };
     assert_eq!(
@@ -544,20 +531,22 @@ fn read_heap_while_fsl_objects_are_live(family: Family, count: usize) -> ReadHea
                 edges: limits.shape * 64 + 4096,
                 occurrences: limits.shape * 64 + 4096,
                 diagnostics: limits.shape + 4096,
-                work: limits.read_work,
+                ..CheckedPackageReadLimits::bounded()
             };
-            let mut budget = NativeJoinBudget::new(limits.read_work, limits.storage);
+            let (bounds, _) = execution();
+            let storage = StorageBudget::new(StorageClass::Workspace, limits.storage);
             let mut admitted = None;
             let measured = allocation_counter::measure(|| {
                 std::hint::black_box((&text, &package, &emission, &wire, &evidence));
                 admitted = Some(
-                    match CheckedPackageV2::read_with_budget(
+                    match read_checked_package_bounded(
                         wire.bytes(),
                         read_limits,
                         &evidence,
-                        &mut budget,
+                        &bounds,
+                        &storage,
                     ) {
-                        CheckedPackageV2BudgetedReadResult::Admitted(package) => package,
+                        CheckedPackageDispatchResult::AdmittedV2(package) => package,
                         other => panic!("{family:?}: strict read did not admit: {other:?}"),
                     },
                 );

@@ -39,8 +39,7 @@ fn fixture_with_provenance(
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let original =
         fsl_package::admit_checked_package(emission.package().bytes(), &packages, limits).unwrap();
-    let mut budget = limits.native_join_budget();
-    let (bounds, storage) = kernel();
+    let (bounds, storage) = limits.execution_resources(&filament_exact::Cancel::new());
     let identities = fsl_package::identity_rows(&emission, &original, &bounds, &storage)
         .unwrap()
         .to_bytes(&original, &bounds, &storage)
@@ -59,10 +58,9 @@ fn fixture_with_provenance(
     }
     if ambiguous_imported_source {
         let original_identities =
-            fsl_package::ReadIdentityRows::read(&identities, &original, &mut budget).unwrap();
-        let roots =
-            fsl_package_read::TimedModelNodes::from_admitted(&original, &kernel().0, &kernel().1)
-                .unwrap();
+            fsl_package::ReadIdentityRows::read(&identities, &original, &bounds, &storage).unwrap();
+        let roots = fsl_package_read::TimedModelNodes::from_admitted(&original, &bounds, &storage)
+            .unwrap();
         let source_owner = &original_identities.source_objects()[0].structural_node;
         let source = roots
             .iter()
@@ -91,17 +89,16 @@ fn fixture_with_provenance(
         fsl_package::admit_checked_package(&serde_json::to_vec(&wire).unwrap(), &packages, limits)
             .unwrap();
     let identities =
-        fsl_package::ReadIdentityRows::read(&identities, &admitted, &mut budget).unwrap();
+        fsl_package::ReadIdentityRows::read(&identities, &admitted, &bounds, &storage).unwrap();
     let equality =
-        fsl_package::ReadEqualityRows::read(&equality, &admitted, &kernel().0, &kernel().1)
-            .unwrap();
+        fsl_package::ReadEqualityRows::read(&equality, &admitted, &bounds, &storage).unwrap();
     let bare = BarePackage::new(&admitted)
         .with_supply(
             fsl_package::BareSupply {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            &bounds, &storage,
         )
         .unwrap();
     check(&bare, &packages);

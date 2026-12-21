@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Whole temporal monitor assertions above clause and outcome owners.
 use crate::temporal_input_fixture::{
-    assert_undecided, assert_temporal_metadata, finite, ghost, lasso, outcome, report, timestamped, Unit,
+    assert_temporal_metadata, assert_undecided, finite, ghost, lasso, outcome, report, timestamped,
+    Unit,
 };
 use filament_semantic_value::catalog::Category;
 use fsl_replay_base::proof_result::SettlementBasis;
@@ -408,7 +409,10 @@ fn a_violated_item_carries_a_witness_exactly_when_the_report_holds_one() {
     assert_eq!(item.get("cause"), Some(&serde_json::Value::Null));
 
     let mut pending = report(finite(Unit::Infinite, "Reaches", &[0, 1]));
-    pending.witness = run.witness.clone();
+    pending.witness = run
+        .witness
+        .as_ref()
+        .map(fsl_replay_base::test_support::FixtureCheckedCopy::fixture_copy);
     assert!(item_json("Reaches", &pending).get("witness").is_none());
 }
 
@@ -620,7 +624,14 @@ fn a_temporal_violation_carries_its_decisive_information() {
     assert_eq!(*position, 2);
     let decoded_verdict = record
         .temporal()
-        .and_then(fsl_replay_spine::spine::TemporalRecord::verdict)
+        .and_then(|record| {
+            record
+                .verdict(
+                    fsl_replay_base::test_support::fixture_bounds(),
+                    fsl_replay_base::test_support::fixture_storage(),
+                )
+                .expect("bounded temporal verdict")
+        })
         .expect("the violated record retains its verdict");
     assert_temporal_metadata(&decoded_verdict, outcome(&forall));
     let Some(fsl_replay_spine::spine::TemporalRecord::Violated { counterexample, .. }) =

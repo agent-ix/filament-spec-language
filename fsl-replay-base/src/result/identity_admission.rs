@@ -253,43 +253,39 @@ mod tests {
         .unwrap()
         .unwrap();
         let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         });
-        let document = identity_document(source, &mut owner, false, bounds, storage).unwrap();
-        assert!(effective_matches_node(document.root(), &native, &mut owner).unwrap());
-        let before = owner.work_units();
+        let document = identity_document(source, false, bounds, storage).unwrap();
+        assert!(effective_matches_node(document.root(), &native, &mut owner, bounds).unwrap());
+        let before = owner.projected_nodes();
         assert!(effective_nodes_equal(document.root(), document.root(), &mut owner).unwrap());
-        assert!(owner.work_units() > before);
+        assert!(owner.projected_nodes() > before);
         let other =
             identity_document(
                 r#"[{"package":"p","node":"Other"}]"#,
-                &mut owner,
                 false,
                 bounds,
                 storage,
             ).unwrap();
-        assert!(!effective_matches_node(other.root(), &native, &mut owner).unwrap());
+        assert!(!effective_matches_node(other.root(), &native, &mut owner, bounds).unwrap());
         let malformed = identity_document(
             r#"[{"package":"p","node":"Root","extra":0}]"#,
-            &mut owner,
             false,
             bounds,
             storage,
         )
         .unwrap();
         assert!(matches!(
-            effective_matches_node(malformed.root(), &native, &mut owner),
+            effective_matches_node(malformed.root(), &native, &mut owner, bounds),
             Err(CauseCodecError::Shape("type"))
         ));
         let mut denied = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 100_000,
+            projected_nodes: 0,
         });
         assert!(matches!(
-            effective_matches_node(document.root(), &native, &mut denied),
+            effective_matches_node(document.root(), &native, &mut denied, bounds),
             Err(CauseCodecError::OutputAdmission(
-                OutputAdmissionFailure::Work {
+                fsl_foundation::budget::OutputAdmissionFailure::ProjectedNodes {
                     limit: 0,
                     consumed: 0,
                     ..

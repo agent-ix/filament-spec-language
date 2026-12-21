@@ -32,7 +32,7 @@ fn with_closure<T>(refinement: &str, body: impl FnOnce(&CheckedClosureHandle, &W
     let world = World::new(refinement);
     let documents = packages(Variant::CAS);
     let text = unit_text(&documents, refinement, Variant::CAS);
-    let native = fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
     let compiled = acquire_checked_closure(
         fsl_replay::CompileUnit {
             source: SourceIdentity::new("agent-ix", "refinement"),
@@ -44,7 +44,7 @@ fn with_closure<T>(refinement: &str, body: impl FnOnce(&CheckedClosureHandle, &W
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
-        &native,
+        &fixture.exec(),
     )
     .expect("the unit compiles");
     body(compiled.handle(), &world)
@@ -197,7 +197,7 @@ fn with_zero_step_request(body: impl FnOnce(&RefinementQueryRequest<'_>)) {
             )
             .expect("operation-free fixture identities remain unique");
     }
-    let native = fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -220,7 +220,7 @@ fn with_zero_step_request(body: impl FnOnce(&RefinementQueryRequest<'_>)) {
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
-        &native,
+        &fixture.exec(),
     )
     .expect("operation-free models admit a genuine zero-row refinement");
     let subject = |model: &str, initial| {
@@ -359,11 +359,7 @@ fn public_handoff_preserves_selected_rows_and_delegates_the_native_checker() {
             .expect("base only");
         assert!(certificate.steps.is_empty());
         assert!(matches!(
-            request.check_smt_proof(
-                &certificate,
-                &CertificateCheckLimits::default(),
-                &mut ctx
-            ),
+            request.check_smt_proof(&certificate, &CertificateCheckLimits::default(), &mut ctx),
             Ok(SmtProofCheck::Verified)
         ));
     });
@@ -594,11 +590,7 @@ fn public_handoff_stops_at_its_own_exact_stage_limits_and_cancellation() {
             Ok(SmtProofCheck::Stopped(IncompleteCause::LimitReached { .. }))
         ));
         assert!(matches!(
-            request.check_smt_proof(
-                &certificate,
-                &CertificateCheckLimits::default(),
-                &mut ctx
-            ),
+            request.check_smt_proof(&certificate, &CertificateCheckLimits::default(), &mut ctx),
             Ok(SmtProofCheck::Verified)
         ));
         let cancel = Cancel::new();
@@ -677,7 +669,7 @@ fn a_request_key_from_another_refinement_cannot_define_the_selected_rows() {
 fn removing_steps_from_a_model_with_operations_is_not_a_zero_row_selection() {
     use fsl_replay::{AdmittedRefusal, CompileRefusal};
     use fsl_semantics::check::{CheckCause, RefinementCause};
-    let native = fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
     let documents = packages(Variant::CAS);
     let missing = cas_refines_counter()
         .lines()
@@ -696,7 +688,7 @@ fn removing_steps_from_a_model_with_operations_is_not_a_zero_row_selection() {
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
-        &native,
+        &fixture.exec(),
     );
     let Err(AdmittedRefusal::Package(refusal)) = result else {
         panic!("missing operation rows must not produce a retained closure");

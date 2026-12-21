@@ -55,7 +55,7 @@ pub(super) fn package_requirement(
         &filament_exact::NodeKey,
     ),
     records: &[String],
-    budget: Option<std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>>,
+    budget: Option<std::sync::Arc<fsl_eval::simulation::model::ReferenceExecution>>,
     (name, closed): (&str, bool),
     ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<RequirementVerdict, RecordingRefusal> {

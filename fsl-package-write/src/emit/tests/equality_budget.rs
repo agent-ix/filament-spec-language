@@ -4,7 +4,7 @@
 use super::*;
 use crate::equality_file::EqualityDecisionFailure;
 use crate::{BarePackage, BareSupply, ReadEqualityRows};
-use filament_contract_model::{AdmittedEqualityReadErrorCode as Code, NativeJoinBudget};
+use filament_exact::{PhysicalStop, Stop, StorageBudget, StorageClass};
 fn emission() -> Emission {
     converted_equality::emitted(
         "function same using v(a: Text[0, 8; nfc], b: Text[0, 8; nfc]): Boolean pure { a = b }",
@@ -25,7 +25,8 @@ fn producer_and_bytes_equality_share_the_decision_and_refuse_without_storage() {
     let witness = crate::emit::equality_reader::equality_witness(
         &emission,
         &admitted,
-        &mut NativeJoinBudget::new(1_000_000, 1_000_000),
+        &bounds,
+        &storage,
     )
     .expect("budgeted witness");
     let bytes = witness
@@ -37,7 +38,8 @@ fn producer_and_bytes_equality_share_the_decision_and_refuse_without_storage() {
         &admitted,
         row.checked_node(),
         row.occurrence(),
-        &mut NativeJoinBudget::new(1_000_000, 1_000_000),
+        &bounds,
+        &storage,
     )
     .expect("producer decision");
     assert_eq!(
@@ -48,27 +50,29 @@ fn producer_and_bytes_equality_share_the_decision_and_refuse_without_storage() {
         expected.operator(),
         filament_semantic_value::declaration::EqualityOperator::Equal
     );
-    let mut budget = NativeJoinBudget::new(1_000_000, 1_000_000);
-    let decision = read.decision(&admitted, row.checked_node(), &mut budget);
+    let decision = read.decision(&admitted, row.checked_node(), &bounds, &storage);
     assert!(matches!(decision, Ok(decision) if decision == expected));
 
+    let empty = StorageBudget::new(StorageClass::Workspace, 0);
     let failure = crate::emit::equality_reader::admitted_equality(
         &emission,
         &admitted,
         row.checked_node(),
         row.occurrence(),
-        &mut crate::emit::tests::no_storage(),
+        &bounds,
+        &empty,
     )
     .expect_err("no storage admits no decision");
-    assert!(failure.stop().is_some(), "{failure:?}");
-    let Err(EqualityDecisionFailure::Exhausted(native)) = read.decision(
-        &admitted,
-        row.checked_node(),
-        &mut crate::emit::tests::no_storage(),
-    ) else {
-        panic!("no storage is the original native exhaustion")
-    };
-    assert_eq!(native.code, Code::Stopped);
+    assert!(matches!(
+        failure.stop(),
+        Some(Stop::Physical(PhysicalStop::WorkspaceLimit { bound: 0, .. }))
+    ));
+    assert!(matches!(
+        read.decision(&admitted, row.checked_node(), &bounds, &empty),
+        Err(EqualityDecisionFailure::Stopped(Stop::Physical(
+            PhysicalStop::WorkspaceLimit { bound: 0, .. }
+        )))
+    ));
 }
 
 #[trace("TC-1331", "FR-531-AC-28")]
@@ -82,13 +86,15 @@ fn bare_admission_retains_equality_and_refuses_without_storage() {
     let identities = crate::emit::identity_rows::identity_rows(
         &emission,
         &admitted,
-        &mut NativeJoinBudget::new(1_000_000, 1_000_000),
+        &bounds,
+        &storage,
     )
     .expect("original identities");
     let witness = crate::emit::equality_reader::equality_witness(
         &emission,
         &admitted,
-        &mut NativeJoinBudget::new(1_000_000, 1_000_000),
+        &bounds,
+        &storage,
     )
     .expect("budgeted witness");
     let bytes = witness
@@ -101,7 +107,7 @@ fn bare_admission_retains_equality_and_refuses_without_storage() {
         equality: Some(&equality),
     };
     let bare = BarePackage::new(&admitted)
-        .with_supply(supply, &mut NativeJoinBudget::new(1_000_000, 1_000_000))
+        .with_supply(supply, &bounds, &storage)
         .expect("full admission");
     let [row] = equality.applications() else {
         panic!("one original row")
@@ -122,16 +128,15 @@ fn bare_admission_retains_equality_and_refuses_without_storage() {
     );
     bare.world(&bounds, &storage)
         .expect("world uses admitted projections");
+    let empty = StorageBudget::new(StorageClass::Workspace, 0);
     let error = BarePackage::new(&admitted)
-        .with_supply(supply, &mut crate::emit::tests::no_storage())
+        .with_supply(supply, &bounds, &empty)
         .expect_err("no storage admits no package");
-    assert!(error.stop().is_some(), "{error:?}");
-    let diagnostic = error.limit().expect("original limit diagnostic");
-    assert_eq!(
-        diagnostic.setting(),
-        fsl_foundation::Setting::I2NativeJoinStorage
-    );
-    assert_eq!(diagnostic.configured_bound(), 0);
+    assert!(matches!(
+        error.stop(),
+        Some(Stop::Physical(PhysicalStop::WorkspaceLimit { bound: 0, .. }))
+    ));
+    assert_eq!(empty.live(), 0);
 }
 
 #[trace("TC-1331", "FR-531-AC-28")]

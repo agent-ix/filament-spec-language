@@ -4,9 +4,8 @@
 use crate::package_admission::{admit_checked_package_with_catalog, PackageAdmissionRefusal};
 use crate::source_read::AdmittedPackageRead;
 use crate::{ReadEqualityRows, ReadIdentityRows};
-use filament_contract_model::{
-    AdmissionBinding, CheckedPackageEvidence, CheckedPackageV2, NativeJoinBudget,
-};
+use filament_contract_model::{AdmissionBinding, CheckedPackageEvidence, CheckedPackageV2};
+use filament_exact::{Bounds, StorageBudget};
 use fsl_package_base::{Emission, V2ReadLimits};
 use fsl_semantics::library::{bundle::DefinitionCatalog, LibraryName};
 use ix_trace_rs::implements;
@@ -19,7 +18,7 @@ pub struct AdmittedDependencyPackage {
 }
 
 impl AdmittedDependencyPackage {
-    /// Admit a dependency with the invocation's evidence and budget.
+    /// Admit a dependency with the invocation's evidence, bounds and storage.
     ///
     /// # Errors
     /// Preserves the original strict-reader refusal and its resource limits.
@@ -29,10 +28,11 @@ impl AdmittedDependencyPackage {
         evidence: &CheckedPackageEvidence,
         catalog: &DefinitionCatalog,
         limits: V2ReadLimits,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, PackageAdmissionRefusal> {
         let package =
-            admit_checked_package_with_catalog(&bytes, evidence, catalog, limits, budget)?;
+            admit_checked_package_with_catalog(&bytes, evidence, catalog, limits, bounds, storage)?;
         Ok(Self {
             package: Arc::new(package),
             bytes: bytes.into(),

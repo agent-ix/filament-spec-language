@@ -3872,13 +3872,15 @@ fn reference_equalities_require_the_admitted_witness_for_projection() {
         let identities = crate::emit::identity_rows::identity_rows(
             &emission,
             &admitted,
-            &mut filament_contract_model::NativeJoinBudget::new(1_000_000, 1_000_000),
+            &bounds,
+            &storage,
         )
         .expect("the original identity rows");
         let equality = crate::emit::equality_reader::equality_witness(
             &emission,
             &admitted,
-            &mut filament_contract_model::NativeJoinBudget::new(1_000_000, 1_000_000),
+            &bounds,
+            &storage,
         )
         .expect("the retained producer equality witness");
         let bytes = equality.to_bytes(&admitted, &bounds, &storage).expect("the equality handoff");
@@ -3890,7 +3892,8 @@ fn reference_equalities_require_the_admitted_witness_for_projection() {
                     identities: &identities,
                     equality: Some(&equality),
                 },
-                &mut filament_contract_model::NativeJoinBudget::new(1_000_000, 1_000_000),
+                &bounds,
+                &storage,
             )
             .expect("the supplied native authorities admit");
         let projection = bare
@@ -3905,7 +3908,8 @@ fn reference_equalities_require_the_admitted_witness_for_projection() {
                     identities: &identities,
                     equality: None,
                 },
-                &mut filament_contract_model::NativeJoinBudget::new(1_000_000, 1_000_000),
+                &bounds,
+                &storage,
             )
             .expect("missing equality authority is deferred until its read");
         assert!(matches!(

@@ -36,9 +36,6 @@ fn run_under(request: &Path, bound: u64) -> Result<command::RunResult, Box<comma
 /// storage stop comes from the final supply join.
 fn supply(emission: &Emission, limits: V2ReadLimits, bound: u64) -> Result<(), NativeJoinFailure> {
     let context = FixtureContext::new();
-    let mut budget = limits
-        .native_join_budget()
-        .with_execution(context.bounds(), context.storage());
     let evidence = fsl_package::checked_package_evidence(&Default::default(), &BTreeMap::new())
         .expect("no dependencies");
     let bytes = emission.package().bytes();
@@ -47,7 +44,8 @@ fn supply(emission: &Emission, limits: V2ReadLimits, bound: u64) -> Result<(), N
         &evidence,
         &Default::default(),
         limits,
-        &mut budget,
+        context.bounds(),
+        context.storage(),
     )
     .expect("the checked package admits");
     let identities =
@@ -57,9 +55,6 @@ fn supply(emission: &Emission, limits: V2ReadLimits, bound: u64) -> Result<(), N
         fsl_package::equality_witness(emission, &admitted, context.bounds(), context.storage())
             .expect("equality rows");
     let storage = StorageBudget::new(StorageClass::Workspace, bound);
-    let mut supply = limits
-        .native_join_budget()
-        .with_execution(context.bounds(), &storage);
     BarePackage::new(&admitted)
         .with_canonical_bytes(bytes)
         .with_supply(
@@ -67,7 +62,8 @@ fn supply(emission: &Emission, limits: V2ReadLimits, bound: u64) -> Result<(), N
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut supply,
+            context.bounds(),
+            &storage,
         )
         .map(|_| ())
 }
@@ -184,9 +180,6 @@ fn tuple_and_union_member_types_project_under_bounded_storage() {
         limits: V2ReadLimits,
     ) -> Result<(), NativeJoinFailure> {
         let context = FixtureContext::new();
-        let mut budget = limits
-            .native_join_budget()
-            .with_execution(context.bounds(), context.storage());
         let mut evidence = emission.evidence().clone();
         evidence
             .insert_domain_package_document("test/orders", model)
@@ -197,7 +190,8 @@ fn tuple_and_union_member_types_project_under_bounded_storage() {
             &evidence,
             &Default::default(),
             limits,
-            &mut budget,
+            context.bounds(),
+            context.storage(),
         )
         .expect("the checked package admits");
         let identities =
@@ -216,7 +210,8 @@ fn tuple_and_union_member_types_project_under_bounded_storage() {
                     identities: &identities,
                     equality: Some(&equality),
                 },
-                &mut budget,
+                context.bounds(),
+                context.storage(),
             )?;
         let union_node = identities.model_unions()[0].structural_node.clone();
         assert!(
@@ -235,14 +230,15 @@ fn tuple_and_union_member_types_project_under_bounded_storage() {
             "the selected Shape node resolves through project_exact_type"
         );
         let selected = identities
-            .selected(&admitted, &mut budget)
+            .selected(&admitted, context.bounds(), context.storage())
             .expect("model tuple and union identities join");
         let declarations = admitted
-            .project_selected_type_declarations(
+            .project_selected_type_declarations_bounded(
                 &selected,
                 identities.model_tuples(),
                 &[],
-                &mut budget,
+                context.bounds(),
+                context.storage(),
             )
             .expect("the selected model tuple and union members project");
         let [pair] = declarations.tuples() else {
@@ -270,24 +266,24 @@ fn tuple_and_union_member_types_project_under_bounded_storage() {
                 if original_type.as_ref() == &filament_exact::ValueType::Integer
         ));
         let empty = StorageBudget::new(StorageClass::Workspace, 0);
-        let mut short = limits
-            .native_join_budget()
-            .with_execution(context.bounds(), &empty);
         let refusal = admitted
-            .project_selected_type_declarations(
+            .project_selected_type_declarations_bounded(
                 &selected,
                 identities.model_tuples(),
                 &[],
-                &mut short,
+                context.bounds(),
+                &empty,
             )
             .expect_err("selected member projection cannot allocate with no storage");
         assert!(
             matches!(
-                refusal.stop.as_ref(),
-                Some(Stop::Physical(PhysicalStop::WorkspaceLimit {
+                refusal,
+                filament_contract_model::SelectedTypeDeclarationsBoundedError::Stopped(
+                    Stop::Physical(PhysicalStop::WorkspaceLimit {
                     bound: 0,
                     ..
-                }))
+                    })
+                )
             ),
             "{refusal:?}"
         );

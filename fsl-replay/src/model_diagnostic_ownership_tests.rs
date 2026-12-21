@@ -68,8 +68,7 @@ fn settled() -> ModelCheckRecord {
         smt_encoding: Default::default(),
     };
     let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: u64::MAX,
-        output_bytes: u64::MAX,
+        projected_nodes: u64::MAX,
     });
     let bounds = fsl_replay_spine::route::test_bounds();
     let mut ctx =
@@ -262,17 +261,15 @@ fn original_nonclone_incomplete_moves_through_records_and_survives_conversion_de
 
     let terminal = model_terminal(model, RequestIndex::new(0), BackendId::new("en-1"))
         .expect("same main verdict conversion");
-    let terminal = terminal
-        .map_load_buffering_diagnostics(|previous| {
-            assert!(previous.is_none());
-            native.take()
-        });
+    let terminal = terminal.map_load_buffering_diagnostics(|previous| {
+        assert!(previous.is_none());
+        native.take()
+    });
     assert_original_denial(terminal.load_buffering_diagnostics().unwrap());
-    let mut terminal = terminal
-        .map_load_buffering_diagnostics(|original| {
-            native = original;
-            None::<crate::RecordedDiagnosticStream>
-        });
+    let mut terminal = terminal.map_load_buffering_diagnostics(|original| {
+        native = original;
+        None::<crate::RecordedDiagnosticStream>
+    });
     assert_same_bound_terminal(&terminal, &expected_terminal);
 
     let item = crate::OutcomeItem::from_terminal(&mut terminal)
@@ -350,7 +347,10 @@ fn projected_record_capabilities_and_absence_are_preserved() {
         _ => None,
     };
     assert_eq!(bound_depth(recovered.value()), Some(0));
-    assert_eq!(bound_depth(recovered.value()), bound_depth(expected.value()));
+    assert_eq!(
+        bound_depth(recovered.value()),
+        bound_depth(expected.value())
+    );
 }
 
 #[trace("FR-226-AC-6", "FR-226-AC-13", "FR-226-AC-16")]
@@ -376,11 +376,10 @@ fn prepared_original_targets_receive_the_native_stop_without_late_construction()
         })
         .expect("genuine empty projected completion needs no shared allocation")
     };
-    let terminal = terminal
-        .map_load_buffering_diagnostics(|previous| {
-            assert!(previous.is_none());
-            Some(previous_stream())
-        });
+    let terminal = terminal.map_load_buffering_diagnostics(|previous| {
+        assert!(previous.is_none());
+        Some(previous_stream())
+    });
     let item = item
         .try_map_load_buffering_diagnostics(|previous| {
             assert!(previous.is_none());

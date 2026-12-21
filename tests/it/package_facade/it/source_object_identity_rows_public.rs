@@ -3,7 +3,6 @@
 
 use filament_contract_model::{
     CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
-    NativeJoinBudget,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_package::{
@@ -105,7 +104,8 @@ fn serialized_identities(source: &str, objects: usize) -> Value {
     let rows = fsl_package::identity_rows(
         &emission,
         &checked_package,
-        &mut NativeJoinBudget::new(10_000_000, 10_000_000),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("identity rows join");
     let member_facts: Vec<Vec<SourceObjectMemberFacts>> = emission
@@ -134,7 +134,11 @@ fn serialized_identities(source: &str, objects: usize) -> Value {
         operations,
     );
     let bytes = constructed
-        .to_bytes(&checked_package)
+        .to_bytes(
+            &checked_package,
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
         .expect("the public constructor serializes its object member facts");
     let identities: Value = serde_json::from_slice(&bytes).expect("identity JSON");
     identities
