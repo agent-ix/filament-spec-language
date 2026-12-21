@@ -112,7 +112,6 @@ fn sampled_and_explored_returned_paths_replay_their_evaluated_targets() {
                 evidence(&paths, &over),
                 &["a"],
                 ReplayLimits::default(),
-                &mut graph_output_owner,
             )
             .expect("returned evidence admits");
         assert!(matches!(
@@ -132,7 +131,6 @@ fn sampled_and_explored_returned_paths_replay_their_evaluated_targets() {
                 evidence(&paths, &over),
                 &["a"],
                 ReplayLimits::default(),
-                &mut graph_output_owner,
             )
             .expect("the same evidence admits");
         assert!(matches!(
@@ -167,7 +165,6 @@ fn truncating_a_returned_path_preserves_admission_but_disagrees_on_its_target() 
             evidence(&paths, &over),
             &["a"],
             ReplayLimits::default(),
-            &mut graph_output_owner,
         )
         .expect("the truncated path is still a real path");
     assert!(matches!(
@@ -202,7 +199,6 @@ fn missing_initial_paths_and_out_of_range_initials_are_typed_refusals() {
                 evidence(paths, &over),
                 &["a"],
                 ReplayLimits::default(),
-                &mut graph_output_owner,
             )
             .expect_err("malformed evidence must not settle");
         assert_eq!(error.code().as_str(), "invalid_runtime_input");
@@ -236,7 +232,6 @@ fn replacing_a_recorded_edge_target_by_a_different_real_state_is_refused() {
             evidence(&paths, &over),
             &["a"],
             ReplayLimits::default(),
-            &mut graph_output_owner,
         )
         .expect_err("an enabled edge cannot reach its second successor in one step");
     assert_eq!(error.code().as_str(), "stale_dependency");
@@ -286,7 +281,6 @@ fn a_returned_trap_settles_from_its_real_closure_and_a_shortened_stem_names_the_
         &evidence,
         &["g"],
         ReplayLimits::default(),
-        &mut graph_output_owner,
     );
     let replay = world
         .replay_evidence(
@@ -294,7 +288,6 @@ fn a_returned_trap_settles_from_its_real_closure_and_a_shortened_stem_names_the_
             evidence,
             &["g"],
             ReplayLimits::default(),
-            &mut graph_output_owner,
         )
         .expect("the genuine trap replays");
     let subject = world.subject(&["g"]);
@@ -356,7 +349,6 @@ fn a_returned_trap_settles_from_its_real_closure_and_a_shortened_stem_names_the_
             },
             &["g"],
             ReplayLimits::default(),
-            &mut graph_output_owner,
         )
         .expect("the shorter stem is a real path to Mid");
     assert!(matches!(
@@ -410,8 +402,7 @@ fn undefined_subject_evidence_replays_from_its_expression_locus() {
         };
         let replay =
             |stem: &ModelPath,
-             undefined: &fsl_replay::GraphUndefined,
-             output_owner: &mut fsl_foundation::budget::OutputAdmission| {
+             undefined: &fsl_replay::GraphUndefined| {
                 world.replay_evidence(
                     claim,
                     GraphEvidence::Undefined {
@@ -421,7 +412,6 @@ fn undefined_subject_evidence_replays_from_its_expression_locus() {
                     },
                     keys,
                     ReplayLimits::default(),
-                    output_owner,
                 )
             };
         let mut request = world.request(
@@ -452,8 +442,7 @@ fn undefined_subject_evidence_replays_from_its_expression_locus() {
         assert_eq!(record.undefined(), Some(undefined));
 
         let mut disagrees = |stem: &ModelPath, undefined: &fsl_replay::GraphUndefined| {
-            let replayed =
-                replay(stem, undefined, &mut graph_output_owner).expect("the evidence is admitted");
+            let replayed = replay(stem, undefined).expect("the evidence is admitted");
             assert!(
                 matches!(
                     replayed.settlement,
@@ -649,7 +638,6 @@ fn an_undefined_evaluation_with_no_located_expression_is_read() {
             },
             keys,
             ReplayLimits::default(),
-            &mut graph_output_owner,
         )
         .expect("a document with no located expression is read");
     assert!(matches!(

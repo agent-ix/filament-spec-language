@@ -3178,10 +3178,7 @@ fn repeated_same_case_checks_each_guard_observation() {
             Some(crate::recording_fixture::litmus_subject(&source, "Flow", "cores", "core")))]}),
     );
     crate::recording_fixture::append_documents(&path, vec![json!({"file": "recording.json"})]);
-    let result = crate::analyze_cli_support::analyze_under(
-        &path,
-        &[(fsl_foundation::Setting::I2WorkUnits, 10_000_000)],
-    );
+    let result = crate::analyze_cli_support::analyze_under(&path, &[]);
     let item = result.item(0);
     assert_eq!(
         crate::analyze_cli_support::label(&item),

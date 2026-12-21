@@ -49,15 +49,13 @@ fn replay(
             projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
     );
-    let mut ctx = fsl_replay_spine::route::route_ctx(
-        fixture.bounds(),
-        filament_eval::StorageLimits::default(),
-    );
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     fsl_replay::replay(fsl_replay::ReplayJob::new(
         fsl_replay::decode_replay_request(wire, limits),
         &packages,
         limits,
-        &mut ctx,
+        &mut exec,
         &mut output_owner,
         fixture.storage(),
     ))
@@ -1855,8 +1853,8 @@ fn hybrid_native_issuance_preserves_registered_party_and_evidence() {
     }
 }
 
-/// Native hybrid context keeps the actual checked occurrence and the same
-/// invocation context, including a pre-existing native stop.
+/// Native hybrid context keeps the actual checked occurrence and a pre-existing
+/// native stop through bounded settlement.
 #[test]
 #[trace("FR-289-AC-3", "FR-1051-AC-43")]
 fn hybrid_native_issuance_retains_original_claim_and_native_stop() {
@@ -1906,10 +1904,6 @@ fn hybrid_native_issuance_retains_original_claim_and_native_stop() {
         replay: &replay,
         check: &check,
     };
-    let ctx = fsl_replay_spine::route::route_ctx(
-        fixture.bounds(),
-        filament_eval::StorageLimits::default(),
-    );
     let (terminal, counterexample, certificate) = settle_hybrid_answer(
         index,
         backend.clone(),
@@ -1919,7 +1913,7 @@ fn hybrid_native_issuance_retains_original_claim_and_native_stop() {
         None,
         fsl_route::ProviderParty::FirstParty,
         bounds,
-        &ctx,
+        &crate::route::TestRoot::new().exec(),
     )
     .expect("funded native provider holding");
     assert_eq!(
@@ -1934,8 +1928,9 @@ fn hybrid_native_issuance_retains_original_claim_and_native_stop() {
     assert!(
         matches!(context.owner(), TransferOwner::Source(original) if Arc::ptr_eq(original, &package.shared_graph()))
     );
-
-    // An earlier real native stop remains the result.
+    // An earlier real native stop remains the result. The bounded execution
+    // context carries the route limits while the hybrid replay bounds retain
+    // their own zero-step stop.
     let stopped_replay = HybridReplayBounds::new(0, fixture.bounds().cancel().clone());
     let stopped_bounds = HybridBounds {
         replay: &stopped_replay,
@@ -1950,7 +1945,7 @@ fn hybrid_native_issuance_retains_original_claim_and_native_stop() {
         None,
         fsl_route::ProviderParty::FirstParty,
         stopped_bounds,
-        &ctx,
+        &crate::route::TestRoot::new().exec(),
     )
     .expect("original native visit stop remains nondecisive");
     assert!(matches!(
@@ -1976,7 +1971,7 @@ fn hybrid_native_issuance_retains_original_claim_and_native_stop() {
             None,
             fsl_route::ProviderParty::FirstParty,
             stopped_bounds,
-            &ctx
+            &crate::route::TestRoot::new().exec()
         ),
         Err(HybridTerminalRefusal::ForeignClaim(_))
     ));

@@ -101,11 +101,15 @@ pub(super) fn execute(
             match checked {
                 Ok(value) => {
                     let (claims, bytes) = value.into_parts();
+                    let storage = exec
+                        .builder()
+                        .reserve(0)
+                        .map_err(|stop| super::kernel_stop_failure(&exec, stop))?;
                     let actual = Comparison {
                         output: &mut output,
                         exec: &exec,
                         path: &file.path,
-                        storage: Vec::new(),
+                        storage,
                     }
                     .claims(claims)?;
                     Ok(Execution {
@@ -138,7 +142,7 @@ struct Comparison<'a, 'b> {
     output: &'a mut OutputAdmission,
     exec: &'a fsl_eval::context::EvalContext<'b>,
     path: &'a str,
-    storage: Vec<filament_exact::StorageLease>,
+    storage: filament_exact::StorageLease,
 }
 
 impl Comparison<'_, '_> {
@@ -166,15 +170,14 @@ impl Comparison<'_, '_> {
     }
 
     fn reserve_storage(&mut self, bytes: usize) -> Result<(), Failure> {
+        let total = self
+            .storage
+            .bytes()
+            .checked_add(filament_exact::length_amount(bytes))
+            .ok_or_else(|| Failure::decode(self.path, "attachment comparison storage size"))?;
         self.storage
-            .try_reserve(1)
-            .map_err(|error| Failure::decode(self.path, error))?;
-        let lease = self
-            .exec
-            .builder()
-            .reserve(filament_exact::length_amount(bytes))
+            .resize(total)
             .map_err(|stop| super::kernel_stop_failure(self.exec, stop))?;
-        self.storage.push(lease);
         Ok(())
     }
 

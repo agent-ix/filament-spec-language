@@ -23,16 +23,9 @@ use fsl_semantics::model::observation::{ClauseSelectionInput, DocumentRef, Selec
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-const UNLIMITED: ValueLimits = ValueLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-};
+fn fixture_value_limits() -> ValueLimits {
+    fsl_replay_base::limits::default_value_limits()
+}
 
 const FIRST: &str = "language \"ix:native\" edition \"1-draft\";\n\
     profile v = \"filament.value.complete/v1\";\n\
@@ -201,7 +194,7 @@ fn request(source_order: Vec<&str>, documents: Vec<Vec<u8>>) -> ReplayRequestWir
         obligation_identity: site.obligation_identity().clone(),
         backend: "tc-1210".to_owned(),
         state_environment: StateEnvironment::default(),
-        value_limits: UNLIMITED,
+        value_limits: fixture_value_limits(),
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,
@@ -501,7 +494,7 @@ fn d10_replay(reverse: bool) -> (fsl_replay::StateClauseReplayResult, Vec<u8>) {
         clause_node: Some(clause_node),
         replay_target: ReplayTargetMembers::state_clause(target.clone()),
         profile_selections: Some(Vec::new()),
-        run_limits: Some(UNLIMITED),
+        run_limits: Some(fixture_value_limits()),
         declared_domains: Some(Vec::new()),
         backend: Some("tc-1210".to_owned()),
         trace_position: Some(None),
@@ -546,7 +539,7 @@ fn d10_replay(reverse: bool) -> (fsl_replay::StateClauseReplayResult, Vec<u8>) {
         obligation_identity: envelope.obligation_identity(),
         backend: "tc-1210".to_owned(),
         state_environment: StateEnvironment::default(),
-        value_limits: UNLIMITED,
+        value_limits: fixture_value_limits(),
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,
@@ -654,7 +647,7 @@ fn multi_source_dependency_request(
         obligation_identity: selection.site.obligation_identity().clone(),
         backend: "tc-1210".to_owned(),
         state_environment: StateEnvironment::default(),
-        value_limits: UNLIMITED,
+        value_limits: fixture_value_limits(),
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,
@@ -894,8 +887,7 @@ fn temporal_selection_on_a_library_source_reaches_its_emission() {
     );
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-            output_bytes: u64::MAX,
+            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
     );
     let refused = fsl_replay::replay(fsl_replay::ReplayJob {

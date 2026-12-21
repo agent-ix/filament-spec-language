@@ -147,13 +147,15 @@ pub(crate) fn with_routes<'c>(
     let identities = fsl_package::identity_rows(
         &emission,
         &admitted,
-        &mut budget,
+        budget.bounds(),
+        budget.storage(),
     )
     .expect("identity rows");
     let equality = fsl_package::equality_witness(
         &emission,
         &admitted,
-        &mut budget,
+        budget.bounds(),
+        budget.storage(),
     )
     .expect("equality witness");
     let bare = BarePackage::new(&admitted)
@@ -878,8 +880,8 @@ fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
             assert_eq!(normal.label(), ResultLabel::Proved);
             let backend_name = fsl_analyze::model_check::manifest::BACKEND_ID;
             output_admission
-                .admit_output_materialization(backend_name.len() * 2)
-                .expect("the original paired request admits both backend identity holders");
+                .admit_projected_nodes(2)
+                .expect("the paired request admits both backend identity holders");
             let backend = BackendId::new(backend_name);
             let mut records = [
                 fsl_replay::model_terminal(failed, RequestIndex::new(0), backend.clone())
