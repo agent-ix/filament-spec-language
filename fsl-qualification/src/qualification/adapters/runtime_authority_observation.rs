@@ -6,7 +6,7 @@ use filament_checked::model::temporal::TimeSourceKind;
 use filament_contract_model::{
     CheckedMonitorClockReadErrorCode, CheckedPackageLimit,
 };
-use filament_exact::{NodeKey, Rational};
+use filament_exact::{Bounds, NodeKey, Rational, StorageBudget};
 use filament_observation::authority::{
     self,
     admission::{AdmissionCause, AdmissionStage},
@@ -36,14 +36,22 @@ fn text(bytes: &[u8]) -> Result<&str, Failure> {
 }
 
 #[implements("FR-1062-AC-3")]
-fn node(key: &NodeKey) -> Result<Value, Failure> {
-    node_wire::node_key_to_json(key)
-        .map_err(|error| Failure::decode("/fixture/comparison", error.to_string()))
+fn node(key: &NodeKey, bounds: &Bounds, storage: &StorageBudget) -> Result<Value, Failure> {
+    node_wire::node_key_to_json(key, bounds, storage)
+        .map_err(Failure::unclassified_kernel_stop)
 }
 
 #[implements("FR-1062-AC-3")]
-fn ratio(value: &Rational) -> Value {
-    json!({"numerator":value.numerator().to_string(), "denominator":value.denominator().to_string()})
+fn ratio(value: &Rational, bounds: &Bounds, storage: &StorageBudget) -> Result<Value, Failure> {
+    let numerator = value
+        .numerator()
+        .to_decimal_text(bounds, storage)
+        .map_err(Failure::unclassified_kernel_stop)?;
+    let denominator = value
+        .denominator()
+        .to_decimal_text(bounds, storage)
+        .map_err(Failure::unclassified_kernel_stop)?;
+    Ok(json!({"numerator":*numerator, "denominator":*denominator}))
 }
 
 #[implements("FR-1062-AC-3")]
@@ -66,7 +74,6 @@ fn clock_code(value: CheckedMonitorClockReadErrorCode) -> &'static str {
         CheckedMonitorClockReadErrorCode::UnknownOccurrence => "unknown-occurrence",
         CheckedMonitorClockReadErrorCode::MissingClock => "missing-clock",
         CheckedMonitorClockReadErrorCode::WorkLimit => "work-limit",
-        CheckedMonitorClockReadErrorCode::StorageLimit => "storage-limit",
     }
 }
 
@@ -91,7 +98,11 @@ fn owner(value: &NodeOwner) -> Value {
 }
 
 #[implements("FR-1062-AC-3")]
-fn nominal(value: &TimeNominalNode) -> Result<Value, Failure> {
+fn nominal(
+    value: &TimeNominalNode,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Value, Failure> {
     let origin = match &value.origin {
         TimeNominalOrigin::Source {
             owner,
@@ -109,7 +120,7 @@ fn nominal(value: &TimeNominalNode) -> Result<Value, Failure> {
         Ok(match payload {
             NominalPayload::Enum(value) => json!({"variant":"enum","ordered":value.is_ordered(),"members":value.members(),"owner":original_owner}),
             NominalPayload::Dimension(value) => {
-                let terms = value.terms().iter().map(|(key, exponent)|Ok(json!({"node":node(key)?,"exponent":exponent.to_string()}))).collect::<Result<Vec<_>,Failure>>()?;
+                let terms = value.terms().iter().map(|(key, exponent)|Ok(json!({"node":node(key, bounds, storage)?,"exponent":exponent.to_string()}))).collect::<Result<Vec<_>,Failure>>()?;
                 json!({"variant":"dimension","base":value.is_base(),"terms":terms,"owner":original_owner})
             }
             NominalPayload::Unit(value) => json!({"variant":"unit","dimension":node(value.dimension())?,"target":value.target().map(node).transpose()?,"factor":ratio(value.factor()),"offset":ratio(value.offset()),"owner":original_owner}),

@@ -1664,7 +1664,9 @@ impl<'a> AnalyzeReadContext<'a> {
                 ctx.builder(),
             )
             .map_err(|error| match error {
-                fsl_replay::value_check::ValueCheckSelection::Stopped(stop) => AnalyzeReadError::Stopped(stop),
+                fsl_replay::value_check::ValueCheckSelection::Stopped(stop) => {
+                    AnalyzeReadError::Stopped(stop)
+                }
                 refusal => AnalyzeReadError::SourceTarget(Box::new(refusal)),
             })?,
             Package::Admitted(_, _, _, native) => {
@@ -1722,7 +1724,8 @@ impl<'a> AnalyzeReadContext<'a> {
         if let Some(obligation) = target.induction() {
             return induction::replay(&target, obligation, &mut structural, ctx, remaining);
         }
-        let assignments = fsl_replay::read_assignment_counterexample(&structural, ctx.bounds(), ctx.builder())??;
+        let assignments =
+            fsl_replay::read_assignment_counterexample(&structural, ctx.bounds(), ctx.builder())??;
         if assignments.len() != target.parameters().len() {
             return Err(AnalyzeReadError::Context("/items/counterexample/values"));
         }
