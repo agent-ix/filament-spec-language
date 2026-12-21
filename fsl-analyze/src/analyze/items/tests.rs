@@ -118,6 +118,7 @@ fn code(refusal: &Refusal) -> Option<String> {
         | Refusal::Failed(code) => Some(code.to_string()),
         Refusal::UnavailableEmission(refusal) => Some(refusal.code().to_string()),
         Refusal::ReplayInputBytes(_) => Some("stage_limit_exceeded".to_owned()),
+        Refusal::KernelStop(stop) => Some(format!("kernel_stop/{stop:?}")),
         Refusal::RequiresBound
         | Refusal::ProtocolRequiresBound(_)
         | Refusal::OperationContractRequiresBound { .. }

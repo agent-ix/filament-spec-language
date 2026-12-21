@@ -647,7 +647,7 @@ fn qsl4600_given_race_charges_storage_in_the_checker() {
     let stopped = rebuilt(least_storage - 1);
     assert!(
         matches!(
-            stopped,
+            &stopped,
             Err(ProbabilityDocumentError::Stopped(record))
                 if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
                     && record.setting == Some("exact_prob.storage_bytes")
