@@ -129,6 +129,7 @@ fn composition_paths(
 )]
 fn original_composition_context_authors_structural_keys_without_settlement() {
     let (_directory, source_path, package_path) = composition_paths(false);
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
     let inspect = |execution: super::super::AnalyzeExecution<'_>| {
         let graphs = execution
             .composition_dependency_graphs(0)
@@ -214,8 +215,14 @@ fn original_composition_context_authors_structural_keys_without_settlement() {
                 assert_eq!(trace["domain"]["path"], json!([]));
             }
         }
+        let node = fsl_foundation::node_wire::node_key_to_json(
+            declaration.node(),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .unwrap();
         let authored: Value = json!({
-            "package": declaration.package(), "item": {"role": declaration.role().as_str(), "node": fsl_foundation::node_wire::node_key_to_json(declaration.node()).unwrap()},
+            "package": declaration.package(), "item": {"role": declaration.role().as_str(), "node": node},
             "slots": keys, "native_requests": execution.selection().requests(),
             "public_requests": declaration.public_component_requests(),
         });

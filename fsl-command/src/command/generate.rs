@@ -14,8 +14,10 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use filament_exact::{Cancel, CancelCause};
+use filament_exact::{Cancel, CancelCause, StorageBudget, StorageClass};
 use filament_semantic_value as semantic_value;
+use fsl_foundation::exec::{Exec, StorageOwner};
+use fsl_foundation::Setting;
 use fsl_replay::{read_outcome_document, OutcomeDocumentRead};
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
@@ -3583,12 +3585,21 @@ fn generate_bytes_under_deadline<E: GenerateExecutor>(
     let request = GenerateRequest::read(bytes)?;
     deadline.shorten(request.deadline_ms);
     let limits = request.effective_limits(caller_limits)?;
+    let caller = caller_limits.resolved();
+    let bounds = fsl_replay_spine::route::route_bounds(caller.value, cancel);
+    let exec = Exec::route_root(
+        &bounds,
+        StorageOwner::new(
+            StorageBudget::new(StorageClass::Builder, caller.spine.imports.storage),
+            Setting::I2NativeJoinStorage.name(),
+        ),
+    );
     let admitted_inputs = super::analyze::admit_generate_inputs(
         directory,
         &request.admission_document(),
         read_limits,
         caller_limits,
-        cancel,
+        &exec,
     );
     let inputs = match admitted_inputs {
         Ok(inputs) => inputs,
@@ -3623,8 +3634,6 @@ fn generate_bytes_under_deadline<E: GenerateExecutor>(
             directory.join(path)
         }
     });
-    let bounds = inputs.bounds().clone();
-    let storage = inputs.storage().clone();
     bounds.poll()?;
     generate_admitted(
         request,
@@ -3635,7 +3644,7 @@ fn generate_bytes_under_deadline<E: GenerateExecutor>(
         cancel,
         deadline,
         &bounds,
-        &storage,
+        exec.storage().budget(),
     )
 }
 
@@ -5452,35 +5461,36 @@ mod tests {
         .unwrap();
         assert_eq!(source_executor.seen, Some(1));
         assert_eq!(result.exit_code, 22);
-        for setting in [fsl_foundation::Setting::I2NativeJoinStorage] {
-            let mut limits = super::super::CommandLimits::generate();
-            limits.set(setting, 1).unwrap();
-            let mut executor = FakeExecutor {
-                cancel_in_callback: None,
-                calls: 0,
-            };
-            let result = generate_from_path(
-                &request,
-                None,
-                &mut executor,
-                &limits,
-                RunLimits::default(),
-                &Cancel::new(),
-            )
-            .unwrap();
-            assert_eq!(
-                result.exit_code,
-                22,
-                "{setting}: {}",
-                String::from_utf8_lossy(&result.bytes)
-            );
-            assert_eq!(executor.calls, 0);
-            assert!(result
-                .outcome
-                .items()
-                .iter()
-                .all(|item| item["artifacts"].as_array().unwrap().is_empty()));
-        }
+        let setting = Setting::I2NativeJoinStorage;
+        let mut limits = super::super::CommandLimits::generate();
+        limits.set(setting, 1).unwrap();
+        let mut executor = FakeExecutor {
+            cancel_in_callback: None,
+            calls: 0,
+        };
+        let output = directory.path().join("artifacts");
+        let result = generate_from_path(
+            &request,
+            Some(&output),
+            &mut executor,
+            &limits,
+            RunLimits::default(),
+            &Cancel::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            result.exit_code,
+            22,
+            "{setting}: {}",
+            String::from_utf8_lossy(&result.bytes)
+        );
+        assert_eq!(executor.calls, 0);
+        assert!(!output.exists());
+        assert!(result
+            .outcome
+            .items()
+            .iter()
+            .all(|item| item["artifacts"].as_array().unwrap().is_empty()));
     }
 
     struct MixedStops {

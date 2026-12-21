@@ -21,8 +21,10 @@ use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engine, Engines, Sourc
 use fsl_analyze::protocol_analysis::SuppliedTrace;
 use fsl_analyze::provider::{EngineSet, ProviderOptions};
 use fsl_eval::simulation::protocol::{MemorySelection, MemorySelectionRefusal, ResolvedMemory};
+use fsl_foundation::exec::Exec;
 use fsl_foundation::serde_object::Object;
 use fsl_replay::CertificationPolicy;
+use fsl_replay_spine::route::{route_bounds, route_exec};
 use fsl_semantics::model::observation::DocumentProvision;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
@@ -41,8 +43,9 @@ use execution::normalize_then_bind;
 use super::limits::CommandLimits;
 use super::settle::Settle;
 use super::{
-    check_sources, intake_with_bytes, request_integer_division, require_native_header, wire,
-    FileCounts, FormalSource, NativeResult, Result, RunCause, RunError, RunLimits, RunResult,
+    check_sources, intake_with_limit, request_integer_division, require_native_header, wire,
+    DependentLimit, FileCounts, FormalSource, NativeResult, Result, RunCause, RunError, RunLimits,
+    RunResult,
 };
 
 #[implements("FR-254-AC-17")]
@@ -501,13 +504,14 @@ fn prepare_bytes(
     limits: RunLimits,
     cancel: &Cancel,
 ) -> Result<PreparedAnalyze> {
+    let bounds = route_bounds(fsl_replay_base::limits::default_value_limits(), cancel);
     match read(
         directory,
         bytes,
         limits,
         &CommandLimits::analyze(),
         super::request_shape::Family::Analyze,
-        cancel,
+        &route_exec(&bounds),
     )? {
         Readout::Source(input, _) => Ok(PreparedAnalyze { input }),
         // A prepared run holds the source it compiles; a package request
@@ -1169,7 +1173,7 @@ fn read<'d>(
     limits: RunLimits,
     caller: &CommandLimits,
     family: super::request_shape::Family,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Readout<'d>> {
     let dependent_bytes = limits.dependent_bytes;
     let format = match family {
@@ -1204,7 +1208,7 @@ fn read<'d>(
             &request,
             package,
             caller,
-            cancel,
+            exec,
         )?;
         let memory = read_memory(&request.memory)?;
         let members = Box::new(read_run_members(&request, &mut intake, caller)?);
@@ -1228,7 +1232,7 @@ fn read<'d>(
         return Err(invalid("program", "a program or package is required"));
     };
     let memory = read_memory(&request.memory)?;
-    let mut intake = intake_with_bytes(
+    let mut intake = intake_with_limit(
         directory,
         FileCounts {
             programs: request.libraries.len().saturating_add(1),
@@ -1237,8 +1241,9 @@ fn read<'d>(
             extensions: request.extensions.len(),
         },
         dependent_bytes,
-    )?
-    .with_cancel(cancel);
+        Some(DependentLimit::CallerConfigured),
+        Some(exec),
+    )?;
     let source = intake.source(&program.source, "program.source")?;
     require_native_header(source.source())?;
     let RunMembers {
@@ -1302,8 +1307,9 @@ pub(super) fn admit_generate_inputs(
     document: &serde_json::Value,
     limits: RunLimits,
     caller: &CommandLimits,
-    cancel: &filament_exact::Cancel,
+    exec: &Exec<'_>,
 ) -> Result<super::generate::GenerateAdmittedInputs> {
+    let cancel = exec.bounds().cancel();
     let mut analyze_document = fsl_foundation::unique_json::Deep::copy(document);
     let Some(envelope) = analyze_document.as_object_mut() else {
         return Err(invalid("request", "request document must be an object"));
@@ -1330,7 +1336,7 @@ pub(super) fn admit_generate_inputs(
         limits,
         caller,
         super::request_shape::Family::Analyze,
-        cancel,
+        exec,
     )?;
     match readout {
         Readout::Source(input, mut intake) => {
@@ -1750,13 +1756,15 @@ pub fn with_analyze_execution<R>(
                 cancel,
                 |directory, bytes| {
                     deadline.shorten(deadline::request_milliseconds(bytes)?);
+                    let bounds =
+                        route_bounds(fsl_replay_base::limits::default_value_limits(), cancel);
                     match read(
                         directory,
                         bytes,
                         limits,
                         caller,
                         super::request_shape::Family::Analyze,
-                        cancel,
+                        &route_exec(&bounds),
                     )? {
                         Readout::Source(input, mut intake) => run_input_with(
                             &mut intake,
@@ -1941,13 +1949,15 @@ pub(super) fn run_prove(
                 cancel,
                 |directory, bytes| {
                     deadline.shorten(deadline::request_milliseconds(bytes)?);
+                    let bounds =
+                        route_bounds(fsl_replay_base::limits::default_value_limits(), cancel);
                     let (input, mut intake) = match read(
                         directory,
                         bytes,
                         limits,
                         caller,
                         super::request_shape::Family::Prove,
-                        cancel,
+                        &route_exec(&bounds),
                     )? {
                         Readout::Source(mut input, intake) => {
                             input.certification_override = apply_certification_override(
@@ -3176,7 +3186,7 @@ fn admit_package<'d>(
     request: &wire::AnalyzeRequest,
     package: &wire::HandoffSelection,
     caller: &CommandLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<(AdmittedHandoff, super::Intake<'d>)> {
     if request.program.is_some() {
         return Err(invalid(
@@ -3202,7 +3212,7 @@ fn admit_package<'d>(
     if !request.clocks.is_empty() {
         return Err(invalid("clocks", "a package already records its clocks"));
     }
-    let mut intake = intake_with_bytes(
+    let mut intake = intake_with_limit(
         directory,
         FileCounts {
             // The handoff's package, identity and equality files.
@@ -3212,8 +3222,9 @@ fn admit_package<'d>(
             extensions: request.extensions.len(),
         },
         dependent_bytes,
-    )?
-    .with_cancel(cancel);
+        Some(DependentLimit::CallerConfigured),
+        Some(exec),
+    )?;
     let handoff = handoff_directory(&package.directory)?;
     // FR-850 "Admission": an absent handoff directory or package file is a
     // package refusal, not an I/O failure.
