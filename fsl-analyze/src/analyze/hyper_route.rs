@@ -211,7 +211,9 @@ pub(super) fn hyper_item<'a>(
                         &mut accounting,
                     ) {
                         Ok(outcome) => outcome,
-                        Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal))),
+                        Err(refusal) => {
+                            return Ok(EngineReport::Refused(model_refusal(refusal, &exec)))
+                        }
                     };
                     // The certificate is checked over each alias's own model, as the
                     // engine built it.
@@ -391,7 +393,7 @@ fn single(
         &mut *exec,
     ) {
         Ok(run) => run,
-        Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal))),
+        Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal, &exec))),
     };
     let subjects = [ModelSubject {
         simulation: simulation.clone(),
@@ -837,7 +839,7 @@ fn run_relation(
             ) {
                 Ok(outcome) => outcome,
                 Err(ModelRelationRefusal::Model(refusal)) => {
-                    return Ok(EngineReport::Refused(model_refusal(refusal)));
+                    return Ok(EngineReport::Refused(model_refusal(refusal, &exec)));
                 }
                 Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
             };

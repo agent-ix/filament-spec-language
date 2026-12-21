@@ -2006,8 +2006,15 @@ pub(super) fn on_each_window_document(
     };
     let post_value = values
         .get(initial.index())
-        .cloned()
-        .ok_or(ProbabilityDocumentError::Malformed)?;
+        .ok_or(ProbabilityDocumentError::Malformed)
+        .and_then(|value| {
+            arithmetic::copy_boxed(exec, value).map_err(|fail| match fail {
+                crate::exact_probabilistic::Fail::Stopped(record) => {
+                    ProbabilityDocumentError::Stopped(record)
+                }
+                crate::exact_probabilistic::Fail::Kernel(_) => ProbabilityDocumentError::Malformed,
+            })
+        })?;
     let mut targets = if mean {
         Vec::new()
     } else {
@@ -2028,12 +2035,21 @@ pub(super) fn on_each_window_document(
             state
                 .certificate_state
                 .clone()
-                .map(|key| ExactProbabilityValue {
-                    state: key,
-                    value: value.clone(),
+                .map(|key| (key, value))
+        })
+        .map(|(key, value)| {
+            arithmetic::copy_boxed(exec, value)
+                .map(|value| ExactProbabilityValue { state: key, value })
+                .map_err(|fail| match fail {
+                    crate::exact_probabilistic::Fail::Stopped(record) => {
+                        ProbabilityDocumentError::Stopped(record)
+                    }
+                    crate::exact_probabilistic::Fail::Kernel(_) => {
+                        ProbabilityDocumentError::Malformed
+                    }
                 })
         })
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>, _>>()?;
     value_rows.sort_by(|left, right| left.state.cmp(&right.state));
     if value_rows
         .windows(2)

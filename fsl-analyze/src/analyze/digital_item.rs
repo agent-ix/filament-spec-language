@@ -145,7 +145,7 @@ pub(super) fn digital_clause_item<'a>(
                     ) {
                         Ok(outcome) => outcome,
                         Err(refusal) => {
-                            return Ok(EngineReport::Refused(digital_refusal(&refusal)))
+                            return Ok(EngineReport::Refused(digital_refusal(&refusal, &exec)))
                         }
                     };
                     let inputs = ReplayInputs {
@@ -247,13 +247,17 @@ pub(super) fn digital_clause_item<'a>(
 /// `invalid-input` naming it, before any search; a clause with no claim
 /// automaton the route reads is unsupported, as EN-6 reads it.
 #[implements("FR-126-AC-35")]
-fn digital_refusal(refusal: &DigitalRefusal) -> Refusal {
+fn digital_refusal(refusal: &DigitalRefusal, exec: &EvalContext<'_>) -> Refusal {
     match refusal {
         DigitalRefusal::SpillStorage(error) => super::items::model_refusal(
             crate::model_check::ModelCheckRefusal::SpillStorage(error.clone()),
+            exec,
         ),
         DigitalRefusal::SpillMemoryCeiling => {
-            super::items::model_refusal(crate::model_check::ModelCheckRefusal::SpillMemoryCeiling)
+            super::items::model_refusal(
+                crate::model_check::ModelCheckRefusal::SpillMemoryCeiling,
+                exec,
+            )
         }
         DigitalRefusal::Strict(strict) => {
             let mut detail = Map::new();
