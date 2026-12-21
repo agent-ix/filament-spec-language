@@ -4179,7 +4179,11 @@ fn package_loop_proofs_unreadable(
                             let refusal = fsl_eval::simulation::model::PendingPackageForm::World(
                                 Box::new(failure),
                             );
-                            return Err(package_input_refusal(refusal, bare.package().name()));
+                            return Err(package_input_refusal(
+                                refusal,
+                                bare.package().name(),
+                                route_ctx,
+                            ));
                         }
                     }
                 }

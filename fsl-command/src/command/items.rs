@@ -738,7 +738,7 @@ pub(super) fn run_bytes(
                     None,
                     None,
                 ) => {
-                    use filament_contract_model::CheckedTraversalBudgetError as Budget;
+                    use filament_exact::Stop;
                     use fsl_replay::spine::ValueInvariantsBatchFailure::Funding;
                     let result = result.map_err(|failure| *failure);
                     // The table read is item work. A refusal of the program's
@@ -746,7 +746,7 @@ pub(super) fn run_bytes(
                     let item_limit = matches!(
                         &result,
                         Err(Funding(fsl_package::BareFundingFailure::Budget(
-                            Budget::Exhausted { .. } | Budget::ReadStorageExhausted { .. }
+                            Stop::ValueLimit { .. }
                         )))
                     );
                     let item = value_invariant_items(
@@ -1151,7 +1151,13 @@ fn value_invariant_items(
                 _ => Err(super::analyze::preparation_cause(original)),
             }
         }
-        Err(fsl_replay::spine::ValueInvariantsBatchFailure::TimedProjection(original)) => Err(super::analyze::package_input_refusal(fsl_eval::simulation::model::PendingPackageForm::TimedProjection(original), package_id.map(|package| package.name.as_ref()).unwrap_or_default())),
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::TimedProjection(original)) => Err(
+            super::analyze::package_input_refusal(
+                fsl_eval::simulation::model::PendingPackageForm::TimedProjection(original),
+                package_id.map(|package| package.name.as_ref()).unwrap_or_default(),
+                route_ctx,
+            ),
+        ),
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::ModelInput(refusal)) => Err(
             super::settle::pending_form_cause(&refusal, "/items/selections"),
         ),

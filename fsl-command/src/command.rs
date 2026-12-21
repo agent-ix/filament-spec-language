@@ -156,7 +156,7 @@ fn request_call_site(
     let library = (!library.is_empty())
         .then(|| fsl_semantics::library::LibraryName::new(library).ok())
         .flatten()
-        .ok_or_else(|| refuse("library must be a library identity".to_owned()))?;
+        .ok_or_else(|| refuse("library must be a library identity"))?;
     let function = crate::bounded::identifier(function.to_owned(), ctx.bounds(), ctx.builder())
         .map_err(|stop| ctx_stop(ctx, stop))?;
     if program_sources > 1 {
@@ -1800,7 +1800,7 @@ impl From<ir::Diagnostic> for RunCause {
 /// id has no held form.
 pub(crate) fn identity_cause(
     error: fsl_analyze::analyze::document::HeldIdentityError,
-) -> Result<RunCause, filament_exact::Stop> {
+) -> std::result::Result<RunCause, filament_exact::Stop> {
     Ok(match error {
         fsl_analyze::analyze::document::HeldIdentityError::NoGraph(cause) => {
             RunCause::AnalyzeEmission(cause)
@@ -5370,9 +5370,9 @@ fn model_unit_refusal(source: &Source, diagnostic: fsl_forms::cst::CompleteDiagn
 fn model_unit_outcome_diagnostic(
     diagnostic: &fsl_forms::cst::CompleteDiagnostic,
 ) -> fsl_replay::OutcomeDiagnostic {
-    let locus = diagnostic.source_region().map(|region| {
-        fsl_replay::OutcomeLocus::from(fsl_foundation::diagnostic::Locus::Region(region.clone()))
-    });
+    let locus = diagnostic
+        .source_region()
+        .map(fsl_replay::OutcomeLocus::of_region);
     fsl_replay::OutcomeDiagnostic::new(
         Some(diagnostic.cause().as_str()),
         diagnostic.code.as_str(),
