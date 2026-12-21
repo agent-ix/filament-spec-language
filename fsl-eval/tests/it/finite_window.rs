@@ -21,6 +21,7 @@ use fsl_eval::temporal::{
     TimestampedObservation, TimestampedTrace, UndefinedCause, Valuation, Watermark, WindowClock,
     WindowProgress, WindowVerdict,
 };
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::progress::{ProgressClosure, ProgressCompleteness};
 use fsl_foundation::stop_record::StopCause;
 use ix_trace_rs::trace;
@@ -29,12 +30,19 @@ use crate::temporal_trace::{fixture, Fixture, EVENT, INFINITE};
 
 const FINITE_WINDOW: &str = "filament.temporal.timestamped-event.finite-window/v1";
 
+/// One finite observation request owns comparison across a fixture's results.
+fn comparison_owner() -> OutputAdmission {
+    OutputAdmission::new(OutputAdmissionLimits {
+        projected_nodes: 100_000,
+    })
+}
+
 /// Compare every native verdict field while charging retained semantic causes
 /// to the caller's separate observation owner.
 fn assert_window_verdict(
     actual: &WindowVerdict,
     expected: &WindowVerdict,
-    oracle: &mut fsl_foundation::budget::OutputAdmission,
+    oracle: &mut OutputAdmission,
 ) {
     match (actual, expected) {
         (WindowVerdict::Holds, WindowVerdict::Holds)
@@ -797,12 +805,7 @@ fn an_open_window_is_pending_until_progress_or_a_decisive_event() {
 #[trace("TC-1295", "FR-501-AC-23")]
 #[test]
 fn missing_and_conflicting_valuations_are_never_false() {
-    // One finite observation request owns comparison across this fixture's results.
-    let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 1_048_576,
-    };
-    let mut oracle = fsl_foundation::budget::OutputAdmission::new(oracle_limits);
+    let mut oracle = comparison_owner();
 
     let eventually = origin("eventually[0,5] holds(p)");
     let atom = atom_id(&eventually);
@@ -986,12 +989,7 @@ fn the_inclusive_deadline_participates_and_silence_settles() {
 #[trace("TC-1295", "FR-501-AC-7", "FR-043-AC-5")]
 #[test]
 fn equal_stamps_need_comparable_order_keys() {
-    // One finite observation request owns comparison across this fixture's results.
-    let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 1_048_576,
-    };
-    let mut oracle = fsl_foundation::budget::OutputAdmission::new(oracle_limits);
+    let mut oracle = comparison_owner();
 
     let plain = request(
         vec![
@@ -1126,12 +1124,7 @@ fn handshake(ack: u64, through: u64, uncertainty: Option<u64>) -> Request {
 #[trace("TC-1295", "FR-501-AC-9")]
 #[test]
 fn a_counter_cover_straddling_the_bound_is_indeterminate() {
-    // One finite observation request owns comparison across this fixture's results.
-    let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 1_048_576,
-    };
-    let mut oracle = fsl_foundation::budget::OutputAdmission::new(oracle_limits);
+    let mut oracle = comparison_owner();
 
     let clause = origin("holds(req) implies eventually[0,3000] holds(ack)");
     let straddles = IndeterminateReason::StraddlesBound;
@@ -1244,12 +1237,7 @@ fn a_false_activation_outranks_a_pending_one() {
 #[trace("TC-1295", "FR-501-AC-12")]
 #[test]
 fn a_stopped_visit_returns_incomplete() {
-    // One finite observation request owns comparison across this fixture's results.
-    let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 1_048_576,
-    };
-    let mut oracle = fsl_foundation::budget::OutputAdmission::new(oracle_limits);
+    let mut oracle = comparison_owner();
 
     let clause = origin("eventually[0,5] holds(p)");
     let request = request(rows(&[0, 2, 5], &["F", "T", "F"]), 5, Some(5));
@@ -1429,12 +1417,7 @@ fn the_report_gives_basis_and_decision_support() {
 #[trace("TC-1295", "FR-501-AC-15", "FR-043-AC-10")]
 #[test]
 fn the_four_dimensions_stay_independent() {
-    // One finite observation request owns comparison across this fixture's results.
-    let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 1_048_576,
-    };
-    let mut oracle = fsl_foundation::budget::OutputAdmission::new(oracle_limits);
+    let mut oracle = comparison_owner();
 
     let always = origin("always[0,5] holds(p)");
     let base = request(rows(&[0, 2, 5], &["T", "F", "T"]), 5, Some(5));
@@ -1588,12 +1571,7 @@ fn listed(listing: &[u64]) -> Request {
 #[trace("TC-1295", "FR-501-AC-18")]
 #[test]
 fn the_listing_order_changes_neither_outcome_support_nor_identity() {
-    // One finite observation request owns comparison across this fixture's results.
-    let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 1_048_576,
-    };
-    let mut oracle = fsl_foundation::budget::OutputAdmission::new(oracle_limits);
+    let mut oracle = comparison_owner();
 
     let always = origin("always[0,5] holds(p)");
     let canonical = run_with(&always, &listed(&[0, 2, 5]), None).expect("readable");
@@ -1638,12 +1616,7 @@ fn positions_are_canonical_indices() {
 #[trace("TC-1295", "FR-501-AC-20")]
 #[test]
 fn a_reversed_listing_gives_one_outcome() {
-    // One finite observation request owns comparison across this fixture's results.
-    let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 1_048_576,
-    };
-    let mut oracle = fsl_foundation::budget::OutputAdmission::new(oracle_limits);
+    let mut oracle = comparison_owner();
 
     let until = clause("on origin", "holds(p) until[0,1] holds(q)");
     let row = |stamp, key: Option<i64>| Row {
@@ -2039,12 +2012,7 @@ fn a_window_settles_at_exactly_the_deadline() {
 #[trace("TC-1295", "FR-501-AC-26")]
 #[test]
 fn a_repeated_key_of_one_authority_is_not_a_usable_order() {
-    // One finite observation request owns comparison across this fixture's results.
-    let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 1_048_576,
-    };
-    let mut oracle = fsl_foundation::budget::OutputAdmission::new(oracle_limits);
+    let mut oracle = comparison_owner();
 
     let row = |tag: &'static str| Row {
         stamp: 1,
@@ -2100,12 +2068,7 @@ fn assert_members(
 /// member for member, and it holds at most `bound` positions. Returns the
 /// largest number held.
 fn carried_equals_batch(fixture: &Fixture, full: &Request, scope: ProgressClosure) -> usize {
-    // One finite observation request owns comparison across this fixture's results.
-    let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 1_048_576,
-    };
-    let mut oracle = fsl_foundation::budget::OutputAdmission::new(oracle_limits);
+    let mut oracle = comparison_owner();
 
     let facts = fsl_eval::temporal::evidence::ClauseFacts::of_checked(
         &fixture.clause,
@@ -2448,12 +2411,7 @@ fn one_sided_bounds_decide_eligibility_on_the_scaled_endpoints() {
 #[trace("TC-2320", "FR-820-AC-1", "FR-044-AC-7")]
 #[test]
 fn a_carried_window_state_with_every_guard_false_reports_the_batch_result() {
-    // One finite observation request owns comparison across this fixture's results.
-    let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 1_048_576,
-    };
-    let mut oracle = fsl_foundation::budget::OutputAdmission::new(oracle_limits);
+    let mut oracle = comparison_owner();
 
     let fixture = clause(
         "on each (q: Counter) when (q.value = 1)",

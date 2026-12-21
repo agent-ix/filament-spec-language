@@ -5,9 +5,11 @@ use fsl_replay::{
     run_with_replay_context, BackendId, Call, CallArgument, CallerLimits, Cancel,
     CanonicalAssignment, DependencyInput, DomainKey, DomainKind, FiniteBound, Integer,
     InvocationDocumentRef, NodeKey, ObjectEnvironment, PluginReplayRefusal, ProofBound,
-    ScalarLimits, SourceIdentity, TerminalValue, Value, WitnessValue,
+    SourceIdentity, TerminalValue, Value, WitnessValue,
 };
 use fsl_semantics::model::intake::ModelPackageInput;
+use fsl_replay_base::test_support::scalar_limits;
+use fsl_replay_spine::route::{route_bounds, route_exec};
 use ix_trace_rs::trace;
 
 const R: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -34,19 +36,8 @@ fn call() -> Call {
             parameter: "x".to_owned(),
             value: Value::Integer(Integer::from(3_i64)),
         }],
-        accounting: ScalarLimits {
-            integer_bits: u64::MAX,
-            decimal_digits: u64::MAX,
-            scale_expansion: u64::MAX,
-            text_input_bytes: u64::MAX,
-            text_scalars: u64::MAX,
-            normalized_scalars: u64::MAX,
-            unit_edges: u64::MAX,
-            value_occurrences: u64::MAX,
-            work_units: 1_000_000,
-            result_units: u64::MAX,
-            projection_bytes: u64::MAX,
-        },
+        accounting: scalar_limits(),
+        storage: filament_eval::StorageLimits::default(),
         supplied: filament_semantic_value::supplied_stop::SuppliedLimits::default(),
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
         live_occurrences: 1_048_576,
@@ -54,6 +45,10 @@ fn call() -> Call {
 }
 
 fn run(source: &str) -> fsl_replay::RunWithReplayContext {
+    let call = call();
+    let cancel = Cancel::new();
+    let bounds = route_bounds(scalar_limits(), &cancel);
+    let exec = route_exec(&bounds);
     let source_invocation = invocation_ref("source");
     let invocation = invocation_ref("product");
     let observation = filament_semantic_value::value_path::ObservationIdentity {
@@ -76,9 +71,9 @@ fn run(source: &str) -> fsl_replay::RunWithReplayContext {
         invocation,
         observation,
         source_documents,
-        call: &call(),
+        call: &call,
         objects: &ObjectEnvironment::default(),
-        cancel: &Cancel::new(),
+        exec: &exec,
     })
     .expect("fixture call compiles and runs")
 }

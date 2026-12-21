@@ -256,10 +256,14 @@ fn run_plugin_item(
     package: &CheckedPackage,
     key: &filament_semantic_value::provenance::OccurrenceKey,
 ) -> (Option<String>, bool) {
-    let target = ValueTarget::select(package, "q", key);
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
+    let target = ValueTarget::select(package, "q", key, ctx.bounds(), ctx.builder());
     let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 1_000_000,
-        output_bytes: 4_194_304,
+        projected_nodes: 1_000_000,
     });
     let records = analyze_items(
         engines,
@@ -276,13 +280,18 @@ fn run_plugin_item(
                     RequestIndex::new(0),
                     key,
                     Some(&BackendId::new(PLUGIN)),
-                ),
+                    ctx.bounds(),
+                    ctx.builder(),
+                )
+                .expect("the provider claim routing completes"),
                 emit: fsl_package::EmitLimits::new(u64::MAX),
                 read: fsl_package::V2ReadLimits::bounded(0),
                 selection: target,
+                value: *ctx.bounds().limits(),
             },
         )],
-        &Cancel::new(),
+        ctx.bounds().cancel(),
+        &ctx,
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )

@@ -2539,8 +2539,7 @@ pub(super) fn row_of_smt_check(
 #[cfg(test)]
 fn unlimited_test_output_owner() -> OutputAdmission {
     OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: u64::MAX,
-        output_bytes: u64::MAX,
+        projected_nodes: u64::MAX,
     })
 }
 
@@ -2553,7 +2552,7 @@ mod replay_materialization_settlement_tests {
     #[test]
     #[trace("FR-259-AC-7")]
     fn replay_materialization_refusals_remain_typed_settlement_errors() {
-        let failure = OutputAdmissionFailure::OutputBytes {
+        let failure = OutputAdmissionFailure::ProjectedNodes {
             limit: 12,
             consumed: 8,
             requested: 5,
@@ -2593,17 +2592,24 @@ mod family_incomplete_settlement_tests {
     use super::{
         row_of_check, ClosureRefusal, Execution, ModelCheckSettlementError, SharedCertificateLocus,
     };
+    use fsl_eval::context::{EvalContext, StorageSettings};
     use fsl_foundation::semantic_incomplete::SemanticIncomplete;
     use fsl_replay_base::certificate::closure::vocabulary::CertificateRejection;
     use fsl_replay_base::proof_result::{SettlementBasis, TerminalValue};
     use fsl_replay_base::result::terminal_data::IncompleteCause;
     use fsl_replay_certificate_check::certificate::closure::TemporalCertificateCheck;
     use ix_trace_rs::trace;
-    fn output_owner() -> fsl_foundation::budget::OutputAdmission {
-        fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: u64::MAX,
-                output_bytes: u64::MAX,
+
+    fn context(builder_bytes: u64) -> EvalContext<'static> {
+        EvalContext::route_root(
+            fsl_replay_base::test_support::fixture_bounds(),
+            filament_eval::StorageLimits {
+                builder_bytes,
+                ..Default::default()
+            },
+            StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
             },
         )
     }
@@ -2611,24 +2617,21 @@ mod family_incomplete_settlement_tests {
     #[test]
     #[trace("FR-090-AC-27", "FR-259-AC-7")]
     fn rejected_locus_denial_keeps_rule_locus_and_typed_owner_failure() {
-        use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
+        use filament_exact::{length_amount, Needed, PhysicalStop, Stop, StorageClass};
         use fsl_replay_base::proof_result::certificate_locus::CertificateLocus;
         use fsl_replay_base::proof_result::certificate_rule::CertificateRule;
         use fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError;
 
         let locus = "/proof/rejected".to_owned();
         let original_ptr = locus.as_ptr();
-        let mut owner = OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
-        });
+        let ctx = context(0);
         let result = row_of_check(
             Ok(TemporalCertificateCheck::Rejected(CertificateRejection {
                 rule: CertificateRule::ShapeMismatch,
                 at: CertificateLocus::CertificatePointer(locus),
             })),
             || panic!("a rejected certificate cannot be accepted"),
-            &mut owner,
+            &ctx,
         );
         let Err(ModelCheckSettlementError::OutputAdmission { rejection, failure }) = result else {
             panic!("the original output-owner denial must remain typed")
@@ -2641,11 +2644,13 @@ mod family_incomplete_settlement_tests {
         assert_eq!(locus.as_ptr(), original_ptr);
         assert_eq!(
             failure,
-            OutputAdmissionFailure::OutputBytes {
-                limit: 0,
-                consumed: 0,
-                requested: u64::try_from(SharedCertificateLocus::fixture_retained_bytes()).unwrap(),
-            }
+            Stop::Physical(PhysicalStop::WorkspaceLimit {
+                class: StorageClass::Builder,
+                bound: 0,
+                requested: Needed::Exact(length_amount(
+                    SharedCertificateLocus::fixture_retained_bytes(),
+                )),
+            }),
         );
     }
 
@@ -2661,11 +2666,11 @@ mod family_incomplete_settlement_tests {
             source: None,
         };
         let code_ptr = cause.code.as_ptr();
-        let mut owner = output_owner();
+        let ctx = context(filament_eval::StorageLimits::default().builder_bytes);
         let row = row_of_check(
             Ok(TemporalCertificateCheck::FamilyIncomplete(Box::new(cause))),
             || panic!("an incomplete certificate is not accepted"),
-            &mut owner,
+            &ctx,
         )
         .expect("a semantic incomplete report needs no native construction");
 
@@ -2692,6 +2697,7 @@ mod family_incomplete_settlement_tests {
     fn checker_identity_resources_never_settle_certified_or_failed() {
         use fsl_eval::automaton::{KeyRefusal, TranslationRefusal};
         use fsl_foundation::diagnostic::EncodingRefusal;
+        let ctx = context(filament_eval::StorageLimits::default().builder_bytes);
         for error in [
             EncodingRefusal::Limit(fsl_foundation::diagnostic::LimitExceeded::new(
                 fsl_foundation::Setting::IdentityInputBytes,
@@ -2709,11 +2715,10 @@ mod family_incomplete_settlement_tests {
                     ),
                 ),
             ] {
-                let mut owner = output_owner();
                 let settled = row_of_check(
                     Err(refusal),
                     || panic!("a resource stop cannot accept"),
-                    &mut owner,
+                    &ctx,
                 );
                 if let EncodingRefusal::Allocation { requested } = &error {
                     let Err(ModelCheckSettlementError::NativeConstruction(stop)) = settled else {
@@ -2740,14 +2745,22 @@ mod diagnostic_handoff_tests;
 mod shared_stop_outcome_tests {
     use super::*;
     use filament_exact::CancelCause;
+    use fsl_replay_base::proof_result::RetainedOutput;
+    use fsl_replay_base::test_support::FixtureContext;
     use ix_trace_rs::trace;
 
     #[trace("FR-126-AC-26", "FR-169-AC-8", "FSpec-FR-331-AC-87")]
     #[test]
     fn shared_stop_outcome_updates_stats_and_forwards_original_cause_handle() {
-        let cause = std::sync::Arc::new(IncompleteCause::Cancelled {
-            source: CancelCause::Requested,
-        });
+        let fixture = FixtureContext::new();
+        let cause = RetainedOutput::admit(
+            IncompleteCause::Cancelled {
+                source: CancelCause::Requested,
+            },
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the original shared stop fits");
         let stats = RunStats {
             product_states: 3,
             ..RunStats::default()
@@ -2761,7 +2774,6 @@ mod shared_stop_outcome_tests {
         assert_eq!(outcome.stats(), stats);
 
         let mut request_owner = unlimited_test_output_owner();
-        let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let mut context = fsl_eval::context::EvalContext::route_root(
             fixture.bounds(),
             filament_eval::StorageLimits::default(),
@@ -2790,10 +2802,10 @@ mod shared_stop_outcome_tests {
 #[cfg(test)]
 mod retained_terminal_tests {
     use super::*;
-    use filament_exact::{CancelCause, Integer, Rational};
-    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
+    use filament_exact::{CancelCause, Needed, PhysicalStop, Stop, StorageBudget, StorageClass};
     use fsl_replay_base::proof_result::settling::storage_value;
     use fsl_replay_base::result::terminal_data::ExactRational;
+    use fsl_replay_base::test_support::FixtureContext;
     use ix_trace_rs::trace;
 
     fn record_with(value: TerminalValue) -> ModelCheckRecord {
@@ -2845,15 +2857,13 @@ mod retained_terminal_tests {
     #[test]
     fn model_terminal_retention_splits_value_and_returns_original_on_denial() {
         let cause = dynamically_retained_cause();
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: u64::MAX,
-        });
+        let fixture = FixtureContext::new();
         let (terminal, native) = retain_model_terminal(
             record_with(TerminalValue::Incomplete(cause)),
             RequestIndex::new(3),
             BackendId::new("en-1"),
-            &mut owner,
+            fixture.bounds(),
+            fixture.storage(),
             |_| None::<()>,
         )
         .expect("the owner admits one shared source");
@@ -2869,10 +2879,7 @@ mod retained_terminal_tests {
         };
         assert!(std::sync::Arc::ptr_eq(terminal_cause, native_cause));
 
-        let mut denied_owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
-        });
+        let denied_storage = StorageBudget::new(StorageClass::Retained, 0);
         let denied_cause = dynamically_retained_cause();
         let denied_lower = match &denied_cause {
             IncompleteCause::PrecisionBudget { lower, .. } => lower.as_ref() as *const _,
@@ -2882,7 +2889,8 @@ mod retained_terminal_tests {
             record_with(TerminalValue::Incomplete(denied_cause)),
             RequestIndex::new(3),
             BackendId::new("en-1"),
-            &mut denied_owner,
+            fixture.bounds(),
+            &denied_storage,
             |_| None::<()>,
         )
         .expect_err("the owner refuses an unfunded source");
@@ -2901,19 +2909,21 @@ mod retained_terminal_tests {
         assert!(std::ptr::eq(denied_lower, lower.as_ref()));
         assert!(matches!(
             failure,
-            OutputAdmissionFailure::OutputBytes { limit: 0, .. }
+            Stop::Physical(PhysicalStop::WorkspaceLimit {
+                class: StorageClass::Retained,
+                bound: 0,
+                ..
+            })
         ));
-        assert_eq!(denied_owner.output_bytes(), 0);
+        assert_eq!(denied_storage.live(), 0);
 
-        let mut invalid_owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: u64::MAX,
-        });
+        let invalid = FixtureContext::new();
         let error = retain_model_terminal(
             record_with(TerminalValue::Refuted),
             RequestIndex::new(3),
             BackendId::new("en-1"),
-            &mut invalid_owner,
+            invalid.bounds(),
+            invalid.storage(),
             |_| None::<()>,
         )
         .expect_err("a refuted value needs reproduced evidence before splitting");
@@ -2924,7 +2934,7 @@ mod retained_terminal_tests {
                 ..
             }
         ));
-        assert_eq!(invalid_owner.output_bytes(), 0);
+        assert_eq!(invalid.storage().live(), 0);
     }
 
     #[trace("FR-226-AC-6", "FR-226-AC-13")]
@@ -2943,15 +2953,13 @@ mod retained_terminal_tests {
         }));
         record.warnings = warnings.into();
 
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: u64::MAX,
-        });
+        let fixture = FixtureContext::new();
         let (terminal, native) = retain_model_terminal(
             record,
             RequestIndex::new(3),
             BackendId::new("en-1"),
-            &mut owner,
+            fixture.bounds(),
+            fixture.storage(),
             |_| None::<()>,
         )
         .expect("the original warning list and value share one admitted source transaction");
@@ -2962,21 +2970,19 @@ mod retained_terminal_tests {
         assert_eq!(load.operation().as_ptr(), load_operation);
         assert_eq!(terminal.warnings().count(), 1);
 
-        let mut value_owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: u64::MAX,
-        });
-        retain_model_terminal(
+        let value_only = FixtureContext::new();
+        let (_terminal, _native) = retain_model_terminal(
             record_with(TerminalValue::Incomplete(IncompleteCause::Cancelled {
                 source: CancelCause::Requested,
             })),
             RequestIndex::new(3),
             BackendId::new("en-1"),
-            &mut value_owner,
+            value_only.bounds(),
+            value_only.storage(),
             |_| None::<()>,
         )
         .expect("the value-only baseline is admitted");
-        let value_only_bytes = value_owner.output_bytes();
+        let value_only_bytes = value_only.storage().live();
 
         let limits = filament_canonical::Limits::new(1024);
         let load = ModelTransition::new(r#""Cell::load""#.to_owned(), None, vec![], limits)
@@ -2990,25 +2996,27 @@ mod retained_terminal_tests {
             source: CancelCause::Requested,
         }));
         record.warnings = warnings.into();
-        let mut denied_owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: value_only_bytes,
-        });
+        let denied_storage = StorageBudget::new(StorageClass::Retained, value_only_bytes);
         let error = retain_model_terminal(
             record,
             RequestIndex::new(3),
             BackendId::new("en-1"),
-            &mut denied_owner,
+            fixture.bounds(),
+            &denied_storage,
             |_| None::<()>,
         )
         .expect_err("the same owner must admit the extra warning source too");
         let ModelCheckTerminalRetentionError::OutputAdmission { original, failure } = error else {
             panic!("the denial returns the original full native record");
         };
-        assert_eq!(denied_owner.output_bytes(), 0);
+        assert_eq!(denied_storage.live(), 0);
         assert!(matches!(
             failure,
-            OutputAdmissionFailure::OutputBytes { .. }
+            Stop::Physical(PhysicalStop::WorkspaceLimit {
+                class: StorageClass::Retained,
+                bound,
+                requested: Needed::Exact(requested),
+            }) if bound == value_only_bytes && requested > bound
         ));
         assert_eq!(original.warnings.as_ptr(), warnings_storage);
         let [RecordWarning::LoadBufferingShape { load, .. }] = &original.warnings[..] else {

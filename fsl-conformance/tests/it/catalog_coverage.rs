@@ -8,7 +8,7 @@ use filament_contract_model::{
     read_checked_package, CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackageV2,
     ClockConfiguration, ClockExactNumber,
 };
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Integer, Rational};
 use filament_verification_contracts::operation_catalog::CHECKED_OPERATION_CATALOG_V1;
 use fsl_analyze::monitor_root::{emit_plan_root, PlanRootRequest};
 use fsl_foundation::SourceIdentity;
@@ -18,13 +18,14 @@ use fsl_replay::spine::{
     SuppliedLibrary,
 };
 use fsl_replay::{MonitorTarget, TimingObligationSettings};
+use fsl_replay_base::test_support::FixtureContext;
 use fsl_semantics::library::bundle::{
     Definition, DefinitionCatalog, DefinitionRole, ReaderAuthority, ResolvedPackageLimits,
 };
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::DomainPackageRecord;
-use fsl_semantics::model::intake::{admit, read_records, ModelPackageInput};
+use fsl_semantics::model::intake::{admit, read_records, ModelPackageInput, ReadFailure};
 use ix_trace_rs::{implements, trace};
 use serde_json::Value;
 
@@ -459,12 +460,22 @@ source_cases! {
 }
 
 fn monitor_plan_target() -> MonitorTarget {
+    let fixture = FixtureContext::new();
+    let rational = |numerator: u64, denominator: u64| {
+        Rational::from_parts(
+            &Integer::from(numerator),
+            &Integer::from(denominator),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the monitor target rational fits fixture bounds")
+    };
     MonitorTarget {
         counter: "counter".to_owned(),
         unit: "us".to_owned(),
         width_bits: 12,
-        uncertainty: Rational::new(Integer::from(0_u64), Integer::from(1_u64)).unwrap(),
-        max_event_rate: Some(Rational::new(Integer::from(1_u64), Integer::from(500_u64)).unwrap()),
+        uncertainty: rational(0, 1),
+        max_event_rate: Some(rational(1, 500)),
         max_reading_gap: 3600,
         max_activations: 8,
     }
@@ -519,9 +530,12 @@ fn declared_packages<'a>(
     documents: impl IntoIterator<Item = &'a [u8]>,
 ) -> BTreeMap<String, BTreeSet<Vec<u8>>> {
     let mut declared = BTreeMap::<String, BTreeSet<Vec<u8>>>::new();
+    let fixture = FixtureContext::new();
     for bytes in documents {
-        let Ok(one) = fsl_model_intake::package_input([bytes]) else {
-            continue;
+        let one = match fsl_model_intake::package_input([bytes], fixture.bounds(), fixture.storage()) {
+            Ok(one) => one,
+            Err(ReadFailure::Refused(_)) => continue,
+            Err(ReadFailure::Stopped(stop)) => panic!("the domain package scan stopped: {stop:?}"),
         };
         for (identity, document) in &one {
             declared
@@ -545,17 +559,27 @@ fn pool_of<'a>(documents: impl IntoIterator<Item = &'a [u8]>) -> ModelPackageInp
         })
         .map(|(_, document)| document)
         .collect::<Vec<_>>();
-    fsl_model_intake::package_input(unique.iter().map(Vec::as_slice))
-        .expect("the unique declared packages parse")
+    let fixture = FixtureContext::new();
+    fsl_model_intake::package_input(
+        unique.iter().map(Vec::as_slice),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the unique declared packages parse")
 }
 
 /// The pooled packages, with each of `documents` supplied under the identity
 /// it declares.
 fn pool_with(documents: &[&[u8]]) -> ModelPackageInput {
     let mut pool = model_pool().clone();
+    let fixture = FixtureContext::new();
     for bytes in documents {
-        let replacement =
-            fsl_model_intake::package_input([*bytes]).expect("a case's domain package reads");
+        let replacement = fsl_model_intake::package_input(
+            [*bytes],
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("a case's domain package reads");
         let identity = replacement
             .iter()
             .next()
@@ -597,6 +621,9 @@ fn inputs_for(
     source: &str,
     declared: &BTreeMap<String, BTreeSet<Vec<u8>>>,
 ) -> Vec<ModelPackageInput> {
+    let fixture = FixtureContext::new();
+    let bounds = fixture.bounds();
+    let storage = fixture.storage();
     declared
         .iter()
         .filter(|(identity, _)| source.contains(&format!("\"{identity}\"")))
@@ -608,7 +635,7 @@ fn inputs_for(
                     .flat_map(|input| {
                         documents.iter().map(|document| {
                             let replacement =
-                                fsl_model_intake::package_input([document.as_slice()])
+                                fsl_model_intake::package_input([document.as_slice()], bounds, storage)
                                     .expect("the selected package parses");
                             replace_package(input, identity, replacement)
                         })
@@ -780,7 +807,9 @@ fn with_checked_emission<T>(
     ) -> Result<T, Refusal>,
 ) -> Result<T, Refusal> {
     let limits = SpineLimits::default();
-    let cancel = Cancel::new();
+    let fixture = FixtureContext::new();
+    let bounds = fixture.bounds();
+    let storage = fixture.storage();
     let identity = SourceIdentity::new("catalog-source", name);
     let request = ParseRequest {
         source: &identity,
@@ -788,7 +817,7 @@ fn with_checked_emission<T>(
         bytes: source.as_bytes(),
     };
     let parsed = if supplies.extensions.is_empty() {
-        spine::parse(&request, limits.source, &cancel)
+        spine::parse(&request, limits.source, bounds.cancel())
     } else {
         spine::parse_selecting_extensions(
             &request,
@@ -797,12 +826,12 @@ fn with_checked_emission<T>(
                 limits: ResolvedPackageLimits::default(),
             },
             limits.source,
-            &cancel,
+            bounds.cancel(),
         )
     }
     .map_err(|error| Refusal::new("parse", error))?
     .into_value();
-    let models = spine::select(&parsed, inputs, limits.model, &cancel)
+    let models = spine::select(&parsed, inputs, limits.model, bounds, storage)
         .map_err(|error| Refusal::new("select", error))?
         .into_value();
     let libraries = supplies
@@ -822,7 +851,8 @@ fn with_checked_emission<T>(
             &models,
             &dependencies,
             limits,
-            &cancel,
+            bounds,
+            storage,
         ),
     )
     .map_err(|error| Refusal::new("check", error))?
@@ -871,6 +901,7 @@ fn try_compile_plan_root(
     target: &MonitorTarget,
     inspect: impl FnOnce(&CheckedPackageV2, &[u8]) -> Result<Value, Refusal>,
 ) -> Result<Value, Refusal> {
+    let fixture = FixtureContext::new();
     let identity = SourceIdentity::new("catalog-source", name);
     let package_name = LibraryName::new("catalog-source").expect("package name");
     let mut limits = SpineLimits::default();
@@ -890,8 +921,10 @@ fn try_compile_plan_root(
             clause,
             target,
             settings: &TimingObligationSettings::default(),
+            bounds: fixture.bounds(),
+            storage: fixture.storage(),
         },
-        &Cancel::new(),
+        fixture.bounds().cancel(),
     )
     .map_err(|error| Refusal::new("plan-root", error))?;
     let emission = root.emission();
@@ -1719,15 +1752,19 @@ fn model_unit_produced_forms() -> &'static BTreeSet<String> {
     static FORMS: std::sync::OnceLock<BTreeSet<String>> = std::sync::OnceLock::new();
     FORMS.get_or_init(|| {
         let source = include_str!("../../cases/catalog-source/model-forms-domain.native");
-        let packages =
-            fsl_model_intake::package_input([source.as_bytes()]).expect("the model unit compiles");
+        let fixture = FixtureContext::new();
+        let bounds = fixture.bounds();
+        let storage = fixture.storage();
+        let packages = fsl_model_intake::package_input([source.as_bytes()], bounds, storage)
+            .expect("the model unit compiles");
         let (_, document) = admit(
             "catalog/model-forms",
             &packages,
             ModelNormalizationLimits::default().intake,
         )
         .expect("FR-154 admits the compiled model unit");
-        let records = read_records("catalog/model-forms", &document)
+        let records = read_records("catalog/model-forms", &document, bounds, storage)
+            .expect("the strict reader completes within fixture bounds")
             .expect("the strict reader admits each compiled model form");
         let mut forms = BTreeSet::new();
         for record in records {

@@ -15,7 +15,7 @@ use filament_semantic_value::value_path::ObservationIdentity;
 use fsl_replay_base::proof_result::verdict_label::{Execution, ResultLabel, Truth};
 use fsl_replay_base::proof_result::SettlementBasis;
 use fsl_replay_base::proof_result::{Certification, ProofBasis, TerminalValue};
-use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit};
 use fsl_replay_base::result::SeparatingWitnessRecord;
 use fsl_replay_base::shared_wire::node_id_text::node_text;
 use fsl_replay_engine::protocol_analysis::ProtocolAnalysisKey;
@@ -26,8 +26,7 @@ use fsl_replay_engine::protocol_analysis::{
 };
 use fsl_replay_spine::spine::{read_native_run_result, NativeRunResult};
 use fsl_replay_spine::spine::{
-    NativeRunReadError, ProtocolAnalysisKind, ProtocolAnalysisRecord, ProtocolAnalysisSettlement,
-    ProtocolInconclusiveCause, ProtocolRecordError, ProtocolSettlementEntry,
+    NativeRunReadError, ProtocolAnalysisRecord, ProtocolAnalysisSettlement, ProtocolRecordError,
 };
 
 fn id(name: &str) -> CheckedNodeId {
@@ -427,10 +426,9 @@ fn the_strict_reader_refuses_each_defect_naming_the_member() {
 #[test]
 #[trace("FSpec-FR-352-AC-14", "FR-574-AC-8", "FSpec-FR-331-AC-87")]
 fn shared_protocol_settlement_rows_preserve_the_native_wire() {
-    use std::sync::Arc;
     use fsl_replay_base::proof_result::{RetainedOutput, SharedOutput};
 
-    fn retained<T>(value: T) -> SharedOutput<T> {
+    fn retained<T: std::fmt::Debug>(value: T) -> SharedOutput<T> {
         RetainedOutput::admit(
             value,
             fsl_replay_base::test_support::fixture_bounds(),
@@ -497,7 +495,7 @@ fn capped_protocol_settlement_preserves_effective_certification_and_source() {
     use std::sync::Arc;
     use fsl_replay_base::proof_result::{RetainedOutput, SharedOutput};
 
-    fn retained<T>(value: T) -> SharedOutput<T> {
+    fn retained<T: std::fmt::Debug>(value: T) -> SharedOutput<T> {
         RetainedOutput::admit(
             value,
             fsl_replay_base::test_support::fixture_bounds(),

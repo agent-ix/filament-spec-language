@@ -152,7 +152,7 @@ fn check_publication(mode: Publication) {
                 let calls = Cell::new(0);
                 let checked = Cell::new(0);
                 let result =
-                    assess_recording_native(request, &mut eval, |assessment, _, _, _ctx, check| {
+                    assess_recording_native(request, &mut eval, |assessment, _, _, ctx, check| {
                         calls.set(calls.get() + 1);
                         let output = raw(matches!(mode, Publication::Contradicts));
                         if calls.get() != 1 {
@@ -166,16 +166,22 @@ fn check_publication(mode: Publication) {
                         match mode {
                             Publication::Skips | Publication::Contradicts => Ok(Ok(output)),
                             Publication::Repeats => {
-                                let before = original.0.lock().unwrap().visits();
-                                assert!(check(_ctx), "the actual cut reproduces: {route}");
+                                let storage = original.0.storage();
+                                let before = storage.live();
+                                assert!(check(ctx), "the actual cut reproduces: {route}");
                                 checked.set(checked.get() + 1);
-                                let once = original.0.lock().unwrap().visits();
-                                assert!(once > before, "the original ledger funds real cut work");
-                                assert!(check(_ctx), "the same original successful check is reused");
+                                let once = storage.live();
+                                let cut = assessment.checked_counterexample().unwrap();
+                                assert!(once > before, "the original storage retains the cut");
+                                assert!(check(ctx), "the same original successful check is reused");
+                                assert!(std::ptr::eq(
+                                    cut,
+                                    assessment.checked_counterexample().unwrap(),
+                                ));
                                 assert_eq!(
-                                    original.0.lock().unwrap().visits(),
+                                    storage.live(),
                                     once,
-                                    "no repeated work or refund"
+                                    "no extra storage is retained by a repeated check"
                                 );
                                 Ok(Ok(output))
                             }

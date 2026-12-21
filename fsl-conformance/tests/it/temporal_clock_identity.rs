@@ -13,6 +13,7 @@ use fsl_replay::spine::{
     PackageEmissionLimits, ParseRequest, RequestClocks, SpineLimits,
 };
 use fsl_replay::StateGraphIdentity;
+use fsl_replay_base::test_support::FixtureContext;
 use ix_trace_rs::trace;
 
 const MODEL_SOURCE: &[u8] = br#"language "ix:native" edition "1-draft";
@@ -39,7 +40,7 @@ fn prepared_unit() -> (
     fsl_replay::spine::AdmittedModels,
     fsl_semantics::model::intake::ModelPackageInput,
 ) {
-    let cancel = Cancel::new();
+    let fixture = FixtureContext::new();
     let source = fsl_foundation::SourceIdentity::new("agent-ix", "test:qsl-2094-ac30");
     let parsed = parse(
         &ParseRequest {
@@ -48,18 +49,23 @@ fn prepared_unit() -> (
             bytes: SOURCE,
         },
         fsl_cst::SyntaxLimits::default(),
-        &cancel,
+        fixture.bounds().cancel(),
     )
     .expect("S1 and S2 admit the fixture")
     .into_value();
     let model = model_bytes();
-    let packages =
-        fsl_model_intake::package_input([model.as_slice()]).expect("the domain package admits");
+    let packages = fsl_model_intake::package_input(
+        [model.as_slice()],
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the domain package admits");
     let models = select(
         &parsed,
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        &cancel,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the selected model admits")
     .into_value();
@@ -67,8 +73,9 @@ fn prepared_unit() -> (
 }
 
 fn model_bytes() -> Vec<u8> {
-    let input =
-        fsl_model_intake::package_input([MODEL_SOURCE]).expect("the base domain package compiles");
+    let fixture = FixtureContext::new();
+    let input = fsl_model_intake::package_input([MODEL_SOURCE], fixture.bounds(), fixture.storage())
+        .expect("the base domain package compiles");
     let mut document: serde_json::Value = serde_json::from_slice(
         &input
             .get("acme/rpc")
@@ -96,7 +103,7 @@ fn checked_with_clocks(
     fsl_semantics::model::intake::ModelPackageInput,
     fsl_replay::spine::CheckedUnit,
 ) {
-    let cancel = Cancel::new();
+    let fixture = FixtureContext::new();
     let (parsed, models, packages) = prepared_unit();
     let selections = fsl_replay::spine::request_check_selections(clocks, &parsed);
     let checked = check(
@@ -112,7 +119,8 @@ fn checked_with_clocks(
                 &models,
                 &DependencyInput::default(),
                 SpineLimits::default(),
-                &cancel,
+                fixture.bounds(),
+                fixture.storage(),
             )
         },
     )
@@ -192,8 +200,15 @@ fn timestamped_role_readback_identity_and_selection_refusals_are_exact() {
         wire["temporal_clause_names"][0]["declaration"].clone(),
     )
     .expect("the temporal name row identifies its clause");
-    let subject = fsl_package::checked_views::temporal_subject(read, &clause_id)
-        .expect("the temporal formula reader resolves the clause");
+    let fixture = FixtureContext::new();
+    let subject = fsl_package::checked_views::temporal_subject(
+        read,
+        &clause_id,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the temporal formula read fits the fixture bounds")
+    .expect("the temporal formula reader resolves the clause");
     let mut resolved = wire.clone();
     fsl_package::wire_id::resolve_operand_slots(&mut resolved)
         .expect("every operand slot names its emitted node");
@@ -230,7 +245,7 @@ fn timestamped_role_readback_identity_and_selection_refusals_are_exact() {
         &packages,
         claim,
         &selections,
-        &Cancel::new(),
+        (fixture.bounds(), fixture.storage()),
         EmitLimits::new(1 << 32),
     )
     .expect("the selected package resolves the state-graph identity");
@@ -280,6 +295,7 @@ fn timestamped_role_readback_identity_and_selection_refusals_are_exact() {
         wrong_selection.is_empty(),
         "fixed-sample is not a timestamp selection"
     );
+    let fixture = FixtureContext::new();
     let wrong_checked = check(
         fsl_replay::spine::CheckSubject {
             parsed: &wrong_parsed,
@@ -293,7 +309,8 @@ fn timestamped_role_readback_identity_and_selection_refusals_are_exact() {
                 &wrong_models,
                 &DependencyInput::default(),
                 SpineLimits::default(),
-                &Cancel::new(),
+                fixture.bounds(),
+                fixture.storage(),
             )
         },
     )

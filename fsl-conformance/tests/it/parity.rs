@@ -9,10 +9,9 @@ use std::fs;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use filament_eval::{CallFailure, Evaluation, ExecutionBackendChoice};
-use filament_exact::{Cancel, Integer, Outcome, Value};
-use filament_semantic_value::supplied_stop::SuppliedRun;
+use filament_exact::{Cancel, Integer, Outcome, SemanticStop, Stop, Undefined, Value};
 use fsl_eval::execution::{
-    BackendCoverage, CallLimits, CoverageOperation, CoverageOperator, CoverageValueType,
+    BackendCoverage, CoverageOperation, CoverageOperator, CoverageValueType,
     EntrySelection, ExecutionBackend, Interpreter, InterpreterPrepared, PrepareFailure,
     PrepareLimits, PreparedCall, PreparedEntries,
 };
@@ -219,7 +218,7 @@ impl PreparedEntries for WrongValuePrepared<'_> {
         self.0.unsupported()
     }
 
-    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
+    fn call(&self, request: PreparedCall<'_, '_>) -> Result<Evaluation, CallFailure> {
         let mut evaluation = self.0.call(request)?;
         if matches!(
             &evaluation.outcome,
@@ -300,7 +299,7 @@ impl PreparedEntries for AlternatingPrepared<'_> {
         self.inner.unsupported()
     }
 
-    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
+    fn call(&self, request: PreparedCall<'_, '_>) -> Result<Evaluation, CallFailure> {
         let mut result = self.inner.call(request)?;
         if matches!(
             &result.outcome,
@@ -462,7 +461,7 @@ impl PreparedEntries for LetUnsupportedPrepared<'_> {
         &self.unsupported
     }
 
-    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
+    fn call(&self, request: PreparedCall<'_, '_>) -> Result<Evaluation, CallFailure> {
         self.inner.call(request)
     }
 
@@ -484,7 +483,6 @@ enum Mutation {
     OutcomeKind,
     CompletedValue,
     Losses,
-    IncompleteChargePoint,
     CallFailurePayload,
 }
 
@@ -545,7 +543,7 @@ impl PreparedEntries for MutationPrepared<'_> {
         self.inner.unsupported()
     }
 
-    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
+    fn call(&self, request: PreparedCall<'_, '_>) -> Result<Evaluation, CallFailure> {
         let PreparedCall {
             entry,
             arguments,
@@ -589,13 +587,10 @@ impl PreparedEntries for MutationPrepared<'_> {
             result => result?,
         };
         match self.mutation {
-            Mutation::Fault
-            | Mutation::FaultOnNine
-            | Mutation::IncompleteChargePoint
-            | Mutation::CallFailurePayload => {}
+            Mutation::Fault | Mutation::FaultOnNine | Mutation::CallFailurePayload => {}
             Mutation::OutcomeKind => {
-                evaluation.outcome = filament_eval::FamilyOutcome::Evaluated(Outcome::Undefined(
-                    filament_exact::Undefined::DivisionByZero,
+                evaluation.outcome = filament_eval::FamilyOutcome::Evaluated(Outcome::Stopped(
+                    Stop::Semantic(SemanticStop::Undefined(Undefined::DivisionByZero)),
                 ));
             }
             Mutation::CompletedValue => {
@@ -693,7 +688,7 @@ impl PreparedEntries for UnsupportedPrepared<'_> {
         &self.unsupported
     }
 
-    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
+    fn call(&self, request: PreparedCall<'_, '_>) -> Result<Evaluation, CallFailure> {
         self.inner.call(request)
     }
 
@@ -755,92 +750,6 @@ impl ExecutionBackend for NamingBackend {
             })
             .collect();
         Ok(UnsupportedPrepared { inner, unsupported })
-    }
-}
-
-/// The interpreter with no work bound on a call, whatever the runner supplies.
-#[derive(Clone, Copy)]
-struct UnmeteredCallBackend;
-
-struct UnmeteredCallPrepared<'p>(InterpreterPrepared<'p>);
-
-impl ExecutionBackend for UnmeteredCallBackend {
-    fn backend_kind(&self) -> filament_eval::ExecutionBackendChoice {
-        filament_eval::ExecutionBackendChoice::Jit
-    }
-
-    type Prepared<'p> = UnmeteredCallPrepared<'p>;
-
-    fn prepare<'p>(
-        &self,
-        package: &'p CheckedPackage,
-        entries: &[EntrySelection],
-        limits: &PrepareLimits,
-        cancel: &Cancel,
-    ) -> Result<Self::Prepared<'p>, PrepareFailure> {
-        Interpreter
-            .prepare(package, entries, limits, cancel)
-            .map(UnmeteredCallPrepared)
-    }
-}
-
-impl PreparedEntries for UnmeteredCallPrepared<'_> {
-    fn evaluate_expression(
-        &self,
-        _expression: &filament_checked::model::expression::ExpressionRecord,
-        _arguments: &[Value],
-        _environment: &ObjectEnvironment,
-        _limits: &fsl_eval::execution::CallLimits,
-        _ctx: &mut fsl_eval::context::EvalContext<'_>,
-        _cancel: &Cancel,
-    ) -> Result<Evaluation, CallFailure> {
-        Err(CallFailure::Unsupported(filament_eval::UnsupportedEntry {
-            backend: ExecutionBackendChoice::Jit,
-            cause: filament_eval::UnsupportedCause::Untranslatable {
-                construct: filament_eval::UntranslatableConstruct::ExpressionForm(
-                    "standalone-expression-entry".into(),
-                ),
-                location: filament_semantic_value::location::ExpressionLocation::at(
-                    filament_semantic_value::location::ExpressionOwner::Expression,
-                    &[],
-                ),
-            },
-        }))
-    }
-
-    fn unsupported(&self) -> &[(EntrySelection, filament_eval::UnsupportedEntry)] {
-        self.0.unsupported()
-    }
-
-    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
-        let PreparedCall {
-            entry,
-            arguments,
-            environment,
-            limits,
-            ctx,
-            run,
-            cancel,
-        } = request;
-        self.0.call(PreparedCall {
-            entry,
-            arguments,
-            environment,
-            limits,
-            ctx,
-            run,
-            cancel,
-        })
-    }
-
-    fn evaluate(
-        &self,
-        clause: &QualifiedName,
-        input: &AdmittedObservations,
-        ctx: &mut fsl_eval::context::EvalContext<'_>,
-        cancel: &Cancel,
-    ) -> Result<Evaluation, CallFailure> {
-        self.0.evaluate(clause, input, ctx, cancel)
     }
 }
 
@@ -1209,29 +1118,6 @@ fn comparison_member_differences_are_named_and_reproducible() {
     }
 }
 
-/// QSL-4939: section 7 removes kernel charge-counter parity.
-#[trace("TC-1386", "FR-563-AC-2")]
-#[ignore = "QSL-4939: section 7 removes kernel charge-counter parity"]
-#[test]
-fn incomplete_charge_point_difference_is_removed() {
-    let corpus = inc_corpus();
-    let backend = MutationBackend(Mutation::IncompleteChargePoint);
-    let backends: [BackendEntry<'_>; 1] = [(ExecutionBackendChoice::Jit, &backend, None)];
-    let inputs = ParityInputs {
-        corpus: corpus.path().to_path_buf(),
-        seed: fsl_qualification::DEFAULT_PARITY_SEED,
-        count: 0,
-        #[cfg(feature = "test-support")]
-        clauses: Vec::new(),
-    };
-    let report = run_parity(&backends, &inputs, &ParityLimits::default(), &Cancel::new())
-        .expect("the accounting-only comparison fixture is well formed");
-    assert_eq!(
-        report.backends[0].findings[0].kind,
-        FindingKind::Difference(ParityMember::IncompleteChargePoint)
-    );
-}
-
 /// TC-1387 FR-563-AC-5: a prepare limit is a finding; an all-unsupported
 /// backend produces an empty-comparison finding.
 #[trace("TC-1387", "FR-563-AC-5")]
@@ -1548,29 +1434,6 @@ fn reference_preparation_failures_are_findings() {
         );
     }
     assert_eq!(report.exit_code(), 1);
-}
-
-/// Comparing two completed values draws on no call budget, so a run with an
-/// exhausted accounting bound still reaches a verdict.
-// QSL-4939: section 7 removes the accounting call budget asserted here.
-#[ignore = "QSL-4939: section 7 removes accounting call budgets"]
-#[test]
-fn comparison_is_not_charged_to_the_call_budget() {
-    let corpus = inc_corpus();
-    let backends: [BackendEntry<'_>; 1] =
-        [(ExecutionBackendChoice::Jit, &UnmeteredCallBackend, None)];
-    let limits = ParityLimits::default();
-    let report = fsl_qualification::run_parity_with_reference(
-        &UnmeteredCallBackend,
-        &backends,
-        &corpus_only(corpus.path()),
-        &limits,
-        &Cancel::new(),
-    )
-    .expect("the comparison completes");
-    assert_eq!(report.backends[0].compared, 1);
-    assert_eq!(report.backends[0].total_findings, 0);
-    assert_eq!(report.exit_code(), 0);
 }
 
 /// A `runtime`/`run` corpus vector over `files`, given as kind and path.
@@ -2138,7 +2001,7 @@ impl PreparedEntries for CompletingPrepared<'_> {
         self.0.unsupported()
     }
 
-    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
+    fn call(&self, request: PreparedCall<'_, '_>) -> Result<Evaluation, CallFailure> {
         let PreparedCall {
             entry,
             environment,

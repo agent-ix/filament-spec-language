@@ -855,7 +855,13 @@ mod stop_custody_tests {
             source: None,
         });
         let original = std::ptr::from_ref(native.as_ref());
-        let cause = Arc::new(IncompleteCause::FamilySemanticIncomplete(native));
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let cause = fsl_replay_base::proof_result::RetainedOutput::admit(
+            IncompleteCause::FamilySemanticIncomplete(native),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("fixture storage admits the retained family cause");
         let end = RunEnd::StoppedShared {
             cause: Arc::clone(&cause),
             limit: None,
@@ -879,7 +885,7 @@ mod stop_custody_tests {
             panic!("family incompleteness forwards the source instead of reconstructing it")
         };
         assert!(Arc::ptr_eq(terminal, &held));
-        let IncompleteCause::FamilySemanticIncomplete(native) = terminal.as_ref() else {
+        let IncompleteCause::FamilySemanticIncomplete(native) = terminal.as_ref().as_ref() else {
             panic!("the original native family payload remains intact")
         };
         assert!(std::ptr::eq(native.as_ref(), original));
@@ -888,7 +894,13 @@ mod stop_custody_tests {
     #[test]
     #[trace("FR-169-AC-8")]
     fn terminal_limit_projection_leaves_the_original_run_cause_unchanged() {
-        let cause = Arc::new(IncompleteCause::ResourceExhausted);
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let cause = fsl_replay_base::proof_result::RetainedOutput::admit(
+            IncompleteCause::ResourceExhausted,
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("fixture storage admits the retained resource cause");
         let reached = ReachedLimit {
             limit: fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxStates,
             value: 3,
@@ -903,7 +915,7 @@ mod stop_custody_tests {
                 required: None,
             })
         ));
-        assert!(matches!(cause.as_ref(), IncompleteCause::ResourceExhausted));
+        assert!(matches!(cause.as_ref().as_ref(), IncompleteCause::ResourceExhausted));
         let row = row_stopped_shared_run(&cause, None);
         let TerminalValue::IncompleteShared(terminal) = row.value.native_value() else {
             panic!("an unnamed resource stop preserves its original shared source")
