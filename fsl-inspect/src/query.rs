@@ -27,6 +27,7 @@ use ix_trace_rs::implements;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::render::RenderFailure;
 use crate::result_views::{
     counterexample_view, model_check_graph_view, outcome_view, state_graph_view, trace_view,
 };
@@ -69,9 +70,9 @@ impl OmittedEntry {
         }
     }
 
-    pub(crate) fn region(occurrence: &OccurrenceKey, region: &SourceRegion) -> Self {
+    pub(crate) fn region(occurrence: String, region: &SourceRegion) -> Self {
         Self::Region {
-            occurrence: occurrence.to_string(),
+            occurrence,
             region: region.clone(),
         }
     }
@@ -192,37 +193,86 @@ pub struct ViewResult {
 
 impl ViewResult {
     /// The `view-result/1` document.
-    pub fn document(&self) -> Value {
-        let regions: serde_json::Map<String, Value> = self
-            .regions
-            .iter()
-            .map(|(node, occurrences)| {
-                let occurrences = occurrences
+    pub fn document(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Value, filament_exact::Stop> {
+        let regions: serde_json::Map<String, Value> =
+            self.regions
+                .iter()
+                .map(|(node, occurrences)| -> Result<_, filament_exact::Stop> {
+                    let node_text =
+                        fsl_foundation::node_wire::node_key_to_text(node, bounds, storage)?;
+                    let occurrences = occurrences
                     .iter()
-                    .map(|entry| {
-                        json!({
-                            "occurrence": entry.occurrence.to_string(),
+                    .map(|entry| -> Result<_, filament_exact::Stop> {
+                        let occurrence_node = fsl_foundation::node_wire::node_key_to_text(
+                            entry.occurrence.node(), bounds, storage,
+                        )?;
+                        let occurrence = occurrence_text(
+                            occurrence_node.as_str(),
+                            entry.occurrence.origin().role().as_str(),
+                            entry.occurrence.origin().ordinal(),
+                            storage,
+                        )?;
+                        Ok(json!({
+                            "occurrence": occurrence,
                             "regions": entry.regions.iter().map(region_value).collect::<Vec<_>>(),
-                        })
+                        }))
                     })
-                    .collect();
-                (node.to_string(), Value::Array(occurrences))
-            })
-            .collect();
-        json!({
+                    .collect::<Result<Vec<_>, _>>()?;
+                    Ok((node_text.as_str().to_owned(), Value::Array(occurrences)))
+                })
+                .collect::<Result<_, _>>()?;
+        Ok(json!({
             "format": RESULT_FORMAT,
             "complete": self.complete,
             "rendered": self.rendered.as_str(),
             "regions": regions,
             "omitted": self.omitted.iter().map(OmittedEntry::document).collect::<Vec<_>>(),
-        })
+        }))
     }
 
     /// The `view-result/1` document as compact JSON bytes.
     #[cfg(test)]
     pub(crate) fn to_bytes(&self) -> Result<Vec<u8>, serde_json::Error> {
-        serde_json::to_vec(&self.document())
+        let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
+        serde_json::to_vec(
+            &self
+                .document(fixture.bounds(), fixture.storage())
+                .expect("fixture view document is admissible"),
+        )
     }
+}
+
+fn occurrence_text(
+    node: &str,
+    role: &str,
+    ordinal: u64,
+    storage: &filament_exact::StorageBudget,
+) -> Result<String, filament_exact::Stop> {
+    use core::fmt::Write as _;
+
+    let capacity = node
+        .len()
+        .checked_add(role.len())
+        .and_then(|length| length.checked_add(32))
+        .ok_or(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::Capacity {
+                requested: filament_exact::Needed::Unrepresentable,
+            },
+        ))?;
+    let _lease = storage.reserve(filament_exact::length_amount(capacity))?;
+    let mut text = String::new();
+    text.try_reserve_exact(capacity).map_err(|_| {
+        filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes: capacity,
+        })
+    })?;
+    write!(&mut text, "({}, {}, {})", node, role, ordinal)
+        .expect("writing a bounded occurrence identity to String succeeds");
+    Ok(text)
 }
 
 fn region_value(region: &SourceRegion) -> Value {
@@ -241,6 +291,18 @@ pub enum QueryCause {
     Inspect(InspectCause),
     /// Rendering the view refused.
     Render(RenderCause),
+}
+
+/// A query error that preserves bounded kernel stops.
+pub enum QueryFailure {
+    Stage(StageFailure<QueryCause>),
+    Stopped(filament_exact::Stop),
+}
+
+impl From<StageFailure<QueryCause>> for QueryFailure {
+    fn from(failure: StageFailure<QueryCause>) -> Self {
+        Self::Stage(failure)
+    }
 }
 
 impl CatalogCoded for QueryCause {
@@ -315,22 +377,33 @@ pub fn query_view<'a, S, T, F, R>(
     limits: InspectLimits,
     render_limits: fsl_replay::RenderLimits,
     cancel: &Cancel,
-) -> Result<Staged<ViewResult>, StageFailure<QueryCause>>
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Staged<ViewResult>, QueryFailure>
 where
     S: fmt::Debug,
     T: fmt::Debug + filament_canonical::Encode,
     F: fmt::Debug,
 {
-    check_cancel(cancel)?;
+    check_cancel(cancel)
+        .map_err(|failure| QueryFailure::Stage(lift(failure, QueryCause::Inspect)))?;
     if let Some(cause) = unsupported_form(subject.view_name(), options.form) {
-        return Err(StageFailure::Refused(QueryCause::Render(cause)));
+        return Err(QueryFailure::Stage(StageFailure::Refused(
+            QueryCause::Render(cause),
+        )));
     }
     let mut budget = EntryBudget::bounded(limits, options.bound.get());
     let mut regions = BTreeMap::new();
     let inspect = |failure| lift(failure, QueryCause::Inspect);
     let view: View<'a, S, T, F> = match subject {
         QuerySubject::Package { package, emission } => {
-            let view = package_view(package, emission, &mut budget, cancel).map_err(inspect)?;
+            let view = package_view(package, emission, &mut budget, cancel, bounds, storage)
+                .map_err(|failure| match failure {
+                    crate::InspectViewFailure::Stage(failure) => {
+                        QueryFailure::Stage(inspect(failure))
+                    }
+                    crate::InspectViewFailure::Stopped(stop) => QueryFailure::Stopped(stop),
+                })?;
             for node in &view.exports {
                 let key = node.key();
                 let occurrences = node_regions(emission, &key);
@@ -343,7 +416,19 @@ where
             emission,
             root,
         } => {
-            let view = node_view(package, emission, &root, &mut budget, cancel).map_err(inspect)?;
+            let view = node_view(
+                package,
+                emission,
+                &root,
+                &mut budget,
+                cancel,
+                bounds,
+                storage,
+            )
+            .map_err(|failure| match failure {
+                crate::InspectViewFailure::Stage(failure) => QueryFailure::Stage(inspect(failure)),
+                crate::InspectViewFailure::Stopped(stop) => QueryFailure::Stopped(stop),
+            })?;
             regions.insert(
                 view.node.key(),
                 view.occurrences
@@ -361,8 +446,21 @@ where
             occurrence_keys,
             emission,
         } => View::Outcome(
-            outcome_view(document, occurrence_keys, emission, &mut budget, cancel)
-                .map_err(inspect)?,
+            outcome_view(
+                document,
+                occurrence_keys,
+                emission,
+                &mut budget,
+                cancel,
+                bounds,
+                storage,
+            )
+            .map_err(|failure| match failure {
+                crate::result_views::OutcomeViewFailure::Stage(failure) => {
+                    QueryFailure::Stage(inspect(failure))
+                }
+                crate::result_views::OutcomeViewFailure::Stop(stop) => QueryFailure::Stopped(stop),
+            })?,
         ),
         QuerySubject::Counterexample {
             function,
@@ -395,9 +493,20 @@ where
         ),
     };
     let omitted = budget.into_omitted();
-    let rendered = render_view(&view, options.form, sources, render_limits, cancel)
-        .map_err(|failure| lift(failure, QueryCause::Render))?
-        .into_value();
+    let rendered = render_view(
+        &view,
+        options.form,
+        sources,
+        render_limits,
+        cancel,
+        bounds,
+        storage,
+    )
+    .map_err(|failure| match failure {
+        RenderFailure::Stage(failure) => QueryFailure::Stage(lift(failure, QueryCause::Render)),
+        RenderFailure::Stopped(stop) => QueryFailure::Stopped(stop),
+    })?
+    .into_value();
     Ok(Staged::new(ViewResult {
         complete: omitted.is_empty(),
         rendered,
@@ -459,6 +568,8 @@ pub enum ViewDocumentError {
         /// The member's JSON Pointer.
         member: &'static str,
     },
+    /// Bounded node identity lookup stopped.
+    Stopped(filament_exact::Stop),
     /// The document asks for a form its view kind has no rendering of.
     Render(RenderCause),
     /// The document names a result kind, which a document cannot carry the
@@ -644,6 +755,8 @@ impl ViewDocument {
         package_id: &str,
         package: &'a CheckedPackage,
         emission: &'a Emission,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<BoundQuery<'a>, ViewDocumentError> {
         if let Some(cause) = unsupported_form(self.view.name(), self.options.form) {
             return Err(ViewDocumentError::Render(cause));
@@ -665,12 +778,17 @@ impl ViewDocument {
             }
             view => {
                 let wanted = self.subject.as_str().unwrap_or_default();
-                let node = package
-                    .checker_record()
-                    .semantic_graph()
-                    .nodes()
-                    .find(|node| node.key().to_string() == wanted)
-                    .ok_or_else(|| unknown("/subject", &self.subject))?;
+                let mut selected = None;
+                for node in package.checker_record().semantic_graph().nodes() {
+                    let text =
+                        fsl_foundation::node_wire::node_key_to_text(&node.key(), bounds, storage)
+                            .map_err(ViewDocumentError::Stopped)?;
+                    if text.as_str() == wanted {
+                        selected = Some(node);
+                        break;
+                    }
+                }
+                let node = selected.ok_or_else(|| unknown("/subject", &self.subject))?;
                 match view {
                     DocumentView::Node => QuerySubject::Node {
                         package,
