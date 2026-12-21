@@ -261,7 +261,13 @@ fn realizable_protocols_have_no_unexplained_deadlock() {
 fn root() -> serde_json::Value {
     let universe = crate::fixture_ids::universe_id("u");
     let effective = crate::fixture_ids::effective_id("e");
-    let universe = fsl_foundation::node_wire::node_key_to_text(universe.root_type())
+    let route = crate::route::TestRoot::new();
+    let exec = route.exec();
+    let universe = fsl_foundation::node_wire::node_key_to_text(
+        &universe.root_type(),
+        exec.bounds(),
+        exec.builder(),
+    )
         .expect("universe identity encodes");
     let effective = serde_json::Value::Array(
         effective
@@ -271,7 +277,7 @@ fn root() -> serde_json::Value {
             .collect(),
     );
     json!({"observation": {"authority": "test", "identity": "protocol-claim"},
-        "subject": {"tag": "object", "universe": universe, "type": effective.to_string(), "object_identity": "flow-1"}})
+        "subject": {"tag": "object", "universe": universe.as_str(), "type": effective.to_string(), "object_identity": "flow-1"}})
 }
 
 /// FR-891-AC-2 (TC-2523): a symbolic capacity takes its value from the

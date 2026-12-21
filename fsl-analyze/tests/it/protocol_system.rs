@@ -579,7 +579,9 @@ pub(crate) fn violated(
     outcome: &ModelCheckOutcome<ProtocolTransition>,
 ) -> TemporalCounterexample<ProtocolTransition> {
     match outcome {
-        ModelCheckOutcome::Violated { counterexample, .. } => counterexample.as_ref().fixture_copy(),
+        ModelCheckOutcome::Violated { counterexample, .. } => {
+            counterexample.as_ref().fixture_copy()
+        }
         other => panic!("expected a violation, got {other:?}"),
     }
 }
@@ -682,7 +684,7 @@ fn explored(system: &ProtocolSystem<'_, Sc>) -> (usize, usize) {
         || false,
         &mut crate::route::TestRoot::new().exec(),
     )
-        .expect("explores");
+    .expect("explores");
     let Outcome::Exhaustive(stats) = exploration.outcome else {
         panic!("{:?}", exploration.outcome);
     };
@@ -749,7 +751,9 @@ fn an_attempt_identity_serializes_its_step_thread_node_operation_and_arguments()
     let subject = case.subject("Fill");
     let system = sc_system(&subject);
     let reached = reachable(&system);
-    let expansion = system.successors(&reached[1].state, &mut crate::route::TestRoot::new().exec()).expect("s1 expands");
+    let expansion = system
+        .successors(&reached[1].state, &mut crate::route::TestRoot::new().exec())
+        .expect("s1 expands");
     let identities: Vec<Vec<u8>> = expansion
         .successors
         .iter()
@@ -777,7 +781,9 @@ fn an_attempt_identity_serializes_its_step_thread_node_operation_and_arguments()
 /// The `control` entries of `state`'s key, asserting they are sorted by
 /// their keys' JCS bytes.
 fn control(system: &ProtocolSystem<'_, Sc>, state: &ProtocolState<Sc>) -> Vec<Json> {
-    let (bytes, _) = system.state_key(state, &crate::route::TestRoot::new().exec()).expect("a key");
+    let (bytes, _) = system
+        .state_key(state, &crate::route::TestRoot::new().exec())
+        .expect("a key");
     let entries = json_of(&bytes)["control"]["entries"]
         .as_array()
         .expect("entries")
@@ -869,10 +875,16 @@ fn a_binder_is_held_by_each_environment_that_reaches_its_reader() {
     let case = Case::new(&fill_unit("self.v = 0", ""), &[0]);
     let subject = case.subject("Fill");
     let system = sc_system(&subject);
-    let initial = system.try_initial(&mut crate::route::TestRoot::new().exec()).expect("initial states settle");
+    let initial = system
+        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .expect("initial states settle");
     assert_eq!(initial.len(), 1);
-    let (bytes, _) = system.state_key(&initial[0], &crate::route::TestRoot::new().exec()).expect("a key");
-    let (again, _) = system.state_key(&initial[0], &crate::route::TestRoot::new().exec()).expect("a key");
+    let (bytes, _) = system
+        .state_key(&initial[0], &crate::route::TestRoot::new().exec())
+        .expect("a key");
+    let (again, _) = system
+        .state_key(&initial[0], &crate::route::TestRoot::new().exec())
+        .expect("a key");
     assert_eq!(bytes, again);
     let key = json_of(&bytes);
     let empty = json!({"entries": [], "type": "map"});
@@ -888,7 +900,11 @@ fn a_binder_is_held_by_each_environment_that_reaches_its_reader() {
         thread_state(&control(&system, &initial[0]), &root())["rest"],
         json!({"kind": "fork", "node": "Main/Both", "type": "rest"})
     );
-    let forked = &system.successors(&initial[0], &mut crate::route::TestRoot::new().exec()).expect("expands").successors[0].1;
+    let forked = &system
+        .successors(&initial[0], &mut crate::route::TestRoot::new().exec())
+        .expect("expands")
+        .successors[0]
+        .1;
     let after = control(&system, forked);
     assert_eq!(thread_state(&after, &root())["rest"]["kind"], "join");
     for (label, node) in [("left", "Main/Both/left/A"), ("right", "Main/Both/right/B")] {
@@ -1013,8 +1029,12 @@ fn whole_model_alias_roles_write_their_typed_selection_identity() {
     let checked = package_with_documents(PROTOCOL_PROFILE, &body, &[first.clone(), second.clone()]);
     let mut documents = crate::fill::documents();
     let fixture = FixtureContext::new();
-    documents.packages = fsl_model_intake::package_input([first.as_slice(), second.as_slice()], fixture.bounds(), fixture.storage())
-        .expect("both model aliases admit");
+    documents.packages = fsl_model_intake::package_input(
+        [first.as_slice(), second.as_slice()],
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("both model aliases admit");
     let initial = vec![documents.start("s0", &[("c", 0)])];
     let case = Case {
         body,
@@ -1032,7 +1052,9 @@ fn whole_model_alias_roles_write_their_typed_selection_identity() {
         .into_iter()
         .next()
         .expect("an initial state");
-    let (bytes, _) = system.state_key(&state, &crate::route::TestRoot::new().exec()).expect("the state key encodes");
+    let (bytes, _) = system
+        .state_key(&state, &crate::route::TestRoot::new().exec())
+        .expect("the state key encodes");
     let key = json_of(&bytes);
     let roles: std::collections::BTreeMap<_, _> = key["roles"]["entries"]
         .as_array()
@@ -1059,8 +1081,17 @@ fn whole_model_alias_roles_write_their_typed_selection_identity() {
         role: "w".to_owned(),
         model: "test/second".to_owned(),
     }];
-    let model = ModelSystem::new(conflicting.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("the model admits");
-    let refusal = match ProtocolSystem::new(model, &conflicting, Sc, &mut crate::route::TestRoot::new().exec()) {
+    let model = ModelSystem::new(
+        conflicting.model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the model admits");
+    let refusal = match ProtocolSystem::new(
+        model,
+        &conflicting,
+        Sc,
+        &mut crate::route::TestRoot::new().exec(),
+    ) {
         Ok(_) => panic!("a conflicting binding cannot override alias M"),
         Err(refusal) => refusal,
     };
@@ -1091,8 +1122,9 @@ fn fr205_ac9_same_model_alias_roles_share_selection_identity() {
     let checked = package_with_documents(PROTOCOL_PROFILE, &body, &[first.clone()]);
     let mut documents = crate::fill::documents();
     let fixture = FixtureContext::new();
-    documents.packages = fsl_model_intake::package_input([first.as_slice()], fixture.bounds(), fixture.storage())
-        .expect("the model admits once and both aliases select it");
+    documents.packages =
+        fsl_model_intake::package_input([first.as_slice()], fixture.bounds(), fixture.storage())
+            .expect("the model admits once and both aliases select it");
     let initial = vec![documents.start("s0", &[("c", 0)])];
     let case = Case {
         body,
@@ -1108,13 +1140,19 @@ fn fr205_ac9_same_model_alias_roles_share_selection_identity() {
     }];
     let system = sc_system(&protocol_subject);
     let expected = json!({"type": "model-binding", "selection": "test/fill"});
-    let mut queue = VecDeque::from(system.try_initial(&mut crate::route::TestRoot::new().exec()).expect("the same-model aliases admit"));
+    let mut queue = VecDeque::from(
+        system
+            .try_initial(&mut crate::route::TestRoot::new().exec())
+            .expect("the same-model aliases admit"),
+    );
     let mut seen = BTreeSet::new();
     let mut reached = 0;
     let mut active_role_states = 0;
     let mut terminal_role_states = 0;
     while let Some(state) = queue.pop_front() {
-        let (bytes, _) = system.state_key(&state, &crate::route::TestRoot::new().exec()).expect("the key encodes");
+        let (bytes, _) = system
+            .state_key(&state, &crate::route::TestRoot::new().exec())
+            .expect("the key encodes");
         if !seen.insert(bytes.clone()) {
             continue;
         }
@@ -1169,8 +1207,18 @@ fn fr205_ac9_same_model_alias_roles_share_selection_identity() {
 fn a_protocol_subject_refuses_its_bindings() {
     let case = Case::new(&fill_unit("self.v = 0", ""), &[0]);
     let build = |subject: &ProtocolSubject<'_>| {
-        let model = ModelSystem::new(subject.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("admits");
-        ProtocolSystem::new(model, subject, Sc, &mut crate::route::TestRoot::new().exec()).map(|_| ())
+        let model = ModelSystem::new(
+            subject.model.simulation.clone(),
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("admits");
+        ProtocolSystem::new(
+            model,
+            subject,
+            Sc,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .map(|_| ())
     };
     assert_eq!(build(&case.subject("Fill")), Ok(()));
     let refusal = build(&case.subject("Absent")).expect_err("no such protocol");
@@ -1208,14 +1256,33 @@ fn an_empty_initial_set_does_not_refuse_an_outside_over_binding() {
     let mut subject = with_initial.subject("Fill");
     subject.model.simulation.universes = universe(&["c", "d"]);
     subject.over = instance("c");
-    let model = ModelSystem::new(subject.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("the model admits");
-    assert!(ProtocolSystem::new(model, &subject, Sc, &mut crate::route::TestRoot::new().exec()).is_ok());
+    let model = ModelSystem::new(
+        subject.model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the model admits");
+    assert!(ProtocolSystem::new(
+        model,
+        &subject,
+        Sc,
+        &mut crate::route::TestRoot::new().exec()
+    )
+    .is_ok());
 
     let mut outside = with_initial.subject("Fill");
     outside.model.simulation.universes = universe(&["c", "d"]);
     outside.over = instance("d");
-    let model = ModelSystem::new(outside.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("the model admits");
-    let refusal = match ProtocolSystem::new(model, &outside, Sc, &mut crate::route::TestRoot::new().exec()) {
+    let model = ModelSystem::new(
+        outside.model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the model admits");
+    let refusal = match ProtocolSystem::new(
+        model,
+        &outside,
+        Sc,
+        &mut crate::route::TestRoot::new().exec(),
+    ) {
         Ok(_) => panic!("d has no initial object"),
         Err(refusal) => refusal,
     };
@@ -1229,11 +1296,16 @@ fn an_empty_initial_set_does_not_refuse_an_outside_over_binding() {
         subject
     };
     let empty = empty_subject();
-    let model = ModelSystem::new(empty.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("the model admits");
-    let system = match ProtocolSystem::new(model, &empty, Sc, &mut crate::route::TestRoot::new().exec()) {
-        Ok(system) => system,
-        Err(refusal) => panic!("an empty initial set has no binding to reject: {refusal:?}"),
-    };
+    let model = ModelSystem::new(
+        empty.model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the model admits");
+    let system =
+        match ProtocolSystem::new(model, &empty, Sc, &mut crate::route::TestRoot::new().exec()) {
+            Ok(system) => system,
+            Err(refusal) => panic!("an empty initial set has no binding to reject: {refusal:?}"),
+        };
     assert!(system
         .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("initial states settle")
@@ -1368,8 +1440,11 @@ fn direct_reachability_refuses_before_settling_the_first_initial_state() {
     let case = Case::new(&fill_unit("self.v <= 1", ""), &[0]);
     let subject = case.subject("Fill");
     let system = sc_system(&subject);
+    let root = crate::route::TestRoot::new();
     let refusal = system
-        .reachable(NonZeroUsize::new(1).expect("one worker"), 0)
+        .reachable(NonZeroUsize::new(1).expect("one worker"), 0, &|| {
+            root.exec()
+        })
         .expect_err("a nonempty initial set exceeds a zero-state budget");
 
     assert_eq!(refusal, ReachRefusal::Limit(Limit::States(0)));
@@ -1384,7 +1459,9 @@ fn each_initial_snapshot_gives_one_initial_protocol_state() {
     let case = Case::new(&fill_unit("self.v = 0", ""), &[0, 1]);
     let subject = case.subject("Fill");
     let system = sc_system(&subject);
-    let initial = system.try_initial(&mut crate::route::TestRoot::new().exec()).expect("initial states settle");
+    let initial = system
+        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .expect("initial states settle");
     assert_eq!(initial.len(), 2);
     for state in &initial {
         let threads = system.threads(state).expect("threads");
@@ -1425,7 +1502,9 @@ fn an_attempt_is_the_model_application_over_its_selected_clauses() {
     let case = p_case(&run, 0);
     let subject = case.subject("P");
     let system = sc_system(&subject);
-    let start = &system.try_initial(&mut crate::route::TestRoot::new().exec()).expect("initial states settle")[0];
+    let start = &system
+        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .expect("initial states settle")[0];
     let stepped: BTreeSet<(String, i64)> = system
         .successors(start, &mut crate::route::TestRoot::new().exec())
         .expect("expands")
@@ -1437,7 +1516,11 @@ fn an_attempt_is_the_model_application_over_its_selected_clauses() {
             (format!("{application:?}"), v(state.model(), "c"))
         })
         .collect();
-    let model = ModelSystem::new(subject.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("admits");
+    let model = ModelSystem::new(
+        subject.model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("admits");
     let direct: BTreeSet<(String, i64)> = model
         .successors(
             &model
@@ -1467,7 +1550,9 @@ fn an_attempt_is_the_model_application_over_its_selected_clauses() {
         let system = sc_system(&subject);
         let successors = system
             .successors(
-                &system.try_initial(&mut crate::route::TestRoot::new().exec()).expect("initial states settle")[0],
+                &system
+                    .try_initial(&mut crate::route::TestRoot::new().exec())
+                    .expect("initial states settle")[0],
                 &mut crate::route::TestRoot::new().exec(),
             )
             .expect("expands")
@@ -1485,7 +1570,9 @@ fn an_attempt_is_the_model_application_over_its_selected_clauses() {
     let case = p_case(&run, 0);
     let subject = case.subject("P");
     let system = sc_system(&subject);
-    let start = &system.try_initial(&mut crate::route::TestRoot::new().exec()).expect("initial states settle")[0];
+    let start = &system
+        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .expect("initial states settle")[0];
     assert!(system
         .successors(start, &mut crate::route::TestRoot::new().exec())
         .expect("expands")
@@ -1524,16 +1611,33 @@ fn a_free_boolean_result_can_satisfy_an_attempt_constraint_on_both_routes() {
             "P",
             |source, package, _| {
                 for (route, package_route) in [(source, false), (package, true)] {
-                    let model = ModelSystem::new(route.model.simulation.clone(), &mut crate::route::TestRoot::new().exec())
-                        .expect("the subject admits");
+                    let model = ModelSystem::new(
+                        route.model.simulation.clone(),
+                        &mut crate::route::TestRoot::new().exec(),
+                    )
+                    .expect("the subject admits");
                     let system = if package_route {
-                        ProtocolSystem::new_package(model, route, Sc, &mut crate::route::TestRoot::new().exec())
+                        ProtocolSystem::new_package(
+                            model,
+                            route,
+                            Sc,
+                            &mut crate::route::TestRoot::new().exec(),
+                        )
                     } else {
-                        ProtocolSystem::new(model, route, Sc, &mut crate::route::TestRoot::new().exec())
+                        ProtocolSystem::new(
+                            model,
+                            route,
+                            Sc,
+                            &mut crate::route::TestRoot::new().exec(),
+                        )
                     }
                     .expect("the route builds");
-                    let start = &system.try_initial(&mut crate::route::TestRoot::new().exec()).expect("the initial state settles")[0];
-                    let successors = system.successors(start, &mut crate::route::TestRoot::new().exec()).expect("the state expands");
+                    let start = &system
+                        .try_initial(&mut crate::route::TestRoot::new().exec())
+                        .expect("the initial state settles")[0];
+                    let successors = system
+                        .successors(start, &mut crate::route::TestRoot::new().exec())
+                        .expect("the state expands");
                     let attempt_steps: Vec<_> = successors
                         .successors
                         .iter()
@@ -1753,10 +1857,18 @@ fn a_predicate_join_binds_labels_in_ascending_byte_order() {
         "P",
         |source, package, _| {
             for (route, package_route) in [(source, false), (package, true)] {
-                let model =
-                    ModelSystem::new(route.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
+                let model = ModelSystem::new(
+                    route.model.simulation.clone(),
+                    &mut crate::route::TestRoot::new().exec(),
+                )
+                .expect("the subject admits");
                 let system = if package_route {
-                    ProtocolSystem::new_package(model, route, Sc, &mut crate::route::TestRoot::new().exec())
+                    ProtocolSystem::new_package(
+                        model,
+                        route,
+                        Sc,
+                        &mut crate::route::TestRoot::new().exec(),
+                    )
                 } else {
                     ProtocolSystem::new(model, route, Sc, &mut crate::route::TestRoot::new().exec())
                 }
@@ -1806,7 +1918,10 @@ fn an_undefined_or_exhausted_predicate_is_never_read_as_false() {
     let reached = reachable(&system);
     let at = at_join(&system, &reached, &[("a", Completed)]);
     let findings = system
-        .successors(&reached[at].state, &mut crate::route::TestRoot::new().exec())
+        .successors(
+            &reached[at].state,
+            &mut crate::route::TestRoot::new().exec(),
+        )
         .expect("expands")
         .findings;
     assert!(
@@ -2210,7 +2325,11 @@ fn a_protocol_deadlock_is_spelled_with_its_blocked_list_through_analyze() {
         &mut output_admission,
     )
     .expect("the explicit analysis request admits its output");
-    let (terminals, found) = split_records(records, &case.checked, &crate::route::TestRoot::new().exec());
+    let (terminals, found) = split_records(
+        records,
+        &case.checked,
+        &crate::route::TestRoot::new().exec(),
+    );
     assert!(matches!(
         terminals[0].value().native_value(),
         TerminalValue::Refuted
@@ -2333,7 +2452,11 @@ fn a_protocol_replay_allocation_keeps_the_actual_item_resource_evidence() {
         &mut output_admission,
     )
     .expect("the explicit analysis request admits its output");
-    let (mut records, found) = split_records(records, &case.checked, &crate::route::TestRoot::new().exec());
+    let (mut records, found) = split_records(
+        records,
+        &case.checked,
+        &crate::route::TestRoot::new().exec(),
+    );
     assert!(found.is_empty());
     crate::model_settle_support::assert_allocation_outcome(
         &mut records,
@@ -2542,7 +2665,13 @@ fn the_repaired_fill_is_deadlock_free_over_ten_states() {
     );
     let (protocol, protocol_facts) = protocol_of(case.checked.checker_record(), "Fill");
     let occurrence = protocol_anchor(&case.checked, "Fill").1;
-    let other = OccurrenceKey::generated(crate::fixture_ids::node_key([9]));
+    let fixture = FixtureContext::new();
+    let other = OccurrenceKey::generated(
+        crate::fixture_ids::node_key([9]),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("fixture occurrence key is bounded");
     let item = |occurrence| ProtocolTemporalItem {
         occurrence,
         subject: &"Fill",
@@ -2797,14 +2926,22 @@ fn capacity_case(capacity: &str, second: bool) -> Case {
 fn edges(system: &ProtocolSystem<'_, Sc>) -> BTreeSet<(Vec<u8>, Vec<u8>)> {
     let mut seen = BTreeSet::new();
     let mut edges = BTreeSet::new();
-    let mut queue = system.try_initial(&mut crate::route::TestRoot::new().exec()).expect("initial states settle");
+    let mut queue = system
+        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .expect("initial states settle");
     while let Some(state) = queue.pop() {
-        let (key, _) = system.state_key(&state, &crate::route::TestRoot::new().exec()).expect("a key");
+        let (key, _) = system
+            .state_key(&state, &crate::route::TestRoot::new().exec())
+            .expect("a key");
         if !seen.insert(key.clone()) {
             continue;
         }
         edges.insert((key.clone(), Vec::new()));
-        for (transition, next) in system.successors(&state, &mut crate::route::TestRoot::new().exec()).expect("expands").successors {
+        for (transition, next) in system
+            .successors(&state, &mut crate::route::TestRoot::new().exec())
+            .expect("expands")
+            .successors
+        {
             let identity = system.transition_key(&transition).expect("an identity");
             edges.insert((key.clone(), identity));
             queue.push(next);
@@ -3081,7 +3218,11 @@ fn analyzed(
         &mut output_admission,
     )
     .expect("the explicit analysis request admits its output");
-    split_records(records, &case.checked, &crate::route::TestRoot::new().exec())
+    split_records(
+        records,
+        &case.checked,
+        &crate::route::TestRoot::new().exec(),
+    )
 }
 
 /// FSpec FR-785-AC-3 on `analyze`'s item route: a refused capacity binding
@@ -3183,7 +3324,8 @@ fn a_result_holds_at_the_bound_value_and_its_counterexample_replays_there() {
         "{parity:?}"
     );
     let unbound = capacity_case("symbolic(Bound)", false);
-    let Err(ReplayRefusal::ModelTrace(refusal)) = unbound.replay("P", payload.fixture_copy()) else {
+    let Err(ReplayRefusal::ModelTrace(refusal)) = unbound.replay("P", payload.fixture_copy())
+    else {
         panic!("a replay with no binding refuses");
     };
     assert_eq!(
@@ -3316,13 +3458,21 @@ impl MemoryModel for Interleaving {
 /// memory model's internal step.
 fn keys<M: MemoryModel>(system: &ProtocolSystem<'_, M>) -> BTreeSet<Vec<u8>> {
     let mut seen = BTreeSet::new();
-    let mut queue: Vec<ProtocolState<M>> = system.try_initial(&mut crate::route::TestRoot::new().exec()).expect("initial states settle");
+    let mut queue: Vec<ProtocolState<M>> = system
+        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .expect("initial states settle");
     while let Some(state) = queue.pop() {
-        let (key, _) = system.state_key(&state, &crate::route::TestRoot::new().exec()).expect("a key");
+        let (key, _) = system
+            .state_key(&state, &crate::route::TestRoot::new().exec())
+            .expect("a key");
         if !seen.insert(key) {
             continue;
         }
-        for (transition, next) in system.successors(&state, &mut crate::route::TestRoot::new().exec()).expect("expands").successors {
+        for (transition, next) in system
+            .successors(&state, &mut crate::route::TestRoot::new().exec())
+            .expect("expands")
+            .successors
+        {
             assert_ne!(transition.kind(), StepKind::Memory);
             queue.push(next);
         }
@@ -3340,9 +3490,18 @@ fn sc_is_the_identity_of_the_memory_seam() {
     let case = Case::new(&fill_unit("self.v = 0", ""), &[0]);
     let subject = case.subject("Fill");
     let under_sc = sc_system(&subject);
-    let model = ModelSystem::new(subject.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("admits");
-    let independent =
-        ProtocolSystem::new(model, &subject, Interleaving, &mut crate::route::TestRoot::new().exec()).expect("the system builds");
+    let model = ModelSystem::new(
+        subject.model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("admits");
+    let independent = ProtocolSystem::new(
+        model,
+        &subject,
+        Interleaving,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the system builds");
     let sc_keys = keys(&under_sc);
     assert_eq!(sc_keys.len(), 7);
     assert_eq!(sc_keys, keys(&independent));
@@ -3471,7 +3630,9 @@ fn a_protocol_replay_checks_each_send_record() {
     let subject = case.subject("P");
     let system = sc_system(&subject);
     for state in reachable(&system) {
-        let (key, _) = system.state_key(&state.state, &crate::route::TestRoot::new().exec()).expect("a key");
+        let (key, _) = system
+            .state_key(&state.state, &crate::route::TestRoot::new().exec())
+            .expect("a key");
         assert!(!String::from_utf8_lossy(&key).contains("send-record"));
         for (transition, _) in &state.steps {
             let identity = system.transition_key(transition).expect("an identity");
@@ -3591,7 +3752,12 @@ fn a_protocol_replay_recomputes_the_blocked_threads() {
             .iter()
             .find(|(_, next)| *next == wanted)
             .expect("an edge");
-        let (_, state_key) = system.state_key(&reached[wanted].state, &crate::route::TestRoot::new().exec()).expect("a key");
+        let (_, state_key) = system
+            .state_key(
+                &reached[wanted].state,
+                &crate::route::TestRoot::new().exec(),
+            )
+            .expect("a key");
         prefix.push(ModelStep {
             transition: transition.clone(),
             post_state: state_key,
@@ -3676,7 +3842,9 @@ fn an_undefined_contract_or_constraint_ends_an_undefined_evaluation() {
     let system = sc_system(&subject);
     let stepped: BTreeSet<(String, i64)> = system
         .successors(
-            &system.try_initial(&mut crate::route::TestRoot::new().exec()).expect("initial states settle")[0],
+            &system
+                .try_initial(&mut crate::route::TestRoot::new().exec())
+                .expect("initial states settle")[0],
             &mut crate::route::TestRoot::new().exec(),
         )
         .expect("expands")
@@ -3687,7 +3855,11 @@ fn an_undefined_contract_or_constraint_ends_an_undefined_evaluation() {
             (format!("{application:?}"), v(state.model(), "c"))
         })
         .collect();
-    let model = ModelSystem::new(subject.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("admits");
+    let model = ModelSystem::new(
+        subject.model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("admits");
     let direct: BTreeSet<(String, i64)> = model
         .successors(
             &model
@@ -3727,7 +3899,9 @@ fn an_undefined_contract_or_constraint_ends_an_undefined_evaluation() {
     let system = sc_system(&subject);
     let findings = system
         .successors(
-            &system.try_initial(&mut crate::route::TestRoot::new().exec()).expect("initial states settle")[0],
+            &system
+                .try_initial(&mut crate::route::TestRoot::new().exec())
+                .expect("initial states settle")[0],
             &mut crate::route::TestRoot::new().exec(),
         )
         .expect("expands")
@@ -3749,7 +3923,9 @@ fn an_undefined_contract_or_constraint_ends_an_undefined_evaluation() {
     let system = sc_system(&subject);
     let findings = system
         .successors(
-            &system.try_initial(&mut crate::route::TestRoot::new().exec()).expect("initial states settle")[0],
+            &system
+                .try_initial(&mut crate::route::TestRoot::new().exec())
+                .expect("initial states settle")[0],
             &mut crate::route::TestRoot::new().exec(),
         )
         .expect("expands")
