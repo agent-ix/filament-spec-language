@@ -690,6 +690,7 @@ fn replay_parity_and_refusal_settle_inconclusive_without_evidence() {
         let outcome = fsl_replay::OutcomeItem::wire_from_terminal_using(
             record.terminal().unwrap(),
             &mut output_admission,
+            &fsl_foundation::identity_text::WireLimits::new(fixture_bounds(), fixture_storage()),
         )
         .expect("the same request owner admits the retained terminal wire");
         assert!(outcome.get("measured").is_none(), "{outcome}");

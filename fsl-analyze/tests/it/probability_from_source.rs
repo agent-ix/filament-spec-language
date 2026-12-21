@@ -1041,6 +1041,7 @@ fn kernel_on_each_undefined_document(name: &str, guard: &str, target: &str) -> V
             "division-by-zero".to_owned(),
         )),
         &mut output_admission,
+        &fsl_foundation::identity_text::WireLimits::new(fixture_bounds(), fixture_storage()),
     )
     .expect("the exact outcome item is complete and serializes")
 }
@@ -2124,6 +2125,7 @@ fn native_probability_reward_admission_cancellation_keeps_its_cause() {
         let wire = fsl_replay::outcome::OutcomeItem::wire_from_terminal_using(
             terminal,
             &mut output_admission,
+            &fsl_foundation::identity_text::WireLimits::new(fixture_bounds(), fixture_storage()),
         )
         .expect("the same request owner admits the cancellation wire");
         assert_eq!(wire["result"], "incomplete", "{wire}");
@@ -2724,7 +2726,14 @@ fn an_item_notes_each_witness_its_verdict_omits() {
             fsl_foundation::BackendId::new("en-4"),
         );
         let wire =
-            fsl_replay::OutcomeItem::wire_from_terminal_using(&terminal, &mut output_admission)
+            fsl_replay::OutcomeItem::wire_from_terminal_using(
+                &terminal,
+                &mut output_admission,
+                &fsl_foundation::identity_text::WireLimits::new(
+                    fixture_bounds(),
+                    fixture_storage(),
+                ),
+            )
                 .expect("the native measured item serializes");
         (category, wire)
     };
