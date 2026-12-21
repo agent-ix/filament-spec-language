@@ -42,7 +42,8 @@ pub(crate) use zone_search_fixtures::{
     assert_edges_cover, check, claim, claim_occurrence, claim_result, claim_with,
     claim_with_result, deadlock, deadlock_result, deadlock_with, operation, operations, proved,
     request, rpc, rpc_claim, rpc_document, rpc_document_with, rpc_model, rpc_variant, ticker,
-    ticker_with, violated, Certificate, Checkable, Outcome, INFINITE, SUBJECT, TIMED,
+    ticker_with, violated, Certificate, Checkable, Outcome, ZoneFixtureFailure, INFINITE, SUBJECT,
+    TIMED,
 };
 
 /// Rebuild the first authored claim from the original world, independently of the proof.
@@ -1489,7 +1490,7 @@ fn a_nested_window_is_read_by_the_timed_claim_automaton() {
     let punctual = going_late(2, "eventually[0 ms, 3 ms] always[1 ms, 1 ms] holds(c.late)");
     assert!(matches!(
         request(&punctual),
-        Err(ZoneCheckRefusal::UnsupportedForm)
+        Err(ZoneFixtureFailure::Check(ZoneCheckRefusal::UnsupportedForm))
     ));
 }
 
@@ -1503,7 +1504,7 @@ fn a_claim_past_the_clock_limit_is_refused_alike() {
     let wide = going_late(2, "eventually always[32 ms, 33 ms] holds(c.late)");
     assert!(matches!(
         request(&wide),
-        Err(ZoneCheckRefusal::UnsupportedForm)
+        Err(ZoneFixtureFailure::Check(ZoneCheckRefusal::UnsupportedForm))
     ));
     // A certificate of another claim, renamed to the wide claim's
     // obligation so that the checker rebuilds its automaton.
