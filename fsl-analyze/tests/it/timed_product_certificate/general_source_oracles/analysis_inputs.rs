@@ -31,7 +31,7 @@ fn native_general_analysis_input_certifies_the_carried_package_claim() {
         read_limits,
     )
     .expect("the original emitter's complete package strictly admits");
-    let mut native = read_limits.native_join_budget();
+    let mut native = read_limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities = fsl_package::identity_rows(&emission, &admitted, native.bounds(), native.storage())
         .expect("the original identity rows admit");
     let equality = fsl_package::equality_witness(&emission, &admitted, native.bounds(), native.storage())

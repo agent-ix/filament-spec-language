@@ -143,7 +143,7 @@ pub(crate) fn with_routes<'c>(
         filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
         other => panic!("the actual emitted package admits: {other:?}"),
     };
-    let mut budget = V2ReadLimits::fixture().native_join_budget();
+    let mut budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities = fsl_package::identity_rows(
         &emission,
         &admitted,

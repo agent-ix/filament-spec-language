@@ -328,7 +328,7 @@ fn on_both_routes(
         limits,
     )
     .unwrap();
-    let mut preparation = limits.native_join_budget();
+    let mut preparation = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities = fsl_package::identity_rows(
         &emission,
         &admitted,

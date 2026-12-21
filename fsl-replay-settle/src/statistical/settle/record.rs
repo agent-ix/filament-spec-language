@@ -2,8 +2,6 @@
 //! Read-only native statistical settlements and funded retention.
 
 use filament_semantic_value::catalog::{CatalogCode, Category};
-#[cfg(any(test, feature = "test-support"))]
-use filament_exact::{Bounds, Stop, StorageBudget};
 use fsl_replay_base::proof_result::TerminalValue;
 use fsl_replay_base::statistical::Decision;
 use ix_trace_rs::implements;
@@ -105,28 +103,5 @@ impl StatisticalRecord {
     /// The record's ADR-013 O-16 category.
     pub fn category(&self) -> Category {
         self.value.category()
-    }
-
-    /// Retain the same native value under its original output owner.
-    ///
-    /// # Errors
-    /// Returns the untouched record and original typed owner refusal.
-    #[cfg(any(test, feature = "test-support"))]
-    #[implements("FSpec-FR-331-AC-87")]
-    pub fn try_split_for_retention(
-        mut self,
-        bounds: &Bounds,
-        storage: &StorageBudget,
-    ) -> Result<(Self, TerminalValue), (Self, Stop)> {
-        match self.value.try_split_for_retention(bounds, storage) {
-            Ok((native, observed)) => {
-                self.value = native;
-                Ok((self, observed))
-            }
-            Err((original, failure)) => {
-                self.value = original;
-                Err((self, failure))
-            }
-        }
     }
 }
