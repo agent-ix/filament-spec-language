@@ -23,7 +23,7 @@ fn read_proof_cap_shared_keeps_original_arc_basis_and_certified_sibling() {
     let wire_limits = WireLimits::new(fixture_bounds(), &storage);
     let (native, sibling) = proof(Certification::Certified)
         .try_split_for_retention(wire_limits.bounds, wire_limits.storage)
-        .unwrap();
+        .unwrap_or_else(|(_, stop)| std::panic::panic_any(stop));
     let TerminalValue::Shared(source) = &sibling else {
         panic!("one admitted original source");
     };
@@ -80,7 +80,7 @@ fn read_proof_cap_shared_keeps_original_arc_basis_and_certified_sibling() {
     assert_eq!(storage.live(), before, "idempotent cap reuses custody");
     let wire =
         crate::outcome::OutcomeItem::wire_from_terminal_using(&capped, &mut output, &wire_limits)
-            .unwrap();
+            .unwrap_or_else(|error| std::panic::panic_any(error));
     assert_eq!(wire["result"], "proved");
     assert_eq!(wire["category"], "success");
     assert_eq!(wire["certification"], "uncertified");
@@ -101,7 +101,7 @@ fn read_proof_cap_shared_keeps_original_arc_basis_and_certified_sibling() {
     let bounded = bounded.cap_certification_from_bytes();
     let checked_wire =
         crate::outcome::OutcomeItem::wire_from_terminal_using(&bounded, &mut output, &wire_limits)
-            .unwrap();
+            .unwrap_or_else(|error| std::panic::panic_any(error));
     assert_eq!(checked_wire["certification"], "uncertified");
     assert_eq!(
         checked_wire["cross_check"],
