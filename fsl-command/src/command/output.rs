@@ -1894,7 +1894,14 @@ mod tests {
     /// tests cover that distinction.
     fn assert_undefined_renders(reason: &'static str) {
         let source = formal_source();
+        let cancel = filament_exact::Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_replay_base::limits::default_value_limits(),
+            &cancel,
+        );
+        let exec = fsl_replay_spine::route::route_exec(&bounds);
         let result = spine_run_result(
+            &exec,
             &source,
             "seven",
             CallOutcome::Undefined {
@@ -1965,7 +1972,14 @@ mod tests {
     }
 
     fn render(outcome: CallOutcome) -> RunResult {
+        let cancel = filament_exact::Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_replay_base::limits::default_value_limits(),
+            &cancel,
+        );
+        let exec = fsl_replay_spine::route::route_exec(&bounds);
         spine_run_result(
+            &exec,
             &formal_source(),
             "seven",
             outcome,
@@ -2214,7 +2228,14 @@ mod tests {
                 source: Some(Box::new(DynamicFields)),
             },
         );
+        let cancel = filament_exact::Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_replay_base::limits::default_value_limits(),
+            &cancel,
+        );
+        let exec = fsl_replay_spine::route::route_exec(&bounds);
         let result = spine_run_result(
+            &exec,
             &formal_source(),
             "seven",
             outcome,
