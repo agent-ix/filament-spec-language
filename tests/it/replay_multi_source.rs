@@ -8,7 +8,6 @@ use filament_exact::{Cancel, PathSegment, ValueLimits};
 use filament_semantic_value::catalog::Category;
 use fsl_cst::SyntaxLimits as SourceLimits;
 use fsl_foundation::SourceIdentity;
-use fsl_model_intake::package_input;
 use fsl_package::ObligationIdentity;
 use fsl_replay::spine::{self, ParseRequest};
 use fsl_replay::{

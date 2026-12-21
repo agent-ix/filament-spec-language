@@ -89,34 +89,56 @@ fn package_axes(criterion: &mut Criterion) {
         replay_group.sample_size(10);
         replay_group.measurement_time(Duration::from_secs(4));
         replay_group.throughput(Throughput::Elements(widen(count)));
+        let decoded = fsl_replay::decode_replay_request(request, limits);
+        let value_limits = decoded
+            .as_ref()
+            .map(|request| request.value_limits())
+            .unwrap_or(fsl_bench::world::AMPLE);
+        let bounds = fsl_bench::route::bounds(value_limits);
+        let mut context = fsl_bench::route::root(&bounds);
+        let storage = fsl_bench::route::builder();
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: fsl_bench::package::OUTPUT_WORK_UNITS,
-                output_bytes: u64::MAX,
+                projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             },
         );
         let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
-            fsl_replay::decode_replay_request(request.clone(), limits),
+            decoded,
             &fixture.packages,
             limits,
+            &mut context,
             &mut output_owner,
+            &storage,
         ));
         assert!(result.is_ok(), "replay probe request succeeds: {result:?}");
         replay_group.bench_function(BenchmarkId::from_parameter(count), |b| {
             b.iter_batched(
-                || request.clone(),
+                || {
+                    package::replay_request(&fixture, &source, &invocation)
+                        .expect("replay request rebuilds for each sample")
+                },
                 |request| {
+                    let decoded = fsl_replay::decode_replay_request(request, limits);
+                    let value_limits = decoded
+                        .as_ref()
+                        .map(|request| request.value_limits())
+                        .unwrap_or(fsl_bench::world::AMPLE);
+                    let bounds = fsl_bench::route::bounds(value_limits);
+                    let mut context = fsl_bench::route::root(&bounds);
+                    let storage = fsl_bench::route::builder();
                     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
                         fsl_foundation::budget::OutputAdmissionLimits {
-                            work_units: fsl_bench::package::OUTPUT_WORK_UNITS,
-                            output_bytes: u64::MAX,
+                            projected_nodes:
+                                fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
                         },
                     );
                     black_box(fsl_replay::replay(fsl_replay::ReplayJob::new(
-                        fsl_replay::decode_replay_request(request, limits),
+                        decoded,
                         &fixture.packages,
                         limits,
+                        &mut context,
                         &mut output_owner,
+                        &storage,
                     )))
                 },
                 BatchSize::SmallInput,

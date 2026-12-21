@@ -4,7 +4,7 @@
 use crate::refinement_fixture::{cas_refines_counter, lost_update_refinement, Variant, World};
 use crate::refinement_proofs::{certificate, with_request};
 use crate::step_simulation_native::{hypotheses, issue, issue_with_limit, rows};
-use filament_exact::Cancel;
+use filament_exact::{Bounds, Cancel, Origin, Role, StorageBudget};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::step_simulation::{
     settle_step_simulations, StepRecordResult, StepSimulationItem, StepSimulationRefusal,
@@ -13,6 +13,19 @@ use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{CertificateCheckLimits, Certification, ItemLabel, ProofBasis, TerminalValue};
 use ix_trace_rs::trace;
+
+fn copy_occurrence(key: &OccurrenceKey, bounds: &Bounds, storage: &StorageBudget) -> OccurrenceKey {
+    let role = Role::construct(key.origin().role().as_str().to_owned(), bounds, storage)
+        .expect("the fixture occurrence role copies within bounds");
+    let origin = Origin::construct(role, key.origin().ordinal(), bounds, storage)
+        .expect("the fixture occurrence origin copies within bounds");
+    OccurrenceKey::new(
+        key.node()
+            .checked_copy(bounds, storage)
+            .expect("the fixture occurrence node copies within bounds"),
+        origin,
+    )
+}
 
 // This concrete invariant is itself preserved by every native operation;
 // the weaker busyA disjunction does not establish the retryA preservation case.
@@ -37,8 +50,21 @@ fn original_row_parent_retains_its_own_cause_despite_matching_foreign_handle_met
         let (mut records, _) = rows(request, &mut output);
         let entries = world.refinement().facts().step_simulations();
         let claim = entries[1].occurrence();
-        let first = issue_with_limit(request, claim.clone(), 1, 1, &mut output);
-        let other = issue_with_limit(request, claim.clone(), 1, 2, &mut output);
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let first = issue_with_limit(
+            request,
+            copy_occurrence(claim, fixture.bounds(), fixture.storage()),
+            1,
+            1,
+            &mut output,
+        );
+        let other = issue_with_limit(
+            request,
+            copy_occurrence(claim, fixture.bounds(), fixture.storage()),
+            1,
+            2,
+            &mut output,
+        );
         assert_eq!(
             first.transfer_context().unwrap().claim(),
             other.transfer_context().unwrap().claim()
@@ -281,10 +307,15 @@ fn actual_query_identity_rejects_empty_truncated_extra_and_different_outcome_per
                 records.truncate(size);
             } else {
                 let entry = &world.refinement().facts().step_simulations()[0];
+                let fixture = fsl_replay_base::test_support::FixtureContext::new();
                 records.push(
                     StepRecordResult::from_terminal(issue(
                         request,
-                        entry.occurrence().clone(),
+                        copy_occurrence(
+                            entry.occurrence(),
+                            fixture.bounds(),
+                            fixture.storage(),
+                        ),
                         8,
                         &mut output,
                     ))

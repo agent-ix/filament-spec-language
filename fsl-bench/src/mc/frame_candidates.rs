@@ -179,11 +179,13 @@ mod tests {
                 .successors
                 .iter()
                 .map(|(transition, state)| {
+                    let bounds = crate::route::bounds(crate::world::AMPLE);
+                    let context = crate::route::root(&bounds);
                     (
                         transition.clone(),
                         exact
                             .system
-                            .state_key(state, IdentityLimits::default())
+                            .state_key(state, IdentityLimits::default(), &context)
                             .expect("a canonical state key")
                             .0,
                         state

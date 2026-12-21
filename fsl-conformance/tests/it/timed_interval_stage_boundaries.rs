@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use filament_checked::model::temporal::CheckedInterval;
+use filament_exact::Cancel;
 use fsl_forms::{
     build_unit, DeclarationForm, ExactValueKind, OperatorInterval, TemporalNodeForm,
     TimeSourceSyntax, TimedUpper,
@@ -14,7 +15,6 @@ use fsl_replay::spine::{
 };
 use fsl_semantics::check::{CheckCause, TemporalCause};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_replay_base::test_support::FixtureContext;
 use ix_trace_rs::trace;
 
 const MODEL: &[u8] = br#"language "ix:native" edition "1-draft";
@@ -56,9 +56,7 @@ fn forms(text: &str) -> fsl_forms::ParsedUnit {
 }
 
 fn model_bytes() -> Vec<u8> {
-    let fixture = FixtureContext::new();
-    let base = fsl_model_intake::package_input([MODEL], fixture.bounds(), fixture.storage())
-        .expect("the base domain model admits");
+    let base = fsl_model_intake::package_input([MODEL]).expect("the base domain model admits");
     let mut document: serde_json::Value = serde_json::from_slice(
         &base
             .get("acme/timed-counter")
@@ -79,7 +77,7 @@ fn model_bytes() -> Vec<u8> {
 }
 
 fn s3_result(text: &str) -> Result<fsl_replay::spine::CheckedUnit, Box<CompileRefusal>> {
-    let fixture = FixtureContext::new();
+    let cancel = Cancel::new();
     let source = SourceIdentity::new("agent-ix", "test:qsl-2094-fr393-ac4");
     let parsed = parse(
         &ParseRequest {
@@ -88,23 +86,18 @@ fn s3_result(text: &str) -> Result<fsl_replay::spine::CheckedUnit, Box<CompileRe
             bytes: text.as_bytes(),
         },
         fsl_cst::SyntaxLimits::default(),
-        fixture.bounds().cancel(),
+        &cancel,
     )
     .expect("S1 and S2 admit the source")
     .into_value();
     let bytes = model_bytes();
-    let packages = fsl_model_intake::package_input(
-        [bytes.as_slice()],
-        fixture.bounds(),
-        fixture.storage(),
-    )
-    .expect("the model fixture admits");
+    let packages =
+        fsl_model_intake::package_input([bytes.as_slice()]).expect("the model fixture admits");
     let models = select(
         &parsed,
         &packages,
         ModelNormalizationLimits::default(),
-        fixture.bounds(),
-        fixture.storage(),
+        &cancel,
     )
     .expect("I1 selects the domain model")
     .into_value();
@@ -119,8 +112,7 @@ fn s3_result(text: &str) -> Result<fsl_replay::spine::CheckedUnit, Box<CompileRe
                 &models,
                 &DependencyInput::default(),
                 SpineLimits::default(),
-                fixture.bounds(),
-                fixture.storage(),
+                &cancel,
             )
         },
     )
@@ -185,14 +177,13 @@ fn decimal_timed_magnitude_builds_and_invalid_meanings_refuse_only_at_s3() {
     let [checked_interval] = intervals.as_slice() else {
         panic!("one checked timed interval: {intervals:?}");
     };
-    let fixture = FixtureContext::new();
     let expected = filament_exact::Rational::from_parts(
         &filament_exact::Integer::from(3_u64),
         &filament_exact::Integer::from(1_u64),
-        fixture.bounds(),
-        fixture.storage(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
-    .expect("3/1 is admitted under the fixture bounds");
+    .expect("the denominator is nonzero");
     assert_eq!(checked_interval.upper(), Some(&expected));
 
     for (formula, expected_reason) in [
