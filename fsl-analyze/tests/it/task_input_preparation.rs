@@ -157,7 +157,7 @@ fn single_selected_task_input_observes_its_deadline() {
         let claim = bare.package().schedulability_claims().next().unwrap();
         assert_eq!(claim.tasks().len(), 2);
         let selected = [(claim.declaration(), claim.occurrence().ordinal)];
-        let fixture = FixtureContext::new();
+        let baseline = FixtureContext::new();
         bare.task_product_inputs_for_occurrences(
             owner.refinement_model(),
             owner.input().operations,
@@ -166,7 +166,7 @@ fn single_selected_task_input_observes_its_deadline() {
             fixture.storage(),
         )
         .unwrap();
-        let fixture = FixtureContext::new().with_deadline();
+        let original = FixtureContext::new().with_deadline();
         let result = bare.task_product_inputs_for_occurrences(
             owner.refinement_model(),
             owner.input().operations,
@@ -208,20 +208,16 @@ fn direct_source_task_selection_keeps_original_occurrence_and_observes_cancellat
     )
     .unwrap()
     .unwrap();
-    let run = |fixture: &FixtureContext| {
-        let mut context = fsl_package::input_preparation::InputPreparation::new(
-            fixture.bounds(),
-            fixture.storage(),
-            locus(),
-        );
+    let run = |bounds: &filament_exact::Bounds, storage: &filament_exact::StorageBudget| {
+        let mut context = fsl_package::input_preparation::InputPreparation::new(bounds, storage, locus());
         input.prepare_task_occurrence(&occurrence, &mut context)
     };
     let fixture = FixtureContext::new();
-    let selected = run(&fixture).unwrap().unwrap();
+    let selected = run(fixture.bounds(), fixture.storage()).unwrap().unwrap();
     assert!(std::ptr::eq(selected.1, claim));
     assert_eq!(selected.2.name(), claim.task_set());
     let fixture = FixtureContext::new().with_deadline();
-    let result = run(&fixture);
+    let result = run(fixture.bounds(), fixture.storage());
     let failure = result.expect_err("direct source selection observes the original cancellation");
     assert!(
         matches!(

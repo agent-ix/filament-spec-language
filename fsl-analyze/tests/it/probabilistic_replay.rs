@@ -1381,14 +1381,16 @@ fn source_enum_draws_and_arguments_are_spelled_in_probabilistic_counterexamples(
     let at = StateKey::from_canonical_bytes(b"at".to_vec());
     let scheduler = [(at.clone(), identity)];
     let state_key = |state: &ModelSimState| {
-        system
-            .state_key(
-                state,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-                &TestRoot::new().exec(),
-            )
-            .ok()
-            .map(|(_, key)| key)
+        Some(
+            system
+                .state_key(
+                    state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &TestRoot::new().exec(),
+                )
+                .expect("the fixture state key completes without a Stop")
+                .1,
+        )
     };
     let bound = fsl_replay::shared_wire::ProbabilisticBound::of_verdict(&fsl_replay::statistical::VerdictBound {
             form: fsl_replay::statistical::ClaimForm::Probability,

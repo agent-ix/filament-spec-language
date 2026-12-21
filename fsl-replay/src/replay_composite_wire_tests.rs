@@ -6,12 +6,13 @@ use crate::replay_jobs::replay;
 use crate::settle::replay_result_function_json;
 use crate::ReplayLimits;
 use filament_semantic_value::catalog::Category;
-use fsl_foundation::stop_record::StopCause;
+use filament_exact::Needed;
+use fsl_foundation::stop_record::{StopCause, StopNeeded, StopUnit};
 use ix_trace_rs::trace;
 /// TC-921: after the one input node is admitted, a value stage limit the
 /// request names stops the function's evaluation as an incomplete no-value
 /// result carrying the stop's cause, bound and setting.
-#[trace("TC-921")]
+#[trace("TC-921", "FR-263-AC-5")]
 #[test]
 fn tc_921_an_accounting_stage_limit_stops_execution_without_a_value() {
     let fixture = fixture(
@@ -44,6 +45,13 @@ fn tc_921_an_accounting_stage_limit_stops_execution_without_a_value() {
     assert_eq!(stop.cause, StopCause::ValueLimit);
     assert_eq!(stop.setting, Some("value.integer_bits"));
     assert_eq!(stop.bound, Some(2));
+    assert_eq!(
+        stop.needed,
+        Some(StopNeeded {
+            amount: Needed::Exact(3),
+            unit: StopUnit::Bits,
+        })
+    );
 
     let wire_limits = fsl_foundation::identity_text::WireLimits::new(
         crate::test_support::fixture_bounds(),

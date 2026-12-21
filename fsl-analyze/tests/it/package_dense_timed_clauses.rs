@@ -30,7 +30,7 @@ fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
     use fsl_route::deadlock::{ItemObligation, ObligationKind};
     use fsl_route::reductions::{ObligationReductions, Reductions};
     use std::cell::Cell;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     let world = crate::timed_world::world(&crate::timed_world::document(&["x"], &[]), "", DENSE);
     let source = world.request();

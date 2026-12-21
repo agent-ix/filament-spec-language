@@ -606,17 +606,19 @@ fn timed_target_reaches_driver_preparer_before_clause_trace_kind_refusal() {
     assert_eq!(pulled.get(), 0, "the refusal precedes record reads");
 }
 
-/// (SIGINT/SIGTERM end the stream as a cancelled run): a handle
-/// cancelled before the call gives exit 22.
+/// A caller cancelled before monitoring stops the request during input admission.
 #[test]
-fn a_cancelled_stream_exits_22() {
+fn a_pre_cancelled_monitor_exits_22_during_input_admission() {
     let (_case, path) = load();
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
     let stream = monitor_under(&path, &records(&[2, 4], false), &cancel);
-    let (events, summary) = stream.completed(22);
-    assert!(events.is_empty(), "{events:?}");
-    assert_eq!(summary["cancelled"], "requested", "{summary}");
+    let outcome = stream.refused();
+    let document = outcome.expect("monitor", "incomplete", 22);
+    assert!(document["last_stage"].is_null(), "{document}");
+    let diagnostic = outcome.diagnostic("cancelled");
+    assert_eq!(diagnostic["cause"], "requested", "{diagnostic}");
+    assert_eq!(diagnostic["locus"]["kind"], "input", "{diagnostic}");
 }
 
 /// invalid UTF-8 in the program, and a missing, a directory and an

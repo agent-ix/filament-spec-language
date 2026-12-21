@@ -640,8 +640,8 @@ fn export_evidence() {
     guard_run(RunRoute::ExportEvidence, &path, 21);
 }
 
-/// A native caller can supply a u64 even when the emitted accounting count
-/// is restricted to integers representable exactly in canonical JSON.
+/// A native caller can supply a u64 even when the analyze request count
+/// must remain representable exactly in canonical JSON.
 #[test]
 #[trace("FR-255-AC-49")]
 fn analyze_count_outside_exact_json_range() {

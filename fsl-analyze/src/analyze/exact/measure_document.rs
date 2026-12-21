@@ -549,7 +549,6 @@ pub(super) fn vacuous_measure_document<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_exact::Rational;
     use fsl_eval::probabilistic::{Amount, MeasurePhase};
     use ix_trace_rs::trace;
 
@@ -563,6 +562,7 @@ mod tests {
             states: 128,
             edges: 1024,
             scalar_bits: 128,
+            state_edge_visits: 2048,
         }
     }
 
@@ -572,7 +572,7 @@ mod tests {
     ) -> Result<String, ProbabilityDocumentError> {
         let cancel = Cancel::new();
         let root = crate::test_context::TestRoot::with_cancel(&cancel);
-        let exec = root.exec();
+        let exec = crate::exact_probabilistic::ItemExec::new(root.exec(), u64::MAX);
         measure_product_key(
             None,
             MODEL.as_bytes(),
@@ -600,7 +600,9 @@ mod tests {
             },
             &Accumulator::Steps {
                 activated: true,
-                amount: Amount::Exact(Rational::from_integer(1_i64.into())),
+                amount: Amount::Exact(
+                    fsl_replay_base::test_support::prelude::fixture_boxed_rational(1, 1),
+                ),
             },
         )
         .unwrap();
@@ -634,10 +636,12 @@ mod tests {
     fn the_measure_key_refuses_a_noncanonical_body_and_a_mismatched_control() {
         let cancel = Cancel::new();
         let root = crate::test_context::TestRoot::with_cancel(&cancel);
-        let exec = root.exec();
+        let exec = crate::exact_probabilistic::ItemExec::new(root.exec(), u64::MAX);
         let steps = Accumulator::Steps {
             activated: false,
-            amount: Amount::Exact(Rational::from_integer(0_i64.into())),
+            amount: Amount::Exact(
+                fsl_replay_base::test_support::prelude::fixture_boxed_rational(0, 1),
+            ),
         };
         let spaced = br#"{ "bounds":[]}"#;
         assert!(matches!(

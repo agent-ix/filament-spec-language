@@ -834,7 +834,7 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
         read_checked_package_bounded, CheckedPackageDispatchResult,
         CheckedPackageEvidence, CheckedPackageReadLimits,
     };
-    use filament_exact::{Cancel, CancelCause, Stop, StorageBudget, StorageClass};
+    use filament_exact::{Cancel, CancelCause, PhysicalStop, Stop, StorageBudget, StorageClass};
     use fsl_analyze::analyze::document::{
         settle_package_run, PackageRun, PackageRunError,
     };
@@ -1022,6 +1022,10 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
         CheckedPackageDispatchResult::Stopped(original) => original,
         other => panic!("expected the dependency's live-storage stop: {other:?}"),
     };
+    assert!(matches!(
+        &expected,
+        Stop::Physical(PhysicalStop::WorkspaceLimit { bound: 0, .. })
+    ));
     let mut preparation = fsl_package::input_preparation::InputPreparation::new(
         setup_bounds,
         &setup_storage,

@@ -302,10 +302,10 @@ fn package_release_backing_admits_task_product_candidates() {
         other => panic!("the emitted package is admitted: {other:?}"),
     };
     let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 24);
+    let bounds = fixture.bounds();
     let identity_bytes = std::fs::read(ws.path("handoff/identities.json")).expect("identity rows");
-    let identity_rows =
-        fsl_package::ReadIdentityRows::read(&identity_bytes, &checked, fixture.bounds(), &storage)
-            .expect("the package identity rows are admitted");
+    let identity_rows = fsl_package::ReadIdentityRows::read(&identity_bytes, &checked, bounds, &storage)
+        .expect("the package identity rows are admitted");
     let equality_bytes = std::fs::read(ws.path("handoff/equality.json")).expect("equality rows");
     let equality_rows = fsl_package::ReadEqualityRows::read(
         &equality_bytes,
@@ -321,7 +321,7 @@ fn package_release_backing_admits_task_product_candidates() {
                 identities: &identity_rows,
                 equality: Some(&equality_rows),
             },
-            fixture.bounds(),
+            bounds,
             &storage,
         )
         .expect("the package supply joins");

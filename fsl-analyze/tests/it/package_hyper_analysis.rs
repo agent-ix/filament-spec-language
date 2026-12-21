@@ -912,7 +912,7 @@ fn prepare_hp1_production_cli_fixture() {
         json!({"format": "native-compile/1", "request": {
             "models": request["models"], "program": request["program"],
             "handoff": {"directory": "handoff", "package_name": "analyze-unit",
-                "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}
+                "native_join": {"storage": 1_u64 << 24}}
         }})
         .to_string()
         .as_bytes(),
