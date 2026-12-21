@@ -75,7 +75,8 @@ fn package_union_function_call_matches_source() {
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json")))
             .expect("the handoff identity rows"),
         &admitted,
-        &mut budget,
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the identity rows join");
     let bare = BarePackage::new(&admitted)
@@ -84,7 +85,8 @@ fn package_union_function_call_matches_source() {
                 identities: &identities,
                 equality: None,
             },
-            &mut budget,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the package identity supply joins");
     let source = compiled.checked();
@@ -144,7 +146,8 @@ fn source_and_package_enum_members_preserve_order() {
                 identities: &handoff.identities,
                 equality: handoff.equality.as_ref(),
             },
-            &mut budget,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the authentic enum rows join");
     let source = handoff.compiled.checked();
@@ -214,7 +217,13 @@ fn a_model_union_tuple_payload_has_source_invariant_and_state_graph_parity() {
     let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identity_path = ws.path(&format!("{HANDOFF}/identities.json"));
     let identity_bytes = std::fs::read(&identity_path).unwrap();
-    let identities = ReadIdentityRows::read(&identity_bytes, &admitted, &mut budget).unwrap();
+    let identities = ReadIdentityRows::read(
+        &identity_bytes,
+        &admitted,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .unwrap();
     assert_eq!(identities.model_unions().len(), 1);
     assert_eq!(identities.model_tuples().len(), 1);
     let bare = BarePackage::new(&admitted)
@@ -223,7 +232,8 @@ fn a_model_union_tuple_payload_has_source_invariant_and_state_graph_parity() {
                 identities: &identities,
                 equality: None,
             },
-            &mut budget,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .unwrap();
     let objects = ObjectEnvironment::default();
@@ -343,7 +353,8 @@ fn source_tuple_positions_have_source_values() {
                 identities: &handoff.identities,
                 equality: handoff.equality.as_ref(),
             },
-            &mut budget,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .unwrap();
     let objects = ObjectEnvironment::default();
@@ -490,7 +501,12 @@ fn handoff_of(
     let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identity_bytes =
         std::fs::read(directory.join("identities.json")).expect("the handoff holds identities");
-    let identities = ReadIdentityRows::read(&identity_bytes, &admitted, &mut budget)
+    let identities = ReadIdentityRows::read(
+        &identity_bytes,
+        &admitted,
+        fixture_bounds(),
+        fixture_storage(),
+    )
         .expect("the identity rows admit");
     let equality = std::fs::read(directory.join("equality.json"))
         .ok()
@@ -654,7 +670,8 @@ fn package_holds_equals_source_holds() {
                 identities: &handoff.identities,
                 equality: handoff.equality.as_ref(),
             },
-            &mut budget,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the handoff's supply joins the package");
     let source = handoff.compiled.checked();
@@ -724,7 +741,8 @@ fn bounded_step_interval_atoms_match_source() {
                 identities: &handoff.identities,
                 equality: handoff.equality.as_ref(),
             },
-            &mut budget,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the handoff supply joins");
     let source = handoff.compiled.checked();
@@ -798,7 +816,8 @@ fn timed_intervals_remain_typed_refusals_for_untimed_model_checking() {
                 identities: &identities,
                 equality: None,
             },
-            &mut budget,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the timed identity supply joins");
     let source_clause = world
@@ -851,7 +870,8 @@ fn package_guard_and_traced_holds_equal_their_source_forms() {
                 identities: &handoff.identities,
                 equality: handoff.equality.as_ref(),
             },
-            &mut budget,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the handoff's supply joins the package");
     let source = handoff.compiled.checked();
@@ -958,7 +978,8 @@ fn package_frame_equals_source_frame() {
                 identities: &handoff.identities,
                 equality: handoff.equality.as_ref(),
             },
-            &mut budget,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the handoff's supply joins the package");
     let source = handoff.compiled.checked();
@@ -1110,7 +1131,8 @@ fn the_model_evaluator_reaches_the_package_holds_and_guard_forms() {
                 identities: &handoff.identities,
                 equality: handoff.equality.as_ref(),
             },
-            &mut budget,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the handoff's supply joins the package");
     let source: &dyn fsl_eval::simulation::model::ModelEvaluator = handoff.compiled.checked();
@@ -1197,7 +1219,8 @@ fn package_holds_equals_source_holds_where_undefined() {
                 identities: &rows,
                 equality: Some(&equality),
             },
-            &mut budget,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the bytes view admits its supply");
     let graph = source.checker_record();
@@ -1354,7 +1377,8 @@ fn package_state_clauses_equal_their_source_forms() {
                 identities: &handoff.identities,
                 equality: handoff.equality.as_ref(),
             },
-            &mut budget,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the handoff's supply joins the package");
     let source = handoff.compiled.checked();
@@ -1514,7 +1538,8 @@ fn the_package_form_of_each_temporal_clause_equals_its_source_form() {
                 identities: &handoff.identities,
                 equality: handoff.equality.as_ref(),
             },
-            &mut budget,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the handoff's supply joins the package");
     let world = bare.world(fixture_bounds(), fixture_storage()).expect("the package's declarations read");
@@ -1599,7 +1624,8 @@ fn the_package_form_of_each_state_graph_claim_equals_its_source_claim() {
                 identities: &handoff.identities,
                 equality: handoff.equality.as_ref(),
             },
-            &mut budget,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the handoff's supply joins the package");
     let world = bare.world(fixture_bounds(), fixture_storage()).expect("the package's declarations read");
@@ -1680,7 +1706,8 @@ fn the_port_evaluates_each_state_graph_role_alike_at_each_explored_state() {
                 identities: &handoff.identities,
                 equality: handoff.equality.as_ref(),
             },
-            &mut budget,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the handoff's supply joins the package");
     let world = bare.world(fixture_bounds(), fixture_storage()).expect("the package's declarations read");
@@ -1774,7 +1801,8 @@ fn a_state_graph_predicate_evaluates_as_the_source() {
                 identities: &handoff.identities,
                 equality: handoff.equality.as_ref(),
             },
-            &mut budget,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the handoff's supply joins the package");
     let world = bare.world(fixture_bounds(), fixture_storage()).expect("the package's declarations read");
@@ -1850,7 +1878,8 @@ fn the_port_derives_the_package_footprints_the_source_derives() {
                 identities: &handoff.identities,
                 equality: handoff.equality.as_ref(),
             },
-            &mut budget,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the handoff's supply joins the package");
     let world = bare.world(fixture_bounds(), fixture_storage()).expect("the package's declarations read");
