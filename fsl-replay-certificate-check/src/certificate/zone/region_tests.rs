@@ -28,7 +28,7 @@ fn zone_result<T>(result: Result<T, ZoneError>, context: &str) -> T {
 }
 
 fn stop_result<T>(result: Result<T, filament_exact::Stop>) -> T {
-    result.unwrap_or_else(std::panic::panic_any)
+    result.unwrap_or_else(|stop| std::panic::panic_any(stop))
 }
 
 fn int(value: i64) -> Integer {

@@ -194,7 +194,7 @@ fn call(
         &route::bounds_of(limits),
         route::STORAGE_BYTES,
     )
-    .unwrap_or_else(std::panic::panic_any)
+    .unwrap_or_else(|stop| std::panic::panic_any(stop))
 }
 
 /// One fixture per value-size limit: the function and its arguments.
@@ -380,7 +380,7 @@ fn a_checked_constant_completes_with_every_value_limit_at_zero() {
             &ObjectEnvironment::default(),
             &mut ctx,
         )
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
     assert!(matches!(
         kernel_outcome(evaluation),
         Outcome::Completed(Value::Boolean(true))
@@ -448,7 +448,7 @@ fn a_cancelled_call_and_evaluate_stop_with_the_cause_and_a_fresh_retry_completes
     let retry = call(&package, "link2", vec![int(1)], route::LIMITS);
     assert!(matches!(retry, Outcome::Completed(Value::Boolean(true))));
     let evaluation = evaluate_link0(&package, &route::bounds(), route::STORAGE_BYTES)
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
     assert!(matches!(
         kernel_outcome(evaluation),
         Outcome::Completed(Value::Boolean(true))
@@ -566,7 +566,7 @@ fn a_hundred_thousand_record_deep_input_completes_on_a_512_kib_stack() {
         }
         let copy = deep
             .checked_copy(&bounds, &storage)
-            .unwrap_or_else(std::panic::panic_any);
+            .unwrap_or_else(|stop| std::panic::panic_any(stop));
         let first = call(&package, "head_above", vec![copy], route::LIMITS);
         assert!(
             matches!(first, Outcome::Completed(Value::Boolean(false))),

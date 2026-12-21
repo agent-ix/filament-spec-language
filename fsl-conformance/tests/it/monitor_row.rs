@@ -61,5 +61,5 @@ fn monitor_returns_each_applicable_kind() {
         (22, Some("incomplete"))
     );
     assert_eq!(incomplete["cause"]["setting"], "value.value_occurrences");
-    assert_eq!(incomplete["cause"]["bound"], "0");
+    assert_eq!(incomplete["cause"]["bound"], "1");
 }

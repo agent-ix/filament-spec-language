@@ -753,7 +753,7 @@ pub fn context_of(
                 .entry(declaration)
                 .or_insert_with(|| dependency_name.clone());
         }
-        let (unit_keys, dimension_keys) = unit_keys(dependency.checker_record())?;
+        let (unit_keys, dimension_keys) = unit_keys(dependency.checker_record(), bounds)?;
         for declaration in unit_keys {
             foreign_units
                 .entry(declaration)
@@ -878,14 +878,15 @@ fn qualified_name(segments: &[String], exec: Exec<'_>) -> Result<Vec<Identifier>
 /// The declared units of `table` and the dimensions they name, walked
 /// through the table's nominal nodes to their base dimensions: every unit
 /// node, and every dimension node with its nominal terms.
-fn declared_nodes(
-    table: &UnitTable,
+fn declared_nodes<'a>(
+    table: &'a UnitTable,
+    bounds: &Bounds,
 ) -> Result<
     (
-        Vec<&filament_semantic_value::unit::Unit>,
-        Vec<&NominalUnitNode>,
+        Vec<&'a filament_semantic_value::unit::Unit>,
+        Vec<&'a NominalUnitNode>,
     ),
-    InternalFault,
+    AdmittedRefusal,
 > {
     let named = |key: &NodeKey| {
         table
@@ -895,6 +896,7 @@ fn declared_nodes(
     let mut units = Vec::new();
     let mut pending = Vec::new();
     for id in table.ids() {
+        bounds.poll()?;
         if let Some(QuantityUnit::Declared(unit)) = table.get(id) {
             pending.push(unit.dimension_node().clone());
             units.push(&**unit);
@@ -903,6 +905,7 @@ fn declared_nodes(
     let mut seen = BTreeSet::new();
     let mut dimensions = Vec::new();
     while let Some(key) = pending.pop() {
+        bounds.poll()?;
         let nominal = named(&key)?;
         if !seen.insert(key) {
             continue;
@@ -911,9 +914,14 @@ fn declared_nodes(
             return Err(InternalFault::new(
                 "replay",
                 "every-admitted-unit-dimension-is-a-dimension",
-            ));
+            )
+            .into());
         };
-        pending.extend(terms.iter().map(|(base, _)| base.clone()));
+        for (base, _) in terms {
+            bounds.poll()?;
+            pending.push(base.clone());
+        }
+        bounds.poll()?;
         dimensions.push(nominal);
     }
     Ok((units, dimensions))
@@ -924,15 +932,19 @@ type DeclaredKeys = (Vec<NodeKey>, Vec<NodeKey>);
 
 /// The node ids of `graph`'s declared units and the dimensions they name,
 /// for a dependency's `Foreign` refusals: no names, no unit values.
-fn unit_keys(graph: &SourceCheckedGraph) -> Result<DeclaredKeys, AdmittedRefusal> {
-    let (units, dimensions) = declared_nodes(graph.scope().types().units())?;
-    Ok((
-        units.iter().map(|unit| unit.key().clone()).collect(),
-        dimensions
-            .iter()
-            .map(|dimension| dimension.key.clone())
-            .collect(),
-    ))
+fn unit_keys(graph: &SourceCheckedGraph, bounds: &Bounds) -> Result<DeclaredKeys, AdmittedRefusal> {
+    let (units, dimensions) = declared_nodes(graph.scope().types().units(), bounds)?;
+    let mut unit_keys = Vec::new();
+    for unit in units {
+        bounds.poll()?;
+        unit_keys.push(unit.key().clone());
+    }
+    let mut dimension_keys = Vec::new();
+    for dimension in dimensions {
+        bounds.poll()?;
+        dimension_keys.push(dimension.key.clone());
+    }
+    Ok((unit_keys, dimension_keys))
 }
 
 /// Every declared unit of `graph` and the dimensions they name: the units
@@ -946,9 +958,10 @@ fn unit_tables(graph: &SourceCheckedGraph, exec: Exec<'_>) -> Result<UnitTables,
         .types()
         .units()
         .checked_copy(bounds, storage)?;
-    let (declared, named_dimensions) = declared_nodes(&table)?;
+    let (declared, named_dimensions) = declared_nodes(&table, bounds)?;
     let mut units = BTreeMap::new();
     for unit in declared {
+        bounds.poll()?;
         let nominal = table.nominal_node(&unit.key()).ok_or_else(|| {
             InternalFault::new("replay", "every-admitted-unit-has-a-nominal-node")
         })?;
@@ -965,11 +978,13 @@ fn unit_tables(graph: &SourceCheckedGraph, exec: Exec<'_>) -> Result<UnitTables,
     }
     let mut dimensions = BTreeMap::new();
     for nominal in named_dimensions {
+        bounds.poll()?;
         let NominalUnitForm::Dimension { base, terms } = &nominal.form else {
             continue;
         };
         let mut copied = Vec::new();
         for (key, exponent) in terms {
+            bounds.poll()?;
             copied.push((key.clone(), exponent.checked_copy(bounds, storage)?));
         }
         dimensions.insert(
