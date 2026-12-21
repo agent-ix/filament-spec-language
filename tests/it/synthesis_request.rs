@@ -628,7 +628,7 @@ fn the_synthesis_member_writes_the_synthesis_outcome() {
     names(&limited["synthesis"]["cause"], "synthesis.max_candidates");
     let (exit, deadline) = run(
         &pick("Pick = 7", ""),
-        json!({"declaration": "Pick", "accounting": {}, "deadline_ms": 0}),
+        json!({"declaration": "Pick", "deadline_ms": 0}),
     );
     assert_eq!(exit, 22, "{deadline}");
     assert_eq!(deadline["code"], "cancelled", "{deadline}");

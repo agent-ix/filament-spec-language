@@ -15,8 +15,8 @@ use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 
 use super::{
-    query_view, QueryCause, QuerySubject, ViewDocument, ViewDocumentError, ViewQueryOptions,
-    ViewRequestCause, ViewResult,
+    query_view, QueryCause, QueryFailure, QuerySubject, ViewDocument, ViewDocumentError,
+    ViewQueryOptions, ViewRequestCause, ViewResult,
 };
 use crate::{
     tests::emitted_spine_package, InspectCause, InspectFailure, InspectLimits, NodeSelector,
@@ -30,7 +30,7 @@ fn options(bound: u64, form: RenderForm) -> ViewQueryOptions {
     }
 }
 
-type Failure = InspectFailure<QueryCause>;
+type Failure = QueryFailure;
 type Plain<'a> = QuerySubject<'a, (), (), (), ()>;
 
 fn node_key(package: &str, path: Vec<PathSegment>, ordinal: u64) -> NodeKey {
@@ -146,7 +146,6 @@ fn equal_queries_give_equal_bytes_and_a_large_bound_is_complete() {
     let to_bytes = |result: &ViewResult| {
         result
             .to_bytes(context.bounds(), context.storage())
-            .expect("the result projects within bounds")
             .expect("the result writes")
     };
     assert_eq!(to_bytes(&first), to_bytes(&second));
@@ -254,7 +253,7 @@ fn public_node_query_preserves_emitted_occurrences_and_selection_refusals() {
                 10_000,
                 InspectLimits::default(),
             ),
-            Err(InspectFailure::Stage(StageFailure::Refused(
+            Err(QueryFailure::Stage(StageFailure::Refused(
                 QueryCause::Inspect(InspectCause::UnknownOccurrence { .. })
             )))
         ));
@@ -275,7 +274,7 @@ fn public_node_query_preserves_emitted_occurrences_and_selection_refusals() {
             10_000,
             InspectLimits::default(),
         ),
-        Err(InspectFailure::Stage(StageFailure::Refused(
+        Err(QueryFailure::Stage(StageFailure::Refused(
             QueryCause::Inspect(InspectCause::UnknownNode { .. })
         )))
     ));
@@ -319,7 +318,7 @@ fn a_resource_limit_below_the_work_is_a_limit_not_an_incomplete_view() {
     let result = run(Plain::Package { package, emission }, 10_000, limits);
     assert!(matches!(
         result,
-        Err(InspectFailure::Stage(StageFailure::Limit(limit)))
+        Err(QueryFailure::Stage(StageFailure::Limit(limit)))
             if limit.configured_bound() == total - 1 && limit.actual() == u128::from(total)
     ));
     let limits = InspectLimits {
@@ -361,7 +360,7 @@ fn a_form_without_a_rendering_refuses_with_no_bytes() {
             context.bounds(),
             context.storage(),
         );
-        let Err(InspectFailure::Stage(StageFailure::Refused(QueryCause::Render(cause)))) = result
+        let Err(QueryFailure::Stage(StageFailure::Refused(QueryCause::Render(cause)))) = result
         else {
             panic!("dot refuses for {view}");
         };
@@ -653,7 +652,7 @@ fn a_retained_state_graph_reports_its_frontier_and_no_graph_refuses() {
         5,
         InspectLimits::default(),
     );
-    let Err(InspectFailure::Stage(StageFailure::Refused(QueryCause::Inspect(cause)))) = result
+    let Err(QueryFailure::Stage(StageFailure::Refused(QueryCause::Inspect(cause)))) = result
     else {
         panic!("no retained graph refuses");
     };

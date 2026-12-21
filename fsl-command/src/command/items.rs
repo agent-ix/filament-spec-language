@@ -579,7 +579,7 @@ pub(super) fn run_bytes(
                         });
                 }
                 let clause_output_owner = match batch_selection.as_ref() {
-                    fsl_replay::spine::ProgramBatchSelection::Clause(request) => {
+                    fsl_replay::spine::ProgramBatchSelection::Clause(_request) => {
                         Some(super::package_run::output_owner(
                             fsl_package_base::internal::emit_limit_values(
                                 &super::overrides::item_limits(overrides).subject.emit,
