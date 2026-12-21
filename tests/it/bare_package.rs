@@ -1771,7 +1771,7 @@ fn the_constructors_preserve_a_live_storage_stop() {
 #[trace("TC-1331", "FR-531-AC-24")]
 #[test]
 fn the_writer_preserves_a_storage_stop_and_publishes_admitted_sidecars() {
-    use filament_exact::{PhysicalStop, Stop, StorageClass};
+    use filament_exact::{PhysicalStop, Stop, StorageBudget, StorageClass};
     use fsl_command::checked_handoff::Error;
 
     let scratch = tempfile::tempdir().expect("tempdir");
@@ -1785,8 +1785,10 @@ fn the_writer_preserves_a_storage_stop_and_publishes_admitted_sidecars() {
     );
 
     let target = scratch.path().join("refused");
-    let original_storage = asked.storage_bytes;
-    asked.storage_bytes = 0;
+    let original_storage = std::mem::replace(
+        &mut asked.native_join_storage,
+        StorageBudget::new(StorageClass::Builder, 0),
+    );
     assert!(matches!(
         write(&asked, &target),
         Err(Error::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
@@ -1797,7 +1799,7 @@ fn the_writer_preserves_a_storage_stop_and_publishes_admitted_sidecars() {
     ));
     assert!(!target.exists());
 
-    asked.storage_bytes = original_storage;
+    asked.native_join_storage = original_storage;
     let target = scratch.path().join("written");
     write(&asked, &target).expect("ample live storage writes the handoff");
     let compare = |path, emission, package: &CheckedPackageV2| {
