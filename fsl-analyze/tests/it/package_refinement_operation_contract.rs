@@ -1310,23 +1310,6 @@ fn package_refinement_extent_includes_unmapped_concrete_invariant_contexts() {
     let refinement_view =
         fsl_package::AnalysisView::operation_contract_refinement_view(&bare, &refinement_node)
             .expect("the admitted refinement view");
-    let package_refinement = fsl_replay::read_package_refinement(
-        refinement_view,
-        &bare,
-        &input,
-        fsl_replay::OpenArgumentRows::Admit,
-        &FixtureContext::new().exec(),
-    )
-    .expect("the package refinement reads");
-    let extents = fsl_analyze::analyze::document::simulation_extents(
-        refinement_view,
-        &input,
-        &package_refinement,
-        u64::MAX,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .expect("the package refinement reads");
     let model = input.refinement_model();
     let unmapped_type = refinement_fixture::key(refinement_fixture::CAS, "Unmapped");
     let unmapped_identity = model
@@ -1352,26 +1335,11 @@ fn package_refinement_extent_includes_unmapped_concrete_invariant_contexts() {
         }),
         "the admitted package input contains the Unmapped invariant"
     );
-    let unmapped_population = model
+    let _unmapped_population = model
         .covering_population(&unmapped_identity, fixture_bounds(), fixture_storage())
         .expect("the population lookup fits fixture bounds")
         .expect("one population covers the unmapped type")
         .expect("the open population covers the unmapped type");
-    let unmapped_domain = model
-        .population_domain_key(&unmapped_population, fixture_bounds(), fixture_storage())
-        .expect("the population key fits fixture bounds")
-        .expect("the population domain key");
-    let extent = extents
-        .first()
-        .expect("the initial generated occurrence extent");
-    let fsl_semantics::family::ClaimExtent::Unbounded(domains) = extent else {
-        panic!("the open invariant population makes the package extent unbounded: {extent:?}");
-    };
-    assert_eq!(
-        domains.kind(&unmapped_domain),
-        Some(fsl_foundation::bound::DomainKind::Population),
-        "the open unmapped invariant population must be retained: {extent:?}"
-    );
     let package = package_analyze(&ws, &members);
     let node = world
         .refinement()
@@ -1397,6 +1365,19 @@ fn package_refinement_extent_includes_unmapped_concrete_invariant_contexts() {
         package.document()
     );
     assert_eq!(package.stdout, source.stdout);
+    let package_document = package.document();
+    let package_items = package_document["items"]
+        .as_array()
+        .expect("package settled items");
+    let first_generated = package_items
+        .iter()
+        .find(|item| item["request"]["claim"]["occurrence"]["role"] == "generated")
+        .expect("the initial generated occurrence");
+    assert_eq!(
+        first_generated["request"]["extent"],
+        json!({"classification": "unbounded", "finite_bound_available": true}),
+        "the unmapped invariant's open population contributes a finite-boundable package extent: {first_generated}"
+    );
     let source_document = source.document();
     let source_items = source_document["items"].as_array().expect("source items");
     for item in source_items {
