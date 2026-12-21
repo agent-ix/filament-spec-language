@@ -190,8 +190,11 @@ impl Subject {
             .fields
             .get(&self.key(&format!("{}/{field}", self.object())))
         {
-            Some(Value::Boolean(value)) => *value,
-            other => panic!("{object}.{field} is not a boolean: {other:?}"),
+            Some(value) => match value.as_ref() {
+                Value::Boolean(value) => *value,
+                other => panic!("{object}.{field} is not a boolean: {other:?}"),
+            },
+            None => panic!("{object}.{field} is absent"),
         }
     }
 
@@ -536,7 +539,11 @@ impl AllTrue {
 impl ModelLetters for AllTrue {
     crate::units::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
+    fn reads(
+        &self,
+        _atom: FormulaNodeId,
+        _ctx: &EvalContext<'_>,
+    ) -> crate::units::Reads {
         crate::units::unread()
     }
 

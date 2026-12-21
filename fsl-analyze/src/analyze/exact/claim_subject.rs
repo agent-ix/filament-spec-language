@@ -250,7 +250,7 @@ mod tests {
         .into_value()
     }
 
-    fn reference(key: &str) -> ObjectReference {
+    fn make_reference(key: &str) -> ObjectReference {
         let root = crate::test_context::TestRoot::new();
         let context = root.exec();
         let object = filament_exact::ObjectId::construct(
@@ -292,7 +292,7 @@ mod tests {
             panic!("one probabilistic claim");
         };
         let claim = *claim;
-        let bound = reference("m1");
+        let bound = make_reference("m1");
         let context = monitor_context(claim, Some(&bound)).expect("a context");
         let parameter = claim
             .over()
@@ -383,6 +383,7 @@ mod tests {
             expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 },
             meter: context.bounds().limits(),
         };
+        let exec = ItemExec::new(context, u64::MAX);
         let report = super::super::bounded_monitor_failure(
             fsl_eval::automaton::QualifiedBoundedError::Translation(
                 fsl_eval::automaton::TranslationRefusal::NotTranslated(
@@ -391,7 +392,7 @@ mod tests {
             ),
             subject,
             claim,
-            &context,
+            &exec,
         );
         let super::super::EngineReport::Refused(super::super::Refusal::UnsupportedWithDetail(
             code,

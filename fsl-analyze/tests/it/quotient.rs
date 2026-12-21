@@ -28,6 +28,7 @@ use fsl_replay::{
     ReductionCause, ResultLabel, SettlementBasis, TemporalCounterexample, TerminalValue,
 };
 use fsl_route::reductions::{Reductions, SymmetryDeclaration};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::FixtureCheckedCopy};
 use ix_trace_rs::trace;
 
 use crate::flag_world::{Subject, World as Flags, KEYS as FLAGS};
@@ -73,47 +74,53 @@ fn symmetric() -> Reductions {
 
 type Outcome = Result<ModelCheckOutcome, ModelCheckRefusal>;
 
-fn same_success(left: Option<&ModelCheckOutcome>, right: Option<&ModelCheckOutcome>) -> bool {
+fn same_success(left: &Outcome, right: &Outcome) -> bool {
+    let left = left
+        .as_ref()
+        .unwrap_or_else(|stop| panic!("the first model check admits: {stop:?}"));
+    let right = right
+        .as_ref()
+        .unwrap_or_else(|stop| panic!("the repeated model check admits: {stop:?}"));
     match (left, right) {
         (
-            Some(ModelCheckOutcome::Holds {
+            ModelCheckOutcome::Holds {
                 certificate: lc,
                 stats: ls,
-            }),
-            Some(ModelCheckOutcome::Holds {
+            },
+            ModelCheckOutcome::Holds {
                 certificate: rc,
                 stats: rs,
-            }),
+            },
         ) => lc == rc && ls == rs,
         (
-            Some(ModelCheckOutcome::HoldsReduced {
+            ModelCheckOutcome::HoldsReduced {
                 reductions: lr,
                 stats: ls,
-            }),
-            Some(ModelCheckOutcome::HoldsReduced {
+            },
+            ModelCheckOutcome::HoldsReduced {
                 reductions: rr,
                 stats: rs,
-            }),
+            },
         ) => lr == rr && ls == rs,
         (
-            Some(ModelCheckOutcome::Violated {
+            ModelCheckOutcome::Violated {
                 counterexample: lc,
                 stats: ls,
-            }),
-            Some(ModelCheckOutcome::Violated {
+            },
+            ModelCheckOutcome::Violated {
                 counterexample: rc,
                 stats: rs,
-            }),
+            },
         ) => lc == rc && ls == rs,
         (
-            Some(ModelCheckOutcome::Reduction {
+            ModelCheckOutcome::Reduction {
                 cause: lc,
                 stats: ls,
-            }),
-            Some(ModelCheckOutcome::Reduction {
+            },
+            ModelCheckOutcome::Reduction {
                 cause: rc,
                 stats: rs,
-            }),
+            },
         ) => lc == rc && ls == rs,
         _ => false,
     }
@@ -215,6 +222,8 @@ fn canonicalise_is_permutation_invariant_on_each_fairness_quotient() {
     let world = canonical_each_world(&all_starts);
     let system = world.system();
     let group = counter_group();
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
     let shuffles = [
         [0, 1, 2],
         [0, 2, 1],
@@ -225,14 +234,14 @@ fn canonicalise_is_permutation_invariant_on_each_fairness_quotient() {
     ];
     for state in crate::reduction_proptest::reachable_states(&system, usize::MAX) {
         let canonical = system
-            .canonicalise(&state, &group)
+            .canonicalise(&state, &group, fixture_bounds(), fixture_storage())
             .expect("state canonicalises")
             .0;
         let canonical_key = system
             .state_key(
                 &canonical,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
-                &crate::route::TestRoot::new().exec(),
+                &exec,
             )
             .expect("canonical key")
             .0;
@@ -246,17 +255,20 @@ fn canonicalise_is_permutation_invariant_on_each_fairness_quotient() {
                             .zip(shuffle)
                             .map(|(from, to)| ((*from).to_owned(), KEYS[to].to_owned())),
                     ),
+                    fixture_bounds(),
+                    fixture_storage(),
                 )
                 .expect("permutation applies");
             let canonical_permuted = system
-                .canonicalise(&permuted, &group)
+                .canonicalise(&permuted, &group, fixture_bounds(), fixture_storage())
                 .expect("permuted state canonicalises")
                 .0;
             assert_eq!(
                 system
                     .state_key(
                         &canonical_permuted,
-                        filament_semantic_value::identity_limits::IdentityLimits::default()
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        &exec,
                     )
                     .expect("permuted canonical key")
                     .0,
@@ -288,27 +300,31 @@ fn canonicalise_is_idempotent_on_each_fairness_quotient() {
     let world = canonical_each_world(&all_starts);
     let system = world.system();
     let group = counter_group();
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
     for state in crate::reduction_proptest::reachable_states(&system, usize::MAX) {
         let once = system
-            .canonicalise(&state, &group)
+            .canonicalise(&state, &group, fixture_bounds(), fixture_storage())
             .expect("canonicalises")
             .0;
         let twice = system
-            .canonicalise(&once, &group)
+            .canonicalise(&once, &group, fixture_bounds(), fixture_storage())
             .expect("canonicalises twice")
             .0;
         assert_eq!(
             system
                 .state_key(
                     &once,
-                    filament_semantic_value::identity_limits::IdentityLimits::default()
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &exec,
                 )
                 .expect("canonical key")
                 .0,
             system
                 .state_key(
                     &twice,
-                    filament_semantic_value::identity_limits::IdentityLimits::default()
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &exec,
                 )
                 .expect("twice canonical key")
                 .0,
@@ -321,11 +337,11 @@ fn canonicalise_is_idempotent_on_each_fairness_quotient() {
         .next()
         .expect("initial state");
     let once = system
-        .canonicalise(&state, &group)
+        .canonicalise(&state, &group, fixture_bounds(), fixture_storage())
         .expect("canonicalises")
         .0;
     let twice = system
-        .canonicalise(&once, &group)
+        .canonicalise(&once, &group, fixture_bounds(), fixture_storage())
         .expect("canonicalises twice")
         .0;
     let values = |state: &ModelSimState| [value(state, "a"), value(state, "b"), value(state, "c")];
@@ -377,8 +393,8 @@ fn an_each_proof_on_the_annotated_quotient_holds_over_thirty_product_states() {
     assert_eq!(stabiliser.len(), 1);
     assert_eq!(stabiliser[0].keys, keys(&["b", "c"]));
     assert!(same_success(
-        outcome.as_ref().ok(),
-        run(&world, |v| Some(v == 2), symmetric()).as_ref().ok()
+        &outcome,
+        &run(&world, |v| Some(v == 2), symmetric())
     ));
     match run(&world, |v| Some(v == 2), Reductions::default()) {
         Ok(ModelCheckOutcome::Holds {
@@ -428,12 +444,12 @@ fn an_each_refutation_concretises_to_a_loop_through_every_receiver() {
     }
     assert!(cycle.iter().any(|state| value(state, "a") == 2));
     assert!(same_success(
-        outcome.as_ref().ok(),
-        run(&world, |v| Some(v != 2), symmetric()).as_ref().ok()
+        &outcome,
+        &run(&world, |v| Some(v != 2), symmetric())
     ));
     // FR-161-AC-3: the concretised loop replays, its `each` identities
     // re-checked against the loop, and reproduces the violation.
-    assert!(reproduced(&world.replay_clause(0, counterexample.clone())));
+    assert!(reproduced(&world.replay_clause(0, counterexample.fixture_copy())));
     violation(&run(&world, |v| Some(v != 2), Reductions::default()));
 }
 
@@ -502,7 +518,7 @@ fn strong_each_holds_where_weak_each_admits_a_loop_that_never_fires() {
             "fire({toggle}) is disabled in the loop"
         );
     }
-    assert!(reproduced(&weak.replay(counterexample.clone())));
+    assert!(reproduced(&weak.replay(counterexample.fixture_copy())));
     violation(&weak.run(Reductions::default()));
     let strong = Flags::new(toggle, STRONG, EVENTUALLY_FIRED);
     let outcome = strong.run(flagged(toggle));
@@ -511,8 +527,8 @@ fn strong_each_holds_where_weak_each_admits_a_loop_that_never_fires() {
         "{outcome:?}"
     );
     assert!(same_success(
-        outcome.as_ref().ok(),
-        strong.run(flagged(toggle)).as_ref().ok()
+        &outcome,
+        &strong.run(flagged(toggle))
     ));
 }
 
@@ -543,8 +559,8 @@ fn every_reduced_verdict_agrees_with_the_unreduced_run() {
         "{reduced:?}"
     );
     assert!(same_success(
-        reduced.as_ref().ok(),
-        run(&proof, |v| Some(v == 2), symmetric()).as_ref().ok()
+        &reduced,
+        &run(&proof, |v| Some(v == 2), symmetric())
     ));
     let unreduced = run(&proof, |v| Some(v == 2), Reductions::default());
     assert!(no_fair_cycle(&unreduced), "{unreduced:?}");
@@ -553,10 +569,8 @@ fn every_reduced_verdict_agrees_with_the_unreduced_run() {
     let reduced = run(&refutation, |v| Some(v != 2), symmetric());
     violation(&reduced);
     assert!(same_success(
-        reduced.as_ref().ok(),
-        run(&refutation, |v| Some(v != 2), symmetric())
-            .as_ref()
-            .ok()
+        &reduced,
+        &run(&refutation, |v| Some(v != 2), symmetric())
     ));
     violation(&run(&refutation, |v| Some(v != 2), Reductions::default()));
 
@@ -565,8 +579,8 @@ fn every_reduced_verdict_agrees_with_the_unreduced_run() {
     let reduced = weak.run(flagged(toggle));
     violation(&reduced);
     assert!(same_success(
-        reduced.as_ref().ok(),
-        weak.run(flagged(toggle)).as_ref().ok()
+        &reduced,
+        &weak.run(flagged(toggle))
     ));
     violation(&weak.run(Reductions::default()));
 
@@ -577,8 +591,8 @@ fn every_reduced_verdict_agrees_with_the_unreduced_run() {
         "{reduced:?}"
     );
     assert!(same_success(
-        reduced.as_ref().ok(),
-        strong.run(flagged(toggle)).as_ref().ok()
+        &reduced,
+        &strong.run(flagged(toggle))
     ));
     let unreduced = strong.run(Reductions::default());
     assert!(no_fair_cycle(&unreduced), "{unreduced:?}");
@@ -806,7 +820,7 @@ fn a_whole_loop_under_symmetry_concretises_in_one_pass() {
     let visited: Vec<(i64, i64, i64)> = states.iter().map(values).collect();
     assert_eq!(visited, [(0, 0, 0), (0, 1, 0), (0, 2, 0), (0, 0, 0)]);
     assert_eq!(moved(&states), ["b", "b", "b"]);
-    assert!(reproduced(&world.replay_clause(0, counterexample.clone())));
+    assert!(reproduced(&world.replay_clause(0, counterexample.fixture_copy())));
 }
 
 /// FR-161-AC-2: over the `Token` subject (`a.tok` false, `b.tok` true,
@@ -842,7 +856,7 @@ fn a_loop_that_needs_two_passes_closes_at_the_concrete_entry() {
     };
     let holders: Vec<&str> = states.iter().map(holder).collect();
     assert_eq!(holders, ["b", "a", "b"], "pass(b), then pass(a)");
-    assert!(reproduced(&world.replay(counterexample.clone())));
+    assert!(reproduced(&world.replay(counterexample.fixture_copy())));
 }
 
 /// FR-161-AC-5: the real quotient paths charge two transition units per
@@ -1111,7 +1125,7 @@ fn every_counterexample_is_concrete_and_replays_as_an_unreduced_one_does() {
     assert_eq!(last(counterexample).1, 2, "q.v reaches 2");
     assert_eq!(last(counterexample).1, last(plain).1);
     assert!(reproduced_any(
-        &fixture.replay(Some(0), counterexample.as_ref().clone())
+        &fixture.replay(Some(0), counterexample.as_ref().fixture_copy())
     ));
 
     // The constrained counterexample.
@@ -1178,7 +1192,7 @@ fn every_counterexample_is_concrete_and_replays_as_an_unreduced_one_does() {
     let path: Vec<_> = counting.positions(constrained).iter().map(values).collect();
     assert_eq!(path, [(0, 0, 0), (1, 0, 0), (2, 0, 0)]);
     assert!(reproduced_any(
-        &counting.replay_clause(0, constrained.as_ref().clone())
+        &counting.replay_clause(0, constrained.as_ref().fixture_copy())
     ));
 
     // AC-1, twice.
@@ -1193,7 +1207,7 @@ fn every_counterexample_is_concrete_and_replays_as_an_unreduced_one_does() {
     );
     carries_only_concrete_members(first);
     assert_eq!(whole.positions(first).len(), 4);
-    assert!(reproduced(&whole.replay_clause(0, first.clone())));
+    assert!(reproduced(&whole.replay_clause(0, first.fixture_copy())));
 
     // AC-2.
     let token = Subject::Token;
@@ -1202,7 +1216,7 @@ fn every_counterexample_is_concrete_and_replays_as_an_unreduced_one_does() {
     let counterexample = violation(&outcome);
     carries_only_concrete_members(counterexample);
     assert_eq!(tokens.positions(counterexample).len(), 3);
-    assert!(reproduced(&tokens.replay(counterexample.clone())));
+    assert!(reproduced(&tokens.replay(counterexample.fixture_copy())));
 
     // AC-3.
     let each = configs(REFUTATION);
@@ -1210,5 +1224,5 @@ fn every_counterexample_is_concrete_and_replays_as_an_unreduced_one_does() {
     let outcome = run(&each, not_two, symmetric());
     let counterexample = violation(&outcome);
     carries_only_concrete_members(counterexample);
-    assert!(reproduced(&each.replay_clause(0, counterexample.clone())));
+    assert!(reproduced(&each.replay_clause(0, counterexample.fixture_copy())));
 }
