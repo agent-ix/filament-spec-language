@@ -106,7 +106,7 @@ pub(crate) fn outcome_view<'a>(
             (Some(fsl_replay::OutcomeLocus::Region { source, start, end }), None) => {
                 vec![
                     SourceRegion::new(source.clone(), *start, *end).map_err(|_| {
-                        StageFailure::Refused(InspectCause::SourceCorrespondence {
+                        StageFailure::<InspectCause>::Refused(InspectCause::SourceCorrespondence {
                             selector: String::from("outcome region"),
                         })
                         .into()

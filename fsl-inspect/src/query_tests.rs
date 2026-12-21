@@ -111,7 +111,13 @@ where
     assert!(!one_short.complete);
     assert_eq!(one_short.omitted.len(), 1);
     let again = unbounded(make(), total - 1);
-    assert_eq!(one_short.document(), again.document());
+    let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
+    assert_eq!(
+        one_short
+            .document(fixture.bounds(), fixture.storage())
+            .unwrap(),
+        again.document(fixture.bounds(), fixture.storage()).unwrap()
+    );
 }
 
 fn leaked_package() -> (
@@ -133,7 +139,11 @@ fn equal_queries_give_equal_bytes_and_a_large_bound_is_complete() {
         first.to_bytes().expect("writes"),
         second.to_bytes().expect("writes")
     );
-    assert_eq!(first.document()["format"], "view-result/1");
+    let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
+    assert_eq!(
+        first.document(fixture.bounds(), fixture.storage()).unwrap()["format"],
+        "view-result/1"
+    );
 }
 
 #[trace("FSpec-FR-304-AC-6", "FR-1068-AC-2")]
