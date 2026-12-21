@@ -168,11 +168,17 @@ fn caller_stops_are_observed_in_actual_mdp_passes_and_limits_do_not_accept() {
                 bound,
                 TestRoot::new().bounds().cancel()
             ),
-            Err(ProbabilityDocumentError::Limit {
-                limit: fsl_replay::ProbabilityDocumentLimit::StorageBytes,
-                bound: actual_bound,
-                actual,
-            }) if actual_bound == tiny && actual > actual_bound
+            Err(ProbabilityDocumentError::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                    && record.setting == Some("exact_prob.storage_bytes")
+                    && record.bound == Some(tiny)
+                    && record.needed.is_some_and(|needed|
+                        needed.unit == fsl_foundation::stop_record::StopUnit::Bytes
+                            && matches!(
+                                needed.amount,
+                                filament_exact::Needed::Exact(n)
+                                    | filament_exact::Needed::AtLeast(n) if n > tiny
+                            ))
         ), "storage bound {tiny}");
     }
     let empty = world("<=", "false");

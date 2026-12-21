@@ -140,35 +140,62 @@ fn initial_target_stops_query_and_real_reward_phases_preserve_cancellation() {
     );
     for which in 0..5 {
         let mut bound = limits();
-        let (expected_limit, expected_bound) = match which {
+        let result = match which {
             0 => {
                 bound.storage_bytes = 1;
-                (fsl_replay::ProbabilityDocumentLimit::StorageBytes, 1)
+                subject.check_document(claims, &item, &bytes, bound, root.bounds().cancel())
             }
             1 => {
                 bound.bytes = 1;
-                (fsl_replay::ProbabilityDocumentLimit::Bytes, 1)
+                subject.check_document(claims, &item, &bytes, bound, root.bounds().cancel())
             }
             2 => {
                 bound.states = 1;
-                (fsl_replay::ProbabilityDocumentLimit::States, 1)
+                subject.check_document(claims, &item, &bytes, bound, root.bounds().cancel())
             }
             3 => {
                 bound.edges = 1;
-                (fsl_replay::ProbabilityDocumentLimit::Edges, 1)
+                subject.check_document(claims, &item, &bytes, bound, root.bounds().cancel())
             }
             _ => {
                 bound.scalar_bits = 1;
-                (fsl_replay::ProbabilityDocumentLimit::RationalBits, 1)
+                subject.check_document(claims, &item, &bytes, bound, root.bounds().cancel())
             }
+        };
+        if which == 0 {
+            assert!(
+                matches!(
+                    &result,
+                    Err(ProbabilityDocumentError::Stopped(record))
+                        if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                            && record.setting == Some("exact_prob.storage_bytes")
+                            && record.bound == Some(1)
+                            && record.needed.is_some_and(|needed|
+                                needed.unit == fsl_foundation::stop_record::StopUnit::Bytes
+                                    && matches!(
+                                        needed.amount,
+                                        filament_exact::Needed::Exact(n)
+                                            | filament_exact::Needed::AtLeast(n) if n > 1
+                                    ))
+                ),
+                "quota {which}: {result:?}"
+            );
+        } else {
+            let (expected_limit, expected_bound) = match which {
+                1 => (fsl_replay::ProbabilityDocumentLimit::Bytes, 1),
+                2 => (fsl_replay::ProbabilityDocumentLimit::States, 1),
+                3 => (fsl_replay::ProbabilityDocumentLimit::Edges, 1),
+                _ => (fsl_replay::ProbabilityDocumentLimit::RationalBits, 1),
+            };
+            assert!(
+                matches!(
+                    &result,
+                    Err(ProbabilityDocumentError::Limit { limit, bound, actual })
+                        if *limit == expected_limit && *bound == expected_bound && *actual > *bound
+                ),
+                "quota {which}: {result:?}"
+            );
         }
-        assert!(matches!(
-            subject.check_document(claims, &item, &bytes, bound, root.bounds().cancel()),
-            Err(ProbabilityDocumentError::Limit { limit, bound, actual })
-                if limit == expected_limit && bound == expected_bound && actual > bound
-        ),
-            "quota {which}"
-        );
     }
     let initial = World::new(&model(1, "x.phase = 1", "<= 0", false));
     let bytes = produce(&initial, "Cost");

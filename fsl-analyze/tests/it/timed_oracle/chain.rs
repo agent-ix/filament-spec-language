@@ -638,18 +638,22 @@ fn qsl4600_given_race_charges_storage_in_the_checker() {
     let least_storage = least_passing(|storage| {
         !matches!(
             rebuilt(storage),
-            Err(ProbabilityDocumentError::Limit { .. })
+            Err(ProbabilityDocumentError::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                    && record.setting == Some("exact_prob.storage_bytes")
+                    && record.bound == Some(storage)
         )
     });
     let stopped = rebuilt(least_storage - 1);
     assert!(
         matches!(
             stopped,
-            Err(ProbabilityDocumentError::Limit {
-                limit: fsl_replay::ProbabilityDocumentLimit::StorageBytes,
-                bound,
-                ..
-            }) if bound == least_storage - 1
+            Err(ProbabilityDocumentError::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                    && record.setting == Some("exact_prob.storage_bytes")
+                    && record.bound == Some(least_storage - 1)
+                    && record.needed.is_some_and(|needed|
+                        needed.unit == fsl_foundation::stop_record::StopUnit::Bytes)
         ),
         "{stopped:?}"
     );

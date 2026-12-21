@@ -1867,11 +1867,17 @@ fn setters() -> Vec<(&'static str, Setter)> {
     ]
 }
 
-fn is_cause(label: &str, error: &ProbabilityDocumentError) -> bool {
+fn is_cause(label: &str, error: &ProbabilityDocumentError, bound: u64) -> bool {
     use ProbabilityDocumentLimit as L;
     match (label, error) {
         ("bytes", ProbabilityDocumentError::Limit { limit, .. }) => *limit == L::Bytes,
-        ("storage", ProbabilityDocumentError::Limit { limit, .. }) => *limit == L::StorageBytes,
+        ("storage", ProbabilityDocumentError::Stopped(record)) => {
+            record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                && record.setting.as_deref() == Some("exact_prob.storage_bytes")
+                && record.bound == Some(bound)
+                && record.needed.is_some_and(|needed|
+                    needed.unit == fsl_foundation::stop_record::StopUnit::Bytes)
+        }
         ("states", ProbabilityDocumentError::Limit { limit, .. }) => *limit == L::States,
         ("edges", ProbabilityDocumentError::Limit { limit, .. }) => *limit == L::Edges,
         ("scalar bits", ProbabilityDocumentError::Limit { limit, .. }) => *limit == L::RationalBits,
@@ -1943,7 +1949,7 @@ fn stages_of(world: &World, mdp: bool) -> Vec<(&'static str, Vec<String>)> {
             set(&mut bound, value);
             let (result, stage) = run_with(world, &bytes, bound, mdp);
             match result {
-                Err(error) if is_cause(label, &error) => {
+                Err(error) if is_cause(label, &error, value) => {
                     stages.insert(format!("{stage:?}"));
                 }
                 other => panic!("{label} {value}: not the typed cause: {other:?}"),
