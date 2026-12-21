@@ -200,7 +200,13 @@ pub(super) fn refute(
         Ok(selected) => selected,
         Err(stop) => return solver_failure(stop),
     };
-    let chain = induced_chain(product, &selected);
+    let chain = match induced_chain(product, &selected, exec) {
+        Ok(chain) => chain,
+        Err(crate::exact_probabilistic::WitnessError::Stopped(stop)) => {
+            return stopped(&stop.0)
+        }
+        Err(_) => return broken(),
+    };
     let reached = match reached(&chain, start, &stop, budget) {
         Ok(reached) => reached,
         Err(error) => return document_failure(error, subject, exec),
@@ -274,7 +280,7 @@ pub(super) fn refute(
             Err(error) => return document_failure(error, subject, exec),
         }
     }
-    if let Err(error) = sort(&mut values, |row| &row.state, cancel) {
+    if let Err(error) = sort(&mut values, |row| &row.state, exec) {
         return document_failure(error, subject, exec);
     }
     let ranking = match &evidence.ranks {
@@ -290,7 +296,7 @@ pub(super) fn refute(
                     Err(error) => return document_failure(error, subject, exec),
                 }
             }
-            if let Err(error) = sort(&mut rows, |row| &row.0, cancel) {
+            if let Err(error) = sort(&mut rows, |row| &row.0, exec) {
                 return document_failure(error, subject, exec);
             }
             Some(rows)
@@ -546,9 +552,9 @@ fn subsystem_base(
             failures.push(key(budget, index)?);
         }
     }
-    sort(&mut targets, |key| key, exec.cancel())?;
+    sort(&mut targets, |key| key, exec)?;
     targets.dedup();
-    sort(&mut failures, |key| key, exec.cancel())?;
+    sort(&mut failures, |key| key, exec)?;
     failures.dedup();
     let reward = match &claim.form() {
         ProbForm::ExpectedReward { reward, .. } => {
@@ -921,7 +927,7 @@ mod charge_tests {
                 fsl_replay_base::test_support::fixture_bounds(),
                 fsl_replay_base::test_support::fixture_storage(),
             )
-            .expect("empty fixture rewards fit"),
+            .unwrap_or_else(std::panic::panic_any),
         };
         product.edges = vec![edge(0, 1, 1), edge(0, 2, 1), edge(1, 3, 1), edge(3, 1, 0)];
         product
@@ -961,7 +967,7 @@ mod charge_tests {
             let target = [false, false, true, false];
             reached(product, start, &target, budget)
         })
-        .expect("the walk completes");
+        .unwrap_or_else(std::panic::panic_any);
         assert_eq!(reached, [true, true, true, true]);
     }
 
@@ -974,7 +980,7 @@ mod charge_tests {
             let goal = [false, false, true, false];
             distances(product, &goal, &[true; 4], budget)
         })
-        .expect("the search completes");
+        .unwrap_or_else(std::panic::panic_any);
         assert_eq!(distance, [Some(1), None, Some(0), None]);
     }
 

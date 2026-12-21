@@ -56,8 +56,15 @@ pub(super) fn refute<'exec>(
             }
         }
         let edges = product.outgoing(state);
+        let choices = match crate::exact_probabilistic::choices_at(product, state, exec) {
+            Ok(choices) => choices,
+            Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
+                return Some(stopped(&record))
+            }
+            Err(crate::exact_probabilistic::Fail::Kernel(_)) => return Some(broken()),
+        };
         let action = |wanted: &ProductAction| {
-            crate::exact_probabilistic::choices_at(product, state)
+            choices
                 .iter()
                 .position(|choice| crate::exact_probabilistic::same_action(choice, wanted))
                 .map(ActionChoice)

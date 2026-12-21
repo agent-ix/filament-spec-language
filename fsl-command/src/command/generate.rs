@@ -3488,24 +3488,36 @@ fn generate_admitted<E: GenerateExecutor>(
                         executor.generate_item(&mut prepared, index, item, &backend, claim);
                     poll()?;
                     let successful = execution.settlement.result() == GenerateItemResult::Generated;
-                    let invalid = if successful == execution.artifacts.is_empty() {
+                    let invalid_source_map =
+                        "generated artifact source map is not owned by the selected claim";
+                    let mut invalid = if successful == execution.artifacts.is_empty() {
                         Some(
                             "only a generated item may own artifacts, and it must own at least one",
                         )
-                    } else if execution.artifacts.iter().any(|artifact| {
-                        artifact.source_map.is_empty()
-                            || artifact.source_map.iter().any(|entry| {
-                                entry.node != source_node.as_str()
+                    } else {
+                        None
+                    };
+                    if invalid.is_none() {
+                        'artifacts: for artifact in &execution.artifacts {
+                            poll()?;
+                            if artifact.source_map.is_empty() {
+                                invalid = Some(invalid_source_map);
+                                break;
+                            }
+                            for entry in &artifact.source_map {
+                                poll()?;
+                                if entry.node != source_node.as_str()
                                     || entry.occurrence != source_occurrence
                                     || entry.start > entry.end
                                     || entry.end
                                         > u64::try_from(artifact.bytes.len()).unwrap_or(u64::MAX)
-                            })
-                    }) {
-                        Some("generated artifact source map is not owned by the selected claim")
-                    } else {
-                        None
-                    };
+                                {
+                                    invalid = Some(invalid_source_map);
+                                    break 'artifacts;
+                                }
+                            }
+                        }
+                    }
                     poll()?;
                     Ok(match invalid {
                         Some(invariant) => GenerateExecution {
@@ -3525,10 +3537,15 @@ fn generate_admitted<E: GenerateExecutor>(
                     },
                 };
                 incomplete_item |= execution.settlement.result() == GenerateItemResult::Incomplete;
-                let item_bytes = execution.artifacts.iter().try_fold(0_u64, |sum, artifact| {
-                    let bytes = u64::try_from(artifact.bytes.len()).ok()?;
-                    sum.checked_add(bytes)
-                });
+                let mut item_bytes = Some(0_u64);
+                for artifact in &execution.artifacts {
+                    poll()?;
+                    item_bytes = item_bytes.and_then(|sum| {
+                        u64::try_from(artifact.bytes.len())
+                            .ok()
+                            .and_then(|bytes| sum.checked_add(bytes))
+                    });
+                }
                 let Some(item_bytes) = item_bytes else {
                     let settlement =
                         limit_settlement("generate.output_bytes", limits.output_bytes, u64::MAX);
@@ -3552,6 +3569,7 @@ fn generate_admitted<E: GenerateExecutor>(
                 }
                 used_bytes = next_bytes;
                 for (artifact_index, artifact) in execution.artifacts.iter().enumerate() {
+                    poll()?;
                     output_files.push((index, artifact_index, artifact.bytes.clone()));
                 }
                 outcome_item(index, item, &execution.settlement, &execution.artifacts)

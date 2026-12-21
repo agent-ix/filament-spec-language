@@ -45,7 +45,7 @@ fn source_selection_does_not_treat_raw_only_probabilistic_input_as_absent() {
         0,
         &exec,
     )
-    .expect("the test claim's identity is retained");
+    .unwrap_or_else(std::panic::panic_any);
     let refused = match resolve_probabilistic_selection(
         RequestIndex::new(0),
         "P",

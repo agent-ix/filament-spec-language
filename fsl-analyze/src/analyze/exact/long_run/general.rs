@@ -463,7 +463,7 @@ fn action(
     state: crate::exact_probabilistic::ProbStateId,
     choice: &ProductAction,
     candidate: &mut CandidateBudget<'_, '_>,
-    exec: &EvalContext<'_>,
+    exec: &ItemExec<'_>,
 ) -> Result<fsl_replay::ProductAction, ProbabilityDocumentError> {
     if matches!(choice, ProductAction::Identity(_)) {
         let schedule = source
@@ -473,7 +473,7 @@ fn action(
             .reserve(std::mem::size_of::<fsl_replay::Schedule>() + schedule.as_bytes().len())?;
         return Ok(fsl_replay::ProductAction::Identity(schedule.clone()));
     }
-    canonical_action(system, &source.product, choice, &|key| {
+    canonical_action(system, &source.product, choice, exec, &|key| {
         key.certificate_state
             .clone()
             .ok_or(ProbabilityDocumentError::Malformed)

@@ -88,7 +88,7 @@ fn stack_safe_recording_deep() {
             },
         );
         assess_recording(&package, &run, Some(&workflow_key()), None, &mut exec)
-            .expect("the deep recording is readable")
+            .unwrap_or_else(std::panic::panic_any)
     });
     assert!(
         assessed.obligations().iter().any(|entry| {

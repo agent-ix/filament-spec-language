@@ -238,6 +238,7 @@ fn map_checked(
     // The concrete state's observation, built once for every row read.
     let mut observed: Option<StateObservation> = None;
     for row in populations {
+        ctx.bounds().poll()?;
         let mut image = BTreeMap::new();
         for (key, object) in state
             .populations
@@ -245,6 +246,7 @@ fn map_checked(
             .into_iter()
             .flat_map(|objects| objects.iter())
         {
+            ctx.bounds().poll()?;
             let at = ObjectKey {
                 population: row.concrete_population().clone(),
                 key: key.to_string(),
@@ -254,9 +256,11 @@ fn map_checked(
             // RM-3): a concrete type that two abstract populations map is the
             // source of one abstract object in each.
             let mut admitted: Vec<&dyn ObjectMapping> = Vec::new();
-            for candidate in super::read::object_mappings(refinement)
-                .filter(|candidate| candidate.concrete_type() == &object.type_identity)
-            {
+            for candidate in super::read::object_mappings(refinement) {
+                ctx.bounds().poll()?;
+                if candidate.concrete_type() != &object.type_identity {
+                    continue;
+                }
                 if admits(abstract_system, row.abstract_population(), candidate, ctx)? {
                     reserve(&mut admitted, 1)?;
                     admitted.push(candidate);
@@ -269,6 +273,7 @@ fn map_checked(
             let mut chosen = None;
             'rows: for candidate in &admitted {
                 for other in &admitted {
+                    ctx.bounds().poll()?;
                     if outranks(abstract_system, *other, *candidate, ctx)? {
                         continue 'rows;
                     }
@@ -296,6 +301,8 @@ fn map_checked(
                 ctx,
             )? {
                 for field in object_row.hidden() {
+                    ctx.bounds().poll()?;
+                    reserve(&mut hidden, 1)?;
                     hidden.push(HiddenSlot {
                         object: ObjectKey {
                             population: row.abstract_population().clone(),
@@ -335,6 +342,7 @@ fn admits(
         return Ok(true);
     };
     for member in &population.member_types {
+        ctx.bounds().poll()?;
         if abstract_system.type_conforms(candidate.abstract_type(), member, ctx)? {
             return Ok(true);
         }
@@ -479,6 +487,7 @@ fn map_object(
     let mut fields = BTreeMap::new();
     let mut mapped = true;
     for (row, field) in rows {
+        ctx.bounds().poll()?;
         let mut bindings = Vec::new();
         reserve(&mut bindings, 1)?;
         bindings.push(Value::Reference(receiver.clone()));
@@ -674,6 +683,7 @@ fn lift_nested_inner<'a>(
     tasks.push(Task::Lift(value, declared));
     let mut results: Vec<Value> = Vec::new();
     while let Some(task) = tasks.pop() {
+        ctx.bounds().poll().map_err(LiftError::from)?;
         match task {
             Task::Lift(value, declared) => match (value, declared) {
                 (Value::Reference(found), declared) => {
@@ -1167,6 +1177,7 @@ fn lift_type(
     tasks.push(Task::Lift(value_type));
     let mut results: Vec<ValueType> = Vec::new();
     while let Some(task) = tasks.pop() {
+        ctx.bounds().poll().map_err(LiftError::from)?;
         reserve(&mut tasks, 3)?;
         reserve(&mut results, 1)?;
         match task {
