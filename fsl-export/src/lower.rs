@@ -1672,8 +1672,8 @@ pub(super) fn lower(
                 exec.builder(),
             )
             .map_err(|error| match error {
-                super::LowerError::Stopped(stop) => LowerFailure::Stop(stop),
-                super::LowerError::Refused(mut refusal) => {
+                LowerError::Stopped(stop) => LowerFailure::Stop(stop),
+                LowerError::Refused(mut refusal) => {
                     refusal.obligation = Some(name.clone());
                     refusal.node.get_or_insert(*position);
                     LowerFailure::Refusal(refusal)
