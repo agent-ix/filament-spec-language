@@ -59,7 +59,8 @@ impl SourceTupleJson {
                 .iter()
                 .map(ToString::to_string)
                 .collect(),
-            type_handle: OriginalNodeKey::of(&row.type_handle, bounds, storage).map_err(original())?,
+            type_handle: OriginalNodeKey::of(&row.type_handle, bounds, storage)
+                .map_err(original())?,
             positions: row
                 .positions
                 .iter()
@@ -183,21 +184,29 @@ impl SourceUnionJson {
                 .iter()
                 .map(ToString::to_string)
                 .collect(),
-            type_handle: OriginalNodeKey::of(&row.type_handle, bounds, storage).map_err(original())?,
-            settled_key: OriginalNodeKey::of(&row.settled_key, bounds, storage).map_err(original())?,
+            type_handle: OriginalNodeKey::of(&row.type_handle, bounds, storage)
+                .map_err(original())?,
+            settled_key: OriginalNodeKey::of(&row.settled_key, bounds, storage)
+                .map_err(original())?,
             members: row
                 .members
                 .iter()
                 .map(|member| {
                     Ok(SourceUnionMemberJson {
-                        declaration: OriginalNodeKey::of(member.member.declaration(), bounds, storage)
-                            .map_err(original())?,
+                        declaration: OriginalNodeKey::of(
+                            member.member.declaration(),
+                            bounds,
+                            storage,
+                        )
+                        .map_err(original())?,
                         identifier: member.member.identifier().to_owned(),
                         payload_nodes: member.payload_nodes.clone(),
                         payload: member
                             .payload
                             .iter()
-                            .map(|value| OriginalValueType::of(value, bounds, storage).map_err(original()))
+                            .map(|value| {
+                                OriginalValueType::of(value, bounds, storage).map_err(original())
+                            })
                             .collect::<Result<_, _>>()?,
                         clock_payload: member
                             .clock_payload
@@ -243,7 +252,10 @@ impl SourceUnionJson {
                     Ok(SelectedUnionMemberRow {
                         member: super::admitted_name(
                             UnionMember::construct(
-                                member.declaration.key(bounds, storage).map_err(original())?,
+                                member
+                                    .declaration
+                                    .key(bounds, storage)
+                                    .map_err(original())?,
                                 member.identifier,
                                 bounds,
                                 storage,

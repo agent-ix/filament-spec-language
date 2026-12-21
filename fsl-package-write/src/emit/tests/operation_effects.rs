@@ -776,12 +776,8 @@ fn wire_without_member(package: &CheckedPackageV2) -> Value {
     )
     .expect("the typed writer encodes an admitted package");
     let mut wire = serde_json::from_slice(&bytes).expect("the wire is JSON");
-    crate::wire_id::resolve_operand_slots(
-        &mut wire,
-        &filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX),
-        filament_semantic_value::identity_limits::IdentityLimits::default(),
-        &filament_exact::Cancel::new(),
-    )
+    let (bounds, storage) = crate::emit::tests::execution();
+    crate::wire_id::resolve_operand_slots_bounded(&mut wire, &bounds, &storage)
     .expect("every operand slot names a row entry");
     wire
 }

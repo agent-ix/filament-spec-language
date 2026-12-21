@@ -211,13 +211,7 @@ fn native_use_slot_corpus(
                 filament_semantic_value::location::ExpressionOwner::Expression,
             ),
         );
-        let actual = path
-            .advance(
-                &first.location,
-                &bounds,
-                &storage,
-            )
-            .unwrap();
+        let actual = path.advance(&first.location, &bounds, &storage).unwrap();
         assert_eq!(
             actual.path(),
             originals[0].2.path(),
@@ -406,9 +400,9 @@ fn consuming_formula_rows_keep_original_descending_occurrences() {
         root.slot = CheckedUseLocationSlot::Holds {
             formula_ordinal: ordinal,
         };
-        let mut use_budget = filament_contract_model::NativeJoinBudget::new(1_000_000, 1 << 32);
+        let (bounds, storage) = crate::emit::tests::execution();
         let mut cursor = admitted
-            .use_locations_with_budget(&root, &mut use_budget)
+            .use_locations_bounded(&root, &bounds, &storage)
             .expect("admitted exact holds root");
         let first = cursor
             .next_location()
@@ -425,6 +419,7 @@ fn consuming_formula_rows_keep_original_descending_occurrences() {
 #[test]
 fn consuming_rows_retain_selected_region_when_it_is_not_first() {
     use filament_contract_model::CheckedUseLocationRoot;
+    let (bounds, storage) = crate::emit::tests::execution();
     let compiled = compile(&unit(
         EVENT,
         &declared("Region", "holds(c.versionNumber = 2)"),
@@ -455,9 +450,8 @@ fn consuming_rows_retain_selected_region_when_it_is_not_first() {
     let admitted = admit_bytes(&bytes, &wire);
     let root: CheckedUseLocationRoot =
         serde_json::from_value(row["root"].clone()).expect("typed root");
-    let mut use_budget = filament_contract_model::NativeJoinBudget::new(1_000_000, 1 << 32);
     let mut cursor = admitted
-        .use_locations_with_budget(&root, &mut use_budget)
+        .use_locations_bounded(&root, &bounds, &storage)
         .expect("exact root");
     let actual = cursor
         .next_location()
@@ -1005,10 +999,7 @@ fn consuming_producer_emits_under_the_callers_storage_and_refuses_without_it() {
     run(EmitLimits::fixture()).expect("a complete emission");
     let mut empty = EmitLimits::fixture();
     empty.use_location_storage = 0;
-    assert!(matches!(
-        run(empty),
-        Err(EmitRefusal::Stopped(_))
-    ));
+    assert!(matches!(run(empty), Err(EmitRefusal::Stopped(_))));
     let defaults = EmitLimits::new(123);
     assert_eq!(
         defaults.use_location_storage,

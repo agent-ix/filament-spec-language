@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Identities/6 preserves source enum producer identities through byte admission.
 
-use filament_contract_model::{ExactTypeProjectionErrorCode, NativeJoinBudget};
+use filament_contract_model::ExactTypeProjectionErrorCode;
 
 use super::source_union_rows::admit_bytes;
 use super::*;
@@ -21,23 +21,17 @@ fn fixture() -> (
     let admitted = admit_bytes(&emission, &wire(&emission));
     (source, emission, admitted)
 }
-fn budget() -> NativeJoinBudget {
-    NativeJoinBudget::new(10_000_000, 10_000_000)
-}
-
 #[trace("FR-531-AC-50", "FR-531-AC-8")]
 #[test]
 fn source_enum_carrier_preserves_original_rows_shapes_order_and_unused_case() {
     let (bounds, storage) = crate::emit::tests::execution();
     let (source, emission, admitted) = fixture();
-    let mut ledger = budget();
-    let original = crate::emit::selected_rows::selected_source_enum_rows(
-        &emission,
-        &mut fsl_package_base::NativeLedger::of(&ledger).expect("an empty reservation"),
-    )
-    .expect("original stage claims");
-    let rows =
-        crate::emit::identity_rows::identity_rows(&emission, &admitted, ledger.bounds(), ledger.storage())
+    let mut ledger = fsl_package_base::NativeLedger::new(&bounds, &storage)
+        .expect("the request owner admits an empty reservation");
+    let original = crate::emit::selected_rows::selected_source_enum_rows(&emission, &mut ledger)
+        .expect("original stage claims");
+    drop(ledger);
+    let rows = crate::emit::identity_rows::identity_rows(&emission, &admitted, &bounds, &storage)
         .expect("paid producer rows");
     assert_eq!(rows.source_enums(), original);
     let bytes = rows
@@ -48,11 +42,11 @@ fn source_enum_carrier_preserves_original_rows_shapes_order_and_unused_case() {
     assert_eq!(json["model_enum_declarations"], json!([]));
     assert_eq!(json["model_enum_members"], json!([]));
     assert_eq!(json["model_enum_shapes"], json!([]));
-    let reread =
-        crate::ReadIdentityRows::read(&bytes, &admitted, ledger.bounds(), ledger.storage()).expect("strict byte reader");
+    let reread = crate::ReadIdentityRows::read(&bytes, &admitted, &bounds, &storage)
+        .expect("strict byte reader");
     assert_eq!(reread, rows);
     let selected = reread
-        .selected(&admitted, ledger.bounds(), ledger.storage())
+        .selected(&admitted, &bounds, &storage)
         .expect("bounded complete source join");
     for (name, ordered, cases) in [
         ("Status", false, ["DONE", "READY"].as_slice()),
@@ -80,7 +74,12 @@ fn source_enum_carrier_preserves_original_rows_shapes_order_and_unused_case() {
             cases
         );
         let projected = admitted
-            .project_exact_type(&row.declaration.structural_node, &selected, &mut ledger)
+            .project_exact_type_bounded(
+                &row.declaration.structural_node,
+                &selected,
+                &bounds,
+                &storage,
+            )
             .expect("original enum projects");
         assert_eq!(projected.value_type(), &ValueType::Enum(binding.shape()));
         assert_eq!(projected.source_enum_view(), Some(row));
@@ -112,11 +111,10 @@ fn source_enum_carrier_preserves_original_rows_shapes_order_and_unused_case() {
 fn source_enum_carrier_builds_the_original_runtime_world_from_persisted_rows() {
     let (bounds, storage) = crate::emit::tests::execution();
     let (source, emission, admitted) = fixture();
-    let bytes =
-        crate::emit::identity_rows::identity_rows(&emission, &admitted, &bounds, &storage)
-            .expect("producer rows")
-            .to_bytes(&admitted, &bounds, &storage)
-            .expect("closed carrier");
+    let bytes = crate::emit::identity_rows::identity_rows(&emission, &admitted, &bounds, &storage)
+        .expect("producer rows")
+        .to_bytes(&admitted, &bounds, &storage)
+        .expect("closed carrier");
     let rows = crate::ReadIdentityRows::read(&bytes, &admitted, &bounds, &storage)
         .expect("persisted rows without producer fallback");
     let bare = crate::BarePackage::new(&admitted)
@@ -187,7 +185,8 @@ fn source_enum_carrier_refuses_closed_schema_corruption_and_missing_population()
         crate::ReadIdentityRows::read(
             &serde_json::to_vec(&missing).expect("negative bytes"),
             &admitted,
-            &bounds, &storage
+            &bounds,
+            &storage
         ),
         Err(crate::IdentityFileRefusal::Malformed {
             member: crate::IdentityMember::SourceEnums
@@ -199,7 +198,8 @@ fn source_enum_carrier_refuses_closed_schema_corruption_and_missing_population()
         crate::ReadIdentityRows::read(
             &serde_json::to_vec(&old).expect("old format"),
             &admitted,
-            &bounds, &storage
+            &bounds,
+            &storage
         ),
         Err(crate::IdentityFileRefusal::Format(_))
     ));
@@ -236,7 +236,8 @@ fn source_enum_carrier_refuses_closed_schema_corruption_and_missing_population()
                 crate::ReadIdentityRows::read(
                     &serde_json::to_vec(&invalid).expect("corrupted witness"),
                     &admitted,
-                    &bounds, &storage
+                    &bounds,
+                    &storage
                 ),
                 Err(crate::IdentityFileRefusal::Native(_))
             ),
@@ -263,7 +264,8 @@ fn source_enum_carrier_refuses_closed_schema_corruption_and_missing_population()
                 crate::ReadIdentityRows::read(
                     &serde_json::to_vec(&malformed).expect("malformed nested field"),
                     &admitted,
-                    &bounds, &storage
+                    &bounds,
+                    &storage
                 ),
                 Err(crate::IdentityFileRefusal::Malformed {
                     member: crate::IdentityMember::SourceEnums
@@ -288,16 +290,18 @@ fn source_enum_carrier_refuses_closed_schema_corruption_and_missing_population()
         ))
     ));
     let error = admitted
-        .project_exact_type(
+        .project_exact_type_bounded(
             &rows.source_enums()[0].declaration.structural_node,
             &filament_contract_model::SelectedExactIdentities::empty(),
-            &mut budget(),
+            &bounds,
+            &storage,
         )
         .expect_err("missing demanded enum identity");
-    assert_eq!(
-        error.code,
-        ExactTypeProjectionErrorCode::UnavailableIdentityWitness
-    );
+    assert!(matches!(
+        error,
+        filament_contract_model::ExactTypeProjectionBoundedError::Refused(refusal)
+            if refusal.code == ExactTypeProjectionErrorCode::UnavailableIdentityWitness
+    ));
 }
 
 #[trace("FR-531-AC-44", "FR-531-AC-30")]

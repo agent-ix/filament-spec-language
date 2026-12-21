@@ -90,8 +90,12 @@ impl ModelUnionJson {
                                 original_type,
                             } => PayloadJson::Data {
                                 node: node.clone(),
-                                original_type: OriginalValueType::of(original_type, bounds, storage)
-                                    .map_err(original(IdentityMember::ModelUnions))?,
+                                original_type: OriginalValueType::of(
+                                    original_type,
+                                    bounds,
+                                    storage,
+                                )
+                                .map_err(original(IdentityMember::ModelUnions))?,
                             },
                         },
                     })

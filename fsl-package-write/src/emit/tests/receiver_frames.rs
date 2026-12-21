@@ -510,11 +510,12 @@ fn ledger_operation_effects_read_back_with_selected_type_projection() {
         )
         .expect("selected declarations join the admitted model");
     let projected = admitted
-        .project_selected_type_declarations(
+        .project_selected_type_declarations_bounded(
             &identities,
             emission.selected_tuple_declaration_rows(),
             emission.selected_source_unit_rows(),
-            &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+            &bounds,
+            &storage,
         )
         .expect("the selected type declaration projection succeeds");
     let ledger = projected
