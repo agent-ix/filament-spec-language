@@ -36,6 +36,7 @@ use fsl_replay::statistical::{
     StatisticalVerdict, WitnessReplay, WitnessValue,
 };
 use fsl_replay::SymmetryRefusal;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use fsl_replay::{ClaimPredicate, TerminalValue, UndefinedLocus};
 use fsl_replay::{
     IncompleteCause, ModelCheckLimit, StatisticalRequestRefusal, UnavailabilityCause,
@@ -229,7 +230,7 @@ fn run_workers(
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
 }
 
@@ -1175,7 +1176,7 @@ fn timed_model_worker_counts_preserve_the_ordered_work_prefix() {
                 symmetry: Vec::new(),
                 timed_sampling: fsl_replay::statistical::TimedSampling::default(),
             },
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
     };
     let baseline = run_with(1).expect("the one-worker timed model route runs");
@@ -1843,7 +1844,7 @@ fn run_timed_method_with_limits(
             symmetry: Vec::new(),
             timed_sampling,
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
 }
 
@@ -2015,9 +2016,9 @@ fn p95_over_service_is_decided_from_the_models_own_behaviours() {
     assert_eq!(accepted.decision, Decision::Accepted);
     assert_eq!(accepted.tests.len(), 1);
     assert_eq!(accepted.tests[0].samples, 23_026);
-    let (low, high) = accepted.interval.clone().expect("an Okamoto interval");
-    assert_eq!(high.sub(&low), ratio(2, 100));
-    assert!(low >= ratio(19, 20), "lower end {low:?}");
+    let (low, high) = accepted.interval.as_ref().expect("an Okamoto interval");
+    assert_eq!(fixture_sub(high, low), ratio(2, 100));
+    assert!(!fixture_less(low, &ratio(19, 20)), "lower end {low:?}");
     // `Zero` reads the same behaviours (seed, trace indices, window), and
     // every one of them violates it, so keeping every witness shows every
     // sample's steps.
@@ -2034,8 +2035,8 @@ fn p95_over_service_is_decided_from_the_models_own_behaviours() {
     }
     let rejected = decided(&world, "Two", StatisticalMethod::Okamoto);
     assert_eq!(rejected.decision, Decision::Rejected);
-    let (_, high) = rejected.interval.clone().expect("an Okamoto interval");
-    assert!(high < ratio(19, 20), "upper end {high:?}");
+    let (_, high) = rejected.interval.as_ref().expect("an Okamoto interval");
+    assert!(fixture_less(high, &ratio(19, 20)), "upper end {high:?}");
 
     for (claim, decision) in [("P95", Decision::Accepted), ("Two", Decision::Rejected)] {
         let sequential = decided(&world, claim, StatisticalMethod::Sprt);
@@ -2086,7 +2087,7 @@ fn elapsed_measure_reads_the_sampled_timestamp_difference() {
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the timed measure samples");
     let StatisticalOutcome::Completed(verdict) = outcome else {
@@ -2206,7 +2207,7 @@ fn timed_event_sampling_is_reproducible_and_replays_exact_grid_delays() {
     assert!(witness.steps.iter().all(|step| {
         step.delay
             .as_ref()
-            .is_some_and(|delay| delay.mul(&ratio(256, 1)).denominator() == &Integer::one())
+            .is_some_and(|delay| fixture_mul(delay, &ratio(256, 1)).denominator() == &fixture_integer_value(1))
     }));
 
     let system = quantized_world.system();
@@ -2607,7 +2608,7 @@ fn an_elapsed_witness_replays_over_the_window_that_starts_at_a() {
     let delays: Vec<_> = witness
         .steps
         .iter()
-        .map(|step| step.delay.clone())
+        .map(|step| step.delay.as_ref().map(FixtureCheckedCopy::fixture_copy))
         .collect();
     assert_eq!(delays, [Some(ratio(5, 1)), Some(ratio(3, 1))]);
     let system = world.system();
@@ -2683,7 +2684,7 @@ fn the_two_ms_claim_keeps_its_first_violating_behaviours() {
         let product = witness
             .steps
             .iter()
-            .fold(ratio(1, 1), |product, step| product.mul(&step.probability));
+            .fold(ratio(1, 1), |product, step| fixture_mul(&product, &step.probability));
         assert_eq!(witness.path_probability, product);
         let [request, attempt, ..] = &witness.steps[..] else {
             panic!("a request and an attempt: {:?}", witness.steps);
@@ -2913,7 +2914,7 @@ fn a_dropped_coin_rejects_its_test_at_the_undefined_position() {
     assert_eq!(witness.trace, undefined.trace);
     assert_eq!(
         witness.value,
-        WitnessValue::Undefined(undefined.evaluation.clone())
+        WitnessValue::Undefined(undefined.evaluation.copy_within(fixture_bounds(), fixture_storage()).unwrap())
     );
     let drop = witness.steps.last().expect("the drop");
     assert!(matches!(drop.transition, TransitionId::Operation(_)));
@@ -3161,10 +3162,10 @@ fn fractions_are_decided_over_the_models_behaviours() {
         StatisticalMethod::Regenerative { min_cycles: 10 },
     );
     assert_eq!(long_run.decision, Decision::Accepted);
-    let estimate = long_run.estimate.clone().expect("a ratio estimate");
-    let (low, high) = long_run.interval.clone().expect("a regenerative interval");
+    let estimate = long_run.estimate.as_ref().expect("a ratio estimate");
+    let (low, high) = long_run.interval.as_ref().expect("a regenerative interval");
     assert!(
-        low >= ratio(3, 10) && low < estimate && estimate < high,
+        !fixture_less(low, &ratio(3, 10)) && fixture_less(low, estimate) && fixture_less(estimate, high),
         "{low:?} {estimate:?} {high:?}"
     );
     assert!(long_run.tests[0].samples >= 10, "min_cycles cycles closed");
@@ -3228,7 +3229,7 @@ fn two_symmetric_servers_run_one_test() {
     }
     let verdict = completed(check_statistical(
         request(&symmetric, interchangeable()),
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     ));
     assert_eq!(verdict.basis.tests, 1);
     assert_eq!(verdict.tests.len(), 1);
@@ -3238,13 +3239,13 @@ fn two_symmetric_servers_run_one_test() {
 
     let plain = completed(check_statistical(
         request(&symmetric, Vec::new()),
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     ));
     assert_eq!(plain.basis.tests, 2);
     assert_eq!(plain.basis.alpha_per_test, ratio(1, 20));
 
     let ordinary = World::with_objects(&prob_world::service(&claim), &["a", "b"]);
-    let refusal = check_statistical(request(&ordinary, interchangeable()), &Cancel::new());
+    let refusal = check_statistical(request(&ordinary, interchangeable()), &mut crate::route::TestRoot::new().exec());
     let Err(refusal) = refusal else {
         panic!("a population not declared symmetric is refused: {refusal:?}");
     };
@@ -3286,7 +3287,7 @@ fn two_symmetric_servers_run_one_test_under_any_operation_weights() {
                 symmetry: interchangeable(),
                 timed_sampling: fsl_replay::statistical::TimedSampling::default(),
             },
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         ));
         assert_eq!(verdict.basis.tests, 1, "{workload}");
         assert_eq!(verdict.tests.len(), 1, "{workload}");
@@ -3324,7 +3325,7 @@ fn mirrored_initial_states_merge_into_two_orbits() {
                 symmetry,
                 timed_sampling: fsl_replay::statistical::TimedSampling::default(),
             },
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         ))
     };
     let merged = run(interchangeable());
@@ -3362,7 +3363,7 @@ fn another_sampler_is_refused() {
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     );
     match refusal {
         Err(StatisticalRefusal::GeneratorMismatch { supplied }) => assert_eq!(supplied, other),
@@ -3391,10 +3392,11 @@ fn a_bounded_event_closes_at_a_terminal_state() {
         u32::MAX,
     ));
     assert_eq!(verdict.decision, Decision::Rejected);
-    let estimate = verdict.estimate.clone().expect("an estimate");
+    let estimate = verdict.estimate.as_ref().expect("an estimate");
     let exact = ratio(9, 16);
     assert!(
-        estimate.sub(&exact) <= ratio(1, 10) && exact.sub(&estimate) <= ratio(1, 10),
+        !fixture_less(&ratio(1, 10), &fixture_sub(estimate, &exact))
+            && !fixture_less(&ratio(1, 10), &fixture_sub(&exact, estimate)),
         "{estimate:?}"
     );
     assert!(!verdict.witnesses.is_empty());
@@ -3465,7 +3467,7 @@ fn a_weightless_fraction_is_an_undefined_sample() {
     ));
     assert_eq!(
         verdict.witnesses[0].value,
-        WitnessValue::Undefined(undefined.evaluation.clone())
+        WitnessValue::Undefined(undefined.evaluation.copy_within(fixture_bounds(), fixture_storage()).unwrap())
     );
 }
 
@@ -3687,13 +3689,13 @@ fn a_delay_weighted_long_run_fraction_weighs_each_cycle_by_its_delays() {
             fsl_replay::statistical::Coverage::Asymptotic,
             "{name}"
         );
-        let (low, high) = verdict.interval.clone().expect("an interval");
-        let estimate = verdict.estimate.clone().expect("an estimate");
+        let (low, high) = verdict.interval.as_ref().expect("an interval");
+        let estimate = verdict.estimate.as_ref().expect("an estimate");
         assert!(
-            low < estimate && estimate < high,
+            fixture_less(low, estimate) && fixture_less(estimate, high),
             "{name}: positive half-width"
         );
-        estimates.push(estimate);
+        estimates.push(estimate.fixture_copy());
     }
     assert_eq!(estimates[0], ratio(1, 4));
     assert_eq!(estimates[1], ratio(1, 4));
@@ -3967,13 +3969,13 @@ fn a_terminating_delay_weighted_behaviour_takes_the_limit_of_its_idle_tail() {
             1,
         ));
         assert_eq!(verdict.decision, decision, "{name}");
-        let estimate = verdict.estimate.clone().expect("an estimate");
+        let estimate = verdict.estimate.as_ref().expect("an estimate");
         assert!(
-            estimate > ratio(2, 5) && estimate < ratio(3, 5),
+            fixture_less(&ratio(2, 5), estimate) && fixture_less(estimate, &ratio(3, 5)),
             "{name}: the mean of the limits 1 and 0 is near 1/2, not {estimate:?}"
         );
-        let (low, high) = verdict.interval.clone().expect("an interval");
-        let half = high.sub(&low).div(&ratio(2, 1)).expect("two");
+        let (low, high) = verdict.interval.as_ref().expect("an interval");
+        let half = fixture_mul(&fixture_sub(high, low), &ratio(1, 2));
         assert_eq!(
             half,
             ratio(1, 20),
@@ -5300,7 +5302,7 @@ fn a_timed_witness_replays_from_its_draws_and_one_changed_draw_is_parity() {
     );
     assert_eq!(delay_of(&step.draws[a]).0, taken);
     assert_eq!(*delay_of(&step.draws[a]).1, ratio(1, 1));
-    let lost = delay_of(&step.draws[b]).1.clone();
+    let lost = delay_of(&step.draws[b]).1.fixture_copy();
     assert!(lost >= ratio(2, 1) && lost < ratio(3, 1), "{lost:?}");
 
     assert_eq!(
@@ -5441,7 +5443,7 @@ fn a_timed_witness_checks_its_reward_list_at_replay() {
             "{list:?}"
         );
     }
-    let doubled = (cost.0.clone(), Value::Integer(Integer::from(2_i64)));
+    let doubled = (cost.0.clone(), Value::Integer(fixture_integer_value(2)));
     assert_eq!(
         (with_rewards(vec![doubled, units])).expect("the sampled witness is readable"),
         SampledWitnessReplay::Inconclusive(SampledParity::Draw(SampledDisagreement::Step {
@@ -5779,7 +5781,7 @@ fn a_tie_across_two_taken_steps_records_every_race_draw_on_its_first_step() {
     zero_filled[b_step].rewards = run.steps[a_step]
         .rewards
         .iter()
-        .map(|(name, _)| (name.clone(), Value::Integer(Integer::from(0_i64))))
+        .map(|(name, _)| (name.clone(), Value::Integer(fixture_integer_value(0))))
         .collect();
     let refusal = tie_replay(&world, 0, &zero_filled, &run.end).expect_err("b declares no reward");
     match refusal {
@@ -5871,7 +5873,7 @@ fn a_discrete_racer_at_q_zero_keeps_its_choice_index() {
     let drawn: Vec<_> = first
         .draws
         .iter()
-        .map(|draw| (draw.choice, delay_of(draw).1.clone()))
+        .map(|draw| (draw.choice, delay_of(draw).1.fixture_copy()))
         .collect();
     assert_eq!(
         drawn,
@@ -6028,14 +6030,14 @@ mod time_window_exact {
             return (format!("{:?}/{cause}", disposed.kind).to_lowercase(), None);
         };
         let value = if let Some(evidence) = record.exact_probabilistic.as_ref() {
-            Some(evidence.value.clone())
+            Some(evidence.value.fixture_copy())
         } else if let Some(value) = subsystem_value(&record) {
             Some(value)
         } else {
             record
                 .probabilistic_counterexample
                 .as_ref()
-                .map(|witness| ratio(1, 1).sub(witness.mass().expect("replayed path-set mass")))
+                .map(|witness| fixture_sub(&ratio(1, 1), witness.mass().expect("replayed path-set mass")))
         };
         let outcome = serde_json::to_value(
             record

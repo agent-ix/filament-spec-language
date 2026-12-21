@@ -15,7 +15,7 @@ use crate::model_settle_support::{
     allocation_refusal, assert_allocation_outcome, case, counterexample, deadlock_freedom_clause,
     envelope_at, kernel_case, replay, request, trace_subject, Case,
 };
-use filament_exact::{Cancel, CancelCause, Origin, Role};
+use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -35,6 +35,7 @@ use fsl_replay::{
     RunStats, SettlementBasis, TemporalCounterexample, TerminalValue, Truth, UndecidedCause,
     UndefinedLocus, EXPLICIT_STATE,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use ix_trace_rs::trace;
 
 use crate::counter::{subject, CONTRACT};
@@ -57,14 +58,13 @@ fn model_reconstruction_binds_subject_settings_and_native_identity_on_both_route
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut owner = crate::analyze_cli_support::output_admission_for_limits(&limits);
     let mut original = case.request();
-    original.subject.limits.normalization.work_units = 1_000_000_007;
+    original.subject.limits.normalization.declaration_records = 1_000_000_007;
     original.subject.limits.observation.document_bytes = 8_000_011;
     let input = fsl_eval::simulation::model::PackageModelInput::of_with_native_budget(
         &bare,
         &case.documents.packages,
         original.subject.limits.normalization,
-        &cancel,
-        None,
+        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
     )
     .unwrap();
     for packaged in [false, true] {
@@ -112,8 +112,10 @@ fn model_reconstruction_binds_subject_settings_and_native_identity_on_both_route
                         .insert(Setting::IdentityInputBytes.name().to_owned(), 1_000_019);
                 }
                 "normalization-conflict" => {
-                    data.stage_limits
-                        .insert(Setting::ModelWorkUnits.name().to_owned(), 1_000_000_009);
+                    data.stage_limits.insert(
+                        Setting::ModelDeclarationRecords.name().to_owned(),
+                        1_000_000_009,
+                    );
                 }
                 "observation-conflict" => {
                     data.stage_limits
@@ -131,7 +133,7 @@ fn model_reconstruction_binds_subject_settings_and_native_identity_on_both_route
                 &payload,
                 false,
                 &mut owner,
-                &cancel,
+                &mut TestRoot::with_cancel(&cancel).exec(),
             );
             match variant {
                 "genuine" => assert!(matches!(result.unwrap().settlement(), ModelTraceObservation::Reproduced { value: ModelTraceValue::Truth(false), .. }), "package={packaged}"),
@@ -1372,4 +1374,3 @@ fn source_model_replay_retains_the_original_emission_output_denial() {
     assert_eq!(limit.configured_bound(), 10);
     assert_eq!(limit.actual(), 11);
 }
-use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};

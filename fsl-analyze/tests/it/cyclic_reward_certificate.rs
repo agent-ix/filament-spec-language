@@ -5,7 +5,7 @@ use super::long_run_certificate::produce;
 use crate::long_run_support::limits;
 use crate::prob_world::{self, Model, Operation, World};
 use crate::route::TestRoot;
-use filament_exact::{Cancel, CancelCause, Rational};
+use filament_exact::Rational;
 use fsl_replay_base::test_support::prelude::*;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::analyze::{admit_expected_reward_subject, claim_binding, claim_identity};
@@ -115,14 +115,14 @@ fn geometric_rewards_include_entry_once_and_ignore_post_target_cycles() {
                 bytes
             );
             assert!(accepted(&world, &document));
-            let mut bad = read_probability_certificate(
-                &bytes, limits(), &mut TestRoot::new().exec(),
-            ).unwrap();
+            let mut bad =
+                read_probability_certificate(&bytes, limits(), &mut TestRoot::new().exec())
+                    .unwrap();
             bad.values[0].value = ratio(value + 1, 1);
             assert!(!accepted(&world, &bad));
-            let mut loose = read_probability_certificate(
-                &bytes, limits(), &mut TestRoot::new().exec(),
-            ).unwrap();
+            let mut loose =
+                read_probability_certificate(&bytes, limits(), &mut TestRoot::new().exec())
+                    .unwrap();
             loose.ranking[0].1 = 17;
             assert!(
                 accepted(&world, &loose),
@@ -279,7 +279,10 @@ fn predicate_undefined_only_after_target_is_not_evaluated() {
     )
     .unwrap();
     let root = TestRoot::new();
-    let exec = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(root.exec(), u64::MAX);
+    let exec = fsl_analyze::exact_probabilistic::ItemExec::new(
+        root.exec(),
+        limits().state_edge_visits,
+    );
     assert!(matches!(
         admit_expected_reward_subject(
             &system,
@@ -448,14 +451,14 @@ fn fallback_retains_the_same_cumulative_storage_quota() {
         &mut crate::route::TestRoot::new().exec(),
     )
     .unwrap();
-    let root = TestRoot::new();
-    let exec = fsl_analyze::exact_probabilistic::ItemExec::new(
-        root.exec(),
-        limits().state_edge_visits,
-    );
     let direct = |bytes| {
         let mut cap = limits();
         cap.storage_bytes = bytes;
+        let root = TestRoot::new();
+        let exec = fsl_analyze::exact_probabilistic::ItemExec::new(
+            root.exec(),
+            cap.state_edge_visits,
+        );
         fsl_analyze::analyze::admit_cyclic_eventual_subject(
             &system,
             world.claim("Cost"),
@@ -463,6 +466,14 @@ fn fallback_retains_the_same_cumulative_storage_quota() {
             &Cancel::new(),
             &exec,
         )
+    };
+    let admit = |cap: ProbabilityDocumentLimits| {
+        let root = TestRoot::new();
+        let exec = fsl_analyze::exact_probabilistic::ItemExec::new(
+            root.exec(),
+            cap.state_edge_visits,
+        );
+        admit_expected_reward_subject(&system, world.claim("Cost"), cap, &Cancel::new(), &exec)
     };
     let (mut low, mut high) = (0, limits().storage_bytes);
     assert!(direct(high).is_ok());
@@ -479,7 +490,7 @@ fn fallback_retains_the_same_cumulative_storage_quota() {
     cap.storage_bytes = low;
     assert!(
         matches!(
-            admit_expected_reward_subject(&system, world.claim("Cost"), cap, &Cancel::new(), &exec),
+            admit(cap),
             Err(ProbabilityDocumentError::Limit {
                 limit: fsl_replay::ProbabilityDocumentLimit::StorageBytes,
                 ..
@@ -487,14 +498,7 @@ fn fallback_retains_the_same_cumulative_storage_quota() {
         ),
         "failed legacy attempt must consume the same quota as the stopped fallback"
     );
-    assert!(admit_expected_reward_subject(
-        &system,
-        world.claim("Cost"),
-        limits(),
-        &Cancel::new(),
-        &exec
-    )
-    .is_ok());
+    assert!(admit(limits()).is_ok());
 }
 /// The Kernel world checks only function bodies under `Kernel`: the same
 /// possibly-zero `mod` written directly in the declared `probabilistic`
@@ -729,9 +733,8 @@ fn acyclic_scheduler_rewards_check_every_value_and_height_before_certifying() {
         .expect("one further send costs exactly one")
         .state
         .clone();
-    let mut wrong = read_probability_certificate(
-        &bytes, limits(), &mut TestRoot::new().exec(),
-    ).unwrap();
+    let mut wrong =
+        read_probability_certificate(&bytes, limits(), &mut TestRoot::new().exec()).unwrap();
     for row in &mut wrong.values {
         if row.state == next {
             row.value = ratio(1, 2);
