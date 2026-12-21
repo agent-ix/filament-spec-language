@@ -2103,6 +2103,7 @@ fn through_the_wire<T>(
     use_input: impl FnOnce(crate::simulation::model::ModelCheckInput<'_>) -> T,
 ) -> T {
     with_bare(world, |bare| {
+        let (bounds, storage) = crate::test_support::context();
         let input = crate::simulation::model::PackageModelInput::of_bounded(
             bare,
             world.packages(),
