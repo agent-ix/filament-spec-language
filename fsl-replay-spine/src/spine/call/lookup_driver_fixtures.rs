@@ -76,7 +76,7 @@ pub(crate) fn lookup_driver_context(
     use filament_semantic_value::object_closure::ObjectClosure;
     use fsl_semantics::model::dispatch::GeneralizationClosure;
     use fsl_semantics::model::population::{
-        admit_binding, AdmissionMeter, AdmissionOutcome, PopulationAdmissionLimits,
+        admit_binding_bounded, BoundedAdmissionOutcome, PopulationAdmissionLimits,
         PopulationDocument, PopulationMember,
     };
 
@@ -145,17 +145,17 @@ pub(crate) fn lookup_driver_context(
             field_values: Vec::new(),
         }],
     };
-    let mut meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
-    let AdmissionOutcome::Admitted(binding) = admit_binding(
+    let BoundedAdmissionOutcome::Admitted(binding) = admit_binding_bounded(
         view,
         &document,
         &population_key,
         GeneralizationClosure::Closed,
         Some(1),
-        &mut meter,
+        &PopulationAdmissionLimits::UNLIMITED,
         &bounds,
         &storage,
-    ) else {
+    )
+    .expect("the fixture population admission stays within bounds") else {
         panic!("the lookup driver population admits");
     };
     let universe = view
