@@ -309,14 +309,14 @@ fn a_timestamped_listing_out_of_stamp_order_is_evaluated_in_canonical_order() {
     assert_eq!(window_report(&shuffled), window_report(&in_order));
 }
 
-/// Row 6: `Reach` settled over A keeps its result when a sibling run of the
-/// same clause under a zero work budget stops `Incomplete` with no truth.
+/// Row 6: `Reach` settled over A keeps its result when a value-limited sibling
+/// run of the same clause stops without truth.
 #[trace("TC-144", "FR-052-AC-11")]
 #[test]
-fn an_over_budget_sibling_stops_incomplete_and_the_settled_one_is_unchanged() {
+fn a_value_limited_sibling_stops_incomplete_and_the_settled_one_is_unchanged() {
     let alone = report(finite(Unit::OwnerReach, "Reach", &[0, 1, 2]));
     let mut starved = finite(Unit::OwnerReach, "Reach", &[0, 1, 2]);
-    starved.accounting = fsl_replay_spine::spine::default_accounting(0);
+    starved.accounting.integer_bits = 0;
     let starved = report(starved);
     let alongside = report(finite(Unit::OwnerReach, "Reach", &[0, 1, 2]));
 

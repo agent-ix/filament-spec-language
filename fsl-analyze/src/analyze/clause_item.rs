@@ -506,7 +506,7 @@ impl<'a> ClauseSubject<'a> {
         &self,
         _timed: Option<fsl_replay::TimedReplay>,
         bounds: &filament_exact::Bounds,
-        storage: &fsl_eval::StorageBudget,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal> {
         let name = clause_name(self.node, bounds, storage).map_err(clause_refusal)?;
         trace_replay_data(
@@ -1372,7 +1372,7 @@ fn retained_replay_envelope<'p>(
 pub(super) fn clause_name(
     node: &CheckedTemporalClauseNode,
     bounds: &filament_exact::Bounds,
-    storage: &fsl_eval::StorageBudget,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<QualifiedName, ClauseItemRefusal> {
     let segment = Identifier::construct(node.clause().name().to_owned(), bounds, storage)
         .map_err(|stop| match stop {
@@ -1437,7 +1437,7 @@ impl<'a> PackageClauseSubject<'a> {
         claim: &OccurrenceKey,
         run: ClauseExplorationLimits,
         bounds: &filament_exact::Bounds,
-        storage: &fsl_eval::StorageBudget,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, ClauseItemRefusal> {
         Self::new_with_invocation(
             super::PackageItemInputs {
@@ -1465,7 +1465,7 @@ impl<'a> PackageClauseSubject<'a> {
         claim: &OccurrenceKey,
         run: ClauseExplorationLimits,
         bounds: &filament_exact::Bounds,
-        storage: &fsl_eval::StorageBudget,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, ClauseItemRefusal> {
         let super::PackageItemInputs {
             input: package,
@@ -1939,7 +1939,7 @@ impl<'a> PackageClauseSubject<'a> {
         &self,
         timed: Option<fsl_replay::TimedReplay>,
         bounds: &filament_exact::Bounds,
-        storage: &fsl_eval::StorageBudget,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal> {
         let name = named(self.source_clause.name(), bounds, storage).map_err(clause_refusal)?;
         let backend = if timed.is_some() {
@@ -2523,7 +2523,7 @@ impl<'a> PackageProtocolWork<'a> {
 fn named(
     name: &str,
     bounds: &filament_exact::Bounds,
-    storage: &fsl_eval::StorageBudget,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<QualifiedName, ClauseItemRefusal> {
     let segment = Identifier::construct(name.to_owned(), bounds, storage).map_err(|stop| match stop {
         filament_exact::Stop::Semantic(filament_exact::SemanticStop::InvalidIdentifier) => {

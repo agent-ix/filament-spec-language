@@ -23,7 +23,7 @@ use fsl_analyze::analyze::Engine;
 use fsl_analyze::provider::{HybridAnswer, HybridProvider, HybridSolveRequest, HybridVerdict};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::settle::replay_result_function_json;
-use fsl_replay::{ExactReplay, HybridVisits};
+use fsl_replay::{ExactReplay, HybridReplayBounds};
 use fsl_semantics::check::ModeIndex;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -1594,14 +1594,11 @@ fn package_hybrid_reproduces_undefined_evaluation_at_an_ambiguous_transition() {
             answering("hybrid-fixture", move |request| {
                 let mut trace = point_counterexample().trace;
                 trace.jumps[0].transition = 1;
-                let root = crate::route::TestRoot::new();
-                let mut exec = root.exec();
-                let ExactReplay::Reproduced(found) = fsl_replay::exact_replay_for(
-                    request.input,
-                    &trace,
-                    &HybridVisits::new(&mut exec, 1_000_000),
-                )
-                .expect("replay runs through the second transition") else {
+                let bounds = HybridReplayBounds::new(1_000_000, filament_exact::Cancel::new());
+                let ExactReplay::Reproduced(found) =
+                    fsl_replay::exact_replay_for(request.input, &trace, &bounds)
+                        .expect("replay runs through the second transition")
+                else {
                     panic!("the guard divides by zero at the jump")
                 };
                 let HybridCounterexampleKind::UndefinedEvaluation {
@@ -1873,6 +1870,7 @@ fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
     use fsl_replay::settle::hybrid::{settle_hybrid_answer, HybridTerminalRefusal};
+    use fsl_replay::{HybridBounds, HybridCheckBounds, HybridCheckLimits, HybridReplayBounds};
     use fsl_replay_base::proof_result::transfer_context::TransferOwner;
 
     let package =
@@ -1900,6 +1898,20 @@ fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
     let index = fsl_foundation::RequestIndex::new(7);
     let backend = fsl_foundation::BackendId::new("hybrid-original-owner");
     let selected = occurrence("SlowEnough");
+    let check_bounds = HybridCheckBounds::new(
+        HybridCheckLimits {
+            max_boxes: u64::MAX,
+            max_constraints: u64::MAX,
+            max_witnesses: u64::MAX,
+            max_coefficient_bits: u64::MAX,
+        },
+        filament_exact::Cancel::new(),
+    );
+    let replay_bounds = HybridReplayBounds::new(u64::MAX, filament_exact::Cancel::new());
+    let bounds = HybridBounds {
+        replay: &replay_bounds,
+        check: &check_bounds,
+    };
     let mut output = OutputAdmission::new(OutputAdmissionLimits {
         work_units: 64,
         output_bytes: 1_000_000,
@@ -1907,7 +1919,6 @@ fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
     output
         .admit_work(7)
         .expect("earlier original invocation work");
-    let mut meter = HybridReplayMeter::new(10_000);
     let (terminal, counterexample, certificate) = settle_hybrid_answer(
         index,
         backend.clone(),
@@ -1916,7 +1927,7 @@ fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
         proof(),
         None,
         fsl_route::ProviderParty::FirstParty,
-        &mut meter,
+        bounds,
         &mut output,
     )
     .expect("funded native provider holding");
@@ -1944,7 +1955,6 @@ fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
     denied
         .admit_work(8)
         .expect("original invocation already spent its work");
-    let mut meter = HybridReplayMeter::new(10_000);
     let refusal = settle_hybrid_answer(
         index,
         backend.clone(),
@@ -1953,7 +1963,7 @@ fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
         proof(),
         None,
         fsl_route::ProviderParty::FirstParty,
-        &mut meter,
+        bounds,
         &mut denied,
     )
     .expect_err("first unpaid original context work");
@@ -1981,7 +1991,11 @@ fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
         work_units: 0,
         output_bytes: 0,
     });
-    let mut stopped_meter = HybridReplayMeter::new(0);
+    let stopped_replay_bounds = HybridReplayBounds::new(0, filament_exact::Cancel::new());
+    let stopped_bounds = HybridBounds {
+        replay: &stopped_replay_bounds,
+        check: &check_bounds,
+    };
     let (stopped, counterexample, _) = settle_hybrid_answer(
         index,
         backend.clone(),
@@ -1990,7 +2004,7 @@ fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
         HybridVerdict::Refuted(Box::new(point_counterexample())),
         None,
         fsl_route::ProviderParty::FirstParty,
-        &mut stopped_meter,
+        stopped_bounds,
         &mut stopped_output,
     )
     .expect("original native work stop remains nondecisive");
@@ -2000,12 +2014,8 @@ fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
     ));
     assert!(counterexample.is_none() && stopped.transfer_context().is_none());
     assert_eq!(
-        (
-            stopped_output.work_units(),
-            stopped_output.output_bytes(),
-            stopped_meter.consumed()
-        ),
-        (0, 0, 0)
+        (stopped_output.work_units(), stopped_output.output_bytes(),),
+        (0, 0)
     );
 
     let foreign = crate::counter::package_from_text(
@@ -2018,7 +2028,6 @@ fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
         work_units: 0,
         output_bytes: 0,
     });
-    let mut foreign_meter = HybridReplayMeter::new(0);
     assert!(matches!(
         settle_hybrid_answer(
             index,
@@ -2028,18 +2037,14 @@ fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
             proof(),
             None,
             fsl_route::ProviderParty::FirstParty,
-            &mut foreign_meter,
+            bounds,
             &mut foreign_output
         ),
         Err(HybridTerminalRefusal::ForeignClaim(_))
     ));
     assert_eq!(
-        (
-            foreign_output.work_units(),
-            foreign_output.output_bytes(),
-            foreign_meter.consumed()
-        ),
-        (0, 0, 0)
+        (foreign_output.work_units(), foreign_output.output_bytes(),),
+        (0, 0)
     );
 }
 
@@ -2627,13 +2632,12 @@ fn a_trace_cut_by_end_replays_to_its_bad_prefix() {
                     counterexample.trace.end.is_some(),
                     "end survives wire read-back"
                 );
-                let root = crate::route::TestRoot::new();
-                let mut exec = root.exec();
+                let bounds = HybridReplayBounds::new(1_000_000, filament_exact::Cancel::new());
                 let replay = fsl_replay::exact_replay(
                     request.input.source_graph().unwrap(),
                     request.input.claim(),
                     &counterexample.trace,
-                    &HybridVisits::new(&mut exec, 1_000_000),
+                    &bounds,
                 );
                 let bad_prefix = counterexample
                     .trace
@@ -2675,7 +2679,7 @@ fn a_trace_cut_by_end_replays_to_its_bad_prefix() {
 #[trace("TC-3035", "FR-750-AC-9")]
 fn an_undefined_evaluation_counterexample_reads_back() {
     use fsl_replay::{
-        ExactInterval, ExactReplay, HybridTrace, HybridVisits, TraceBefore, TraceState,
+        ExactInterval, ExactReplay, HybridReplayBounds, HybridTrace, TraceBefore, TraceState,
     };
 
     let unit = "language \"ix:native\" edition \"1-draft\";\n\
@@ -2715,7 +2719,7 @@ fn an_undefined_evaluation_counterexample_reads_back() {
             request.input.source_graph().unwrap(),
             request.input.claim(),
             &trace,
-            &mut HybridReplayMeter::new(1_000_000),
+            &HybridReplayBounds::new(1_000_000, filament_exact::Cancel::new()),
         )
         .expect("the point trace replays exactly") else {
             panic!("the trace reaches the irrational undefined instant");
@@ -3871,7 +3875,7 @@ fn a_provider_entry_is_settled_by_the_reproduced_infimum() {
                 request.input.source_graph().unwrap(),
                 request.input.claim(),
                 &shuttle_lasso_trace(),
-                &mut HybridReplayMeter::new(1_000_000),
+                &HybridReplayBounds::new(1_000_000, filament_exact::Cancel::new()),
             )
             .expect("the point lasso replays exactly") else {
                 panic!("the capture is out of range for some activation instant");

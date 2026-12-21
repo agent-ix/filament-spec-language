@@ -41,7 +41,7 @@ pub(super) fn undecided(
 pub(super) fn single_existential_item(
     mut reports: Vec<GraphReport>,
     bounds: &filament_exact::Bounds,
-    storage: &fsl_eval::StorageBudget,
+    storage: &filament_exact::StorageBudget,
 ) -> EngineReport {
     let records: Vec<_> = reports.iter().map(|report| &report.record).collect();
     let chosen = match decisive(&records, bounds, storage) {

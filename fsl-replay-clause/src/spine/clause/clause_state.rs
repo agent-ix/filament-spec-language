@@ -2993,7 +2993,12 @@ mod tests {
             "fixture",
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
-        declarations.types = TypeEnvironment::new(
+        let bounds = fsl_replay_spine::route::test_bounds();
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            1 << 24,
+        );
+        declarations.types = TypeEnvironment::bounded(
             [CompositeDeclaration::new(
                 fsl_replay_base::test_support::fixture_node(8),
                 "CaptureFixture",
@@ -3004,6 +3009,9 @@ mod tests {
                 )]),
             )],
             [],
+            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+            &bounds,
+            &storage,
         )
         .expect("the capture fixture type admits");
         fsl_package::CheckedPackage::link(
@@ -3048,11 +3056,25 @@ mod tests {
         let bounds = fsl_replay_spine::route::test_bounds();
         let ctx =
             fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-        let variant = VariantId::new(fsl_replay_base::test_support::fixture_node(7), "busy")
-            .expect("a variant has a name");
+        let variant = VariantId::construct(
+            fsl_replay_base::test_support::fixture_node(7),
+            "busy".to_owned(),
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .expect("a variant has a name");
+        let enum_member = EnumMember::construct(variant, 1, ctx.bounds(), ctx.builder())
+            .expect("the enum member is admitted");
+        let decimal = Decimal::from_coefficient(
+            Integer::from(-1250_i64),
+            2,
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .expect("the decimal is admitted");
         let values = [
-            Value::Enum(EnumMember::new(variant, 1)),
-            Value::Decimal(Decimal::new(Integer::from(-1250_i64), 2)),
+            Value::Enum(enum_member),
+            Value::Decimal(decimal),
             Value::Timestamp(
                 Timestamp::from_canonical_text("1700000000000000123", ctx.bounds(), ctx.builder())
                     .expect("canonical"),

@@ -29,7 +29,7 @@ use super::clause_item::{clause_name, ReplayInputs, ReplayShape, CLAUSE_TRANSCRI
 use super::items::{admission, BROKEN, CLAUSE_FAMILY, NOT_YET};
 use super::timed_item::{certificate_simulation, subject_refusal, timed_model};
 use super::{
-    AnalyzeItem, AnalyzeLimits, EngineReport, Refusal, SourceProvision, SubjectBinding,
+    AnalyzeItem, AnalyzeLimits, ClauseItemRefusal, EngineReport, Refusal, SourceProvision, SubjectBinding,
     TemporalItem,
 };
 use crate::model_check::digital::{
@@ -139,9 +139,9 @@ pub(super) fn digital_clause_item<'a>(
                     };
                     let outcome = match check_digital_with_search(
                         &request,
-                        cancel,
                         limits.effective_model_check_search(),
                         Some(&mut accounting),
+                        &mut exec,
                     ) {
                         Ok(outcome) => outcome,
                         Err(refusal) => {
@@ -169,9 +169,20 @@ pub(super) fn digital_clause_item<'a>(
                     };
                     // The closure checker reads no digital-clock product: the
                     // proof settles `uncertified` with no certificate (FR-625).
-                    let Some(subject) =
-                        super::checked_subject(&simulation(), form.proof_bounds.clone())
-                    else {
+                    let proof_bounds = match form
+                        .proof_bounds
+                        .iter()
+                        .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+                        .collect::<Result<Vec<_>, _>>()
+                    {
+                        Ok(bounds) => bounds,
+                        Err(stop) => {
+                            return Ok(EngineReport::Refused(
+                                super::items::kernel_stop_refusal(stop),
+                            ));
+                        }
+                    };
+                    let Some(subject) = super::checked_subject(&simulation(), proof_bounds) else {
                         return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                     };
                     let claim = fsl_replay::node_occurrence(node);

@@ -27,8 +27,7 @@ pub(super) fn refute(
         return None;
     }
     let (_, _, start) = single_initial(&product.initial)?;
-    let mut context = exec.ctx_mut();
-    let mut cx = proof_document::Cx::new(request.document_limits, request.cancel, &mut context);
+    let mut cx = proof_document::Cx::new(request.document_limits, request.cancel, exec);
     if let Err(error) = cx.charge(
         product
             .states
