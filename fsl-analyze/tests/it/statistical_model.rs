@@ -30,7 +30,7 @@ use fsl_foundation::diagnostic::Code;
 use fsl_replay::settle::{settle_statistical, settle_statistical_refusal};
 use fsl_replay::statistical::SubjectLimits;
 use fsl_replay::statistical::{
-    replay_sampled_witness, Decision, MeasureHorizon, MeasureValue, SampledParity, SampledWitnessReplay,
+    replay_sampled_witness, Decision, MeasureValue, SampledParity, SampledWitnessReplay,
     StatisticalConfidence, StatisticalLimit, StatisticalLimits, StatisticalMethod,
     StatisticalOutcome, StatisticalRefusal, StatisticalStop, StatisticalUnsupported,
     StatisticalVerdict, WitnessReplay, WitnessValue,
@@ -49,6 +49,7 @@ use serde_json::json;
 
 use crate::analyze_cli_support::{analyze as analyze_source, request_over, Workspace};
 use crate::prob_world::{self, World};
+use crate::statistical_witness_support::{copy_provenance, copy_witness, copy_witness_with_system};
 
 fn assert_incomplete_terminal_fields(actual: &TerminalValue, expected: &TerminalValue) {
     match (actual.incomplete_cause(), expected.incomplete_cause()) {
@@ -204,66 +205,6 @@ fn numbers() -> Numbers<'static> {
 fn held(value: Rational) -> StorageBox<Rational> {
     StorageBox::admitted(value, fixture_bounds(), fixture_storage())
         .expect("the fixture's exact scalar is admitted")
-}
-
-fn copy_witness(
-    witness: &fsl_replay::statistical::SampledWitness,
-) -> fsl_replay::statistical::SampledWitness {
-    fsl_replay::statistical::SampledWitness {
-        test: witness.test,
-        trace: witness.trace,
-        steps: witness.steps.clone(),
-        end: witness.end.clone(),
-        path_probability: witness.path_probability.fixture_copy(),
-        value: match &witness.value {
-            WitnessValue::Event(value) => WitnessValue::Event(*value),
-            WitnessValue::Fraction(value) => WitnessValue::Fraction(value.fixture_copy()),
-            WitnessValue::Measure(MeasureValue::Value(value)) => {
-                WitnessValue::Measure(MeasureValue::Value(value.fixture_copy()))
-            }
-            WitnessValue::Measure(MeasureValue::Censored { horizon }) => {
-                WitnessValue::Measure(MeasureValue::Censored {
-                    horizon: horizon.as_ref().map(|horizon| match horizon {
-                        MeasureHorizon::Steps(steps) => MeasureHorizon::Steps(*steps),
-                        MeasureHorizon::Time { value, unit } => MeasureHorizon::Time {
-                            value: value.fixture_copy(),
-                            unit: unit.clone(),
-                        },
-                    }),
-                })
-            }
-            WitnessValue::Undefined(evaluation) => WitnessValue::Undefined(
-                evaluation
-                    .copy_within(fixture_bounds(), fixture_storage())
-                    .expect("the fixture undefined evaluation fits"),
-            ),
-        },
-        wire: witness.wire.clone(),
-    }
-}
-
-fn copy_provenance(
-    provenance: &fsl_replay::statistical::StatisticalProvenance,
-) -> fsl_replay::statistical::StatisticalProvenance {
-    use fsl_replay_base::statistical::verdict::TestProvenance;
-    fsl_replay::statistical::StatisticalProvenance {
-        seed: provenance.seed,
-        sampler: provenance.sampler.clone(),
-        timed_horizon: provenance.timed_horizon.as_ref().map(FixtureCheckedCopy::fixture_copy),
-        delay_grid_bits: provenance.delay_grid_bits,
-        max_sample_steps: provenance.max_sample_steps,
-        tests: provenance.tests.iter().map(|test| TestProvenance {
-            index: test.index,
-            initial: test.initial,
-            binding: test.binding.clone(),
-            reference: test.reference.as_ref().map(|reference| {
-                reference.checked_copy(fixture_bounds(), fixture_storage())
-                    .expect("the fixture's test reference copies")
-            }),
-            binding_wire: test.binding_wire.clone(),
-            traces: test.traces,
-        }).collect(),
-    }
 }
 
 fn sampler() -> DefinitionRef {
@@ -6391,7 +6332,7 @@ mod time_window_exact {
             Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
         ));
         let mut forged = fsl_replay::ProbabilityUndefinedWitness {
-            path: crate::state_probabilistic_replay::copy_witness_with_system(&world.system(), &undefined.path),
+            path: copy_witness_with_system(&world.system(), &undefined.path),
             evaluation: undefined.evaluation.copy_within(fixture_bounds(), fixture_storage())
                 .expect("the undefined evaluation copies"),
             product_state: undefined.product_state.clone(),

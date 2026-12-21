@@ -488,6 +488,7 @@ fn package_hyper_fairness_refuses_an_unfair_replayed_loop() {
     use fsl_replay::{
         HyperOutcome, ModelCheckLimits, ModelTraceObservation, ModelTraceRefusal, ReplayRefusal,
     };
+    use fsl_replay_base::test_support::fixture_origin;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
     let clause = |fairness: &str| {
@@ -518,6 +519,8 @@ fn package_hyper_fairness_refuses_an_unfair_replayed_loop() {
         0,
     );
     let mut simulation = free.subject().simulation;
+    let root = crate::route::TestRoot::with_cancel(&cancel);
+    let mut exec = root.exec();
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(&bytes, simulation.packages, limits)
         .expect("package admits");
@@ -530,7 +533,10 @@ fn package_hyper_fairness_refuses_an_unfair_replayed_loop() {
     .expect("identity join");
     let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json")))
         .ok()
-        .map(|bytes| ReadEqualityRows::read(&bytes, &admitted).expect("equality join"));
+        .map(|bytes| {
+            ReadEqualityRows::read(&bytes, &admitted, root.bounds(), exec.builder())
+                .expect("equality join")
+        });
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
@@ -543,19 +549,22 @@ fn package_hyper_fairness_refuses_an_unfair_replayed_loop() {
     let row = bare.claim_name("Returns").expect("named claim");
     let mut request = free.replay_request(&cancel);
     request.subject.claim = filament_semantic_value::provenance::OccurrenceKey::new(
-        bare.node_key(&row.declaration).expect("claim key"),
-        filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence.ordinal),
+        bare.node_key(&row.declaration, root.bounds(), exec.builder())
+            .expect("bounded claim key")
+            .expect("claim key"),
+        fixture_origin("claim", row.occurrence.ordinal),
     );
     let input = PackageModelInput::of(
         &bare,
         simulation.packages,
         ModelNormalizationLimits::default(),
+        &mut budget,
     )
     .expect("package model");
     simulation.input = input.input();
     request.subject.subjects =
         vec![fsl_replay::checked_subject(&simulation, vec![]).expect("checked package owner")];
-    match fsl_replay::replay_hyper_trace_tuple(&request, &counterexample) {
+    match fsl_replay::replay_hyper_trace_tuple(&request, &counterexample, &mut exec) {
         Err(ReplayRefusal::ModelTrace(refusal)) => assert_eq!(
             *refusal,
             ModelTraceRefusal::HyperUnfair {

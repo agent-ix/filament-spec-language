@@ -32,6 +32,7 @@ use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::SubjectSystem;
 use fsl_foundation::SourceIdentity;
 use fsl_package::{CheckedPackage, ClockConfiguration, TemporalClockSelection};
+use fsl_replay_base::test_support::prelude::FixtureNumberExt;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
@@ -39,6 +40,7 @@ use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use serde_json::{json, Value as Json};
 
 use crate::shared_world::{self, ModelDocuments, OperationClauses, UnitSource};
+use crate::route::TestRoot;
 
 pub(crate) const PACKAGE: &str = "test/fill";
 
@@ -774,7 +776,8 @@ pub(crate) fn source_memory(package: &CheckedPackage, protocol: &str) -> Resolve
 /// The concrete system of `subject` under `Sc`: its steps and post-state keys
 /// are the concrete ones a counterexample carries (FR-205-AC-13).
 pub(crate) fn concrete_sc_system<'a>(subject: &ProtocolSubject<'a>) -> ProtocolSystem<'a, Sc> {
-    let mut exec = crate::route::TestRoot::new().exec();
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let model = ModelSystem::new(
         subject.model.simulation.clone(),
         &mut exec,
@@ -794,8 +797,9 @@ pub(crate) fn v(state: &ModelSimState, object: &str) -> i64 {
     match state.state().populations[&key("cells")][object]
         .fields
         .get(&key("Cell/v"))
+        .map(|value| &**value)
     {
-        Some(Value::Integer(value)) => value.to_string().parse().expect("a small value"),
+        Some(Value::Integer(value)) => value.fixture_to_string().parse().expect("a small value"),
         other => panic!("{object}.v is not an integer: {other:?}"),
     }
 }
@@ -839,11 +843,12 @@ pub(crate) fn class_of<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     state: &ProtocolState<M>,
 ) -> TerminalClass {
-    let mut exec = crate::route::TestRoot::new().exec();
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let (expansion, cut) = system
         .successors_bounded(state, &mut exec)
         .expect("the state expands");
-    SubjectSystem::terminal_class(system, state, &expansion, cut).expect("a class")
+    SubjectSystem::terminal_class(system, state, &expansion, cut, &mut exec).expect("a class")
 }
 
 /// A memory model whose protocol systems `fsl-eval` explores with
@@ -861,8 +866,9 @@ macro_rules! explored {
                 system: &ProtocolSystem<'_, Self>,
                 worker_limit: NonZeroUsize,
             ) -> Reachable<Self> {
+                let root = TestRoot::new();
                 system
-                    .reachable(worker_limit, fsl_eval::simulation::ExplorationLimits::default().max_states)
+                    .reachable(worker_limit, fsl_eval::simulation::ExplorationLimits::default().max_states, &|| root.exec())
                     .expect("the reachable states")
             }
         }
@@ -888,13 +894,14 @@ pub(crate) fn reachable_with_workers<M: Explored>(
     worker_limit: NonZeroUsize,
 ) -> (Vec<Reached<M>>, usize) {
     let reached = M::reach(system, worker_limit);
+    let root = TestRoot::new();
     let states = reached
         .states
         .iter()
         .enumerate()
         .map(|(index, node)| Reached {
             state: reached
-                .state_at(system, index)
+                .state_at(system, index, &root.exec())
                 .expect("the retained protocol path replays"),
             key: node.key.clone(),
             steps: node.steps.clone(),

@@ -2,8 +2,7 @@
 //! FR-143 (TC-548): the liveness half of a refinement, checked under the
 //! abstract fairness `F_A` on the product the safety half retains.
 
-
-use filament_exact::{Cancel, CancelCause};
+use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
@@ -16,15 +15,15 @@ use fsl_replay::{
     RefinementTraceSettlement, SafetyOutcome, Taken, TemporalCounterexample, UndecidedCause,
 };
 use fsl_replay_base::refinement::vocabulary::AbstractClass;
+use fsl_replay_base::test_support::prelude::FixtureCheckedCopy;
 use ix_trace_rs::trace;
 
 use crate::refinement_aux::{
     halting_refinement, hidden_register_history, pair_refinement, probe_contracts,
     probe_refinement, Shape as AuxShape, Unit, World as AuxWorld, NEVER,
-    UNLIMITED as AUX_UNLIMITED,
 };
 use crate::refinement_fixture::{
-    cas_refines_counter, divergence_refinement, key, mutated, World, CAS, UNLIMITED,
+    cas_refines_counter, divergence_refinement, key, mutated, World, CAS,
 };
 use crate::refinement_liveness_support::{
     assert_reproduced, check_aux, hidden_tick_refinement, holds, lasso, replayed, run,
@@ -34,7 +33,7 @@ use crate::refinement_liveness_support::{
 fn check(world: &World) -> RefinementOutcome {
     run(
         &world.refinement(),
-        world.concrete_request(UNLIMITED),
+        world.concrete_request(),
         world.package(),
         vec![world.abstract_initial()],
     )
@@ -131,13 +130,13 @@ fn refinement_safety_and_liveness_spill_preserves_outcome() {
     let world = World::new(&cas_refines_counter());
     let exact = run(
         &world.refinement(),
-        world.concrete_request(UNLIMITED),
+        world.concrete_request(),
         world.package(),
         vec![world.abstract_initial()],
     );
     let spilled = run_with_spill(
         &world.refinement(),
-        world.concrete_request(UNLIMITED),
+        world.concrete_request(),
         world.package(),
         vec![world.abstract_initial()],
         Some(1024),
@@ -193,7 +192,7 @@ fn refinement_safety_and_liveness_spill_preserves_outcome() {
     let fingerprinted = |ceiling| {
         let result = run_with_spill(
             &world.refinement(),
-            world.concrete_request(UNLIMITED),
+            world.concrete_request(),
             world.package(),
             vec![world.abstract_initial()],
             ceiling,
@@ -449,7 +448,7 @@ fn cx2_requires_one_candidate_run_to_satisfy_all_fairness_constraints() {
         .find(|constraint| constraint.operation().name() == "fire1")
         .cloned()
         .expect("the fire1 constraint");
-    let mut renamed = counterexample.clone();
+    let mut renamed = counterexample.fixture_copy();
     renamed.refinement = Some(RefinementFailure::HiddenUnfair { constraint: fire1 });
     assert!(
         !matches!(
@@ -661,7 +660,7 @@ fn the_lasso_names_the_initial_state_it_starts_from() {
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(AUX_UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -670,7 +669,6 @@ fn the_lasso_names_the_initial_state_it_starts_from() {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
         &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the refinement is checked");
@@ -693,7 +691,7 @@ fn peeker_run(limits: ModelCheckLimits, cancel: &Cancel) -> RefinementOutcome {
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(AUX_UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -702,7 +700,6 @@ fn peeker_run(limits: ModelCheckLimits, cancel: &Cancel) -> RefinementOutcome {
             limits,
             retained: None,
         },
-        cancel,
         &mut crate::route::TestRoot::with_cancel(cancel).exec(),
     )
     .expect("the refinement is checked")

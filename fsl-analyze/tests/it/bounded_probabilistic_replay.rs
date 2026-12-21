@@ -12,7 +12,8 @@ use fsl_replay::{
     ProbabilityWitnessError, ProbabilityWitnessReplay, TerminalValue,
 };
 use fsl_replay_base::test_support::prelude::*;
-use super::state_probabilistic_replay::{copy_step, copy_witness, copy_witness_with_system};
+use super::state_probabilistic_replay::copy_witness;
+use crate::statistical_witness_support::{copy_step, copy_witness_with_system};
 use ix_trace_rs::trace;
 
 const CLAIMS: &str = "
