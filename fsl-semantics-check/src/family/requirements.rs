@@ -388,10 +388,11 @@ pub fn classify_extent(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<ClaimExtent, ClassifyFailure> {
-    let rooted: Vec<(NodeKey, Vec<u32>, &ValueType)> = roots
-        .iter()
-        .map(|(node, value_type)| (node.clone(), Vec::new(), *value_type))
-        .collect();
+    let mut rooted = Vec::with_capacity(roots.len());
+    for (node, value_type) in roots {
+        bounds.poll().map_err(ClassifyFailure::Stopped)?;
+        rooted.push((node.clone(), Vec::new(), *value_type));
+    }
     classify_extent_at(&rooted, types, position_limit, bounds, storage)
 }
 
@@ -435,8 +436,26 @@ pub fn classify_unbounded_populations_with(
         right: &filament_checked::key::DeclarationKey,
         bounds: &Bounds,
     ) -> Result<std::cmp::Ordering, Stop> {
-        bounds.poll()?;
-        Ok((&left.package, &left.node).cmp(&(&right.package, &right.node)))
+        fn text_order(
+            left: &str,
+            right: &str,
+            bounds: &Bounds,
+        ) -> Result<std::cmp::Ordering, Stop> {
+            for (left, right) in left.bytes().zip(right.bytes()) {
+                bounds.poll()?;
+                let order = left.cmp(&right);
+                if order != std::cmp::Ordering::Equal {
+                    return Ok(order);
+                }
+            }
+            bounds.poll()?;
+            Ok(left.len().cmp(&right.len()))
+        }
+        let package = text_order(&left.package, &right.package, bounds)?;
+        if package != std::cmp::Ordering::Equal {
+            return Ok(package);
+        }
+        text_order(&left.node, &right.node, bounds)
     }
     bounds.poll()?;
     if populations.is_empty() {
@@ -500,9 +519,14 @@ pub fn classify_extent_at(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<ClaimExtent, ClassifyFailure> {
-    let types_only: Vec<&ValueType> = roots.iter().map(|(_, _, value_type)| *value_type).collect();
+    let mut types_only = Vec::with_capacity(roots.len());
+    for (_, _, value_type) in roots {
+        bounds.poll().map_err(ClassifyFailure::Stopped)?;
+        types_only.push(*value_type);
+    }
     let mut domains = BTreeMap::new();
     for ((root, path), kind) in classify_domains(&types_only, types, position_limit, bounds, storage)? {
+        bounds.poll().map_err(ClassifyFailure::Stopped)?;
         let Some((node, base, _)) = roots.get(root) else {
             return Err(ClassifyFailure::Fault(InternalFault::new(
                 STAGE,
@@ -534,19 +558,19 @@ pub fn classify_domains(
     storage: &StorageBudget,
 ) -> Result<BTreeMap<(usize, Vec<u32>), DomainKind>, ClassifyFailure> {
     let mut domains = BTreeMap::new();
-    let mut pending: Vec<Position<'_>> = roots
-        .iter()
-        .enumerate()
-        .rev()
-        .map(|(root, value_type)| Position {
+    let mut pending: Vec<Position<'_>> = Vec::with_capacity(roots.len());
+    for (root, value_type) in roots.iter().enumerate().rev() {
+        bounds.poll().map_err(ClassifyFailure::Stopped)?;
+        pending.push(Position {
             root,
             path: Vec::new(),
             value_type,
             composites: Vec::new(),
-        })
-        .collect();
+        });
+    }
     let mut visited: u64 = 0;
     while let Some(position) = pending.pop() {
+        bounds.poll().map_err(ClassifyFailure::Stopped)?;
         if visited >= position_limit {
             return Err(ClassifyFailure::Limit(LimitExceeded::new(
                 Setting::S3Nodes,
@@ -601,18 +625,32 @@ pub fn classify_domains(
                         "checked-composite-type-not-in-environment",
                     )));
                 };
-                let members: Vec<&ValueType> = match composite.shape() {
+                let mut members = Vec::new();
+                match composite.shape() {
                     CompositeShape::Record(fields) => {
-                        fields.iter().map(|field| field.value_type()).collect()
+                        for field in fields {
+                            bounds.poll().map_err(ClassifyFailure::Stopped)?;
+                            members.push(field.value_type());
+                        }
                     }
-                    CompositeShape::Tuple(positions) => positions.iter().collect(),
-                    CompositeShape::Union(union_members) => union_members
-                        .iter()
-                        .flat_map(|member| member.positions())
-                        .collect(),
-                };
+                    CompositeShape::Tuple(positions) => {
+                        for value_type in positions {
+                            bounds.poll().map_err(ClassifyFailure::Stopped)?;
+                            members.push(value_type);
+                        }
+                    }
+                    CompositeShape::Union(union_members) => {
+                        for member in union_members {
+                            for value_type in member.positions() {
+                                bounds.poll().map_err(ClassifyFailure::Stopped)?;
+                                members.push(value_type);
+                            }
+                        }
+                    }
+                }
                 // Pushed last-first so the stack visits them in order.
                 for (index, member) in members.into_iter().enumerate().rev() {
+                    bounds.poll().map_err(ClassifyFailure::Stopped)?;
                     pending.push(child(&position, index, member, Some(declaration.clone()))?);
                 }
             }
