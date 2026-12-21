@@ -201,7 +201,13 @@ fn try_compile_with_mode(
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
     with_route(&cancel, |ctx| {
-    let packages = fsl_model_intake::package_input([domain], ctx.bounds(), ctx.builder()).unwrap();
+    let packages = match fsl_model_intake::package_input([domain], ctx.bounds(), ctx.builder()) {
+        Ok(packages) => packages,
+        Err(fsl_model_intake::ReadFailure::Refused(refusal)) => {
+            panic!("the bounded fixture package is admitted: {refusal:?}")
+        }
+        Err(fsl_model_intake::ReadFailure::Stopped(stop)) => std::panic::panic_any(stop),
+    };
     let parsed = spine::parse_with_context(
         &ParseRequest {
             source: &identity,

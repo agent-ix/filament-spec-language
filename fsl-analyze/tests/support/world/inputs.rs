@@ -23,6 +23,18 @@ use fsl_semantics::model::intake::{ModelPackageInput, UnitIntakeCause};
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef};
 use serde_json::{json, Value as Json};
 
+fn package_input_or_panic<T, E: std::fmt::Debug>(
+    result: Result<T, fsl_model_intake::ReadFailure<E>>,
+) -> T {
+    match result {
+        Ok(input) => input,
+        Err(fsl_model_intake::ReadFailure::Refused(refusal)) => {
+            panic!("the test package input admits: {refusal:?}")
+        }
+        Err(fsl_model_intake::ReadFailure::Stopped(stop)) => std::panic::panic_any(stop),
+    }
+}
+
 /// A checked package, the documents it is read with and its initial states. A
 /// test file with more to hold names its own `extra`.
 pub(crate) struct World<E> {
@@ -46,12 +58,11 @@ impl ModelDocuments {
     pub(crate) fn new(document: Vec<u8>) -> Self {
         let context = FixtureContext::new();
         Self {
-            packages: fsl_model_intake::package_input(
+            packages: package_input_or_panic(fsl_model_intake::package_input(
                 [document.as_slice()],
                 context.bounds(),
                 context.storage(),
-            )
-            .unwrap(),
+            )),
             document,
             snapshots: BTreeMap::new(),
         }
@@ -62,12 +73,11 @@ impl ModelDocuments {
         let context = FixtureContext::new();
         Self {
             document: Vec::new(),
-            packages: fsl_model_intake::package_input(
+            packages: package_input_or_panic(fsl_model_intake::package_input(
                 std::iter::empty::<&[u8]>(),
                 context.bounds(),
                 context.storage(),
-            )
-            .expect("no model documents"),
+            )),
             snapshots: BTreeMap::new(),
         }
     }
