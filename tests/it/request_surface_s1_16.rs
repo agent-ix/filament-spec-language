@@ -4964,8 +4964,12 @@ fn package_window_adapter_controls(
     }
     // This explicit legacy key-only control supplies no claim/use context.
     let first_atom = holds[0];
+    let legacy_key = view
+        .declaration_key(fixture.bounds(), fixture.storage())
+        .expect("the bounded temporal key lookup does not stop")
+        .expect("the admitted temporal declaration has a key");
     let projected = bare
-        .project_holds(&key, first_atom, fixture.bounds(), fixture.storage())
+        .project_holds(&legacy_key, first_atom, fixture.bounds(), fixture.storage())
         .unwrap();
     let projection = projected.projection();
     let location = projection.location(projection.root()).unwrap();
