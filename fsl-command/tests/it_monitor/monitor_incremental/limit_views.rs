@@ -165,6 +165,17 @@ fn generated_replay_valuation_checks_live_counts_before_value_evaluation() {
         if strict {
             request.input = owned.input();
         }
+        let setup_bounds = filament_exact::Bounds::new(UNLIMITED, Cancel::new());
+        let mut setup = fsl_eval::context::EvalContext::route_root(
+            &setup_bounds,
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "test.builder_bytes",
+                pending: "test.pending_bytes",
+            },
+        );
+        let system = ModelSystem::new(request, &mut setup).unwrap();
+        drop(setup);
         let bounds = filament_exact::Bounds::new(value_limits, Cancel::new());
         let mut context = fsl_eval::context::EvalContext::route_root(
             &bounds,
@@ -174,7 +185,6 @@ fn generated_replay_valuation_checks_live_counts_before_value_evaluation() {
                 pending: "test.pending_bytes",
             },
         );
-        let system = ModelSystem::new(request, &mut context).unwrap();
         let (formula, letters) = if strict {
             (
                 &package_clause,
