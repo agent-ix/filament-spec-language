@@ -868,16 +868,7 @@ impl<'a> Forms<'a> {
 
     /// A stop met outside a value read, as the run refusal that carries it.
     fn refusal_of(&self, stop: Stop) -> Box<super::RunRefusal> {
-        Box::new(match stop {
-            Stop::Cancelled { cause } => super::RunRefusal::Cancelled(cause),
-            other => match self.exec.stop_record(other) {
-                Ok(record) => super::RunRefusal::Stopped(record),
-                Err(_) => super::RunRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
-                    "run-value",
-                    "declaration-lookup-stop",
-                )),
-            },
-        })
+        super::call::stop_refusal(self.exec, stop)
     }
 
     pub(crate) fn from_admitted(
@@ -2055,13 +2046,7 @@ fn normalize_decimals(form: &mut Json) {
 fn read_stop(exec: &Exec, stop: Stop, path: &Path) -> ReadStop {
     match stop {
         Stop::Semantic(_) => defect(Code::InvalidRuntimeInput, "invalid-value", path),
-        Stop::Cancelled { cause } => {
-            ReadStop::Refusal(Box::new(super::RunRefusal::Cancelled(cause)))
-        }
-        other => match exec.stop_record(other) {
-            Ok(record) => ReadStop::Refusal(Box::new(super::RunRefusal::Stopped(record))),
-            Err(_) => ReadStop::Fault("physical-storage-failure"),
-        },
+        other => ReadStop::Refusal(super::call::stop_refusal(exec, other)),
     }
 }
 
@@ -2166,7 +2151,9 @@ pub fn unit_bound_defect(
             Err(ReadStop::Refusal(refusal))
                 if matches!(
                     *refusal,
-                    super::RunRefusal::Stopped(_) | super::RunRefusal::Cancelled(_)
+                    super::RunRefusal::Stopped(_)
+                        | super::RunRefusal::KernelStop(_)
+                        | super::RunRefusal::Cancelled(_)
                 ) =>
             {
                 return Err(UnitBoundStop::Refused(refusal))

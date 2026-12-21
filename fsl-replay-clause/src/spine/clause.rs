@@ -3560,10 +3560,9 @@ pub(crate) fn stopped_disposition(
         }
         other => match ctx.portable_stop(other, None) {
             Ok(record) => ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::Stopped(record))),
-            Err(_) => ClauseDisposition::EvaluateFault(InternalFault::new(
-                "clause",
-                "a-stop-outside-evaluation-is-portable",
-            )),
+            Err(fsl_foundation::stop_record::NotAStop(stop)) => {
+                ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::KernelStop(stop)))
+            }
         },
     }
 }
@@ -4419,7 +4418,9 @@ fn run_function(
                     Err(fsl_replay_spine::spine::run_value::ReadStop::Refusal(refusal))
                         if matches!(
                             *refusal,
-                            RunRefusal::Stopped(_) | RunRefusal::Cancelled(_)
+                            RunRefusal::Stopped(_)
+                                | RunRefusal::KernelStop(_)
+                                | RunRefusal::Cancelled(_)
                         ) =>
                     {
                         return Ok(report(ClauseDisposition::ArgumentRefusal(refusal)));

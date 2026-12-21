@@ -771,16 +771,13 @@ pub(crate) fn reserve_items<T>(list: &mut Vec<T>, additional: usize) -> Result<(
 
 /// The route's `stop` as the refusal a spine report carries: a cancellation
 /// with its cause, any other stop with its portable record, and a stop with
-/// no portable record (a semantic one) as the broken invariant it is.
+/// no portable record in its original kernel form.
 pub(crate) fn stop_refusal(ctx: &EvalContext<'_>, stop: Stop) -> Box<RunRefusal> {
     Box::new(match stop {
         Stop::Cancelled { cause } => RunRefusal::Cancelled(cause),
         stop => match ctx.portable_stop(stop, None) {
             Ok(record) => RunRefusal::Stopped(record),
-            Err(_) => RunRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
-                "temporal",
-                "a-route-stop-is-portable",
-            )),
+            Err(fsl_foundation::stop_record::NotAStop(stop)) => RunRefusal::KernelStop(stop),
         },
     })
 }

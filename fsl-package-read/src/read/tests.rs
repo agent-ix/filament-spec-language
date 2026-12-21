@@ -1031,8 +1031,7 @@ fn read_fixture(path: &std::path::Path) -> Value {
 fn resolved_fixture(value: &Value) -> Value {
     let mut resolved = value.clone();
     let (bounds, storage) = crate::term_scan::deep::limits();
-    let native = filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX)
-        .with_execution(&bounds, &storage);
+    let native = filament_contract_model::CheckedNativeTraversalBudget::new(&bounds, &storage);
     crate::wire_id::resolve_operand_slots(
         &mut resolved,
         &native,

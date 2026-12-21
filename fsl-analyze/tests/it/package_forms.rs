@@ -70,13 +70,14 @@ fn package_union_function_call_matches_source() {
     let limits = V2ReadLimits::bounded(1 << 24);
     let admitted = admit_checked_package(&bytes, compiled.packages(), limits)
         .expect("the producer bytes admit");
-    let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = limits.execution_resources(witness_bounds.cancel());
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json")))
             .expect("the handoff identity rows"),
         &admitted,
-        fixture_bounds(),
-        fixture_storage(),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("the identity rows join");
     let bare = BarePackage::new(&admitted)
@@ -85,8 +86,8 @@ fn package_union_function_call_matches_source() {
                 identities: &identities,
                 equality: None,
             },
-            fixture_bounds(),
-            fixture_storage(),
+            witness_bounds,
+            &witness_storage,
         )
         .expect("the package identity supply joins");
     let source = compiled.checked();
@@ -139,7 +140,7 @@ fn source_and_package_enum_members_preserve_order() {
         function pickSecond using v(): Second pure { Second::SHARED }\n\
         function firstOrdered using v(): Boolean pure { First::ZED < First::ALPHA }\n\
         function secondOrdered using v(): Boolean pure { Second::SHARED < Second::ALPHA }\n";
-    let (_ws, handoff, mut budget) = handoff_of("enum-member-parity", DECLARATIONS);
+    let (_ws, handoff, witness_bounds, witness_storage) = handoff_of("enum-member-parity", DECLARATIONS);
     let bare = BarePackage::new(&handoff.admitted)
         .with_supply(
             BareSupply {
@@ -214,14 +215,15 @@ fn a_model_union_tuple_payload_has_source_invariant_and_state_graph_parity() {
         fsl_command::checked_handoff::compile(&ws.path(HANDOFF)).expect("the handoff recompiles");
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(&bytes, compiled.packages(), limits).unwrap();
-    let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = limits.execution_resources(witness_bounds.cancel());
     let identity_path = ws.path(&format!("{HANDOFF}/identities.json"));
     let identity_bytes = std::fs::read(&identity_path).unwrap();
     let identities = ReadIdentityRows::read(
         &identity_bytes,
         &admitted,
-        fixture_bounds(),
-        fixture_storage(),
+        witness_bounds,
+        &witness_storage,
     )
     .unwrap();
     assert_eq!(identities.model_unions().len(), 1);
@@ -232,8 +234,8 @@ fn a_model_union_tuple_payload_has_source_invariant_and_state_graph_parity() {
                 identities: &identities,
                 equality: None,
             },
-            fixture_bounds(),
-            fixture_storage(),
+            witness_bounds,
+            &witness_storage,
         )
         .unwrap();
     let objects = ObjectEnvironment::default();
@@ -346,7 +348,7 @@ fn source_tuple_positions_have_source_values() {
     const DECLARATIONS: &str = "tuple Pair(Integer, Boolean);\n\
         function sourceFirst using v(x: Int[0, 3]): Integer pure { Pair(x, true)[0] }\n\
         function sourceFlag using v(x: Int[0, 3]): Boolean pure { Pair(x, true)[1] }\n";
-    let (_ws, handoff, mut budget) = handoff_of("source-tuple-positions", DECLARATIONS);
+    let (_ws, handoff, witness_bounds, witness_storage) = handoff_of("source-tuple-positions", DECLARATIONS);
     let bare = BarePackage::new(&handoff.admitted)
         .with_supply(
             BareSupply {
@@ -468,7 +470,8 @@ fn handoff(
 ) -> (
     Workspace,
     Handoff,
-    filament_contract_model::NativeJoinBudget,
+    filament_exact::Bounds,
+    filament_exact::StorageBudget,
 ) {
     handoff_of(name, CLAUSES)
 }
@@ -480,7 +483,8 @@ fn handoff_of(
 ) -> (
     Workspace,
     Handoff,
-    filament_contract_model::NativeJoinBudget,
+    filament_exact::Bounds,
+    filament_exact::StorageBudget,
 ) {
     let ws = Workspace::new(name);
     let _ = counter_request_with(&ws, claims, request_members(None));
@@ -498,20 +502,20 @@ fn handoff_of(
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(&bytes, &supplied, limits)
         .expect("the strict reader admits the handoff package");
-    let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let (witness_bounds, witness_storage) = limits.execution_resources(fixture_bounds().cancel());
     let identity_bytes =
         std::fs::read(directory.join("identities.json")).expect("the handoff holds identities");
     let identities = ReadIdentityRows::read(
         &identity_bytes,
         &admitted,
-        fixture_bounds(),
-        fixture_storage(),
+        &witness_bounds,
+        &witness_storage,
     )
-        .expect("the identity rows admit");
+    .expect("the identity rows admit");
     let equality = std::fs::read(directory.join("equality.json"))
         .ok()
         .map(|bytes| {
-            ReadEqualityRows::read(&bytes, &admitted, fixture_bounds(), fixture_storage())
+            ReadEqualityRows::read(&bytes, &admitted, &witness_bounds, &witness_storage)
                 .expect("the equality rows admit")
         });
     (
@@ -522,7 +526,8 @@ fn handoff_of(
             identities,
             equality,
         },
-        budget,
+        witness_bounds,
+        witness_storage,
     )
 }
 
@@ -663,7 +668,7 @@ fn reading(evaluation: &filament_eval::Evaluation) -> Option<bool> {
 #[trace("TC-2958", "FR-940-AC-6")]
 #[test]
 fn package_holds_equals_source_holds() {
-    let (_ws, handoff, mut budget) = handoff("package-forms-holds");
+    let (_ws, handoff, witness_bounds, witness_storage) = handoff("package-forms-holds");
     let bare = BarePackage::new(&handoff.admitted)
         .with_supply(
             BareSupply {
@@ -734,7 +739,7 @@ fn bounded_step_interval_atoms_match_source() {
             format!("temporal Window{index} using t0 over (c: M::Counter) clock \"model-steps\" on origin {{ {operator}[1,2] holds(c.value <= 2) }}\n")
         })
         .collect();
-    let (_ws, handoff, mut budget) = handoff_of("package-step-interval-charges", &claims);
+    let (_ws, handoff, witness_bounds, witness_storage) = handoff_of("package-step-interval-charges", &claims);
     let bare = BarePackage::new(&handoff.admitted)
         .with_supply(
             BareSupply {
@@ -802,7 +807,7 @@ fn timed_intervals_remain_typed_refusals_for_untimed_model_checking() {
     let limits = V2ReadLimits::fixture();
     let admitted = fsl_package::admit_checked_package(emission.package().bytes(), &domain, limits)
         .expect("the emitted timed bytes admit");
-    let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let (witness_bounds, witness_storage) = limits.execution_resources(fixture_bounds().cancel());
     let identities = fsl_package::identity_rows(
         &emission,
         &admitted,
@@ -863,7 +868,7 @@ fn timed_intervals_remain_typed_refusals_for_untimed_model_checking() {
 #[trace("TC-2958", "FR-940-AC-6")]
 #[test]
 fn package_guard_and_traced_holds_equal_their_source_forms() {
-    let (_ws, handoff, mut budget) = handoff("package-forms-guard");
+    let (_ws, handoff, witness_bounds, witness_storage) = handoff("package-forms-guard");
     let bare = BarePackage::new(&handoff.admitted)
         .with_supply(
             BareSupply {
@@ -971,7 +976,7 @@ fn package_frame_equals_source_frame() {
         admit_frame_invocation, FrameFacts, OperationFacts, Provisions,
     };
 
-    let (_ws, handoff, mut budget) = handoff("package-forms-frame");
+    let (_ws, handoff, witness_bounds, witness_storage) = handoff("package-forms-frame");
     let bare = BarePackage::new(&handoff.admitted)
         .with_supply(
             BareSupply {
@@ -1124,7 +1129,7 @@ fn package_operations(
 #[trace("TC-2958", "FR-940-AC-6")]
 #[test]
 fn the_model_evaluator_reaches_the_package_holds_and_guard_forms() {
-    let (_ws, handoff, mut budget) = handoff("package-forms-evaluator");
+    let (_ws, handoff, witness_bounds, witness_storage) = handoff("package-forms-evaluator");
     let bare = BarePackage::new(&handoff.admitted)
         .with_supply(
             BareSupply {
@@ -1211,16 +1216,17 @@ fn package_holds_equals_source_holds_where_undefined() {
         fixture_storage(),
     )
     .expect("the emission writes its equality witness");
-    let mut budget = fsl_package::V2ReadLimits::fixture()
-        .native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) =
+        fsl_package::V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
     let bare = BarePackage::new(read.admitted())
         .with_supply(
             BareSupply {
                 identities: &rows,
                 equality: Some(&equality),
             },
-            fixture_bounds(),
-            fixture_storage(),
+            witness_bounds,
+            &witness_storage,
         )
         .expect("the bytes view admits its supply");
     let graph = source.checker_record();
@@ -1370,7 +1376,7 @@ fn package_state_clauses_equal_their_source_forms() {
         AnchorKind, ClauseSelectionInput, SelectedAnchor, SelectedObject,
     };
 
-    let (_ws, handoff, mut budget) = handoff("package-forms-clauses");
+    let (_ws, handoff, witness_bounds, witness_storage) = handoff("package-forms-clauses");
     let bare = BarePackage::new(&handoff.admitted)
         .with_supply(
             BareSupply {
@@ -1531,7 +1537,7 @@ fn package_state_clauses_equal_their_source_forms() {
 #[trace("TC-2983", "FR-850-AC-8")]
 #[test]
 fn the_package_form_of_each_temporal_clause_equals_its_source_form() {
-    let (_ws, handoff, mut budget) = handoff("package-forms-clause");
+    let (_ws, handoff, witness_bounds, witness_storage) = handoff("package-forms-clause");
     let bare = BarePackage::new(&handoff.admitted)
         .with_supply(
             BareSupply {
@@ -1617,7 +1623,7 @@ fn graph_predicates(
 #[trace("TC-3034", "FR-940-AC-11")]
 #[test]
 fn the_package_form_of_each_state_graph_claim_equals_its_source_claim() {
-    let (_ws, handoff, mut budget) = handoff_of("package-forms-state-graph", STATE_GRAPH_CLAIMS);
+    let (_ws, handoff, witness_bounds, witness_storage) = handoff_of("package-forms-state-graph", STATE_GRAPH_CLAIMS);
     let bare = BarePackage::new(&handoff.admitted)
         .with_supply(
             BareSupply {
@@ -1699,7 +1705,7 @@ fn the_package_form_of_each_state_graph_claim_equals_its_source_claim() {
 fn the_port_evaluates_each_state_graph_role_alike_at_each_explored_state() {
     use filament_checked::model::state_graph::PredicateRole;
     use fsl_eval::simulation::model::ModelEvaluator;
-    let (_ws, handoff, mut budget) = handoff_of("package-forms-port-roles", STATE_GRAPH_CLAIMS);
+    let (_ws, handoff, witness_bounds, witness_storage) = handoff_of("package-forms-port-roles", STATE_GRAPH_CLAIMS);
     let bare = BarePackage::new(&handoff.admitted)
         .with_supply(
             BareSupply {
@@ -1790,7 +1796,7 @@ fn the_port_evaluates_each_state_graph_role_alike_at_each_explored_state() {
 fn a_state_graph_predicate_evaluates_as_the_source() {
     use filament_checked::model::state_graph::PredicateRole;
     use fsl_eval::simulation::model::ModelEvaluator;
-    let (_ws, handoff, mut budget) = handoff_of(
+    let (_ws, handoff, witness_bounds, witness_storage) = handoff_of(
         "package-forms-false-literal",
         "possible NeverHolds using v over (c: M::Counter) { false }\n\
          possible Negative using v over (c: M::Counter) { c.value < 0 }\n",
@@ -1864,7 +1870,7 @@ fn the_port_derives_the_package_footprints_the_source_derives() {
     use fsl_eval::simulation::model::ModelEvaluator;
     use fsl_semantics::model::footprint::{derive_atom_reads, derive_guard_reads};
 
-    let (_ws, handoff, mut budget) = handoff_of(
+    let (_ws, handoff, witness_bounds, witness_storage) = handoff_of(
         "package-forms-footprints",
         "function underBound using v(x: Integer): Boolean pure { x <= 3 }\n\
          temporal Guarded using t0 over (c: M::Counter) clock \"model-steps\" \

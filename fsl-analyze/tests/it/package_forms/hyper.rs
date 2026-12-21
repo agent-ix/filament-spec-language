@@ -269,8 +269,6 @@ fn package_hyper_local_aliases_preserve_component_values() {
             let admitted =
                 fsl_package::admit_checked_package(emission.package().bytes(), &packages, limits)
                     .expect("the strict reader admits the Linked bytes");
-            let mut budget =
-                limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
             let identities = fsl_package::identity_rows(
                 &emission,
                 &admitted,
@@ -285,16 +283,16 @@ fn package_hyper_local_aliases_preserve_component_values() {
                 fixture_storage(),
             )
             .expect("equality rows");
-            let mut budget =
-                limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+            let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+            let (_, witness_storage) = limits.execution_resources(witness_bounds.cancel());
             let bare = BarePackage::new(&admitted)
                 .with_supply(
                     BareSupply {
                         identities: &identities,
                         equality: Some(&equality),
                     },
-                    fixture_bounds(),
-                    fixture_storage(),
+                    witness_bounds,
+                    &witness_storage,
                 )
                 .expect("the supply joins");
             let clause = &package.checked().hyper_clauses()[0];

@@ -683,16 +683,18 @@ pub fn validate_final_mode_candidate(
     else {
         return Ok(FinalModeCandidateValidation::NotApplicable);
     };
-    let wire = match fsl_package_base::wire_id::WireGraph::read_package_bytes_bounded(
+    use fsl_package_base::wire_id::{BoundedWireGraphError, WireGraph};
+    let wire = match WireGraph::read_package_bytes_with_identity_bounds(
         package_bytes,
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
         &bounds,
         &storage,
     ) {
         Ok(wire) => wire,
-        Err(fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop)) => {
+        Err(BoundedWireGraphError::Stop(stop)) => {
             return Err(HybridCandidateValidationFailure::Stopped(stop));
         }
-        Err(fsl_package_base::wire_id::BoundedWireGraphError::Graph(_)) => {
+        Err(BoundedWireGraphError::Graph(_)) => {
             return Ok(FinalModeCandidateValidation::NotApplicable);
         }
     };

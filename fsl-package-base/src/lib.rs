@@ -16,8 +16,8 @@ mod base;
 #[cfg(feature = "std")]
 pub use base::{
     ClockSelectionCause, ClockSelectionDeclaration, ClockSelectionRefusal, Emission,
-    EmissionIdentity, EmissionIdentityKind, EmitRefusal, NativeJoinLimitError, OmissionCause,
-    OmittedNode, OrderFault, OrderFault as TimedOrderFault, SelectedModelEnumShapeCaseRow,
+    EmissionIdentity, EmissionIdentityKind, EmitRefusal, OmissionCause, OmittedNode, OrderFault,
+    OrderFault as TimedOrderFault, SelectedModelEnumShapeCaseRow,
     SelectedModelEnumShapeRow, SelectedSourceCollectionRow, SelectedSourceRecordMemberRow,
     SelectedSourceRecordRow, SourceMapDefect, SourceObjectMemberFacts, SourceObjectOperationFacts,
     TemporalBindingRows, TemporalClauseRef, TemporalClockSelection, TemporalRows, UnsupportedWire,

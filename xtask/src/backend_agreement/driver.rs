@@ -1379,7 +1379,8 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
             &over,
             &mut context,
         )
-        .expect("the protocol over reference resolves");
+        .expect("the protocol over reference resolves")
+        .expect("the fixture supplies the selected protocol object");
         let wire = fsl_replay::protocol_temporal_wire(
             &counterexample,
             &fsl_replay::outcome::ProtocolWire {

@@ -1601,6 +1601,11 @@ fn recording_native_stop_terminal<A: std::fmt::Debug>(
                     fsl_replay::UnavailabilityCause::Disposition,
                 )
             }
+            P::RecordedStop(stop) => fsl_replay_base::proof_result::TerminalStorage::incomplete(
+                index,
+                backend,
+                I::Stopped { stop: stop.clone() },
+            ),
             P::Stopped { stop, .. }
             | P::Key(K::Stopped(stop))
             | P::Expansion(X::Key(K::Stopped(stop))) => match stop {

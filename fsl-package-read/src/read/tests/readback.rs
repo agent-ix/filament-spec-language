@@ -462,8 +462,7 @@ fn assert_admitted_binder_round_trip(
         .expect("the timed clause node has an identity");
     let graph =
         WireGraph::of_package_value(package, &bounds, &storage).expect("admitted fixture graph");
-    let native = filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX)
-        .with_execution(&bounds, &storage);
+    let native = filament_contract_model::CheckedNativeTraversalBudget::new(&bounds, &storage);
     let patched_binding = graph
         .document_value_in_row(
             node_index,
