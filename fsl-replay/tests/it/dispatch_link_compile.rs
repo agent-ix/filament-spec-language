@@ -13,9 +13,7 @@ use filament_checked::node::NodeKind;
 use std::collections::BTreeMap;
 
 use filament_eval::FamilyOutcome;
-use filament_exact::{
-    EffectiveId, FieldValue, Integer, ObjectReference, Outcome, Value as Quire,
-};
+use filament_exact::{EffectiveId, FieldValue, Integer, ObjectReference, Outcome, Value as Quire};
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
@@ -134,7 +132,12 @@ fn unit(
     document: &[u8],
     declarations: &str,
 ) -> (String, fsl_semantics::model::intake::ModelPackageInput) {
-    let packages = fsl_model_intake::package_input([document]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [document],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -943,8 +946,12 @@ fn a_unit_with_linked_dispatch_emits_a_package() {
                     path: "unit.native",
                     bytes: text.as_bytes(),
                 },
-                &fsl_model_intake::package_input([document.as_slice()])
-                    .expect("fixture model packages admit"),
+                &fsl_model_intake::package_input(
+                    [document.as_slice()],
+                    fsl_replay_base::test_support::fixture_bounds(),
+                    fsl_replay_base::test_support::fixture_storage(),
+                )
+                .expect("fixture model packages admit"),
                 &DependencyInput::default(),
                 fsl_replay::StageLimits::default(),
                 fsl_replay::ReplayLimits::default(),
@@ -1204,7 +1211,11 @@ fn a_function_synthesized_for_dispatch_is_located_at_the_declarations_it_came_fr
         // Its one occurrence is `generated`, at the same location.
         let key = graph.function_identity(name).expect("an identity");
         let occurrences: Vec<_> = graph
-            .occurrences()
+            .occurrences(
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
+            .expect("fixture graph occurrences admit")
             .filter(|(node, origin, _)| *node == key && origin.role().as_str() == "generated")
             .collect();
         let [(_, _, found)] = occurrences.as_slice() else {
@@ -1631,10 +1642,7 @@ fn a_clause_function_is_a_known_owner_and_no_fault() {
         &objects,
         &cancel,
     );
-    let route = route_bounds(
-        fsl_replay_base::test_support::scalar_limits(),
-        &cancel,
-    );
+    let route = route_bounds(fsl_replay_base::test_support::scalar_limits(), &cancel);
     let exec = route_exec(&route);
     let (result, ()) = fsl_replay::run_with_requirements(request, &exec, |_, _| ())
         .expect("a clause function's record is no fault");

@@ -1368,7 +1368,8 @@ fn bare(handoff: &Handoff) -> BarePackage<'_> {
                 identities: &handoff.identities,
                 equality: Some(&handoff.equality),
             },
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
         )
         .expect("the fixture budget admits the supply")
 }

@@ -152,17 +152,19 @@ fn with_dense_package(
     let limits = fsl_package::V2ReadLimits::fixture();
     let admitted =
         fsl_package::admit_checked_package(emission.package().bytes(), packages, limits).unwrap();
-    let mut witness_budget = limits.native_join_budget();
-    let (bounds, storage) = kernel();
-    let identities = fsl_package::identity_rows(&emission, &admitted, &bounds, &storage).unwrap();
-    let equality = fsl_package::equality_witness(&emission, &admitted, &bounds, &storage).unwrap();
+    let (supply_bounds, supply_storage) = limits
+        .execution_resources(&filament_exact::Cancel::new());
+    let identities = fsl_package::identity_rows(&emission, &admitted, &supply_bounds, &supply_storage).unwrap();
+    let equality =
+        fsl_package::equality_witness(&emission, &admitted, &supply_bounds, &supply_storage).unwrap();
     let bare = BarePackage::new(&admitted)
         .with_supply(
             fsl_package::BareSupply {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut witness_budget,
+            &supply_bounds,
+            &supply_storage,
         )
         .unwrap();
     run(&bare, &checked);
@@ -219,7 +221,7 @@ fn generous(
     bare: &BarePackage<'_>,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
 ) -> Vec<Snapshot> {
-    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let mut seen = Vec::new();
     let mut observe = |stage,
                        model: &StateModel,
@@ -259,7 +261,7 @@ fn cancellation(cause: CancelCause) {
     fixture(|bare, packages| {
         let generous = generous(bare, packages);
         eprintln!("generous second-admission snapshots: {generous:?}");
-        let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+        let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
         let cancel = budget.bounds().cancel().clone();
         let mut stages = Vec::new();
         let mut observe = |stage,
@@ -336,7 +338,7 @@ fn dense_sources(
     prepare(
         bare,
         packages,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         ModelNormalizationLimits::default(),
         &mut observe,
     )
@@ -559,7 +561,7 @@ fn dense_count_and_source_package_parity_preserve_payload_union_and_clock_identi
             )
             .unwrap();
         let source = super::ModelCheckInput::source(checked);
-        let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+        let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
         let mut observe = |_stage,
                            _model: &StateModel,
                            _sources: &[ModelTimeSource],

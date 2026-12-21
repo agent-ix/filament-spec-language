@@ -150,7 +150,7 @@ pub(super) fn execute(
     bytes: &[u8],
     supply: fsl_replay::HandoffSupply<'_>,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
-    mut budget: filament_contract_model::NativeJoinBudget,
+    mut budget: fsl_eval::simulation::model::ReferenceExecution,
     limits: fsl_analyze::analyze::AnalyzeLimits,
     certification: CertificationPolicy,
     work: Work,
@@ -165,7 +165,8 @@ pub(super) fn execute(
         &[],
         packages,
         limits.subject.normalization,
-        &mut budget,
+        route_ctx.bounds(),
+        route_ctx.builder(),
     )
     .map_err(|error| {
         super::super::analyze::package_input_refusal(error, bare.package().name(), |stop| {
@@ -173,7 +174,9 @@ pub(super) fn execute(
         })
     })?
     .with_reference_budget(
-        std::sync::Arc::new(std::sync::Mutex::new(budget)),
+        std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+            route_ctx.bounds(), route_ctx.builder(),
+        )),
         filament_semantic_value::identity_limits::IdentityLimits {
             input_bytes: limits
                 .engines

@@ -2004,17 +2004,17 @@ mod tests {
             steps: vec![ValuePathStep::Member("field".to_owned())],
         };
         let mut owner = OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000,
-            output_bytes: 1,
+            projected_nodes: 1_000,
         });
+        let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1);
 
         assert!(matches!(
-            runtime_value_path_json(&path, Some(&mut owner), &crate::id_text::WireLimits::new(crate::test_support::fixture_bounds(), crate::test_support::fixture_storage())),
-            Err(CauseCodecError::OutputAdmission(
-                fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { .. }
-            ))
+            runtime_value_path_json(&path, Some(&mut owner), &crate::id_text::WireLimits::new(crate::test_support::fixture_bounds(), &storage)),
+            Err(CauseCodecError::Stopped(filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::WorkspaceLimit { bound: 1, .. }
+            )))
         ));
-        assert_eq!(owner.output_bytes(), 0);
+        assert_eq!(storage.live(), 0);
     }
 
     fn projected_test_fields() -> filament_semantic_value::catalog::projection::ProjectedFields {

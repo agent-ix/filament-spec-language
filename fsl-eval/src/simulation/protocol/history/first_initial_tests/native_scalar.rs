@@ -133,18 +133,20 @@ protocol Flow using p over (input: Boolean) on origin {
                 StorageClass::Builder,
                 crate::simulation::test_route::storage().builder_bytes,
             );
+            let (witness_bounds, witness_storage) = fsl_package_base::V2ReadLimits::fixture()
+                .execution_resources(&filament_exact::Cancel::new());
             let identities = fsl_package::identity_rows(
                 read.emission(),
                 read.admitted(),
-                &input_bounds,
-                &input_storage,
+                &witness_bounds,
+                &witness_storage,
             )
             .expect("original identities");
             let equality = fsl_package::equality_witness(
                 read.emission(),
                 read.admitted(),
-                &input_bounds,
-                &input_storage,
+                &witness_bounds,
+                &witness_storage,
             )
             .expect("original equality witness");
             let bare = BarePackage::new(read.admitted())
@@ -153,7 +155,8 @@ protocol Flow using p over (input: Boolean) on origin {
                         identities: &identities,
                         equality: Some(&equality),
                     },
-                    &mut V2ReadLimits::fixture().native_join_budget(),
+                    &witness_bounds,
+                    &witness_storage,
                 )
                 .expect("strict Bare supply");
             let input = PackageModelInput::of_bounded(

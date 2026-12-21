@@ -196,7 +196,7 @@ fn with_routes(world: &World, inspect: impl Fn(ModelSimulationRequest<'_>)) {
         fsl_replay_base::test_support::fixture_storage(),
     )
         .expect("equality witnesses");
-    let mut budget = limits.native_join_budget();
+    let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let bare = fsl_package::BarePackage::new(&admitted)
         .with_supply(
             fsl_package::BareSupply {

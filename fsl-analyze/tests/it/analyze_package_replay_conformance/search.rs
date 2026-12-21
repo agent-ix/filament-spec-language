@@ -28,7 +28,7 @@ fn package_item(
     let bytes = read("checked-package");
     let identity_bytes = read("identities");
     let equality_bytes = std::fs::read(ws.path("handoff/equality.json")).ok();
-    let mut budget = fsl_package::V2ReadLimits::bounded(1 << 24).native_join_budget();
+    let mut budget = fsl_package::V2ReadLimits::bounded(1 << 24).native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let checked = compiled.admitted();
     let identities = ReadIdentityRows::read(&identity_bytes, checked, &mut budget).unwrap();
     let equality = equality_bytes

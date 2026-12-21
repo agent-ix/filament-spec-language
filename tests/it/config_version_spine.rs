@@ -1011,9 +1011,9 @@ fn clause_run_command_routes_function_and_frame() {
     };
     in_process.selection = fsl_replay_spine::spine::ClauseRunSelection::Frame {
         operation: fsl_replay::spine::OperationName {
-            model: filament_exact::Identifier::new("Config").unwrap(),
-            object: filament_exact::Identifier::new("ConfigVersion").unwrap(),
-            operation: filament_exact::Identifier::new("attemptUpdate").unwrap(),
+            model: fsl_replay_base::test_support::fixture_identifier("Config"),
+            object: fsl_replay_base::test_support::fixture_identifier("ConfigVersion"),
+            operation: fsl_replay_base::test_support::fixture_identifier("attemptUpdate"),
         },
         invocation,
     };

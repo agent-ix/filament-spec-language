@@ -57,7 +57,13 @@ fn compile(source: &str) -> spine::CheckedUnit {
 
 fn text_value(value: &str, profile: TextProfile) -> Value {
     let text_type = TextType::new(0, 8, profile).expect("the fixture Text type is valid");
-    let payload = TextPayload::from_source_literal(value, format!("{value:?}"));
+    let payload = TextPayload::construct(
+        value,
+        Some(&format!("{value:?}")),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the fixture source text admits");
     let text = admit_text(&payload, &text_type, fixture_bounds(), fixture_storage())
         .completed()
         .expect("the supplied fixture Text value is admitted");

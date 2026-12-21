@@ -1534,7 +1534,7 @@ fn evaluate_sampled(
         return Ok(Box::new(finished));
     }
     let evaluator_clause = clause;
-    let observed = if let Some(shared) = context.native_join_budget.as_ref() {
+    let observed = if context.native_join_budget.is_some() {
         if let TraceInput::Timed {
             prefix,
             repeat,
@@ -1554,7 +1554,6 @@ fn evaluate_sampled(
                 },
                 ctx,
                 &context.claim,
-                shared,
             )
         } else {
             fsl_eval::temporal::evaluate_package_positions_for_use(
@@ -1568,7 +1567,6 @@ fn evaluate_sampled(
                 },
                 fsl_eval::temporal::PackageUseContext {
                     claim: &context.claim,
-                    budget: shared.as_ref(),
                 },
             )
         }

@@ -327,7 +327,7 @@ mod tests {
         let packages = packages();
         let read_limits =
             fsl_package_base::V2ReadLimits::bounded(16_777_216).with_artifact_bytes(1_048_576);
-        let mut joins = read_limits.native_join_budget();
+        let fixture = FixtureContext::new();
         let evidence = fsl_package_read::internal::package_admission::checked_package_evidence(
             &packages,
             &std::collections::BTreeMap::new(),
@@ -339,21 +339,22 @@ mod tests {
                 &evidence,
                 &fsl_semantics::library::bundle::DefinitionCatalog::default(),
                 read_limits,
-                &mut joins,
+                fixture.bounds(),
+                fixture.storage(),
             )
             .expect("the genuine emission admits");
         let identities = fsl_package_read::source_read::identity_rows(
             unit.emitted_unit.emission(),
             &admitted,
-            joins.bounds(),
-            joins.storage(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("the emission identity rows join");
         let equality = fsl_package_read::source_read::equality_witness(
             unit.emitted_unit.emission(),
             &admitted,
-            joins.bounds(),
-            joins.storage(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("the emission equality witness joins");
         let bare = fsl_package_read::bare::BarePackage::new(&admitted)
@@ -363,18 +364,18 @@ mod tests {
                     identities: &identities,
                     equality: Some(&equality),
                 },
-                &mut joins,
+                fixture.bounds(),
+                fixture.storage(),
             )
             .expect("the actual package supplies admit");
         let input = fsl_eval::simulation::model::PackageModelInput::of_bounded(
             &bare,
             &packages,
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-            joins.bounds(),
-            joins.storage(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("the original package metadata admits");
-        let fixture = FixtureContext::new();
         let package_clause = input
             .hyper_clause(
                 clause.occurrence().expect("the claim has an occurrence"),

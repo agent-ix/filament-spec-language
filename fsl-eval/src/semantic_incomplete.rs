@@ -93,11 +93,11 @@ mod qsl4250_transport_probe {
             steps: vec![ValuePathStep::Member("items".into())],
         };
         let (bounds, storage) = crate::test_support::context();
-        let mut owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                projected_nodes: 256,
-            },
-        );
+        let mut leases = std::vec::Vec::new();
+        let mut retain = |bytes: usize| {
+            leases.push(storage.reserve(bytes as u64)?);
+            Ok::<(), filament_exact::Stop>(())
+        };
         let original = UnavailableObservation::new(index)
             .attach_value_path(path, index, &bounds, &storage)
             .expect("the real SDK attaches the terminal source occurrence under its bounds");
@@ -108,7 +108,7 @@ mod qsl4250_transport_probe {
             &original,
             &bounds,
             &storage,
-            &mut |_| owner.admit_projected_nodes(1),
+            &mut retain,
         )
         .expect("the original field projection is admitted")
         .expect("the concrete family supports projection");
@@ -119,12 +119,12 @@ mod qsl4250_transport_probe {
         let value_path = fsl_foundation::runtime_value_path_wire::RuntimeValuePathWire::project(
             original.value_path().unwrap(),
             &fsl_foundation::identity_text::WireLimits::new(&bounds, &storage),
-            &mut |_| owner.admit_projected_nodes(1),
+            &mut retain,
         )
         .expect("the original path projection is admitted");
         let location = fsl_foundation::expression_location_wire::ExpressionLocationWire::project(
             &semantic_location,
-            &mut |_| owner.admit_projected_nodes(1),
+            &mut retain,
         )
         .expect("the actual semantic location is admitted");
         DiagnosticCause::from_native(

@@ -12,7 +12,6 @@ use fsl_replay_spine::route::test_bounds;
 use ix_trace_rs::trace;
 
 const SOURCE_LIMIT: usize = 2_000_000;
-const S3_WORK_LIMIT: u64 = 1 << 42;
 
 fn source_limits() -> fsl_cst::SyntaxLimits {
     fsl_cst::SyntaxLimits {
@@ -49,16 +48,14 @@ fn parse_and_select(
         fixture_storage(),
     )
     .expect("the selected model closure admits")
-        .into_value();
+    .into_value();
     (parsed, models)
 }
 
 fn checking_limits(nodes: u64) -> SpineLimits {
     SpineLimits {
         source: source_limits(),
-        checking: CheckingLimits::new(nodes)
-            .with_input_bytes(1 << 40)
-            .with_work_budget(S3_WORK_LIMIT),
+        checking: CheckingLimits::new(nodes).with_input_bytes(1 << 40),
         ..SpineLimits::default()
     }
 }

@@ -30,13 +30,13 @@ use serde_json::{json, Value};
 /// The `results` row `result` writes.
 fn row(result: &ReplayResult) -> Value {
     let mut output_owner = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 10_000,
-        output_bytes: 65_536,
+        projected_nodes: 10_000,
     });
-    let wire = WireLimits::new(fixture_bounds(), fixture_storage());
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let wire = WireLimits::new(fixture.bounds(), fixture.storage());
     let text = replay_result_function_json(result, Some(&mut output_owner), &wire)
         .expect("every replay-result arm writes its row under the output owner");
-    assert!(output_owner.output_bytes() > 0);
+    assert!(fixture.storage().live() > 0);
     serde_json::from_str(&text).expect("the row is JSON")
 }
 

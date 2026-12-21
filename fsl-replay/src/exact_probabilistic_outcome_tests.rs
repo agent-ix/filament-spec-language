@@ -22,7 +22,11 @@ fn settle(
     subject: SubjectLimits<'_>,
 ) -> Result<ExactProbBuildRecord, ExactProbBuildIssue> {
     let bounds = fsl_replay_spine::route::test_bounds();
-    settle_exact_prob_build_issue(issue, subject, &fsl_replay_spine::route::route_exec(&bounds))
+    settle_exact_prob_build_issue(
+        issue,
+        subject,
+        &fsl_replay_spine::route::route_exec(&bounds),
+    )
 }
 
 /// Value limits of 64 in every dimension.
@@ -41,6 +45,7 @@ const fn limits_64() -> ValueLimits {
 use fsl_eval::simulation::model::ExpansionLimits;
 use fsl_eval::simulation::ExpansionStop;
 use fsl_foundation::{BackendId, RequestIndex};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use fsl_replay_settle::TerminalRecord;
 use ix_trace_rs::trace;
 
@@ -190,12 +195,15 @@ fn malformed_not_markov_evidence_fails_before_terminal_serialization() {
     ];
     let meter = crate::limits::default_value_limits();
     for (count, examples) in cases {
-        let mut cause = not_markov();
-        cause.post_states = count;
-        cause.post_state_examples = examples;
-        let unsupported = UnavailabilityCause::NotMarkov(Box::new(cause.clone()));
+        let cause = || {
+            let mut cause = not_markov();
+            cause.post_states = count;
+            cause.post_state_examples = examples.clone();
+            cause
+        };
+        let unsupported = || UnavailabilityCause::NotMarkov(Box::new(cause()));
         let settled = settle(
-            ExactProbBuildIssue::NotMarkov(Box::new(cause)),
+            ExactProbBuildIssue::NotMarkov(Box::new(cause())),
             SubjectLimits {
                 expansion: ExpansionLimits { max_candidates: 64 },
                 meter: &meter,
@@ -206,11 +214,11 @@ fn malformed_not_markov_evidence_fails_before_terminal_serialization() {
         let direct = TerminalRecord::unsupported(
             RequestIndex::new(0),
             BackendId::new("en-5"),
-            unsupported.clone(),
+            unsupported(),
         );
         let planner = fsl_replay_base::proof_result::TerminalRecord::from_value(
             RequestIndex::new(0),
-            TerminalValue::Unsupported(unsupported),
+            TerminalValue::Unsupported(unsupported()),
         );
         fn assert_failed<A>(
             mut record: fsl_replay_base::proof_result::TerminalStorage<A>,
@@ -355,10 +363,18 @@ fn build_stops_and_refusals_have_the_fr203_terminal_map() {
         (
             ExactProbBuildIssue::Predicate(ClauseOutcome::KernelRefused(
                 filament_exact::Refusal::IntegerOutOfDomain {
-                    target: Box::new(IntegerInterval::spanning(
-                        Integer::from(0_i64),
-                        Integer::from(1_i64),
-                    )),
+                    target: filament_exact::StorageBox::admitted(
+                        IntegerInterval::construct(
+                            Integer::from(0_i64),
+                            Integer::from(1_i64),
+                            fixture_bounds(),
+                            fixture_storage(),
+                        )
+                        .expect("fixture interval"),
+                        fixture_bounds(),
+                        fixture_storage(),
+                    )
+                    .expect("admitted interval"),
                 },
             )),
             TerminalValue::Failed,
@@ -466,27 +482,27 @@ fn digital_product_unsupported_causes_keep_their_wire_identities() {
         expansion: ExpansionLimits { max_candidates: 2 },
         meter: &meter,
     };
-    let cases = [
+    let cases: [(fn() -> UnavailabilityCause, &str); 4] = [
         (
-            UnavailabilityCause::StrictClockConstraint {
+            || UnavailabilityCause::StrictClockConstraint {
                 span: fsl_foundation::Span { start: 0, end: 1 },
             },
             "strict-clock-constraint",
         ),
         (
-            UnavailabilityCause::DelayDistribution {
+            || UnavailabilityCause::DelayDistribution {
                 operation: "M::Call::send".to_owned(),
             },
             "delay-distribution",
         ),
         (
-            UnavailabilityCause::ZeroDelayCycle {
+            || UnavailabilityCause::ZeroDelayCycle {
                 states: vec!["state-1".to_owned()],
             },
             "zero-delay-cycle",
         ),
         (
-            UnavailabilityCause::TimedFormShape {
+            || UnavailabilityCause::TimedFormShape {
                 span: fsl_foundation::Span { start: 0, end: 1 },
                 claim: None,
                 member: None,
@@ -496,12 +512,12 @@ fn digital_product_unsupported_causes_keep_their_wire_identities() {
     ];
 
     for (cause, wire_name) in cases {
-        let record = settle(ExactProbBuildIssue::Unsupported(cause.clone()), subject)
+        let record = settle(ExactProbBuildIssue::Unsupported(cause()), subject)
             .expect("the fixture native construction succeeds");
         let TerminalValue::Unsupported(settled) = record.value() else {
             unreachable!("an unsupported build issue stays unsupported")
         };
-        assert_eq!(settled, &cause);
+        assert_eq!(settled, &cause());
         assert_eq!(settled.as_str(), wire_name);
     }
 }

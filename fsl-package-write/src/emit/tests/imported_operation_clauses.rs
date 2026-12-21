@@ -776,25 +776,36 @@ fn assert_imported_projection(
     admitted: &filament_contract_model::CheckedPackageV2,
     document: &[u8],
 ) {
-    use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
+    use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
     use filament_exact::CancelCause;
     use filament_semantic_value::location::{ExpressionOwner, OperationClauseKind};
     use fsl_package_read::input_preparation::InputPreparation;
     use fsl_package_read::ImportedClauseFailure;
     use fsl_semantics::model::observation::ModelSelections;
 
-    let mut budget = NativeJoinBudget::new(1_000_000, 1_000_000);
+    let (bounds, storage) = crate::emit::tests::execution();
     let identities =
-        crate::emit::identity_rows::identity_rows(emission, admitted, &mut budget).unwrap();
+        crate::emit::identity_rows::identity_rows(
+            emission,
+            admitted,
+            &bounds,
+            &storage,
+        ).unwrap();
     let equality =
-        crate::emit::equality_reader::equality_witness(emission, admitted, &mut budget).unwrap();
+        crate::emit::equality_reader::equality_witness(
+            emission,
+            admitted,
+            &bounds,
+            &storage,
+        ).unwrap();
     let bare = crate::BarePackage::new(admitted)
         .with_supply(
             crate::BareSupply {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            &bounds,
+            &storage,
         )
         .unwrap();
     let (bounds, storage) = crate::emit::tests::execution();

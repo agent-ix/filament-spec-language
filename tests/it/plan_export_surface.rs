@@ -3189,10 +3189,12 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         emit,
     )
     .unwrap();
-    let mut budget = read_limits.native_join_budget();
-    let supply = fsl_package::source_supply(&read, &mut budget).unwrap();
-    let bare = supply.bare(&read, &mut budget).unwrap();
-    let equality = supply.equality_bytes(&read).unwrap();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let supply = fsl_package::source_supply(&read, fixture.bounds(), fixture.storage()).unwrap();
+    let bare = supply.bare(&read, fixture.bounds(), fixture.storage()).unwrap();
+    let equality = supply
+        .equality_bytes(&read, fixture.bounds(), fixture.storage())
+        .unwrap();
     let admitted = settle_package_run(
         PackageRun {
             package: &bare,
@@ -3208,13 +3210,12 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
             items: Some(&claim_selection),
             engines: &engines,
             limits,
-            budget,
             certification: Default::default(),
             invocation: None,
             source_observation: None,
         },
         &crate::negotiation::Fr290,
-        &filament_exact::Cancel::new(),
+        fixture.bounds().cancel(),
     )
     .unwrap();
     assert_eq!(
@@ -3251,18 +3252,14 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
     };
     let genuine = settle(package, premises, Some(&read)).unwrap();
     assert_eq!(genuine.wire["certification"], "certified");
+    let fixture = fsl_replay::test_support::FixtureContext::new();
     for checks in [0, 1] {
-        let mut owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                projected_nodes: 1024,
-            },
-        );
         let (shared, _) = fsl_replay::TerminalRecord::proved(
             fsl_foundation::RequestIndex::new(0),
             fsl_foundation::BackendId::new("shared"),
             checks,
         )
-        .try_share_value(&mut owner)
+        .try_share_value(fixture.bounds(), fixture.storage())
         .unwrap();
         let capped = shared.cap_certification_from_bytes();
         assert!(matches!(
@@ -3963,24 +3960,20 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         settle(edited.package(), premises, Some(&read)).is_err(),
         "same name and equal structural node identities cannot replace original graph custody"
     );
-    let mut owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            projected_nodes: 1024,
-        },
-    );
+    let fixture = fsl_replay::test_support::FixtureContext::new();
     let (refinement_record, _) = native
         .records
         .into_iter()
         .next()
         .unwrap()
-        .try_share_value(&mut owner)
+        .try_share_value(fixture.bounds(), fixture.storage())
         .unwrap();
     let (claim_record, _) = admitted
         .records
         .into_iter()
         .next()
         .unwrap()
-        .try_share_value(&mut owner)
+        .try_share_value(fixture.bounds(), fixture.storage())
         .unwrap();
     let refinement_record = refinement_record.cap_certification_from_bytes();
     let claim_record = claim_record.cap_certification_from_bytes();

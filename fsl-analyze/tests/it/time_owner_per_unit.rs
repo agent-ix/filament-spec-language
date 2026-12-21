@@ -338,7 +338,7 @@ fn a_named_time_lock_item_uses_its_own_package_when_a_linked_unit_reuses_the_ali
         let bytes = emission.package().bytes();
         let admitted = fsl_package::admit_checked_package(bytes, &packages, limits.read)
             .expect("strict reader admits both timed roots");
-        let mut budget = limits.read.native_join_budget();
+        let mut budget = limits.read.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
         let identities = fsl_package::identity_rows(&emission, &admitted, budget.bounds(), budget.storage())
             .expect("original identity witnesses");
         let equality = fsl_package::equality_witness(&emission, &admitted, budget.bounds(), budget.storage())

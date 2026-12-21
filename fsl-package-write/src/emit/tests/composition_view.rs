@@ -139,8 +139,6 @@ fn composition_views_keep_member_regions_and_owner_bound_targets() {
             }
             (CompositionMemberValue::Supply(left), CompositionMemberValue::Supply(right)) => {
                 assert_eq!(left, right);
-                let mut budget =
-                    filament_contract_model::NativeJoinBudget::new(1_000_000, 1_000_000);
                 let targets = source_view
                     .supply_contexts(left, &bounds, &storage)
                     .expect("every authenticated context candidate");
@@ -173,7 +171,7 @@ fn composition_views_keep_member_regions_and_owner_bound_targets() {
                         emit_checked(source).expect("genuine owning source emission"),
                     );
                     let selected = crate::SourceWitnessSupplier::new(&emitted)
-                        .supply(target.owner(), &mut budget)
+                        .supply(target.owner(), &bounds, &storage)
                         .expect("actual owning-stage identity witnesses")
                         .identities
                         .expect("actual complete selected rows");
@@ -558,9 +556,8 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
         crate::SourceWitnessSupplier::new(&emission),
     )
     .expect("the actual fair clause is strictly admitted");
-    let mut budget = NativeJoinBudget::new(1_000_000, 1_000_000);
     let rows = crate::emit::identity_rows::identity_rows(
-        &emission, read.admitted(), budget.bounds(), budget.storage(),
+        &emission, read.admitted(), &bounds, &storage,
     )
         .expect("authentic identity rows");
     let bare = BarePackage::new(read.admitted())
@@ -569,7 +566,8 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
                 identities: &rows,
                 equality: None,
             },
-            &mut budget,
+            &bounds,
+            &storage,
         )
         .expect("the original caller budget joins the owning identity rows");
     let named = read
@@ -597,12 +595,13 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
     );
     // The production metadata seam indexes this authentic owner once and
     // expands only the requested clause through the existing formula walker.
-    let body_projection = |owner: &NativeJoinBudget| {
-        let mut ledger = fsl_package_base::NativeLedger::of(owner).expect("an empty reservation");
+    let body_projection = |owner: &filament_exact::StorageBudget| {
+        let mut ledger =
+            fsl_package_base::NativeLedger::new(&bounds, owner).expect("an empty reservation");
         let bodies = crate::checked_views::ClauseBodies::new(read.admitted(), &mut ledger)?;
         bodies.body(&named.declaration, &mut ledger)
     };
-    let body = body_projection(&budget).expect("owner body");
+    let body = body_projection(&storage).expect("owner body");
     let old_view = crate::checked_views::temporal_subject(
         read.admitted(),
         &named.declaration,
@@ -617,8 +616,8 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
     assert_eq!(&body.activation, old_view.activation());
     assert_eq!(body.captures, old_view.captures());
     assert_eq!(body.capture_names, old_view.capture_names());
-    let Err(crate::checked_views::ClauseBodyRefusal::Native(refusal)) =
-        body_projection(&crate::emit::tests::no_storage())
+    let empty = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
+    let Err(crate::checked_views::ClauseBodyRefusal::Native(refusal)) = body_projection(&empty)
     else {
         panic!("the body read without storage remains typed");
     };
@@ -695,7 +694,7 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
         .find(|row| row.name.as_ref() == "Calm")
         .expect("authentic Calm row");
     let forms = bare
-        .temporal_clause_forms_with_budget(&[fair_row, calm_row], &mut budget)
+        .temporal_clause_forms_bounded(&[fair_row, calm_row], &bounds, &storage)
         .expect("one owner batch creates actual package forms");
     assert_eq!(forms.len(), 2);
     let actual = &forms[0];
@@ -716,18 +715,14 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
     assert_eq!(forms[1].name, "Calm");
     assert!(forms[1].fairness.is_empty());
     let Err(crate::BareClauseFormRefusal::Native(refusal)) = bare
-        .temporal_clause_forms_with_budget(
-            &[fair_row, calm_row],
-            &mut crate::emit::tests::no_storage(),
-        )
+        .temporal_clause_forms_bounded(&[fair_row, calm_row], &bounds, &empty)
     else {
         panic!("full batch projection keeps native denial typed");
     };
     assert_eq!(refusal.code(), NativeRowErrorCode::Stopped);
     let copied_row = fair_row.clone();
-    let mut ample = NativeJoinBudget::new(1_000_000, 1_000_000);
     assert!(matches!(
-        bare.temporal_clause_forms_with_budget(&[&copied_row], &mut ample),
+        bare.temporal_clause_forms_bounded(&[&copied_row], &bounds, &storage),
         Err(crate::BareClauseFormRefusal::View(
             crate::checked_views::ViewRefusal::UnresolvedClause
         ))

@@ -32,7 +32,7 @@ use filament_contract_model::{
 };
 #[cfg(test)]
 use filament_contract_model::NativeJoinBudget;
-use filament_exact::{Cancel, CancelCause, InvalidNodeKey, NodeKey, PathSegment, Stop};
+use filament_exact::{Bounds, Cancel, CancelCause, InvalidNodeKey, NodeKey, PathSegment, Stop, StorageBudget};
 
 /// Bytes charged for one retained entry or container header of a structural
 /// identity whose true size the conversion does not measure.
@@ -2717,6 +2717,19 @@ impl WireGraph {
             Some(rows) => Self::with_operand_rows_with(&ids, &rows, &mut provision),
             None => Self::new_with(&ids, &mut provision),
         }
+    }
+
+    /// Reconstruct the package graph under the route's value bounds, storage
+    /// owner, and structural identity byte limit.
+    pub fn read_package_bytes_with_identity_bounds(
+        bytes: &[u8],
+        identity: IdentityLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, BoundedWireGraphError> {
+        let traversal = filament_contract_model::CheckedNativeTraversalBudget::new(bounds, storage);
+        Self::read_package_bytes_accounted(bytes, &traversal, identity, bounds.cancel())
+            .map_err(bounded_graph_error)
     }
 
     /// Read a checked-package graph under the route's bounds and storage

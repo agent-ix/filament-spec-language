@@ -7,10 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{
-    Cancel, EffectiveId, NodeKey, ObjectId, ObjectReference, OriginalDeclarationKey, PathSegment,
-    UniverseId,
-};
+use filament_exact::{EffectiveId, NodeKey, OriginalDeclarationKey, PathSegment, UniverseId};
 use filament_semantic_value::memory::MemoryModelName;
 use fsl_analyze::analyze::{analyze_items, AnalyzeLimits, DeadlineSupply, Engines};
 use fsl_analyze::protocol_analysis::{
@@ -28,6 +25,9 @@ use fsl_replay::protocol_analysis::{AssessedRootDraft, BoundsDraft, RunBudget};
 use fsl_replay::{
     Certification, Execution, ObservationIdentity, ProofBasis, ResultLabel, SettlementBasis,
     TerminalValue, Truth,
+};
+use fsl_replay_base::test_support::{
+    fixture_bounds, fixture_object_reference, fixture_storage, FixtureContext,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
@@ -207,22 +207,28 @@ fn written(holder: &Path) -> std::path::PathBuf {
     directory
 }
 
-fn fixture_key(seed: &str) -> NodeKey {
-    NodeKey::new("fixture", vec![PathSegment::Text(seed.to_owned())], 0)
-        .expect("a fixture node identity is well formed")
-}
-
 fn assessed_root() -> AssessedRootDraft {
+    let (bounds, storage) = (fixture_bounds(), fixture_storage());
+    let node = NodeKey::construct(
+        "fixture".to_owned(),
+        vec![PathSegment::Text("u".to_owned())],
+        0,
+        bounds,
+        storage,
+    )
+    .expect("a fixture node identity is well formed");
+    let universe = UniverseId::construct(node, bounds, storage).expect("a fixture universe");
+    let declaration =
+        OriginalDeclarationKey::construct("fixture".to_owned(), "e".to_owned(), bounds, storage)
+            .expect("a fixture declaration");
+    let effective = EffectiveId::construct(None, declaration, bounds, storage)
+        .expect("a fixture effective identity");
     AssessedRootDraft {
         observation: Some(ObservationIdentity {
             authority: "test".to_owned(),
             identity: "protocol-claim".to_owned(),
         }),
-        object: Some(ObjectReference::new(
-            UniverseId::new(fixture_key("u")),
-            EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "e")),
-            ObjectId::new("flow-1").expect("an object id"),
-        )),
+        object: Some(fixture_object_reference(universe, effective, "flow-1")),
     }
 }
 
@@ -307,6 +313,11 @@ fn a_package_that_arrives_only_as_a_handoff_reaches_realizability() {
     let handoff = checked_handoff::compile(&directory).expect("the directory compiles back");
     let (snapshots, initial) = snapshots();
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let fixture = FixtureContext::new().with_limits(limits.value);
+    let exec = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
     let mut output_admission = OutputAdmission::new(
         fsl_package_base::internal::output_admission_limits(&limits.subject.emit),
     );
@@ -317,7 +328,8 @@ fn a_package_that_arrives_only_as_a_handoff_reaches_realizability() {
             handoff.admitted(),
             request(&handoff, &snapshots, initial),
         )],
-        &Cancel::new(),
+        fixture.bounds().cancel(),
+        &exec,
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )

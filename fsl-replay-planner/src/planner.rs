@@ -94,7 +94,7 @@ pub use key::{
     OperationRef, PremiseKey, SlotKey, TemporalItemKind, TemporalKey,
 };
 pub use fsl_replay_settle::settle::mismatch::{
-    interface_mismatch, interface_mismatch_over, InterfaceMismatch, MismatchClauseFairness,
+    interface_mismatch, interface_mismatch_bounded, InterfaceMismatch, MismatchClauseFairness,
     MismatchFacts, MismatchNeed, MismatchReason, MismatchRefusal, MismatchSupply,
 };
 pub use mismatch_wire::InterfaceMismatchWire;

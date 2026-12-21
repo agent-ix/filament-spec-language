@@ -100,13 +100,15 @@ impl PackageRead {
         let evidence = fsl_package::checked_package_evidence(&seed.documents, &BTreeMap::new())
             .expect("the seed's fixed domain documents are valid");
         let limits = V2ReadLimits::bounded(16_777_216).with_artifact_bytes(1_048_576);
-        let mut budget = limits.native_join_budget();
+        let bounds = crate::route::bounds(crate::world::AMPLE);
+        let storage = crate::route::builder();
         let package = match fsl_package::admit_checked_package_with_catalog(
             bytes,
             &evidence,
             &DefinitionCatalog::default(),
             limits,
-            &mut budget,
+            &bounds,
+            &storage,
         ) {
             Ok(package) => package,
             Err(refusal) => {
@@ -130,7 +132,8 @@ impl PackageRead {
                     identities: &identities,
                     equality: None,
                 },
-                &mut budget,
+                &bounds,
+                &storage,
             ) {
             Ok(bare) => bare,
             Err(stop) => return Ok(Err(stop)),
