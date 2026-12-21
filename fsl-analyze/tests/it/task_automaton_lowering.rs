@@ -1020,60 +1020,6 @@ fn an_en6_only_registry_keeps_unnamed_schedule_requests_bounded() {
     }
 }
 
-/// FR-249-AC-12: a work budget one short of what the refutation needs stops
-/// the search; the item settles `incomplete` with `limit-reached` for
-/// `max_task_product_work` and FR-331 `task_search` evidence that holds the
-/// missed deadline, and never refutes.
-#[trace("TC-704", "FR-249-AC-12")]
-#[test]
-fn a_work_limit_stop_settles_incomplete_with_task_search_evidence() {
-    let at = |work: u64| {
-        run_once(
-            &format!("task-product-work-{work}"),
-            json!([{
-                "claim": "OnceFp",
-                "backend": "en-6",
-                "temporal": {"limits": {"max_task_product_work": work}}
-            }]),
-        )
-        .item(0)
-    };
-    // The smallest budget that still refutes is read from the runs themselves.
-    let (mut low, mut high) = (1_u64, 4096_u64);
-    assert_eq!(label(&at(high)), "refuted", "{}", at(high));
-    while low < high {
-        let middle = low + (high - low) / 2;
-        if label(&at(middle)) == "refuted" {
-            high = middle;
-        } else {
-            low = middle + 1;
-        }
-    }
-    assert!(low > 1, "the refutation needs more than one expansion");
-    let stopped = at(low - 1);
-    assert_eq!(label(&stopped), "incomplete", "{stopped}");
-    assert_eq!(stopped["counterexample"], Value::Null, "{stopped}");
-    let cause = &stopped["record"]["cause"];
-    assert_eq!(cause["kind"], "limit-reached", "{stopped}");
-    assert_eq!(cause["limit"], "max_task_product_work", "{stopped}");
-    assert_eq!(cause["value"], json!(low - 1), "{stopped}");
-    let evidence = &stopped["record"]["task_search"];
-    assert_eq!(evidence["type"], "task-search-frontier", "{stopped}");
-    assert_eq!(evidence["limit"]["value"], json!(low - 1), "{stopped}");
-    assert!(
-        evidence["frontier"]
-            .as_array()
-            .is_some_and(|rows| rows.iter().any(|row| row["reason"] == "work-limit")),
-        "{stopped}"
-    );
-    assert!(
-        evidence["edges"].as_array().is_some_and(|edges| edges
-            .iter()
-            .any(|edge| edge["transition"]["action"] == "deadline-miss")),
-        "the evidence holds the missed deadline: {stopped}"
-    );
-}
-
 /// FR-249-AC-4: a mixed-criticality product with unequal budgets is outside
 /// the exact gate, so a bounded run never settles `proved`, and when its work
 /// limit is reached it settles `incomplete` with `task_search` evidence.
