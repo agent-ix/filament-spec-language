@@ -52,7 +52,7 @@ mod tests {
             &deadline,
         );
         assert!(
-            matches!(failure, Err(RunCause::Replay(failure)) if matches!(failure.refusal, fsl_replay::ReplayRefusal::NativeExpansion(ref stop) if matches!(stop.kernel_stop(), Some(filament_exact::Stop::Cancelled { cause: CancelCause::Deadline }))))
+            matches!(failure, Err(RunCause::NativeStop(filament_exact::Stop::Cancelled { cause: CancelCause::Deadline })))
         );
     }
 }
@@ -92,7 +92,6 @@ impl ReplayFailure {
             )
             .with_diagnostics(self.outcome.diagnostics().to_vec());
         }
-
         // Only the original command document knows which request the wire
         // pointer belongs to. Keep its path when replaying the E4 projection.
         let path = match &self.refusal {
@@ -265,10 +264,9 @@ pub(super) fn run_bytes(
     };
     let poll = || {
         deadline.poll();
-        if let Some(cause) = cancel.cause() {
-            return Err(cancelled(cause)?);
-        }
-        Ok(())
+        cancel.cause().map_or(Ok(()), |cause| {
+            Err(RunCause::NativeStop(filament_exact::Stop::Cancelled { cause }))
+        })
     };
     poll()?;
     let Object(envelope): Object<wire::Envelope<'_>> = serde_json::from_slice(bytes)?;
@@ -363,10 +361,10 @@ pub(super) fn run_bytes(
                 requirements: None,
                 sources: crate::Sources::default(),
             };
-            if let Some(cause) = deadline.commit_at(DeadlineCheckpoint::RunPublication) {
-                return Err(cancelled(cause)?);
-            }
-            Ok(published)
+            deadline.commit_at(DeadlineCheckpoint::RunPublication).map_or(
+                Ok(published),
+                |cause| Err(RunCause::NativeStop(filament_exact::Stop::Cancelled { cause })),
+            )
         }
         Err(refusal) => {
             let outcome =

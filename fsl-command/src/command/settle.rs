@@ -434,9 +434,9 @@ pub(super) fn read_refusal_cause(
                     fsl_analyze::analyze::AnalyzeRefusal::HostAllocationFailed(*failure),
                 ))
             }
-            _ => RunCause::AnalyzeRefused(Box::new(
-                fsl_analyze::analyze::AnalyzeRefusal::Package(typed),
-            )),
+            _ => RunCause::AnalyzeRefused(Box::new(fsl_analyze::analyze::AnalyzeRefusal::Package(
+                typed,
+            ))),
         },
         None => RunCause::AnalyzeFault,
     }
@@ -628,7 +628,12 @@ fn resolve_held_claims<'a>(
         route_ctx.bounds().cancel(),
         selections,
     )
-    .map_err(|refusal| RunCause::AnalyzeRefused(Box::new(refusal)))?;
+    .map_err(|refusal| match refusal {
+        fsl_analyze::analyze::AnalyzeRefusal::Document(
+            fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
+        ) => super::ctx_stop(route_ctx, stop),
+        refusal => RunCause::AnalyzeRefused(Box::new(refusal)),
+    })?;
     resolve_held_claims_in(&graph, selection, route_ctx)
 }
 

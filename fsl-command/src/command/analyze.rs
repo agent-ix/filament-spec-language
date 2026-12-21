@@ -549,6 +549,9 @@ struct PackageSelection {
 /// FR-531 "Denial is its own typed refusal": a denied identity join names the
 /// `i2.*` setting, never a witness defect.
 fn native_join_cause(failure: fsl_package_base::NativeJoinFailure) -> RunCause {
+    if let Some(stop) = failure.stop().cloned() {
+        return RunCause::NativeStop(stop);
+    }
     let setting = failure
         .setting()
         .map_or_else(|| "i2.work_units".to_owned(), |setting| setting.to_string());
@@ -703,6 +706,11 @@ fn run_package_with<R>(
         invocation,
         source_observation,
     };
+    let route_bounds = fsl_replay_spine::route::route_bounds(limits.value, cancel);
+    let route_ctx = fsl_replay_spine::route::route_ctx(
+        &route_bounds,
+        filament_eval::StorageLimits::default(),
+    );
     let invoke = |execution: AdmittedAnalyze<'_, PackageRunError>| {
         visit(AnalyzeExecution {
             admitted: execution.map_settlement(|result| {
@@ -761,8 +769,9 @@ fn package_clause_refusal(
     use fsl_semantics::source::PackageClauseRefusal;
     let message = format!("the selected package clause at {node:?} could not rebuild: {refusal:?}");
     let (code, cause) = match refusal {
-        PackageClauseRefusal::Stopped(stop) => {
-            return RunCause::AnalyzeOutcomeRead(AnalyzeReadError::Stopped(stop));
+        PackageClauseRefusal::Stopped(stop)
+        | PackageClauseRefusal::Domains(fsl_semantics::family::ClassifyFailure::Stopped(stop)) => {
+            return RunCause::NativeStop(stop)
         }
         PackageClauseRefusal::Profile(_) => {
             return RunCause::AnalyzeNotYetImplemented {
@@ -2760,8 +2769,8 @@ fn settle_over_admitted_package<R>(
                 |admitted| {
                     let visit = visit.take().expect("the visitor runs once");
                     visit(admitted.map_settlement(|result| {
-                        let mut settled =
-                            result.map_err(|failure| package_run_cause(failure, &name, route_ctx))?;
+                        let mut settled = result
+                            .map_err(|failure| package_run_cause(failure, &name, route_ctx))?;
                         settled
                             .bind_effect_decisions(
                                 routed.items.as_deref().unwrap_or_default(),
@@ -2991,13 +3000,13 @@ fn with_settled_items<'u, R>(
     operation: fsl_replay::Operation,
     visit: impl FnOnce(AdmittedAnalyze<'_, RunCause>) -> R,
 ) -> Result<R> {
-    let mut visit = Some(visit);
-    let mut protocol_ordinals = std::collections::BTreeMap::new();
-    let route_bounds = fsl_replay_spine::route::route_bounds(routed.limits.value, settle.cancel);
+    let bounds = fsl_replay_spine::route::route_bounds(routed.limits.value, settle.cancel);
     let mut route_ctx = fsl_replay_spine::route::route_ctx(
-        &route_bounds,
+        &bounds,
         filament_eval::StorageLimits::default(),
     );
+    let mut visit = Some(visit);
+    let mut protocol_ordinals = std::collections::BTreeMap::new();
     let mut package_route_attempted = false;
     let source_loops = source_has_loop_proofs(package, &routed.subject);
     if let (Some(catalog), fsl_replay::Operation::Analyze) = (catalog, operation) {
@@ -4007,10 +4016,7 @@ pub(super) fn analyze_limits(
     request: &wire::AnalyzeRequestLimitOverrides,
     deadline_ms: Option<u64>,
 ) -> AnalyzeLimits {
-    use fsl_replay_base::limits::ValueLimitsExt as _;
     let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    limits.value =
-        filament_exact::ValueLimits::with_entries(limits.value, request.accounting.entries());
     limits.subject.observation = request.observation.resolve();
     limits.subject.normalization = request.normalization.resolve();
     limits.deadline =
@@ -4060,7 +4066,7 @@ pub(super) fn analyze_document_cause(error: AnalyzeDocumentError) -> RunCause {
         AnalyzeDocumentError::NativeConstructionShared(outcome) => {
             native_construction_shared_cause(outcome)
         }
-        AnalyzeDocumentError::Accounting(original) => RunCause::AnalyzeAccounting(original),
+        AnalyzeDocumentError::Accounting(_) => RunCause::AnalyzeFault,
         // A bound or an interruption of the run's own work is the run's stop.
         AnalyzeDocumentError::Stopped(record) => {
             RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Stopped(record)))
@@ -4097,7 +4103,7 @@ pub(super) fn analyze_document_cause(error: AnalyzeDocumentError) -> RunCause {
         }
         AnalyzeDocumentError::Identity(error) => match super::identity_cause(error) {
             Ok(cause) => cause,
-            Err(stop) => RunCause::AnalyzeOutcomeRead(AnalyzeReadError::Stopped(stop)),
+            Err(stop) => RunCause::NativeStop(stop),
         },
         AnalyzeDocumentError::RecordingPreparation(failure) => {
             RunCause::RecordingResultRead(AnalyzeReadError::RecordingPreparation(failure))

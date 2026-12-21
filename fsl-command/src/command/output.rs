@@ -359,6 +359,27 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             .and_then(|document| document.diagnostics().first()),
     };
     let (stage, details) = match &error.cause {
+        RunCause::NativeStop(stop) => (
+            types::Stage::SpineRun("evaluate"),
+            types::Details::Object(super::kernel_stop_details(stop)),
+        ),
+        RunCause::ModelBasedPlan(error) => {
+            use filament_semantic_value::catalog::CatalogCoded;
+            let mut fields = serde_json::Map::from_iter(
+                CatalogCoded::catalog_fields(error.as_ref())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(name, value)| (name.to_owned(), Value::String(value))),
+            );
+            fields.insert(
+                "original".to_owned(),
+                serde_json::Value::String(format!("{error:?}")),
+            );
+            (
+                types::Stage::SpineRun("evaluate"),
+                types::Details::Object(fields),
+            )
+        }
         RunCause::Io { path, error } => (
             types::Stage::File,
             types::Details::Io {
@@ -756,23 +777,24 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             types::Stage::Request,
             types::Details::Object(super::package_read_limit_details(limit, None)),
         ),
-        RunCause::AnalyzeComposition(refusal) => match refusal.native_limit() {
-            Some(limit) => (
-                types::Stage::PackageRead,
-                types::Details::Object(super::package_read_limit_details(limit, None)),
-            ),
-            None => (
-                types::Stage::Request,
-                match refusal.as_ref() {
-                    fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(
-                        refusal,
-                    ) => types::Details::Object(serde_json::Map::from_iter([(
-                        "path".to_owned(),
-                        Value::String(refusal.pointer()),
-                    )])),
-                    _ => types::Details::Empty {},
-                },
-            ),
+        RunCause::AnalyzeComposition(refusal) => match refusal.as_ref() {
+            fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(request) => {
+                match request.as_ref() {
+                    fsl_replay::planner::RequestRefusal::Stopped { stop, .. } => (
+                        types::Stage::PackageRead,
+                        types::Details::Object(super::kernel_stop_details(stop)),
+                    ),
+                    _ if !request.pointer().is_empty() => (
+                        types::Stage::Request,
+                        types::Details::Object(serde_json::Map::from_iter([(
+                            "path".to_owned(),
+                            Value::String(request.pointer()),
+                        )])),
+                    ),
+                    _ => (types::Stage::Request, types::Details::Empty {}),
+                }
+            }
+            _ => (types::Stage::Request, types::Details::Empty {}),
         },
         RunCause::PackageReadLimit { limit, pointer, .. } => (
             types::Stage::PackageRead,
@@ -836,6 +858,13 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 Some("unsupported-selection")
             }
             RunCause::Native(diagnostic) => super::native_header_selection_cause(diagnostic.code),
+            RunCause::NativeStop(stop) => {
+                Some(fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).1)
+            }
+            RunCause::ModelBasedPlan(error) => {
+                use filament_semantic_value::catalog::CatalogCoded;
+                Some(CatalogCoded::catalog_code(error.as_ref()).cause())
+            }
             RunCause::InputCancelled { cause, .. } => Some(super::cancel_cause_name(*cause)),
             RunCause::AnalyzePackage { cause, .. } => cause.as_deref(),
             RunCause::PlanTimedPredicate(_)
@@ -847,8 +876,8 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             RunCause::RecordingResultRead(error) => super::recording_read_cause(error),
             RunCause::AnalyzeOutcomeRead(error) => super::recording_read_cause(error),
             RunCause::AnalyzeComposition(refusal) => match refusal.as_ref() {
-                fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(refusal) => {
-                    Some(refusal.cause())
+                fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(request) => {
+                    Some(request.cause())
                 }
                 _ => None,
             },

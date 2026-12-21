@@ -70,6 +70,9 @@ pub enum Error {
     /// The library selection is invalid.
     #[error("{0}")]
     Dependencies(DependencyInputRefusal),
+    /// A bounded parse, selection or check stopped without producing output.
+    #[error("package producer stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
     /// A domain package or library file is over the source-size ceiling.
     #[error("{path} is over the {limit}-byte file ceiling; it is not truncated")]
     TooLarge {
@@ -137,6 +140,7 @@ impl Error {
             | Self::UnknownClause { .. }
             | Self::AmbiguousClause { .. }
             | Self::DuplicateClause { .. } => None,
+            Self::Stopped(_) => None,
         };
         code.map_or(Category::Refusal.exit_code(), |code| {
             code.category().exit_code()
@@ -443,8 +447,8 @@ fn formal_identity(path: &Path) -> Result<filament_contract_model::SourceIdentit
     ))
 }
 
-/// The stopped outcome of a failed stage becomes a replay stop under the
-/// compile route's original bounds and storage owner.
+/// The refusal a failed stage becomes.
+/// A route stop becomes its portable replay record under the same execution.
 fn stopped(exec: &fsl_foundation::exec::Exec<'_>, stop: filament_exact::Stop) -> Error {
     Error::Producer(Box::new(match exec.stop_record(stop) {
         Ok(record) => ReplayRefusal::Stopped(record),
