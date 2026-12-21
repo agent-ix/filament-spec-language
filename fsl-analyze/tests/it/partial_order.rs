@@ -17,9 +17,8 @@ use filament_exact::{EffectiveId, ObjectId, ObjectReference, OriginalDeclaration
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_analyze::model_check::{
-    retain_reduced, Ample, Atoms, Choice, Por, ProductStateId, Reduction,
-};
+use fsl_analyze::model_check::{retain_reduced, Ample, Atoms, Choice, Por, ProductStateId};
+use fsl_engine_kernel::model_check::graph::Reduction;
 use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ModelFinding, ModelSimState, ModelSystem};
@@ -472,10 +471,15 @@ fn visible_operations(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
 ) -> Vec<String> {
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let mut visible = Vec::new();
-    for transition in system.transition_identities(state).expect("identities") {
+    for transition in system
+        .transition_identities(state, &mut exec)
+        .expect("identities")
+    {
         if por
-            .visible(state, &transition, &mut TestRoot::new().exec())
+            .visible(state, &transition, &mut exec)
             .expect("visibility")
         {
             visible.push(operation_of(&transition));
@@ -618,8 +622,10 @@ fn the_candidate_reaches_through_a_disabled_member_and_the_choice_is_determinist
         enabled
     };
     let arm = named(&holder.system, &start, "arm");
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let mut candidate: Vec<String> = por
-        .candidate_seeded_by(&start, &enabled, &arm)
+        .candidate_seeded_by(&start, &enabled, &arm, &mut exec)
         .expect("a candidate")
         .iter()
         .map(operation_of)
@@ -671,8 +677,10 @@ fn the_candidate_holds_the_writers_of_a_disabled_members_enabling_footprint() {
         .collect();
     enabled.sort();
     let touch = named(&holder.system, &start, "touch");
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let candidate = por
-        .candidate_seeded_by(&start, &enabled, &touch)
+        .candidate_seeded_by(&start, &enabled, &touch, &mut exec)
         .expect("a candidate");
     let mut names: Vec<String> = candidate.iter().map(operation_of).collect();
     names.sort();
@@ -709,13 +717,15 @@ fn the_candidate_holds_transitions_over_objects_no_state_holds_yet() {
         .map(|(transition, _)| transition)
         .collect();
     enabled.sort();
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let candidate_of = |operation: &str| {
         let seed = enabled
             .iter()
             .find(|transition| operation_of(transition) == operation)
             .unwrap_or_else(|| panic!("{operation} is enabled"));
         let mut names: Vec<String> = por
-            .candidate_seeded_by(&start, &enabled, seed)
+            .candidate_seeded_by(&start, &enabled, seed, &mut exec)
             .expect("a candidate")
             .iter()
             .map(operation_of)
@@ -1412,7 +1422,9 @@ fn a_state_constraint_makes_the_transitions_it_reads_visible() {
     // The constraint holds for every counter, so its reads are on any counter
     // and on the membership of any object of `counters`.
     assert_eq!(
-        system.constraint_reads("Low").expect("a footprint"),
+        system
+            .constraint_reads("Low", &TestRoot::new().exec())
+            .expect("a footprint"),
         [
             Location::AnyField {
                 field: counter_field()

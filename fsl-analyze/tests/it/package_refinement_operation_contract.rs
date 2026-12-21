@@ -1002,6 +1002,7 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
         }),
         max_cases: None,
     };
+    let mut typed_document: Option<ContractCounterexampleDocument> = None;
     let outcome = fsl_analyze::contract_check::check_contract(
         native_request,
         &mut TestRoot::new().exec(),
@@ -1009,6 +1010,32 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
             fsl_replay::contract_check::replay_contract_counterexample(request, candidate, ctx).map(
                 |reproduced| {
                     reproduced.map(|reproduced| {
+                        let selected = fsl_replay::contract_check::select_contract(
+                            compiled.checked(),
+                            &request.claim,
+                            ctx.route(),
+                        )
+                        .expect("the source claim selection fits route bounds")
+                        .expect("the source claim selects its initial rule");
+                        let concrete = world.concrete_system(ctx);
+                        let abstract_system = world.abstract_system(ctx);
+                        let target = fsl_replay::contract_check::contract_target_new(
+                            selected,
+                            Some(compiled.checked()),
+                            &concrete,
+                            Some(&abstract_system),
+                            ctx,
+                        )
+                        .expect("the source typed document target fits route bounds")
+                        .expect("the source initial rule has a document target");
+                        typed_document = Some(
+                            fsl_replay::contract_check::contract_target_document(
+                                &target,
+                                reproduced.counterexample(),
+                                ctx,
+                            )
+                            .expect("the genuine source violation has a typed document"),
+                        );
                         let wire = wire(reproduced.counterexample(), ctx);
                         (reproduced, wire)
                     })
@@ -1020,13 +1047,17 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
     let fsl_analyze::contract_check::ContractOutcome::Refuted(_, wire) = outcome else {
         panic!("the initial mapping violation is refuted: {outcome:?}");
     };
-    let document = wire
+    let wire_document = wire
         .as_ref()
         .as_ref()
         .expect("the source-native counterexample serializes");
-    assert_eq!(document["type"], "contract-counterexample");
-    assert_eq!(document["obligation"], ContractObligation::SimulationInitial.as_str());
-    assert_eq!(document["executions"].as_array().map(Vec::len), Some(1));
+    let document = typed_document.expect("the source violation has its typed document");
+    assert_eq!(
+        serde_json::to_value(&document).expect("the source typed document serializes"),
+        wire_document.clone()
+    );
+    assert_eq!(document.obligation, ContractObligation::SimulationInitial);
+    assert_eq!(document.executions.len(), 1);
 
     // Both mappings and initial snapshots are genuine checked inputs. The
     // explicit data would replace the source bridge's required initial zero.
@@ -1600,7 +1631,7 @@ fn package_initial_contract<'a>(
     claim: fsl_replay::contract_check::ContractClaim,
 ) -> fsl_replay::contract_check::ContractCounterexampleDocument {
     use fsl_replay::contract_check::{
-        replay_contract_counterexample, ContractCounterexampleDocument,
+        replay_contract_counterexample, ContractCounterexampleDocument, ContractObligation,
     };
     let bare = input.package();
     let explicit_refinement = world.refinement();
@@ -1662,6 +1693,7 @@ fn package_initial_contract<'a>(
         operations: &package_operations,
         abstract_initial: &package_initial,
     };
+    let mut typed_document: Option<ContractCounterexampleDocument> = None;
     let package_outcome = fsl_analyze::contract_check::check_contract(
         fsl_analyze::contract_check::ContractRequest {
             package: None,
@@ -1676,7 +1708,42 @@ fn package_initial_contract<'a>(
         &mut TestRoot::new().exec(),
         |request, candidate, wire, ctx| {
             replay_contract_counterexample(request, candidate, ctx).map(|reproduced| {
-                reproduced.map(|reproduced| ((), wire(reproduced.counterexample(), ctx)))
+                reproduced.map(|reproduced| {
+                    let mut document_subject = world.concrete_request();
+                    document_subject.input = input.input();
+                    let system = fsl_eval::simulation::model::ModelSystem::new(
+                        document_subject,
+                        ctx,
+                    )
+                    .expect("the document subject is admitted");
+                    let abstract_system = world.abstract_system(ctx);
+                    let selected = fsl_analyze::contract_check::select_package_contract(
+                        input,
+                        &request.claim,
+                        ctx.bounds(),
+                        ctx.builder(),
+                    )
+                    .expect("the package claim selection fits route bounds")
+                    .expect("the package claim selects the initial rule");
+                    let target = fsl_replay::contract_check::contract_target_new(
+                        selected,
+                        None,
+                        &system,
+                        Some(&abstract_system),
+                        ctx,
+                    )
+                    .expect("the typed document target fits route bounds")
+                    .expect("the initial rule has a supported document target");
+                    typed_document = Some(
+                        fsl_replay::contract_check::contract_target_document(
+                            &target,
+                            reproduced.counterexample(),
+                            ctx,
+                        )
+                        .expect("the genuine package violation has a typed document"),
+                    );
+                    ((), wire(reproduced.counterexample(), ctx))
+                })
             })
         },
     )
@@ -1685,11 +1752,11 @@ fn package_initial_contract<'a>(
     else {
         panic!("the package-only initial mapping violation stays refuted: {package_outcome:?}");
     };
-    let document = package_wire
-        .as_ref()
-        .as_ref()
-        .expect("the actual package counterexample wire");
-    assert_eq!(document["type"], "contract-counterexample");
-    assert_eq!(document["obligation"], ContractObligation::SimulationInitial.as_str());
-    assert_eq!(document["executions"].as_array().map(Vec::len), Some(1));
+    let document = typed_document.expect("the package violation has its typed document");
+    let serialized = serde_json::to_value(&document).expect("the typed document serializes");
+    let wire = package_wire.as_ref().as_ref().expect("the package wire exists");
+    assert_eq!(&serialized, wire);
+    assert_eq!(document.obligation, ContractObligation::SimulationInitial);
+    assert_eq!(document.executions.len(), 1);
+    document
 }

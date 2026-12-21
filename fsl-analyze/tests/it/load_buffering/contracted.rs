@@ -72,10 +72,11 @@ fn check(name: &str, case: &Case, memory: MemoryModelName, expected: (usize, usi
         let mut ctx = root.exec();
         let program = PackageProtocolProgram::new(&package_input, "SB", &selected, &ctx).unwrap();
         let model = ModelSystem::new(simulation, &mut ctx).unwrap();
-        let ValueType::Reference(ty) = program
+        let over_type = program
             .over_type
             .checked_copy(ctx.bounds(), ctx.builder())
-            .expect("the fixture type fits")
+            .expect("the fixture type fits");
+        let ValueType::Reference(ty) = over_type.as_ref()
         else {
             panic!("reference over")
         };

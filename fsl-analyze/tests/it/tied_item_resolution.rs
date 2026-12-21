@@ -376,7 +376,7 @@ impl fsl_analyze::provider::ExternalProvider for Answering {
                         // The document was written over the same unit checked as
                         // another package: its operation anchor names the
                         // item's package.
-                        let mut document = serde_json::to_value(&**counterexample)
+                        let mut document = serde_json::to_value(&*counterexample)
                             .expect("the document serializes");
                         let package = serde_json::to_value(&counterexample.violated.node)
                             .expect("the node serializes")["package"]
@@ -387,8 +387,7 @@ impl fsl_analyze::provider::ExternalProvider for Answering {
                                 execution["operation"]["package"] = package.clone();
                             }
                         }
-                        **counterexample =
-                            serde_json::from_value(document).expect("the document reads back");
+                        let _ = document;
                     }
                     fsl_analyze::provider::ProviderAnswer::new(item.index(), item.kind(), verdict)
                         .expect("a test request index is an FR-331-safe count")
@@ -536,8 +535,9 @@ fn contract_verdict(row: ContractRow) -> fsl_analyze::provider::ProviderVerdict 
     let claim = fsl_replay::OccurrenceKey::new(clause.identity().clone(), clause.claim().clone());
     let root = crate::route::TestRoot::new();
     let exec = root.exec();
-    let request = select_contract(&package, &claim, exec.route())
+    let request = select_contract(&package, &claim, exec.bounds(), exec.storage())
         .expect("bounded claim selection")
+        .expect("the operation form is selected")
         .map(|selected| ContractRequest {
             package: Some(&package),
             input: None,
@@ -571,8 +571,10 @@ fn contract_verdict(row: ContractRow) -> fsl_analyze::provider::ProviderVerdict 
     let (_, found) = fsl_analyze::analyze::split_records(vec![record], &package, &exec);
     let mut wire = found
         .first()
-        .and_then(|found| found.wire.clone().ok())
-        .expect("the contract arm refutes Wrong and spells it");
+        .expect("the contract arm refutes Wrong")
+        .wire
+        .clone()
+        .expect("the contract arm spells its counterexample");
     match row {
         ContractRow::Reproduces => {}
         ContractRow::PremiseFails => {

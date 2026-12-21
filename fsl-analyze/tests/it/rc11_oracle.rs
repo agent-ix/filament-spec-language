@@ -230,7 +230,7 @@ fn lt16_collected_sc_predecessors_still_constrain_the_sc_load() {
                 .iter()
                 .map(|name| register(model, "core", name))
                 .eq([2, 3, 3, 0])
-                && matches!(model.cell(x), Some(Value::Integer(value)) if value.to_string() == "1")
+                && matches!(model.cell(x), Some(Value::Integer(value)) if value.fixture_to_string() == "1")
         }));
 }
 

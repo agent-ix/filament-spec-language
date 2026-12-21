@@ -141,13 +141,13 @@ fn package_hyper_atom_preserves_absent_object_outcomes() {
                 .map(|slot| {
                     if slot.trace() == missing {
                         HyperSlot::Absent {
-                            key: reference.checked_copy(fixture_bounds(), fixture_storage()).expect("bounded reference"),
+                            key: super::copy_reference(&reference),
                             population: fsl_semantics::model::key::PopulationKey::decode(
                                 crate::counter::key("counters").node,
                             ),
                         }
                     } else {
-                        HyperSlot::Bound(Value::Reference(reference.checked_copy(fixture_bounds(), fixture_storage()).expect("bounded reference")))
+                        HyperSlot::Bound(Value::Reference(super::copy_reference(&reference)))
                     }
                 })
                 .collect()
@@ -351,7 +351,7 @@ fn package_hyper_local_aliases_preserve_component_values() {
                                 .iter()
                                 .find(|reference| reference.object().as_str() == "head")
                                 .expect("head reference");
-                            HyperSlot::Bound(Value::Reference(head.checked_copy(fixture_bounds(), fixture_storage()).expect("bounded head reference")))
+                            HyperSlot::Bound(Value::Reference(super::copy_reference(head)))
                         })
                         .collect()
                 };

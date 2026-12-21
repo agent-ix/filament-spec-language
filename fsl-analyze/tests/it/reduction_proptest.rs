@@ -5,7 +5,7 @@
 //! combination rather than sampled.
 
 use fsl_eval::simulation::TransitionSystem;
-use fsl_replay_base::test_support::prelude::FixtureCheckedCopy;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::FixtureCheckedCopy};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -691,17 +691,24 @@ mod generated {
         let group = group(subject);
         let states = super::reachable_states(&system, 64);
         let state = &states[pick % states.len()];
+        let root = crate::route::TestRoot::new();
+        let exec = root.exec();
         let key = |state: &ModelSimState| {
             system
                 .state_key(
                     state,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &exec,
                 )
                 .expect("encodes")
                 .0
         };
-        let canon =
-            |state: &ModelSimState| system.canonicalise(state, &group).expect("canonicalises").0;
+        let canon = |state: &ModelSimState| {
+            system
+                .canonicalise(state, &group, fixture_bounds(), fixture_storage())
+                .expect("canonicalises")
+                .0
+        };
         let n = subject.keys().len();
         let permuted = system
             .permute(state, &permutation(subject, &images(shuffle, n)))
@@ -778,21 +785,27 @@ mod generated {
                 let world = subject.world();
                 let system = world.system();
                 let group = group(&subject);
+                let root = crate::route::TestRoot::new();
+                let exec = root.exec();
                 let key = |s: &ModelSimState| {
                     system
                         .state_key(
                             s,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            &exec,
                         )
                         .expect("encodes")
                         .0
                 };
                 for state in super::reachable_states(&system, 64) {
                     let once = system
-                        .canonicalise(&state, &group)
+                        .canonicalise(&state, &group, fixture_bounds(), fixture_storage())
                         .expect("canonicalises")
                         .0;
-                    let twice = system.canonicalise(&once, &group).expect("canonicalises").0;
+                    let twice = system
+                        .canonicalise(&once, &group, fixture_bounds(), fixture_storage())
+                        .expect("canonicalises")
+                        .0;
                     prop_assert_eq!(key(&once), key(&twice), "{}", subject.describe(false));
                 }
                 Ok(())
