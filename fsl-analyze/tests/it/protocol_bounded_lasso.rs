@@ -1322,6 +1322,7 @@ fn echo_unread_claim_has_a_finite_checked_cycle_closure() {
     );
     let mut request = fsl_analyze::model_check::protocol_certificate_request(
         case.subject("Echo"),
+        &crate::route::TestRoot::new().exec(),
         &case.temporal_clock_selections,
         ModelCheckItem::Clause {
             clause: case.clause(),
@@ -1332,6 +1333,7 @@ fn echo_unread_claim_has_a_finite_checked_cycle_closure() {
         None,
         None,
     )
+    .expect("the bounded certificate request does not stop")
     .expect("the protocol item names its package");
     request.package_provision = Ok(Some(crate::model_intake_support::package_provision(
         &case.checked,
@@ -1398,6 +1400,7 @@ fn echo_infinite_trace_search_and_component_certificate_use_cycle_keys() {
     );
     let mut request = fsl_analyze::model_check::protocol_certificate_request(
         case.subject("Echo"),
+        &crate::route::TestRoot::new().exec(),
         &case.temporal_clock_selections,
         fsl_replay::ModelCheckItem::Clause {
             clause: case.clause(),
@@ -1408,6 +1411,7 @@ fn echo_infinite_trace_search_and_component_certificate_use_cycle_keys() {
         None,
         None,
     )
+    .expect("the bounded certificate request does not stop")
     .expect("the protocol item names its package");
     request.package_provision = Ok(Some(crate::model_intake_support::package_provision(
         &case.checked,

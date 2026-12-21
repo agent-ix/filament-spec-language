@@ -3,7 +3,9 @@
 //! model and item data.
 
 use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_exact::Stop;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{ModelSubject, ProtocolSubject};
 #[cfg(any(test, feature = "test-support"))]
 use fsl_package_base::PackageProvision;
@@ -28,15 +30,15 @@ pub struct ProtocolCertificateBounds {
 pub fn protocol_certificate_request<'a>(
     subject_builder: for<'s> fn(
         &ModelSubject<'s>,
-    ) -> Option<
-        fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'s>,
-    >,
+        &EvalContext<'_>,
+    ) -> Result<Option<fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'s>>, Stop>,
+    exec: &EvalContext<'_>,
     subject: ProtocolSubject<'a>,
     temporal_clock_selections: &'a [TemporalClockSelection],
     item: ModelCheckItem<'_>,
     bounds: ProtocolCertificateBounds,
     claim: Option<&OccurrenceKey>,
-) -> Option<fsl_replay_base::certificate::closure::vocabulary::ProtocolCertificateRequest<'a>> {
+) -> Result<Option<fsl_replay_base::certificate::closure::vocabulary::ProtocolCertificateRequest<'a>>, Stop> {
     let ProtocolCertificateBounds {
         max_store_buffer,
         max_messages,
@@ -46,11 +48,16 @@ pub fn protocol_certificate_request<'a>(
         ModelCheckItem::Clause { clause, .. } => clause_claim(&subject.model, clause),
         _ => None,
     };
-    let item = check_item(&item, claim.or(source_claim.as_ref()))?.into_owned();
-    Some(
+    let Some(item) = check_item(&item, claim.or(source_claim.as_ref())) else {
+        return Ok(None);
+    };
+    let Some(model) = subject_builder(&subject.model, exec)? else {
+        return Ok(None);
+    };
+    Ok(Some(
         fsl_replay_base::certificate::closure::vocabulary::ProtocolCertificateRequest {
             subject: fsl_replay_base::certificate::subject::vocabulary::ProtocolCheckSubject {
-                model: subject_builder(&subject.model)?,
+                model,
                 protocol: subject.protocol,
                 over: subject.over,
                 roles: subject.roles,
@@ -59,12 +66,12 @@ pub fn protocol_certificate_request<'a>(
             },
             temporal_clock_selections,
             package_provision: Ok(None),
-            item,
+            item: item.into_owned(),
             max_store_buffer,
             max_messages,
             max_live_instances,
         },
-    )
+    ))
 }
 
 /// Build the source-route package bytes and dependency closure for a checker

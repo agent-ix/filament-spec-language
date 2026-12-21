@@ -867,26 +867,25 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
     let mut partial_publications: Vec<RecordingPartialPublication> = Vec::new();
     let mut prepared_prefixes: Option<RecordingPrefixPublication> = None;
     let mut funds = NativeFunds::new(system, original, &bounds, locus);
-    // The publication projects through the route's context, which the native
-    // assessment holds for the whole run.
-    let owner = PayloadOwner {
-        system,
-        original,
-        exec: &*exec,
-        locus,
-    };
     let mut before_prefix = |assessment: &super::recording::RecordingAssessment,
                              admitted: &super::recording::AdmittedRecording,
                              _deciding: Option<&filament_exact::NodeKey>,
-                             check: &mut dyn FnMut() -> bool| {
+                             context: &mut EvalContext<'_>,
+                             check: &mut dyn FnMut(&mut EvalContext<'_>) -> bool| {
         let funds: &mut dyn PublicationFunds = &mut funds;
         let raw = recording_output_funded(
-            assessment, identity, system, original, owner.exec, funds, locus,
+            assessment, identity, system, original, context, funds, locus,
         )?;
-        if prepared.is_none() && assessment.global().label == "refuted" && !check() {
+        if prepared.is_none() && assessment.global().label == "refuted" && !check(context) {
             return Ok(raw);
         }
         let prepare_publication = (|| {
+            let owner = PayloadOwner {
+                system,
+                original,
+                exec: context,
+                locus,
+            };
             if prepared.is_none() && assessment.global().label == "refuted" {
                 prepared_counterexample =
                     Some(prepare_recording_counterexample(assessment, &owner, funds)?);
@@ -1022,6 +1021,12 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
     };
     let assessed = super::recording::assess_recording_native(request, exec, &mut before_prefix);
     drop(before_prefix);
+    let owner = PayloadOwner {
+        system,
+        original,
+        exec: &*exec,
+        locus,
+    };
     let completion = match assessed {
         Ok(completion) => completion,
         Err(refusal) if refusal.is_selection() => {
@@ -2956,16 +2961,23 @@ fn every_behavior_result(
         max_live_instances: form.max_live_instances,
         limits: form.limits,
     };
-    let Some(certificate) = crate::model_check::protocol_certificate_request(
+    let certificate = match crate::model_check::protocol_certificate_request(
         certificate_subject,
+        &*exec,
         &[],
         item,
         form.max_store_buffer,
         form.max_messages,
         form.max_live_instances,
         None,
-    ) else {
-        return Ok(internal_fault());
+    ) {
+        Ok(Some(certificate)) => certificate,
+        Ok(None) => return Ok(internal_fault()),
+        Err(stop) => {
+            return Ok(crate::analyze::EngineReport::Refused(
+                crate::analyze::items::kernel_stop_refusal(stop),
+            ));
+        }
     };
     crate::analyze::accounting::update(accounting, |record| {
         record.set_limit(

@@ -1459,6 +1459,7 @@ fn scoped_native_settlement_keeps_original_budget_stop_and_main_fields_after_lat
     let mut execute = |retained_bytes: u64| {
         let certificate = fsl_analyze::model_check::protocol_certificate_request(
             case.subject(&selected),
+            &crate::route::TestRoot::new().exec(),
             case.temporal_clock_selections(),
             ModelCheckItem::DeadlockFreedom,
             None,
@@ -1466,6 +1467,7 @@ fn scoped_native_settlement_keeps_original_budget_stop_and_main_fields_after_lat
             None,
             None,
         )
+        .expect("the bounded certificate request does not stop")
         .expect("actual original protocol certificate identity");
         let cancel = Cancel::new();
         let grant = native_stream_test_grant(retained_bytes);
@@ -1668,6 +1670,7 @@ fn assert_scoped_native_incomplete<'scope>(
 
     let certificate = fsl_analyze::model_check::protocol_certificate_request(
         subject(),
+        &crate::route::TestRoot::new().exec(),
         case.temporal_clock_selections(),
         ModelCheckItem::DeadlockFreedom,
         None,
@@ -1675,6 +1678,7 @@ fn assert_scoped_native_incomplete<'scope>(
         None,
         None,
     )
+    .expect("the bounded certificate request does not stop")
     .expect("actual original request/certificate identity");
     let cancel = Cancel::new();
     let _polls = cancel.count_charges();
@@ -1910,6 +1914,7 @@ fn assert_scoped_native_storage_token<'scope>(
     let source = subject().model.simulation.source_package().is_some();
     let certificate = fsl_analyze::model_check::protocol_certificate_request(
         subject(),
+        &crate::route::TestRoot::new().exec(),
         case.temporal_clock_selections(),
         ModelCheckItem::DeadlockFreedom,
         None,
@@ -1917,6 +1922,7 @@ fn assert_scoped_native_storage_token<'scope>(
         None,
         None,
     )
+    .expect("the bounded certificate request does not stop")
     .expect("actual source/package certificate request");
     let cancel = Cancel::new();
     let _polls = cancel.count_charges();
@@ -2056,6 +2062,7 @@ fn scoped_native_raw_family_keeps_original_refusal_prefix_point_and_projection_e
     let selected = selection(Ra);
     let certificate = fsl_analyze::model_check::protocol_certificate_request(
         case.subject(&selected),
+        &crate::route::TestRoot::new().exec(),
         case.temporal_clock_selections(),
         ModelCheckItem::DeadlockFreedom,
         None,
@@ -2063,6 +2070,7 @@ fn scoped_native_raw_family_keeps_original_refusal_prefix_point_and_projection_e
         None,
         None,
     )
+    .expect("the bounded certificate request does not stop")
     .expect("actual original Source/certificate subject");
     let cancel = Cancel::new();
     let _polls = cancel.count_charges();

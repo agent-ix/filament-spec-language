@@ -318,6 +318,7 @@ fn analyze_case_items(
             },
             certificate: fsl_analyze::model_check::protocol_certificate_request(
                 case.subject("P"),
+                &crate::route::TestRoot::new().exec(),
                 &[],
                 check_item,
                 None,
@@ -325,6 +326,7 @@ fn analyze_case_items(
                 None,
                 None,
             )
+            .expect("the bounded certificate request does not stop")
             .expect("the protocol item names its package"),
             engines: Default::default(),
             replay: Ok(replay),

@@ -2415,8 +2415,23 @@ impl<'a> PackageProtocolWork<'a> {
                     max_live_instances: self.form.max_live_instances,
                     limits: self.form.limits,
                 };
-                let Some(certificate) = crate::model_check::protocol_certificate_request(certificate_subject, &[], make_item(), self.form.max_store_buffer, self.form.max_messages, self.form.max_live_instances, Some(&self.occurrence)) else {
-                    return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+                let certificate = match crate::model_check::protocol_certificate_request(
+                    certificate_subject,
+                    &exec,
+                    &[],
+                    make_item(),
+                    self.form.max_store_buffer,
+                    self.form.max_messages,
+                    self.form.max_live_instances,
+                    Some(&self.occurrence),
+                ) {
+                    Ok(Some(certificate)) => certificate,
+                    Ok(None) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+                    Err(stop) => {
+                        return Ok(EngineReport::Refused(
+                            super::items::kernel_stop_refusal(stop),
+                        ));
+                    }
                 };
                 let trace = ProtocolTraceSubject {
                     model: ModelTraceSubject {

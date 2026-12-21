@@ -5340,6 +5340,7 @@ fn package_native_each_without_temporal_requirements_retains_bound_metadata() {
             let limits = fsl_replay::ModelCheckLimits::default();
             let certificate = fsl_analyze::model_check::protocol_certificate_request(
                 subject,
+                &crate::route::TestRoot::new().exec(),
                 &[],
                 fsl_replay::ModelCheckItem::DeadlockFreedom,
                 None,
@@ -5347,6 +5348,7 @@ fn package_native_each_without_temporal_requirements_retains_bound_metadata() {
                 None,
                 None,
             )
+            .expect("the bounded certificate request does not stop")
             .expect("the selected route supplies a checked certificate subject");
             let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
                 fsl_analyze::analyze::DeadlineSupply::Unbounded,

@@ -391,6 +391,7 @@ fn fr_338_ac_27_once_on_origin_has_the_each_activate_context() {
     let request = crate::model_intake_support::with_protocol_certificate_provision(
         fsl_analyze::model_check::protocol_certificate_request(
             case.subject("Once"),
+            &crate::route::TestRoot::new().exec(),
             &case.temporal_clock_selections,
             ModelCheckItem::Clause {
                 clause: case.clause(),
@@ -401,6 +402,7 @@ fn fr_338_ac_27_once_on_origin_has_the_each_activate_context() {
             Some(1),
             None,
         )
+        .expect("the bounded certificate request does not stop")
         .expect("request"),
         &case.checked,
         &case.temporal_clock_selections,
