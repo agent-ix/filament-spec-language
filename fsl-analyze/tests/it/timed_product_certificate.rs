@@ -68,17 +68,19 @@ pub(super) fn copy_object_reference(
     let bounds = fsl_replay_base::test_support::fixture_bounds();
     let storage = fsl_replay_base::test_support::fixture_storage();
     let universe = UniverseId::construct(reference.universe().root_type().clone(), bounds, storage)
-        .expect("fixture universe fits");
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
     let mut object_type = None;
     for part in reference.object_type().owner_chain() {
-        bounds.poll().expect("fixture object type is not cancelled");
+        bounds
+            .poll()
+            .unwrap_or_else(|stop| std::panic::panic_any(stop));
         let package = copy_identity_text(part.package(), bounds, storage);
         let node = copy_identity_text(part.node(), bounds, storage);
         let declaration = OriginalDeclarationKey::construct(package, node, bounds, storage)
-            .expect("fixture declaration identity fits");
+            .unwrap_or_else(|stop| std::panic::panic_any(stop));
         object_type = Some(
             EffectiveId::construct(object_type.as_ref(), declaration, bounds, storage)
-                .expect("fixture effective identity fits"),
+                .unwrap_or_else(|stop| std::panic::panic_any(stop)),
         );
     }
     let object_type = object_type.expect("an effective identity has an owner chain");
@@ -87,9 +89,9 @@ pub(super) fn copy_object_reference(
         bounds,
         storage,
     )
-    .expect("fixture object identity fits");
+    .unwrap_or_else(|stop| std::panic::panic_any(stop));
     ObjectReference::construct(universe, object_type, object, bounds, storage)
-        .expect("fixture object reference fits")
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
 }
 
 fn copy_identity_text(
@@ -97,12 +99,16 @@ fn copy_identity_text(
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> String {
-    bounds.poll().expect("fixture identity copy is not cancelled");
+    bounds
+        .poll()
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
     let bytes = u64::try_from(value.len()).expect("fixture identity length fits u64");
     bounds
         .check(filament_exact::LimitKind::TextInputBytes, bytes)
-        .expect("fixture identity fits the text input bound");
-    let _lease = storage.reserve(bytes).expect("fixture identity storage fits");
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
+    let _lease = storage
+        .reserve(bytes)
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
     let mut copied = String::new();
     copied
         .try_reserve_exact(value.len())
@@ -1495,20 +1501,20 @@ fn a_timed_witness_with_another_binding_is_refused() {
         let declared = bound.object_type();
         let owner = declared
             .checked_owner_effective_type(fixture.bounds(), fixture.storage())
-            .expect("the original bound type's owner fits");
+            .unwrap_or_else(|stop| std::panic::panic_any(stop));
         let declared = filament_exact::EffectiveId::construct(
             owner.as_ref(),
             declared.original().clone(),
             fixture.bounds(),
             fixture.storage(),
         )
-        .expect("the original bound type fits");
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
         let universe = filament_exact::UniverseId::construct(
             bound.universe().root_type().clone(),
             fixture.bounds(),
             fixture.storage(),
         )
-        .expect("the original bound universe fits");
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
         witness.binding = Some(fixture_object_reference(universe, declared, "other"));
         refused("other object", witness);
         witness.instance = Some(copy_object_reference(&bound));
@@ -1670,7 +1676,12 @@ fn transplant_witness(world: &World, donor_claim: &str, target_claim: &str) -> A
                     exec.bounds(),
                     exec.builder(),
                 )
-                .expect("the donor's original initial state fits"),
+                .unwrap_or_else(|error| match error {
+                    fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
+                        std::panic::panic_any(stop)
+                    }
+                    other => panic!("the donor's original initial state copies: {other:?}"),
+                }),
             initial_key: witness.initial_key.clone(),
             scheduler: std::mem::take(&mut witness.scheduler),
             paths: std::mem::take(&mut witness.paths),

@@ -1675,13 +1675,14 @@ fn bounded_always_early_refutation_requires_replayed_path_mass() {
     )
     .expect("the explicit analysis request admits its output")
     .remove(0);
+    let terminal = stopped.terminal().expect("the limited run settles");
     assert!(matches!(
-        stopped.terminal().expect("the limited run settles").value(),
+        terminal.value(),
         TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
             if stop.cause == fsl_foundation::stop_record::StopCause::ValueLimit
                 && stop.setting.as_deref() == Some("value.integer_bits")
                 && stop.bound == Some(0)
-    ));
+    ), "expected a zero-bound integer ValueLimit; got {terminal:#?}");
     assert!(stopped.probabilistic_counterexample.is_none());
 }
 

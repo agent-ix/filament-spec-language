@@ -749,6 +749,17 @@ impl From<Stop> for SelectedExactRowsError {
     }
 }
 
+/// Keep the observed cancellation of a normalization charge as a kernel stop.
+fn normalization_denial(
+    incomplete: NormalizationIncomplete,
+    meter: &NormalizationMeter,
+) -> UnitIntakeCause {
+    match meter.cancelled() {
+        Some(cause) => UnitIntakeCause::Stopped(Stop::Cancelled { cause }),
+        None => UnitIntakeCause::Limit(incomplete),
+    }
+}
+
 /// The alias-free producer shared by source-unit intake and snapshot intake.
 #[implements("FR-086-AC-6")]
 fn normalize_with_exact_rows(
@@ -763,13 +774,13 @@ fn normalize_with_exact_rows(
         NormalizeOutcome::Incomplete(incomplete) => return Err(UnitIntakeCause::Limit(incomplete)),
         NormalizeOutcome::Stopped(stop) => return Err(UnitIntakeCause::Stopped(stop)),
     };
-    let systems =
-        crate::model::systems::classify(package, meter).map_err(UnitIntakeCause::Limit)?;
+    let systems = crate::model::systems::classify(package, meter)
+        .map_err(|incomplete| normalization_denial(incomplete, meter))?;
     if let Ok(refusals) = Refusals::try_from(systems.refusals) {
         return Err(UnitIntakeCause::Refused(refusals));
     }
     let rows = selected_exact_rows(package, &view, meter, bounds, storage).map_err(|error| match error {
-        SelectedExactRowsError::Limit(incomplete) => UnitIntakeCause::Limit(incomplete),
+        SelectedExactRowsError::Limit(incomplete) => normalization_denial(incomplete, meter),
         SelectedExactRowsError::Stopped(stop) => UnitIntakeCause::Stopped(stop),
         SelectedExactRowsError::Invariant => UnitIntakeCause::Invariant,
     })?;
@@ -1264,6 +1275,28 @@ mod selected_exact_identity_tests {
             }),
         ];
         package
+    }
+
+    #[trace("FR-086-AC-6", "FR-276-AC-7")]
+    #[test]
+    fn retained_model_normalization_keeps_the_cancelled_stop() {
+        use filament_exact::CancelCause;
+
+        let package = systems_port_package(true);
+        for cause in [CancelCause::Requested, CancelCause::Deadline] {
+            let (bounds, storage) = context();
+            bounds.cancel().cancel(cause);
+            assert!(matches!(
+                normalize_model_with_provenance(
+                    &package,
+                    ModelNormalizationLimits::UNLIMITED,
+                    &bounds,
+                    &storage,
+                ),
+                Err(UnitIntakeCause::Stopped(Stop::Cancelled { cause: actual }))
+                    if actual == cause
+            ));
+        }
     }
 
     #[trace("FR-086-AC-6")]

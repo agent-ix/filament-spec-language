@@ -1435,23 +1435,11 @@ fn tc_227_checked_evaluate_uses_reflexive_coverage_without_query_walk() {
     assert!(reference_elements(&value).is_empty());
 }
 
-/// TC-198 L13: `allInstances<M::A>(p)` still charges `population.visit` per
-/// candidate and `collection.bound`/`collection.result-retain` for the
-/// materialized result through the real evaluator, so a low `work_units`
-/// ceiling denies exactly the same way the direct `crate::model::population`
-/// call already does (`tests/model_population.rs`'s
-/// `l01_all_instances_incomplete_at_result_retain`) — backing FR-153-AC-3
-/// (accounting) at the expression layer, not only at the model layer.
-///
-/// Pins the exact totals `tests/model_population.rs`'s L01 already proves at
-/// the model layer (3 `population.visit` + 1 `collection.bound` + 1
-/// `collection.result-retain` charge = 5 work units; the `n + 1 = 4`
-/// `result_units` the retain charge sizes for a 3-element selection), so a
-/// regression that adds or drops a charge at the expression layer -- rather
-/// than only at evaluation of the bridge around it -- fails here too, then
-/// pins the low-limit denial to the exact same charge point L01 denies at.
+/// TC-198 L13: cancellation of an `allInstances<M::A>(p)` evaluation is
+/// propagated through the real expression evaluator before it constructs a
+/// result collection.
 #[test]
-#[trace("FSpec-TC-198", "FSpec-FR-153-AC-3")]
+#[trace("FSpec-TC-198")]
 fn l13_all_instances_expression_stops_on_a_cancelled_handle() {
     let scenario = scenario();
     let package = package(&scenario);

@@ -39,7 +39,7 @@ use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 
 fn copy_path(path: &ModelPath) -> ModelPath {
     path.copy_within(fixture_bounds(), fixture_storage())
-        .expect("the fixture path fits")
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
 }
 
 fn copy_steps(steps: &[ModelStep]) -> Vec<ModelStep> {
@@ -47,7 +47,7 @@ fn copy_steps(steps: &[ModelStep]) -> Vec<ModelStep> {
         .iter()
         .map(|step| {
             step.copy_within(fixture_bounds(), fixture_storage())
-                .expect("the fixture step fits")
+                .unwrap_or_else(|stop| std::panic::panic_any(stop))
         })
         .collect()
 }
@@ -4362,19 +4362,19 @@ pub(crate) fn copy_bound_reference(reference: &Option<ObjectReference>) -> Optio
             &bounds,
             &storage,
         )
-        .expect("the fixture's bound universe fits");
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
         let object_type = reference
             .object_type()
             .checked_copy(&bounds, &storage)
-            .expect("the fixture's bound object type fits");
+            .unwrap_or_else(|stop| std::panic::panic_any(stop));
         let object = filament_exact::ObjectId::construct(
             reference.object().as_str().to_owned(),
             &bounds,
             &storage,
         )
-        .expect("the fixture's bound object identity fits");
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
         ObjectReference::construct(universe, object_type, object, &bounds, &storage)
-            .expect("the fixture's bound reference fits")
+            .unwrap_or_else(|stop| std::panic::panic_any(stop))
     })
 }
 

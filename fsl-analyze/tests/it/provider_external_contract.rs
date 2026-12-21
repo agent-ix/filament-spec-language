@@ -406,6 +406,12 @@ impl ExternalProvider for ScalarQueryProvider {
             &exec,
         )
         .expect("the source-checked div target encodes");
+        let reserved_bytes = exec.builder().live().saturating_sub(before);
+        assert!(
+            reserved_bytes
+                >= u64::try_from(query.bytes().len()).expect("query bytes fit u64"),
+            "the bounded builder holds the emitted query bytes"
+        );
         *self.0.lock().expect("the query record lock") = Some((
             query.bytes().to_vec(),
             selection.item().occurrence().clone(),

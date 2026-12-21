@@ -50,12 +50,13 @@ fn item_exec<'a>(limits: &ExactProbLimits) -> ItemExec<'a> {
 }
 
 fn boxed<T>(value: T) -> StorageBox<T> {
-    StorageBox::admitted(value, fixture_bounds(), fixture_storage()).expect("fixture storage admits the value")
+    StorageBox::admitted(value, fixture_bounds(), fixture_storage())
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
 }
 
 fn copy_identity(identity: &ScheduledIdentity) -> ScheduledIdentity {
     fsl_replay_base::product_action::copy_identity(identity, fixture_bounds(), fixture_storage())
-        .expect("the scheduled identity copies within fixture limits")
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
 }
 
 fn copy_row(row: &FreeDelayRow) -> FreeDelayRow {
