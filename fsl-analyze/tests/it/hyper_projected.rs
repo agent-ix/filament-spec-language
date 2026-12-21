@@ -459,20 +459,36 @@ fn a_match_no_joint_step_satisfies_holds_and_is_never_vacuous() {
 #[test]
 fn an_incomplete_or_refused_match_is_undetermined_and_never_holds() {
     let world = World::busy(Vault::Busy, &IDLE, &aligned(&[]));
-    for matcher in [&Exhausted as &dyn fsl_eval::hyper::StepMatch, &Refusing] {
-        let outcome = world
-            .run_through(
-                &world.seams(),
-                matcher,
-                ModelCheckLimits::default(),
-                &Cancel::new(),
-            )
-            .expect("the run is not refused");
-        let HyperOutcome::Undecided { cause, .. } = outcome else {
-            panic!("expected no decision, got {outcome:?}");
-        };
-        assert_eq!(cause, UndecidedCause::MatchUndetermined);
-    }
+    let refused = world
+        .run_through(
+            &world.seams(),
+            &Refusing,
+            ModelCheckLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("the refusal is not a Stop");
+    let HyperOutcome::Undecided { cause, .. } = refused else {
+        panic!("a refused match leaves no decision: {refused:?}");
+    };
+    assert_eq!(cause, UndecidedCause::MatchUndetermined);
+
+    let stopped = world
+        .run_through(
+            &world.seams(),
+            &Exhausted,
+            ModelCheckLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("the kernel Stop is an outcome");
+    assert!(matches!(
+        stopped,
+        HyperOutcome::Stopped {
+            cause: fsl_replay::IncompleteCause::Cancelled {
+                source: filament_exact::CancelCause::Requested
+            },
+            ..
+        }
+    ), "the match Stop remains explicit: {stopped:?}");
 }
 
 /// FR-183-AC-7: FR-178-AC-9's `Undefined` counterexample, whose paths each

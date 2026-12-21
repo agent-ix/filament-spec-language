@@ -81,9 +81,12 @@ fn native_key_projection_keeps_original_registration_rest_and_memory_fields() {
         .expect("the actual origin states settle")
         .remove(0);
     let (_, registered) = bounded_step_successors(&system, StepKind::Event)
+        .expect("the actual forward effect walk completes")
         .expect("the actual forward effect is reachable");
     let (_, completed) =
-        recovery_cend_successors(&system).expect("the actual compensation reaches cend");
+        recovery_cend_successors(&system)
+            .expect("the actual compensation walk completes")
+            .expect("the actual compensation reaches cend");
     let states = std::iter::once(initial)
         .chain(registered.into_iter().map(|(_, state)| state))
         .chain(completed.into_iter().map(|(_, state)| state));
