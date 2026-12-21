@@ -321,8 +321,7 @@ fn a_zero_counted_protocol_lasso_decides_intervals_in_counted_steps() {
 fn tp4_interval_proof_uses_protocol_counted_transitions() {
     let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let case = fork_join_tp4("always eventually[1,1] holds(k.v = 0)");
@@ -2127,8 +2126,7 @@ fn a_protocol_subject_refuses_a_closure_step_before_executing_the_prefix() {
 fn an_on_each_tp3_debt_after_the_origin_is_judged_by_the_fair_uncounted_loop() {
     let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     use fsl_replay::{
