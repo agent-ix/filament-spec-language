@@ -2,13 +2,14 @@
 //! FR-109 Inputs: one clause-run request, its source and its selection, as
 //! the request reader builds them and the clause runner reads them.
 
-use filament_exact::{Cancel, ValueLimits};
+use filament_exact::{Bounds, Cancel, Stop, StorageBudget, ValueLimits};
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::model::observation::{ClauseSelection, DocumentRef, ObservationLimits};
 
-use fsl_eval::temporal::ProgressLedger;
 use super::trace_input::{OverObject, TraceInput};
+use super::TimedObservation;
 use super::{DependencyInput, OperationName, RequestClocks, SpineLimits};
+use fsl_eval::temporal::ProgressLedger;
 
 /// FR-109's `Function` selection argument value: FR-100's canonical
 /// integer, or an object reference resolved in the selection's current
@@ -115,6 +116,74 @@ pub enum ClauseRunSelection {
 }
 
 impl ClauseRunSelection {
+    /// Copy this selection under the caller's value bounds and live storage
+    /// budget. Exact clock values and model-step delays use checked copies.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of a rational or model-step copy.
+    pub fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        Ok(match self {
+            Self::Clause(selection) => Self::Clause(selection.clone()),
+            Self::ClauseWithPath {
+                selection,
+                snapshot_path,
+            } => Self::ClauseWithPath {
+                selection: selection.clone(),
+                snapshot_path: snapshot_path.clone(),
+            },
+            Self::Function {
+                name,
+                arguments,
+                snapshot,
+                snapshot_path,
+            } => Self::Function {
+                name: name.clone(),
+                arguments: arguments.clone(),
+                snapshot: snapshot.clone(),
+                snapshot_path: snapshot_path.clone(),
+            },
+            Self::CanonicalFunction {
+                name,
+                arguments,
+                snapshot,
+                supplied,
+            } => Self::CanonicalFunction {
+                name: name.clone(),
+                arguments: arguments.clone(),
+                snapshot: snapshot.clone(),
+                supplied: *supplied,
+            },
+            Self::Frame {
+                operation,
+                invocation,
+            } => Self::Frame {
+                operation: operation.clone(),
+                invocation: invocation.clone(),
+            },
+            Self::Temporal {
+                name,
+                trace,
+                over,
+                ledger,
+            } => Self::Temporal {
+                name: name.clone(),
+                trace: checked_trace_copy(trace, bounds, storage)?,
+                over: over.clone(),
+                ledger: ledger.clone(),
+            },
+            Self::SampledTemporal {
+                name,
+                trace,
+                ledger,
+            } => Self::SampledTemporal {
+                name: name.clone(),
+                trace: checked_trace_copy(trace, bounds, storage)?,
+                ledger: ledger.clone(),
+            },
+        })
+    }
+
     /// The name an FR-286 `monitor` item carries for this selection: the
     /// clause, function or temporal clause name, or the frame's operation
     /// as `M::T::op`.
@@ -152,6 +221,96 @@ impl ClauseRunSelection {
             | Self::Frame { .. } => None,
         }
     }
+}
+
+fn checked_trace_copy(
+    trace: &TraceInput,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<TraceInput, Stop> {
+    Ok(match trace {
+        TraceInput::Finite(documents) => TraceInput::Finite(documents.clone()),
+        TraceInput::Progressed {
+            trace,
+            progress,
+            lower_boundary,
+            binding,
+        } => TraceInput::Progressed {
+            trace: trace.clone(),
+            progress: *progress,
+            lower_boundary: *lower_boundary,
+            binding: binding.clone(),
+        },
+        TraceInput::Timestamped {
+            observations,
+            progress,
+            window,
+        } => TraceInput::Timestamped {
+            observations: observations.clone(),
+            progress: *progress,
+            window: window.clone(),
+        },
+        TraceInput::Timed {
+            prefix,
+            repeat,
+            period,
+            through,
+            binding,
+        } => TraceInput::Timed {
+            prefix: copy_timed_observations(prefix, bounds, storage)?,
+            repeat: copy_timed_observations(repeat, bounds, storage)?,
+            period: period
+                .as_ref()
+                .map(|value| value.checked_copy(bounds, storage))
+                .transpose()?,
+            through: through
+                .as_ref()
+                .map(|value| value.checked_copy(bounds, storage))
+                .transpose()?,
+            binding: binding.clone(),
+        },
+        TraceInput::Lasso { prefix, repeat } => TraceInput::Lasso {
+            prefix: prefix.clone(),
+            repeat: repeat.clone(),
+        },
+        TraceInput::Model {
+            initial,
+            universes,
+            prefix,
+            repeat,
+            terminal_stutter,
+            max_candidates,
+        } => TraceInput::Model {
+            initial: initial.clone(),
+            universes: universes.clone(),
+            prefix: prefix
+                .iter()
+                .map(|step| step.copy_within(bounds, storage))
+                .collect::<Result<_, _>>()?,
+            repeat: repeat
+                .iter()
+                .map(|step| step.copy_within(bounds, storage))
+                .collect::<Result<_, _>>()?,
+            terminal_stutter: *terminal_stutter,
+            max_candidates: *max_candidates,
+        },
+    })
+}
+
+fn copy_timed_observations(
+    observations: &[TimedObservation],
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<TimedObservation>, Stop> {
+    observations
+        .iter()
+        .map(|observation| {
+            Ok(TimedObservation {
+                document: observation.document.clone(),
+                stamp: observation.stamp.checked_copy(bounds, storage)?,
+            })
+        })
+        .collect()
 }
 
 /// FR-109 Inputs' unit: the program source, or an I3 extracted source.

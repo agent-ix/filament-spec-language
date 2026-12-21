@@ -173,6 +173,8 @@ pub(super) fn observe(
     );
     let model = PackageModelInput::of(bare, run.packages, run.model_limits, &mut native_budget)
         .map_err(|refusal| not_read(&refusal))?;
+    let bounds = fsl_replay_spine::route::route_bounds(run.accounting, run.cancel);
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let (source_clause, _evaluator_clause) = model
         .temporal_run_clause_with_source(
             claim,

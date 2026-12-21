@@ -92,6 +92,8 @@ pub(super) fn value_call_items(
     original: &Requirements,
     route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<ValueCallItems> {
+    let bounds = context.bounds();
+    let storage = context.builder();
     let owner = view
         .value_function(function)
         .ok_or(RunCause::AnalyzeFault)?
@@ -414,13 +416,28 @@ pub(super) fn supply_cause(refusal: fsl_package::SourceSupplyRefusal) -> RunCaus
     }
 }
 
-/// The strict reader's typed refusal of a program's own complete emission,
-/// preserving its reader failure and pointer.
-pub(super) fn read_refusal_cause(refusal: &fsl_package::ImportViewRefusal) -> RunCause {
+/// The strict reader's refusal of a program's own complete emission, with the
+/// reader's code, cause and pointer, as the analyze route reports it; a host
+/// allocation failure and a refusal that is no input judgement keep their own
+/// outcomes.
+pub(super) fn read_refusal_cause(
+    refusal: &fsl_package::ImportViewRefusal,
+    context: &fsl_eval::context::EvalContext<'_>,
+) -> RunCause {
     match fsl_package::PackageAdmissionRefusal::of_import_view(refusal, None) {
-        Some(typed) => RunCause::AnalyzeRefused(Box::new(
-            fsl_analyze::analyze::AnalyzeRefusal::Package(typed),
-        )),
+        Some(typed) => match typed.reader_failure.as_deref() {
+            Some(fsl_package::PackageAdmissionReaderFailure::Stopped(stop)) => {
+                super::ctx_stop(context, stop.clone())
+            }
+            Some(fsl_package::PackageAdmissionReaderFailure::HostAllocationFailed(failure)) => {
+                RunCause::AnalyzeRefused(Box::new(
+                    fsl_analyze::analyze::AnalyzeRefusal::HostAllocationFailed(*failure),
+                ))
+            }
+            _ => RunCause::AnalyzeRefused(Box::new(
+                fsl_analyze::analyze::AnalyzeRefusal::Package(typed),
+            )),
+        },
         None => RunCause::AnalyzeFault,
     }
 }

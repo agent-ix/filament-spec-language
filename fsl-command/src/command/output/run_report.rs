@@ -9,6 +9,7 @@ use ix_trace_rs::implements;
 /// Build the outer report without adding execution identity to the lifecycle document.
 #[implements("FR-100-AC-27", "FR-295-AC-4")]
 pub(super) fn spine_run_document(
+    exec: &fsl_foundation::exec::Exec<'_>,
     echo: RunEcho<'_>,
     function: &str,
     mut outcome: fsl_replay::spine::CallOutcome,
@@ -69,7 +70,9 @@ pub(super) fn spine_run_document(
     };
     let outcome = match outcome {
         CallOutcome::Completed(value) => types::SpineOutcome::Completed {
-            value: value.form(),
+            value: value
+                .form(exec.bounds(), exec.storage().budget())
+                .map_err(|stop| super::super::stop_cause(stop, |stop| exec.stop_record(stop)))?,
         },
         CallOutcome::Refused(CallRefusal::Record {
             code,
