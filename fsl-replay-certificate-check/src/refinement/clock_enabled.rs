@@ -652,7 +652,7 @@ mod tests {
     fn route(fixture: &FixtureContext) -> RouteParts<'_> {
         RouteParts {
             bounds: fixture.bounds(),
-            storage: fixture.storage(),
+            storage: fixture.storage().clone(),
         }
     }
 

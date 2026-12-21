@@ -398,7 +398,7 @@ fn tc_906_a_quantity_converts_in_its_declared_unit_only() {
         unit,
     };
     let converted =
-        convert_one(&declared, &quantity(declared_unit.clone()), &UNLIMITED).expect("converts");
+        convert_one(&declared, &quantity(declared_unit.clone()), &fsl_replay_base::limits::default_value_limits()).expect("converts");
     let filament_exact::Value::Quantity(converted) = converted else {
         panic!("a quantity");
     };
@@ -411,7 +411,7 @@ fn tc_906_a_quantity_converts_in_its_declared_unit_only() {
     let refused = convert_one(
         &declared,
         &quantity(filament_exact::UnitId::Declared(fsl_replay_base::test_support::fixture_node(8))),
-        &UNLIMITED,
+        &fsl_replay_base::limits::default_value_limits(),
     );
     assert_eq!(
         refused.as_ref().err().and_then(refused_parameter),
@@ -437,7 +437,7 @@ fn tc_906_a_decimal_magnitude_scale_stops_at_the_request_limit() {
     };
     let limits = ValueLimits {
         scale_expansion: 64,
-        ..UNLIMITED
+        ..fsl_replay_base::limits::default_value_limits()
     };
     let context = FixtureContext::new().with_limits(limits);
     let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(
@@ -570,7 +570,7 @@ impl DeepSum {
             obligation_identity: fsl_package_base::ObligationIdentity::new(fsl_replay_base::test_support::fixture_node(2), None, 0),
             backend: "kani-backend-1".to_owned(),
             state_environment: StateEnvironment::new(vec![]),
-            value_limits: UNLIMITED,
+            value_limits: fsl_replay_base::limits::default_value_limits(),
             stage_limits: BTreeMap::new(),
             supplied_limits: None,
             object_environment: None,
@@ -837,7 +837,7 @@ fn convert_via_witness(
     );
     let decoded = super::decode_test_witness(&Witness::parse(transcript).unwrap(), &[binding])
         .expect("the entry decodes");
-    convert_one(declared, &decoded[0], &UNLIMITED)
+    convert_one(declared, &decoded[0], &fsl_replay_base::limits::default_value_limits())
 }
 
 /// The typed refusal a native payload carries: its parameter, its catalog
@@ -877,7 +877,7 @@ fn both_arms(
     value: &WitnessValue,
 ) -> [Result<filament_exact::Value, argument::Stopped>; 2] {
     [
-        convert_one(declared, value, &UNLIMITED),
+        convert_one(declared, value, &fsl_replay_base::limits::default_value_limits()),
         convert_via_witness(declared, value),
     ]
 }
@@ -1016,7 +1016,7 @@ fn tc_1028_another_kind_at_a_native_parameter_is_wrong_value_kind() {
         (ValueType::Integer, timestamp("0")),
         (ValueType::Boolean, uuid(UUID_TEXT)),
     ] {
-        let Err(stopped) = convert_one(&declared, &value, &UNLIMITED) else {
+        let Err(stopped) = convert_one(&declared, &value, &fsl_replay_base::limits::default_value_limits()) else {
             panic!("{declared:?}: expected a refusal");
         };
         assert_eq!(refused_parameter(&stopped), Some(0), "{declared:?}");

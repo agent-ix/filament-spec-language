@@ -35,10 +35,8 @@ pub(super) fn prepare(
         overrides.value_limits_over(fsl_replay_base::limits::default_value_limits()),
         cancel,
     );
-    let route_ctx = fsl_replay_spine::route::route_ctx(
-        &route_bounds,
-        filament_eval::StorageLimits::default(),
-    );
+    let route_ctx =
+        fsl_replay_spine::route::route_ctx(&route_bounds, filament_eval::StorageLimits::default());
     let selected = read(
         request.verification_plan.as_ref().expect("selected plan"),
         Route::Package,

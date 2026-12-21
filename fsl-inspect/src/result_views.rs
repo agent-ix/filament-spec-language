@@ -186,7 +186,6 @@ pub(crate) fn inspect_counterexample<'a>(
     cancel: &Cancel,
 ) -> Result<Staged<View<'a>>, crate::InspectFailure<InspectCause>> {
     let mut budget = EntryBudget::new(limits);
-    let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
     counterexample_view(
         function,
         site,
@@ -194,9 +193,8 @@ pub(crate) fn inspect_counterexample<'a>(
         certification,
         &mut budget,
         cancel,
-        fixture.bounds(),
-        fixture.storage(),
     )
+    .map_err(InspectFailure::Stage)
     .map(|view| Staged::new(View::Counterexample(view)))
 }
 

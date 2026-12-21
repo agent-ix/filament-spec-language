@@ -405,9 +405,7 @@ fn partition_record(
             value: text.clone(),
         },
         None => TypedValue::Integer {
-            value: partition
-                .value
-                .to_decimal_text(bounds, storage)
+            value: crate::bounded::integer_text(&partition.value, bounds, storage)
                 .map_err(super::bare_stop)?
                 .to_string(),
         },

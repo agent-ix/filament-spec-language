@@ -349,7 +349,7 @@ impl RunRoute {
 /// The limits a request states for itself.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct RequestLimits {
-    /// The request's value limits, with the defaults of the counters it
+    /// The request's value limits, with the defaults of the settings it
     /// does not name.
     pub(super) value_limits: filament_exact::ValueLimits,
     /// The request's `observation_limits` member, when it states one.
@@ -488,7 +488,7 @@ pub(super) fn analyze_limits(
 }
 
 /// The limits `route` runs under: each value limit the caller names
-/// replaces the request's, and every other counter keeps the request's.
+/// replaces the request's, and every other value setting keeps the request's.
 ///
 /// # Errors
 ///
@@ -531,10 +531,6 @@ pub(super) fn command_limits(
 ) -> Result<CommandLimits> {
     admit(route, overrides)?;
     for (setting, bound) in overrides.limits.into_iter().flatten() {
-        base.set(*setting, *bound)
-            .map_err(|_| unapplied(route, setting.name()))?;
-    }
-    for (setting, bound) in overrides.accounting.into_iter().flatten() {
         base.set(*setting, *bound)
             .map_err(|_| unapplied(route, setting.name()))?;
     }
