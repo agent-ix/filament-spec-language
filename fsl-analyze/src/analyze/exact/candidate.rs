@@ -569,9 +569,11 @@ impl CandidateBudget {
         binding: Option<&ObjectReference>,
         raw: &[u8],
     ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
-        let context = item.ctx();
-        let key = keys::model_state_key_with_budget(binding, raw, self.identity, &context)
-            .map_err(|error| key_refusal(&context, error))?;
+        let key = {
+            let context = item.ctx();
+            keys::model_state_key_with_budget(binding, raw, self.identity, &context)
+                .map_err(|error| key_refusal(&context, error))?
+        };
         // The key is retained in the certificate rows: it counts against the
         // document's working storage like every other retained row byte.
         self.reserve(item, key.as_bytes().len())?;
@@ -601,12 +603,14 @@ pub(super) fn values(
     product: &ProbProduct,
     bindings: &[fsl_replay::ClaimBinding],
     values: &[ExtRational],
-    budget: &mut CandidateBudget<'_, '_>,
+    budget: &mut CandidateBudget,
+    item: &mut ItemExec<'_>,
 ) -> Result<ExactProbabilityCertificate, ProbabilityDocumentError> {
     if product.states.len() != values.len() {
         return Err(ProbabilityDocumentError::Malformed);
     }
     budget.reserve(
+        item,
         values
             .len()
             .saturating_mul(std::mem::size_of::<ExactProbabilityValue>()),
@@ -614,21 +618,21 @@ pub(super) fn values(
     let mut rows = Vec::with_capacity(values.len().saturating_mul(bindings.len().max(1)));
     if bindings.is_empty() {
         for (state, value) in product.states.iter().zip(values) {
-            budget.poll()?;
+            budget.poll(item)?;
             let ExtRational::Finite(value) = value else {
                 continue;
             };
-            budget.reserve(rational_bytes(value))?;
+            budget.reserve(item, rational_bytes(value))?;
             rows.push(ExactProbabilityValue {
-                state: budget.key(None, &state.model)?,
-                value: super::arithmetic::owned_copy(budget.admission.item(), value).map_err(arithmetic_error)?,
+                state: budget.key(item, None, &state.model)?,
+                value: super::arithmetic::owned_copy(item, value).map_err(arithmetic_error)?,
             });
         }
     } else {
         let mut root_positions = BTreeMap::<u32, usize>::new();
         let mut roots_by_binding = vec![Vec::new(); bindings.len()];
         for (ordinal, _, initial) in &product.initial {
-            budget.poll()?;
+            budget.poll(item)?;
             // `explore` emits roots in initial-state then binding order. The
             // ordinal is retained in `product.initial` independently of the
             // ModelInstance representation used by the evaluator/checker.
@@ -640,41 +644,41 @@ pub(super) fn values(
             }
         }
         for (binding_index, binding) in bindings.iter().enumerate() {
-            budget.poll()?;
+            budget.poll(item)?;
             let mut reached = BTreeSet::new();
             let mut pending = VecDeque::new();
             for initial in &roots_by_binding[binding_index] {
-                budget.poll()?;
+                budget.poll(item)?;
                 if reached.insert(initial.index()) {
                     pending.push_back(*initial);
                 }
             }
             while let Some(state) = pending.pop_front() {
-                budget.poll()?;
+                budget.poll(item)?;
                 for edge in product.outgoing(state) {
-                    budget.poll()?;
+                    budget.poll(item)?;
                     if reached.insert(edge.to.index()) {
                         pending.push_back(edge.to);
                     }
                 }
             }
             for (index, (state, value)) in product.states.iter().zip(values).enumerate() {
-                budget.poll()?;
+                budget.poll(item)?;
                 if !reached.contains(&index) {
                     continue;
                 }
                 let ExtRational::Finite(value) = value else {
                     continue;
                 };
-                budget.reserve(rational_bytes(value))?;
+                budget.reserve(item, rational_bytes(value))?;
                 rows.push(ExactProbabilityValue {
-                    state: budget.key(Some(&binding.reference), &state.model)?,
-                    value: super::arithmetic::owned_copy(budget.admission.item(), value).map_err(arithmetic_error)?,
+                    state: budget.key(item, Some(&binding.reference), &state.model)?,
+                    value: super::arithmetic::owned_copy(item, value).map_err(arithmetic_error)?,
                 });
             }
         }
     }
-    sort(&mut rows, |row| &row.state, budget.item().cancel())?;
+    sort(&mut rows, |row| &row.state, item.cancel())?;
     let mut unique = Vec::with_capacity(rows.len());
     for row in rows {
         if let Some(previous) = unique.last() {
@@ -697,7 +701,8 @@ pub(super) fn positive_infinity_values(
     product: &ProbProduct,
     bindings: &[fsl_replay::ClaimBinding],
     values: &[ExtRational],
-    budget: &mut CandidateBudget<'_, '_>,
+    budget: &mut CandidateBudget,
+    item: &mut ItemExec<'_>,
 ) -> Result<Vec<fsl_replay::ProbabilityProductKey>, ProbabilityDocumentError> {
     if product.states.len() != values.len() {
         return Err(ProbabilityDocumentError::Malformed);
@@ -705,16 +710,16 @@ pub(super) fn positive_infinity_values(
     let mut keys = Vec::new();
     if bindings.is_empty() {
         for (state, value) in product.states.iter().zip(values) {
-            budget.poll()?;
+            budget.poll(item)?;
             if matches!(value, ExtRational::PlusInfinity) {
-                keys.push(budget.key(None, &state.model)?);
+                keys.push(budget.key(item, None, &state.model)?);
             }
         }
     } else {
         let mut root_positions = BTreeMap::<u32, usize>::new();
         let mut roots_by_binding = vec![Vec::new(); bindings.len()];
         for (ordinal, _, initial) in &product.initial {
-            budget.poll()?;
+            budget.poll(item)?;
             let position = root_positions.entry(*ordinal).or_default();
             let binding_index = *position;
             *position += 1;
@@ -723,36 +728,36 @@ pub(super) fn positive_infinity_values(
             }
         }
         for (binding_index, binding) in bindings.iter().enumerate() {
-            budget.poll()?;
+            budget.poll(item)?;
             let mut reached = BTreeSet::new();
             let mut pending = VecDeque::new();
             for initial in &roots_by_binding[binding_index] {
-                budget.poll()?;
+                budget.poll(item)?;
                 if reached.insert(initial.index()) {
                     pending.push_back(*initial);
                 }
             }
             while let Some(state) = pending.pop_front() {
-                budget.poll()?;
+                budget.poll(item)?;
                 for edge in product.outgoing(state) {
-                    budget.poll()?;
+                    budget.poll(item)?;
                     if reached.insert(edge.to.index()) {
                         pending.push_back(edge.to);
                     }
                 }
             }
             for (index, (state, value)) in product.states.iter().zip(values).enumerate() {
-                budget.poll()?;
+                budget.poll(item)?;
                 if reached.contains(&index) && matches!(value, ExtRational::PlusInfinity) {
-                    keys.push(budget.key(Some(&binding.reference), &state.model)?);
+                    keys.push(budget.key(item, Some(&binding.reference), &state.model)?);
                 }
             }
         }
     }
-    sort(&mut keys, |key| key, budget.item().cancel())?;
+    sort(&mut keys, |key| key, item.cancel())?;
     let mut unique = Vec::with_capacity(keys.len());
     for key in keys {
-        budget.poll()?;
+        budget.poll(item)?;
         if unique.last() != Some(&key) {
             unique.push(key);
         }
@@ -764,7 +769,8 @@ pub(super) fn values_for_reference(
     product: &ProbProduct,
     binding: Option<&ObjectReference>,
     solved: &[ExtRational],
-    budget: &mut CandidateBudget<'_, '_>,
+    budget: &mut CandidateBudget,
+    item: &mut ItemExec<'_>,
 ) -> Result<ExactProbabilityCertificate, ProbabilityDocumentError> {
     let bindings = match binding {
         None => Vec::new(),
@@ -780,7 +786,7 @@ pub(super) fn values_for_reference(
             }]
         }
     };
-    values(product, &bindings, solved, budget)
+    values(product, &bindings, solved, budget, item)
 }
 
 // Heapsort keeps comparison work logarithmic per item without temporary rows.
@@ -851,9 +857,10 @@ pub(super) fn ranks(
     product: &ProbProduct,
     policy: &[Option<usize>],
     committed: &[bool],
-    candidate: &mut CandidateBudget<'_, '_>,
+    candidate: &mut CandidateBudget,
+    item: &mut ItemExec<'_>,
 ) -> Result<Vec<Option<u64>>, ProbabilityDocumentError> {
-    ranks_where(product, policy, committed, |_| true, candidate)
+    ranks_where(product, policy, committed, |_| true, candidate, item)
 }
 
 /// Positive-support ranks within a caller-established state domain. Excluded
@@ -864,17 +871,21 @@ pub(super) fn ranks_where(
     policy: &[Option<usize>],
     committed: &[bool],
     included: impl Fn(ProbStateId) -> bool,
-    candidate: &mut CandidateBudget<'_, '_>,
+    candidate: &mut CandidateBudget,
+    item: &mut ItemExec<'_>,
 ) -> Result<Vec<Option<u64>>, ProbabilityDocumentError> {
     let count = product.states.len();
     if committed.len() != count {
         return Err(ProbabilityDocumentError::Malformed);
     }
-    candidate.reserve(count.saturating_mul(
-        std::mem::size_of::<Vec<usize>>()
-            + std::mem::size_of::<Option<u64>>()
-            + std::mem::size_of::<usize>(),
-    ))?;
+    candidate.reserve(
+        item,
+        count.saturating_mul(
+            std::mem::size_of::<Vec<usize>>()
+                + std::mem::size_of::<Option<u64>>()
+                + std::mem::size_of::<usize>(),
+        ),
+    )?;
     let mut reverse = vec![Vec::new(); count];
     let mut rank: Vec<Option<u64>> = vec![None; count];
     let mut queue = VecDeque::new();
@@ -886,14 +897,14 @@ pub(super) fn ranks_where(
         )
     })?;
     for state in product.ids() {
-        candidate.poll()?;
+        candidate.poll(item)?;
         if !included(state) {
             continue;
         }
         let mut decided = committed[state.index()];
         if !decided {
             for (terminal, _) in &product.decided {
-                candidate.poll()?;
+                candidate.poll(item)?;
                 if *terminal == state {
                     decided = true;
                     break;
@@ -905,17 +916,17 @@ pub(super) fn ranks_where(
             queue.push_back(state.index());
             continue;
         }
-        let choice = policy_action(product, state, policy, candidate.item())
+        let choice = policy_action(product, state, policy, item)
             .map_err(witness_error)?
             .ok_or(ProbabilityDocumentError::Malformed)?;
-        let steps = action_steps(product, state, &choice, candidate.item())
+        let steps = action_steps(product, state, &choice, item)
             .map_err(witness_error)?
             .ok_or(ProbabilityDocumentError::Malformed)?;
-        let zero = super::arithmetic::from_integer(candidate.item(), &filament_exact::Integer::from(0_u64))
+        let zero = super::arithmetic::from_integer(item, &filament_exact::Integer::from(0_u64))
             .map_err(arithmetic_error)?;
         for step in steps {
-            candidate.poll()?;
-            if super::arithmetic::compare(candidate.item(), &step.probability, &zero)
+            candidate.poll(item)?;
+            if super::arithmetic::compare(item, &step.probability, &zero)
                 .map_err(arithmetic_error)?
                 == std::cmp::Ordering::Greater
                 && included(step.to)
@@ -926,7 +937,7 @@ pub(super) fn ranks_where(
                     let requested = capacity
                         .checked_mul(std::mem::size_of::<usize>())
                         .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
-                    candidate.reserve(requested)?;
+                    candidate.reserve(item, requested)?;
                     targets
                         .try_reserve_exact(capacity - targets.len())
                         .map_err(|_| {
@@ -942,13 +953,13 @@ pub(super) fn ranks_where(
         }
     }
     while let Some(next) = queue.pop_front() {
-        candidate.poll()?;
+        candidate.poll(item)?;
         let following = rank[next]
             .ok_or(ProbabilityDocumentError::Malformed)?
             .checked_add(1)
             .ok_or(ProbabilityDocumentError::Malformed)?;
         for previous in &reverse[next] {
-            candidate.poll()?;
+            candidate.poll(item)?;
             if rank[*previous].is_none() {
                 rank[*previous] = Some(following);
                 queue.push_back(*previous);
@@ -956,7 +967,7 @@ pub(super) fn ranks_where(
         }
     }
     for state in product.ids() {
-        candidate.poll()?;
+        candidate.poll(item)?;
         if included(state) && rank[state.index()].is_none() {
             return Err(ProbabilityDocumentError::Malformed);
         }
@@ -998,28 +1009,32 @@ pub(super) fn build_product(
     let simulation = cx.simulation.clone();
     let subject_meter = cx.item().ctx().bounds().limits().clone();
     let subject = cx.subject(&subject_meter);
-    let built = if let Some(budget) = cx.candidate_mut() {
-            let identity = budget.identity;
-            let proof_bounds = std::mem::take(&mut request.subject.proof_bounds);
-            match build_retaining_monitor_with_admission(
+    let built = if let Some((budget, item)) = cx.candidate_and_item_mut() {
+        let identity = budget.identity;
+        let proof_bounds = std::mem::take(&mut request.subject.proof_bounds);
+        let result = {
+            let mut admission = budget.admission(item);
+            build_retaining_monitor_with_admission(
                 accounting::product(accounting, request),
                 identity,
-                budget.admission(),
+                &mut admission,
                 candidate::NativeProbabilityOperations,
-            ) {
-                Ok(built) => built,
-                Err(BudgetedProductError::Product(error)) => {
-                    return stop(build_refusal(error, subject, budget.item()))
-                }
-                Err(BudgetedProductError::Key(error)) => {
-                    return stop(document_failure_at_claim(
-                        key_refusal(&budget.item().ctx(), error),
-                        subject,
-                        claim,
-                        budget.item(),
-                    ));
-                }
-                Err(BudgetedProductError::Undefined(_)) => {
+            )
+        };
+        match result {
+            Ok(built) => built,
+            Err(BudgetedProductError::Product(error)) => {
+                return stop(build_refusal(error, subject, item))
+            }
+            Err(BudgetedProductError::Key(error)) => {
+                return stop(document_failure_at_claim(
+                    key_refusal(&item.ctx(), error),
+                    subject,
+                    claim,
+                    item,
+                ));
+            }
+            Err(BudgetedProductError::Undefined(_)) => {
                     // The proof-only budgeted builder does not retain a failing path.
                     // Re-explore only that case under the same finite state, edge,
                     // expansion and evaluation limits; keys are bounded by the
@@ -1034,16 +1049,16 @@ pub(super) fn build_product(
                     };
                     let result = build_retaining_monitor_in_scope(
                         accounting::product(accounting, undefined_request),
-                        budget.item_mut(),
+                        item,
                         cancel,
                         candidate::NativeProbabilityOperations,
                     );
                     match result {
                         Ok(built) => built,
-                        Err(error) => return stop(build_refusal(error, subject, budget.item())),
+                        Err(error) => return stop(build_refusal(error, subject, item)),
                     }
-                }
             }
+        }
     } else {
         match build_retaining_monitor_in_scope(
             accounting::product(accounting, request),
