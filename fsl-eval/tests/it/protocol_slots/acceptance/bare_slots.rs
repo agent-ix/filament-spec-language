@@ -141,7 +141,7 @@ fn the_bare_route_returns_the_source_value_and_charge_log_for_every_unobserved_s
         .world(&route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("world");
     let reader_view = read
-        .evaluation_view()
+        .evaluation_view(&route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("the reader-backed view projects");
     let mut compared = Vec::new();
     let mut unavailable_locations = 0;
