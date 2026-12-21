@@ -556,7 +556,9 @@ pub(super) fn values(
                 }
             }
             while let Some(state) = pending.pop_front() {
+                budget.poll()?;
                 for edge in product.outgoing(state) {
+                    budget.poll()?;
                     if reached.insert(edge.to.index()) {
                         pending.push_back(edge.to);
                     }
@@ -633,7 +635,9 @@ pub(super) fn positive_infinity_values(
                 }
             }
             while let Some(state) = pending.pop_front() {
+                budget.poll()?;
                 for edge in product.outgoing(state) {
+                    budget.poll()?;
                     if reached.insert(edge.to.index()) {
                         pending.push_back(edge.to);
                     }
