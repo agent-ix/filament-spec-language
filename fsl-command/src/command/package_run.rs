@@ -201,7 +201,7 @@ fn package_model_failure(
             fsl_package_read::BareSelectionFailure::Slot(
                 fsl_package_read::SlotSelectionFailure::Stopped(stop),
             ) => route_stop(ctx, stop),
-            failure => invalid(pointer, failure.to_string()),
+            failure => invalid(pointer, format!("{failure:?}")),
         },
         failure => invalid(pointer, failure.to_string()),
     }
@@ -2240,6 +2240,7 @@ fn execute_inner(
                     &call.function,
                     outcome,
                     Some(output_owner(emit_output_bytes)),
+                    &route,
                 )?;
                 result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
                 return Ok(result);
@@ -2299,10 +2300,10 @@ fn execute_inner(
             budget,
             read_limits,
             definition_catalog: &definition_catalog,
-            bounds: route_ctx.bounds(),
-            storage: route_ctx.builder(),
+             bounds: route_ctx.bounds(),
+             storage: route_ctx.builder(),
             cancel: execution_cancel,
-        }, &route_ctx)?)
+         }, &route_ctx)?)
     } else {
         None
     };
@@ -2313,6 +2314,7 @@ fn execute_inner(
         outcome,
         settled,
         Some(output_owner(emit_output_bytes)),
+        &route,
     )?;
     result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
     Ok(result)
@@ -2387,15 +2389,13 @@ fn settle_value_call(
     )?;
     let documents = fsl_semantics::model::observation::DocumentProvision::new();
     let subject = SubjectSelection::default_over(&documents);
-    let context =
-        fsl_replay_spine::route::route_ctx(bounds, filament_eval::StorageLimits::default());
     let identity_bytes = identities
         .to_bytes(bare.package(), bounds, storage)
         .map_err(|refusal| match refusal {
             fsl_package::IdentityFileRefusal::Rows(rows) => rows
                 .stop()
                 .cloned()
-                .map(|stop| route_stop(&context, stop))
+                .map(|stop| route_stop(context, stop))
                 .unwrap_or(RunCause::AnalyzeFault),
             _ => RunCause::AnalyzeFault,
         })?;
