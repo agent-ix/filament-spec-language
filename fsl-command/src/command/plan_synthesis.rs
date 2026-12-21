@@ -731,7 +731,7 @@ pub(super) fn run_package(
                 )) => super::analyze::package_input_refusal(*original, package, ctx),
                 PlanExecutionError::Search(PlanAdapterError::Search(
                     PlanSearchError::PackagePolicy(original),
-                )) => super::package_run::clause_form_not_read(&ctx, *original),
+                )) => super::package_run::clause_form_not_read(ctx, *original),
                 PlanExecutionError::Search(PlanAdapterError::Source(
                     PlanReaderError::PackageUnsupported(reason),
                 )) => RunCause::SynthesisRequest {
@@ -848,6 +848,9 @@ fn run_hybrid_plan(
             code,
             pointer,
         } => refusal(&pointer, "invalid-result", format!("{code}: {pointer}")),
+        fsl_analyze::hybrid_plan_adapter::HybridPlanExecutionFailure::Stopped(stop) => {
+            super::ctx_stop(ctx, stop)
+        }
     })?;
     match execution {
         fsl_analyze::hybrid_plan_adapter::HybridPlanExecution::Unsupported { reason } => {
@@ -951,7 +954,6 @@ fn source_failure(
                 None => method_failure("ordinary native reservation unexpectedly denied"),
             };
         }
-        PlanReaderError::Stopped(stop) => return super::ctx_stop(ctx, stop),
         PlanReaderError::UnsupportedForm { location, .. } => location,
         PlanReaderError::UnsupportedResultDomain { location, .. } => location,
         PlanReaderError::NotAPlan(_)
