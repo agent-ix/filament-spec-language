@@ -2,7 +2,11 @@
 //! FR-255 value-bound stop details across calls, temporal rules and state rules.
 
 use crate::clause_request_fixture::{
-    config_version_current_selection, config_version_request, config_version_snapshot,
+    config_version_current_selection, config_version_request_for, config_version_snapshot,
+};
+use crate::config_version_fixture::{
+    config_version_domain_document, config_version_type, config_version_unit_and_packages_for,
+    version_number_type,
 };
 use crate::temporal_fixture::config_version_document_ref;
 use filament_exact::{LimitKind, Needed, Stop, ValueLimits};
@@ -12,7 +16,7 @@ use fsl_replay_spine::spine::ClauseRunSelection;
 use fsl_replay_spine::spine::{CallIncomplete, TemporalVerdict};
 use ix_trace_rs::trace;
 
-/// The value limits of a run that stops on the integer the state rule reads.
+/// The value limits of a run that stops when its state rule adds one to one.
 fn starved() -> ValueLimits {
     ValueLimits {
         integer_bits: 1,
@@ -22,9 +26,37 @@ fn starved() -> ValueLimits {
 
 fn state_rule_report(value_limits: ValueLimits) -> crate::spine::clause::ClauseRunReport {
     let label = config_version_document_ref("accounting-boundary-snapshot");
-    let snapshot = config_version_snapshot(&label, 1, Some(2));
+    // The source/type declarations and all supplied values must admit even
+    // at the one-bit limit. It is the computed sum that needs two bits.
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&config_version_domain_document()).expect("fixture model JSON");
+    let types = document["types"].as_array_mut().expect("fixture model types");
+    types.retain(|ty| ty["identity"] != version_number_type());
+    let config = types
+        .iter_mut()
+        .find(|ty| ty["identity"] == config_version_type())
+        .expect("ConfigVersion fixture type");
+    let version_number = config["fields"]
+        .as_array_mut()
+        .expect("fixture fields")
+        .iter_mut()
+        .find(|field| field["name"] == "versionNumber")
+        .expect("version number fixture field");
+    version_number["typeRef"] = serde_json::json!("ix://filament/native/Integer");
+    let (unit, packages) = config_version_unit_and_packages_for(
+        serde_json::to_vec(&document).expect("unbounded-integer model JSON"),
+    );
+    let comparison = "deref(value(self.parent)).versionNumber < self.versionNumber";
+    assert!(unit.contains(comparison), "fixture parent-order comparison");
+    let unit = unit.replacen(comparison, &format!("{comparison} + 1"), 1);
+    let snapshot = config_version_snapshot(&label, 0, Some(1));
     let selection = config_version_current_selection("ParentOrder", label, "child");
-    let mut request = config_version_request(ClauseRunSelection::Clause(selection));
+    let mut request = config_version_request_for(
+        unit,
+        packages,
+        "clause-run-config-version.native",
+        ClauseRunSelection::Clause(selection),
+    );
     request.accounting = value_limits;
     request.snapshots.insert(
         fsl_semantics::model::observation::document_reference(&snapshot)
