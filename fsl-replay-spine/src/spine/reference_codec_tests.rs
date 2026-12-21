@@ -1229,10 +1229,14 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
             &mut joins,
         )
         .unwrap();
-    let mut joins = NativeJoinBudget::new(10_000_000, 10_000_000);
-    let input =
-        PackageModelInput::of_source_objects(&bare, &packages, ModelNormalizationLimits::default(), &mut joins)
-            .unwrap();
+    let input = PackageModelInput::of_source_objects_bounded(
+        &bare,
+        &packages,
+        ModelNormalizationLimits::default(),
+        &bounds,
+        &storage,
+    )
+    .unwrap();
     // Source identity rows rebuild types, not populations. This genuine
     // admitted runtime can encode a native declaration reference; it has
     // no observation granting restoration of an object.
