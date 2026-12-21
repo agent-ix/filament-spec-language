@@ -718,7 +718,16 @@ fn check(
         variable_systems.clone(),
         exec,
     )
-    .map_err(|_| ProductClosureRefusal::Input("letters"))?;
+    .map_err(|refusal| match refusal {
+        fsl_eval::simulation::model::LettersRefusal::Stopped(stop)
+        | fsl_eval::simulation::model::LettersRefusal::ReferenceBindingsAdmission(
+            fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
+        )
+        | fsl_eval::simulation::model::LettersRefusal::PackageHyperReferenceProjection(
+            fsl_package_read::BareClauseRefusal::Stopped(stop),
+        ) => kernel_refusal(exec, stop),
+        _ => ProductClosureRefusal::Input("letters"),
+    })?;
     let matcher = CheckedStepMatch::for_evaluator(request.evaluator, evaluator_clause);
     let copy = certificate.reduction.as_ref();
     let evaluator_copy = evaluator_clause.fairness_preserving_copy_group();
