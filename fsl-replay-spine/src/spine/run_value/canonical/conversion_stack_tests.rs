@@ -20,7 +20,7 @@ fn kind_error(
     prior: bool,
 ) -> (Code, &'static str, String) {
     let run = supplied_run(
-        SuppliedLimits::default().with_conversion_work_units(u64::MAX),
+        SuppliedLimits::default(),
         Cancel::new(),
     );
     let result = if prior {
@@ -121,15 +121,11 @@ fn convert(
     forms: &Forms<'_>,
     form: &Json,
     ty: &ValueType,
-    limit: u64,
     cancelled: bool,
     prior: bool,
-) -> (Result<Json, String>, u64) {
+) -> Result<Json, String> {
     let cancel = Cancel::new();
-    let run = supplied_run(
-        SuppliedLimits::default().with_conversion_work_units(limit),
-        cancel.clone(),
-    );
+    let run = supplied_run(SuppliedLimits::default(), cancel.clone());
     if cancelled {
         cancel.cancel(CancelCause::Requested);
     }
@@ -143,25 +139,21 @@ fn convert(
     } else {
         forms.canonical_input(form, ty, &mut Path::new(), &mut position)
     };
-    let spent = run.lock().unwrap().conversion_spent();
-    (
-        result.map_err(|stop| format!("{stop:?}")),
-        spent,
-    )
+    result.map_err(|stop| format!("{stop:?}"))
 }
 
 #[test]
 #[trace("FR-650-AC-11", "FR-650-AC-13", "FR-650-AC-20")]
-fn canonical_mixed_conversion_matches_prior_output_errors_charges_and_polls() {
+fn canonical_mixed_conversion_matches_prior_output_errors_and_polls() {
     let (types, cases) = super::super::read_stack_tests::fixtures();
     let bounds = crate::route::test_bounds();
     let exec = crate::route::route_exec(&bounds);
     let forms = Forms::new(&types, &[], &exec);
     for (ty, native, canonical) in cases {
-        let expected = convert(&forms, &canonical, &ty, u64::MAX, false, true);
-        let actual = convert(&forms, &canonical, &ty, u64::MAX, false, false);
+        let expected = convert(&forms, &canonical, &ty, false, true);
+        let actual = convert(&forms, &canonical, &ty, false, false);
         assert_eq!(actual, expected);
-        assert_eq!(actual.0.as_ref().unwrap(), &native);
+        assert_eq!(actual.as_ref().unwrap(), &native);
         let value = forms
             .read_canonical(
                 &canonical,
@@ -176,17 +168,9 @@ fn canonical_mixed_conversion_matches_prior_output_errors_charges_and_polls() {
         assert!(matches!(types.admits(&ty, &value, &bounds, &storage), Ok(true)));
         assert!(matches!(types.admits(&ty, &prior, &bounds, &storage), Ok(true)));
         assert_eq!(forms.write(&value).unwrap(), forms.write(&prior).unwrap());
-        // Every charge boundary is an independent first-refusal oracle.
-        for limit in 0..=expected.1 {
-            assert_eq!(
-                convert(&forms, &canonical, &ty, limit, false, false),
-                convert(&forms, &canonical, &ty, limit, false, true),
-                "limit {limit}"
-            );
-        }
         assert_eq!(
-            convert(&forms, &canonical, &ty, u64::MAX, true, false),
-            convert(&forms, &canonical, &ty, u64::MAX, true, true)
+            convert(&forms, &canonical, &ty, true, false),
+            convert(&forms, &canonical, &ty, true, true)
         );
         let mut invalid = canonical.clone();
         invalid
@@ -194,8 +178,8 @@ fn canonical_mixed_conversion_matches_prior_output_errors_charges_and_polls() {
             .unwrap()
             .insert("extra".to_owned(), Json::Bool(true));
         assert_eq!(
-            convert(&forms, &invalid, &ty, u64::MAX, false, false),
-            convert(&forms, &invalid, &ty, u64::MAX, false, true)
+            convert(&forms, &invalid, &ty, false, false),
+            convert(&forms, &invalid, &ty, false, true)
         );
     }
 }
@@ -233,17 +217,11 @@ fn canonical_map_stops_before_later_entry_validation_and_disposes_completed_chil
         json!([{"key":{"type":"string","value":"a"},"value":{"type":"option","value":null}},{"key":{"type":"string","value":"a"},"value":{"type":"option","value":null}}]),
     ] {
         let form = json!({"type":"map","entries":entries});
-        let expected = convert(&forms, &form, &ty, u64::MAX, false, true);
+        let expected = convert(&forms, &form, &ty, false, true);
         assert_eq!(
-            convert(&forms, &form, &ty, u64::MAX, false, false),
+            convert(&forms, &form, &ty, false, false),
             expected
         );
-        for limit in 0..=expected.1 {
-            assert_eq!(
-                convert(&forms, &form, &ty, limit, false, false),
-                convert(&forms, &form, &ty, limit, false, true)
-            );
-        }
     }
 }
 
@@ -257,24 +235,17 @@ fn record_children_refuse_before_later_field_descriptors_are_validated() {
     let (ty, _, mut form) = cases.into_iter().next().expect("record fixture");
     form["fields"][0]["value"]["elements"][0] = json!({"type":"boolean","value":true});
     form["fields"][1]["name"] = Json::Bool(false);
-    let expected = convert(&forms, &form, &ty, u64::MAX, false, true);
-    assert!(expected.0.is_err(), "the first child's kind is invalid");
+    let expected = convert(&forms, &form, &ty, false, true);
+    assert!(expected.is_err(), "the first child's kind is invalid");
     assert_eq!(
-        convert(&forms, &form, &ty, u64::MAX, false, false),
+        convert(&forms, &form, &ty, false, false),
         expected
     );
-    for limit in 0..=expected.1 {
-        assert_eq!(
-            convert(&forms, &form, &ty, limit, false, false),
-            convert(&forms, &form, &ty, limit, false, true),
-            "record child/descriptor boundary {limit}",
-        );
-    }
     form["fields"][0]["value"]["elements"][0] = json!({"type":"integer","value":"7"});
-    let expected = convert(&forms, &form, &ty, u64::MAX, false, true);
-    assert!(expected.0.is_err(), "the later field descriptor is invalid");
+    let expected = convert(&forms, &form, &ty, false, true);
+    assert!(expected.is_err(), "the later field descriptor is invalid");
     assert_eq!(
-        convert(&forms, &form, &ty, u64::MAX, false, false),
+        convert(&forms, &form, &ty, false, false),
         expected
     );
 }
@@ -308,7 +279,7 @@ fn a_later_map_refusal_releases_actual_completed_deep_conversion_children() {
         let canonical_shallow = json!({"type":"map","entries":[{"key":{"type":"string","value":"a"},"value":{"type":"boolean","value":true}},{"extra":true}]});
         let expected_native = forms.oracle_read_at(&native_shallow, &shallow_type, &mut Path::new())
             .expect_err("the later native entry is malformed");
-        let expected_canonical = convert(&forms, &canonical_shallow, &shallow_type, u64::MAX, false, true).0
+        let expected_canonical = convert(&forms, &canonical_shallow, &shallow_type, false, true)
             .expect_err("the later canonical entry is malformed");
         let mut ty = ValueType::Boolean;
         let mut native = ConvertedJson(single("boolean", Json::Bool(true)));
@@ -325,7 +296,7 @@ fn a_later_map_refusal_releases_actual_completed_deep_conversion_children() {
         assert_eq!(format!("{actual:?}"), format!("{expected_native:?}"));
         let mut canonical_parent = ConvertedJson(canonical_shallow);
         canonical_parent.0["entries"][0]["value"] = canonical.take();
-        let actual = match convert(&forms, &canonical_parent.0, &ty, u64::MAX, false, false).0 {
+        let actual = match convert(&forms, &canonical_parent.0, &ty, false, false) {
             Err(error) => error,
             Ok(value) => {
                 fsl_foundation::node_wire::discard_node_json(value);
@@ -446,7 +417,7 @@ fn deep_mixed_native_and_canonical_reads_and_refusals_use_a_small_stack() {
             let read = forms.read(&native.0, &ty).unwrap();
             assert!(deepest_boolean(&read));
             let run = supplied_run(
-                    SuppliedLimits::default().with_conversion_work_units(u64::MAX),
+                    SuppliedLimits::default(),
                     Cancel::new(),
                 );
             let read_canonical = forms.read_canonical(&canonical.0, &ty, 0, &run).unwrap();

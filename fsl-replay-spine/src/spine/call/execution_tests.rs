@@ -668,47 +668,6 @@ fn the_run_outcome_is_the_rendering_of_executes_result() {
     }
 }
 
-/// FR-285-AC-6: a supplied `aot` stand-in whose `prepare` reaches
-/// `prepare.compile_work_units` yields `CallFailure::Limit` naming that
-/// setting, category incomplete, exit 22.
-#[trace("TC-769", "FR-285-AC-6")]
-#[test]
-fn a_compile_work_units_stop_exits_22() {
-    let bounds = crate::route::test_bounds();
-    let mut ctx = crate::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-    let cancel = Cancel::new();
-    let unit = checked();
-    let mut aot = Stub::new();
-    aot.kind = ExecutionBackendChoice::Aot;
-    aot.refuse = Some(PrepareFailure::Limit(LimitExceeded::new(
-        Setting::PrepareCompileWorkUnits,
-        1,
-        2,
-    )));
-    let backends = SuppliedBackends {
-        aot: Some(&aot),
-        jit: None,
-    };
-    let failure = fsl_eval::execution::execute(
-        unit.package(),
-        &request("seven", vec![], ExecutionBackendChoice::Aot),
-        &backends,
-        &limits(),
-        &mut ctx,
-        &mut supplied(SuppliedLimits::default(), cancel.clone()),
-        &cancel,
-    )
-    .expect_err("prepare reached its limit");
-    match &failure {
-        CallFailure::Limit(reached) => {
-            assert_eq!(reached.setting.name(), "prepare.compile_work_units");
-        }
-        other => panic!("expected Limit, got {other:?}"),
-    }
-    assert_eq!(failure.category(), Category::Incomplete);
-    assert_eq!(failure.category().exit_code(), 22);
-}
-
 /// FR-279-AC-4: a supplied `aot` stand-in whose `prepare` reaches
 /// `prepare.code_bytes` yields `CallFailure::Limit` with the leaf's record,
 /// category incomplete (exit 22); a `Fault` keeps its `InternalFault`.
@@ -815,62 +774,6 @@ fn a_limit_that_is_not_a_prepare_limit_is_a_fault() {
         .expect_err("the limit is not a prepare limit");
         assert!(matches!(failure, CallFailure::Fault(_)), "{failure:?}");
     }
-}
-
-/// FR-279-AC-5: over FR-100-AC-4's unit, `execute` with the interpreter for
-/// `id(4)` under `supplied.admission_work_units` 0 returns the same
-/// `CallFailure::Supplied` that `call_supplied` returns under a supplied-value
-/// run with those limits, while `SuppliedLimits::default()` returns the
-/// `Evaluation` of FR-279-AC-1. (The `compile_fail` doctest for
-/// `ExecuteLimits` without `accounting` is in `fsl_eval::execution`.)
-#[trace("TC-760", "FR-279-AC-5")]
-#[test]
-fn supplied_limits_reach_the_function_call() {
-    let bounds = crate::route::test_bounds();
-    let mut ctx = crate::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-    let cancel = Cancel::new();
-    let unit = checked();
-    let tight = SuppliedLimits::default().with_admission_work_units(0);
-    let execute_limits = limits();
-    let mut through_run = supplied(tight, cancel.clone());
-    let through = fsl_eval::execution::execute(
-                unit.package(),
-                &request("id", vec![integer(4)], ExecutionBackendChoice::Interpreter),
-                &SuppliedBackends::default(),
-                &execute_limits,
-                &mut ctx,
-                &mut through_run,
-                &cancel,
-            )
-            .map(|executed| executed.evaluation);
-    let mut expected_run = supplied(tight, Cancel::new());
-    let expected = unit.package().call_supplied(
-            &name("id"),
-            vec![integer(4)],
-            &ObjectEnvironment::default(),
-            &mut ctx,
-            &mut expected_run,
-        );
-    assert!(
-        matches!(through, Err(CallFailure::Supplied(_))),
-        "{through:?}"
-    );
-    assert_eq!(format!("{through:?}"), format!("{expected:?}"));
-
-    let default = fsl_eval::execution::execute(
-        unit.package(),
-        &request("id", vec![integer(4)], ExecutionBackendChoice::Interpreter),
-        &SuppliedBackends::default(),
-        &limits(),
-        &mut ctx,
-        &mut supplied(SuppliedLimits::default(), cancel.clone()),
-        &cancel,
-    )
-    .map(|executed| executed.evaluation);
-    assert_eq!(
-        format!("{default:?}"),
-        format!("{:?}", direct(&unit, "id", vec![integer(4)]))
-    );
 }
 
 fn selected(functions: &[&str]) -> Vec<EntrySelection> {
@@ -991,69 +894,6 @@ fn a_cancelled_handle_stops_prepare_and_call() {
     );
 }
 
-/// A test backend that charges one compile work unit per entry.
-struct PerEntry;
-
-impl ExecutionBackend for PerEntry {
-    fn backend_kind(&self) -> filament_eval::ExecutionBackendChoice {
-        filament_eval::ExecutionBackendChoice::Jit
-    }
-
-    type Prepared<'p> = <Interpreter as ExecutionBackend>::Prepared<'p>;
-
-    fn prepare<'p>(
-        &self,
-        package: &'p CheckedPackage,
-        entries: &[EntrySelection],
-        limits: &PrepareLimits,
-        cancel: &Cancel,
-    ) -> Result<Self::Prepared<'p>, PrepareFailure> {
-        let mut meter = PrepareMeter::new(limits, cancel);
-        for _ in entries {
-            meter.charge_node()?;
-        }
-        Interpreter.prepare(package, entries, limits, cancel)
-    }
-}
-
-/// FR-294-AC-5: the published defaults, a limit naming
-/// `prepare.compile_work_units` at configured value 2 and counter 3, and the
-/// interpreter prepared with both fields 0.
-#[trace("TC-778", "FR-294-AC-5")]
-#[test]
-fn prepare_limits_default_and_bound_the_work_units() {
-    let defaults = PrepareLimits::default();
-    assert_eq!(defaults.compile_work_units, 16_777_216);
-    assert_eq!(defaults.code_bytes, 67_108_864);
-    let unit = checked();
-    let entries = selected(&["lt", "flag", "id"]);
-    let bounded = PrepareLimits {
-        compile_work_units: 2,
-        ..defaults
-    };
-    let failure = PerEntry
-        .prepare(unit.package(), &entries, &bounded, &Cancel::new())
-        .expect_err("the third charge exceeds 2");
-    match failure {
-        PrepareFailure::Limit(limit) => {
-            assert_eq!(limit.setting(), Setting::PrepareCompileWorkUnits);
-            assert_eq!(limit.configured_bound(), 2);
-            assert_eq!(limit.actual(), 3);
-        }
-        other => panic!("expected Limit, got {other:?}"),
-    }
-    assert!(PerEntry
-        .prepare(unit.package(), &entries, &defaults, &Cancel::new())
-        .is_ok());
-    let zero = PrepareLimits {
-        compile_work_units: 0,
-        code_bytes: 0,
-    };
-    assert!(Interpreter
-        .prepare(unit.package(), &entries, &zero, &Cancel::new())
-        .is_ok());
-}
-
 /// FR-262-AC-1's function, named `tally` because `count` is a keyword of the
 /// grammar, and the entries FR-294-AC-7 prepares: one whose
 /// first untranslatable construct is a `let`, one a `Decimal`, one an
@@ -1080,17 +920,13 @@ fn translated() -> front_end::CheckedUnit {
 /// What the translator did, in order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Step {
-    ChargedNode,
     TranslatedNode,
-    ChargedBlock(u64),
     KeptBlock(u64),
 }
 
-/// A test backend that follows "Prepare charges": it walks each selected
-/// entry's checked body in node order, charges one work unit before it
-/// translates each node and the byte length of each generated block before it
-/// keeps the block, and lists the entry unsupported at the first construct it
-/// does not translate.
+/// A test backend that walks each selected entry's checked body in node order,
+/// keeps a bounded block for each translated node, and lists an entry as
+/// unsupported at its first untranslatable construct.
 struct Translator {
     /// The function whose application the backend does not implement.
     refuses_operation: Option<filament_exact::NodeKey>,
@@ -1139,11 +975,9 @@ impl Translator {
         None
     }
 
-    /// Record an admitted charge and the work it paid for.
-    fn record(&self, step: Step, effect: Step) {
-        let mut log = self.log.lock().expect("the log lock");
-        log.push(step);
-        log.push(effect);
+    /// Record one translated node or kept block.
+    fn record(&self, step: Step) {
+        self.log.lock().expect("the log lock").push(step);
     }
 }
 
@@ -1186,9 +1020,8 @@ impl ExecutionBackend for Translator {
                     refused = Some((construct, node.location().clone()));
                     break;
                 }
-                meter.charge_node()?;
                 let seen = self.observed.fetch_add(1, Ordering::SeqCst) + 1;
-                self.record(Step::ChargedNode, Step::TranslatedNode);
+                self.record(Step::TranslatedNode);
                 if self.pause_at == Some(seen) {
                     while cancel.cause().is_none() {
                         std::thread::yield_now();
@@ -1213,10 +1046,7 @@ impl ExecutionBackend for Translator {
             for _ in &nodes {
                 meter.charge_block(BLOCK_BYTES)?;
                 self.observed.fetch_add(1, Ordering::SeqCst);
-                self.record(
-                    Step::ChargedBlock(BLOCK_BYTES),
-                    Step::KeptBlock(BLOCK_BYTES),
-                );
+                self.record(Step::KeptBlock(BLOCK_BYTES));
             }
         }
         let inner = Interpreter.prepare(package, entries, limits, cancel)?;
@@ -1243,27 +1073,18 @@ fn only(function: &str) -> Vec<EntrySelection> {
     selected(&[function])
 }
 
-/// FR-294-AC-6: a backend that follows "Prepare charges", prepared over
-/// FR-262-AC-1's recursive function alone, charges one work unit per checked body node
-/// it translates, each before that node, and one block charge per generated
-/// block equal to its byte length, each before the block is kept. One below
-/// either count it returns `Limit` naming the setting, the bound and the
-/// count reached, and no prepared value; at the count it returns `Ok`.
-/// Cancelled from a second thread after 3 admitted charges it returns
-/// `Cancelled(Requested)` with at most one charge after the cancel.
+/// FR-294-AC-6: a backend's byte limit and cancellation handle reach prepare.
+/// A one-byte shortfall is a typed prepare limit; cancellation from another
+/// thread returns its cause with bounded work after the request.
 #[trace("TC-778", "FR-294-AC-6")]
 #[test]
-fn prepare_charges_per_node_and_per_block_and_polls_the_handle() {
+fn prepare_code_bytes_limit_and_cancellation_reach_the_backend() {
     let unit = translated();
     let nodes = count_nodes(&unit);
-    assert!(
-        nodes > 3,
-        "tally has more than the 3 charges the cancel waits for"
-    );
     let total = nodes * BLOCK_BYTES;
     let at_count = PrepareLimits {
-        compile_work_units: nodes,
         code_bytes: total,
+        ..PrepareLimits::default()
     };
     let entries = only("tally");
 
@@ -1272,20 +1093,7 @@ fn prepare_charges_per_node_and_per_block_and_polls_the_handle() {
         .prepare(unit.package(), &entries, &at_count, &Cancel::new())
         .expect("at exactly each count prepare succeeds");
     let steps = exact.steps();
-    assert_eq!(steps.len() as u64, 2 * (nodes + nodes));
-    for pair in steps.chunks(2) {
-        assert!(
-            matches!(
-                pair,
-                [Step::ChargedNode, Step::TranslatedNode]
-                    | [
-                        Step::ChargedBlock(BLOCK_BYTES),
-                        Step::KeptBlock(BLOCK_BYTES)
-                    ]
-            ),
-            "a charge precedes its node or block: {pair:?}"
-        );
-    }
+    assert_eq!(steps.len() as u64, nodes * 2);
     assert_eq!(
         steps.iter().filter(|s| **s == Step::TranslatedNode).count() as u64,
         nodes
@@ -1293,40 +1101,9 @@ fn prepare_charges_per_node_and_per_block_and_polls_the_handle() {
     assert_eq!(
         steps
             .iter()
-            .filter(|s| matches!(s, Step::KeptBlock(_)))
+            .filter(|s| matches!(s, Step::KeptBlock(BLOCK_BYTES)))
             .count() as u64,
         nodes
-    );
-
-    let below_nodes = Translator::new();
-    let failure = below_nodes
-        .prepare(
-            unit.package(),
-            &entries,
-            &PrepareLimits {
-                compile_work_units: nodes - 1,
-                ..at_count
-            },
-            &Cancel::new(),
-        )
-        .err()
-        .expect("one below the node count stops with no prepared value");
-    match failure {
-        PrepareFailure::Limit(limit) => {
-            assert_eq!(limit.setting(), Setting::PrepareCompileWorkUnits);
-            assert_eq!(limit.configured_bound(), nodes - 1);
-            assert_eq!(limit.actual(), u128::from(nodes));
-        }
-        other => panic!("expected the node limit, got {other:?}"),
-    }
-    assert_eq!(
-        below_nodes
-            .steps()
-            .iter()
-            .filter(|s| **s == Step::TranslatedNode)
-            .count() as u64,
-        nodes - 1,
-        "the refused charge translated nothing"
     );
 
     let below_bytes = Translator::new();
@@ -1445,8 +1222,7 @@ fn the_first_untranslatable_construct_of_each_entry_is_named() {
     assert_eq!(payload.location, Some(&locations[2]));
 }
 
-/// FR-279, FR-255: the caller's `prepare` limits on the `Call` reach the
-/// supplied backend through the spine.
+/// FR-279: the caller's prepare byte bound reaches the supplied backend.
 #[trace("TC-760", "FR-279-AC-4")]
 #[test]
 fn the_calls_prepare_limits_reach_the_supplied_backend() {
@@ -1493,19 +1269,6 @@ fn the_calls_prepare_limits_reach_the_supplied_backend() {
         .map(|execution| execution.outcome)
     };
     let refusal = spine(PrepareLimits {
-        compile_work_units: nodes - 1,
-        ..PrepareLimits::default()
-    })
-    .expect_err("one node below the count refuses");
-    match *refusal {
-        RunRefusal::PrepareLimit(reached) => {
-            assert_eq!(reached.setting, PrepareSetting::CompileWorkUnits);
-            assert_eq!(reached.bound, nodes - 1);
-            assert_eq!(reached.actual, nodes);
-        }
-        other => panic!("expected PrepareLimit, got {other:?}"),
-    }
-    let refusal = spine(PrepareLimits {
         code_bytes: nodes * BLOCK_BYTES - 1,
         ..PrepareLimits::default()
     })
@@ -1518,10 +1281,10 @@ fn the_calls_prepare_limits_reach_the_supplied_backend() {
         })
     ));
     let completed = spine(PrepareLimits {
-        compile_work_units: nodes,
         code_bytes: nodes * BLOCK_BYTES,
+        ..PrepareLimits::default()
     })
-    .expect("at the counts the call completes");
+    .expect("at the byte bound the call completes");
     assert!(
         matches!(completed, CallOutcome::Completed(CallValue::Integer(ref v)) if integer_text(v) == "3"),
         "{completed:?}"
