@@ -6,6 +6,7 @@ use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
+use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass};
 use filament_checked::model::capability::Capability;
 use filament_checked::model::state_clause::CheckedStateClause;
 #[cfg(test)]
@@ -17,7 +18,6 @@ use fsl_replay::spine::{
     self, CheckedUnit, DependencyInput, DependencyInputRefusal, ParseRequest, RefinementClass,
     RefusalCause, SpineLimits, SuppliedLibrary,
 };
-use fsl_replay::Cancel;
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{
     BackendDescriptor, Candidate, CandidateOutcome, ItemEvidence, RegistrationRefusal, Registry,
@@ -557,7 +557,16 @@ pub fn package_name_of(identity: &SourceIdentity) -> String {
 /// Run one source through FR-278's parse, select, check and package stages.
 pub fn compile_unit(input: &UnitInput) -> Compilation {
     let cancellation = Cancel::new();
-    let Ok(packages) = fsl_model_intake::package_input(input.packages.iter().map(Vec::as_slice))
+    let bounds = Bounds::new(
+        fsl_replay_base::limits::default_value_limits(),
+        cancellation.clone(),
+    );
+    let storage = StorageBudget::new(StorageClass::Builder, u64::MAX);
+    let Ok(packages) = fsl_model_intake::package_input(
+        input.packages.iter().map(Vec::as_slice),
+        &bounds,
+        &storage,
+    )
     else {
         return Compilation::classified(RefinementClass::ToolFailure, Vec::new());
     };
@@ -573,7 +582,13 @@ pub fn compile_unit(input: &UnitInput) -> Compilation {
         Ok(parsed) => parsed.into_value(),
         Err(failure) => return classify_failure(failure),
     };
-    let models = match spine::select(&parsed, &packages, Default::default(), &cancellation) {
+    let models = match spine::select(
+        &parsed,
+        &packages,
+        Default::default(),
+        &bounds,
+        &storage,
+    ) {
         Ok(models) => models.into_value(),
         Err(failure) => return classify_failure(failure),
     };
@@ -584,7 +599,8 @@ pub fn compile_unit(input: &UnitInput) -> Compilation {
             &models,
             &input.dependencies,
             input.limits,
-            &cancellation,
+            &bounds,
+            &storage,
         ),
     ) {
         Ok(checked) => checked.into_value(),

@@ -274,14 +274,23 @@ pub(super) fn view(inputs: &Inputs<'_>, cancel: &fsl_replay::Cancel) -> Result<E
         cancel,
     )
     .map_err(|error| Failure::decode(&source.path, format!("{error:?}")))?;
-    let packages = fsl_model_intake::package_input(
-        inputs.models(),
-        exec.bounds(),
+    let packages = fsl_model_intake::package_input(inputs.models(), &bounds, exec.builder())
+        .map_err(|error| match error {
+            fsl_model_intake::ReadFailure::Stopped(stop) => {
+                super::kernel_stop_failure(&exec, stop)
+            }
+            error => Failure::decode("/input/files", format!("{error:?}")),
+        })?;
+    let admitted = match fsl_replay::spine::select(
+        parsed.value(),
+        &packages,
+        limits.model,
+        &bounds,
         exec.builder(),
-    )
-        .map_err(|error| Failure::decode("/input/files", format!("{error:?}")))?;
-    let admitted = fsl_replay::spine::select(parsed.value(), &packages, limits.model, cancel)
-        .map_err(|error| Failure::decode("/input/files", format!("{error:?}")))?;
+    ) {
+        Ok(admitted) => admitted,
+        Err(failure) => return super::front_end_failure(failure),
+    };
     let checked = fsl_replay::spine::check(
         parsed.value(),
         fsl_replay::spine::UnitCheckOptions::new(
@@ -289,7 +298,8 @@ pub(super) fn view(inputs: &Inputs<'_>, cancel: &fsl_replay::Cancel) -> Result<E
             admitted.value(),
             &fsl_replay::spine::DependencyInput::default(),
             limits,
-            cancel,
+            &bounds,
+            exec.builder(),
         ),
     )
     .map_err(|error| Failure::decode(&source.path, format!("{error:?}")))?;
