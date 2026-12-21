@@ -117,7 +117,10 @@ fn the_package_analyze_route_native_join_obeys_its_storage_bound() {
         };
         assert_eq!(*code, fsl_foundation::Code::StageLimitExceeded);
         assert_eq!(cause.as_deref(), Some("logical-storage-exceeded"));
-        assert!(message.contains(Setting::I2NativeJoinStorage.name()), "{message}");
+        assert!(
+            message.contains(Setting::I2NativeJoinStorage.name()),
+            "{message}"
+        );
     };
     let need = smallest_sufficient(1 << 24, |bound| match admit(&request, bound) {
         Ok(selections) => {
@@ -144,15 +147,11 @@ post Inc using v on M::Counter::inc { self.value - pre(self.value) = 1 }\n";
 
 fn supply_under_storage(
     read: &fsl_package::AdmittedPackageRead<'_>,
-    limits: fsl_package::V2ReadLimits,
     bound: u64,
 ) -> Result<(), fsl_package::NativeJoinFailure> {
     let context = FixtureContext::new();
     let storage = StorageBudget::new(StorageClass::Workspace, bound);
-    let mut budget = limits
-        .native_join_budget()
-        .with_execution(context.bounds(), &storage);
-    fsl_package::source_supply(read, &mut budget)
+    fsl_package::source_supply(read, context.bounds(), &storage)
         .map(|_| ())
         .map_err(|refusal| match refusal {
             fsl_package::SourceSupplyRefusal::Native(failure) => failure,
@@ -179,9 +178,15 @@ fn check_source(
     )
     .unwrap()
     .into_value();
-    let selected = spine::select(&parsed, models, limits.model, context.bounds(), context.storage())
-        .unwrap()
-        .into_value();
+    let selected = spine::select(
+        &parsed,
+        models,
+        limits.model,
+        context.bounds(),
+        context.storage(),
+    )
+    .unwrap()
+    .into_value();
     spine::check(
         &parsed,
         spine::UnitCheckOptions::new(
@@ -218,21 +223,18 @@ fn source_supply_obeys_storage_after_the_strict_read() {
     .expect("the strict source package read succeeds");
     assert_eq!(read.effective_limits().storage, source_storage);
     read.evaluation_view().expect("the source witness joins");
-    let need = smallest_sufficient(1 << 24, |bound| {
-        match supply_under_storage(&read, read_limits, bound) {
-            Ok(()) => true,
-            Err(refusal) => match refusal.stop() {
-                Some(Stop::Physical(PhysicalStop::WorkspaceLimit {
-                    bound: configured,
-                    ..
-                })) if *configured == bound => false,
-                _ => panic!("unexpected source supply refusal at {bound} bytes: {refusal:?}"),
-            },
-        }
+    let need = smallest_sufficient(1 << 24, |bound| match supply_under_storage(&read, bound) {
+        Ok(()) => true,
+        Err(refusal) => match refusal.stop() {
+            Some(Stop::Physical(PhysicalStop::WorkspaceLimit {
+                bound: configured, ..
+            })) if *configured == bound => false,
+            _ => panic!("unexpected source supply refusal at {bound} bytes: {refusal:?}"),
+        },
     });
     assert!(need > 1);
-    supply_under_storage(&read, read_limits, need).expect("the measured storage fits");
-    let short = supply_under_storage(&read, read_limits, need - 1)
+    supply_under_storage(&read, need).expect("the measured storage fits");
+    let short = supply_under_storage(&read, need - 1)
         .expect_err("one byte below the measured storage must stop");
     assert!(matches!(
         short.stop(),

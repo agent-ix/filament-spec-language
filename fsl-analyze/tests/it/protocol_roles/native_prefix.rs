@@ -785,18 +785,25 @@ fn with_source_and_genuine_package_native(
         filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, STORAGE);
     *package_budget.0.lock().expect("original package owner") =
         NativeJoinBudget::new(VISITS, STORAGE).with_execution(fixture.bounds(), &storage);
-    let identities = fsl_package::identity_rows(
-        &emission,
-        admitted.admitted(),
-        &mut package_budget.0.lock().expect("original package ledger"),
-    )
-    .expect("authentic identity rows");
-    let equality = fsl_package::equality_witness(
-        &emission,
-        admitted.admitted(),
-        &mut package_budget.0.lock().expect("original package ledger"),
-    )
-    .expect("authentic equality witness");
+    let (identities, equality) = {
+        let package_budget = package_budget.0.lock().expect("original package ledger");
+        (
+            fsl_package::identity_rows(
+                &emission,
+                admitted.admitted(),
+                package_budget.bounds(),
+                package_budget.storage(),
+            )
+            .expect("authentic identity rows"),
+            fsl_package::equality_witness(
+                &emission,
+                admitted.admitted(),
+                package_budget.bounds(),
+                package_budget.storage(),
+            )
+            .expect("authentic equality witness"),
+        )
+    };
     let bare = BarePackage::new(admitted.admitted())
         .with_supply(
             BareSupply {
@@ -1580,7 +1587,7 @@ fn native_prefix_reader_node_text_and_plain_output_share_original_controls() {
     );
     assert!(matches!(
         fsl_replay::read_native_protocol_node_key(&system, &allowance, &ctx, "{}", locus),
-        Err(NativeProtocolPrefixRefusal::NodeWire(_))
+        Err(NativeProtocolPrefixRefusal::Fault(_))
     ));
     let output = fsl_replay::project_native_protocol_output(
         &system,
@@ -2363,9 +2370,8 @@ fn recording_root_witness_codec_preserves_actual_source_package_caller_root() {
                             path,
                             Some(&mut fsl_foundation::budget::OutputAdmission::new(
                                 fsl_foundation::budget::OutputAdmissionLimits {
-                                    work_units:
+                                    projected_nodes:
                                         fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-                                    output_bytes: 16_777_216,
                                 },
                             )),
                             &wire_limits,
@@ -2420,8 +2426,8 @@ fn recording_root_witness_codec_preserves_actual_source_package_caller_root() {
                         original_node = Some(wire["deciding_element"].clone());
                         let mut path_owner = fsl_foundation::budget::OutputAdmission::new(
                             fsl_foundation::budget::OutputAdmissionLimits {
-                                work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-                                output_bytes: 16_777_216,
+                                projected_nodes:
+                                    fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
                             },
                         );
                         assert!(fixture_path_equal(

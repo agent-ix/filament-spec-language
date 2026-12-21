@@ -42,8 +42,7 @@ fn run(world: &World) -> HyperOutcome {
 fn settled(world: &World, outcome: HyperOutcome) -> (ResultLabel, fsl_replay::HyperRecord) {
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let cancel = Cancel::new();
@@ -117,8 +116,7 @@ fn forged_closed_hyper_outcomes_for_a_false_claim_are_never_certified() {
     ] {
         let mut output = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: 10_000_000,
-                output_bytes: 16_777_216,
+                projected_nodes: 10_000_000,
             },
         );
         let cancel = Cancel::new();
