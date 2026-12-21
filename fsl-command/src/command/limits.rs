@@ -389,7 +389,7 @@ impl CommandLimits {
         // lists them; callers cannot configure or discover them here.
         if matches!(
             setting,
-            Setting::S1WorkUnits | Setting::EmitUseLocationWorkUnits
+            Setting::S1WorkUnits | Setting::S3WorkUnits | Setting::EmitUseLocationWorkUnits
         ) {
             return false;
         }
@@ -874,7 +874,7 @@ mod tests {
         for &setting in Setting::ALL {
             if matches!(
                 setting,
-                Setting::S1WorkUnits | Setting::EmitUseLocationWorkUnits
+                Setting::S1WorkUnits | Setting::S3WorkUnits | Setting::EmitUseLocationWorkUnits
             ) {
                 continue;
             }

@@ -124,11 +124,11 @@ struct CapturedDecision {
     candidates: Vec<CapturedCandidate>,
 }
 
-fn compile(declarations: &str) -> CheckedUnit {
+fn compile(declarations: &str) -> (CheckedUnit, Cancel) {
     compile_with_model(model(), declarations)
 }
 
-fn compile_with_model(document: Vec<u8>, declarations: &str) -> CheckedUnit {
+fn compile_with_model(document: Vec<u8>, declarations: &str) -> (CheckedUnit, Cancel) {
     let packages = fsl_model_intake::package_input(
         [document.as_slice()],
         fsl_replay_base::test_support::fixture_bounds(),
@@ -163,7 +163,7 @@ fn compile_with_model(document: Vec<u8>, declarations: &str) -> CheckedUnit {
     .map_err(failure)
     .expect("model selected")
     .into_value();
-    spine::check(
+    let checked = spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
             PACKAGE.to_owned(),
@@ -176,7 +176,8 @@ fn compile_with_model(document: Vec<u8>, declarations: &str) -> CheckedUnit {
     )
     .map_err(failure)
     .expect("source checks")
-    .into_value()
+    .into_value();
+    (checked, cancel)
 }
 
 fn source_text(declarations: &str) -> String {
@@ -237,9 +238,9 @@ fn capture_dispatch_decisions(checked: &CheckedUnit) -> Vec<CapturedDecision> {
         .collect()
 }
 
-fn emit_checked(checked: &CheckedUnit) -> Vec<u8> {
+fn emit_checked(checked: &CheckedUnit, cancel: &Cancel) -> Vec<u8> {
     let failure = |failure| spine::refusal_or_fault(failure).expect("no internal package fault");
-    spine::package(checked, PackageEmissionLimits::default(), &Cancel::new())
+    spine::package(checked, PackageEmissionLimits::default(), cancel)
         .map_err(failure)
         .expect("package emits")
         .into_value()
@@ -249,9 +250,9 @@ fn emit_checked(checked: &CheckedUnit) -> Vec<u8> {
 }
 
 fn emit_with_capture(declarations: &str) -> (Vec<u8>, Vec<CapturedDecision>) {
-    let checked = compile(declarations);
+    let (checked, cancel) = compile(declarations);
     let captured = capture_dispatch_decisions(&checked);
-    (emit_checked(&checked), captured)
+    (emit_checked(&checked, &cancel), captured)
 }
 
 fn checked_effective_id(identity: &EffectiveId) -> CheckedEffectiveId {
@@ -488,18 +489,19 @@ fn producer_dispatch_table_reads_with_ordered_candidate_witnesses() {
         package.resolved_graph().nodes.len(),
         "graph node identities remain unique"
     );
-    let mut without_carrier = wire.clone();
-    without_carrier
+    let mut without_use_locations = wire.clone();
+    without_use_locations["checked_term_data"]
         .as_object_mut()
-        .unwrap()
-        .remove("checked_term_data");
-    let without_carrier_bytes = serde_json::to_vec(&without_carrier).unwrap();
+        .expect("checked-term carrier")
+        .remove("use_locations")
+        .expect("emitted authored-use rows");
+    let without_use_locations_bytes = serde_json::to_vec(&without_use_locations).unwrap();
     // The authored rootCall precondition requires state_condition use rows,
     // independently of the callee functions' body_locations.
     let refusal = match CheckedPackageV2::read(
-        &without_carrier_bytes,
+        &without_use_locations_bytes,
         CheckedPackageReadLimits::bounded(),
-        &evidence(&without_carrier),
+        &evidence(&without_use_locations),
     ) {
         CheckedPackageV2ReadResult::Refused(refusal) => refusal,
         other => panic!("missing authored consuming-use coverage must refuse: {other:?}"),
@@ -560,14 +562,16 @@ fn producer_dispatch_table_reads_with_ordered_candidate_witnesses() {
 #[test]
 fn an_omitted_optional_parameter_matches_an_explicit_absent_call() {
     let document = optional_parameter_model();
-    let omitted = emit_checked(&compile_with_model(
+    let (omitted_checked, omitted_cancel) = compile_with_model(
         document.clone(),
         &optional_note_source(""),
-    ));
-    let explicit_absent = emit_checked(&compile_with_model(
+    );
+    let omitted = emit_checked(&omitted_checked, &omitted_cancel);
+    let (explicit_checked, explicit_cancel) = compile_with_model(
         document,
         &optional_note_source("absent"),
-    ));
+    );
+    let explicit_absent = emit_checked(&explicit_checked, &explicit_cancel);
     let omitted_wire: Value = serde_json::from_slice(&omitted).expect("omitted package JSON");
     let explicit_wire: Value =
         serde_json::from_slice(&explicit_absent).expect("explicit absent package JSON");

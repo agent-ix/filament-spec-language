@@ -7,14 +7,13 @@ const FR_255: &str =
 
 #[trace("FR-255-AC-3", "FR-255-AC-8")]
 #[test]
-fn the_value_rows_match_every_typed_limit_and_default() {
+fn the_value_rows_match_every_typed_limit_and_publish_measurement_defaults() {
     use fsl_replay_base::limits::ValueLimitsExt;
 
-    let expected: std::collections::BTreeMap<_, _> =
-        fsl_replay_base::limits::default_value_limits()
+    let expected: std::collections::BTreeMap<_, _> = fsl_replay_base::limits::default_value_limits()
         .bounds()
         .into_iter()
-        .map(|(setting, bound)| (setting.name(), bound))
+        .map(|(setting, _)| (setting.name(), "TBD(measurement)"))
         .collect();
     assert_eq!(expected.len(), fsl_foundation::VALUE_SETTINGS.len());
     let actual: std::collections::BTreeMap<_, _> = FR_255
@@ -27,8 +26,7 @@ fn the_value_rows_match_every_typed_limit_and_default() {
                 .split_whitespace()
                 .next()
                 .expect("a value row states its default")
-                .parse::<u64>()
-                .expect("the default is an exact u64");
+                .trim_matches('`');
             (columns[0].trim_matches('`'), bound)
         })
         .collect();

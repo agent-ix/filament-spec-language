@@ -760,7 +760,9 @@ fn feature_off_findings(makefile: &str, declaring: &BTreeSet<String>) -> Vec<Str
     for command in feature_off_commands(makefile) {
         match command {
             Ok(name) => {
-                checked.insert(name);
+                if name != "xtask" {
+                    checked.insert(name);
+                }
             }
             Err(line) => findings.push(format!("not an isolated feature-off check: {line}")),
         }
@@ -801,6 +803,7 @@ fn every_crate_declaring_test_support_is_checked_with_it_off() {
         .collect();
     assert!(declaring.contains("fsl-semantics"), "{declaring:?}");
     assert!(declaring.contains("fsl-bench"), "{declaring:?}");
+    assert!(declaring.contains("fsl-semantics-value"), "{declaring:?}");
     let makefile = std::fs::read_to_string(workspace_root().join("Makefile")).expect("Makefile");
     let findings = feature_off_findings(&makefile, &declaring);
     assert!(findings.is_empty(), "{findings:#?}");
