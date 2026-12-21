@@ -8456,6 +8456,74 @@ mod tests {
         );
     }
 
+    #[test]
+    #[trace("FR-276-AC-5", "FR-277-AC-4", "FR-285-AC-3")]
+    fn spine_stop_refusals_keep_their_category_and_original_cause() {
+        use filament_exact::{CancelCause, PhysicalStop, Stop};
+        use fsl_replay::spine::RunRefusal;
+
+        let stop = Stop::Physical(PhysicalStop::Allocation {
+            requested_bytes: 23,
+        });
+        let stopped = RunError::new(
+            fsl_replay::Operation::Check,
+            RunCause::SpineRun(Box::new(RunRefusal::KernelStop(stop.clone()))),
+            crate::Sources::default(),
+        );
+        assert!(matches!(
+            &stopped.cause,
+            RunCause::SpineRun(refusal)
+                if matches!(refusal.as_ref(), RunRefusal::KernelStop(actual) if actual == &stop)
+        ));
+        assert_eq!(
+            stopped.category(),
+            filament_semantic_value::catalog::Category::Incomplete
+        );
+        let stopped_wire = crate::outcome_format::outcome_document_value(
+            &stopped.outcome_document(),
+        )
+        .expect("the kernel stop outcome encodes");
+        assert_eq!(stopped_wire["diagnostics"][0]["code"], "resource_exhausted");
+        assert_eq!(stopped_wire["diagnostics"][0]["cause"], "allocation-failed");
+
+        let cancelled = RunError::new(
+            fsl_replay::Operation::Check,
+            RunCause::SpineRun(Box::new(RunRefusal::Cancelled(CancelCause::Deadline))),
+            crate::Sources::default(),
+        );
+        assert_eq!(
+            cancelled.category(),
+            filament_semantic_value::catalog::Category::Incomplete
+        );
+        let cancelled_wire = crate::outcome_format::outcome_document_value(
+            &cancelled.outcome_document(),
+        )
+        .expect("the cancellation outcome encodes");
+        assert_eq!(cancelled_wire["diagnostics"][0]["code"], "cancelled");
+        assert_eq!(cancelled_wire["diagnostics"][0]["cause"], "deadline");
+
+        let failed = RunError::new(
+            fsl_replay::Operation::Check,
+            RunCause::SpineRun(Box::new(RunRefusal::Fault(InternalFault::new(
+                "command-test",
+                "front-end-fault",
+            )))),
+            crate::Sources::default(),
+        );
+        assert_eq!(
+            failed.category(),
+            filament_semantic_value::catalog::Category::InternalFailure
+        );
+        let failed_wire = crate::outcome_format::outcome_document_value(&failed.outcome_document())
+            .expect("the fault outcome encodes");
+        assert_eq!(failed_wire["diagnostics"][0]["code"], "runtime_invariant");
+        assert_eq!(failed_wire["diagnostics"][0]["details"]["stage"], "command-test");
+        assert_eq!(
+            failed_wire["diagnostics"][0]["details"]["invariant"],
+            "front-end-fault"
+        );
+    }
+
     /// FSpec FR-323-AC-10 (TC-278 RE-13): a present `limits.supplied` has
     /// exactly one unsigned magnitude ceiling. Omitting the object selects
     /// the published default.
