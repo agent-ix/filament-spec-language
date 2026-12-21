@@ -3,6 +3,7 @@
 
 use fsl_replay_base::bounds::ReplayLimits;
 use fsl_replay_base::result::ReplayResult;
+use fsl_replay_base::test_support::prelude::*;
 use fsl_replay_certificate_check::execute::refusal::ReplayRefusal;
 use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
 
@@ -14,8 +15,18 @@ pub(crate) fn replay(
     let mut owner = test_output_owner(&wire);
     let cancel = filament_exact::Cancel::new();
     let request = fsl_replay_certificate_check::request::decoder::decode(wire, limits);
+    let fixture = FixtureContext::new().with_cancel(cancel);
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
     fsl_replay_engine::execute::replay(fsl_replay_engine::execute::ReplayJob::new(
-        request, &packages, limits, &cancel, &mut owner,
+        request,
+        &packages,
+        limits,
+        &mut ctx,
+        &mut owner,
+        fixture.storage(),
     ))
 }
 
@@ -26,7 +37,6 @@ pub(crate) fn test_output_owner(
         // Output preparation is bounded independently of evaluator execution.
         // Tests that exercise output exhaustion supply a
         // deliberately bounded owner at the call site.
-        work_units: u64::MAX,
-        output_bytes: u64::MAX,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
     })
 }
