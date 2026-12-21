@@ -839,7 +839,9 @@ fn an_index_that_is_no_members_is_not_a_call_item() {
         let diagnostic = refusal.diagnostic(0);
         assert_eq!(diagnostic.code(), "missing_declaration");
         assert_eq!(diagnostic.cause(), Some("missing-name"));
-        let record = refusal.record(index, plugin());
+        let record = refusal
+            .record(index, plugin())
+            .expect("an unknown call item settles a failed record");
         assert!(matches!(
             record.value().native_value(),
             TerminalValue::Failed

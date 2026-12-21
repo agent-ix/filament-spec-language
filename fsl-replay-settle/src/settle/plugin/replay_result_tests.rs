@@ -111,13 +111,17 @@ fn plugin_counterexample_returns_the_original_materialization_stop() {
         RequestIndex::new(0),
         BackendId::new("acme-prover"),
         Err(ReplayRefusal::ValueMaterialization(Stop::Physical(
-            PhysicalStop::Allocation { requested_bytes: 64 },
+            PhysicalStop::Allocation {
+                requested_bytes: 64,
+            },
         ))),
     );
     assert!(matches!(
         result,
         Err(ReplayRefusal::ValueMaterialization(Stop::Physical(
-            PhysicalStop::Allocation { requested_bytes: 64 }
+            PhysicalStop::Allocation {
+                requested_bytes: 64
+            }
         )))
     ));
 }

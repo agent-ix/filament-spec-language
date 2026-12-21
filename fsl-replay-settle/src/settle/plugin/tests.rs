@@ -1083,7 +1083,9 @@ fn settle(
             )
             .expect("the fixture replay reaches a terminal record")
         }
-        Err(refusal) => refusal.record(RequestIndex::new(0), plugin()),
+        Err(refusal) => refusal
+            .record(RequestIndex::new(0), plugin())
+            .expect("the fixture request refusal settles a terminal record"),
     }
 }
 
@@ -1429,12 +1431,14 @@ fn tc_774_limits_flow_into_the_request_and_refusals_are_ordered() {
         ),
         (refusal, "invalid_runtime_input", "duplicate-member"),
     ] {
-        let record: TerminalRecord = refusal.record(RequestIndex::new(0), plugin());
-        assert!(matches!(record.value(), TerminalValue::Failed));
-        assert_eq!(record.backend(), Some(&plugin()));
         let diagnostic = refusal.diagnostic(0);
         assert_eq!(diagnostic.code(), code);
         assert_eq!(diagnostic.cause(), Some(cause));
+        let record = refusal
+            .record(RequestIndex::new(0), plugin())
+            .expect("invalid input retains its failed terminal record");
+        assert!(matches!(record.value(), TerminalValue::Failed));
+        assert_eq!(record.backend(), Some(&plugin()));
     }
 }
 

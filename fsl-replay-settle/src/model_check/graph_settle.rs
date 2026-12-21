@@ -45,6 +45,7 @@ use fsl_replay_certificate_check::certificate::state_graph::{
     check_state_graph, StateGraphCertificateRequest,
 };
 use fsl_replay_engine::execute::ReplayRefusal;
+use fsl_semantics::model::observation::AdmissionFailure;
 
 use fsl_replay_base::model_check::graph_settle::vocabulary;
 pub use vocabulary::{StateGraphMethod, StateGraphSettlementContext};
@@ -599,7 +600,7 @@ fn settle_shared_state_graph(
         } if !one_per_initial(paths, initial) => row_failed(),
         StateGraphOutcome::Witnessed { paths, certificate } => {
             check.row(certificate, output, ctx, |output, ctx| {
-                replayed(replay(instance, output, ctx), || {
+                replayed(replay(instance, output, ctx), ctx, || {
                     checked_decision = true;
                     row_proved(
                         ProofBasis::Witness {
@@ -625,7 +626,7 @@ fn settle_shared_state_graph(
         StateGraphOutcome::HoldsReduced {
             reductions,
             witnesses: Some(_),
-        } => replayed(replay(instance, output, ctx), || {
+        } => replayed(replay(instance, output, ctx), ctx, || {
             checked_decision = true;
             row_proof(
                 ProofBasis::Reduced {
@@ -666,7 +667,7 @@ fn settle_shared_state_graph(
             ..
         } => {
             let replay_result = replay(instance, output, ctx);
-            replayed(replay_result, || {
+            replayed(replay_result, ctx, || {
                 let limit_reached = match &run_end {
                     RunEnd::StoppedShared { limit, .. } => *limit,
                     RunEnd::Completed => None,
@@ -685,17 +686,17 @@ fn settle_shared_state_graph(
                 }
             })?
         }
-        StateGraphOutcome::Trapped { .. } => replayed(replay(instance, output, ctx), || {
+        StateGraphOutcome::Trapped { .. } => replayed(replay(instance, output, ctx), ctx, || {
             checked_decision = true;
             row_refuted(SettlementBasis::ClosedScope)
         })?,
-        StateGraphOutcome::PathPair { .. } => replayed(replay(instance, output, ctx), || {
+        StateGraphOutcome::PathPair { .. } => replayed(replay(instance, output, ctx), ctx, || {
             checked_decision = true;
             row_refuted(SettlementBasis::DecisiveCounterexample)
         })?,
         StateGraphOutcome::Undefined {
             undefined: found, ..
-        } => replayed(replay(instance, output, ctx), || {
+        } => replayed(replay(instance, output, ctx), ctx, || {
             checked_decision = true;
             undefined = Some(found.clone());
             row_refuted(SettlementBasis::DecisiveCounterexample)
@@ -841,6 +842,7 @@ impl Certified<'_, '_> {
 #[implements("FSpec-FR-331-AC-87")]
 fn replayed(
     result: Result<GraphReplayResult, ReplayRefusal>,
+    ctx: &EvalContext<'_>,
     reproduced: impl FnOnce() -> Row,
 ) -> Result<Row, ModelCheckSettlementError> {
     Ok(match result {
@@ -851,6 +853,9 @@ fn replayed(
             }
             GraphReplaySettlement::Stopped(reached) => replay_limit_row(reached),
         },
+        Err(ReplayRefusal::Admission(AdmissionFailure::Stopped(stop))) => {
+            graph_setup_stop(ctx, stop)?
+        }
         Err(refusal) => row_refused(refusal)?,
     })
 }
@@ -967,7 +972,19 @@ mod stop_custody_tests {
 mod replay_refusal_tests {
     use super::*;
     use fsl_foundation::budget::{OutputAdmissionFailure, OutputAdmissionLimits};
+    use fsl_replay_base::test_support::fixture_bounds;
     use ix_trace_rs::trace;
+
+    fn context() -> EvalContext<'static> {
+        EvalContext::route_root(
+            fixture_bounds(),
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        )
+    }
 
     #[test]
     #[trace("FR-169-AC-5", "FSpec-FR-331-AC-87")]
@@ -984,6 +1001,7 @@ mod replay_refusal_tests {
                 first_target: None,
                 unique_path: false,
             }),
+            &context(),
             || panic!("a stopped checker replay has no reproduced row"),
         )
         .expect("the private stopped-row map retains no witness");
@@ -1003,6 +1021,7 @@ mod replay_refusal_tests {
     #[test]
     #[trace("FSpec-FR-331-AC-87")]
     fn replay_materialization_refusals_keep_the_original_typed_source() {
+        let ctx = context();
         let mut output = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 });
         let nodes = output.admit_projected_nodes(1).unwrap_err();
         for (refusal, admission, requested) in [
@@ -1018,7 +1037,7 @@ mod replay_refusal_tests {
                 None,
             ),
         ] {
-            let Err(error) = replayed(Err(refusal), || {
+            let Err(error) = replayed(Err(refusal), &ctx, || {
                 panic!("a refused replay cannot reproduce evidence")
             }) else {
                 panic!("materialization refusal must not become a terminal verdict")

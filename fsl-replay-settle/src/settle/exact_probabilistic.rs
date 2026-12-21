@@ -294,3 +294,43 @@ fn predicate(
         | ClauseOutcome::NotBoolean => failed(BROKEN),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::kernel_stopped;
+    use filament_exact::{CancelCause, PhysicalStop, Stop};
+    use fsl_replay_base::proof_result::TerminalValue;
+    use fsl_replay_base::result::terminal_data::IncompleteCause;
+    use fsl_replay_base::test_support::FixtureContext;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-203-AC-28")]
+    fn kernel_stop_preserves_native_allocation_and_portable_cancellation() {
+        let fixture = FixtureContext::new();
+        let exec = fixture.exec();
+        let allocation = Stop::Physical(PhysicalStop::Allocation {
+            requested_bytes: 64,
+        });
+        assert_eq!(
+            kernel_stopped(&exec, allocation.clone())
+                .expect_err("allocation remains a native stop"),
+            allocation,
+        );
+
+        let record = kernel_stopped(
+            &exec,
+            Stop::Cancelled {
+                cause: CancelCause::Requested,
+            },
+        )
+        .expect("cancellation settles incomplete");
+        assert!(matches!(
+            record.value(),
+            TerminalValue::Incomplete(IncompleteCause::Cancelled {
+                source: CancelCause::Requested,
+            }),
+        ));
+        assert!(record.diagnostic().is_none());
+    }
+}

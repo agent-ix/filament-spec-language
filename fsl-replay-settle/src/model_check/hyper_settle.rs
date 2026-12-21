@@ -44,6 +44,7 @@ use fsl_replay_certificate_check::model_check::replay::{
     ModelTraceObservation, ModelTraceSettlement,
 };
 use fsl_replay_engine::execute::ReplayRefusal;
+use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 
 use fsl_replay_base::proof_result::{
@@ -1088,21 +1089,13 @@ fn inductive_row(
         witness.map(|witness| check_match_witness(request, witness, replay_limits, ctx));
     let witness_accepted = match checked_witness {
         Some(MatchWitnessCheck::Accepted) => true,
-        Some(MatchWitnessCheck::Refused(refusal)) => {
-            match refusal {
-                ReplayRefusal::Stopped(stop) => {
-                    return Ok(row_stopped_run(IncompleteCause::Stopped { stop }, None));
-                }
-                ReplayRefusal::NativeExpansion(stop) => {
-                    return Err(HyperSettleRefusal::NativeConstruction(stop));
-                }
-                refusal @ ReplayRefusal::ValueMaterialization(_) => {
-                    return replay_refused_row(refusal, ctx);
-                }
-                _ => false,
-            }
-        }
-        None => false,
+        Some(MatchWitnessCheck::Refused(
+            refusal @ (ReplayRefusal::Stopped(_)
+            | ReplayRefusal::NativeExpansion(_)
+            | ReplayRefusal::ValueMaterialization(_)
+            | ReplayRefusal::Admission(AdmissionFailure::Stopped(_))),
+        )) => return replay_refused_row(refusal, ctx),
+        Some(MatchWitnessCheck::Refused(_)) | None => false,
     };
     if universal_match && !witness_accepted {
         return Ok(row_inconclusive(InconclusiveCause::VacuousMatch));
@@ -1181,7 +1174,8 @@ fn replay_refused_row(
             None,
         )),
         ReplayRefusal::NativeExpansion(stop) => Err(HyperSettleRefusal::NativeConstruction(stop)),
-        ReplayRefusal::ValueMaterialization(stop) => {
+        ReplayRefusal::ValueMaterialization(stop)
+        | ReplayRefusal::Admission(AdmissionFailure::Stopped(stop)) => {
             match super::existential_settle::product_stop(ctx, stop) {
                 fsl_replay_certificate_check::certificate::product::ProductClosureRefusal::Stopped(
                     cause,

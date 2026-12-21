@@ -2298,7 +2298,18 @@ pub(super) fn row_stale_refinement(requested: String, recompiled: String) -> Row
 #[implements("FR-1051-AC-43", "FR-128-AC-20")]
 #[implements("FR-255-AC-1")]
 pub(super) fn row_refused(refusal: ReplayRefusal) -> Result<Row, ModelCheckSettlementError> {
+    use fsl_eval::simulation::NotSimulated;
+    use fsl_semantics::model::observation::AdmissionFailure;
+
     let refusal = match refusal {
+        ReplayRefusal::Admission(AdmissionFailure::Stopped(stop)) => return row_replay_stop(stop),
+        ReplayRefusal::ModelTrace(trace) => match *trace {
+            ModelTraceRefusal::NotSimulated(refusal) => match *refusal {
+                NotSimulated::Stopped(stop) => return row_replay_stop(stop),
+                _ => ReplayRefusal::ModelTrace(Box::new(ModelTraceRefusal::NotSimulated(refusal))),
+            },
+            _ => ReplayRefusal::ModelTrace(trace),
+        },
         original @ ReplayRefusal::Admission(_)
             if original.native_allocation_requested().is_some() =>
         {
@@ -2315,6 +2326,11 @@ pub(super) fn row_refused(refusal: ReplayRefusal) -> Result<Row, ModelCheckSettl
             return Err(ModelCheckSettlementError::ReplayMaterialization(Box::new(
                 original,
             )))
+        }
+        ReplayRefusal::ConsumingUse { failure } if failure.stop().is_some() => {
+            return Err(ModelCheckSettlementError::ReplayMaterialization(Box::new(
+                ReplayRefusal::ConsumingUse { failure },
+            )));
         }
         ReplayRefusal::NativeExpansion(stop) if stop.allocation_requested.is_some() => {
             return Err(ModelCheckSettlementError::NativeConstruction(stop))
@@ -2347,6 +2363,18 @@ pub(super) fn row_refused(refusal: ReplayRefusal) -> Result<Row, ModelCheckSettl
         ReplayRefusal::Stopped(stop) => row_stopped_run(IncompleteCause::Stopped { stop }, None),
         refusal => row_inconclusive(InconclusiveCause::from(&refusal)),
     })
+}
+
+fn row_replay_stop(stop: filament_exact::Stop) -> Result<Row, ModelCheckSettlementError> {
+    match stop {
+        filament_exact::Stop::Cancelled { cause } => Ok(row_stopped_run(
+            IncompleteCause::Cancelled { source: cause },
+            None,
+        )),
+        stop => Err(ModelCheckSettlementError::NativeConstruction(
+            ExpansionStop::from_stop(stop),
+        )),
+    }
 }
 
 /// A run that `cause` stopped at `limit`: a limit stop names it as
@@ -2436,12 +2464,14 @@ pub(super) fn row_of_check(
             )))
         }
         Err(ClosureRefusal::RefinementPreparation(original)) => {
+            use fsl_eval::simulation::model::PendingPackageForm;
             use fsl_replay_base::refinement::vocabulary::ProtocolSystemsRefusal;
-            return row_refused(ReplayRefusal::RefinementSubject(Box::new(
-                ProtocolSystemsRefusal::Package(Box::new(
-                    fsl_eval::simulation::model::PendingPackageForm::Preparation(original),
-                )),
-            )));
+            return match PendingPackageForm::Preparation(original).into_stop() {
+                Ok(stop) => Err(settlement_stop(ctx, stop)),
+                Err(refusal) => row_refused(ReplayRefusal::RefinementSubject(Box::new(
+                    ProtocolSystemsRefusal::Package(Box::new(refusal)),
+                ))),
+            };
         }
         Ok(TemporalCertificateCheck::Accepted) => {
             return accepted().map_err(ModelCheckSettlementError::NativeConstruction)

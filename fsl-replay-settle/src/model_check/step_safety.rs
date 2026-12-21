@@ -24,6 +24,7 @@ use fsl_replay_certificate_check::certificate::smt::{
 };
 use fsl_replay_engine::execute::ReplayRefusal;
 use fsl_semantics::check::StepSimulationEntry;
+use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
@@ -614,6 +615,14 @@ fn decisive_safety(
             Ok(RefinementTraceSettlement::Inconclusive(cause)) => row_inconclusive(InconclusiveCause::ReplayParity(cause)),
             Ok(RefinementTraceSettlement::Stopped(reached)) => row_stopped_run(IncompleteCause::ResourceExhausted, Some(reached)),
             Err(ReplayRefusal::Stopped(stop)) => row_stopped_run(IncompleteCause::Stopped { stop }, None),
+            Err(ReplayRefusal::Admission(AdmissionFailure::Stopped(stop))) => {
+                match ctx.portable_stop(stop, None) {
+                    Ok(stop) => row_stopped_run(IncompleteCause::Stopped { stop }, None),
+                    Err(fsl_foundation::stop_record::NotAStop(stop)) => {
+                        return Err(ModelCheckSettlementError::NativeConstruction(stop.into()));
+                    }
+                }
+            }
             Err(refusal) => row_refused(refusal)?,
         }
     } else if let Some((index, hypothesis)) = hypotheses

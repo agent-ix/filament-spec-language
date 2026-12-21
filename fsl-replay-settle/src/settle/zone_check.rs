@@ -1388,6 +1388,30 @@ mod tests {
     }
 
     #[test]
+    #[trace("FR-235-AC-3", "FR-289-AC-3")]
+    fn replay_stop_preserves_its_original_portable_stop_record() {
+        let context = eval(1024);
+        let original = Box::new(fsl_foundation::stop_record::StopRecord {
+            cause: fsl_foundation::stop_record::StopCause::Deadline,
+            setting: Some(fsl_foundation::stop_record::DEADLINE_SETTING),
+            bound: None,
+            needed: None,
+            location: None,
+            call_stack: Vec::new(),
+            position: None,
+            steps: None,
+        });
+        let original_ptr = std::ptr::from_ref(original.as_ref());
+        let record = replay_refusal(ReplayRefusal::Stopped(original), &context)
+            .expect("a portable replay stop becomes an incomplete record");
+        let Some(IncompleteCause::Stopped { stop }) = record.value().incomplete_cause() else {
+            panic!("the terminal retains its exact portable stop cause");
+        };
+        assert!(std::ptr::eq(stop.as_ref(), original_ptr));
+        assert_eq!(stop.cause, fsl_foundation::stop_record::StopCause::Deadline);
+    }
+
+    #[test]
     #[trace("FR-235-AC-2", "FR-430-AC-8")]
     fn rejected_and_stopped_checks_keep_their_exact_locus_and_bound() {
         let context = eval(1024);
