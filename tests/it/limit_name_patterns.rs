@@ -25,7 +25,8 @@ fn the_value_rows_match_every_typed_limit_and_publish_measurement_defaults() {
             let bound = columns[4]
                 .split_whitespace()
                 .next()
-                .expect("a value row states its default");
+                .expect("a value row states its default")
+                .trim_matches('`');
             (columns[0].trim_matches('`'), bound)
         })
         .collect();
