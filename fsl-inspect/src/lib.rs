@@ -645,12 +645,15 @@ pub(crate) mod tests {
         assert_eq!(parsed.diagnostics(), []);
         let raw = parsed.source().reference().clone();
         let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the checked-package fixture");
+        let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
         let graph = PackageDeclarations::assemble(
             raw,
             "checked-package-fixture".into(),
             unit,
             fsl_semantics::model::intake::SelectedModels::default(),
             Vec::new(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("the fixture assembles")
         .check(
