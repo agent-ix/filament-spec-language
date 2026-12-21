@@ -16,8 +16,9 @@ use fsl_package::{CheckedPackage, EmitLimits};
 use fsl_package_base::wire_id::WireGraph;
 use fsl_replay::{
     hybrid_locus_wire, Certification, ExactGap, HybridCounterexample, HybridCounterexampleKind,
-    HybridInput, HybridReplayRefusal, HybridSettlement, HybridSolveRequest, HybridVerdict,
-    HybridVisits, IncompleteCause, TerminalValue, UnsupportedConstruct,
+    HybridBounds, HybridCheckBounds, HybridCheckLimits, HybridInput, HybridReplayBounds,
+    HybridReplayRefusal, HybridSettlement, HybridSolveRequest, HybridVerdict, IncompleteCause,
+    TerminalValue, UnsupportedConstruct,
 };
 use fsl_route::Mode;
 use fsl_semantics::check::CheckedHybridModel;
@@ -178,6 +179,8 @@ fn run_item<'a>(
                 fsl_replay::outcome::accounting::AccountingSettlement::Result,
             );
             let report = (|| {
+                let root = limits.route_root(cancel);
+                let exec = root.exec();
                 // The package is emitted once for the item. When FSL cannot
                 // emit it, no locus can be spelled or read: an FSL fault, not
                 // the provider's.
@@ -196,7 +199,14 @@ fn run_item<'a>(
                         let Some(bytes) = emitted_bytes(package, *spelling) else {
                             return Ok(broken());
                         };
-                        let Ok(graph) = WireGraph::read_package_bytes(&bytes) else {
+                        let Ok(document) = serde_json::from_slice::<Value>(&bytes) else {
+                            return Ok(broken());
+                        };
+                        let Ok(graph) = WireGraph::of_package_value(
+                            &document,
+                            exec.bounds(),
+                            exec.builder(),
+                        ) else {
                             return Ok(broken());
                         };
                         emitted = bytes;
@@ -278,7 +288,6 @@ fn run_item<'a>(
                             super::hybrid_process::compose(
                                 &call,
                                 ProcessPackages::Source(dependencies),
-                                cancel,
                             )
                         }
                         HybridSubject::Package {
@@ -297,7 +306,6 @@ fn run_item<'a>(
                                     dependencies: supply.dependencies,
                                     budget: &mut budget,
                                 },
-                                cancel,
                             )
                         }
                     };
@@ -312,7 +320,7 @@ fn run_item<'a>(
                         }
                         Err(_) => return Ok(super::hybrid_process::malformed_request()),
                     };
-                    match super::hybrid_process::answer(&call, &request, cancel) {
+                    match super::hybrid_process::answer(&call, &request, cancel, &exec) {
                         Ok(answer) => answer,
                         Err(report) => return Ok(report),
                     }
@@ -323,8 +331,8 @@ fn run_item<'a>(
                 };
                 let party = engine.descriptor().party();
                 let certificate = match answer.read_certificate_for(input) {
-                    Ok(certificate) => certificate,
-                    Err(refusal) => {
+                    Err(stop) => return Ok(stop_refusal(&exec, stop)),
+                    Ok(Err(refusal)) => {
                         let mut detail = Map::new();
                         detail.insert("pointer".to_owned(), refusal.pointer.into());
                         return Ok(EngineReport::Refused(Refusal::failed_with_detail(
@@ -332,17 +340,24 @@ fn run_item<'a>(
                             detail,
                         )));
                     }
+                    Ok(Ok(certificate)) => certificate,
                 };
-                let root = limits.route_root(cancel);
-                let mut exec = root.exec();
-                let visits = HybridVisits::new(
-                    &mut exec,
-                    limits
-                        .engines
-                        .get(Setting::HybridMaxSolverSteps)
-                        .or_else(|| Setting::HybridMaxSolverSteps.default_bound())
-                        .unwrap_or(u64::MAX),
+                let replay_steps = limits
+                    .engines
+                    .get(Setting::HybridMaxSolverSteps)
+                    .or_else(|| Setting::HybridMaxSolverSteps.default_bound())
+                    .unwrap_or(u64::MAX);
+                let replay_bounds = HybridReplayBounds::new(replay_steps, cancel.clone());
+                let check_bounds = HybridCheckBounds::new(
+                    HybridCheckLimits {
+                        max_boxes: replay_steps,
+                        max_constraints: replay_steps,
+                        max_witnesses: replay_steps,
+                        max_coefficient_bits: limits.value.integer_bits,
+                    },
+                    cancel.clone(),
                 );
+                let bounds = HybridBounds { replay: &replay_bounds, check: &check_bounds };
                 use fsl_replay::settle::hybrid::{
                     HybridTerminalRefusal as R, HybridTerminalSubject,
                 };
@@ -360,7 +375,7 @@ fn run_item<'a>(
                     answer.verdict,
                     certificate.as_ref(),
                     party,
-                    &visits,
+                    bounds,
                     output_admission,
                 );
                 match settled {
@@ -375,6 +390,7 @@ fn run_item<'a>(
                                 model,
                                 found.counterexample(),
                                 CounterexampleOrigin::Submitted,
+                                &exec,
                             )
                             .ok(),
                             _ => None,
@@ -385,6 +401,7 @@ fn run_item<'a>(
                                 model,
                                 found,
                                 CounterexampleOrigin::Reproduced,
+                                &exec,
                             ),
                             None => Ok(Value::Null),
                         };
@@ -397,16 +414,16 @@ fn run_item<'a>(
                         })))
                     }
                     Err(refusal) => match refusal {
-                        R::Native(refusal) => fault_of(refusal),
+                        R::Native(refusal) => fault_of(*refusal, &exec),
                         R::Unsupported(construct) => {
                             Ok(unsupported_construct(&locate, model, &construct))
                         }
                         R::CertificationPhase(original) => Err(
-                            super::AnalyzeRefusal::HybridCertificationPhase(Box::new(original)),
+                            super::AnalyzeRefusal::HybridCertificationPhase(original),
                         ),
                         R::Retention(original, failure) => {
                             Err(super::AnalyzeRefusal::HybridTerminalRetention {
-                                original: Box::new(original),
+                                original,
                                 failure,
                             })
                         }
@@ -428,7 +445,10 @@ fn run_item<'a>(
 /// call whose function cannot be expanded and an ill-kinded term are checked
 /// package faults, `failed`, `runtime_invariant`/`established-invariant-broken`
 /// naming the invariant. A stop of the replay context is `incomplete`.
-fn fault_of(refusal: HybridReplayRefusal) -> Result<EngineReport, super::AnalyzeRefusal> {
+fn fault_of(
+    refusal: HybridReplayRefusal,
+    exec: &fsl_eval::context::EvalContext<'_>,
+) -> Result<EngineReport, super::AnalyzeRefusal> {
     let invariant = |name: &str, extra: Vec<(&str, Value)>| {
         let mut detail = Map::new();
         detail.insert("invariant".to_owned(), name.into());
@@ -441,7 +461,7 @@ fn fault_of(refusal: HybridReplayRefusal) -> Result<EngineReport, super::Analyze
         ))
     };
     Ok(match refusal {
-        HybridReplayRefusal::Stopped(record) => {
+        HybridReplayRefusal::Stopped { stop: record } => {
             EngineReport::Refused(Refusal::Incomplete(super::stop_cause(&record)))
         }
         HybridReplayRefusal::CertificateRetention { rejection, failure } => {
@@ -471,7 +491,18 @@ fn fault_of(refusal: HybridReplayRefusal) -> Result<EngineReport, super::Analyze
                 vec![("gap", format!("{other}").into())],
             ),
         },
+        HybridReplayRefusal::Arithmetic(stop) => return Ok(stop_refusal(exec, stop)),
     })
+}
+
+pub(super) fn stop_refusal(
+    exec: &fsl_eval::context::EvalContext<'_>,
+    stop: filament_exact::Stop,
+) -> EngineReport {
+    match exec.portable_stop(stop, None) {
+        Ok(record) => EngineReport::Refused(Refusal::Incomplete(super::stop_cause(&record))),
+        Err(_) => EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
+    }
 }
 
 /// The record of a provider's `Unsupported` verdict: the FSpec FR-272
@@ -580,10 +611,17 @@ fn counterexample_wire(
     model: &CheckedHybridModel,
     found: &HybridCounterexample,
     origin: CounterexampleOrigin,
+    exec: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<Value, fsl_replay::CounterexampleWireError> {
     let unspelled = || fsl_replay::CounterexampleWireError::Unspelled("hybrid locus");
     match &found.kind {
-        HybridCounterexampleKind::Formula => Ok(found.to_wire(model, &|_| Value::Null)),
+        HybridCounterexampleKind::Formula => found
+            .to_wire(
+                model,
+                &|_| Value::Null,
+                &fsl_foundation::identity_text::WireLimits::new(exec.bounds(), exec.builder()),
+            )
+            .map_err(fsl_replay::CounterexampleWireError::Stopped),
         HybridCounterexampleKind::UndefinedEvaluation { at, .. } => {
             let mut locus = locate(&at.locus).ok_or_else(unspelled)?;
             let fields = locus.as_object_mut().ok_or_else(unspelled)?;
@@ -599,7 +637,13 @@ fn counterexample_wire(
                 }
                 _ => return Err(unspelled()),
             }
-            Ok(found.to_wire(model, &|_| locus.clone()))
+            found
+                .to_wire(
+                    model,
+                    &|_| locus.clone(),
+                    &fsl_foundation::identity_text::WireLimits::new(exec.bounds(), exec.builder()),
+                )
+                .map_err(fsl_replay::CounterexampleWireError::Stopped)
         }
     }
 }
