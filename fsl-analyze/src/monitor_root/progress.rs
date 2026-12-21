@@ -235,7 +235,6 @@ impl PlanAuthorityRefusalCode {
             Self::ReadRefused,
             Self::ReadIncomplete,
             Self::ClockRead,
-            Self::Budget,
             Self::Allocation,
         ]
     }
