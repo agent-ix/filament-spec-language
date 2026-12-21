@@ -235,7 +235,7 @@ fn alias_only_unit_resolves_in_another_unit_and_refuses_alone() {
                 bytes: text.as_bytes(),
             },
             SpineLimits::default().source,
-            &Cancel::new(),
+            fixture_bounds().cancel(),
         )
         .expect("the unit parses")
         .into_value()
