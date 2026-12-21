@@ -440,12 +440,9 @@ fn any_join_unit() -> String {
 /// `weak-access-shape` cause (FR-902: every access shape has a meaning).
 fn explores(case: &Case, model: MemoryModelName) -> bool {
     let selection = [select("SB::Both", model)];
-    !matches!(
+    matches!(
         case.check(&selection, ModelCheckItem::DeadlockFreedom, None),
-        ModelCheckOutcome::Memory {
-            cause: MemoryCause::WeakAccessShape(_),
-            ..
-        }
+        ModelCheckOutcome::Holds { .. }
     )
 }
 
@@ -3248,13 +3245,7 @@ fn multi_location_accesses_and_any_joins_are_stepped_under_tso() {
     let any = Case::new(&any_join_unit());
     let outcome = any.check(&tso, ModelCheckItem::DeadlockFreedom, None);
     assert!(
-        !matches!(
-            outcome,
-            ModelCheckOutcome::Memory {
-                cause: MemoryCause::WeakAccessShape(_),
-                ..
-            }
-        ),
+        matches!(outcome, ModelCheckOutcome::Holds { .. }),
         "{outcome:?}"
     );
     let run = format!(
@@ -3272,13 +3263,7 @@ fn multi_location_accesses_and_any_joins_are_stepped_under_tso() {
             None,
         );
         assert!(
-            !matches!(
-                outcome,
-                ModelCheckOutcome::Memory {
-                    cause: MemoryCause::WeakAccessShape(_),
-                    ..
-                }
-            ),
+            matches!(outcome, ModelCheckOutcome::Holds { .. }),
             "{model:?}: {outcome:?}"
         );
     }
@@ -3361,13 +3346,7 @@ fn a_reader_of_a_shared_location_loads_relaxed_under_tso() {
         None,
     );
     assert!(
-        !matches!(
-            outcome,
-            ModelCheckOutcome::Memory {
-                cause: MemoryCause::WeakAccessShape(_),
-                ..
-            }
-        ),
+        matches!(outcome, ModelCheckOutcome::Holds { .. }),
         "{outcome:?}"
     );
 }
