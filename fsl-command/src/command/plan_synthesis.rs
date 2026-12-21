@@ -422,6 +422,7 @@ pub(super) fn run(
         &mut result,
         rendered.as_ref(),
         Some(&mut super::package_run::output_owner(emit_output_bytes)),
+        &ctx,
     )
     .map_err(plan_failure)?;
     Ok((plan_request::exit_code(result.status), document))
@@ -725,6 +726,7 @@ pub(super) fn run_package(
         &mut result,
         rendered.as_ref(),
         Some(&mut super::package_run::output_owner(emit_output_bytes)),
+        &ctx,
     )
     .map_err(plan_failure)?;
     Ok((plan_request::exit_code(result.status), document))
@@ -858,6 +860,7 @@ fn run_hybrid_plan(
                 &mut result,
                 rendered.as_ref(),
                 output_admission,
+                ctx,
             )
             .map_err(plan_failure)?;
             Ok((plan_request::exit_code(result.status), outcome))

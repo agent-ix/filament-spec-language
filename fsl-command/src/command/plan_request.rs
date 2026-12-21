@@ -21,7 +21,7 @@ use fsl_analyze::plan_search::{
     PlanStopCause,
 };
 use fsl_eval::context::EvalContext;
-use fsl_foundation::AccountingSetting;
+use fsl_foundation::Setting;
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 
@@ -29,7 +29,7 @@ use serde_json::{json, Map, Value};
 pub const NATIVE_RUN_POINTER: &str = "/request/synthesis";
 
 /// An admitted plan request (FSpec FR-805 "Request").
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct PlanRequest {
     /// The selected `synthesis` declaration; omitted, FSpec FR-823
     /// "Selection" picks the package's only one.
@@ -42,7 +42,7 @@ pub struct PlanRequest {
     pub limits: PlanSearchLimits,
     /// The value-limit overrides by counter; each names one of the eight
     /// value dimensions.
-    pub accounting: BTreeMap<AccountingSetting, NonZeroU64>,
+    pub accounting: BTreeMap<Setting, NonZeroU64>,
     /// The I2 reader work bound the request states (`i2.work_units`); the
     /// published default applies when absent (FSpec FR-805-AC-13).
     pub i2_work_units: Option<NonZeroU64>,
@@ -93,14 +93,12 @@ pub struct PlanRequestRefusal {
 
 /// A request refusal or the exact bounded-kernel stop encountered while
 /// reading an exact dwell grid.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 pub enum PlanRequestError {
     /// The caller supplied a malformed request member.
-    #[error(transparent)]
-    Refusal(#[from] PlanRequestRefusal),
+    Refusal(PlanRequestRefusal),
     /// Bounded exact construction stopped; retain the original stop.
-    #[error("bounded exact request construction stopped: {0}")]
-    Stopped(#[source] filament_exact::Stop),
+    Stopped(filament_exact::Stop),
 }
 
 const MEMBERS: [&str; 8] = [
@@ -201,8 +199,9 @@ impl PlanRequest {
                     let path = format!("/accounting/{}", escape(name));
                     // Only the value dimensions are bounded; `work_units`,
                     // `result_units` and `projection_bytes` bound nothing.
-                    let Some(setting) = AccountingSetting::from_counter(name).filter(|setting| {
-                        fsl_replay_base::limits::value_setting_bounds_a_value(*setting)
+                    let setting_name = format!("value.{name}");
+                    let Some(setting) = Setting::from_name(&setting_name).filter(|setting| {
+                        fsl_foundation::setting::VALUE_SETTINGS.contains(setting)
                     }) else {
                         return Err(refuse(&path, PlanRequestCause::UnknownMember).into());
                     };
@@ -328,14 +327,22 @@ fn exact_positive(value: &Value, ctx: &EvalContext<'_>) -> Result<Rational, Exac
     let Value::Object(object) = value else {
         return Err(invalid(PlanRequestCause::WrongValueKind));
     };
-    let text = |name: &str| match object.get(name) {
-        Some(Value::String(text)) => text.parse::<Integer>().ok(),
-        _ => None,
+    let text = |name: &str| -> Result<Option<Integer>, ExactPositiveError> {
+        let Some(Value::String(text)) = object.get(name) else {
+            return Ok(None);
+        };
+        match Integer::parse_canonical(text, ctx.bounds(), ctx.builder()) {
+            Ok(value) => Ok(Some(value)),
+            Err(filament_exact::Stop::Semantic(filament_exact::SemanticStop::IntegerSpelling)) => {
+                Ok(None)
+            }
+            Err(stop) => Err(ExactPositiveError::Stopped(stop)),
+        }
     };
     let closed = |names: &[&str]| object.keys().all(|key| names.contains(&key.as_str()));
     let rational = match object.get("type").and_then(Value::as_str) {
         Some("rational") if closed(&["type", "numerator", "denominator"]) => {
-            let (Some(numerator), Some(denominator)) = (text("numerator"), text("denominator"))
+            let (Some(numerator), Some(denominator)) = (text("numerator")?, text("denominator")?)
             else {
                 return Err(invalid(PlanRequestCause::InvalidValue));
             };
@@ -346,13 +353,12 @@ fn exact_positive(value: &Value, ctx: &EvalContext<'_>) -> Result<Rational, Exac
                 .map_err(ExactPositiveError::Stopped)?
         }
         Some("decimal") if closed(&["type", "coefficient", "scale"]) => {
-            let (Some(coefficient), Some(scale)) = (text("coefficient"), text("scale")) else {
+            let (Some(coefficient), Some(scale)) = (text("coefficient")?, text("scale")?) else {
                 return Err(invalid(PlanRequestCause::InvalidValue));
             };
-            let scale: u64 = scale
-                .to_string()
-                .parse()
-                .map_err(|_| invalid(PlanRequestCause::InvalidValue))?;
+            let scale = scale
+                .to_u64()
+                .ok_or_else(|| invalid(PlanRequestCause::InvalidValue))?;
             let denominator = Integer::power_of_ten(scale, ctx.bounds(), ctx.builder())
                 .map_err(ExactPositiveError::Stopped)?;
             Rational::from_parts(&coefficient, &denominator, ctx.bounds(), ctx.builder())
@@ -366,9 +372,19 @@ fn exact_positive(value: &Value, ctx: &EvalContext<'_>) -> Result<Rational, Exac
     Ok(rational)
 }
 
-fn rational(value: &Rational) -> Value {
-    json!({"type": "rational", "numerator": value.numerator().to_string(),
-        "denominator": value.denominator().to_string()})
+fn rational(value: &Rational, ctx: &EvalContext<'_>) -> Result<Value, filament_exact::Stop> {
+    let text = |integer: &Integer| {
+        fsl_foundation::scalar_wire::integer_text(
+            integer,
+            ctx.bounds().limits().text_input_bytes,
+            ctx.bounds(),
+            ctx.builder(),
+        )
+    };
+    Ok(
+        json!({"type": "rational", "numerator": text(value.numerator())?,
+        "denominator": text(value.denominator())?}),
+    )
 }
 
 /// One plan step as the outcome writes it.
@@ -444,6 +460,8 @@ pub fn plan_outcome(
     result: &mut PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>,
     plan: Option<&RenderedPlan>,
     output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+    ctx: &EvalContext<'_>,
+    ctx: &EvalContext<'_>,
 ) -> Result<Value, fsl_analyze::plan_search::PlanSearchError<RuleStop>> {
     if matches!(result.cause, Some(PlanStopCause::NativeFailure(_))) {
         if let Some(PlanStopCause::NativeFailure(original)) = result.cause.take() {
@@ -455,7 +473,15 @@ pub fn plan_outcome(
         .objective
         .as_ref()
         .filter(|_| reported)
-        .and_then(|value| header.objective.form().write(value));
+        .map(|value| {
+            header
+                .objective
+                .form()
+                .write(value, ctx.bounds(), ctx.builder())
+                .map_err(|stop| fsl_analyze::plan_search::PlanSearchError::Kernel(Box::new(stop)))
+        })
+        .transpose()?
+        .flatten();
     let mut objective = objective_member(header.objective, objective_value);
     if let Some(step) = result.negative_step {
         objective["negative_step"] = json!(step);
@@ -516,15 +542,27 @@ pub fn plan_outcome(
     document.insert("replay".to_owned(), replay);
     document.insert("certificate".to_owned(), certificate.unwrap_or(Value::Null));
     document.insert("certification".to_owned(), certification);
-    let bound = result.bound.as_ref().and_then(|bound| {
-        header.objective.form().write(&bound.value).map(|value| {
-            json!({
-                "side": "lower",
-                "value": value,
-                "attained": bound.attained,
-            })
+    let bound = result
+        .bound
+        .as_ref()
+        .map(|bound| {
+            header
+                .objective
+                .form()
+                .write(&bound.value, ctx.bounds(), ctx.builder())
+                .map(|value| {
+                    value.map(|value| {
+                        json!({
+                            "side": "lower",
+                            "value": value,
+                            "attained": bound.attained,
+                        })
+                    })
+                })
+                .map_err(|stop| fsl_analyze::plan_search::PlanSearchError::Kernel(Box::new(stop)))
         })
-    });
+        .transpose()?
+        .flatten();
     document.insert("bound".to_owned(), bound.unwrap_or(Value::Null));
     let explored: &fsl_analyze::plan_search::PlanExplored = &result.explored;
     document.insert(
@@ -539,7 +577,7 @@ pub fn plan_outcome(
         result
             .cause
             .take()
-            .map(|cause| cause_member(cause, output_owner))
+            .map(|cause| cause_member(cause, output_owner, ctx))
             .transpose()?
             .unwrap_or(Value::Null),
     );
@@ -599,6 +637,7 @@ fn limits_member(limits: &PlanSearchLimits) -> Value {
 fn cause_member(
     cause: PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete>,
     mut output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+    ctx: &EvalContext<'_>,
 ) -> Result<Value, fsl_analyze::plan_search::PlanSearchError<RuleStop>> {
     Ok(match cause {
         PlanStopCause::NativeFailure(original) => return Err(*original),
@@ -612,7 +651,8 @@ fn cause_member(
             CancelCause::Deadline => "deadline",
         }}),
         PlanStopCause::GridExhausted { dwell_grid } => {
-            json!({"type": "grid-exhausted", "dwell_grid": rational(&dwell_grid)})
+            json!({"type": "grid-exhausted", "dwell_grid": rational(&dwell_grid, ctx)
+                .map_err(|stop| fsl_analyze::plan_search::PlanSearchError::Kernel(Box::new(stop)))?})
         }
         PlanStopCause::CertificateRejected { rule, entry } => {
             json!({"type": "certificate-rejected", "rule": rule.name(), "entry": entry})
