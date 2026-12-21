@@ -113,7 +113,7 @@ pub(crate) fn replayed(
                     &world.concrete_request(),
                     Vec::new(),
                 )
-                .unwrap_or_else(|refusal| std::panic::panic_any(refusal)),
+                .expect("the concrete fixture names its package"),
                 refinement: fsl_replay::RefinementRead::name(&world.refinement()).to_owned(),
                 abstract_initial: world.abstract_initials().into(),
             },
