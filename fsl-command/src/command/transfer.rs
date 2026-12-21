@@ -144,9 +144,6 @@ impl Transfer<'_> {
     #[implements("FR-1030-AC-1", "FR-1030-AC-13", "FSpec-FR-820-AC-3")]
     #[ix_trace_rs::string_edge]
     fn run(&self) -> Result<RunResult> {
-        let bounds = fsl_replay_spine::route::route_bounds(self.limits.value, self.settle.cancel);
-        let context =
-            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         let result = fsl_analyze::transfer_adapter::execute_transfer_route(
             fsl_analyze::transfer_adapter::TransferRouteInput::new(
                 self.checked,
@@ -220,9 +217,6 @@ impl Transfer<'_> {
                     ) => super::analyze::analyze_document_cause(error),
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::Settlement(refusal) => {
                         match refusal {
-                            fsl_replay::planner::TransferSettlementRefusal::Stopped(stop) => {
-                                super::ctx_stop(self.ctx, stop)
-                            }
                             fsl_replay::planner::TransferSettlementRefusal::Model { side, index, source } => match source {
                                 fsl_semantics::model::observation::AdmissionFailure::Refused(record)
                                 | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) => RunCause::TransferSelection {
@@ -274,13 +268,7 @@ impl Transfer<'_> {
                                     ]),
                                 }
                             }
-                            fsl_replay::planner::TransferSettlementRefusal::Stopped(stop) => {
-                                super::ctx_stop(&context, stop)
-                            }
                         }
-                    }
-                    fsl_analyze::transfer_adapter::TransferExecutionFailure::Stopped(stop) => {
-                        super::ctx_stop(&context, stop)
                     }
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::Fault => {
                         RunCause::AnalyzeFault
@@ -309,19 +297,18 @@ impl Transfer<'_> {
                 },
             )
             .collect::<Result<Vec<_>>>()?;
+        let node = fsl_foundation::node_wire::node_key_to_json(
+            result.refinement_node(),
+            self.ctx.bounds(),
+            self.ctx.builder(),
+        )
+        .map_err(RunCause::NativeStop)?;
         let document = wire::RefinementTransferDocument {
             format: fsl_replay::spine::Label::new(),
             refinement_transfer: wire::RefinementTransferRecord {
                 refinement: wire::refinement_transfer_result::RefinementFact {
                     name: result.refinement_name().to_owned(),
-                    node: fsl_foundation::node_wire::node_key_to_text(
-                        result.refinement_node(),
-                        context.bounds(),
-                        context.builder(),
-                    )
-                    .map_err(|stop| super::ctx_stop(&context, stop))?
-                    .as_str()
-                    .to_owned(),
+                    node,
                     step_for_step: result.step_for_step().clone(),
                 },
                 transfers,

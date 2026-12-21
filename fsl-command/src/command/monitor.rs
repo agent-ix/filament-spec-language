@@ -767,10 +767,11 @@ fn read_inputs(
             target.unit.as_str(),
             "step" | "event" | "sample" | "position"
         ) {
-            match package
-                .checker_record()
-                .time_unit_scale(&target.unit, exec.bounds(), exec.storage().budget())
-            {
+            match package.checker_record().time_unit_scale(
+                &target.unit,
+                exec.bounds(),
+                exec.storage().budget(),
+            ) {
                 Ok(_) => {}
                 Err(fsl_semantics::check::TimeUnitCause::Stopped(stop)) => {
                     return Err(super::stop_cause(stop, |stop| exec.stop_record(stop)));
@@ -1081,12 +1082,21 @@ fn drive(
                 temporal_selections: selections,
             };
             let package = checked.package();
-            let start = |under: &Cancel| match &inputs.state {
-                Some(state) => MonitorSession::resume(package, state, open(), &limits, under),
-                None => MonitorSession::open(package, open(), &limits, under),
-            };
+            let mut context = fsl_replay_spine::route::route_ctx(
+                intake.bounds(),
+                filament_eval::StorageLimits::default(),
+            );
+            let start =
+                |under: &Cancel, context: &mut fsl_eval::context::EvalContext<'_>| match &inputs
+                    .state
+                {
+                    Some(state) => {
+                        MonitorSession::resume(package, state, open(), &limits, under, context)
+                    }
+                    None => MonitorSession::open(package, open(), &limits, under, context),
+                };
             // Open or resume uses the route's original cancellation handle.
-            let session = start(cancel).map_err(cause_of)?;
+            let session = start(cancel, &mut context).map_err(cause_of)?;
             deadline.poll();
             deadline.finish_window();
             super::poll_cancel(cancel)?;
@@ -1103,6 +1113,7 @@ fn drive(
                     .collect(),
                 sink,
                 cancel,
+                &mut context,
                 deadline,
                 &exec,
             )
@@ -1126,6 +1137,7 @@ fn stream(
     names: Vec<String>,
     sink: &mut dyn FnMut(&MonitorEvent),
     cancel: &Cancel,
+    context: &mut fsl_eval::context::EvalContext<'_>,
     root: &RouteDeadline<'_>,
     exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<MonitorSummary> {
@@ -1187,7 +1199,7 @@ fn stream(
                 }
                 Record::Checkpoint(path) => {
                     let target = directory.join(&path);
-                    let checkpoint = session.checkpoint().map_err(cause_of)?;
+                    let checkpoint = session.checkpoint(context).map_err(cause_of)?;
                     window.poll();
                     match super::output_file::replace_checkpoint(
                         &target,
@@ -1207,12 +1219,12 @@ fn stream(
                     return Ok(true);
                 }
                 Record::Progress(progress) => {
-                    session.assert_progress_with_checkpoint(progress, cancel, &|| {
+                    session.assert_progress_with_checkpoint(progress, cancel, context, &|| {
                         window.commit_at(DeadlineCheckpoint::MonitorRecord(index));
                     })
                 }
                 Record::Through(through) => {
-                    session.assert_through_with_checkpoint(through, cancel, &|| {
+                    session.assert_through_with_checkpoint(through, cancel, context, &|| {
                         window.commit_at(DeadlineCheckpoint::MonitorRecord(index));
                     })
                 }
@@ -1229,6 +1241,7 @@ fn stream(
                             missing: &item.missing,
                         },
                         cancel,
+                        context,
                         &|| {
                             window.commit_at(DeadlineCheckpoint::MonitorRecord(index));
                         },
