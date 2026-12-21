@@ -946,7 +946,8 @@ impl World {
                     identities: &identities,
                     equality: Some(&equality),
                 },
-                &mut budget,
+                budget.bounds(),
+                budget.storage(),
             )
             .expect("the supply joins");
         let owner = fsl_eval::simulation::model::PackageModelInput::of_bounded(
