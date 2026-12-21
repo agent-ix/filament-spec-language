@@ -531,14 +531,21 @@ fn nested_sets(depth: usize) -> WitnessValue {
 }
 
 /// The work `value` takes to encode, and the length of its output.
-fn work_of(value: &WitnessValue) -> (u64, usize) {
-    let (arena, work) = super::encode_pieces(value, &crate::id_text::WireLimits::new(fixture_bounds(), fixture_storage())).unwrap();
+fn work_of(value: &WitnessValue) -> Result<(u64, usize), filament_exact::Stop> {
+    let (arena, work) = match super::encode_pieces(
+        value,
+        &crate::id_text::WireLimits::new(fixture_bounds(), fixture_storage()),
+    ) {
+        Ok(encoded) => encoded,
+        Err(super::ValueTextError::Stopped(stop)) => return Err(stop),
+        Err(error @ super::ValueTextError::Canonical(_)) => panic!("work measurement failed: {error}"),
+    };
     let mut chunks = super::Chunks::new(&arena, 0);
     let mut length = 0;
-    while let Some(chunk) = chunks.next(&fixture_bounds()).unwrap() {
+    while let Some(chunk) = chunks.next(&fixture_bounds())? {
         length += chunk.len();
     }
-    (work.written + work.compared, length)
+    Ok((work.written + work.compared, length))
 }
 
 /// A value of a given nesting depth.
@@ -576,8 +583,9 @@ fn tc_905_encoding_work_is_linear_in_depth() {
             ("sequences", nested_sequences),
         ];
         for (name, build) in shapes {
-            let (single, single_len) = work_of(&build(DEPTH));
-            let (double, double_len) = work_of(&build(2 * DEPTH));
+            let (single, single_len) = work_of(&build(DEPTH)).expect("bounded work measurement");
+            let (double, double_len) =
+                work_of(&build(2 * DEPTH)).expect("bounded work measurement");
             assert!(
                 single >= single_len as u64,
                 "{name}: work counts at least the output"
