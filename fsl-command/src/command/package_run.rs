@@ -2292,11 +2292,11 @@ fn execute_inner(
                 budget,
                 read_limits,
                 definition_catalog: &definition_catalog,
-                bounds: route_ctx.bounds(),
-                storage: route_ctx.builder(),
+                bounds: route.bounds(),
+                storage: route.builder(),
                 cancel: execution_cancel,
             },
-            &route_ctx,
+            &route,
         )?)
     } else {
         None

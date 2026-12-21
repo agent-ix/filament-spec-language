@@ -92,8 +92,8 @@ pub(super) fn value_call_items(
     original: &Requirements,
     route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<ValueCallItems> {
-    let bounds = context.bounds();
-    let storage = context.builder();
+    let bounds = route_ctx.bounds();
+    let storage = route_ctx.builder();
     let owner = view
         .value_function(function)
         .ok_or(RunCause::AnalyzeFault)?

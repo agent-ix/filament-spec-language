@@ -742,11 +742,11 @@ pub(super) fn result_record(
         cause: result
             .undefined
             .as_ref()
-            .map(|undefined| undefined_cause_record(undefined, bounds, storage))
+            .map(|undefined| undefined_cause_record(undefined, exec.bounds(), exec.builder()))
             .transpose()?
             .or_else(|| result.cause.as_ref().and_then(cause_record)),
         diagnostic,
-        counterexample: counterexample_record(result, bounds, storage)?,
+        counterexample: counterexample_record(result, exec.bounds(), exec.builder())?,
         retained: retained_record(result),
         cases: Cases {
             generated: result.counts.generated,
@@ -781,7 +781,11 @@ pub(super) fn result_record(
                 .iter()
                 .map(|root| Ok(SizeBounded {
                     root: wire::model_based_test_result::Root {
-                        node: WireNodeId(copy_node_key(&root.node, bounds, storage)?),
+                        node: WireNodeId(copy_node_key(
+                            &root.node,
+                            exec.bounds(),
+                            exec.builder(),
+                        )?),
                         path: root.path.clone(),
                     },
                     measures: root

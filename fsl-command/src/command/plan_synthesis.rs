@@ -1290,8 +1290,23 @@ fn render<'a, T: fsl_eval::value::PlanTerms<'a>>(
                 delay: rules
                     .timed_delay(step)
                     .map(|(delay, unit)| {
-                        let mut delay = super::plan_request::rational(delay, ctx)
-                            .map_err(|stop| super::ctx_stop(ctx, stop))?;
+                        let numerator = crate::bounded::integer_text(
+                            delay.numerator(),
+                            ctx.bounds(),
+                            ctx.builder(),
+                        )
+                        .map_err(|stop| super::ctx_stop(ctx, stop))?;
+                        let denominator = crate::bounded::integer_text(
+                            delay.denominator(),
+                            ctx.bounds(),
+                            ctx.builder(),
+                        )
+                        .map_err(|stop| super::ctx_stop(ctx, stop))?;
+                        let mut delay = json!({
+                            "type": "rational",
+                            "numerator": numerator.as_str(),
+                            "denominator": denominator.as_str(),
+                        });
                         delay["unit"] = json!(unit);
                         Ok::<_, RunCause>(delay)
                     })
