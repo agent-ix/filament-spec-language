@@ -293,7 +293,7 @@ pub(crate) fn settle(world: &World, claim: &str) -> AnalyzeRecord {
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
+    .unwrap_or_else(std::panic::panic_any)
     .remove(0)
 }
 
@@ -322,7 +322,7 @@ fn settle_tampered(
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
+    .unwrap_or_else(std::panic::panic_any)
     .remove(0)
 }
 
@@ -1215,7 +1215,7 @@ fn cap_two_no_operation_oracle_replays_finite_lower_certificate() {
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
+    .unwrap_or_else(std::panic::panic_any)
     .remove(0);
 
     assert!(is_refuted(&record), "{record:#?}");
@@ -1240,7 +1240,7 @@ fn cap_two_no_operation_oracle_replays_finite_lower_certificate() {
         limits(),
         root.bounds().cancel(),
     )
-            .expect("the witness retains its admitted Lower document");
+            .unwrap_or_else(std::panic::panic_any);
     assert_eq!(decoded.side, fsl_replay::SubsystemBoundKind::Lower);
     assert_eq!(
         decoded.document.document().optimization,
@@ -1645,7 +1645,7 @@ fn settle_witness_tampered(
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
+    .unwrap_or_else(std::panic::panic_any)
     .remove(0)
 }
 
@@ -2381,7 +2381,7 @@ fn timed_dense_working_bytes_limit_settles_incomplete() {
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
-        .expect("the explicit analysis request admits its output");
+        .unwrap_or_else(std::panic::panic_any);
         let terminal = records[0].terminal().unwrap_or_else(|| {
             panic!(
                 "{claim} must settle incomplete: {:?}",
@@ -3030,7 +3030,7 @@ fn settle_with_rational_bits(world: &World, claim: &str, bits: u64) -> AnalyzeRe
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
+    .unwrap_or_else(std::panic::panic_any)
     .remove(0)
 }
 
@@ -3192,7 +3192,7 @@ fn a_cancelled_timed_refutation_settles_incomplete_with_the_cancel_source() {
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
-        .expect("the explicit analysis request admits its output")
+        .unwrap_or_else(std::panic::panic_any)
         .remove(0)
     };
     assert!(
@@ -3246,7 +3246,7 @@ fn a_timed_refutation_settles_refuted_or_incomplete_at_every_storage_budget() {
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
-        .expect("the explicit analysis request admits its output")
+        .unwrap_or_else(std::panic::panic_any)
         .remove(0);
         let value = record.terminal().expect("a terminal record").value();
         assert!(
@@ -3503,7 +3503,7 @@ fn settle_limited(world: &World, claim: &str, set: impl Fn(&mut ExactProbLimits)
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
+    .unwrap_or_else(std::panic::panic_any)
     .remove(0)
 }
 
@@ -3621,7 +3621,7 @@ fn at_the_bound(label: &str, bound: &str, set: impl Fn(&mut ExactProbLimits)) {
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
+    .unwrap_or_else(std::panic::panic_any)
     .remove(0);
     let elapsed = started.elapsed();
     let kind = match record.terminal().map(|terminal| terminal.value()) {
@@ -3795,7 +3795,7 @@ fn an_every_scheduler_race_without_ties_is_one_choice() {
         &ExactProbLimits::default(),
         &high_item,
     )
-    .expect("the race product solves");
+    .unwrap_or_else(std::panic::panic_any);
     let fsl_analyze::exact_probabilistic::FhResult::Exact { values, .. } = solved else {
         panic!("an exact value: {solved:?}");
     };
@@ -4493,7 +4493,7 @@ fn limits_and_cancellation_keep_their_own_cause() {
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
+    .unwrap_or_else(std::panic::panic_any)
     .remove(0);
     assert!(matches!(
         record.terminal().expect("terminal").value(),
@@ -4526,7 +4526,7 @@ fn limits_and_cancellation_keep_their_own_cause() {
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
+    .unwrap_or_else(std::panic::panic_any)
     .remove(0);
     assert!(
         matches!(

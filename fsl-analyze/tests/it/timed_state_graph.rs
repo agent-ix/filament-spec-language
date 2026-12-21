@@ -644,7 +644,7 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
             fsl_analyze::zone_check::ZoneCheckLimits::default(),
             &mut crate::route::TestRoot::new().exec(),
         )
-        .unwrap_or_else(|error| panic!("decide {name}: {error:?}"));
+        .unwrap_or_else(std::panic::panic_any);
         assert!(
             matches!(
                 decision,
