@@ -26,7 +26,7 @@ struct ReadsValue(i64);
 impl ModelLetters for ReadsValue {
     crate::units::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
+    fn reads(&self, _atom: FormulaNodeId, _ctx: &EvalContext<'_>) -> crate::units::Reads {
         crate::units::unread()
     }
 

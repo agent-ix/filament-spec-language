@@ -237,7 +237,7 @@ fn general_timed_context_distinguishes_bounded_source_from_divergence() {
                 "the bare model cannot authenticate the timed post-presence frame"
             );
             let actions = timed
-                .actions_with_cancel(origin.discrete(), &Cancel::new())
+                .actions(origin.discrete(), &mut exec)
                 .expect("the timed action kernel is defined")
                 .expect("the complete timed action kernel is decided");
             assert_eq!(actions.len(), 1);

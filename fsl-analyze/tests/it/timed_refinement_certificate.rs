@@ -37,6 +37,10 @@ type Certificate = fsl_replay::StoredZoneCertificate<ItemObligation<serde_json::
 type Checked =
     Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<serde_json::Value>>>;
 
+fn assert_stored_certificate_eq(left: &Certificate, right: &Certificate, message: &str) {
+    assert_eq!(format!("{left:#?}"), format!("{right:#?}"), "{message}");
+}
+
 /// The certificate of `world`'s holding safety half.
 fn certified(world: &Refining) -> Certificate {
     match safety(world) {
@@ -202,7 +206,7 @@ fn changing_refinement_diagnostic_source_preserves_verdict_and_stored_certificat
     // ZoneCertificateWire does not encode the refinement member. Compare
     // the entire stored certificates, including the canonical state keys
     // and each stored matrix, before checking them under the two loci.
-    assert_eq!(certificate, second_run_certificate);
+    assert_stored_certificate_eq(&certificate, &second_run_certificate, "two runs agree");
 
     let (source_provision, source_abstract) = refinement_provisions(&world);
     let primary = check_with(
@@ -442,7 +446,8 @@ fn the_treq_certificate_is_a_refinement_form_the_checker_accepts() {
         verdict(&world, &certificate),
         ZoneCertificateVerdict::Accepted
     );
-    assert_eq!(certified(&world), certificate, "two runs agree");
+    let repeated = certified(&world);
+    assert_stored_certificate_eq(&repeated, &certificate, "two runs agree");
 }
 
 /// FR-244-AC-5 and FR-430-AC-8 (TC-699, TC-700): FR-430-AC-6's `Holds`
@@ -495,7 +500,8 @@ fn the_locked_undo_post_state_is_a_locked_entry_node() {
         &verdict(&world, &certificate),
         &ZoneCertificateVerdict::Accepted,
     );
-    assert_eq!(certified(&world), certificate, "two runs agree");
+    let repeated = certified(&world);
+    assert_stored_certificate_eq(&repeated, &certificate, "two runs agree");
 
     let mut unmarked = crate::timed_zone_checker::copy_certificate(&certificate);
     unmarked.nodes[*entry].locked = false;
@@ -840,7 +846,8 @@ fn three_initial_states_one_time_locked_are_certified() {
         verdict(&world, &certificate),
         ZoneCertificateVerdict::Accepted
     );
-    assert_eq!(certified(&world), certificate, "two runs agree");
+    let repeated = certified(&world);
+    assert_stored_certificate_eq(&repeated, &certificate, "two runs agree");
 
     let mut unmarked = crate::timed_zone_checker::copy_certificate(&certificate);
     unmarked.nodes[locked].locked = false;

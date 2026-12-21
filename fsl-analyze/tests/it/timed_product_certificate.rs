@@ -1178,7 +1178,11 @@ fn cap_two_no_operation_oracle_replays_finite_lower_certificate() {
         .expect("the witness carries its finite Lower subsystem")
         .as_bytes();
     let root = crate::route::TestRoot::new();
-        fsl_replay::read_value_bounds_probability_proof_document(lower, limits(), root.bounds().cancel())
+    let decoded = fsl_replay::read_value_bounds_probability_proof_document(
+        lower,
+        limits(),
+        root.bounds().cancel(),
+    )
             .expect("the witness retains its admitted Lower document");
     assert_eq!(decoded.side, fsl_replay::SubsystemBoundKind::Lower);
     assert_eq!(

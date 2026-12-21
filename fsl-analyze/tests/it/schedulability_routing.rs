@@ -33,6 +33,7 @@ fn en_7_registers_and_a_schedulability_claim_routes_to_it() {
             manifest::descriptor(ProviderOrigin::Linked).expect("EN-7's manifest is admitted"),
         )
         .expect("EN-7 registers");
+    let fixture = FixtureContext::new();
     let records: RequirementMap = [
         ("CtlFp", SchedulingPolicy::FixedPriority, 1_u8),
         ("CtlEdf", SchedulingPolicy::Edf, 2),
@@ -47,10 +48,13 @@ fn en_7_registers_and_a_schedulability_claim_routes_to_it() {
             RequirementRecord::model_claim(
                 schedulability_requirements(),
                 crate::fixture_ids::node_key([99]),
+                fixture.bounds(),
+                fixture.storage(),
             ),
         )
     })
-    .collect();
+    .collect::<Result<_, _>>()
+    .expect("the source requirement records fit fixture bounds");
     let items = items_from_requirements(&records, &registry, None);
     assert_eq!(items.len(), 2);
     for item in &items {
@@ -680,10 +684,13 @@ fn three_task_claim_records_and_package_rows_preserve_occurrence_order() {
                 RequirementRecord::model_claim(
                     requirements,
                     source_record.result_bound().node().clone(),
+                    fixture.bounds(),
+                    fixture.storage(),
                 ),
             )
         })
-        .collect();
+        .collect::<Result<_, _>>()
+        .expect("the admitted package requirements fit fixture bounds");
     let package_items = items_from_requirements(&package_records, &registry, None);
     assert_eq!(
         package_items, source_items,
