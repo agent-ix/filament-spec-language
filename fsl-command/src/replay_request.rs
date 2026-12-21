@@ -13,7 +13,6 @@
 
 use std::collections::BTreeMap;
 
-use fsl_foundation::node_wire::{node_key_to_json, node_key_to_text};
 use fsl_replay::{
     DeclaredDomain, DomainKey, DomainKind, FiniteBound, Integer, ProofBound, ReplayRequestWire,
     ReplaySource, RequestTargetWire, WitnessValue,
@@ -1564,7 +1563,7 @@ fn witness_leaf(
         WitnessForm::Reference => {
             let type_node = node(&value["object_type"], pointer, graph, read)?;
             let path = Deep::new(
-                node_key_to_json(&type_node, read.bounds, read.storage)
+                fsl_foundation::node_wire::node_key_to_json(&type_node, read.bounds, read.storage)
                     .map_err(LeafFailure::Stopped)?,
             );
             let original = path["path"]
@@ -1669,14 +1668,17 @@ mod tests {
         use serde_json::json;
         // A structural codec fixture, not a claim about a checked declaration.
         // The executor still owns declaration-kind and value-type admission.
-        let key = filament_exact::NodeKey::new(
-            "fixture",
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let key = filament_exact::NodeKey::construct(
+            "fixture".to_owned(),
             vec![filament_exact::PathSegment::Text("shape".into())],
             0,
+            fixture.bounds(),
+            fixture.storage(),
         )
-        .unwrap();
+        .expect("a bounded fixture node key");
         let id = fsl_package_base::wire_id::structural_id(&key);
-        let graph = fsl_replay::WireGraph::new([&id]).unwrap();
+        let graph = fsl_replay::WireGraph::new([&id], fixture.bounds(), fixture.storage()).unwrap();
         let declaration = graph.wire_value(&key).unwrap();
         let record = json!({"kind":"record", "declaration":declaration, "fields":[
             {"name":"held", "slot":{"kind":"present", "value":{"kind":"boolean", "value":true}}},
@@ -1756,7 +1758,7 @@ mod tests {
             bounds: exec.bounds(),
             storage: exec.storage().budget(),
         };
-        let expected = super::leaf_node(&unknown_declaration, "/value", &graph, &read)
+        let expected = super::witness_with(&unknown_declaration, "/value", &graph, &read)
             .err()
             .unwrap()
             .request("/value");
@@ -1794,7 +1796,9 @@ mod tests {
                 bytes.extend_from_slice(&b"]}".repeat(depth));
                 let value = fsl_foundation::unique_json::read(&bytes)
                     .expect("the byte-bounded witness reads past 128 levels");
-                let graph = fsl_replay::WireGraph::new([]).expect("an unused, empty key lookup");
+                let fixture = fsl_replay_base::test_support::FixtureContext::new();
+                let graph = fsl_replay::WireGraph::new([], fixture.bounds(), fixture.storage())
+                    .expect("an unused, empty key lookup");
                 let witness = super::witness(&value, "/source/assignments/0/value", &graph)
                     .unwrap_or_else(|_| panic!("the owner admits the complete typed witness"));
                 let mut current = &witness;

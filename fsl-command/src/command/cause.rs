@@ -426,7 +426,7 @@ impl RunError {
                     Some(locus) => match fsl_replay::OutcomeLocus::of(locus, bounds, storage) {
                         Ok(locus) => Some(locus),
                         Err(stop) => {
-                            return RunError::unlocated(operation, super::bare_stop(stop))
+                            return RunError::unlocated(operation, RunCause::NativeStop(stop))
                                 .outcome_document();
                         }
                     },
