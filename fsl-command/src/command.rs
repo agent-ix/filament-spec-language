@@ -157,7 +157,7 @@ fn request_call_site(
         .then(|| fsl_semantics::library::LibraryName::new(library).ok())
         .flatten()
         .ok_or_else(|| refuse("library must be a library identity".to_owned()))?;
-    let function = crate::bounded::identifier(function, ctx.bounds(), ctx.builder())
+    let function = crate::bounded::identifier(function.to_owned(), ctx.bounds(), ctx.builder())
         .map_err(|stop| ctx_stop(ctx, stop))?;
     if program_sources > 1 {
         return Err(refuse("is not supported for an array of program units"));
@@ -5036,6 +5036,7 @@ fn compile_outcome_inner(
             &request,
             &request_operand,
             &mut intake,
+            &route_ctx,
             &sources,
             overrides.limits.map(|_| overrides.spine_limits()).as_ref(),
             integer_division,
@@ -5561,6 +5562,7 @@ fn complete(
     request: &wire::CompileRequest,
     request_operand: &str,
     intake: &mut Intake<'_>,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
     sources: &[FormalSource],
     supplied_limits: Option<&fsl_replay::spine::SpineLimits>,
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
@@ -5572,6 +5574,7 @@ fn complete(
             request,
             request_operand,
             intake,
+            route_ctx,
             &sources[0],
             limits,
             integer_division,
@@ -5583,6 +5586,7 @@ fn complete(
         request,
         request_operand,
         intake,
+        route_ctx,
         sources,
         limits,
         integer_division,
@@ -5595,6 +5599,7 @@ fn complete_single(
     request: &wire::CompileRequest,
     request_operand: &str,
     intake: &mut Intake<'_>,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
     source: &FormalSource,
     limits: fsl_replay::spine::SpineLimits,
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
@@ -5604,6 +5609,7 @@ fn complete_single(
         request,
         request_operand,
         intake,
+        route_ctx,
         Units::One(source),
         limits,
         integer_division,
@@ -5617,6 +5623,7 @@ fn complete_units(
     request: &wire::CompileRequest,
     request_operand: &str,
     intake: &mut Intake<'_>,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
     sources: &[FormalSource],
     limits: fsl_replay::spine::SpineLimits,
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
@@ -5626,6 +5633,7 @@ fn complete_units(
         request,
         request_operand,
         intake,
+        route_ctx,
         Units::List(sources),
         limits,
         integer_division,
@@ -5647,6 +5655,7 @@ fn complete_sources(
     request: &wire::CompileRequest,
     request_operand: &str,
     intake: &mut Intake<'_>,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
     units: Units<'_>,
     limits: fsl_replay::spine::SpineLimits,
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
@@ -5707,7 +5716,7 @@ fn complete_sources(
             let document = fsl_replay::OutcomeDocument::from_package(&result);
             let emitted = result.map_err(failure)?.into_value();
             if let Some(selection) =
-                request_call_site(request.call_site.as_ref(), sources.len(), &intake.exec())?
+                request_call_site(request.call_site.as_ref(), sources.len(), route_ctx)?
             {
                 let program_identity = package_name(sources[0].source().identity());
                 fsl_replay::locate_in_checked(
