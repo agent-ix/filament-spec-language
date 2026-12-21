@@ -1538,10 +1538,13 @@ mod tests {
         .expect("a bounded node");
         let node_wire = fsl_foundation::node_wire::node_key_to_json(&node, bounds, storage)
             .expect("a bounded node id");
+        let role = Role::construct("expression".to_owned(), bounds, storage)
+            .expect("a bounded role");
+        let origin = Origin::construct(role, 2, bounds, storage).expect("a bounded origin");
         let written = serde_json::to_value(
             undefined_cause_record(
                 &ModelBasedUndefined {
-                    locus: OccurrenceKey::new(node, Origin::new(Role::new("expression"), 2)),
+                    locus: OccurrenceKey::new(node, origin),
                     cause: UndefinedCause::Kernel(Undefined::DivisionByZero),
                 },
                 bounds,

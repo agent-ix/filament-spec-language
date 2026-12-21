@@ -2182,6 +2182,7 @@ mod tests {
                 max_candidates: Some(3),
                 max_work: None,
                 cancel: None,
+                ..SearchLimits::default()
             },
             |_| Ok(false),
         );

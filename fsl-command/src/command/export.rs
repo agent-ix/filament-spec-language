@@ -1046,7 +1046,7 @@ mod tests {
                 projected_nodes: 0,
                 regions_written: 0,
             };
-            let context = fsl_replay::test_support::FixtureContext::new();
+            let context = fsl_replay_base::test_support::FixtureContext::new();
             let result = finish(
                 &request,
                 &mapped,

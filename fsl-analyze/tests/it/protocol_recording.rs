@@ -341,10 +341,14 @@ fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_obser
             model: crate::litmus::PACKAGE.to_owned(),
         })
         .collect();
+    let cancel = filament_exact::Cancel::new();
+    let owner = crate::route::TestRoot::with_cancel(&cancel);
+    let owner_exec = owner.exec();
+    let native_budget = fsl_package::V2ReadLimits::fixture()
+        .native_join_budget()
+        .with_execution(owner_exec.bounds(), owner_exec.builder());
     let budget = (
-        Arc::new(Mutex::new(
-            fsl_package::V2ReadLimits::fixture().native_join_budget(),
-        )),
+        Arc::new(Mutex::new(native_budget)),
         filament_semantic_value::identity_limits::IdentityLimits {
             input_bytes: 8_000_000,
         },
@@ -355,7 +359,6 @@ fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_obser
         .input
         .clone()
         .with_reference_budget(Arc::clone(&budget.0), budget.1);
-    let cancel = filament_exact::Cancel::new();
     let root = crate::route::TestRoot::with_cancel(&cancel);
     let mut exec = root.exec();
     let model = ModelSystem::new(subject.model.simulation.clone(), &mut exec)
