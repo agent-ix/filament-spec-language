@@ -71,7 +71,7 @@ fn assert_partial_mean_time_lower(source: &str, expected: i64, states: usize) ->
                     ..
                 },
                 certification: fsl_replay::Certification::Certified,
-            } if lower.value() == &filament_exact::Rational::from_integer(expected.into())
+            } if super::super::fixture_compare_rationals(lower.value(), &super::super::fixture_rational(expected, 1)).is_eq()
         ),
         "the partial minimum lower is {expected} ms: {record:?}"
     );

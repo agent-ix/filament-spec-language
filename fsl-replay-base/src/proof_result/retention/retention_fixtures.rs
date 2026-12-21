@@ -1,14 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #![cfg(test)]
-use filament_exact::{StorageBudget, StorageClass};
 use fsl_replay_base::model_check::outcome::{AppliedReduction, Proviso};
 use fsl_replay_base::proof_result::{
     Certification, ProofBasis, TerminalValue, UnavailabilityCause,
 };
-
-pub fn storage(bytes: u64) -> StorageBudget {
-    StorageBudget::new(StorageClass::Builder, bytes)
-}
 
 pub fn original() -> TerminalValue {
     TerminalValue::Unsupported(UnavailabilityCause::RecoveryView {

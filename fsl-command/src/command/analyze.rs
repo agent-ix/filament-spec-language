@@ -858,7 +858,7 @@ mod package_intake_tests {
         assert_eq!(row.stop(), Some(&denied));
         assert_eq!(row.locus(), Some(locus));
         let cause = package_input_refusal(
-            PendingPackageForm::World(BareSelectionFailure::NativeJoin(failure).into()),
+            PendingPackageForm::World(BareSelectionFailure::NativeJoin(Box::new(failure)).into()),
             "test",
             |stop| super::super::ctx_stop(&ctx, stop),
         );
@@ -901,9 +901,9 @@ mod package_intake_tests {
                 "stage_limit_exceeded",
             ),
             (
-                PendingPackageForm::ProbabilisticNodes(fsl_package::ProbabilisticReadFault(
-                    "node-invariant",
-                )),
+                PendingPackageForm::ProbabilisticNodes(
+                    fsl_package::ProbabilisticReadFault::Malformed("node-invariant"),
+                ),
                 "runtime_invariant",
             ),
             (
@@ -1011,14 +1011,10 @@ mod package_intake_tests {
     #[trace("FR-850-AC-3", "FR-940-AC-6")]
     #[test]
     fn a_known_package_clause_retains_its_build_refusal() {
-        let cancel = filament_exact::Cancel::new();
-        let bounds = fsl_replay_spine::route::route_bounds(
-            fsl_replay_base::limits::default_value_limits(),
-            &cancel,
-        );
+        let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
         let exec =
             fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-        let form = fsl_semantics::check::PackageClauseForm {
+        let form = || fsl_semantics::check::PackageClauseForm {
             name: "C".to_owned(),
             span: Span { start: 0, end: 0 },
             profile: filament_checked::model::temporal::TemporalProfile::InfiniteTrace,
@@ -1036,8 +1032,10 @@ mod package_intake_tests {
             temporal_intervals: Vec::new(),
         };
         let types = filament_semantic_value::declaration::TypeEnvironment::default();
-        assert!(fsl_semantics::check::package_clause(form.clone(), &types, 1).is_ok());
-        let refusal = fsl_semantics::check::package_clause(form, &types, 0)
+        assert!(
+            fsl_semantics::check::package_clause(form(), &types, 1, &bounds, &storage).is_ok()
+        );
+        let refusal = fsl_semantics::check::package_clause(form(), &types, 0, &bounds, &storage)
             .expect_err("a real domain traversal exceeds its configured bound");
         let PackageClauseRefusal::Domains(fsl_semantics::family::ClassifyFailure::Limit(limit)) =
             &refusal
@@ -1046,7 +1044,6 @@ mod package_intake_tests {
         };
         assert_eq!(limit.configured_bound(), 0);
         assert_eq!(limit.actual(), 1);
-        let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
         let node = fsl_package_base::wire_id::structural_id(
             &filament_exact::NodeKey::construct(
                 "test".to_owned(),

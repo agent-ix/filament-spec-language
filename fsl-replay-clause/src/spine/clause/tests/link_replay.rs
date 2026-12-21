@@ -375,12 +375,7 @@ fn a_claimed_added_link_reproduces_keeping_both_changes() {
 #[trace("TC-1037", "FR-116-AC-7")]
 #[test]
 fn a_frame_modifying_the_relationship_is_inconclusive_by_verdicts() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let claim = link(LinkDifference::Removed, "p1", "t1");
     let result = replay_rehome(&[identity(HOUSING)], claim.clone());
     let ReplayResult::Witness(arm) = result.result() else {

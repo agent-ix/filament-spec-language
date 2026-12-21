@@ -960,13 +960,15 @@ mod tests {
             br#"{"format":"native-run/1","request":{},"request":{"export":{}}}"#.as_slice(),
         ] {
             let directory = tempfile::tempdir().unwrap();
+            let cancel = filament_exact::Cancel::new();
+            let deadline = RouteDeadline::start(&cancel, std::time::Duration::from_secs(30));
             let cause = run_bytes(
                 directory.path(),
                 bytes,
                 RunLimits::default(),
                 &RequestOverrides::default(),
-                &filament_exact::Cancel::new(),
-                &|| {},
+                &cancel,
+                &deadline,
             )
             .expect_err("the repeated key must be refused");
             assert_eq!(cause.code(), Code::InvalidRequest);

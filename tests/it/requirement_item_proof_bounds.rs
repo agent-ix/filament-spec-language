@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 
 use filament_checked::model::capability::Capability;
-use filament_exact::{Integer, PathSegment};
+use filament_exact::PathSegment;
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
 use fsl_foundation::bound::DomainKind;

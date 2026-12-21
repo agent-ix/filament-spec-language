@@ -78,23 +78,28 @@ fn request(guard: &str, target: &str, name: &str) -> Value {
             output_bytes: simulation.limits.emit.output_bytes,
         },
     );
-    let record = analyze_items(
-        &Engines::fsl().expect("the exact engine registers"),
-        vec![exact_probabilistic_item(
-            RequestIndex::new(0),
-            ProductRequest {
-                subject: ModelSubject {
-                    simulation,
-                    proof_bounds: Vec::new(),
+    let cancel = Cancel::new();
+    let record = super::bounded::with_route(&cancel, |ctx| {
+        analyze_items(
+            &Engines::fsl().expect("the exact engine registers"),
+            vec![exact_probabilistic_item(
+                RequestIndex::new(0),
+                ProductRequest {
+                    subject: ModelSubject {
+                        simulation,
+                        proof_bounds: Vec::new(),
+                    },
+                    claim,
+                    limits: ExactProbLimits::default(),
                 },
-                claim,
-                limits: ExactProbLimits::default(),
-            },
-        )],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-        &mut output_owner,
-    )
+                fsl_replay::CallerLimits::default().value,
+            )],
+            &cancel,
+            ctx,
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_owner,
+        )
+    })
     .expect("the explicit fixture output owner admits analysis")
     .remove(0);
     let terminal = record.terminal().expect("the on-each claim settles");
@@ -111,7 +116,7 @@ fn request(guard: &str, target: &str, name: &str) -> Value {
         "source": {"authority":"test", "identity":name, "content":source},
         "package_name":"bounded-fixture",
         "item": {
-            "node_id": fsl_foundation::node_wire::node_key_to_json(item.node()).unwrap(),
+            "node_id": super::bounded::node_id_json(item.node()),
             "model": item.model().map(|model| model.as_str()),
             "ordinal": item.ordinal(),
         },

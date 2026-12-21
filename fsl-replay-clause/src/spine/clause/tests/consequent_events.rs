@@ -420,12 +420,7 @@ fn same_usage(
 }
 
 fn run_observed(body: &str) -> ClauseRunReport {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let chain = &[("a", Some("b")), ("b", None)];
     let ordinary = run_clause(request_with_body(body, chain)).expect("ordinary report");
     let report = run_clause(crate::spine::clause::ClauseRun {
@@ -678,12 +673,7 @@ fn observed_nested_calls_keep_both_actual_parent_frames() {
 #[trace("TC-1269", "FR-109-AC-13", "FR-109-AC-17", "FR-107-AC-23")]
 #[test]
 fn observed_undefined_only_does_not_treat_mapped_false_as_native_boolean() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let body = "only(n in M::all_nodes: true implies true)";
     let chain = &[("a", Some("b")), ("b", None)];
     let ordinary = run_clause(request_with_body(body, chain)).unwrap();
@@ -713,12 +703,7 @@ fn observed_undefined_only_does_not_treat_mapped_false_as_native_boolean() {
 #[trace("TC-1269", "FR-109-AC-17", "FR-107-AC-23")]
 #[test]
 fn observed_limits_refuse_whole_expansion_and_preserve_legacy_small_budget() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let body = "forall(n in seq(i in 0 .. 3: i): false implies (true implies true))";
     let chain = &[("a", None)];
     let ordinary = run_clause(request_with_body(body, chain)).expect("report");
