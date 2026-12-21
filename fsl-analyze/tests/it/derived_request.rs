@@ -8,14 +8,16 @@
 //! time-lock-freedom items on EN-6, an untimed subject's deadlock-freedom
 //! item on EN-1.
 
-use crate::derived_request_support::{counter_body, settled, settled_owned, written};
+use crate::derived_request_support::{
+    counter_body, derived_model_item, settled, settled_owned, written,
+};
 use filament_checked::model::capability::Capability;
 use filament_checked::model::terminal::TerminalMismatch;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::{
-    analyze_items, derived_model_item, derived_zone_item, AnalyzeItem, AnalyzeRecord,
+    analyze_items, derived_zone_item, AnalyzeItem, AnalyzeRecord,
     DerivedItemMismatch, Engines, TimedItem,
 };
 use fsl_analyze::model_check::manifest as en1;

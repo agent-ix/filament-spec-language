@@ -444,9 +444,14 @@ pub(super) fn run<'i>(
             Ok(identity) => identity,
             Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
         };
-        let binding = match claim_binding(&system, claim) {
+        let binding = match claim_binding(&system, claim, exec) {
             Ok(binding) => binding,
-            Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
+            Err(error) => {
+                return document_failure(
+                    super::reward_admission::claim_subject_error(error),
+                    subject,
+                )
+            }
         };
         let certificate = ExactProbabilityCertificate { values: Vec::new() };
         let document = ProbabilityCertificateDocument {
@@ -618,9 +623,14 @@ pub(super) fn run<'i>(
     // graph even where the bound fails, so a test can forge it and show the
     // checker rejecting it (FR-1051-AC-17); unset, a missed bound is refuted.
     if misses_bound && tamper.is_none() {
-        let binding = match claim_binding(&system, claim) {
+        let binding = match claim_binding(&system, claim, exec) {
             Ok(binding) => binding,
-            Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
+            Err(error) => {
+                return document_failure(
+                    super::reward_admission::claim_subject_error(error),
+                    subject,
+                )
+            }
         };
         let refutation = Refutation {
             system: &system,
@@ -653,9 +663,11 @@ pub(super) fn run<'i>(
         Ok(identity) => identity,
         Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
     };
-    let binding = match claim_binding(&system, claim) {
+    let binding = match claim_binding(&system, claim, exec) {
         Ok(binding) => binding,
-        Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
+        Err(error) => {
+            return document_failure(super::reward_admission::claim_subject_error(error), subject)
+        }
     };
     let mut certificate = match certificate_of(
         &product,

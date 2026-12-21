@@ -15,6 +15,7 @@ use fsl_analyze::analyze::claim_identity;
 use crate::route::TestRoot;
 use fsl_foundation::Setting;
 use fsl_package::ObligationIdentity;
+use fsl_replay_base::test_support::fixture_rational;
 use fsl_replay::{
     BoundedFairProbabilityPhase, CertificateRole, CyclicMdpProbabilityPhase,
     ExactProbabilityCertificate, ExactProbabilityCertificateCheck, ExactProbabilityGraphError,
@@ -107,7 +108,7 @@ fn bounded_monitor_keys_are_rederived_on_source_and_package_routes() {
         };
         assert_eq!(
             accepted.value(),
-            &filament_exact::Rational::new(24_i64.into(), 25_i64.into()).unwrap(),
+            &fixture_rational(24, 25),
             "{route}"
         );
         assert!(
@@ -153,7 +154,7 @@ fn bounded_population_predicate_reads_the_admitted_catalog_on_both_routes() {
         };
         assert_eq!(
             token.value(),
-            &filament_exact::Rational::from_integer(1_i64.into()),
+            &fixture_rational(1, 1),
             "{route}"
         );
     });
@@ -167,7 +168,7 @@ fn bounded_undefined_observation_replays_on_source_and_package_routes() {
     let world = World::new(&prob_world::coin(
         "probabilistic Undefined using ev on M over (c: M::Coin) under Even on origin { probability >= 0.5 [ always[0,3] holds(c.v = 0) ] }",
     ));
-    let witness = crate::exact_probabilistic_item::undefined_evidence(&world, "Undefined");
+    let mut witness = crate::exact_probabilistic_item::undefined_evidence(&world, "Undefined");
     assert_eq!(witness.evaluation.site.position, 1);
     assert_eq!(witness.path.paths[0].steps.len(), 1);
     let limits = world
@@ -195,7 +196,7 @@ fn bounded_undefined_observation_replays_on_source_and_package_routes() {
         };
         assert_eq!(
             token.mass(),
-            Some(&filament_exact::Rational::new(1_i64.into(), 2_i64.into()).unwrap()),
+            Some(&fixture_rational(1, 2)),
             "{route}"
         );
         assert_eq!(
@@ -215,15 +216,15 @@ fn bounded_undefined_observation_replays_on_source_and_package_routes() {
             ),
             "{route}: the monitor's reserved initial state needs admission"
         );
-        let mut changed = witness.clone();
-        changed.evaluation.site.position = 0;
+        let original_position = std::mem::replace(&mut witness.evaluation.site.position, 0);
         assert!(
             matches!(
-                subject.replay_undefined(&item, &changed, &limits, &mut exec),
+                subject.replay_undefined(&item, &witness, &limits, &mut exec),
                 Ok(ProbabilityWitnessReplay::Parity)
             ),
             "{route}"
         );
+        witness.evaluation.site.position = original_position;
     });
     assert_eq!(routes, ["source", "package"]);
 }

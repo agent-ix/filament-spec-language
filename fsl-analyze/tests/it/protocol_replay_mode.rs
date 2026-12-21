@@ -10,68 +10,13 @@ use ix_trace_rs::{implements, trace};
 use serde_json::{json, Value};
 
 use fsl_analyze::protocol_analysis::recording::RecordingAssessment;
+use fsl_replay_base::test_support::FixtureContext;
 
 use crate::analyze_cli_support::{
     analyze, analyze_under, label, litmus_request, order_protocol, request_over, Run, Workspace,
 };
 
-fn assert_json_parity(
-    left: &serde_json::Value,
-    right: &serde_json::Value,
-    owner: &mut fsl_foundation::budget::OutputAdmission,
-) {
-    fn equal(
-        left: &serde_json::Value,
-        right: &serde_json::Value,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> bool {
-        owner
-            .admit_work(1)
-            .expect("fixture comparison work is admitted before traversal");
-        match (left, right) {
-            (Value::Null, Value::Null) => true,
-            (Value::Bool(left), Value::Bool(right)) => left == right,
-            (Value::Number(left), Value::Number(right)) => left == right,
-            (Value::String(left), Value::String(right)) => {
-                owner
-                    .admit_work(
-                        u64::try_from(left.len().saturating_add(right.len()))
-                            .expect("bounded fixture text"),
-                    )
-                    .expect("fixture text work is admitted before comparison");
-                left == right
-            }
-            (Value::Array(left), Value::Array(right)) => {
-                left.len() == right.len()
-                    && left
-                        .iter()
-                        .zip(right)
-                        .all(|(left, right)| equal(left, right, owner))
-            }
-            (Value::Object(left), Value::Object(right)) => {
-                left.len() == right.len()
-                    && left.iter().all(|(key, left)| {
-                        owner
-                            .admit_work(u64::try_from(key.len()).expect("bounded fixture key"))
-                            .expect("fixture key work is admitted before lookup");
-                        right
-                            .get(key)
-                            .is_some_and(|right| equal(left, right, owner))
-                    })
-            }
-            _ => false,
-        }
-    }
-    assert!(equal(left, right, owner), "recording JSON fields differ");
-}
-
 fn assert_assessment_parity(left: &RecordingAssessment, right: &RecordingAssessment) {
-    let mut owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: u64::MAX,
-            output_bytes: u64::MAX,
-        },
-    );
     assert_eq!(left.obligations().len(), right.obligations().len());
     for (left, right) in left.obligations().iter().zip(right.obligations()) {
         assert_eq!(left.obligation, right.obligation);
@@ -121,14 +66,14 @@ fn assert_assessment_parity(left: &RecordingAssessment, right: &RecordingAssessm
                     observation: ri,
                 },
             ) => {
-                assert_json_parity(la, ra, &mut owner);
+                assert_eq!(la, ra, "recording JSON fields differ");
                 match (lr, rr) {
-                    (Some(l), Some(r)) => assert_json_parity(l, r, &mut owner),
+                    (Some(l), Some(r)) => assert_eq!(l, r, "recording JSON fields differ"),
                     (None, None) => {}
                     _ => panic!("registration parity"),
                 }
                 match (lretry, rretry) {
-                    (Some(l), Some(r)) => assert_json_parity(l, r, &mut owner),
+                    (Some(l), Some(r)) => assert_eq!(l, r, "recording JSON fields differ"),
                     (None, None) => {}
                     _ => panic!("retry parity"),
                 }
@@ -147,7 +92,7 @@ fn assert_assessment_parity(left: &RecordingAssessment, right: &RecordingAssessm
                     observation: ri,
                 },
             ) => {
-                assert_json_parity(l, r, &mut owner);
+                assert_eq!(l, r, "recording JSON fields differ");
                 assert_eq!(lo, ro);
                 assert_eq!(li, ri);
             }
@@ -169,17 +114,17 @@ fn assert_assessment_parity(left: &RecordingAssessment, right: &RecordingAssessm
             ) => {
                 assert_eq!(li, ri);
                 match (lr, rr) {
-                    (Some(l), Some(r)) => assert_json_parity(l, r, &mut owner),
+                    (Some(l), Some(r)) => assert_eq!(l, r, "recording JSON fields differ"),
                     (None, None) => {}
                     _ => panic!("registration parity"),
                 }
                 assert_eq!(lo.instance, ro.instance);
                 assert_eq!(lo.node, ro.node);
-                assert_json_parity(&lo.path, &ro.path, &mut owner);
+                assert_eq!(&lo.path, &ro.path, "recording JSON fields differ");
                 assert_eq!(lo.ordinal, ro.ordinal);
                 assert_eq!(lk.len(), rk.len());
                 for (l, r) in lk.iter().zip(rk) {
-                    assert_json_parity(l, r, &mut owner);
+                    assert_eq!(l, r, "recording JSON fields differ");
                 }
                 assert_eq!(lv, rv);
             }
@@ -198,10 +143,10 @@ fn assert_assessment_parity(left: &RecordingAssessment, right: &RecordingAssessm
                 },
             ) => {
                 assert_eq!(ls, rs);
-                assert_json_parity(li, ri, &mut owner);
+                assert_eq!(li, ri, "recording JSON fields differ");
                 assert_eq!(lo.instance, ro.instance);
                 assert_eq!(lo.node, ro.node);
-                assert_json_parity(&lo.path, &ro.path, &mut owner);
+                assert_eq!(&lo.path, &ro.path, "recording JSON fields differ");
                 assert_eq!(lo.ordinal, ro.ordinal);
                 assert_eq!(ln, rn);
             }
@@ -220,10 +165,10 @@ fn assert_assessment_parity(left: &RecordingAssessment, right: &RecordingAssessm
                 },
             ) => {
                 assert_eq!(lc, rc);
-                assert_json_parity(lm, rm, &mut owner);
+                assert_eq!(lm, rm, "recording JSON fields differ");
                 assert_eq!(lk.len(), rk.len());
                 for (l, r) in lk.iter().zip(rk) {
-                    assert_json_parity(l, r, &mut owner);
+                    assert_eq!(l, r, "recording JSON fields differ");
                 }
                 assert_eq!(lv, rv);
             }
@@ -351,11 +296,10 @@ fn documents_with(snapshots: usize, entry: Value) -> Value {
 }
 
 thread_local! {
-    static NEED: std::cell::Cell<Option<(u64, u64)>> = const { std::cell::Cell::new(None) };
+    static NEED: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
 }
 
-/// Restores the default limits when a test that declared its measured need
-/// ends.
+/// Restores the default storage allowance when the fixture ends.
 struct Need;
 
 impl Drop for Need {
@@ -364,25 +308,16 @@ impl Drop for Need {
     }
 }
 
-/// Declares the measured need of the running test beyond the default
-/// `i2.work_units` and `i2.native_join_storage` (1,000,000 units, 16 MiB):
-/// the least values at which the case settles, rounded up by under five
-/// percent. A case that fits the defaults declares nothing.
-fn need(work_units: u64, storage_bytes: u64) -> Need {
-    NEED.with(|need| need.set(Some((work_units, storage_bytes))));
+/// Selects a finite native-join storage allowance for a larger replay case.
+fn need_storage(storage_bytes: u64) -> Need {
+    NEED.with(|need| need.set(Some(storage_bytes)));
     Need
 }
 
-/// The caller limits of a replay-mode run: the defaults, or the running
-/// test's declared [`need`].
+/// The caller limits of a replay-mode run with an optional storage allowance.
 fn replay_limits() -> Vec<(fsl_foundation::Setting, u64)> {
     NEED.with(|need| need.get())
-        .map(|(work_units, storage_bytes)| {
-            vec![
-                (fsl_foundation::Setting::I2WorkUnits, work_units),
-                (fsl_foundation::Setting::I2NativeJoinStorage, storage_bytes),
-            ]
-        })
+        .map(|storage_bytes| vec![(fsl_foundation::Setting::I2NativeJoinStorage, storage_bytes)])
         .unwrap_or_default()
 }
 
@@ -779,7 +714,7 @@ fn a_late_compensation_attempt_violates_its_window_and_an_unread_one_is_pending(
 #[test]
 fn v1_protocol_022_compensation_limits_admit_exact_scopes_and_refuse_one_over() {
     // Measured: work 4.11M, storage within the default.
-    let _need = need(4_200_000, 16 << 20);
+    let _need = need_storage(16 << 20);
     let base = crate::protocol_compensation::pay("true");
     let second_definition =
         crate::protocol_compensation::refund("Main::Paid", "dec", 1, "false", "never", "true")
@@ -808,12 +743,15 @@ fn v1_protocol_022_compensation_limits_admit_exact_scopes_and_refuse_one_over() 
     };
     // The request analyzes the body as the unit `analyze-unit`, so the recording
     // names the definition under that package.
+    let fixture = FixtureContext::new();
     let mut definition = fsl_foundation::node_wire::node_key_to_json(
         checked
             .checked()
             .protocol_node_keys("Pay")
             .and_then(|keys| keys.compensations().get(&0))
             .expect("the first compensation definition key"),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the definition key is a wire node");
     definition["package"] = json!("analyze-unit");
@@ -1152,7 +1090,7 @@ fn incremental_assessment_of_a_conforming_recording_ends_at_the_batch_verdict() 
     let package = crate::litmus::package_called("analysis-unit", &told_protocol());
     let bytes = told_recording([0, 1, 2, 3, 4, 5], json!([1, 2, 4, 5])).to_string();
     let incremental =
-        assess_recording_incrementally(&package, bytes.as_bytes(), Some(&workflow_key()), None)
+        assess_recording_incrementally(&package, bytes.as_bytes(), Some(&workflow_key()), None, &mut crate::route::TestRoot::new().exec())
             .expect("prefixes");
     assert_eq!(
         prefix_labels(&incremental),
@@ -1167,7 +1105,7 @@ fn incremental_assessment_of_a_conforming_recording_ends_at_the_batch_verdict() 
     );
     assert_violations_persist(&incremental);
     let batch =
-        assess_recording(&package, bytes.as_bytes(), Some(&workflow_key()), None).expect("batch");
+        assess_recording(&package, bytes.as_bytes(), Some(&workflow_key()), None, &mut crate::route::TestRoot::new().exec()).expect("batch");
     assert_assessment_parity(incremental.last().expect("one final prefix"), &batch);
 }
 
@@ -1185,7 +1123,7 @@ fn incremental_assessment_reports_a_violation_from_the_prefix_that_shows_it() {
     let package = crate::litmus::package_called("analysis-unit", &told_protocol());
     let bytes = told_recording([0, 1, 2, 3, 4, 5], json!([2, 1, 4, 5])).to_string();
     let incremental =
-        assess_recording_incrementally(&package, bytes.as_bytes(), Some(&workflow_key()), None)
+        assess_recording_incrementally(&package, bytes.as_bytes(), Some(&workflow_key()), None, &mut crate::route::TestRoot::new().exec())
             .expect("prefixes");
     assert_eq!(
         prefix_labels(&incremental),
@@ -1210,7 +1148,7 @@ fn incremental_assessment_reports_a_violation_from_the_prefix_that_shows_it() {
     assert_eq!(note.verdict, RecordingVerdict::Violated);
     assert_eq!(note.cause, Some(RecordingCause::Unexpected));
     let batch =
-        assess_recording(&package, bytes.as_bytes(), Some(&workflow_key()), None).expect("batch");
+        assess_recording(&package, bytes.as_bytes(), Some(&workflow_key()), None, &mut crate::route::TestRoot::new().exec()).expect("batch");
     assert_assessment_parity(incremental.last().expect("one final prefix"), &batch);
 }
 
@@ -1355,6 +1293,7 @@ fn assert_enabled(source: &str, recording: &Value, node: &str, position: usize) 
         recording.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("readable");
     let found = enabledness(&assessed, node, position);
@@ -1373,6 +1312,7 @@ fn assert_unexpected(source: &str, recording: &Value, node: &str, position: usiz
         recording.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("readable");
     let found = enabledness(&assessed, node, position);
@@ -1719,6 +1659,7 @@ fn an_earlier_iteration_does_not_enable_a_step_after_the_repeat() {
         open.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("readable");
     assert_eq!(
@@ -1992,7 +1933,7 @@ fn a_step_after_awaits_still_needs_the_steps_before_them() {
 #[test]
 fn incremental_prefixes_follow_causal_order_so_a_verdict_never_returns_to_pending() {
     // Measured: work 2.37M, storage 17.6 MiB.
-    let _need = need(2_450_000, 18 << 20);
+    let _need = need_storage(18 << 20);
     let observations = json!([
         looped("send", "Placed", "Buyer", "m-1"),
         looped("receive", "Got", "Seller", "m-1"),
@@ -2263,7 +2204,7 @@ fn a_branch_finishing_after_an_any_join_does_not_violate_the_step() {
 #[test]
 fn an_iteration_begun_concurrently_with_the_step_does_not_reopen_it() {
     // Measured: work 1.14M, storage within the default.
-    let _need = need(1_200_000, 16 << 20);
+    let _need = need_storage(16 << 20);
     let observations = json!([
         looped("send", "Placed", "Buyer", "m-1"),
         looped("receive", "Got", "Seller", "m-1"),
@@ -2717,6 +2658,7 @@ fn a_branch_step_is_after_the_cancel_only_once_a_step_after_the_parallel_precede
             recording.to_string().as_bytes(),
             Some(&workflow_key()),
             None,
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("readable");
         let found = enabledness(&assessed, RIGHT_STEP, 2);
@@ -2814,7 +2756,7 @@ fn many_label_protocol(labels: usize) -> String {
 
 /// FR-895-AC-34 (TC-2531): a predicate join names at most 10 labels; at the
 /// bound the recording is assessed, and above it, at 11 and at 64 labels, the
-/// assessment is refused `stage_limit_exceeded`/`work-budget-exceeded`,
+/// assessment is refused at the finite predicate join label bound,
 /// naming the join and the bound, before any evaluation.
 #[trace("TC-2531", "FR-895-AC-34")]
 #[test]
@@ -2828,17 +2770,14 @@ fn a_predicate_join_over_too_many_labels_is_refused_naming_the_bound() {
     })
     .to_string();
     let at_bound = package_of(&many_label_protocol(10));
-    assert!(assess_recording(&at_bound, empty.as_bytes(), Some(&workflow_key()), None).is_ok());
+    assert!(assess_recording(&at_bound, empty.as_bytes(), Some(&workflow_key()), None, &mut crate::route::TestRoot::new().exec()).is_ok());
     for labels in [11, 64] {
         let package = package_of(&many_label_protocol(labels));
-        let refusal = assess_recording(&package, empty.as_bytes(), Some(&workflow_key()), None)
+        let refusal = assess_recording(&package, empty.as_bytes(), Some(&workflow_key()), None, &mut crate::route::TestRoot::new().exec())
             .expect_err("a predicate join over too many labels is refused");
         assert!(refusal.is_limit(), "{labels}: {refusal}");
         assert_eq!(refusal.cause(), "predicate-join-label-bound");
-        assert_eq!(
-            refusal.code().to_string(),
-            "stage_limit_exceeded/work-budget-exceeded"
-        );
+        assert_eq!(refusal.code().code(), "stage_limit_exceeded");
         let text = refusal.to_string();
         assert!(
             text.contains("Flow::Main::Many")
@@ -2873,6 +2812,7 @@ fn a_predicate_that_is_never_true_leaves_the_join_unreached() {
         open.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("readable");
     assert_eq!(
@@ -3015,9 +2955,9 @@ fn assert_source_assessment_pair(source: &str, recording: &Value, item: &Value) 
     let package = package_of(source);
     let bytes = recording.to_string();
     let incremental =
-        assess_recording_incrementally(&package, bytes.as_bytes(), Some(&workflow_key()), None)
+        assess_recording_incrementally(&package, bytes.as_bytes(), Some(&workflow_key()), None, &mut crate::route::TestRoot::new().exec())
             .expect("source incremental assessment");
-    let batch = assess_recording(&package, bytes.as_bytes(), Some(&workflow_key()), None)
+    let batch = assess_recording(&package, bytes.as_bytes(), Some(&workflow_key()), None, &mut crate::route::TestRoot::new().exec())
         .expect("source batch assessment");
     assert_assessment_parity(incremental.last().expect("one final prefix"), &batch);
     let item_prefixes = item["prefixes"]
@@ -3072,7 +3012,7 @@ const BODY_RIGHT: &str = "Flow::Main::Loop::Body::Both::right::Right::R";
 #[test]
 fn a_cancel_in_a_repeat_body_cancels_per_iteration() {
     // Measured: work 4.43M, storage 33.4 MiB.
-    let _need = need(4_500_000, 36 << 20);
+    let _need = need_storage(36 << 20);
     let left = || body_event("left::Left::L");
     let right = || body_event("right::Right::R");
     let lead = || loop_event("P");
@@ -3273,7 +3213,7 @@ fn nested_cancel_recording(
 #[test]
 fn a_cancel_in_nested_repeats_cancels_per_iteration_of_each() {
     // Measured: work 8.26M, storage 50.0 MiB.
-    let _need = need(8_400_000, 51 << 20);
+    let _need = need_storage(51 << 20);
     let step = |path: &str| loop_event(path);
     let left = || step("Inner::IBody::Both::left::Left::L");
     let right = || step("Inner::IBody::Both::right::Right::R");
@@ -3444,7 +3384,7 @@ fn assert_nodes_satisfied(item: &Value, nodes: &[&str], count: usize) {
 #[test]
 fn a_skipped_branch_step_does_not_shift_the_iteration() {
     // Measured: work 4.16M, storage 33.7 MiB.
-    let _need = need(4_250_000, 35 << 20);
+    let _need = need_storage(35 << 20);
     let observations = || {
         json!([
             loop_event("P"),
@@ -3498,7 +3438,7 @@ fn second_repeat_cancel_protocol() -> String {
 #[test]
 fn a_step_inside_an_inner_repeat_does_not_count_toward_the_iteration() {
     // Measured: work 2.53M, storage within the default.
-    let _need = need(2_600_000, 16 << 20);
+    let _need = need_storage(16 << 20);
     let observations = || {
         let round = |message: &str| {
             [
@@ -3541,7 +3481,7 @@ fn a_step_inside_an_inner_repeat_does_not_count_toward_the_iteration() {
 #[test]
 fn a_choice_before_an_inner_repeat_does_not_count_toward_the_iteration() {
     // Measured: work 2.43M, storage within the default.
-    let _need = need(2_500_000, 16 << 20);
+    let _need = need_storage(16 << 20);
     let step = |path: &str| {
         json!({"kind": "event", "node": format!("Flow::Main::Loop::Body::{path}"),
                "role": "Buyer", "instance": workflow_key(), "keys": {}, "record": {"ok": true}})
@@ -3881,7 +3821,7 @@ fn counters_that_disagree_leave_the_iteration_not_determined() {
 #[test]
 fn a_step_of_another_role_never_makes_the_iteration_read_low() {
     // Measured: work 6.40M, storage 44.9 MiB.
-    let _need = need(6_500_000, 46 << 20);
+    let _need = need_storage(46 << 20);
     let source = repeat_protocol()
         .replace(
             "run sequence Main {",
@@ -3954,7 +3894,7 @@ fn a_step_of_another_role_never_makes_the_iteration_read_low() {
 #[test]
 fn a_cross_role_counter_fixes_the_iteration_of_a_cancelled_parallel_step() {
     // Measured: work 1.08M, storage within the default.
-    let _need = need(1_100_000, 16 << 20);
+    let _need = need_storage(16 << 20);
     let source = repeat_protocol()
         .replace(
             "run sequence Main {",

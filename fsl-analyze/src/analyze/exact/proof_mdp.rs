@@ -18,32 +18,42 @@ use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, ScheduledIdentity};
 use fsl_package_base::ObligationIdentity;
 use fsl_replay::{
-    ExactProbabilityCertificate, ExactProbabilityValue,
-    ProbabilityCertificateDocument, ProbabilityDocumentError, ProbabilityObjective,
-    ProbabilityProductKey,
+    ExactProbabilityCertificate, ExactProbabilityValue, ProbabilityCertificateDocument,
+    ProbabilityDocumentError, ProbabilityObjective, ProbabilityProductKey,
 };
 use ix_trace_rs::implements;
 
 use super::model_graph::{poll, Graph};
 use super::proof_document::{
-    arithmetic, claim_bound, claim_optimization, compare, graph, infinite_trace, key, rank_limit, rational,
-    state_classes, state_event, untimed, violated_values, Ask, Cx, MAX_RANK,
+    arithmetic, claim_bound, claim_optimization, compare, graph, infinite_trace, key, rank_limit,
+    rational, state_classes, state_event, untimed, violated_values, Ask, Cx, MAX_RANK,
 };
 use super::reward_admission::{self, Profile};
 
 type Values = BTreeMap<Vec<u8>, Rational>;
 type Sums = BTreeMap<Vec<u8>, Vec<Rational>>;
 
-fn owned_copy(
-    value: &Rational,
-    cx: &Cx<'_, '_>,
-) -> Result<Rational, ProbabilityDocumentError> {
+fn owned_copy(value: &Rational, cx: &Cx<'_, '_>) -> Result<Rational, ProbabilityDocumentError> {
     super::arithmetic::owned_copy(cx.exec, value).map_err(|fail| match fail {
         crate::exact_probabilistic::Fail::Stopped(record) => {
             ProbabilityDocumentError::Stopped(record)
         }
         crate::exact_probabilistic::Fail::Kernel(_) => ProbabilityDocumentError::Malformed,
     })
+}
+
+fn claim_subject_error(error: super::claim_subject::ClaimSubjectError) -> ProbabilityDocumentError {
+    match error {
+        super::claim_subject::ClaimSubjectError::Graph(error) => {
+            ProbabilityDocumentError::Graph(error)
+        }
+        super::claim_subject::ClaimSubjectError::Stopped(record) => {
+            ProbabilityDocumentError::Stopped(record)
+        }
+        super::claim_subject::ClaimSubjectError::Kernel(stop) => {
+            ProbabilityDocumentError::Kernel(stop)
+        }
+    }
 }
 
 /// The flags the profile reads.
@@ -287,23 +297,24 @@ fn subject(
     mode: Mode,
     expand: Option<&BTreeSet<Vec<u8>>>,
 ) -> Result<Found, ProbabilityDocumentError> {
-    poll(cx.cancel)?;
+    poll(cx.exec.cancel())?;
     if let ProbForm::ExpectedReward { bound, .. } = &claim.form() {
         if !matches!(claim.scheduler(), ProbScheduler::Every)
             || !claim.fairness().is_empty()
             || !infinite_trace(claim)
-            || !cx.with_context(|context| untimed(system, claim, context))
+            || !cx.with_scope(|_, scope| untimed(system, claim, scope.exec))
         {
             return Err(ProbabilityDocumentError::Unsupported);
         }
-        let (limits, cancel, identity) = (cx.limits, cx.cancel, cx.identity);
-        let found = cx.with_scope(|scope| {
+        let (limits, cancel, identity) = (cx.limits, cx.exec.cancel(), cx.identity);
+        let found = cx.with_scope(|item, scope| {
             reward_admission::reward_subject(
                 system,
                 claim,
                 Profile::CyclicMdp,
                 limits,
                 cancel,
+                item,
                 identity,
                 scope,
                 expand,
@@ -321,7 +332,8 @@ fn subject(
             models: BTreeMap::new(),
         });
     }
-    let binding = super::claim_subject::claim_binding(system, claim)?;
+    let binding =
+        super::claim_subject::claim_binding(system, claim, cx.exec).map_err(claim_subject_error)?;
     let reference = binding.as_ref().map(|bound| &bound.reference);
     if state_event(claim).is_some() {
         let workload = super::claim_subject::claim_workload(system, claim)?;
@@ -345,7 +357,7 @@ fn subject(
     if !matches!(claim.scheduler(), ProbScheduler::Every)
         || !claim.fairness().is_empty() && !mode.fair
         || !infinite_trace(claim)
-        || !cx.with_context(|context| untimed(system, claim, context))
+        || !cx.with_scope(|_, scope| untimed(system, claim, scope.exec))
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
@@ -376,9 +388,7 @@ fn subject(
             let mut mass = rational(0, cx)?;
             for edge in choice {
                 cx.tick()?;
-                if compare(&edge.probability, &rational(0, cx)?, cx)?
-                    == std::cmp::Ordering::Less
-                {
+                if compare(&edge.probability, &rational(0, cx)?, cx)? == std::cmp::Ordering::Less {
                     return Err(ProbabilityDocumentError::Malformed);
                 }
                 super::cyclic_admission::scalar(&edge.probability, cx.limits.scalar_bits)?;
@@ -456,10 +466,7 @@ fn rows(
             return Err(ProbabilityDocumentError::MalformedMember("values"));
         }
         previous = Some(label);
-        values.insert(
-            label.to_vec(),
-            owned_copy(&row.value, cx)?,
-        );
+        values.insert(label.to_vec(), owned_copy(&row.value, cx)?);
     }
     if partial {
         for key in graph.states.keys() {
@@ -772,10 +779,7 @@ fn reward_ranks(
                         ),
                         cx,
                     )?;
-                    sum = arithmetic(
-                        filament_exact::RationalArithmetic::Add(&sum, &weighted),
-                        cx,
-                    )?;
+                    sum = arithmetic(filament_exact::RationalArithmetic::Add(&sum, &weighted), cx)?;
                     if !infinite.contains(&edge.target) {
                         if let Some(rank) = ranks.get(&edge.target) {
                             lower = Some(lower.map_or(*rank, |previous| previous.min(*rank)));
@@ -821,9 +825,7 @@ fn reward_ranks(
                 }
             }
             let selected_equal = match selected.as_ref() {
-                Some(Some(selected)) => {
-                    compare(selected, value, cx)? == std::cmp::Ordering::Equal
-                }
+                Some(Some(selected)) => compare(selected, value, cx)? == std::cmp::Ordering::Equal,
                 _ => false,
             };
             if !selected_equal {
@@ -880,7 +882,8 @@ fn fair_zero_states(
     models: &BTreeMap<Vec<u8>, ModelSimState>,
     cx: &mut Cx<'_, '_>,
 ) -> Result<BTreeSet<Vec<u8>>, ProbabilityDocumentError> {
-    let binding = super::claim_subject::claim_binding(system, claim)?;
+    let binding =
+        super::claim_subject::claim_binding(system, claim, cx.exec).map_err(claim_subject_error)?;
     let reference = binding.as_ref().map(|bound| &bound.reference);
     let labels: Vec<&Vec<u8>> = graph.states.keys().collect();
     let index: BTreeMap<&Vec<u8>, usize> = labels
@@ -890,7 +893,7 @@ fn fair_zero_states(
         .collect();
     let mut nodes = Vec::with_capacity(labels.len());
     for (at, (label, node)) in graph.states.iter().enumerate() {
-        poll(cx.cancel)?;
+        poll(cx.exec.cancel())?;
         if node.terminal == Some(true) {
             nodes.push(FairState {
                 actions: Vec::new(),
@@ -909,31 +912,31 @@ fn fair_zero_states(
             .get(label)
             .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
         let identity = cx.identity;
-        let actions = cx.with_context(|context| match system.actions_with_budget(state, identity, context) {
-            Ok(Ok(actions)) => Ok(actions),
-            Ok(Err(_)) => Err(ProbabilityDocumentError::Unsupported),
-            Err(error) => Err(super::candidate::expansion_refusal(context, error)),
+        let actions = cx.with_scope(|_, scope| {
+            match system.actions_with_budget(state, identity, scope.exec) {
+                Ok(Ok(actions)) => Ok(actions),
+                Ok(Err(_)) => Err(ProbabilityDocumentError::Unsupported),
+                Err(error) => Err(super::candidate::expansion_refusal(scope.exec, error)),
+            }
         })?;
         let mut rows = Vec::new();
         let mut enabled: Vec<ScheduledIdentity> = Vec::new();
         for action in actions {
             let mut successors = BTreeSet::new();
             for draw in action.draws {
-                if compare(&draw.probability, &rational(0, cx)?, cx)?
-                    == std::cmp::Ordering::Equal
-                {
+                if compare(&draw.probability, &rational(0, cx)?, cx)? == std::cmp::Ordering::Equal {
                     continue;
                 }
                 for (_, successor) in draw.successors {
-                    let label = cx.with_context(|context| {
+                    let label = cx.with_scope(|_, scope| {
                         system
-                            .state_key_bytes_with_budget(&successor, identity, context)
+                            .state_key_bytes_with_budget(&successor, identity, scope.exec)
                             .and_then(|raw| {
                                 super::keys::model_state_key_with_budget(
-                                    reference, &raw, identity, context,
+                                    reference, &raw, identity, scope.exec,
                                 )
                             })
-                            .map_err(|error| super::candidate::key_refusal(context, error))
+                            .map_err(|error| super::candidate::key_refusal(scope.exec, error))
                     })?;
                     successors.insert(
                         *index
@@ -946,14 +949,14 @@ fn fair_zero_states(
                 continue;
             }
             if !enabled.contains(&action.identity) {
-                let copied = cx.with_context(|context| {
+                let copied = cx.with_scope(|_, scope| {
                     system
                         .clone_scheduled_identity_with_budget(
                             &action.identity,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
-                            context,
+                            scope.exec,
                         )
-                        .map_err(|error| super::candidate::key_refusal(context, error))
+                        .map_err(|error| super::candidate::key_refusal(scope.exec, error))
                 })?;
                 enabled.push(copied);
             }
@@ -978,14 +981,14 @@ fn fair_zero_states(
             for node in &nodes {
                 for identity in &node.enabled {
                     if identity.operation == text && !identities.contains(identity) {
-                        let copied = cx.with_context(|context| {
+                        let copied = cx.with_scope(|_, scope| {
                             system
                                 .clone_scheduled_identity_with_budget(
                                     identity,
                                     filament_semantic_value::identity_limits::IdentityLimits::default(),
-                                    context,
+                                    scope.exec,
                                 )
-                                .map_err(|error| super::candidate::key_refusal(context, error))
+                                .map_err(|error| super::candidate::key_refusal(scope.exec, error))
                         })?;
                         identities.push(copied);
                     }

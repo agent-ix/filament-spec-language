@@ -79,7 +79,7 @@ pub(super) fn run<'i>(
         state_edge_visits: limits.max_state_edge_visits,
     };
     let mut candidate =
-        CandidateBudget::new(accounting::candidate(accounting, document_limits), cancel);
+        CandidateBudget::new(accounting::candidate(accounting, document_limits), exec);
     let source = match kernel::source(
         &system,
         &timed,
@@ -110,10 +110,9 @@ pub(super) fn run<'i>(
         Ok(bindings) => bindings,
         Err(error) => return build_refusal(error, subject),
     };
-    if let Err(error) = candidate.reserve(
-        &exec.ctx(),
-        usize::try_from(source.retained_bytes).unwrap_or(usize::MAX),
-    ) {
+    if let Err(error) =
+        candidate.reserve(usize::try_from(source.retained_bytes).unwrap_or(usize::MAX))
+    {
         return document_failure(error, subject);
     }
     let Some((states_per_binding, edges_per_binding)) = kernel::expanded_shape(&source) else {
@@ -475,7 +474,7 @@ pub(super) fn outside_stage<'i>(
         return super::long_run::run_delay_general(
             request,
             cancel,
-            &mut exec.ctx_mut(),
+            exec,
             tamper,
             tamper_witness,
             accounting,
@@ -534,7 +533,7 @@ pub(super) fn outside_stage<'i>(
         ) => super::long_run::run_delay_general(
             request,
             cancel,
-            &mut exec.ctx_mut(),
+            exec,
             tamper,
             tamper_witness,
             accounting,
@@ -593,7 +592,7 @@ fn product_key(
     binding: Option<&ObjectReference>,
     state: usize,
     stage: Stage<'_>,
-    candidate: &mut CandidateBudget<'_>,
+    candidate: &mut CandidateBudget<'_, '_>,
     exec: &ItemExec<'_>,
 ) -> Result<ProbabilityProductKey, BuildError> {
     let root = &source.states[state];
@@ -634,7 +633,7 @@ fn product_key(
                         &mut exec.ctx_mut(),
                     )
                     .map_err(|error| candidate::key_refusal(&exec.ctx(), error))?;
-                candidate.reserve(&exec.ctx(), bytes.len())?;
+                candidate.reserve(bytes.len())?;
                 pending = Some(
                     serde_json::from_slice(&bytes)
                         .map_err(|_| ProbabilityDocumentError::Malformed)?,
@@ -792,7 +791,7 @@ fn product_key(
     }
     .encode()
     .map_err(ProbabilityDocumentError::Graph)?;
-    candidate.reserve(&exec.ctx(), key.as_bytes().len())?;
+    candidate.reserve(key.as_bytes().len())?;
     Ok(key)
 }
 

@@ -19,6 +19,7 @@ use fsl_replay::{
     HyperOutcome, ModelCheckLimits, ProductClosure, ProductClosureCertificate, ProductClosureCheck,
     ProductClosureRequest,
 };
+use fsl_replay_base::test_support::prelude::*;
 
 use ix_trace_rs::trace;
 
@@ -54,28 +55,34 @@ fn seed_qsl_923_analysis_does_not_prove_the_never_set_output_claim() {
 fn seed_qsl_923_a_certificate_that_the_lasso_misses_the_acceptance_set_is_rejected() {
     let world = world();
     let subject = world.subject();
-    let system = ModelSystem::new(subject.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
+    let system = ModelSystem::new(
+        subject.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the subject admits");
     let seams = world.seams();
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
     let instance = instance();
     let evaluator_clause = &world.extra.clause;
-    let mut product = HyperProduct::new(HyperInputs {
-        systems: vec![&system; world.extra.clause.quantifiers().len()],
-        instance: &instance,
-        body: evaluator_clause.formula(),
-        profile: evaluator_clause.profile(),
-        sense: BodySense::Negated,
-        letters: &seams,
-        matcher: None,
-        max_automaton_states: u64::MAX,
-        ctx: &mut exec,
-        copy_swap: None,
-        key_generators: Vec::new(),
-        constraint: None,
-    })
+    let mut product = HyperProduct::new(
+        HyperInputs {
+            systems: vec![&system; world.extra.clause.quantifiers().len()],
+            instance: &instance,
+            body: evaluator_clause.formula(),
+            profile: evaluator_clause.profile(),
+            sense: BodySense::Negated,
+            letters: &seams,
+            matcher: None,
+            max_automaton_states: u64::MAX,
+            copy_swap: None,
+            key_generators: Vec::new(),
+            constraint: None,
+        },
+        &exec,
+    )
     .expect("the negated body translates");
-    product.start().expect("the initial states read");
+    product.start(&mut exec).expect("the initial states read");
     let explored = fsl_analyze::model_check::retain(
         &product,
         ExplorationLimits {
@@ -85,6 +92,7 @@ fn seed_qsl_923_a_certificate_that_the_lasso_misses_the_acceptance_set_is_reject
         IdentityLimits::default(),
         None,
         || false,
+        &mut exec,
     )
     .expect("the keys encode");
     let mut members = explored
@@ -98,6 +106,7 @@ fn seed_qsl_923_a_certificate_that_the_lasso_misses_the_acceptance_set_is_reject
                 .state_at(
                     &product,
                     fsl_analyze::model_check::ProductStateId::from_index(index),
+                    &exec,
                 )
                 .expect("the retained product path replays");
             product_state_key(&product.key(&state), Default::default()).expect("a product key")
@@ -123,8 +132,15 @@ fn seed_qsl_923_a_certificate_that_the_lasso_misses_the_acceptance_set_is_reject
             subjects: subjects
                 .iter()
                 .map(|subject| {
-                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
-                        .expect("native checked owner")
+                    fsl_replay::checked_subject(
+                        &subject.simulation,
+                        subject
+                            .proof_bounds
+                            .iter()
+                            .map(FixtureCheckedCopy::fixture_copy)
+                            .collect(),
+                    )
+                    .expect("native checked owner")
                 })
                 .collect(),
             claim: (&world.extra.clause)

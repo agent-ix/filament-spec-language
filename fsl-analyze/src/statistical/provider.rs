@@ -52,11 +52,10 @@ pub fn serve_request(
     let expansion = simulation.limits.expansion;
     match check_statistical(request, ctx) {
         Ok(outcome) => {
-            let exec = ctx.exec_mut();
-            let meter = exec.bounds().limits();
-            settle_statistical(outcome, SubjectLimits { expansion, meter }, exec)
+            let meter = ctx.bounds().limits();
+            settle_statistical(outcome, SubjectLimits { expansion, meter }, ctx.route())
         }
-        Err(refusal) => settle_statistical_refusal(refusal, ctx.exec_mut()),
+        Err(refusal) => settle_statistical_refusal(refusal, ctx.route()),
     }
 }
 

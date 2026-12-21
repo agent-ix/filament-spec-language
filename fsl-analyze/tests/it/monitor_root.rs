@@ -7,8 +7,11 @@ use filament_contract_model::{
     read_checked_package, CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageEvidence,
     CheckedPackageReadLimits, CheckedPackageV2,
 };
-use filament_exact::{Cancel, Integer, Rational};
-use fsl_analyze::monitor_root::{emit_plan_root, PlanRoot, PlanRootRefusal, PlanRootRequest};
+use filament_exact::{Cancel, Integer, Rational, StorageBudget, StorageClass};
+use fsl_analyze::monitor_root::{
+    emit_plan_root, ModelStepOrder, ModelStepOrderRefusal, PlanRoot, PlanRootRefusal,
+    PlanRootRequest,
+};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::SpineLimits;
 use fsl_replay::{MonitorTarget, TimingObligationSettings};
@@ -32,6 +35,15 @@ pub(crate) const LIMITS: CheckedPackageReadLimits = CheckedPackageReadLimits {
 
 pub(crate) fn target() -> MonitorTarget {
     microsecond_target(ratio(0, 1), 2, 12, 3600)
+}
+
+fn bounded_model_step_order(
+    root: &PlanRoot,
+    limits: filament_canonical::Limits,
+) -> Result<ModelStepOrder, ModelStepOrderRefusal> {
+    let route = crate::route::TestRoot::new();
+    let mut storage = StorageBudget::new(StorageClass::Builder, crate::route::STORAGE_BYTES);
+    root.model_step_order(limits, route.bounds(), &mut storage)
 }
 
 pub(crate) fn root_of(
@@ -1267,9 +1279,7 @@ fn model_step_order_is_a_complete_canonical_value_with_exact_encoding_limits() {
     use fsl_analyze::monitor_root::ModelStepOrderRefusalCode;
     use fsl_package::wire_id::structural_id;
     let root = root_of(&authored(ROOT_SHAPES[0]), "C", &target()).unwrap();
-    let order = root
-        .model_step_order(filament_canonical::Limits::new(1 << 20))
-        .unwrap();
+    let order = bounded_model_step_order(&root, filament_canonical::Limits::new(1 << 20)).unwrap();
     let source = &root
         .checked_unit()
         .package()
@@ -1286,13 +1296,11 @@ fn model_step_order_is_a_complete_canonical_value_with_exact_encoding_limits() {
     assert_eq!(actual, expected);
     let size = u64::try_from(order.bytes().len()).unwrap();
     assert_eq!(
-        root.model_step_order(filament_canonical::Limits::new(size))
-            .unwrap(),
+        bounded_model_step_order(&root, filament_canonical::Limits::new(size)).unwrap(),
         order
     );
-    let error = root
-        .model_step_order(filament_canonical::Limits::new(size - 1))
-        .unwrap_err();
+    let error =
+        bounded_model_step_order(&root, filament_canonical::Limits::new(size - 1)).unwrap_err();
     assert_eq!(error.code, ModelStepOrderRefusalCode::Encoding);
     let Some(filament_canonical::Error::Limit(limit)) = error.encoding else {
         panic!("the original native canonical limit is retained");
@@ -1325,9 +1333,8 @@ fn model_step_order_retains_digital_operation_and_period_and_distinguishes_sourc
     let mut values = Vec::new();
     for (index, unit) in units.iter().enumerate() {
         let root = root_of(unit, "C", &target()).unwrap();
-        let order = root
-            .model_step_order(filament_canonical::Limits::new(1 << 20))
-            .unwrap();
+        let order =
+            bounded_model_step_order(&root, filament_canonical::Limits::new(1 << 20)).unwrap();
         let source = &root
             .checked_unit()
             .package()
@@ -1390,12 +1397,8 @@ fn source_aliases_are_not_model_step_order_authority() {
         second.checked_unit().source().text()
     );
     assert_eq!(
-        first
-            .model_step_order(filament_canonical::Limits::new(1 << 20))
-            .unwrap(),
-        second
-            .model_step_order(filament_canonical::Limits::new(1 << 20))
-            .unwrap()
+        bounded_model_step_order(&first, filament_canonical::Limits::new(1 << 20)).unwrap(),
+        bounded_model_step_order(&second, filament_canonical::Limits::new(1 << 20)).unwrap()
     );
 }
 
@@ -1674,8 +1677,7 @@ fn reach_model_type(reached: ReachedModelType) {
     // The order value is FSL's model-step order for this root; the progress
     // association is the real observation owner's admitted value for the
     // root's own claim row. IR borrows both without decoding them.
-    let order = root
-        .model_step_order(filament_canonical::Limits::new(1 << 20))
+    let order = bounded_model_step_order(&root, filament_canonical::Limits::new(1 << 20))
         .expect("FSL admits the model-step order");
     let (progress, _subject) =
         crate::monitor_authority::observation::admitted(Some(vec![crate::monitor_authority::row(

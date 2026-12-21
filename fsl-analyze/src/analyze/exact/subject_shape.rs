@@ -11,13 +11,12 @@
 //! typed refusal: the exhausted ceiling, the key owner's refusal, the
 //! expansion stop or the cancellation cause.
 
+use crate::exact_probabilistic::ItemExec;
 use filament_exact::{Cancel, ObjectReference, Rational};
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelKeyError, ModelSimState, ModelSystem};
 use fsl_replay::{
-    ExactProbLimits, ExactProbabilityGraphError, ProbabilityDocumentError,
-    ProbabilityDocumentLimit,
+    ExactProbLimits, ExactProbabilityGraphError, ProbabilityDocumentError, ProbabilityDocumentLimit,
 };
 
 use super::model_graph::{self, charge, Built, Question, Reading, Scope};
@@ -33,7 +32,7 @@ fn acyclic_model_graph(
     system: &ModelSystem<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    exec: &mut EvalContext<'_>,
+    exec: &ItemExec<'_>,
 ) -> Result<bool, ProbabilityDocumentError> {
     acyclic_model_graph_with_identity(system, limits, cancel, exec, IdentityLimits::default())
 }
@@ -48,7 +47,7 @@ fn acyclic_model_graph_with_identity(
     system: &ModelSystem<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    exec: &mut EvalContext<'_>,
+    exec: &ItemExec<'_>,
     identity: IdentityLimits,
 ) -> Result<bool, ProbabilityDocumentError> {
     let storage_bytes = limits.document.storage_bytes;
@@ -66,8 +65,10 @@ fn acyclic_model_graph_with_identity(
         expand: None,
     };
     let mut storage = 0_u64;
+    let mut context = exec.ctx_mut();
     let mut scope = Scope {
-        exec,
+        item: exec,
+        exec: &mut context,
         storage: &mut storage,
     };
     let mut reading = RawKeys {
@@ -178,11 +179,7 @@ impl Reading for RawKeys<'_, '_> {
         scope: &mut Scope<'_, '_>,
         bytes: usize,
     ) -> Result<(), ProbabilityDocumentError> {
-        let mut admission = super::candidate::NativeProbabilityAdmission::new(
-            scope.exec,
-            scope.storage,
-            self.storage_bytes,
-        );
+        let mut admission = super::candidate::NativeProbabilityAdmission::new(scope.item);
         admission.reserve(bytes).map_err(|_| admission.denied())
     }
 
