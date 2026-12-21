@@ -633,7 +633,11 @@ pub(super) fn run_package(
         Ok,
     )?;
     let package = bare.package().name();
-    let pending = |original| super::analyze::package_input_refusal(original, package);
+    let pending = |original, context| {
+        super::analyze::package_input_refusal(original, package, |stop| {
+            super::package_run::route_stop(context, stop)
+        })
+    };
     // The package plan search is its own route root: the request's value
     // limits over the run's cancellation handle.
     let bounds = fsl_replay_spine::route::route_bounds(limits, cancel);
@@ -647,11 +651,11 @@ pub(super) fn run_package(
             effective.spine.model,
             &mut budget,
         )
-        .map_err(pending)?
+        .map_err(|original| pending(original, &ctx))?
         .with_reference_budget(std::sync::Arc::new(std::sync::Mutex::new(budget)), identity);
         let projected = owner
             .project_plan(bare, &claim.declaration, &mut ctx)
-            .map_err(pending)?;
+            .map_err(|original| pending(original, &ctx))?;
         let objective = package_objective(
             bare,
             owner.refinement_world(),
@@ -735,6 +739,7 @@ pub(super) fn run_package(
                 }
                 PlanExecutionError::Model(PlanModelError::Admission(original)) => pending(
                     fsl_eval::simulation::model::PendingPackageForm::Model(original),
+                    &ctx,
                 ),
                 PlanExecutionError::Model(PlanModelError::PopulationOutOfBound {
                     population,
@@ -749,7 +754,7 @@ pub(super) fn run_package(
                 ))
                 | PlanExecutionError::Search(PlanAdapterError::Search(
                     PlanSearchError::PackageInput(original),
-                )) => pending(*original),
+                )) => pending(*original, &ctx),
                 PlanExecutionError::Search(PlanAdapterError::Search(
                     PlanSearchError::PackagePolicy(original),
                 )) => super::package_run::clause_form_not_read(&ctx, *original),
@@ -879,6 +884,9 @@ fn run_hybrid_plan(
             code,
             pointer,
         } => refusal(&pointer, "invalid-result", format!("{code}: {pointer}")),
+        fsl_analyze::hybrid_plan_adapter::HybridPlanExecutionFailure::Stopped(stop) => {
+            super::package_run::route_stop(&ctx, stop)
+        }
     })?;
     match execution {
         fsl_analyze::hybrid_plan_adapter::HybridPlanExecution::Unsupported { reason } => {
@@ -996,6 +1004,9 @@ fn source_failure(
                 }
                 _ => method_failure("a conflicting identity was not an admission refusal"),
             };
+        }
+        PlanReaderError::Policy(_) | PlanReaderError::Stopped(_) => {
+            return method_failure("a stopped or policy-rejected plan reader reached source mapping")
         }
     };
     let broken = || RunCause::SynthesisRequest {
@@ -1268,7 +1279,7 @@ fn render<'a, T: fsl_eval::value::PlanTerms<'a>>(
                 operation: operation.name().to_owned(),
                 arguments,
                 delay,
-                receiver: step.receiver().map(rendered_argument).transpose().map_err(PlanRenderError::Run)?,
+                receiver: step.receiver().map(rendered_argument).transpose()?,
                 outcome_ordinal: step.outcome_ordinal(),
             })
         })

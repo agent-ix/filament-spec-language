@@ -906,7 +906,7 @@ fn execute_clause(
             &fsl_replay::spine::PackageSampledRequest {
                 package: bare,
                 sources,
-                ledger,
+                ledger: ledger.as_ref(),
                 evaluator: bare.into(),
                 progress_capacity: work.progress_capacity,
                 name,
@@ -935,7 +935,7 @@ fn execute_clause(
                 accounting: work.accounting,
                 trace,
                 over,
-                ledger,
+                ledger: ledger.as_ref(),
                 emit: fsl_replay::spine::PackageEmissionLimits::default().emit(),
                 cancel,
             })
@@ -2234,24 +2234,27 @@ fn execute_inner(
                 "prepared requirement settlement needs the run registry",
             )
         })?;
-        Some(settle_value_call(ValueCall {
-            bare: &bare,
-            bytes: &package_bytes,
-            dependencies: &dependencies,
-            identities: &identities,
-            packages: &packages,
-            function: &call.function,
-            requirements,
-            settle,
-            certification,
-            limits: item_limits,
-            budget,
-            read_limits,
-            definition_catalog: &definition_catalog,
-            bounds: route_ctx.bounds(),
-            storage: route_ctx.builder(),
-            cancel: execution_cancel,
-        })?)
+        Some(settle_value_call(
+            ValueCall {
+                bare: &bare,
+                bytes: &package_bytes,
+                dependencies: &dependencies,
+                identities: &identities,
+                packages: &packages,
+                function: &call.function,
+                requirements,
+                settle,
+                certification,
+                limits: item_limits,
+                budget,
+                read_limits,
+                definition_catalog: &definition_catalog,
+                bounds: route_ctx.bounds(),
+                storage: route_ctx.builder(),
+                cancel: execution_cancel,
+            },
+            &route_ctx,
+        )?)
     } else {
         None
     };
@@ -2305,6 +2308,7 @@ fn settle_value_call(
         storage,
         cancel,
     }: ValueCall<'_>,
+    context: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<fsl_analyze::analyze::document::SettledRun> {
     use fsl_analyze::analyze::document::{PackageRun, SubjectSelection};
     let identity_limits = filament_semantic_value::identity_limits::IdentityLimits {
@@ -2324,13 +2328,14 @@ fn settle_value_call(
         settle.cancel,
     )
     .map_err(|_| RunCause::AnalyzeFault)?;
-    let resolved = super::settle::resolve_held_claims_in(&graph, requirements)?;
+    let resolved = super::settle::resolve_held_claims_in(&graph, requirements, context)?;
     let super::settle::ValueCallItems { items, selections } = super::settle::value_call_items(
         bare,
         &mut graph,
         function,
         resolved.as_ref(),
         requirements,
+        context,
     )?;
     let documents = fsl_semantics::model::observation::DocumentProvision::new();
     let subject = SubjectSelection::default_over(&documents);

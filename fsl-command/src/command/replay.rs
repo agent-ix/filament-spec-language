@@ -76,15 +76,13 @@ impl ReplayFailure {
             self.refusal,
             ReplayRefusal::NativeExpansion(ref stop)
                 if matches!(stop.kernel_stop(), Some(filament_exact::Stop::Cancelled { .. }))
-        )
-            && matches!(
-                self.outcome
-                    .diagnostics()
-                    .first()
-                    .and_then(OutcomeDiagnostic::locus),
-                Some(OutcomeLocus::Input { .. })
-            )
-        {
+        ) && matches!(
+            self.outcome
+                .diagnostics()
+                .first()
+                .and_then(OutcomeDiagnostic::locus),
+            Some(OutcomeLocus::Input { .. })
+        ) {
             return OutcomeDocument::new(
                 fsl_replay::Operation::Replay,
                 None,
@@ -264,11 +262,11 @@ pub(super) fn run_bytes(
     poll()?;
     let Object(envelope): Object<wire::Envelope<'_>> = serde_json::from_slice(bytes)?;
     let limits = fsl_replay::ReplayLimits::default().with_input_bytes(caller.replay_input_bytes());
-    let bounds = fsl_replay_spine::route::route_bounds(caller.value, cancel);
-    let context = fsl_replay_spine::route::route_ctx(
-        &bounds,
-        filament_eval::StorageLimits::default(),
-    );
+    let mut value_limits = fsl_replay_base::limits::default_value_limits();
+    caller.apply_to_replay(&mut std::collections::BTreeMap::new(), &mut value_limits);
+    let bounds = fsl_replay_spine::route::route_bounds(value_limits, cancel);
+    let context =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let mut intake =
         intake_with_bytes(directory, FileCounts::default(), dependent_bytes)?.with_cancel(cancel);
     let mut files = 0_usize;
@@ -325,7 +323,7 @@ pub(super) fn run_bytes(
             RunCause::ReplayRequest(defect)
         }
         crate::replay_request::ReplayRequestReadError::Stopped(stop) => {
-            super::bare_stop(stop)
+            super::ctx_stop(&context, stop)
         }
         crate::replay_request::ReplayRequestReadError::Provided(cause) => cause,
     })?;
@@ -343,16 +341,15 @@ pub(super) fn run_bytes(
     ));
     match result {
         Ok(result) => {
-            let row =
-                replay_result_function_json(
-                    &result,
-                    Some(&mut output_owner),
-                    &super::output::wire_limits(),
-                )
-                .map_err(|error| RunCause::ReplayOutput {
-                    row_position: 0,
-                    error: Box::pin(error),
-                })?;
+            let row = replay_result_function_json(
+                &result,
+                Some(&mut output_owner),
+                &super::output::wire_limits(),
+            )
+            .map_err(|error| RunCause::ReplayOutput {
+                row_position: 0,
+                error: Box::pin(error),
+            })?;
             let row: Value = serde_json::from_str(&row).map_err(RunCause::Output)?;
             let outcome = fsl_replay::OutcomeDocument::from_replay_with_row(&result, row.clone());
             let published = RunResult {

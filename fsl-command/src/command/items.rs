@@ -103,10 +103,9 @@ pub(super) fn run_bytes(
         fsl_replay_base::limits::default_value_limits(),
         settle.cancel,
     );
-    let route_ctx = fsl_replay_spine::route::route_ctx(
-        &bounds,
-        filament_eval::StorageLimits::default(),
-    );
+    let route_ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let route_exec = fsl_replay_spine::route::route_exec(&bounds);
     let observation_keys = items
         .get("observations")
         .and_then(Value::as_object)
@@ -594,9 +593,12 @@ pub(super) fn run_bytes(
                         });
                 }
                 let clause_selection = match batch_selection.as_ref() {
-                    fsl_replay::spine::ProgramBatchSelection::Clause(request) => {
-                        Some(request.selection.clone())
-                    }
+                    fsl_replay::spine::ProgramBatchSelection::Clause(request) => Some(
+                        request
+                            .selection
+                            .checked_copy(route_ctx.bounds(), route_ctx.builder())
+                            .map_err(|stop| super::ctx_stop(&route_ctx, stop))?,
+                    ),
                     _ => None,
                 };
                 let clause_output_owner = match batch_selection.as_ref() {
@@ -642,37 +644,53 @@ pub(super) fn run_bytes(
             // FR-651: the one compile's refusal is the whole request's,
             // at its refusing stage, as a single run reports it.
             // A stop of the shared compile is the whole request's stop.
-            fsl_replay::spine::ProgramBatchRefusal::Compile(report) => match report.disposition {
-                fsl_replay::spine::ClauseDisposition::ArgumentRefusal(refusal)
-                    if matches!(
-                        *refusal,
-                        fsl_replay::spine::RunRefusal::Cancelled(_)
-                            | fsl_replay::spine::RunRefusal::Stopped(_)
-                    ) =>
-                {
-                    RunCause::SpineRun(refusal)
+            fsl_replay::spine::ProgramBatchRefusal::Compile(mut report) => {
+                use fsl_replay::spine::{ClauseDisposition, RunRefusal};
+                if let ClauseDisposition::ArgumentRefusal(refusal) = &report.disposition {
+                    return match refusal.as_ref() {
+                        RunRefusal::Cancelled(cause) => RunCause::SpineRun(Box::new(
+                            RunRefusal::Cancelled(*cause),
+                        )),
+                        RunRefusal::Stopped(record) => {
+                            RunCause::SpineRun(Box::new(RunRefusal::Stopped(record.clone())))
+                        }
+                        _ => RunCause::ItemsFault,
+                    };
                 }
-                fsl_replay::spine::ClauseDisposition::ArgumentRefusal(_) => RunCause::ItemsFault,
-                fsl_replay::spine::ClauseDisposition::Compile(_) => report
-                    .disposition
-                    .into_compile_refusal()
-                    .map_or(RunCause::ItemsFault, |refusal| {
-                        located_compile_refusal(refusal, admitted_sources, batch_source)
-                    }),
-                fsl_replay::spine::ClauseDisposition::EvaluateFault(_) => report
-                    .disposition
-                    .into_evaluation_fault()
-                    .map_or(RunCause::ItemsFault, |fault| {
-                        RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(fault)))
-                    }),
-                _ => RunCause::ItemsFault,
-            },
+                let taken_disposition = || {
+                    ClauseDisposition::EvaluateFault(
+                        filament_semantic_value::catalog::InternalFault::new(
+                            "command",
+                            "taken-batch-disposition",
+                        ),
+                    )
+                };
+                if matches!(&report.disposition, ClauseDisposition::Compile(_)) {
+                    let disposition =
+                        std::mem::replace(&mut report.disposition, taken_disposition());
+                    return disposition.into_compile_refusal().map_or(
+                        RunCause::ItemsFault,
+                        |refusal| located_compile_refusal(refusal, admitted_sources, batch_source),
+                    );
+                }
+                if matches!(&report.disposition, ClauseDisposition::EvaluateFault(_)) {
+                    let disposition =
+                        std::mem::replace(&mut report.disposition, taken_disposition());
+                    return disposition.into_evaluation_fault().map_or(
+                        RunCause::ItemsFault,
+                        |fault| RunCause::SpineRun(Box::new(RunRefusal::Fault(fault))),
+                    );
+                }
+                RunCause::ItemsFault
+            }
         })?;
         if batch.items.len() != batch_slots.len() {
             return Err(RunCause::ItemsFault);
         }
-        for ((slot, call_output, clause_selection, clause_output_owner, clause_accounting), outcome) in
-            batch_slots.into_iter().zip(batch.items)
+        for (
+            (slot, call_output, clause_selection, clause_output_owner, clause_accounting),
+            outcome,
+        ) in batch_slots.into_iter().zip(batch.items)
         {
             let execution = match (outcome, call_output, clause_selection) {
                 (
@@ -724,6 +742,7 @@ pub(super) fn run_bytes(
                         };
                         let execution: fsl_replay::spine::CallExecution = batch_call.outcome;
                         super::output::spine_run_result_for_source(
+                            &route_exec,
                             &call_output.source,
                             &call_output.function,
                             execution.outcome,
@@ -738,7 +757,7 @@ pub(super) fn run_bytes(
                     None,
                     None,
                 ) => {
-                    use filament_contract_model::CheckedTraversalBudgetError as Budget;
+                    use filament_exact::Stop;
                     use fsl_replay::spine::ValueInvariantsBatchFailure::Funding;
                     let result = result.map_err(|failure| *failure);
                     // The table read is item work. A refusal of the program's
@@ -746,7 +765,10 @@ pub(super) fn run_bytes(
                     let item_limit = matches!(
                         &result,
                         Err(Funding(fsl_package::BareFundingFailure::Budget(
-                            Budget::Exhausted { .. } | Budget::ReadStorageExhausted { .. }
+                            Stop::ValueLimit { .. }
+                                | Stop::Physical(
+                                    filament_exact::PhysicalStop::WorkspaceLimit { .. },
+                                )
                         )))
                     );
                     let item = value_invariant_items(
@@ -1130,7 +1152,7 @@ fn value_invariant_items(
             ))
         }
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Funding(failure)) => {
-            Err(funding_cause(&failure))
+            Err(funding_cause(&failure, route_ctx))
         }
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Supply(refusal)) => {
             Err(super::settle::supply_cause(refusal))
@@ -1144,21 +1166,27 @@ fn value_invariant_items(
             )),
         ),
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Preparation(original)) => {
-            use filament_contract_model::CheckedTraversalBudgetError;
-            use fsl_package::input_preparation::InputPreparationStop;
             match original.stop() {
-                Some(InputPreparationStop::Cancelled(cause)
-                    | InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled { cause, .. })) =>
-                    Err(cancelled_cause(cause)),
+                Some(filament_exact::Stop::Cancelled { cause }) => {
+                    Err(cancelled_cause(cause))
+                }
                 _ => Err(super::analyze::preparation_cause(original)),
             }
         }
-        Err(fsl_replay::spine::ValueInvariantsBatchFailure::TimedProjection(original)) => Err(super::analyze::package_input_refusal(fsl_eval::simulation::model::PendingPackageForm::TimedProjection(original), package_id.map(|package| package.name.as_ref()).unwrap_or_default())),
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::TimedProjection(original)) => Err(
+            super::analyze::package_input_refusal(
+                fsl_eval::simulation::model::PendingPackageForm::TimedProjection(original),
+                package_id
+                    .map(|package| package.name.as_ref())
+                    .unwrap_or_default(),
+                |stop| super::ctx_stop(route_ctx, stop),
+            ),
+        ),
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::ModelInput(refusal)) => Err(
             super::settle::pending_form_cause(&refusal, "/items/selections"),
         ),
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Read(refusal)) => {
-            Err(super::settle::read_refusal_cause(&refusal))
+            Err(super::settle::read_refusal_cause(&refusal, route_ctx))
         }
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::PackageName) => {
             Err(RunCause::AnalyzeFault)
@@ -1189,51 +1217,16 @@ fn cancelled_cause(cause: filament_exact::CancelCause) -> RunCause {
 /// table (FR-940-AC-65): a denied native charge is its `i2.*` stage limit
 /// with the first unpaid charge, a cancel is the request's cancellation.
 #[implements("FR-255-AC-66")]
-fn funding_cause(failure: &fsl_package::BareFundingFailure) -> RunCause {
-    use filament_contract_model::{
-        CheckedReferenceTraversalError as Traversal, CheckedTraversalBudgetError as Budget,
-        NativeJoinChargeKind,
-    };
-    let stage_limit = |setting: fsl_foundation::Setting| RunCause::AnalyzePackage {
-        code: fsl_foundation::Code::StageLimitExceeded,
-        cause: None,
-        pointer: None,
-        message: format!("stage_limit_exceeded: {setting}: type invariant table read: {failure}"),
-    };
-    let native_join_limit = |setting, bound, actual| RunCause::NativeJoinLimit {
-        limit: Box::new(fsl_foundation::diagnostic::LimitExceeded::new(
-            setting, bound, actual,
-        )),
-        message: format!("stage_limit_exceeded: {setting}: type invariant table read: {failure}"),
-    };
+fn funding_cause(
+    failure: &fsl_package::BareFundingFailure,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
+) -> RunCause {
+    use filament_contract_model::CheckedReferenceTraversalError as Traversal;
     match failure {
-        Traversal::Budget(Budget::Cancelled { cause, .. }) => cancelled_cause(*cause),
-        Traversal::Budget(Budget::Exhausted {
-            denied,
-            bound,
-            paid,
-            ..
-        }) => {
-            let (setting, attempted_total) = match denied.kind {
-                NativeJoinChargeKind::Work => (
-                    fsl_foundation::Setting::I2WorkUnits,
-                    u128::from(paid.work).saturating_add(denied.amount),
-                ),
-                NativeJoinChargeKind::Storage => (
-                    fsl_foundation::Setting::I2NativeJoinStorage,
-                    u128::from(paid.storage).saturating_add(denied.amount),
-                ),
-            };
-            native_join_limit(setting, *bound, attempted_total)
-        }
-        Traversal::Budget(Budget::ReadStorageExhausted { .. }) => {
-            stage_limit(fsl_foundation::Setting::I2ReadStorageBytes)
-        }
-        Traversal::Allocation { .. } => RunCause::AnalyzePackage {
-            code: fsl_foundation::Code::ResourceExhausted,
-            cause: None,
-            pointer: None,
-            message: format!("resource_exhausted: type invariant table read: {failure}"),
+        Traversal::Budget(stop) => super::ctx_stop(route_ctx, stop.clone()),
+        Traversal::Allocation { requested } => RunCause::NativeConstruction {
+            requested: *requested,
+            location: None,
         },
     }
 }

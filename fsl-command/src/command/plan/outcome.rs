@@ -326,7 +326,7 @@ fn result_value(
                 .map_err(NativeRunResultError::from)?;
             let mut value = super::super::RunError::new(
                 fsl_replay::Operation::Analyze,
-                super::super::analyze::package_run_cause(*failure, package),
+                super::super::analyze::package_run_cause(*failure, package, exec),
                 crate::Sources::default(),
             )
             .value()

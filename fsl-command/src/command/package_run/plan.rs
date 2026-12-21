@@ -81,9 +81,12 @@ pub(super) fn prepare(
         .file(file, intake.remaining)
         .map_err(|error| super::super::plan::input_error(error, "/document"))?;
     let document = fsl_package::read_verification_plan(&core.package, &bytes).map_err(|error| {
-        plan_refusal(fsl_foundation::diagnostic::StageFailure::Refused(
-            fsl_analyze::plan::PlanRefusal::Reader(error),
-        ))
+        plan_refusal(
+            fsl_foundation::diagnostic::StageFailure::Refused(
+                fsl_analyze::plan::PlanRefusal::Reader(error),
+            ),
+            |stop| intake.stop(stop),
+        )
     })?;
     super::super::plan::select(
         std::slice::from_ref(&document),
@@ -142,6 +145,9 @@ pub(super) fn execute(
     work: Work,
     settle: &super::super::settle::Settle<'_>,
 ) -> Result<RunResult> {
+    let bounds = super::route_bounds(limits.value, settle.cancel);
+    let ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let model = PackageModelInput::of_item_inputs_cancellable(
         bare,
         None,
@@ -150,7 +156,11 @@ pub(super) fn execute(
         limits.subject.normalization,
         &mut budget,
     )
-    .map_err(|error| super::super::analyze::package_input_refusal(error, bare.package().name()))?
+    .map_err(|error| {
+        super::super::analyze::package_input_refusal(error, bare.package().name(), |stop| {
+            super::route_stop(&ctx, stop)
+        })
+    })?
     .with_reference_budget(
         std::sync::Arc::new(std::sync::Mutex::new(budget)),
         filament_semantic_value::identity_limits::IdentityLimits {
@@ -174,7 +184,9 @@ pub(super) fn execute(
         &limits,
         settle.cancel,
     )
-    .map_err(super::super::plan::plan_refusal)?;
+    .map_err(|failure| {
+        super::super::plan::plan_refusal(failure, |stop| super::route_stop(&ctx, stop))
+    })?;
     let inputs = PlanInputs {
         backend: work.named.backend,
         backend_options: work.named.options,

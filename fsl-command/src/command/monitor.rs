@@ -948,7 +948,6 @@ fn drive(
         dependent_bytes,
     )?
     .with_cancel(cancel);
-    let exec = intake.exec();
     let program = intake.source(&request.program.source, "program.source")?;
     require_native_header(program.source())?;
     let compile = wire::CompileRequest {
@@ -1012,6 +1011,16 @@ fn drive(
             }
             // A missing integer-division selection refuses during compilation;
             // defer reading observations until that stage has succeeded.
+            // Keep the reader's route limits and storage while allowing
+            // `read_inputs` to borrow the intake mutably for its decoded data.
+            let exec_bounds = intake.bounds().clone();
+            let exec = fsl_foundation::exec::Exec::route_root(
+                &exec_bounds,
+                fsl_foundation::exec::StorageOwner::new(
+                    intake.storage().clone(),
+                    fsl_replay_spine::route::BUILDER_BYTES_SETTING,
+                ),
+            );
             let inputs = read_inputs(
                 intake,
                 request,
@@ -1020,6 +1029,7 @@ fn drive(
                 &mut target_preparer,
                 &exec,
             )?;
+            drop(exec);
             let records: Box<dyn Iterator<Item = Result<Vec<u8>>> + '_> = match source {
                 Records::Batch => {
                     Box::new(file_lines(intake, records_file.as_deref())?.into_iter())

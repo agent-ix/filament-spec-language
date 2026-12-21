@@ -298,6 +298,7 @@ pub(super) fn model_input_error(
             error,
         )))
     };
+    let route_stop = |stop| super::stop_cause(stop, |stop| exec.route().stop_record(stop));
     let catalog = filament_semantic_value::catalog::CatalogCoded::catalog_code(&original);
     match original {
         E::Fault(original) => {
@@ -321,9 +322,12 @@ pub(super) fn model_input_error(
                 original => super::analyze::package_input_refusal(
                     PendingPackageForm::World(Box::new(original)),
                     node.package(),
+                    &route_stop,
                 ),
             },
-            original => super::analyze::package_input_refusal(original, node.package()),
+            original => {
+                super::analyze::package_input_refusal(original, node.package(), &route_stop)
+            }
         },
         E::PackageProjection { node, failure } => match *failure {
             fsl_package::BareUseProjectionRefusal::Use(original) => {
@@ -333,6 +337,7 @@ pub(super) fn model_input_error(
                 super::analyze::package_input_refusal(
                     PendingPackageForm::World(Box::new(original)),
                     node.package(),
+                    &route_stop,
                 )
             }
         },
@@ -349,11 +354,13 @@ pub(super) fn model_input_error(
                     refusal: Box::new(refusal),
                 },
                 node.package(),
+                exec,
             ),
             PendingClauseForm::Read(fsl_package::BareClauseRefusal::Selection(original)) => {
                 super::analyze::package_input_refusal(
                     PendingPackageForm::World(Box::new(original)),
                     node.package(),
+                    &route_stop,
                 )
             }
             PendingClauseForm::Read(fsl_package::BareClauseRefusal::Pending {
@@ -367,6 +374,7 @@ pub(super) fn model_input_error(
                     note: None,
                 })),
                 node.package(),
+                exec,
             ),
             PendingClauseForm::Read(fsl_package::BareClauseRefusal::Stopped(stop)) => {
                 super::stop_cause(stop, |stop| exec.route().stop_record(stop))

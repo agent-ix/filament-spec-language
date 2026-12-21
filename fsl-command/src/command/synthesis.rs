@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-754: bounded candidate enumeration for value synthesis.
 
-use filament_exact::{Integer, IntegerInterval, NodeKey, Stop, Value as ExactValue, ValueType};
+use filament_exact::{
+    Integer, IntegerArithmetic, IntegerInterval, NodeKey, Outcome, Stop, Value as ExactValue,
+    ValueType,
+};
 use filament_semantic_value::{declaration::TypeEnvironment, enumeration::EnumMemberIndex};
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::ModelKeyExpansionError;
@@ -418,32 +421,77 @@ pub(super) trait CandidateEvaluator {
     fn objective(&mut self, candidate: &ExactValue) -> Result<ExactValue, Halt>;
 }
 
-/// The domain values in ascending order.
-fn ascending(domain: &IntegerInterval) -> impl Iterator<Item = ExactValue> {
-    let upper = domain.upper().clone();
-    std::iter::successors(Some(domain.lower().clone()), |value| {
-        Some(value.add(&Integer::one()))
-    })
-    .take_while(move |value| *value <= upper)
-    .map(ExactValue::Integer)
-}
-
-/// The domain values in descending order.
-fn descending(domain: &IntegerInterval) -> impl Iterator<Item = ExactValue> {
-    let lower = domain.lower().clone();
-    std::iter::successors(Some(domain.upper().clone()), |value| {
-        Some(value.sub(&Integer::one()))
-    })
-    .take_while(move |value| *value >= lower)
-    .map(ExactValue::Integer)
-}
-
 /// Visit `order` and evaluate each value once, stopping at the first value the
 /// caller's native checked-expression path accepts. `spent` is the work already
 /// consumed before the first candidate. Limits stop before the next candidate
 /// is evaluated.
 type Candidate = Result<(ExactValue, Option<Integer>), Halt>;
 type CandidateOrder<'a> = Box<dyn Iterator<Item = Candidate> + 'a>;
+
+/// Enumerate one finite integer interval in either direction under the active
+/// synthesis context. Each arithmetic step and retained candidate copy uses
+/// that route's bounds and storage budget.
+fn integer_order<'a>(
+    domain: &IntegerInterval,
+    descending: bool,
+    context: &'a RefCell<EvalContext<'_>>,
+) -> Result<CandidateOrder<'a>, Halt> {
+    let (mut current, end) = {
+        let route = context.borrow();
+        let (first, end) = if descending {
+            (domain.upper(), domain.lower())
+        } else {
+            (domain.lower(), domain.upper())
+        };
+        (
+            first
+                .checked_copy(route.bounds(), route.builder())
+                .map_err(|stop| halt(&route, stop, None))?,
+            end.checked_copy(route.bounds(), route.builder())
+                .map_err(|stop| halt(&route, stop, None))?,
+        )
+    };
+    let mut pending_stop = None;
+    let mut finished = false;
+    Ok(Box::new(std::iter::from_fn(move || {
+        if let Some(stop) = pending_stop.take() {
+            finished = true;
+            return Some(Err(stop));
+        }
+        if finished {
+            return None;
+        }
+        let at_end = current == end;
+        let route = context.borrow();
+        let candidate = current
+            .checked_copy(route.bounds(), route.builder())
+            .map(ExactValue::Integer)
+            .map_err(|stop| halt(&route, stop, None));
+        if at_end {
+            finished = true;
+        } else if candidate.is_ok() {
+            let operation = if descending {
+                IntegerArithmetic::Subtract(&current, &Integer::one())
+            } else {
+                IntegerArithmetic::Add(&current, &Integer::one())
+            };
+            match filament_exact::evaluate_integer_arithmetic(
+                operation,
+                None,
+                route.bounds(),
+                route.builder(),
+            ) {
+                Outcome::Completed(next) => current = next,
+                Outcome::Stopped(stop) => {
+                    pending_stop = Some(halt(&route, stop, None));
+                }
+            }
+        } else {
+            finished = true;
+        }
+        Some(candidate.map(|candidate| (candidate, None)))
+    })))
+}
 
 fn search_domain(
     mut order: impl Iterator<Item = Candidate>,
@@ -600,11 +648,9 @@ impl<'a> ValueRun<'a, '_> {
                 Some(objective)
                     if objective.is_candidate && objective.direction == Direction::Maximize =>
                 {
-                    Ok(Box::new(
-                        descending(interval).map(|value| Ok((value, None))),
-                    ))
+                    integer_order(interval, true, self.ctx)
                 }
-                _ => Ok(Box::new(ascending(interval).map(|value| Ok((value, None))))),
+                _ => integer_order(interval, false, self.ctx),
             };
         }
         if !matches!(self.domain, ValueType::Composite(_)) {
@@ -776,22 +822,32 @@ fn run_value_synthesis(
         None => None,
     };
     if let (Some(objective), Some(key)) = (&run.objective, searched_objective) {
+        let context = run.ctx.borrow();
+        let value = match integer_value(key, &context) {
+            Ok(value) => value,
+            Err(Halt::Stop(cause)) => return Ok(unchecked(document, cause)),
+            Err(Halt::Refuse(cause)) => return Err(*cause),
+        };
         document = document.with_objective(serde_json::json!({
             "direction": objective.direction.as_str(),
             "expression": objective.text,
-            "value": integer_value(key),
+            "value": value,
         }));
     }
     if let Some(cause) = limits.cancellation() {
         return Ok(unchecked(document, cause));
     }
-    let checked = check_candidate(checker, &value, searched_objective);
+    let checked = {
+        let context = run.ctx.borrow();
+        check_candidate(checker, &value, searched_objective, &context)
+    };
     if let Some(cause) = limits.cancellation() {
         return Ok(unchecked(document, cause));
     }
     let verdict = match checked {
         Ok(verdict) => verdict,
-        Err(cause) => return Ok(unchecked(document, cause)),
+        Err(Halt::Stop(cause)) => return Ok(unchecked(document, cause)),
+        Err(Halt::Refuse(cause)) => return Err(*cause),
     };
     match verdict {
         Verdict::Agrees => {
@@ -825,17 +881,18 @@ fn check_candidate(
     checker: &mut impl CandidateEvaluator,
     candidate: &ExactValue,
     searched_objective: Option<&Integer>,
-) -> Result<Verdict, StopCause> {
+    context: &EvalContext<'_>,
+) -> Result<Verdict, Halt> {
     let defined = |evaluated: Result<filament_exact::Value, Halt>| match evaluated {
         Ok(value) => Ok(Ok(value)),
-        Err(Halt::Stop(cause)) => Err(cause),
+        Err(Halt::Stop(cause)) => Err(Halt::Stop(cause)),
         Err(Halt::Refuse(refusal)) => Ok(Err(refusal)),
     };
     let block = defined(checker.block(candidate))?;
     let objective = searched_objective
         .map(|_| defined(checker.objective(candidate)))
         .transpose()?;
-    let holds = matches!(block, Ok(filament_exact::Value::Boolean(true)));
+    let holds = matches!(&block, Ok(filament_exact::Value::Boolean(true)));
     let same_objective = match (searched_objective, &objective) {
         (None, _) => true,
         (Some(searched), Some(Ok(filament_exact::Value::Integer(checked)))) => searched == checked,
@@ -845,26 +902,34 @@ fn check_candidate(
         return Ok(Verdict::Agrees);
     }
     let seen = |evaluated: &Result<filament_exact::Value, Box<super::RunCause>>| match evaluated {
-        Ok(filament_exact::Value::Integer(value)) => integer_value(value),
-        Ok(filament_exact::Value::Boolean(holds)) => serde_json::json!(holds),
-        Ok(other) => serde_json::json!({"value": format!("{other:?}")}),
-        Err(fault) => serde_json::json!({"undefined": fault.to_string()}),
+        Ok(filament_exact::Value::Integer(value)) => integer_value(value, context),
+        Ok(filament_exact::Value::Boolean(holds)) => Ok(serde_json::json!(holds)),
+        Ok(other) => Ok(serde_json::json!({"value": format!("{other:?}")})),
+        Err(fault) => Ok(serde_json::json!({"undefined": fault.to_string()})),
     };
+    let searched = searched_objective
+        .map(|value| integer_value(value, context))
+        .transpose()?;
+    let block = seen(&block)?;
+    let objective = objective.as_ref().map(seen).transpose()?;
     Ok(Verdict::Disagrees(serde_json::json!({
         "kind": "checker-disagrees",
         "search": {
             "satisfies": true,
-            "objective": searched_objective.map(integer_value),
+            "objective": searched,
         },
         "checker": {
-            "satisfies": seen(&block),
-            "objective": objective.as_ref().map(seen),
+            "satisfies": block,
+            "objective": objective,
         },
     })))
 }
 
-fn integer_value(value: &Integer) -> Value {
-    serde_json::json!({"type": "integer", "value": value.to_string()})
+fn integer_value(value: &Integer, context: &EvalContext<'_>) -> Result<Value, Halt> {
+    let text = value
+        .to_decimal_text(context.bounds(), context.builder())
+        .map_err(|stop| halt(context, stop, None))?;
+    Ok(serde_json::json!({"type": "integer", "value": text.as_str()}))
 }
 
 /// The evaluator itself failed on a checked synthesis expression.
@@ -936,7 +1001,7 @@ impl Requested {
             &early,
             "/request/synthesis",
             ctx.bounds(),
-            ctx.storage().budget(),
+            ctx.builder(),
         )
         .map_err(|error| match error {
             super::plan_request::PlanRequestReadError::Refused(refusal) => {
@@ -1132,9 +1197,7 @@ pub(super) fn run_bytes(
     )
     .map_err(|error| match error {
         crate::package_inputs::Error::Producer(producer) => match *producer {
-            fsl_replay::ReplayRefusal::Cancelled(cause) => {
-                super::RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(cause)))
-            }
+            fsl_replay::ReplayRefusal::Stopped(stop) => super::ctx_stop(&ctx, stop),
             fsl_replay::ReplayRefusal::Recompile { refusal, .. } => {
                 super::spine_run_failure(&source, library_sources.iter(), *refusal)
             }
@@ -1153,7 +1216,7 @@ pub(super) fn run_bytes(
         admit(RunRoute::ValueSynthesis, overrides)?;
     }
     let model_documents = super::package_input_from_selected_models(
-        intake.parser_context(),
+        &intake,
         &request.models,
         &model_sources,
     )?;
@@ -1232,14 +1295,19 @@ pub(super) fn run_bytes(
         })
         .ok_or_else(|| missing_name("the declaration is not a checked synthesis"))?;
     if checked.plan().is_some() {
-        let wire = fsl_package_base::wire_id::WireGraph::read_package_bytes(
+        let wire = fsl_package_base::wire_id::WireGraph::read_package_bytes_bounded(
             compiled.emitted.package().bytes(),
+            ctx.bounds(),
+            ctx.builder(),
         )
-        .map_err(|_| {
-            refused(
+        .map_err(|error| match error {
+            fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
+                super::ctx_stop(&ctx, stop)
+            }
+            fsl_package_base::wire_id::BoundedWireGraphError::Graph(_) => refused(
                 "/request/synthesis",
                 "the emitted hybrid package has no wire graph",
-            )
+            ),
         })?;
         let selected_name = claim.name.as_ref();
         let synthesis_node = graph
@@ -1316,7 +1384,7 @@ pub(super) fn run_bytes(
                 format!("package admission: {failure:?}"),
             )
         })?;
-    let (check_world, check_projected) = read_value_synthesis(&bare, &claim.declaration)?;
+    let (check_world, check_projected) = read_value_synthesis(&bare, &claim.declaration, &ctx)?;
     let objective = ObjectiveSpec::read(&check_projected)?;
     // The search and the independent check are each a route root over the
     // request's value limits and the run's cancellation handle.
@@ -1372,10 +1440,16 @@ impl SourceEvaluator<'_, '_> {
         body: &filament_checked::CheckedBody,
         candidate: &ExactValue,
     ) -> Result<ExactValue, Halt> {
+        let candidate = {
+            let context = self.ctx.borrow();
+            candidate
+                .checked_copy(context.bounds(), context.builder())
+                .map_err(|stop| halt(&context, stop, None))?
+        };
         let evaluation = fsl_eval::value::evaluate_protocol_slot(
             self.package,
             body,
-            vec![Some(candidate.clone())],
+            vec![Some(candidate)],
             &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
             &mut self.ctx.borrow_mut(),
         )
@@ -1476,7 +1550,6 @@ fn run_package_synthesis(
             &mut intake,
             overrides,
             cancel,
-            &mut ctx,
             #[cfg(feature = "test-support")]
             plan_fault,
         )?;
@@ -1497,8 +1570,10 @@ fn run_package_synthesis(
         overrides,
     )?
     .value;
-    let (world, projected) = read_value_synthesis(&bare, &claim.declaration)?;
-    let (check_world, check_projected) = read_value_synthesis(&bare, &claim.declaration)?;
+    let value_bounds = fsl_replay_spine::route::route_bounds(value, cancel);
+    let ctx = route_ctx(&value_bounds);
+    let (world, projected) = read_value_synthesis(&bare, &claim.declaration, &ctx)?;
+    let (check_world, check_projected) = read_value_synthesis(&bare, &claim.declaration, &ctx)?;
     let package_name = admitted.package.name().to_owned();
     let node = serde_json::to_value(&claim.declaration).map_err(super::RunCause::Output)?;
     let objective = ObjectiveSpec::read(&projected)?;
@@ -1547,21 +1622,26 @@ fn run_package_synthesis(
 fn read_value_synthesis(
     bare: &fsl_package::BarePackage<'_>,
     declaration: &filament_contract_model::CheckedNodeId,
+    ctx: &EvalContext<'_>,
 ) -> super::Result<(
     fsl_package::BareWorld,
     fsl_package::BareSynthesis<ValueType>,
 )> {
     let projected = bare
-        .project_value_synthesis(declaration)
-        .map_err(|failure| {
-            refused(
+        .project_value_synthesis(declaration, ctx.bounds(), ctx.builder())
+        .map_err(|failure| match failure.stop().cloned() {
+            Some(stop) => super::ctx_stop(ctx, stop),
+            None => refused(
                 "/request/synthesis",
                 format!("checked synthesis read: {failure:?}"),
-            )
+            ),
         })?;
     let world = bare
-        .world()
-        .map_err(|failure| refused("/request/synthesis", format!("package world: {failure:?}")))?;
+        .world(ctx.bounds(), ctx.builder())
+        .map_err(|failure| match failure.stop().cloned() {
+            Some(stop) => super::ctx_stop(ctx, stop),
+            None => refused("/request/synthesis", format!("package world: {failure:?}")),
+        })?;
     Ok((world, projected))
 }
 
@@ -1580,7 +1660,12 @@ impl PackageEvaluator<'_, '_> {
     ) -> Result<ExactValue, Halt> {
         let slot = self.projected.candidate_slot();
         let mut frame = vec![None; expression.frame_slots().max(slot.saturating_add(1))];
-        frame[slot] = Some(candidate.clone());
+        frame[slot] = Some({
+            let context = self.ctx.borrow();
+            candidate
+                .checked_copy(context.bounds(), context.builder())
+                .map_err(|stop| halt(&context, stop, None))?
+        });
         let evaluation = fsl_eval::bare::evaluate_bare_expression(
             self.world,
             expression,
@@ -1970,7 +2055,10 @@ mod tests {
         limits: SearchLimits,
         satisfies: impl FnMut(&ExactValue) -> Result<bool, Halt>,
     ) -> SearchResult {
-        let order = ascending(&digit_domain()).map(|value| Ok((value, None)));
+        let fixture = FixtureContext::new();
+        let context = RefCell::new(route_ctx(fixture.bounds()));
+        let order = integer_order(&digit_domain(), false, &context)
+            .expect("the bounded digit interval copies");
         search_domain(order, limits, 0, satisfies).expect("the search is not refused")
     }
 

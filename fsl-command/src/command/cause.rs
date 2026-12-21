@@ -347,7 +347,7 @@ impl RunCause {
 impl RunError {
     #[implements("FR-286-AC-43", "FR-1012-AC-19")]
     pub(super) fn native_refusal_document(&self) -> fsl_replay::OutcomeDocument {
-        use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus};
+        use fsl_replay::{OutcomeDiagnostic, OutcomeDocument};
 
         let operation = self.operation;
         match &self.cause {
@@ -402,16 +402,37 @@ impl RunError {
                 ])
             }
             RunCause::PlanEncoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(limit)) => {
+                let locus = match limit.locus().map(super::outcome_locus).transpose() {
+                    Ok(locus) => locus,
+                    Err(RunCause::SpineRun(refusal)) => {
+                        return OutcomeDocument::from_run_refusal(operation, &refusal);
+                    }
+                    Err(RunCause::NativeConstruction { requested, location }) => {
+                        return OutcomeDocument::native_allocation(
+                            operation,
+                            requested,
+                            location.as_ref(),
+                        );
+                    }
+                    Err(cause) => {
+                        return OutcomeDocument::new(
+                            operation,
+                            None,
+                            filament_semantic_value::catalog::Category::InternalFailure,
+                        )
+                        .with_diagnostics(vec![OutcomeDiagnostic::new(
+                            Some("established-invariant-broken"),
+                            Code::RuntimeInvariant.as_str(),
+                            None,
+                            cause.to_string(),
+                        )]);
+                    }
+                };
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(
                         Some(limit.kind().catalog_cause()),
                         Code::StageLimitExceeded.as_str(),
-                        limit.locus().and_then(|locus| match locus {
-                            fsl_foundation::diagnostic::Locus::Region(region) => {
-                                Some(OutcomeLocus::of_region(region))
-                            }
-                            _ => None,
-                        }),
+                        locus,
                         self.outcome_message(),
                     )
                     .with_details(Some(package_read_limit_details(limit, None))),

@@ -9,10 +9,14 @@ use ix_trace_rs::implements;
 #[implements("FR-620-AC-21")]
 #[implements("FR-940-AC-83", "FR-254-AC-16", "FR-254-AC-17")]
 #[implements("FR-753-AC-11")]
-pub(in crate::command) fn package_run_cause(failure: PackageRunError, package: &str) -> RunCause {
+pub(in crate::command) fn package_run_cause(
+    failure: PackageRunError,
+    package: &str,
+    exec: &fsl_eval::context::EvalContext<'_>,
+) -> RunCause {
     match failure {
         PackageRunError::ModelTestPreparation(error) => {
-            crate::command::model_based_test::model_input_error(*error)
+            crate::command::model_based_test::model_input_error(*error, exec)
         }
         PackageRunError::Policy(policy) => RunCause::AnalyzeNotYetImplemented {
             member: "package",
@@ -20,14 +24,18 @@ pub(in crate::command) fn package_run_cause(failure: PackageRunError, package: &
             locus: None,
             item: None,
         },
-        PackageRunError::Input(refusal) => package_input_refusal(refusal, package),
+        PackageRunError::Input(refusal) => package_input_refusal(refusal, package, |stop| {
+            super::super::stop_cause(stop, |stop| exec.route().stop_record(stop))
+        }),
         PackageRunError::HybridOccurrenceCount(refusal) => RunCause::AnalyzePackage {
             code: fsl_foundation::Code::InvalidPackage,
             cause: Some("invalid-value".to_owned()),
             pointer: None,
             message: refusal.to_string(),
         },
-        PackageRunError::ClauseBuild { node, refusal } => package_clause_refusal(node, *refusal),
+        PackageRunError::ClauseBuild { node, refusal } => {
+            package_clause_refusal(node, *refusal, exec)
+        }
         PackageRunError::SourceOperationEffect(refusal) => RunCause::AnalyzePackage {
             code: fsl_foundation::Code::InvalidPackage,
             cause: refusal.operation_effect_cause().map(str::to_owned),
@@ -85,6 +93,7 @@ pub(super) fn admitted_forms_do_not_cover(failure: &PackageRunError) -> bool {
 pub(in crate::command) fn package_input_refusal(
     refusal: fsl_eval::simulation::model::PendingPackageForm,
     package: &str,
+    stop_cause: impl Fn(filament_exact::Stop) -> RunCause,
 ) -> RunCause {
     use fsl_eval::simulation::model::PendingPackageForm;
     let message = refusal.to_string();
@@ -94,7 +103,11 @@ pub(in crate::command) fn package_input_refusal(
             match original {
                 Plan::Input(original) => preparation_cause(original),
                 Plan::Shape(fsl_semantics::check::PackagePlanAdmissionFailure::FieldProduct(original)) => {
-                    package_input_refusal(PendingPackageForm::Model(original), package)
+                    package_input_refusal(
+                        PendingPackageForm::Model(original),
+                        package,
+                        &stop_cause,
+                    )
                 }
                 Plan::Shape(_) => RunCause::AnalyzePackage {
                     code: fsl_foundation::Code::InvalidModelBinding,
@@ -106,10 +119,18 @@ pub(in crate::command) fn package_input_refusal(
                     preparation_cause(fsl_package::input_preparation::InputPreparationFailure::Codec(original))
                 }
                 Plan::Projection(Projection::Selection(original)) => {
-                    package_input_refusal(PendingPackageForm::World(Box::new(original)), package)
+                    package_input_refusal(
+                        PendingPackageForm::World(Box::new(original)),
+                        package,
+                        &stop_cause,
+                    )
                 }
                 Plan::Projection(Projection::ForeignWorld) => {
-                    package_input_refusal(PendingPackageForm::InvalidBinding, package)
+                    package_input_refusal(
+                        PendingPackageForm::InvalidBinding,
+                        package,
+                        &stop_cause,
+                    )
                 }
                 Plan::Projection(Projection::Native(original)) => match *original {
                     fsl_foundation::budget::DiagnosticStop::Allocation { requested, .. } => {
@@ -182,6 +203,9 @@ pub(in crate::command) fn package_input_refusal(
                 Err(fsl_package::SlotSelectionFailure::Fault(fault)) => {
                     let catalog = fault.catalog_code();
                     (fsl_foundation::Code::RuntimeInvariant, catalog.cause())
+                }
+                Err(fsl_package::SlotSelectionFailure::Stopped(stop)) => {
+                    return stop_cause(stop);
                 }
                 Err(
                     fsl_package::SlotSelectionFailure::MissingNode(_)
@@ -302,6 +326,15 @@ mod tests {
     fn codec_resource_failures_are_terminal_but_missing_forms_allow_source() {
         use fsl_package::input_preparation::InputPreparationFailure;
         use fsl_package_base::wire_id::WireGraphPreparationError as Codec;
+        let cancel = filament_exact::Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_replay_base::limits::default_value_limits(),
+            &cancel,
+        );
+        let exec = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits::default(),
+        );
 
         let allocation = Vec::<u8>::new().try_reserve(usize::MAX).unwrap_err();
         for codec in [Codec::Allocation(allocation), Codec::SizeOverflow] {
@@ -315,7 +348,7 @@ mod tests {
                 cause,
                 message,
                 ..
-            } = package_run_cause(error, "test")
+            } = package_run_cause(error, "test", &exec)
             else {
                 panic!("codec failures must retain their package cause");
             };
@@ -338,9 +371,14 @@ mod tests {
     #[test]
     #[trace("FR-531-AC-69", "FR-940-AC-67")]
     fn imported_use_and_preparation_stops_never_retry_over_source() {
+        let cancel = filament_exact::Cancel::new();
         let bounds = fsl_replay_spine::route::route_bounds(
             fsl_replay_base::limits::default_value_limits(),
-            &filament_exact::Cancel::new(),
+            &cancel,
+        );
+        let exec = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits::default(),
         );
         let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1);
         let locus = NativeJoinLocus {
@@ -353,7 +391,7 @@ mod tests {
         let denial = PackageRunError::Input(PendingPackageForm::Preparation(Box::new(stop.into())));
         assert!(!admitted_forms_do_not_cover(&denial));
         assert_eq!(
-            package_run_cause(denial, "test").code().as_str(),
+            package_run_cause(denial, "test", &exec).code().as_str(),
             "stage_limit_exceeded"
         );
 
@@ -361,7 +399,8 @@ mod tests {
             fsl_package::UseSourceRefusal::SizeOverflow,
         )));
         assert!(!admitted_forms_do_not_cover(&failure));
-        let RunCause::AnalyzePackage { cause, pointer, .. } = package_run_cause(failure, "test")
+        let RunCause::AnalyzePackage { cause, pointer, .. } =
+            package_run_cause(failure, "test", &exec)
         else {
             panic!("imported consuming-use failure must retain its package cause");
         };

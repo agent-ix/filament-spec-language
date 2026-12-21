@@ -7556,7 +7556,12 @@ fn execute_lowering(
             );
         }
     };
-    let record = tl::lower(valuation, &source, &lowering)?;
+    let bounds = fsl_replay_spine::route::route_bounds(accounting, cancel);
+    let context = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits::default(),
+    );
+    let record = tl::lower(valuation, &source, &lowering, &context)?;
     poll_cancel(cancel)?;
     Ok(RunResult {
         exit_code: record.exit_code,

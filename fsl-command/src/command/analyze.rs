@@ -163,6 +163,15 @@ mod dependency_join_cause_tests {
     #[trace("FR-940-AC-76")]
     #[test]
     fn pending_package_form_message_omits_the_internal_node_identity() {
+        let cancel = filament_exact::Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_replay_base::limits::default_value_limits(),
+            &cancel,
+        );
+        let exec = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits::default(),
+        );
         let cause = package_input_refusal(
             fsl_eval::simulation::model::PendingPackageForm::Form {
                 form: fsl_package::UnreadModelForm::TimedGuardFamilies,
@@ -173,6 +182,7 @@ mod dependency_join_cause_tests {
                 },
             },
             "package",
+            |stop| super::super::ctx_stop(&exec, stop),
         );
         let message = cause.to_string();
         assert!(
@@ -704,6 +714,11 @@ fn run_package_with<R>(
         invocation,
         source_observation,
     } = *members;
+    let route_bounds = fsl_replay_spine::route::route_bounds(limits.value, cancel);
+    let route_ctx = fsl_replay_spine::route::route_ctx(
+        &route_bounds,
+        filament_eval::StorageLimits::default(),
+    );
     check_memory_using(&memory, |protocol, entries| {
         use fsl_package::AnalysisView;
         package
@@ -742,7 +757,9 @@ fn run_package_with<R>(
         visit(AnalyzeExecution {
             admitted: execution.map_settlement(|result| {
                 result
-                    .map_err(|failure| package_run_cause(failure, package.package().name()))
+                    .map_err(|failure| {
+                        package_run_cause(failure, package.package().name(), &route_ctx)
+                    })
                     .and_then(|settled| {
                         normalize_then_bind(settled, operation, &items, &documents, &request)
                             .map_err(document_cause)
@@ -779,7 +796,7 @@ fn run_package_with<R>(
         &|index| deadline.item_checkpoint(index),
         invoke,
     )
-    .map_err(|failure| package_run_cause(failure, package.package().name()))
+    .map_err(|failure| package_run_cause(failure, package.package().name(), &route_ctx))
 }
 
 /// A selected clause is distinct from an absent claim name, including when
@@ -789,6 +806,7 @@ fn run_package_with<R>(
 fn package_clause_refusal(
     node: fsl_package::CheckedNodeId,
     refusal: fsl_semantics::source::PackageClauseRefusal,
+    exec: &fsl_eval::context::EvalContext<'_>,
 ) -> RunCause {
     use fsl_semantics::source::PackageClauseRefusal;
     let message = format!("the selected package clause at {node:?} could not rebuild: {refusal:?}");
@@ -810,6 +828,12 @@ fn package_clause_refusal(
             fsl_foundation::Code::RuntimeInvariant,
             fault.catalog_code().cause(),
         ),
+        PackageClauseRefusal::Domains(fsl_semantics::family::ClassifyFailure::Stopped(stop)) => {
+            return super::ctx_stop(exec, stop);
+        }
+        PackageClauseRefusal::Stopped(stop) => {
+            return super::stop_cause(stop, |stop| exec.route().stop_record(stop));
+        }
         PackageClauseRefusal::Arena
         | PackageClauseRefusal::Shape
         | PackageClauseRefusal::ClockBinding => (
@@ -849,6 +873,16 @@ mod package_intake_tests {
         use fsl_package_base::{
             NativeJoinCause, NativeJoinFailure, NativeJoinLimits, NativeRowError,
         };
+        let cancel = filament_exact::Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_replay_base::limits::default_value_limits(),
+            &cancel,
+        );
+        let exec = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits::default(),
+        );
+        let route_stop = |stop| super::super::ctx_stop(&exec, stop);
 
         let budget = NativeJoinBudget::new(3, 7);
         let locus = NativeJoinLocus {
@@ -901,6 +935,7 @@ mod package_intake_tests {
             let cause = package_input_refusal(
                 PendingPackageForm::World(BareSelectionFailure::NativeJoin(failure).into()),
                 "test",
+                &route_stop,
             );
             assert_eq!(cause.code().as_str(), "stage_limit_exceeded");
             assert_eq!(cause.category().exit_code(), 22);
@@ -921,6 +956,16 @@ mod package_intake_tests {
     #[trace("FR-850-AC-3", "FR-940-AC-6")]
     #[test]
     fn package_input_failures_preserve_the_typed_form() {
+        let cancel = filament_exact::Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_replay_base::limits::default_value_limits(),
+            &cancel,
+        );
+        let exec = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits::default(),
+        );
+        let route_stop = |stop| super::super::ctx_stop(&exec, stop);
         let slot = || Box::new(Fault(InternalFault::new("test", "world-invariant")).into());
         let record = || AdmissionRecord {
             catalog: CatalogCode::new("invalid_model_binding", "wrong-model-selection"),
@@ -967,7 +1012,7 @@ mod package_intake_tests {
             (PendingPackageForm::Reward(slot()), "runtime_invariant"),
         ];
         for (failure, code) in failures {
-            let cause = package_input_refusal(failure, "test");
+            let cause = package_input_refusal(failure, "test", &route_stop);
             assert_eq!(cause.code().as_str(), code, "{cause:?}");
             assert!(!matches!(
                 cause,
@@ -980,6 +1025,7 @@ mod package_intake_tests {
                 ..record()
             }))),
             "test",
+            &route_stop,
         );
         assert_eq!(cause.code().as_str(), "incomplete_population");
     }
@@ -989,6 +1035,16 @@ mod package_intake_tests {
     #[trace("FR-940-AC-39")]
     #[test]
     fn timed_clause_ambiguities_keep_distinct_typed_causes() {
+        let cancel = filament_exact::Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_replay_base::limits::default_value_limits(),
+            &cancel,
+        );
+        let exec = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits::default(),
+        );
+        let route_stop = |stop| super::super::ctx_stop(&exec, stop);
         let node = || fsl_package::CheckedNodeId {
             package: "test/timed".into(),
             path: Vec::new(),
@@ -1000,6 +1056,7 @@ mod package_intake_tests {
                 count: 2,
             },
             "test/timed",
+            &route_stop,
         );
         assert!(matches!(
             precondition,
@@ -1028,6 +1085,7 @@ mod package_intake_tests {
                 count: 2,
             },
             "test/timed",
+            &route_stop,
         );
         assert!(matches!(
             postcondition,
@@ -1055,6 +1113,15 @@ mod package_intake_tests {
     #[trace("FR-850-AC-3", "FR-940-AC-6")]
     #[test]
     fn a_known_package_clause_retains_its_build_refusal() {
+        let cancel = filament_exact::Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_replay_base::limits::default_value_limits(),
+            &cancel,
+        );
+        let exec = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits::default(),
+        );
         let form = fsl_semantics::check::PackageClauseForm {
             name: "C".to_owned(),
             span: Span { start: 0, end: 0 },
@@ -1105,7 +1172,7 @@ mod package_intake_tests {
             else {
                 panic!("a selected clause keeps its builder refusal rather than becoming unknown");
             };
-            let cause = package_clause_refusal(node.clone(), refusal);
+            let cause = package_clause_refusal(node.clone(), refusal, &exec);
             assert_eq!(cause.code().as_str(), "stage_limit_exceeded");
             assert_eq!(cause.category().exit_code(), 22);
             let RunCause::AnalyzePackage { message, cause, .. } = cause else {
@@ -2707,6 +2774,11 @@ fn settle_over_admitted_package<R>(
     settle: &Settle<'_>,
     visit: &mut Option<impl FnOnce(AdmittedAnalyze<'_, RunCause>) -> R>,
 ) -> AdmittedAttempt<R> {
+    let route_bounds = fsl_replay_spine::route::route_bounds(routed.limits.value, settle.cancel);
+    let route_ctx = fsl_replay_spine::route::route_ctx(
+        &route_bounds,
+        filament_eval::StorageLimits::default(),
+    );
     over_admitted_package(
         package,
         packages,
@@ -2731,8 +2803,8 @@ fn settle_over_admitted_package<R>(
                 |admitted| {
                     let visit = visit.take().expect("the visitor runs once");
                     visit(admitted.map_settlement(|result| {
-                        let mut settled =
-                            result.map_err(|failure| package_run_cause(failure, &name))?;
+                        let mut settled = result
+                            .map_err(|failure| package_run_cause(failure, &name, &route_ctx))?;
                         settled
                             .bind_effect_decisions(
                                 routed.items.as_deref().unwrap_or_default(),
@@ -2749,7 +2821,11 @@ fn settle_over_admitted_package<R>(
                 Err(failure) if input_refusal::admitted_forms_do_not_cover(&failure) => {
                     AdmittedAttempt::Fallback(protocol_ordinals)
                 }
-                Err(failure) => AdmittedAttempt::Settled(Err(package_run_cause(failure, &name))),
+                Err(failure) => AdmittedAttempt::Settled(Err(package_run_cause(
+                    failure,
+                    &name,
+                    &route_ctx,
+                ))),
             }
         },
     )
@@ -2792,7 +2868,7 @@ pub(super) fn over_admitted_package<R>(
     };
     // The package program refuses a loop proof it cannot project as a finished
     // item, where the source settlement runs it: that request keeps the source.
-    match package_loop_proofs_unreadable(&bare, routed.items.as_deref()) {
+    match package_loop_proofs_unreadable(&bare, routed.items.as_deref(), &route_ctx) {
         Ok(true) => return AdmittedAttempt::Fallback(protocol_ordinals),
         Ok(false) => {}
         Err(cause) => return AdmittedAttempt::Settled(Err(cause)),
@@ -4063,6 +4139,7 @@ pub(super) fn native_construction_cause(
 fn package_loop_proofs_unreadable(
     bare: &fsl_package::BarePackage<'_>,
     items: Option<&[ItemSelection]>,
+    exec: &fsl_eval::context::EvalContext<'_>,
 ) -> std::result::Result<bool, RunCause> {
     use fsl_analyze::analyze::document::ItemKindSelection;
     use fsl_package::protocol_view::ControlOperation;
@@ -4140,7 +4217,11 @@ fn package_loop_proofs_unreadable(
                             let refusal = fsl_eval::simulation::model::PendingPackageForm::World(
                                 Box::new(failure),
                             );
-                            return Err(package_input_refusal(refusal, bare.package().name()));
+                            return Err(package_input_refusal(
+                                refusal,
+                                bare.package().name(),
+                                |stop| super::ctx_stop(exec, stop),
+                            ));
                         }
                     }
                 }

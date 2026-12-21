@@ -14,7 +14,7 @@ use fsl_replay::plan_certificate::{PlanStep, RetainedPlanSemanticIncomplete, Rul
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 
-use filament_exact::{Bounds, Integer, Rational, Stop, StorageBudget};
+use filament_exact::{Bounds, CancelCause, Integer, Rational, Stop, StorageBudget};
 use fsl_analyze::plan_adapter::PlanObjective;
 use fsl_analyze::plan_search::{
     CertificateOutcome, Direction, PlanLimit, PlanResult, PlanSearchLimits, PlanStatus,
@@ -381,8 +381,9 @@ fn exact_positive(
                     pointer: String::new(),
                     cause: PlanRequestCause::InvalidValue,
                 })?;
-            Rational::from_integer(&coefficient, bounds, storage)
-                .and_then(|value| value.divided_by_power_of_ten(scale, bounds, storage))
+            let denominator = Integer::power_of_ten(scale, bounds, storage)
+                .map_err(PlanRequestReadError::Stopped)?;
+            Rational::from_parts(&coefficient, &denominator, bounds, storage)
                 .map_err(PlanRequestReadError::Stopped)?
         }
         _ => {
@@ -695,13 +696,23 @@ fn cause_member(
             json!({"type": "invariant-undetermined", "invariant": invariant})
         }
         PlanStopCause::SharedFamilySemanticIncomplete(cause) => {
-            family_incomplete_member(&cause, output_owner.as_deref_mut())?
+            family_incomplete_member(
+                &cause,
+                output_owner.as_deref_mut(),
+                bounds,
+                storage,
+            )?
         }
         PlanStopCause::FamilySemanticIncomplete(cause) => {
-            family_incomplete_member(&cause, output_owner.as_deref_mut())?
+            family_incomplete_member(
+                &cause,
+                output_owner.as_deref_mut(),
+                bounds,
+                storage,
+            )?
         }
         PlanStopCause::RetainedFamilySemanticIncomplete(cause) => {
-            family_incomplete_member(cause.cause(), output_owner)?
+            family_incomplete_member(cause.cause(), output_owner, bounds, storage)?
         }
         PlanStopCause::Inconclusive(cause) => json!({"type": cause.as_str()}),
     })
@@ -712,6 +723,8 @@ fn cause_member(
 fn family_incomplete_member(
     cause: &fsl_foundation::semantic_incomplete::SemanticIncomplete,
     owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Value, fsl_analyze::plan_search::PlanSearchError<RuleStop>> {
     let owner =
         owner.ok_or(fsl_analyze::plan_search::PlanSearchError::IncompleteProjectionPending)?;
@@ -720,14 +733,18 @@ fn family_incomplete_member(
         "code": cause.code,
         "cause": cause.cause,
     });
-    if let Some(fields) = fsl_replay::incomplete_fields_json(cause, owner)? {
+    if let Some(fields) = fsl_replay::incomplete_fields_json(cause, owner, bounds, storage)? {
         value["fields"] = fields;
     }
     if let Some(index) = cause.occurrence_index {
         value["occurrence_index"] = json!(index);
     }
     if let Some(path) = cause.source_value_path() {
-        value["value_path"] = fsl_replay::runtime_value_path_json(path, Some(owner))?;
+        value["value_path"] = fsl_replay::runtime_value_path_json(
+            path,
+            Some(owner),
+            &fsl_foundation::identity_text::WireLimits::new(bounds, storage),
+        )?;
     }
     Ok(value)
 }

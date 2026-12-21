@@ -664,7 +664,7 @@ fn non_plan_declaration_form(
 #[implements("FR-1039-AC-22")]
 pub(super) fn plan_refusal(
     failure: StageFailure<PlanRefusal>,
-    stop: impl FnOnce(filament_exact::Stop) -> RunCause,
+    stop: impl Fn(filament_exact::Stop) -> RunCause,
 ) -> RunCause {
     let refusal = match failure {
         StageFailure::Fault(original) => {
@@ -682,7 +682,7 @@ pub(super) fn plan_refusal(
             format!("domain {package}::{name} has no retained declaration: domain-declaration-not-retained"),
         ),
         PlanRefusal::PackageInput { package, failure } => {
-            super::analyze::package_input_refusal(*failure, &package)
+            super::analyze::package_input_refusal(*failure, &package, stop)
         }
         PlanRefusal::InvalidMember { pointer, reason } => refuse(
             Code::InvalidRuntimeInput, &format!("/document{pointer}"), "invalid-value", reason,

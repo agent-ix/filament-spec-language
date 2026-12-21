@@ -263,7 +263,8 @@ fn trace(
     // The valuation's route root: the request's value limits over the
     // caller's cancellation handle.
     let bounds = fsl_replay_spine::route::route_bounds(run.accounting, run.cancel);
-    let mut ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     match fsl_replay::spine::run_package_valuation(&request, &mut ctx) {
         Ok(positions) => Ok(Observation::Valued(Observed {
             positions: Some(positions),

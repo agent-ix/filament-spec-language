@@ -16,8 +16,8 @@ use fsl_eval::simulation::model::{
     ModelBasedTestDiscardReason, ModelBasedTestEvidence, ModelBoundaryKind,
     ModelOperationCoverageEntry,
 };
-pub use fsl_foundation::node_wire::WireNodeId;
 use fsl_foundation::node_wire::node_key_from_json;
+pub use fsl_foundation::node_wire::WireNodeId;
 use fsl_foundation::serde_object::{omitted_not_null, required_nullable as nullable};
 use fsl_foundation::wire_format::WireFormat;
 use fsl_replay::contract_check::{ContractCounterexampleDocument, DocumentLocus};
@@ -26,6 +26,7 @@ use fsl_replay::spine::{
     RouteResult,
 };
 use ix_trace_rs::implements;
+use serde::de::IntoDeserializer;
 use serde::{Deserialize, Serialize};
 
 /// The marker of [`WireFormat::ModelBasedTestResult`].
@@ -180,9 +181,7 @@ pub struct UndefinedWhere {
     pub locus: DocumentLocus,
 }
 
-fn read_wire_node_id<'de, D: serde::Deserializer<'de>>(
-    decoder: D,
-) -> Result<WireNodeId, D::Error> {
+fn read_wire_node_id<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<WireNodeId, D::Error> {
     let value = serde_json::Value::deserialize(decoder)?;
     let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
     node_key_from_json(&value, bounds, storage)
@@ -582,8 +581,7 @@ pub struct AssignmentsCounterexample {
 }
 
 /// The retained counterexample.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Counterexample {
     /// FR-331 assignments of a value clause.
     Assignments(AssignmentsCounterexample),
@@ -591,6 +589,40 @@ pub enum Counterexample {
     Trace(TraceCounterexample),
     /// An FR-485 contract counterexample of an operation contract clause.
     Contract(ContractCounterexampleDocument),
+    /// A contract counterexample as read from a result document. The replay
+    /// document is intentionally serialize-only; retain its wire value here.
+    ContractWire(serde_json::Value),
+}
+
+impl Serialize for Counterexample {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Assignments(value) => value.serialize(serializer),
+            Self::Trace(value) => value.serialize(serializer),
+            Self::Contract(value) => value.serialize(serializer),
+            Self::ContractWire(value) => value.serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Counterexample {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if value.get("type").and_then(serde_json::Value::as_str) == Some("contract-counterexample")
+        {
+            return Ok(Self::ContractWire(value));
+        }
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Typed {
+            Assignments(AssignmentsCounterexample),
+            Trace(TraceCounterexample),
+        }
+        match Typed::deserialize(value.into_deserializer()).map_err(serde::de::Error::custom)? {
+            Typed::Assignments(value) => Ok(Self::Assignments(value)),
+            Typed::Trace(value) => Ok(Self::Trace(value)),
+        }
+    }
 }
 
 /// A member that is `null` when the exploration did not run and omitted for a

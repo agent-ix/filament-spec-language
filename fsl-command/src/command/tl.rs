@@ -273,6 +273,18 @@ fn tl_cause(error: TlLoweringError) -> RunCause {
     }
 }
 
+fn tl_cause_with_context(
+    error: TlLoweringError,
+    context: &fsl_eval::context::EvalContext<'_>,
+) -> RunCause {
+    match error {
+        TlLoweringError::Atom(fsl_replay::canonical_atom::CanonicalAtomError::Stopped(
+            stop,
+        )) => super::ctx_stop(context, stop),
+        other => tl_cause(other),
+    }
+}
+
 /// The run result document of a lowering.
 pub(super) fn document(record: TlLoweringRecord) -> TlLoweringDocument {
     TlLoweringDocument {
@@ -287,14 +299,17 @@ pub(super) fn lower(
     valuation: &TemporalValuation,
     _source: &str,
     lowering: &TlLowering,
+    context: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<TlRecord> {
     fsl_analyze::tl_adapter::lower_valuation(
         valuation,
         lowering.correspondence,
         &AtomMapping::default(),
         trace_form(lowering),
+        context.bounds(),
+        context.builder(),
     )
-    .map_err(tl_cause)
+    .map_err(|error| tl_cause_with_context(error, context))
 }
 
 /// The record of the clause a selected checked package names (FR-931 "The
@@ -311,10 +326,8 @@ pub(super) fn lower_over_package(
 
     let fault = |message: &str| RunCause::TlFault(message.to_owned());
     let bounds = fsl_replay_spine::route::route_bounds(run.accounting, run.cancel);
-    let context = fsl_replay_spine::route::route_ctx(
-        &bounds,
-        filament_eval::StorageLimits::default(),
-    );
+    let context =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     // The snapshot is read and its universes checked before the clause is
     // resolved, as the source route's request preparation orders them.
     let initial = package_observed::initial(lowering, run)?;
@@ -328,7 +341,7 @@ pub(super) fn lower_over_package(
             name: lowering.clause.clone(),
         })?;
     let view = temporal_subject(package, &row.declaration, &bounds, context.builder())
-        .map_err(super::bare_stop)?
+        .map_err(|stop| super::ctx_stop(&context, stop))?
         .map_err(|_| fault("a named clause reads as a temporal clause"))?;
     // Preserve source-route refusal order: classify the checked profile before
     // doing package observation, which may read snapshots and build a world.
@@ -338,15 +351,16 @@ pub(super) fn lower_over_package(
         .ok_or_else(|| fault("an admitted clause selects a temporal profile"))?;
     let key = view
         .declaration_key(&bounds, context.builder())
-        .map_err(super::bare_stop)?
+        .map_err(|stop| super::ctx_stop(&context, stop))?
         .ok_or_else(|| fault("an admitted clause node has a structural key"))?;
     // FR-931 "Cross-evaluation": the native valuation is read before the
     // lowering, as the source route reads it, and only a request that asks
     // for it builds the package's model world.
-    let claim = filament_semantic_value::provenance::OccurrenceKey::new(
-        key.clone(),
-        filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence),
-    );
+    let role = filament_exact::Role::construct("claim".to_owned(), &bounds, context.builder())
+        .map_err(|stop| super::ctx_stop(&context, stop))?;
+    let origin = filament_exact::Origin::construct(role, row.occurrence, &bounds, context.builder())
+        .map_err(|stop| super::ctx_stop(&context, stop))?;
+    let claim = filament_semantic_value::provenance::OccurrenceKey::new(key, origin);
     let observed =
         match package_observed::observe(bare, &claim, &key, lowering, run, initial.as_ref())? {
             package_observed::Observation::Valued(observed) => observed,
@@ -368,7 +382,7 @@ pub(super) fn lower_over_package(
             storage: context.builder(),
         },
     )
-    .map_err(tl_cause)
+    .map_err(|error| tl_cause_with_context(error, &context))
     .map(PackageLowered::Record)
 }
 

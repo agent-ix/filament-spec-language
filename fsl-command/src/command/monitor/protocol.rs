@@ -280,6 +280,11 @@ pub(super) fn run(
         observation_input_bytes: limits.clause.observation.document_bytes,
     };
     let value = limits.clause.accounting;
+    let route_bounds = fsl_replay_spine::route::route_bounds(value, cancel);
+    let route_ctx = fsl_replay_spine::route::route_ctx(
+        &route_bounds,
+        filament_eval::StorageLimits::default(),
+    );
     let routed = RoutedItems {
         population_paths: Default::default(),
         certification: None,
@@ -323,7 +328,7 @@ pub(super) fn run(
             );
             AdmittedAttempt::Settled(match streamed {
                 Ok(summary) => summary,
-                Err(failure) => Err(package_run_cause(failure, &package_name)),
+                Err(failure) => Err(package_run_cause(failure, &package_name, &route_ctx)),
             })
         },
     );
@@ -409,7 +414,7 @@ fn stream_admitted(
             (Ok(settled), None) => monitor
                 .settled_summary(settled)
                 .ok_or(RunCause::AnalyzeFault)?,
-            (Err(failure), None) => return Err(package_run_cause(failure, name)),
+            (Err(failure), None) => return Err(package_run_cause(failure, name, &ctx)),
         }
     };
     Ok(written(&summary, name, &counts))
