@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! QSL-1678: S3 checking charges a protocol only for its own control region.
+//! QSL-1678: S3 node bounds charge a protocol only for its own control region.
 //!
 //! The composed binder once proved this with a read-count ceiling over 200
-//! protocols. The checked route proves it with the `s3.nodes` and
-//! `s3.work_units` it spends: a protocol's charge is a function of that
-//! protocol alone, so the same protocol costs the same beside any neighbour
-//! and a package of `k` equal protocols costs `k` times one of them. A check
+//! protocols. The checked route proves it with `s3.nodes`: a protocol's
+//! charge is a function of that protocol alone, so the same protocol costs
+//! the same beside any neighbour and a package of `k` equal protocols costs
+//! `k` times one of them. A check
 //! that rescanned the package's other controls per protocol would make the
 //! cost of a protocol depend on its neighbours and the total grow
 //! quadratically.
@@ -107,7 +107,7 @@ fn exact(text: &str, make: Cap, kind: CheckingLimitKind) -> u64 {
     admitted
 }
 
-/// The work count is deleted: the node count is the one charge left.
+/// Node count is the bounded charge retained by the checked route.
 const KINDS: [(Cap, CheckingLimitKind); 1] = [(NODES, CheckingLimitKind::Nodes)];
 
 /// A protocol's charge does not depend on the controls of the

@@ -500,9 +500,9 @@ mod lift_tests {
             exec.bounds(),
             exec.builder(),
         )
-        .expect("a fixture declaration key");
+        .unwrap_or_else(std::panic::panic_any);
         filament_exact::EffectiveId::construct(None, original, exec.bounds(), exec.builder())
-            .expect("a fixture effective identity")
+            .unwrap_or_else(std::panic::panic_any)
     }
     use std::collections::BTreeMap;
 
@@ -583,7 +583,7 @@ mod lift_tests {
             1 => ValueType::Reference(effective_id([3])),
             2 => ValueType::Boolean,
             3 | 4 => ValueType::option(random(rng, depth - 1, bounds, storage), bounds, storage)
-                .expect("option descriptor is admitted"),
+                .unwrap_or_else(std::panic::panic_any),
             5 => ValueType::collection(
                 CollectionType::new(
                     CollectionKind::Sequence,
@@ -593,7 +593,7 @@ mod lift_tests {
                 bounds,
                 storage,
             )
-            .expect("collection descriptor is admitted"),
+            .unwrap_or_else(std::panic::panic_any),
             _ => {
                 let key = if rng.below(2) == 0 {
                     ValueType::Reference(effective_id([1]))
@@ -602,11 +602,11 @@ mod lift_tests {
                 };
                 ValueType::map(
                     MapType::new(key, random(rng, depth - 1, bounds, storage), None)
-                        .expect("a leaf key"),
+                        .unwrap_or_else(std::panic::panic_any),
                     bounds,
                     storage,
                 )
-                .expect("map descriptor is admitted")
+                .unwrap_or_else(std::panic::panic_any)
             }
         }
     }
@@ -625,12 +625,12 @@ mod lift_tests {
             let lifted = match lift(&lifting, &value_type, exec.bounds(), exec.builder()) {
                 Ok(value_type) => value_type,
                 Err(PackageInputError::Stopped(stop)) => std::panic::panic_any(stop),
-                Err(failure) => panic!("generated type lifts: {failure:?}"),
+                Err(failure) => std::panic::panic_any(failure),
             };
             let rebuilt = match recursive(&lifting, &value_type, exec.bounds(), exec.builder()) {
                 Ok(value_type) => value_type,
                 Err(PackageInputError::Stopped(stop)) => std::panic::panic_any(stop),
-                Err(failure) => panic!("generated type rebuilds: {failure:?}"),
+                Err(failure) => std::panic::panic_any(failure),
             };
             assert_eq!(
                 lifted,
@@ -654,19 +654,19 @@ mod lift_tests {
                 let mut expected = ValueType::Reference(effective_id([2]));
                 for _ in 0..100_000 {
                     value_type = ValueType::option(value_type, exec.bounds(), exec.builder())
-                        .expect("option descriptor is admitted");
+                        .unwrap_or_else(std::panic::panic_any);
                     expected = ValueType::option(expected, exec.bounds(), exec.builder())
-                        .expect("option descriptor is admitted");
+                        .unwrap_or_else(std::panic::panic_any);
                 }
                 let lifted = match lift(&lifting, &value_type, exec.bounds(), exec.builder()) {
                     Ok(value_type) => value_type,
                     Err(PackageInputError::Stopped(stop)) => std::panic::panic_any(stop),
-                    Err(failure) => panic!("deep type lifts: {failure:?}"),
+                    Err(failure) => std::panic::panic_any(failure),
                 };
                 assert_eq!(lifted, expected);
             })
-            .expect("the thread starts")
+            .unwrap_or_else(std::panic::panic_any)
             .join()
-            .expect("the lift does not overflow the stack");
+            .unwrap_or_else(std::panic::resume_unwind);
     }
 }

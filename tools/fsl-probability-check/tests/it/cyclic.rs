@@ -50,15 +50,15 @@ fn claim(model: &str, scheduler: &str, op: &str, threshold: &str, target: &str) 
     format!("{model}\nprobabilistic Likely using inf on M over (m: M::Msg) under {scheduler} on origin {{ probability {op} {threshold} [ eventually holds({target}) ] }}\n")
 }
 
-fn proof(source: &str) -> Value {
+fn proof(source: &str) -> Result<Value, filament_exact::Stop> {
     let (request, settlement) = request_with(
         source,
         SNAPSHOT,
         ExactProbLimits::default(),
         domain().as_bytes(),
     );
-    request
-        .unwrap_or_else(|| panic!("cyclic proof must retain a document: {settlement:?}\n{source}"))
+    let request = request?;
+    Ok(request.unwrap_or_else(|| panic!("cyclic proof must retain a document: {settlement:?}\n{source}")))
 }
 
 fn accepted(request: &Value, n: &str, d: &str) {
@@ -71,7 +71,7 @@ use super::bounded::replace_source;
 
 #[trace("TC-636", "FR-201-AC-23", "FR-201-AC-24", "FR-282-AC-18")]
 #[test]
-fn self_loop_and_transient_scc_accept_exact_values_and_shortest_distances() {
+fn self_loop_and_transient_scc_accept_exact_values_and_shortest_distances() -> Result<(), filament_exact::Stop> {
     for transient in [false, true] {
         for op in [">=", "<="] {
             let source = claim(
@@ -81,7 +81,7 @@ fn self_loop_and_transient_scc_accept_exact_values_and_shortest_distances() {
                 "rational(1,2)",
                 "m.delivered",
             );
-            let request = proof(&source);
+            let request = proof(&source)?;
             accepted(&request, "1", "2");
             let doc = document(&request);
             assert_eq!(
@@ -131,7 +131,7 @@ fn self_loop_and_transient_scc_accept_exact_values_and_shortest_distances() {
                     },
                     "m.delivered",
                 ),
-            );
+            )?;
             let (code, output) = run(&stronger);
             assert_eq!(code, 1, "{output}");
             assert_eq!(output["rule"], "threshold-missed");
@@ -151,12 +151,13 @@ fn self_loop_and_transient_scc_accept_exact_values_and_shortest_distances() {
             assert_eq!(output["at"]["product_key"], initial);
         }
     }
+    Ok(())
 }
 
 #[trace("TC-636", "FR-201-AC-23", "FR-201-AC-25", "FR-282-AC-18")]
 #[trace("FR-202-AC-21")]
 #[test]
-fn target_free_recurrence_forces_zero_and_early_target_cannot_hide_scheduler_choice() {
+fn target_free_recurrence_forces_zero_and_early_target_cannot_hide_scheduler_choice() -> Result<(), filament_exact::Stop> {
     let closed = model(true).replace("0: 2, 1: 1, 2: 1", "0: 1");
     let source = claim(
         &closed,
@@ -165,7 +166,7 @@ fn target_free_recurrence_forces_zero_and_early_target_cannot_hide_scheduler_cho
         "rational(1,2)",
         "m.delivered",
     );
-    let request = proof(&source);
+    let request = proof(&source)?;
     accepted(&request, "0", "1");
     let wrong = mutate(&request, |doc| {
         for row in doc["values"].as_array_mut().unwrap() {
@@ -186,7 +187,7 @@ fn target_free_recurrence_forces_zero_and_early_target_cannot_hide_scheduler_cho
         "rational(1,2)",
         "m.delivered",
     );
-    let request = proof(&source);
+    let request = proof(&source)?;
     let choices = model(false).replace(
         "pre B using v on M::Msg::send_b { false }",
         "pre B using v on M::Msg::send_b { self.delivered }",
@@ -201,7 +202,7 @@ fn target_free_recurrence_forces_zero_and_early_target_cannot_hide_scheduler_cho
             "rational(1,2)",
             "m.delivered",
         ),
-    );
+    )?;
     let (code, output) = run(&changed);
     assert_ne!(
         code, 0,
@@ -221,7 +222,7 @@ fn target_free_recurrence_forces_zero_and_early_target_cannot_hide_scheduler_cho
             "rational(1,2)",
             "m.delivered",
         ),
-    );
+    )?;
     let (code, output) = run(&equal);
     assert_ne!(
         code, 0,
@@ -240,7 +241,7 @@ fn target_free_recurrence_forces_zero_and_early_target_cannot_hide_scheduler_cho
         SNAPSHOT,
         ExactProbLimits::default(),
         domain().as_bytes(),
-    );
+    )?;
     assert!(emitted.is_none(), "cyclic threshold miss has no proof");
     // The cyclic threshold miss never enters native acyclic witness
     // construction (FR-202-AC-21): no path-set search starts, and EN-5
@@ -256,11 +257,12 @@ fn target_free_recurrence_forces_zero_and_early_target_cannot_hide_scheduler_cho
         terminal.value(),
         fsl_replay::TerminalValue::Refuted
     ));
+    Ok(())
 }
 
 #[trace("TC-636", "FR-201-AC-23", "FR-201-AC-25", "FR-282-AC-19")]
 #[test]
-fn explicit_cyclic_profile_admits_acyclic_dtmc_and_target_precedence() {
+fn explicit_cyclic_profile_admits_acyclic_dtmc_and_target_precedence() -> Result<(), filament_exact::Stop> {
     for (target, op, threshold) in [
         ("true", ">=", "rational(1,2)"),
         ("m.delivered", "<=", "rational(1,2)"),
@@ -271,7 +273,7 @@ fn explicit_cyclic_profile_admits_acyclic_dtmc_and_target_precedence() {
                 "pre A using v on M::Msg::send_a { self.attempts < 2 or self.delivered }",
                 "pre A using v on M::Msg::send_a { false }",
             );
-        let request = proof(&claim(&base, "every scheduler", op, threshold, target));
+        let request = proof(&claim(&base, "every scheduler", op, threshold, target))?;
         assert_eq!(
             document(&request)["objective"]["profile"],
             "filament.probability-objective/reachability/v1"
@@ -282,18 +284,19 @@ fn explicit_cyclic_profile_admits_acyclic_dtmc_and_target_precedence() {
         });
         accepted(&explicit, if target == "true" { "1" } else { "0" }, "1");
     }
+    Ok(())
 }
 
 #[trace("TC-636", "FR-201-AC-24", "FR-201-AC-25", "FR-282-AC-18")]
 #[test]
-fn authored_workload_checks_its_resolved_rational_distribution() {
+fn authored_workload_checks_its_resolved_rational_distribution() -> Result<(), filament_exact::Stop> {
     let base = model(false)
         .replace("pre B using v on M::Msg::send_b { false }", "pre B using v on M::Msg::send_b { self.attempts < 2 or self.delivered }")
         .replace("post A_done using v on M::Msg::send_a { self.attempts - (if lost = 0 then 0 else 2) = 0 and self.delivered = (lost = 1) }", "post A_done using v on M::Msg::send_a { self.attempts = pre(self.attempts) and self.delivered = pre(self.delivered) }")
         .replace("post B_done using v on M::Msg::send_b { self.attempts = 0 and not self.delivered }", "post B_done using v on M::Msg::send_b { self.attempts = 2 and self.delivered = (lost = 0) }");
     let base = format!("{base}\nworkload Even on M {{ weight Msg::send_a = 1; weight Msg::send_b = 1; weight Msg::send_c = 1; }}\n");
     for op in [">=", "<="] {
-        let request = proof(&claim(&base, "Even", op, "rational(1,3)", "m.delivered"));
+        let request = proof(&claim(&base, "Even", op, "rational(1,3)", "m.delivered"))?;
         accepted(&request, "1", "3");
         assert_eq!(document(&request)["objective"]["optimization"], "workload");
         let mut stronger = request.clone();
@@ -310,11 +313,12 @@ fn authored_workload_checks_its_resolved_rational_distribution() {
                 },
                 "m.delivered",
             ),
-        );
+        )?;
         let (code, output) = run(&stronger);
         assert_eq!(code, 1, "{output}");
         assert_eq!(output["rule"], "threshold-missed");
     }
+    Ok(())
 }
 
 #[trace(
@@ -325,7 +329,7 @@ fn authored_workload_checks_its_resolved_rational_distribution() {
     "FR-282-AC-19"
 )]
 #[test]
-fn cyclic_evidence_mutations_and_caller_controls_prevent_acceptance() {
+fn cyclic_evidence_mutations_and_caller_controls_prevent_acceptance() -> Result<(), filament_exact::Stop> {
     let base = model(false);
     let source = claim(
         &base,
@@ -334,7 +338,7 @@ fn cyclic_evidence_mutations_and_caller_controls_prevent_acceptance() {
         "rational(1,2)",
         "m.delivered",
     );
-    let request = proof(&source);
+    let request = proof(&source)?;
     for member in ["values", "ranking"] {
         let missing = mutate(&request, |doc| {
             doc[member].as_array_mut().unwrap().pop();
@@ -378,7 +382,7 @@ fn cyclic_evidence_mutations_and_caller_controls_prevent_acceptance() {
             "rational(1,2)",
             "m.delivered",
         ),
-    );
+    )?;
     let (code, output) = run(&changed_source);
     assert_eq!(code, 1, "{output}");
     assert_eq!(output["rule"], "inequality-fails");
@@ -392,7 +396,7 @@ fn cyclic_evidence_mutations_and_caller_controls_prevent_acceptance() {
             "rational(1,2)",
             "m.delivered",
         ),
-    );
+    )?;
     accepted(&equivalent, "1", "2");
     let mut stale = request.clone();
     stale["source"]["content"] = json!("different source bytes");
@@ -430,6 +434,7 @@ fn cyclic_evidence_mutations_and_caller_controls_prevent_acceptance() {
         "exact_prob.max_state_edge_visits"
     );
     assert!(output.get("value").is_none());
+    Ok(())
 }
 
 #[trace("TC-636", "FR-201-AC-26", "FR-282-AC-19")]
