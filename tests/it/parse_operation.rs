@@ -341,10 +341,8 @@ fn a_recovered_unit_refuses_at_s1_with_both_diagnostics() {
 ///
 /// A clean parse makes two engine runs (selection prelude, main parse), each held
 /// to (significant tokens + 1) * 288 steps at the default limit, so the bound is
-/// 2 * (tokens + 1) * 288 (43200 for this fixture's 74 tokens). The steps are not read from the report's
-/// own ledger: the parse's total charges (`work().s1`, counted by the
-/// cancellation handle) are the lexer's one charge per CST leaf plus the
-/// parser steps, so steps = charges - leaves.
+/// 2 * (tokens + 1) * 288 (43200 for this fixture's 74 tokens). The usage row
+/// reports the parser's measured steps directly, independent of lexer work.
 #[test]
 #[trace("FR-663-AC-7")]
 fn parse_work_units_never_exceed_reported_bound() {
@@ -372,7 +370,6 @@ fn parse_work_units_never_exceed_reported_bound() {
         .filter(|token| token.class() == TokenClass::Token)
         .count() as u128;
     assert_eq!(bound, 2 * (significant + 1) * 288, "two engine runs");
-    let leaves = cst.tokens().len() as u128;
-    assert_eq!(used, u128::from(parsed.work().s1) - leaves);
+    assert_eq!(used, parsed.value().syntax().parser_work().steps);
     assert!(used < bound, "used {used} against a bound of {bound}");
 }
