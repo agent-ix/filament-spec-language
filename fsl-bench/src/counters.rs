@@ -71,13 +71,23 @@ pub fn replay_with_all_parse_calls(
     u64,
 ) {
     let mut counts = fsl_replay::ParseCounts::default();
+    let request = fsl_replay::decode_replay_request(request, limits);
+    let value_limits = request
+        .as_ref()
+        .map(|request| request.value_limits())
+        .unwrap_or(crate::world::AMPLE);
+    let bounds = crate::route::bounds(value_limits);
+    let mut context = crate::route::root(&bounds);
+    let storage = crate::route::builder();
     let result = fsl_replay::replay(fsl_replay::ReplayJob {
         parse_counts: Some(&mut counts),
         ..fsl_replay::ReplayJob::new(
-            fsl_replay::decode_replay_request(request, limits),
+            request,
             packages,
             limits,
+            &mut context,
             output_owner,
+            &storage,
         )
     });
     (result, counts.source, counts.packages)

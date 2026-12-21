@@ -45,16 +45,20 @@ fn with_domain(
         inputs,
         case.supplies,
         |checked, emission, admitted| {
-            let mut budget = V2ReadLimits::bounded(16_777_216).native_join_budget(fsl_replay_base::test_support::fixture_bounds());
-            let identities = fsl_package::identity_rows(emission, admitted, &mut budget).unwrap();
-            let equality = fsl_package::equality_witness(emission, admitted, &mut budget).unwrap();
+            let bounds = fsl_replay_base::test_support::fixture_bounds();
+            let storage = fsl_replay_base::test_support::fixture_storage();
+            let identities = fsl_package::identity_rows(emission, admitted, bounds, storage)
+                .expect("emitted identity rows fit fixture bounds");
+            let equality = fsl_package::equality_witness(emission, admitted, bounds, storage)
+                .expect("emitted equality rows fit fixture bounds");
             let bare = BarePackage::new(admitted)
                 .with_supply(
                     BareSupply {
                         identities: &identities,
                         equality: Some(&equality),
                     },
-                    &mut budget,
+                    bounds,
+                    storage,
                 )
                 .unwrap();
             run(checked, &bare);
@@ -76,18 +80,29 @@ fn owner(package: &CheckedPackage, name: &str) -> EffectiveId {
 }
 
 fn reference(package: &CheckedPackage, clause: &str, name: &str, key: &str) -> ObjectReference {
-    ObjectReference::new(
-        UniverseId::new(
-            package
-                .checked()
-                .state_clause(clause)
-                .unwrap()
-                .identity()
-                .clone(),
-        ),
-        owner(package, name),
-        ObjectId::new(key.to_owned()).unwrap(),
+    let bounds = fsl_replay_base::test_support::fixture_bounds();
+    let storage = fsl_replay_base::test_support::fixture_storage();
+    let universe = UniverseId::construct(
+        package
+            .checked()
+            .state_clause(clause)
+            .unwrap()
+            .identity()
+            .clone(),
+        bounds,
+        storage,
     )
+    .expect("the clause universe fits fixture bounds");
+    let object = ObjectId::construct(key.to_owned(), bounds, storage)
+        .expect("the object identifier fits fixture bounds");
+    ObjectReference::construct(
+        universe,
+        owner(package, name),
+        object,
+        bounds,
+        storage,
+    )
+    .expect("the object reference fits fixture bounds")
 }
 
 fn observations(
@@ -209,6 +224,8 @@ invariant Trail using v on M::Order at current {{ reaches(self, self, trail) }}"
                     (b.clone(), vec![]),
                 ],
                 &[],
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
             )
             .unwrap();
             let end = RelationshipEnd {
@@ -428,6 +445,8 @@ fn upcast_keeps_the_let_bound_child_reference() {
                 (other.clone(), vec![]),
             ],
             &[],
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
         )
         .unwrap();
         let environment = ObjectEnvironment::new(closure);
@@ -459,12 +478,14 @@ fn missing_dispatch_table_refuses_by_name_instead_of_using_the_declared_body() {
         let CheckedPackageDispatchResult::AdmittedV2(admitted) = read_checked_package(&bytes, limits.for_ir(), &evidence) else {
             panic!("an absent row is distinct from an ill-formed table")
         };
-        let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
-        let identities = fsl_package::identity_rows(emission, &admitted, &mut budget).unwrap();
+        let bounds = fsl_replay_base::test_support::fixture_bounds();
+        let storage = fsl_replay_base::test_support::fixture_storage();
+        let identities = fsl_package::identity_rows(emission, &admitted, bounds, storage)
+            .expect("the emitted identity rows fit fixture bounds");
         let bare = BarePackage::new(&admitted).with_supply(BareSupply {
             identities: &identities,
             equality: None,
-        }, &mut budget).unwrap();
+        }, bounds, storage).unwrap();
         let clause = checked.checked().state_clause("Invoke").unwrap().identity();
         let refusal = bare.project_state_clause(clause, "Invoke").err().unwrap();
         assert!(matches!(&refusal, fsl_package::BareSelectionFailure::Unsupported(view)

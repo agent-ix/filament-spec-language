@@ -76,12 +76,19 @@ invariant Both using v on M::Order at current {{
         let CheckedPackageDispatchResult::AdmittedV2(reordered) = read_checked_package(&bytes, limits.for_ir(), &evidence) else {
             panic!("the same bounds must admit in reversed carrier order");
         };
-        let mut supply_budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
-        let identities = fsl_package::identity_rows(emission, admitted, &mut supply_budget).unwrap();
-        let equality = fsl_package::equality_witness(emission, admitted, &mut supply_budget).unwrap();
+        let bounds = fsl_replay_base::test_support::fixture_bounds();
+        let storage = fsl_replay_base::test_support::fixture_storage();
+        let identities = fsl_package::identity_rows(emission, admitted, bounds, storage)
+            .expect("the emitted identity rows fit fixture bounds");
+        let equality = fsl_package::equality_witness(emission, admitted, bounds, storage)
+            .expect("the emitted equality rows fit fixture bounds");
         let supply = || BareSupply { identities: &identities, equality: Some(&equality) };
-        let bare = BarePackage::new(admitted).with_supply(supply(), &mut supply_budget).unwrap();
-        let reverse_bare = BarePackage::new(&reordered).with_supply(supply(), &mut supply_budget).unwrap();
+        let bare = BarePackage::new(admitted)
+            .with_supply(supply(), bounds, storage)
+            .unwrap();
+        let reverse_bare = BarePackage::new(&reordered)
+            .with_supply(supply(), bounds, storage)
+            .unwrap();
         let orders = model_key("orders");
         let people = model_key("people");
         let stored = checked.checked().state_clause("Both").unwrap();
@@ -96,7 +103,14 @@ invariant Both using v on M::Order at current {{
         let a = reference(checked, "Both", "M::Order", "a");
         let types = checked.checked().scope().types();
         let fields = vec![("trail", FieldValue::Present(Scalar::Reference(a.clone())))];
-        let closure = ObjectClosure::new(types, [(a.clone(), fields)], &[]).unwrap();
+        let closure = ObjectClosure::new(
+            types,
+            [(a.clone(), fields)],
+            &[],
+            bounds,
+            storage,
+        )
+        .unwrap();
         let observed = |n| {
             ObjectEnvironment::new(closure.clone()).with_population_sizes(BTreeMap::from([
                 (PopulationKey::from_declaration(&orders), n),
