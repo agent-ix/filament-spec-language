@@ -21,9 +21,8 @@ use serde_json::{json, Value};
 
 use super::{ConsumerType, InputFile, InputKind, Operation, Vector};
 
-/// The output stage's own bound on the nodes it projects into one result:
-/// a count of the output stage, not a share of evaluation work.
-pub(super) const OUTPUT_WORK_UNITS: u64 = 1_000_000;
+/// The output stage's own bound on the nodes it projects into one result.
+pub(super) const OUTPUT_PROJECTED_NODES: u64 = 1_000_000;
 
 mod composition_analysis;
 #[cfg(test)]
@@ -1289,11 +1288,7 @@ fn run(
     call.canonical_values = true;
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: OUTPUT_WORK_UNITS,
-            output_bytes: fsl_package_base::internal::emit_limit_values(
-                &limits.spine.package.emit(),
-            )
-            .0,
+            projected_nodes: OUTPUT_PROJECTED_NODES,
         },
     );
     let result = spine::run(fsl_replay::RunRequest::new(
@@ -1326,8 +1321,22 @@ fn run(
             refusal => Err(Box::new(refusal)),
         },
     };
-    let document = match OutcomeDocument::from_run(&mut result, Some(&mut output_owner)) {
+    let output_storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        fsl_package_base::internal::emit_limit_values(&limits.spine.package.emit()).0,
+    );
+    let wire_limits = fsl_foundation::identity_text::WireLimits::new(&bounds, &output_storage);
+    let document = match OutcomeDocument::from_run(
+        &mut result,
+        Some((&mut output_owner, &wire_limits)),
+    ) {
         Ok(document) => document,
+        Err(fsl_replay::CauseCodecError::Stopped(stop))
+        | Err(fsl_replay::CauseCodecError::ProofBasisIdentityCopy(stop))
+        | Err(fsl_replay::CauseCodecError::IdentityComparison(stop))
+        | Err(fsl_replay::CauseCodecError::ValueWire(
+            fsl_foundation::value_wire::ValueWireError::Stopped(stop),
+        )) => return Err(kernel_stop_failure(&exec, stop)),
         Err(error) => OutcomeDocument::new(
             fsl_replay::Operation::Execute,
             None,
