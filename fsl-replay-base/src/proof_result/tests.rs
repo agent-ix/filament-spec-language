@@ -36,7 +36,12 @@ fn retained_refinement_parity_rejects_other_original_settlements() {
             mapped: Vec::new(),
         },
     ] {
-        let original = Arc::new(settlement);
+        let original = RetainedOutput::admit(
+            settlement,
+            crate::test_support::fixture_bounds(),
+            crate::test_support::fixture_storage(),
+        )
+        .unwrap();
         let returned = RetainedRefinementReplayParity::new(Arc::clone(&original))
             .expect_err("another native settlement is never replay parity");
         assert!(Arc::ptr_eq(&returned, &original));
@@ -46,43 +51,46 @@ fn retained_refinement_parity_rejects_other_original_settlements() {
 #[test]
 #[ix_trace_rs::trace("FR-146-AC-7", "FR-146-AC-8", "FSpec-FR-331-AC-87")]
 fn shared_certificate_locus_admits_once_and_returns_original_on_denial() {
-    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
+    use filament_exact::{length_amount, Needed, PhysicalStop, Stop, StorageBudget, StorageClass};
 
     let point = "/proof/0".to_owned();
     let original_text = point.as_ptr();
-    let bytes = SharedCertificateLocus::retained_bytes();
-    let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 8,
-        output_bytes: u64::try_from(bytes).unwrap(),
-    });
-    let shared =
-        SharedCertificateLocus::try_new(CertificateLocus::CertificatePointer(point), &mut owner)
-            .expect("the owner admits exactly one shared locus");
+    let header = length_amount(SharedCertificateLocus::retained_bytes());
+    let bytes = header + length_amount(point.capacity());
+    let bounds = crate::test_support::fixture_bounds();
+    let storage = StorageBudget::new(StorageClass::Builder, bytes);
+    let shared = SharedCertificateLocus::try_new(
+        CertificateLocus::CertificatePointer(point), bounds, &storage,
+    )
+    .expect("the owner admits exactly one shared locus");
     let sibling = shared.clone();
     assert!(std::ptr::eq(shared.as_locus(), sibling.as_locus()));
     let CertificateLocus::CertificatePointer(point) = shared.as_locus() else {
         panic!("the native locus kind is unchanged");
     };
     assert_eq!(point.as_ptr(), original_text);
-    assert_eq!(owner.output_bytes(), u64::try_from(bytes).unwrap());
+    assert_eq!(storage.live(), bytes);
 
     let second = "/proof/1".to_owned();
     let second_text = second.as_ptr();
-    let (returned, failure) =
-        SharedCertificateLocus::try_new(CertificateLocus::CertificatePointer(second), &mut owner)
-            .expect_err("the same owner cannot fund a second locus");
+    let (returned, failure) = SharedCertificateLocus::try_new(
+        CertificateLocus::CertificatePointer(second), bounds, &storage,
+    )
+    .expect_err("the same owner cannot fund a second locus");
     assert!(matches!(
         failure,
-        OutputAdmissionFailure::OutputBytes { consumed, requested, .. }
-            if consumed == u64::try_from(bytes).unwrap()
-                && requested == u64::try_from(bytes).unwrap()
+        Stop::Physical(PhysicalStop::WorkspaceLimit { bound, requested: Needed::Exact(requested), .. })
+            if bound == bytes && requested == bytes + header
     ));
     let CertificateLocus::CertificatePointer(point) = returned else {
         panic!("denial returns the original native locus");
     };
     assert_eq!(point.as_ptr(), second_text);
     assert_eq!(point, "/proof/1");
-    assert_eq!(owner.output_bytes(), u64::try_from(bytes).unwrap());
+    drop(shared);
+    assert_eq!(storage.live(), bytes);
+    drop(sibling);
+    assert_eq!(storage.live(), 0);
 }
 
 /// Every other evaluator outcome is no missing premise.
@@ -284,15 +292,9 @@ fn bounded_semantic_incomplete_terminal_counts_owned_field_bytes() {
         }
     }
 
-    let mut projection_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 1_000_000,
-        },
-    );
     let (bounds, storage) = crate::shared_wire::serde_context();
-    let fields = incomplete_fields(&Cause, bounds, storage, &mut |bytes| {
-        projection_owner.admit_output_materialization(bytes)
+    let fields = incomplete_fields(&Cause, bounds, storage, &mut |_| {
+        Ok::<(), std::convert::Infallible>(())
     })
     .expect("the actual fixture owner admits projection")
     .expect("the cause supports projection")

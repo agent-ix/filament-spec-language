@@ -641,11 +641,11 @@ pub enum ReplayFault<S> {
 }
 
 impl<S> ReplayFault<S> {
-    /// Preserve unavailable native-join authority and carry a route stop;
+    /// Preserve unavailable reference execution and carry a route stop;
     /// classify other letter refusals as broken.
     pub fn letters(error: fsl_eval::simulation::model::LettersRefusal) -> Self {
         match error {
-            fsl_eval::simulation::model::LettersRefusal::NativeJoinBudgetUnavailable => {
+            fsl_eval::simulation::model::LettersRefusal::ReferenceExecutionUnavailable => {
                 Self::PackageClause(Box::new(
                     fsl_eval::simulation::model::PendingClauseForm::BudgetUnavailable,
                 ))

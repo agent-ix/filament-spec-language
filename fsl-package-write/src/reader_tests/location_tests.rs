@@ -31,10 +31,13 @@ mod tests {
                 }
                 other => panic!("emitted function is admitted: {other:?}"),
             };
-            let mut input_budget =
-                filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
             let identities =
-                fsl_package_read::source_read::identity_rows::identity_rows(&emission, &admitted, &mut input_budget)
+                fsl_package_read::source_read::identity_rows::identity_rows(
+                    &emission,
+                    &admitted,
+                    &bounds,
+                    &storage,
+                )
                     .unwrap();
             let package = fsl_package_read::BarePackage::new(&admitted)
                 .with_supply(
@@ -42,7 +45,8 @@ mod tests {
                         identities: &identities,
                         equality: None,
                     },
-                    &mut input_budget,
+                    &bounds,
+                    &storage,
                 )
                 .unwrap();
             let mut projection = package.project_function("f", &bounds, &storage).unwrap().expect("body");
@@ -93,10 +97,14 @@ mod tests {
             filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
             other => panic!("authentic emitted function is admitted: {other:?}"),
         };
-        let mut input_budget =
-            filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
+        let (input_bounds, input_storage) = crate::emit::tests::execution();
         let identities =
-            fsl_package_read::source_read::identity_rows::identity_rows(&emission, &admitted, &mut input_budget)
+            fsl_package_read::source_read::identity_rows::identity_rows(
+                &emission,
+                &admitted,
+                &input_bounds,
+                &input_storage,
+            )
                 .unwrap();
         let package = fsl_package_read::BarePackage::new(&admitted)
             .with_supply(
@@ -104,7 +112,8 @@ mod tests {
                     identities: &identities,
                     equality: None,
                 },
-                &mut input_budget,
+                &input_bounds,
+                &input_storage,
             )
             .unwrap();
         let roomy = crate::emit::tests::execution();

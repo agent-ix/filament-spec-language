@@ -1300,7 +1300,7 @@ pub(crate) struct SlotRequest {
 }
 
 /// Project every slot of `admitted`, over the selected `identities` the view
-/// entry joined once under the pass's native budget, and pair each projected slot's walk with
+/// entry joined once under the caller's bounds and storage, and pair each projected slot's walk with
 /// its origin's `protocol_locations` rows (FR-390 view creation).
 pub(crate) fn project_package(
     admitted: &CheckedPackageV2,
@@ -1309,17 +1309,14 @@ pub(crate) fn project_package(
     requests: Vec<SlotRequest>,
     identities: filament_contract_model::SelectedExactIdentities,
     dependencies: &[(&CheckedPackageV2, &std::sync::Arc<fsl_package_base::Emission>)],
-    budget: &mut filament_contract_model::NativeJoinBudget,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<ReaderProtocolSlots, PackageRefusal> {
     use crate::source_read::EvaluationWitnessSupplier;
-    // Shared handles of the caller's bounds and storage owner: the index
-    // holds them while the budget keeps paying for dependency witnesses.
-    let bounds = budget.bounds().clone();
-    let storage = budget.storage().clone();
-    let mut index = source_index(admitted, emission, identities, &bounds, &storage)?;
+    let mut index = source_index(admitted, emission, identities, bounds, storage)?;
     for (admitted, emission) in dependencies {
         let supplied = crate::source_read::SourceWitnessSupplier::new(emission)
-            .supply(admitted, budget)
+            .supply(admitted, bounds, storage)
             .map_err(|failure| match failure {
                 crate::source_read::WitnessSupplyFailure::Exhausted(native) => {
                     PackageRefusal::Exhausted((*native).into())
@@ -1336,12 +1333,17 @@ pub(crate) fn project_package(
             .ok_or_else(|| {
                 PackageRefusal::Fault(fault("dependency-emission-holds-identity-witness"))
             })?
-            .validate_and_rebind(admitted, budget)
-            .map_err(|error| PackageRefusal::Exhausted(error.into()))?;
+            .validate_and_rebind_bounded(admitted, bounds, storage)
+            .map_err(|failure| match failure {
+                filament_contract_model::ExactTypeProjectionBoundedError::Refused(error) =>
+                    PackageRefusal::Exhausted(error.into()),
+                filament_contract_model::ExactTypeProjectionBoundedError::Stopped(stop) =>
+                    package_stopped("dependency-emission-witness")(stop),
+            })?;
         index
             .dependencies
             .push(source_index(
-                admitted, emission, identities, &bounds, &storage,
+                admitted, emission, identities, bounds, storage,
             )?);
     }
     project_index(&index, admitted, package, requests)

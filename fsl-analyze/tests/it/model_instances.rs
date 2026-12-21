@@ -1729,7 +1729,8 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
                     identities: &identities,
                     equality: Some(&equality),
                 },
-                &mut V2ReadLimits::fixture().native_join_budget(),
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
             )
             .expect("the handoff admits");
         let input = PackageModelInput::of_bounded(

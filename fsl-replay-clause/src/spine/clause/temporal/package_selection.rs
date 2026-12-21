@@ -408,7 +408,7 @@ fn evaluate_snapshots(
                 }
             };
         match context.native_join_budget.as_ref() {
-            Some(shared) => fsl_eval::temporal::evaluate_package_timed_for_use(
+            Some(_) => fsl_eval::temporal::evaluate_package_timed_for_use(
                 input.evaluator,
                 evaluator_clause,
                 key,
@@ -416,7 +416,6 @@ fn evaluate_snapshots(
                 timing,
                 ctx,
                 &context.claim,
-                shared,
             ),
             None => fsl_eval::temporal::evaluate_package_timed(
                 input.evaluator,
@@ -430,7 +429,7 @@ fn evaluate_snapshots(
     } else {
         let evaluator_clause = clause;
         match context.native_join_budget.as_ref() {
-            Some(shared) => evaluate_package_positions_decisive_for_use(
+            Some(_) => evaluate_package_positions_decisive_for_use(
                 fsl_eval::temporal::PackagePositionsInput {
                     evaluator: input.evaluator,
                     clause: evaluator_clause,
@@ -441,7 +440,6 @@ fn evaluate_snapshots(
                 },
                 fsl_eval::temporal::PackageUseContext {
                     claim: &context.claim,
-                    budget: shared,
                 },
             ),
             None => fsl_eval::temporal::evaluate_package_positions_decisive(
@@ -862,13 +860,7 @@ pub(super) fn decisive_over(
         clause: context.key.clone(),
         position: atom.atom.index(),
     };
-    let mut evaluation = if let Some(owner) = context.native_join_budget.as_ref() {
-        let mut budget = owner.lock().map_err(|_| {
-            PackageSelectionNotRead::selection(
-                "clause.selection.native_join_budget",
-                "the caller's original native join budget is unavailable",
-            )
-        })?;
+    let mut evaluation = if context.native_join_budget.is_some() {
         context
             .package
             .evaluate_holds_traced_for_use(
@@ -881,7 +873,6 @@ pub(super) fn decisive_over(
                 observation,
                 ctx,
                 &context.claim,
-                &mut budget,
             )
             .map_err(|failure| match failure {
                 fsl_eval::value::TemporalUseFailure::Call(failure) => {

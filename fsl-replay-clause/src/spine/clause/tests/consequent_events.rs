@@ -822,10 +822,10 @@ fn observed_source_and_admitted_package_share_native_recording() {
                 identities: &rows,
                 equality: Some(&equality),
             },
-            &mut limits.native_join_budget(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("bare view");
-    let fixture = FixtureContext::new();
     let mut bare_context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
     let bare = bare
         .evaluate_clause_observed(&name, &observations, &mut bare_context, observation_limits())

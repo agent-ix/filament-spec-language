@@ -51,12 +51,15 @@ pub fn settle_package_component_refutation(
     slot: usize,
     premise: PremiseDecision<'_>,
     binding: &SubjectBinding<'_>,
-    budget: &mut filament_contract_model::NativeJoinBudget,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<(crate::TerminalRecord, RequestIndex), ComponentRefutationRefusal> {
-    let selected = super::mismatch::package::component(package, claim, slot, budget)
-        .map_err(ComponentRefutationRefusal::Package)?
+    let selected = super::mismatch::package::component(package, claim, slot, bounds, storage)
+        .map_err(|refusal| match refusal {
+            super::mismatch::PackageMismatchRefusal::Stopped(stop) =>
+                ComponentRefutationRefusal::Stopped(stop),
+            refusal => ComponentRefutationRefusal::Package(refusal),
+        })?
         .map_err(ComponentRefutationRefusal::DeclaredMismatch)?;
     let context = native_refutation(premise)?;
     let TransferOwner::Admitted {

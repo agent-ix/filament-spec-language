@@ -35,7 +35,7 @@ fn event_clocks(
 fn rooted_conditions_keep_claim_regions_and_raw_formula_visits() {
     let (bounds, storage) = crate::emit::tests::execution();
     use filament_contract_model::{
-        CheckedUseLocationRoot, CheckedUseLocationSlot, NativeJoinBudget,
+        CheckedUseLocationRoot, CheckedUseLocationSlot,
     };
     use filament_semantic_value::provenance::OccurrenceKey;
     let (text, checked) = crate::emit::tests::package_from_text_prepared(
@@ -56,9 +56,8 @@ fn rooted_conditions_keep_claim_regions_and_raw_formula_visits() {
         filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
         other => panic!("authentic consuming rows admit: {other:?}"),
     };
-    let mut supply_budget = NativeJoinBudget::new(10_000_000, 10_000_000);
     let identities = fsl_package_read::source_read::identity_rows::identity_rows(
-        &emission, &admitted, supply_budget.bounds(), supply_budget.storage(),
+        &emission, &admitted, &bounds, &storage,
     )
     .unwrap();
     let package = crate::BarePackage::new(&admitted)
@@ -67,7 +66,8 @@ fn rooted_conditions_keep_claim_regions_and_raw_formula_visits() {
                 identities: &identities,
                 equality: None,
             },
-            &mut supply_budget,
+            &bounds,
+            &storage,
         )
         .unwrap();
     let names = admitted.temporal_clause_names().unwrap();
@@ -193,7 +193,6 @@ fn rooted_conditions_keep_claim_regions_and_raw_formula_visits() {
 #[test]
 fn rooted_control_positions_do_not_supply_missing_source_locations() {
     let (bounds, storage) = crate::emit::tests::execution();
-    use filament_contract_model::NativeJoinBudget;
     use filament_semantic_value::provenance::OccurrenceKey;
     let (_, checked) = crate::emit::tests::package_from_text_prepared(
         r#"profile t = "filament.temporal.event-position.false-extension/v1";
@@ -213,9 +212,8 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
         other => panic!("authentic consuming rows admit: {other:?}"),
     };
-    let mut supply_budget = NativeJoinBudget::new(10_000_000, 10_000_000);
     let identities = fsl_package_read::source_read::identity_rows::identity_rows(
-        &emission, &admitted, supply_budget.bounds(), supply_budget.storage(),
+        &emission, &admitted, &bounds, &storage,
     )
     .unwrap();
     let package = crate::BarePackage::new(&admitted)
@@ -224,7 +222,8 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
                 identities: &identities,
                 equality: None,
             },
-            &mut supply_budget,
+            &bounds,
+            &storage,
         )
         .unwrap();
     let name = &admitted.temporal_clause_names().unwrap()[0];
@@ -377,9 +376,8 @@ fn admitted_population_parameter_types_preserve_absence_zero_and_maximum() {
         filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
         other => panic!("source-emitted package must be admitted: {other:?}"),
     };
-    let mut budget = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
     let identities = fsl_package_read::source_read::identity_rows::identity_rows(
-        &emission, &admitted, budget.bounds(), budget.storage(),
+        &emission, &admitted, &bounds, &storage,
     )
     .unwrap();
     let package = crate::BarePackage::new(&admitted)
@@ -388,7 +386,8 @@ fn admitted_population_parameter_types_preserve_absence_zero_and_maximum() {
                 identities: &identities,
                 equality: None,
             },
-            &mut budget,
+            &bounds,
+            &storage,
         )
         .unwrap();
     let clause = &emission.temporal_rows().clauses()[0].declaration;
@@ -511,7 +510,8 @@ fn admitted_population_parameter_types_preserve_absence_zero_and_maximum() {
                 identities: &empty_rows,
                 equality: None,
             },
-            &mut budget,
+            &bounds,
+            &storage,
         )
         .unwrap();
     assert!(
@@ -579,9 +579,8 @@ fn unpaid_and_admitted_body_paths(
         filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
         other => panic!("the authentic emitted body must read: {other:?}"),
     };
-    let mut budget = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
     let identities = fsl_package_read::source_read::identity_rows::identity_rows(
-        &emission, &admitted, budget.bounds(), budget.storage(),
+        &emission, &admitted, &bounds, &storage,
     )
     .unwrap();
     let package = crate::BarePackage::new(&admitted)
@@ -590,7 +589,8 @@ fn unpaid_and_admitted_body_paths(
                 identities: &identities,
                 equality: None,
             },
-            &mut budget,
+            &bounds,
+            &storage,
         )
         .unwrap();
     let projection = package.project_function(name, &bounds, &storage).unwrap().unwrap();
