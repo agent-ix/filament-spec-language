@@ -1330,6 +1330,7 @@ fn state_document(
 
 #[cfg(test)]
 mod tests {
+    use fsl_replay_base::test_support::prelude::FixtureContext;
     use ix_trace_rs::trace;
 
     use super::*;
@@ -1690,6 +1691,19 @@ mod tests {
             |name: &str| NodeKey::new("plan", vec![PathSegment::Text(name.to_owned())], 0).unwrap();
         let required = key("required");
         let supplied = key("supplied");
+        let fixture = FixtureContext::new();
+        let required_text = fsl_foundation::node_wire::node_key_to_text(
+            &required,
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("required node key renders within fixture bounds");
+        let supplied_text = fsl_foundation::node_wire::node_key_to_text(
+            &supplied,
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("supplied node key renders within fixture bounds");
         let refusal = Arc::new(ClauseOutcome::KernelRefused(Refusal::ForeignReference {
             required: UniverseId::new(required.clone()),
             supplied: UniverseId::new(supplied.clone()),
@@ -1717,8 +1731,8 @@ mod tests {
             let legacy = error.value().unwrap();
             assert_eq!(legacy["code"], "foreign_reference", "{legacy}");
             assert_eq!(legacy["cause"], "foreign-universe", "{legacy}");
-            assert_eq!(legacy["details"]["required"], required.to_string());
-            assert_eq!(legacy["details"]["supplied"], supplied.to_string());
+            assert_eq!(legacy["details"]["required"], required_text);
+            assert_eq!(legacy["details"]["supplied"], supplied_text);
             let document =
                 crate::outcome_format::outcome_document_value(&error.outcome_document()).unwrap();
             let diagnostic = &document["diagnostics"][0];

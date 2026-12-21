@@ -1998,10 +1998,11 @@ mod tests {
     #[test]
     fn expression_fault_displays_the_fault_it_wraps() {
         let fault = filament_semantic_value::catalog::InternalFault::new("S3", "synthesis-fixture");
-        let shown = super::ExpressionFault(fault.clone()).to_string();
+        let expected = format!("checked synthesis expression fault: {fault:?}");
+        let shown = super::ExpressionFault(fault).to_string();
         assert_eq!(
             shown,
-            format!("checked synthesis expression fault: {fault:?}")
+            expected
         );
     }
 
@@ -2090,7 +2091,6 @@ mod tests {
         let result = search(
             SearchLimits {
                 max_candidates: Some(3),
-                max_work: None,
                 cancel: None,
             },
             |_| Ok(false),
@@ -2121,14 +2121,13 @@ mod tests {
             SearchDisposition::Incomplete(StopCause::Cancelled(CancelCause::Deadline))
         ));
         assert_eq!(result.visited, 0);
-        assert_eq!(result.work, 0);
     }
 
-    /// FR-823: an evaluation that runs beyond the request deadline is counted
-    /// as consumed work, but cannot produce a candidate result.
+    /// FR-823: an evaluation that runs beyond the request deadline cannot
+    /// produce a candidate result.
     #[test]
     #[trace("FSpec-TC-2038", "FSpec-FR-823-AC-2")]
-    fn deadline_expiring_during_evaluation_reports_consumed_work() {
+    fn deadline_expiring_during_evaluation_reports_incomplete() {
         let cancel = Cancel::new();
         let result = search(
             SearchLimits {
@@ -2145,7 +2144,6 @@ mod tests {
             SearchDisposition::Incomplete(StopCause::Cancelled(CancelCause::Deadline))
         ));
         assert_eq!(result.visited, 1);
-        assert_eq!(result.work, 1);
     }
 
     /// An evaluator over small integers: the block and the objective are
@@ -2172,7 +2170,9 @@ mod tests {
         let ExactValue::Integer(candidate) = candidate else {
             panic!("expected an integer candidate");
         };
-        candidate.to_string().parse().expect("a small integer")
+        (0..=9)
+            .find(|value| *candidate == fixture_integer_value(*value))
+            .expect("a small integer")
     }
 
     impl CandidateEvaluator for Fake {
@@ -2218,7 +2218,7 @@ mod tests {
                 types: &Default::default(),
                 enum_members: &Default::default(),
                 record_field_orders: &Default::default,
-                ctx: &RefCell::new(route_ctx(fixture.bounds())),
+                ctx: &RefCell::new(route_ctx(fixture.bounds(), fixture.storage())),
                 limits,
                 objective: direction.map(|(direction, is_candidate)| ObjectiveSpec {
                     direction,
@@ -2247,13 +2247,6 @@ mod tests {
         run_checked(limits, direction, evaluator, &mut checker)
     }
 
-    fn limited(max_work: u64) -> SearchLimits {
-        SearchLimits {
-            max_work: Some(max_work),
-            ..SearchLimits::default()
-        }
-    }
-
     /// FSpec FR-194-AC-7: `minimize` takes the first satisfying value in
     /// nondecreasing order and `maximize` the first in nonincreasing order.
     #[test]
@@ -2269,7 +2262,6 @@ mod tests {
         assert_eq!(exit, 0);
         assert_eq!(minimum["candidate"]["value"], "3");
         assert_eq!(minimum["explored"]["visited"], 4);
-        assert_eq!(minimum["explored"]["work"], 4);
         assert_eq!(minimum["optimal"], true);
         assert_eq!(minimum["objective"]["value"]["value"], "3");
         let (maximum, exit) = run_pick(
@@ -2299,19 +2291,18 @@ mod tests {
             &mut evaluator,
         );
         assert_eq!(exit, 0);
-        // The order is 5, 4, 6, 3, 7: 7 is the fifth value and costs 4.
+        // The order is 5, 4, 6, 3, 7: 7 is the fifth value and has objective 4.
         assert_eq!(minimum["candidate"]["value"], "7");
         assert_eq!(minimum["explored"]["visited"], 5);
         assert_eq!(minimum["lineage"]["index"], 4);
         assert_eq!(minimum["objective"]["value"]["value"], "4");
-        assert_eq!(minimum["explored"]["work"], 15);
         let (maximum, exit) = run_pick(
             SearchLimits::default(),
             Some((Direction::Maximize, false)),
             &mut evaluator,
         );
         assert_eq!(exit, 0);
-        // The order is 0, 1, 9, 2, 8, ...: 9 is the third value and costs 16.
+        // The order is 0, 1, 9, 2, 8, ...: 9 is the third value and has objective 16.
         assert_eq!(maximum["candidate"]["value"], "9");
         assert_eq!(maximum["explored"]["visited"], 3);
         assert_eq!(maximum["objective"]["value"]["value"], "16");
@@ -2330,7 +2321,6 @@ mod tests {
             serde_json::json!({"type": "integer", "value": "7"})
         );
         assert_eq!(candidate["check"], "validated");
-        assert_eq!(candidate["explored"]["work"], 8);
         assert_eq!(candidate["lineage"]["index"], 7);
         assert_eq!(candidate["lineage"]["symmetry"], "identity");
         assert_eq!(candidate["optimal"], Value::Null);
@@ -2346,7 +2336,6 @@ mod tests {
         assert_eq!(exit, 22);
         assert_eq!(limited["status"], "incomplete");
         assert_eq!(limited["explored"]["visited"], 3);
-        assert_eq!(limited["explored"]["work"], 3);
         assert_eq!(
             limited["cause"],
             serde_json::json!({
@@ -2354,30 +2343,6 @@ mod tests {
                 "setting": "synthesis.max_candidates"
             })
         );
-    }
-
-    /// FSpec FR-823: the independent check runs under the request's
-    /// `accounting`, not under the search limits, so a work limit spent on the
-    /// last candidate still leaves it `validated`.
-    #[test]
-    #[trace("TC-2104", "FR-754-AC-3")]
-    #[trace("FSpec-TC-2038", "FSpec-FR-823-AC-1")]
-    fn the_check_is_not_charged_to_the_search_work_limit() {
-        let mut evaluator = pick(|c| c == 7, |c| c, None);
-        let (outcome, exit) = run_pick(
-            limited(8),
-            Some((Direction::Minimize, true)),
-            &mut evaluator,
-        );
-        assert_eq!(exit, 0);
-        assert_eq!(outcome["status"], "candidate");
-        assert_eq!(outcome["check"], "validated");
-        assert_eq!(outcome["explored"]["work"], 8);
-        assert_eq!(outcome["objective"]["value"]["value"], "7");
-        let (stopped, exit) = run_pick(limited(7), None, &mut evaluator);
-        assert_eq!(exit, 22);
-        assert_eq!(stopped["status"], "incomplete");
-        assert_eq!(stopped["candidate"], Value::Null);
     }
 
     /// FSpec FR-823: a checker that disagrees with the search rejects the
@@ -2471,7 +2436,7 @@ mod tests {
     #[trace("FSpec-FR-823-AC-2")]
     fn a_kernel_stop_halts_as_a_stop_never_a_refusal() {
         let fixture = FixtureContext::new();
-        let ctx = route_ctx(fixture.bounds());
+        let ctx = route_ctx(fixture.bounds(), fixture.storage());
         let bound = filament_exact::Stop::ValueLimit {
             limit: filament_exact::LimitKind::IntegerBits,
             bound: 5,
@@ -2494,26 +2459,18 @@ mod tests {
     #[trace("TC-3017", "FR-1037-AC-1")]
     #[trace("FSpec-FR-823-AC-1")]
     fn candidate_outcome_serializes_every_fr823_member() {
-        let outcome = SynthesisOutcomeDocument::new(
-            "pkg",
-            "Pick",
-            "candidate",
-            8,
-            8,
-            10_000_000,
-            100_000_000,
-        )
-        .with_candidate(
-            serde_json::json!({"type": "integer", "value": "7"}),
-            "validated",
-            None,
-        )
-        .with_lineage(
-            serde_json::json!({"package": "pkg", "path": ["Pick"], "ordinal": 0}),
-            7,
-            "identity",
-        )
-        .into_value();
+        let outcome = SynthesisOutcomeDocument::new("pkg", "Pick", "candidate", 8, 10_000_000)
+            .with_candidate(
+                serde_json::json!({"type": "integer", "value": "7"}),
+                "validated",
+                None,
+            )
+            .with_lineage(
+                serde_json::json!({"package": "pkg", "path": ["Pick"], "ordinal": 0}),
+                7,
+                "identity",
+            )
+            .into_value();
         assert_eq!(
             outcome
                 .as_object()
@@ -2540,7 +2497,11 @@ mod tests {
         assert_eq!(outcome["format"], "filament.synthesis-outcome/v1");
         assert_eq!(
             outcome["explored"],
-            serde_json::json!({"visited": 8, "work": 8})
+            serde_json::json!({"visited": 8})
+        );
+        assert_eq!(
+            outcome["limits"],
+            serde_json::json!({"synthesis.max_candidates": 10_000_000})
         );
         assert_eq!(outcome["lineage"]["symmetry"], "identity");
         assert_eq!(outcome["lineage"]["index"], 7);
