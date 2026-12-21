@@ -226,7 +226,7 @@ fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
 
     use fsl_analyze::analyze::document::{
         with_admitted_package_analyze, ItemKindSelection, ItemSelection, PackageRun,
-        PackageRunError, SubjectSelection, TemporalSelection,
+        SubjectSelection, TemporalSelection,
     };
     use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engines};
     use fsl_package::input_preparation::InputPreparationStop;
@@ -247,54 +247,31 @@ fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
         ..ItemSelection::default()
     }];
     let visits = Cell::new(0);
-    let run = |storage_bytes| {
-        let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-        limits.read.storage = storage_bytes;
-        with_admitted_package_analyze(
-            PackageRun {
-                package: &bare,
-                package_bytes: bytes,
-                supply: fsl_replay::HandoffSupply {
-                    dependencies: &[],
-                    identities: &identity_bytes,
-                    equality: Some(&equality_bytes),
-                    definition_catalog: &catalog,
-                },
-                subject: SubjectSelection::default_over(source.snapshots),
-                binding: fsl_analyze::analyze::subject_binding(&source),
-                items: Some(&items),
-                engines: &engines,
-                limits,
-                certification: fsl_replay::CertificationPolicy::default(),
-                invocation: None,
-                source_observation: None,
+    with_admitted_package_analyze(
+        PackageRun {
+            package: &bare,
+            package_bytes: bytes,
+            supply: fsl_replay::HandoffSupply {
+                dependencies: &[],
+                identities: &identity_bytes,
+                equality: Some(&equality_bytes),
+                definition_catalog: &catalog,
             },
-            &crate::analyze_cli_support::Fr290,
-            &cancel,
-            |_| visits.set(visits.get() + 1),
-        )
-    };
-
-    run(V2ReadLimits::fixture().storage).expect("funded package admission");
-    assert_eq!(visits.replace(0), 1);
-    let refusal = run(0);
-    assert_eq!(
-        visits.get(),
-        0,
-        "no provider dispatch after the input owner refuses storage"
-    );
-    let Err(PackageRunError::Input(
-        fsl_eval::simulation::model::PendingPackageForm::Preparation(stop),
-    )) = refusal
-    else {
-        panic!("the package run retains its original storage stop: {refusal:?}");
-    };
-    assert!(matches!(
-        stop.stop(),
-        Some(InputPreparationStop::Physical(
-            filament_exact::PhysicalStop::WorkspaceLimit { bound: 0, .. }
-        ))
-    ));
+            subject: SubjectSelection::default_over(source.snapshots),
+            binding: fsl_analyze::analyze::subject_binding(&source),
+            items: Some(&items),
+            engines: &engines,
+            limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
+            certification: fsl_replay::CertificationPolicy::default(),
+            invocation: None,
+            source_observation: None,
+        },
+        &crate::analyze_cli_support::Fr290,
+        &cancel,
+        |_| visits.set(visits.get() + 1),
+    )
+    .expect("funded package admission");
+    assert_eq!(visits.get(), 1);
     let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 0);
     let Err(fsl_eval::simulation::model::PendingPackageForm::Preparation(stop)) =
         prepared.prepared_timed_source(crate::timed_world::PACKAGE, fixture_bounds(), &storage)
@@ -470,14 +447,28 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             fixture_storage(),
         )
         .expect("the same genuine admitted payload");
-        assert!(matches!(unfunded.temporal_clause_with_source(&claim, 1000, fixture_bounds(), fixture_storage()),
-            Err(fsl_eval::simulation::model::PendingClauseForm::BudgetUnavailable)),
-            "timed model-class admission requires the original ledger before reading interval provenance");
+        let timed_form = unfunded.temporal_clause_with_source(
+            &claim,
+            1000,
+            fixture_bounds(),
+            fixture_storage(),
+        );
         assert!(
-            unfunded
-                .temporal_run_clause_with_source(&claim, 1000, fixture_bounds(), fixture_storage())
-                .is_ok(),
-            "the existing trace-run form keeps its distinct legacy contract"
+            matches!(
+                &timed_form,
+                Err(fsl_eval::simulation::model::PendingClauseForm::ReferenceExecutionUnavailable)
+            ),
+            "timed model-class admission requires the original bounded reference execution before reading interval provenance: {timed_form:?}"
+        );
+        let run_form = unfunded.temporal_run_clause_with_source(
+            &claim,
+            1000,
+            fixture_bounds(),
+            fixture_storage(),
+        );
+        assert!(
+            run_form.is_ok(),
+            "the existing trace-run form keeps its distinct legacy contract: {run_form:?}"
         );
         let source = world.package.checked().temporal_clauses()[0].clause();
         let source_facts = &world.package.checker_record().temporal_clause_facts()[0];

@@ -840,6 +840,8 @@ fn one_per_initial(paths: &[GraphWitness], initial: usize) -> bool {
 mod stop_custody_tests {
     use super::*;
     use fsl_foundation::semantic_incomplete::{IncompleteFields, SemanticIncomplete};
+    use fsl_replay_base::proof_result::RetainedOutput;
+    use fsl_replay_base::test_support::FixtureContext;
     use ix_trace_rs::trace;
     use std::sync::Arc;
 
@@ -855,13 +857,13 @@ mod stop_custody_tests {
             source: None,
         });
         let original = std::ptr::from_ref(native.as_ref());
-        let fixture = fsl_replay_base::test_support::FixtureContext::new();
-        let cause = fsl_replay_base::proof_result::RetainedOutput::admit(
+        let fixture = FixtureContext::new();
+        let cause = RetainedOutput::admit(
             IncompleteCause::FamilySemanticIncomplete(native),
             fixture.bounds(),
             fixture.storage(),
         )
-        .expect("fixture storage admits the retained family cause");
+        .expect("the original incomplete cause fits the fixture");
         let end = RunEnd::StoppedShared {
             cause: Arc::clone(&cause),
             limit: None,
@@ -894,13 +896,13 @@ mod stop_custody_tests {
     #[test]
     #[trace("FR-169-AC-8")]
     fn terminal_limit_projection_leaves_the_original_run_cause_unchanged() {
-        let fixture = fsl_replay_base::test_support::FixtureContext::new();
-        let cause = fsl_replay_base::proof_result::RetainedOutput::admit(
+        let fixture = FixtureContext::new();
+        let cause = RetainedOutput::admit(
             IncompleteCause::ResourceExhausted,
             fixture.bounds(),
             fixture.storage(),
         )
-        .expect("fixture storage admits the retained resource cause");
+        .expect("the original incomplete cause fits the fixture");
         let reached = ReachedLimit {
             limit: fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxStates,
             value: 3,

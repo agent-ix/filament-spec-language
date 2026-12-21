@@ -87,7 +87,7 @@ pub(super) fn execute(
                 .execute()
                 .map_err(|error| Failure::decode(&request.path, error))?;
             let original = reader
-                .recording_attachment(&result, RequestIndex::new(0))
+                .recording_attachment(&result, RequestIndex::new(0), &bounds, exec.builder())
                 .map_err(|error| Failure::decode(&request.path, error))?;
             let checked = attach_evidence(
                 graph,

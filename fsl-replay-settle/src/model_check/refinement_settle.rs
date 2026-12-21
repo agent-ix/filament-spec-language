@@ -868,7 +868,8 @@ fn settle_refinement_safety_with_assumption_replay_retaining(
 
 #[cfg(test)]
 mod retained_source_tests {
-    use fsl_replay_base::test_support::FixtureContext;
+    use filament_exact::{StorageBudget, StorageClass};
+    use fsl_replay_base::test_support::fixture_bounds;
     use ix_trace_rs::trace;
 
     use super::*;
@@ -898,17 +899,18 @@ mod retained_source_tests {
     #[test]
     #[trace("FSpec-FR-145-AC-15", "FSpec-FR-331-AC-87")]
     fn refinement_record_keeps_both_half_causes_and_last_callback_source() {
-        let fixture = FixtureContext::new();
+        let bounds = fixture_bounds();
+        let output_owner = StorageBudget::new(StorageClass::Retained, 1_048_576);
         let safety_source = RetainedRefinementTraceSettlement::try_retain(
             disagreement(filament_semantic_value::catalog::Category::Success),
-            fixture.bounds(),
-            fixture.storage(),
+            bounds,
+            &output_owner,
         )
         .expect("the owner admits the safety source");
         let liveness_source = RetainedRefinementTraceSettlement::try_retain(
             disagreement(filament_semantic_value::catalog::Category::Inconclusive),
-            fixture.bounds(),
-            fixture.storage(),
+            bounds,
+            &output_owner,
         )
         .expect("the same owner admits the liveness source");
         let safety_original = match safety_source.borrowed_settlement() {
@@ -967,31 +969,28 @@ mod retained_source_tests {
 #[cfg(test)]
 mod retained_replay_tests {
     use super::RetainedRefinementTraceSettlement;
-    use filament_exact::{length_amount, Needed, PhysicalStop, Stop, StorageBudget, StorageClass};
+    use filament_exact::{Needed, PhysicalStop, Stop, StorageBudget, StorageClass};
     use filament_semantic_value::catalog::Category;
     use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
     use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
     use fsl_replay_base::result::{DisagreementCause, ReplayResultVerdict};
-    use fsl_replay_base::test_support::FixtureContext;
+    use fsl_replay_base::test_support::fixture_bounds;
     use ix_trace_rs::trace;
 
     #[test]
     #[trace("FSpec-FR-145-AC-15", "FSpec-FR-331-AC-87")]
     fn retained_refinement_replay_shares_only_admitted_original_inconclusive_source() {
-        let original = || {
-            RefinementTraceSettlement::Inconclusive(DisagreementCause::Verdicts {
-                proved: ReplayResultVerdict::from_category(Category::Violation),
-                replayed: ReplayResultVerdict::from_category(Category::Success),
-            })
-        };
-        let fixture = FixtureContext::new();
-        let bytes = length_amount(RetainedRefinementTraceSettlement::retained_bytes());
-        let storage = StorageBudget::new(StorageClass::Retained, bytes);
+        let original = RefinementTraceSettlement::Inconclusive(DisagreementCause::Verdicts {
+            proved: ReplayResultVerdict::from_category(Category::Violation),
+            replayed: ReplayResultVerdict::from_category(Category::Success),
+        });
+        let requested = u64::try_from(RetainedRefinementTraceSettlement::retained_bytes()).unwrap();
+        let bounds = fixture_bounds();
+        let owner = StorageBudget::new(StorageClass::Retained, requested);
 
-        let retained =
-            RetainedRefinementTraceSettlement::try_retain(original(), fixture.bounds(), &storage)
-                .expect("the request owner admits the one shared native settlement");
-        assert_eq!(storage.live(), bytes);
+        let retained = RetainedRefinementTraceSettlement::try_retain(original, bounds, &owner)
+            .expect("the request owner admits the one shared native settlement");
+        assert_eq!(owner.live(), requested);
         let RefinementTraceSettlement::Inconclusive(cause) = retained.borrowed_settlement() else {
             panic!("the source remains its original inconclusive settlement")
         };
@@ -1012,29 +1011,45 @@ mod retained_replay_tests {
             .expect("the admitted inconclusive source yields its checked handle");
         assert!(std::ptr::eq(cause, parity.cause()));
 
-        let (returned, stop) =
-            RetainedRefinementTraceSettlement::try_retain(original(), fixture.bounds(), &storage)
-                .expect_err("the live owner cannot retain a second source");
-        let RefinementTraceSettlement::Inconclusive(DisagreementCause::Verdicts {
-            proved,
-            replayed,
-        }) = returned
-        else {
-            panic!("denial preserves the original typed verdict disagreement");
+        let denied_original =
+            RefinementTraceSettlement::Inconclusive(DisagreementCause::Verdicts {
+                proved: ReplayResultVerdict::from_category(Category::Violation),
+                replayed: ReplayResultVerdict::from_category(Category::Success),
+            });
+        let (returned, failure) =
+            RetainedRefinementTraceSettlement::try_retain(denied_original, bounds, &owner)
+                .expect_err("the owner has no room for a second source");
+        let RefinementTraceSettlement::Inconclusive(returned_cause) = returned else {
+            panic!("denial preserves the original settlement variant")
         };
-        assert_eq!(proved.category(), Category::Violation);
-        assert_eq!(replayed.category(), Category::Success);
+        let fsl_replay_base::result::DisagreementCause::Verdicts { proved, replayed } =
+            returned_cause
+        else {
+            panic!("denial preserves the original typed verdict disagreement")
+        };
         assert_eq!(
-            stop,
+            proved.category(),
+            filament_semantic_value::catalog::Category::Violation
+        );
+        assert_eq!(
+            replayed.category(),
+            filament_semantic_value::catalog::Category::Success
+        );
+        assert_eq!(
+            failure,
             Stop::Physical(PhysicalStop::WorkspaceLimit {
                 class: StorageClass::Retained,
-                bound: bytes,
-                requested: Needed::Exact(2 * bytes),
+                bound: requested,
+                requested: Needed::Exact(2 * requested),
             })
         );
-        assert_eq!(storage.live(), bytes);
+        assert_eq!(owner.live(), requested);
+        drop(retained);
+        assert_eq!(owner.live(), requested);
+        drop(parity);
+        assert_eq!(owner.live(), 0);
 
-        let inline_storage = StorageBudget::new(StorageClass::Retained, 0);
+        let inline_owner = StorageBudget::new(StorageClass::Retained, 0);
         let reproduced = RetainedRefinementTraceSettlement::try_retain(
             RefinementTraceSettlement::Reproduced {
                 failure: fsl_replay_certificate_check::refinement::RefinementFailure::InitialNotAbstract {
@@ -1042,10 +1057,10 @@ mod retained_replay_tests {
                 },
                 mapped: Vec::new(),
             },
-            fixture.bounds(),
-            &inline_storage,
+            bounds,
+            &inline_owner,
         )
-        .expect("a reproduced result stays inline without output admission");
+        .expect("a reproduced result stays inline with no retained storage");
         assert!(matches!(
             reproduced.borrowed_settlement(),
             RefinementTraceSettlement::Reproduced { .. }
@@ -1057,16 +1072,16 @@ mod retained_replay_tests {
                 limit: ModelCheckLimit::MaxStates,
                 value: 1,
             }),
-            fixture.bounds(),
-            &inline_storage,
+            bounds,
+            &inline_owner,
         )
-        .expect("a stopped result stays inline without output admission");
+        .expect("a stopped result stays inline with no retained storage");
         assert!(matches!(
             inline.borrowed_settlement(),
             RefinementTraceSettlement::Stopped(_)
         ));
         assert!(inline.replay_parity_handle().is_none());
-        assert_eq!(inline_storage.live(), 0);
+        assert_eq!(inline_owner.live(), 0);
     }
 }
 

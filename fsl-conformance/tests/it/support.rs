@@ -8,13 +8,13 @@ use fsl_qualification::{
     lifecycle_matrix, run_case, CaseOutcome, MatrixCase, MatrixCell, OutcomeKind, Report, Verb,
 };
 use fsl_replay::OutcomeDocument;
-use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
+use fsl_replay_base::test_support::FixtureContext;
 use ix_trace_rs::implements;
 
 /// The explicit allowance for this fixture's additional read-only checks.
 pub fn output_owner() -> OutputAdmission {
     OutputAdmission::new(OutputAdmissionLimits {
-        projected_nodes: 10_000_000,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
     })
 }
 
@@ -94,14 +94,10 @@ pub fn assert_one_formula_counterexample(outcome: &CaseOutcome) {
         "the violation is reached by steps"
     );
     // A refuted record without its counterexample is no item.
+    let fixture = FixtureContext::new();
+    let limits = WireLimits::new(fixture.bounds(), fixture.storage());
     assert!(matches!(
-        OutcomeItem::wire_from_analyze_using(
-            record,
-            None,
-            None,
-            &mut output_owner(),
-            &WireLimits::new(fixture_bounds(), fixture_storage()),
-        ),
+        OutcomeItem::wire_from_analyze_using(record, None, None, &mut output_owner(), &limits),
         Err(OutcomeItemError::MissingCounterexample)
     ));
     // The item written carries the counterexample in FR-364's wire form.
@@ -142,7 +138,8 @@ pub fn assert_no_counterexample(outcome: &CaseOutcome) {
 /// Two outcomes agree: the same report, records and counterexamples.
 #[implements("FR-565-AC-2", "FR-565-AC-3")]
 pub fn assert_same_outcome(left: &CaseOutcome, right: &CaseOutcome, label: &str) {
-    let wire = WireLimits::new(fixture_bounds(), fixture_storage());
+    let fixture = FixtureContext::new();
+    let wire = WireLimits::new(fixture.bounds(), fixture.storage());
     match (left.report(), right.report()) {
         (Report::Document(left), Report::Document(right)) => {
             let left_bytes = fsl_command::outcome_format::outcome_document_bytes(left)
@@ -215,6 +212,7 @@ pub fn assert_same_outcome(left: &CaseOutcome, right: &CaseOutcome, label: &str)
     );
     assert_eq!(left.records().len(), right.records().len(), "{label}");
     for (left, right) in left.records().iter().zip(right.records()) {
+        wire.bounds.poll().expect("fixture terminal comparison runs");
         assert_eq!(left.request_index(), right.request_index(), "{label}");
         assert_eq!(left.backend(), right.backend(), "{label}");
         assert_eq!(left.diagnostic(), right.diagnostic(), "{label}");
@@ -408,6 +406,7 @@ pub fn assert_same_item(
     wire: &WireLimits<'_>,
     label: &str,
 ) {
+    wire.bounds.poll().expect("fixture row comparison runs");
     assert_eq!(left.request_index(), right.request_index(), "{label}");
     assert_eq!(left.category(), right.category(), "{label}");
     assert_eq!(left.result(), right.result(), "{label}");
@@ -624,6 +623,7 @@ fn assert_basis(
     label: &str,
 ) {
     use fsl_replay::ProofBasis;
+    wire.bounds.poll().expect("fixture basis comparison runs");
     match (left, right) {
         (ProofBasis::Checks { success_checks: left }, ProofBasis::Checks { success_checks: right }) => assert_eq!(left, right, "{label}"),
         (ProofBasis::Exhaustive, ProofBasis::Exhaustive) | (ProofBasis::ZoneCertified, ProofBasis::ZoneCertified) => {},
@@ -665,6 +665,7 @@ fn assert_value(
         match (left, right) {
             (IncompleteCause::TimedOut, IncompleteCause::TimedOut) | (IncompleteCause::ResourceExhausted, IncompleteCause::ResourceExhausted) => {},
             (IncompleteCause::Cancelled { source: left }, IncompleteCause::Cancelled { source: right }) => assert_eq!(left, right, "{label}"),
+            (IncompleteCause::Stopped { stop: left }, IncompleteCause::Stopped { stop: right }) => assert_eq!(left, right, "{label}"),
             (IncompleteCause::LimitReached { limit: left, value: lv, required: lr }, IncompleteCause::LimitReached { limit: right, value: rv, required: rr }) => {
                 assert_eq!(left, right, "{label}"); assert_eq!(lv, rv, "{label}");
                 match (lr, rr) {

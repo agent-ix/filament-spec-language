@@ -137,6 +137,7 @@ fn a_members_item_bounds_build_a_request_that_replays() {
             item.proof_bounds(),
             &plugin,
             assignments,
+            &exec,
         )
         .expect("an application item builds a request");
     assert_eq!(

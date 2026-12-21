@@ -3,7 +3,7 @@
 //! the candidate sets it advertises (FR-566).
 
 use filament_checked::model::capability::Capability;
-use filament_exact::Cancel;
+use filament_exact::{Bounds, Cancel};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_analyze::analyze::{analyze_items, AnalyzeRefusal, Engine, Engines};
@@ -16,7 +16,6 @@ use fsl_package::CheckedPackage;
 use fsl_qualification::{lifecycle_matrix, run_case_with, MatrixCell};
 use fsl_replay::value_check::ValueTarget;
 use fsl_replay::{Certification, ProofBasis, TerminalValue};
-use fsl_replay_base::test_support::FixtureContext;
 use fsl_route::{
     descriptor_from_manifest, BackendDescriptor, Candidate, CandidateOutcome, ManifestMembers,
     ProviderOrigin, Registry,
@@ -169,7 +168,6 @@ const GUARDED: &str = "language \"ix:native\" edition \"1-draft\";\n\
     function q using v(a: Integer, b: Integer): Integer pure { if b != 0 then a div b else 0 }\n";
 
 fn guarded_package() -> CheckedPackage {
-    let fixture = FixtureContext::new();
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
@@ -186,8 +184,6 @@ fn guarded_package() -> CheckedPackage {
         unit,
         SelectedModels::default(),
         Vec::new(),
-        fixture.bounds(),
-        fixture.storage(),
     )
     .expect("the assembler builds the declarations");
     declarations.integer_division = Some(
@@ -260,14 +256,18 @@ fn run_plugin_item(
     package: &CheckedPackage,
     key: &filament_semantic_value::provenance::OccurrenceKey,
 ) -> (Option<String>, bool) {
-    let fixture = fsl_replay_base::test_support::FixtureContext::new();
-    let ctx = fsl_replay_spine::route::route_ctx(
-        fixture.bounds(),
-        filament_eval::StorageLimits::default(),
+    let value = fsl_replay::CallerLimits::default().value;
+    let bounds = Bounds::new(value, Cancel::new());
+    let context = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits {
+            builder_bytes: 4_194_304,
+            ..filament_eval::StorageLimits::default()
+        },
     );
-    let target = ValueTarget::select(package, "q", key, ctx.bounds(), ctx.builder());
+    let target = ValueTarget::select(package, "q", key, context.bounds(), context.builder());
     let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
-        projected_nodes: 1_000_000,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
     });
     let records = analyze_items(
         engines,
@@ -284,18 +284,18 @@ fn run_plugin_item(
                     RequestIndex::new(0),
                     key,
                     Some(&BackendId::new(PLUGIN)),
-                    ctx.bounds(),
-                    ctx.builder(),
+                    context.bounds(),
+                    context.builder(),
                 )
-                .expect("the provider claim routing completes"),
+                .expect("the plugin fixture routes within its bounds"),
                 emit: fsl_package::EmitLimits::new(u64::MAX),
                 read: fsl_package::V2ReadLimits::bounded(0),
                 selection: target,
-                value: *ctx.bounds().limits(),
+                value,
             },
         )],
-        ctx.bounds().cancel(),
-        &ctx,
+        bounds.cancel(),
+        &context,
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )

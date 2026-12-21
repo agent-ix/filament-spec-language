@@ -647,7 +647,7 @@ impl<S> ReplayFault<S> {
         match error {
             fsl_eval::simulation::model::LettersRefusal::ReferenceExecutionUnavailable => {
                 Self::PackageClause(Box::new(
-                    fsl_eval::simulation::model::PendingClauseForm::BudgetUnavailable,
+                    fsl_eval::simulation::model::PendingClauseForm::ReferenceExecutionUnavailable,
                 ))
             }
             fsl_eval::simulation::model::LettersRefusal::Stopped(stop) => Self::kernel(stop),

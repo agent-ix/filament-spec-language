@@ -376,7 +376,7 @@ impl ModelLetters for ReadOne {
         &self,
         ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
-        ctx.bounds().poll().map_err(FootprintDerivationError::Stopped)?;
+        ctx.bounds().poll()?;
         Ok(BTreeSet::new())
     }
 
@@ -385,7 +385,7 @@ impl ModelLetters for ReadOne {
         _atom: filament_checked::model::temporal::FormulaNodeId,
         ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
-        ctx.bounds().poll().map_err(FootprintDerivationError::Stopped)?;
+        ctx.bounds().poll()?;
         Ok(BTreeSet::new())
     }
 }

@@ -3,6 +3,7 @@
 
 use super::*;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_replay_base::proof_result::RetainedOutput;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
 #[test]
@@ -154,7 +155,7 @@ fn the_private_fold_preserves_stopped_source_identity_and_fault_and_other_row_or
                 None
             } else {
                 Some(
-                    fsl_replay_base::proof_result::RetainedOutput::admit(
+                    RetainedOutput::admit(
                         IncompleteCause::LimitReached {
                             limit: ModelCheckLimit::CertificateMaxBytes,
                             value: 1,
@@ -163,7 +164,7 @@ fn the_private_fold_preserves_stopped_source_identity_and_fault_and_other_row_or
                         eval.bounds(),
                         eval.builder(),
                     )
-                    .expect("fixture storage admits the stopped certificate cause"),
+                    .expect("retain the original certificate stop"),
                 )
             };
             checked.standing = source.as_ref().map_or(BackendCertificate::Fault, |source| {
@@ -182,7 +183,7 @@ fn the_private_fold_preserves_stopped_source_identity_and_fault_and_other_row_or
                 if let Some(source) = &source {
                     assert!(std::ptr::eq(
                         row.value.incomplete_cause().unwrap(),
-                        std::ptr::from_ref(source.as_ref().as_ref())
+                        source.as_ref().as_ref()
                     ));
                     assert!(matches!(
                         row.value.incomplete_cause(),
@@ -206,14 +207,9 @@ fn the_private_fold_preserves_stopped_source_identity_and_fault_and_other_row_or
                 output_owner(),
             )
             .unwrap();
-            checked.standing = BackendCertificate::StoppedShared(
-                fsl_replay_base::proof_result::RetainedOutput::admit(
-                    IncompleteCause::TimedOut,
-                    eval.bounds(),
-                    eval.builder(),
-                )
-                .expect("fixture storage admits the stopped timeout cause"),
-            );
+            let cause = RetainedOutput::admit(IncompleteCause::TimedOut, eval.bounds(), eval.builder())
+                .expect("retain the original timeout");
+            checked.standing = BackendCertificate::StoppedShared(cause);
             let mut effective = vec![EffectiveStepDecision::Holds; checked.entries.len()];
             effective[0] = EffectiveStepDecision::Other {
                 label: ItemLabel::Inconclusive,

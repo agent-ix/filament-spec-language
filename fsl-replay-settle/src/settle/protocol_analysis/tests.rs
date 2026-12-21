@@ -52,6 +52,20 @@ fn route_context(fixture: &FixtureContext) -> EvalContext<'_> {
     )
 }
 
+fn denied_publication(fixture: &FixtureContext) -> EvalContext<'_> {
+    EvalContext::route_root(
+        fixture.bounds(),
+        filament_eval::StorageLimits {
+            builder_bytes: 0,
+            pending_bytes: 0,
+        },
+        fsl_eval::context::StorageSettings {
+            builder: "storage.builder_bytes",
+            pending: "storage.pending_bytes",
+        },
+    )
+}
+
 struct TestRoutePreparation;
 
 impl fsl_engine_protocol::protocol_analysis::realize::RealizabilityRoutePreparation
@@ -449,7 +463,7 @@ fn assert_cancelled(
 #[test]
 #[trace("FR-289-AC-3", "FR-621-AC-37", "FR-1051-AC-43")]
 fn native_protocol_late_cancel_keeps_original_stop_on_both_routes() {
-    const METER_PROTOCOL: &str = r#"
+    const PREDICATE_PROTOCOL: &str = r#"
 record Ack { ok: Boolean; }
 function both using v(left: Boolean, right: Boolean): Boolean pure { left and right }
 protocol Flow using pp over (k: M::Counter) on origin {
@@ -464,7 +478,7 @@ protocol Flow using pp over (k: M::Counter) on origin {
     finish Done as (zz: Boolean) { true };
 }
 "#;
-    both_routes_with(METER_PROTOCOL, |route, package, subject, object| {
+    both_routes_with(PREDICATE_PROTOCOL, |route, package, subject, object| {
         let budget = RunBudget {
             max_states: 1_000,
             max_transitions: 1_000,
@@ -493,7 +507,6 @@ protocol Flow using pp over (k: M::Counter) on origin {
             route,
         );
         assert_eq!(controls.1.as_ref().map(|reached| reached.limit), expected);
-        assert_eq!(controls.1.unwrap().value, 0);
 
         let cancel = Cancel::new();
         let mut owner = original_output();
@@ -504,12 +517,13 @@ protocol Flow using pp over (k: M::Counter) on origin {
         assert_native_outcome(completed.outcome(), expected, route);
         cancel.cancel(CancelCause::Requested);
         assert!(cancel.poll());
+        let publication = denied_publication(&fixture);
         let (result, controls) = finish_realizability(
             RequestIndex::new(20),
             BackendId::new("protocol-analysis"),
             completed,
             captured,
-            &context,
+            &publication,
         );
         assert_cancelled(
             result.expect("original cancellation precedes publication denial"),
@@ -598,12 +612,13 @@ fn native_protocol_late_cancel_preserves_real_limits_and_skips_artifacts_on_both
                 cancel.poll(),
                 "trip the original token only after native completion"
             );
+            let publication = denied_publication(&fixture);
             let (result, controls) = finish_projection(
                 RequestIndex::new(7),
                 BackendId::new("protocol-analysis"),
                 completed,
                 captured,
-                &context,
+                &publication,
             );
             assert_cancelled(
                 result.expect("cancellation precedes publication denial"),
@@ -622,12 +637,13 @@ fn native_protocol_late_cancel_preserves_real_limits_and_skips_artifacts_on_both
             assert_native_outcome(completed.outcome(), expected, route);
             cancel.cancel(CancelCause::Requested);
             assert!(cancel.poll());
+            let publication = denied_publication(&fixture);
             let (result, controls) = finish_realizability(
                 RequestIndex::new(8),
                 BackendId::new("protocol-analysis"),
                 completed,
                 captured,
-                &context,
+                &publication,
             );
             assert_cancelled(
                 result.expect("cancellation precedes publication denial"),

@@ -18,7 +18,7 @@ fn failure_of(outcome: &CaseOutcome) -> &CallFailure {
         .expect_err("the cell's call fails")
 }
 
-/// The typed kernel stop carried by an incomplete evaluation.
+/// The kernel's actual incomplete arm, rather than its Debug rendering.
 fn stop_of(outcome: &CaseOutcome) -> &Stop {
     let evaluated = outcome
         .execution()
@@ -95,11 +95,7 @@ fn execute_returns_each_applicable_kind() {
     );
     assert!(matches!(
         stop_of(&incomplete),
-        Stop::ValueLimit {
-            limit: LimitKind::ValueOccurrences,
-            bound: 0,
-            ..
-        }
+        Stop::ValueLimit { limit: LimitKind::ValueOccurrences, bound: 0, .. }
     ));
 
     let fault = outcome_of(Verb::Execute, OutcomeKind::ToolFailure);
@@ -110,10 +106,10 @@ fn execute_returns_each_applicable_kind() {
         .is_none_or(|result| result.is_null()));
 }
 
-/// The integer bit limit supplied by the case reaches both execution paths.
+/// An integer magnitude bound supplied by the case reaches both execution paths.
 #[trace("TC-1390", "FR-286-AC-5")]
 #[test]
-fn execute_preserves_the_cases_non_work_accounting_limit() {
+fn execute_preserves_the_cases_integer_magnitude_bound() {
     let mut case = case_of(Verb::Execute, OutcomeKind::Success);
     let CaseInput::Execute(input) = &mut case.input else {
         panic!("an execute case holds execution input");
@@ -131,11 +127,7 @@ function seven using v(): Integer pure { 3 + 4 }
     assert_eq!(limited.exit_code(), 22);
     assert!(matches!(
         stop_of(&limited),
-        Stop::ValueLimit {
-            limit: LimitKind::IntegerBits,
-            bound: 0,
-            ..
-        }
+        Stop::ValueLimit { limit: LimitKind::IntegerBits, bound: 0, .. }
     ));
     let document = written(&limited);
     assert_eq!(document["result"]["kind"], "incomplete");

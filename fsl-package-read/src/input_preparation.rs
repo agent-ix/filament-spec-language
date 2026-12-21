@@ -180,13 +180,6 @@ impl<'a> InputPreparation<'a> {
         self.storage
     }
 
-    /// Borrow a native join budget's bounds and storage owner at this coordinate.
-    #[cfg(any(test, feature = "test-support"))]
-    #[implements("FR-940-AC-67", "FR-940-AC-76")]
-    pub fn of(budget: &'a filament_contract_model::NativeJoinBudget, locus: NativeJoinLocus) -> Self {
-        Self::new(budget.bounds(), budget.storage(), locus)
-    }
-
     /// Observe cancellation before the next traversal or comparison step.
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
     pub fn work(&mut self, _units: u128) -> Result<(), InputPreparationStop> {

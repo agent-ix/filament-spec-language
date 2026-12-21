@@ -24,7 +24,6 @@ pub(crate) fn fixture_with_raised_limits(body: &str) -> Fixture {
             source_bytes: 1 << 28,
             tokens: 1 << 28,
             nodes: 1 << 28,
-            work_units: 1 << 20,
             ..fsl_cst::SyntaxLimits::default()
         },
         checking: SpineLimits::default()

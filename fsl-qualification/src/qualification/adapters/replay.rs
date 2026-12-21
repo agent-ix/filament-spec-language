@@ -121,23 +121,18 @@ pub(super) fn execute(
     let mut outcome_document = None;
     let actual = match &result {
         Ok(result) => {
-            let row =
+            let wire_row =
                 match replay_result_function_json(result, Some(&mut output_owner), &wire_limits) {
                     Ok(row) => row,
                     Err(error) => return Err(codec_failure(error, &output_exec)),
                 };
-            let row =
-                unique_json::read(row.as_bytes()).map_err(|error| Failure::decode("", error))?;
+            let row = unique_json::read(wire_row.as_bytes())
+                .map_err(|error| Failure::decode("", error))?;
             outcome_document = Some(fsl_replay::OutcomeDocument::from_replay_with_row(
                 result,
                 row.into_inner(),
             ));
-            let row =
-                match replay_result_function_json(result, Some(&mut output_owner), &wire_limits) {
-                    Ok(row) => row,
-                    Err(error) => return Err(codec_failure(error, &output_exec)),
-                };
-            Some(replay_value(&row)?)
+            Some(replay_value(&wire_row)?)
         }
         Err(refusal @ (ReplayRefusal::Package(_) | ReplayRefusal::PackageWithIdentity { .. })) => {
             // Corpus diagnostics locate the embedded package in its request;

@@ -116,8 +116,8 @@ fn local_task_conversion_refusal_preserves_required_and_optional_siblings() {
     let equality = ReadEqualityRows::read(
         &std::fs::read(workspace.path(&format!("{HANDOFF}/equality.json"))).unwrap(),
         &admitted,
-        fixture_bounds(),
-        fixture_storage(),
+        original_bounds,
+        &original_storage,
     )
     .expect("original genuine equality witnesses");
     let bare = BarePackage::new(&admitted)

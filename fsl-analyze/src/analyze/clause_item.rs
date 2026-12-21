@@ -123,8 +123,8 @@ pub enum ClauseItemRefusal {
     /// Exact clause-use form projection retains the original refusal.
     #[error(transparent)]
     Use(fsl_package::BareClauseFormRefusal),
-    /// The original native invocation ledger was poisoned.
-    #[error("the original native join budget is unavailable")]
+    /// The package reference execution needed by this clause is unavailable.
+    #[error("the package reference execution is unavailable")]
     BudgetUnavailable,
     /// Bounded package reading stopped before producing a clause.
     #[error("the bounded clause read stopped: {0:?}")]
@@ -170,7 +170,7 @@ impl From<fsl_eval::simulation::model::PendingClauseForm> for ClauseItemRefusal 
             }
             PendingClauseForm::Build(refusal) => Self::Build(refusal),
             PendingClauseForm::Use(refusal) => Self::Use(refusal),
-            PendingClauseForm::BudgetUnavailable => Self::BudgetUnavailable,
+            PendingClauseForm::ReferenceExecutionUnavailable => Self::BudgetUnavailable,
         }
     }
 }

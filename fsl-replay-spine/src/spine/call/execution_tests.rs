@@ -104,7 +104,7 @@ impl PreparedEntries for RunFieldPrepared {
         &[]
     }
 
-    fn call(&self, request: PreparedCall<'_, '_>) -> Result<Evaluation, CallFailure> {
+    fn call(&self, _request: PreparedCall<'_, '_>) -> Result<Evaluation, CallFailure> {
         Ok(Evaluation {
             outcome: filament_eval::FamilyOutcome::FamilyEvaluated(
                 filament_eval::FamilyResult::Incomplete(Box::new(RunFieldCause)),
@@ -296,7 +296,6 @@ fn direct(
     arguments: Vec<Value>,
 ) -> Result<Evaluation, CallFailure> {
     let bounds = crate::route::test_bounds();
-    let exec = crate::route::route_exec(&bounds);
     let mut ctx = crate::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     unit.package().call(
         &name(function),
@@ -472,7 +471,6 @@ fn seven_is_7(result: &Result<Evaluation, CallFailure>) {
 #[test]
 fn the_interpreter_returns_what_the_package_call_returns() {
     let bounds = crate::route::test_bounds();
-    let exec = crate::route::route_exec(&bounds);
     let cancel = Cancel::new();
     let unit = checked();
     let mut ctx = crate::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
@@ -677,7 +675,6 @@ fn the_run_outcome_is_the_rendering_of_executes_result() {
 #[test]
 fn a_compile_work_units_stop_exits_22() {
     let bounds = crate::route::test_bounds();
-    let exec = crate::route::route_exec(&bounds);
     let mut ctx = crate::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let cancel = Cancel::new();
     let unit = checked();
@@ -792,7 +789,6 @@ fn a_prepare_limit_and_a_prepare_fault_reach_the_call_failure() {
 #[test]
 fn a_limit_that_is_not_a_prepare_limit_is_a_fault() {
     let bounds = crate::route::test_bounds();
-    let exec = crate::route::route_exec(&bounds);
     let mut ctx = crate::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let cancel = Cancel::new();
     let unit = checked();
@@ -831,7 +827,6 @@ fn a_limit_that_is_not_a_prepare_limit_is_a_fault() {
 #[test]
 fn supplied_limits_reach_the_function_call() {
     let bounds = crate::route::test_bounds();
-    let exec = crate::route::route_exec(&bounds);
     let mut ctx = crate::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let cancel = Cancel::new();
     let unit = checked();
@@ -1661,7 +1656,6 @@ fn prepare_admits_a_checked_package() {
 #[test]
 fn the_interpreter_runs_seven_by_default() {
     let bounds = crate::route::test_bounds();
-    let exec = crate::route::route_exec(&bounds);
     let mut ctx = crate::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let cancel = Cancel::new();
     let unit = checked();
@@ -1713,7 +1707,6 @@ fn the_interpreter_runs_seven_by_default() {
 #[test]
 fn an_unsupplied_backend_refuses_as_unsupported() {
     let bounds = crate::route::test_bounds();
-    let exec = crate::route::route_exec(&bounds);
     let mut ctx = crate::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let cancel = Cancel::new();
     let unit = checked();
@@ -1771,7 +1764,6 @@ fn an_unsupplied_backend_refuses_as_unsupported() {
 #[test]
 fn an_entry_the_chosen_backend_lists_unsupported_is_returned() {
     let bounds = crate::route::test_bounds();
-    let exec = crate::route::route_exec(&bounds);
     let mut ctx = crate::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let cancel = Cancel::new();
     let unit = checked();
@@ -1829,7 +1821,6 @@ fn the_default_backend_choice_is_the_interpreter() {
 #[test]
 fn only_the_chosen_supplied_backend_prepares() {
     let bounds = crate::route::test_bounds();
-    let exec = crate::route::route_exec(&bounds);
     let mut ctx = crate::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let cancel = Cancel::new();
     let unit = checked();
@@ -1895,7 +1886,6 @@ fn only_the_chosen_supplied_backend_prepares() {
 #[test]
 fn mismatched_implementation_kind_refuses_before_prepare() {
     let bounds = crate::route::test_bounds();
-    let exec = crate::route::route_exec(&bounds);
     let mut ctx = crate::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let cancel = Cancel::new();
     let unit = checked();

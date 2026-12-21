@@ -6,6 +6,7 @@
 //! model, as the other suites of this binary produce theirs.
 
 use super::bounded::{document, key, mutate, replace_source, request_with, run};
+use filament_exact::Stop;
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -300,7 +301,7 @@ fn measure_bounds_are_checked_over_a_prefix(one_state: ExactProbLimits) {
 /// certificates the checker accepts.
 #[trace("TC-2065", "FR-201-AC-51")]
 #[test]
-fn value_bounds_certificates_are_accepted() {
+fn value_bounds_certificates_are_accepted() -> Result<(), Stop> {
     let source = likely(
         "inf",
         "Even",
@@ -330,20 +331,29 @@ fn value_bounds_certificates_are_accepted() {
     let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = settlement else {
         panic!("partial evidence settles with a terminal record: {settlement:?}");
     };
-    assert!(matches!(
-        record.value(),
+    let one = super::fixture_rational(1, 1)?;
+    let comparison = match record.value() {
         fsl_replay::TerminalValue::Proved {
-            basis: fsl_replay::ProofBasis::ValueBounds {
-                upper: fsl_replay::ExactBound::Finite(value),
-                exploration: fsl_replay::BoundsExploration::Partial,
-                ..
-            },
+            basis:
+                fsl_replay::ProofBasis::ValueBounds {
+                    upper: fsl_replay::ExactBound::Finite(value),
+                    exploration: fsl_replay::BoundsExploration::Partial,
+                    ..
+                },
             ..
-        } if match super::fixture_compare_rationals(value.value(), &super::fixture_rational(1, 1)) {
-            filament_exact::Outcome::Completed(order) => order.is_eq(),
-            filament_exact::Outcome::Stopped(stop) => panic!("fixture comparison stopped: {stop:?}"),
-        }
-    ));
+        } => Some(super::fixture_compare_rationals(
+            value.value(),
+            &one,
+        )),
+        _ => None,
+    };
+    assert!(
+        matches!(
+            &comparison,
+            Some(filament_exact::Outcome::Completed(order)) if order.is_eq()
+        ),
+        "the partial proof has the expected upper bound; comparison: {comparison:?}; record: {record:?}"
+    );
     let doc = document(&partial);
     assert_eq!(doc["kind"], "lower");
     let (code, output) = run(&partial);
@@ -373,20 +383,30 @@ fn value_bounds_certificates_are_accepted() {
     let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = shifted_settlement else {
         panic!("partial shifted proof settles: {shifted_settlement:?}");
     };
-    assert!(matches!(
-        record.value(),
+    let three_fifths = super::fixture_rational(3, 5)?;
+    let comparison = match record.value() {
         fsl_replay::TerminalValue::Proved {
-            basis: fsl_replay::ProofBasis::ValueBounds {
-                upper: fsl_replay::ExactBound::Finite(value),
-                exploration: fsl_replay::BoundsExploration::Partial,
-                ..
-            },
+            basis:
+                fsl_replay::ProofBasis::ValueBounds {
+                    upper: fsl_replay::ExactBound::Finite(value),
+                    exploration: fsl_replay::BoundsExploration::Partial,
+                    ..
+                },
             ..
-        } if match super::fixture_compare_rationals(value.value(), &super::fixture_rational(3, 5)) {
-            filament_exact::Outcome::Completed(order) => order.is_eq(),
-            filament_exact::Outcome::Stopped(stop) => panic!("fixture comparison stopped: {stop:?}"),
-        }
-    ));
+        } => Some(super::fixture_compare_rationals(
+            value.value(),
+            &three_fifths,
+        )),
+        _ => None,
+    };
+    assert!(
+        matches!(
+            &comparison,
+            Some(filament_exact::Outcome::Completed(order)) if order.is_eq()
+        ),
+        "the shifted partial proof has the expected upper bound; comparison: {comparison:?}; record: {record:?}"
+    );
+    Ok(())
 }
 
 /// A finite-horizon quantile over every scheduler: its certificate is

@@ -11,7 +11,7 @@ use ix_trace_rs::trace;
 #[test]
 #[trace("FR-289-AC-3", "FR-1030-AC-13", "FR-1051-AC-43")]
 fn component_refutation_requires_native_temporal_custody_on_both_routes() {
-    use filament_exact::{Bounds, Cancel, CancelCause, Stop};
+    use filament_exact::{Bounds, Cancel, CancelCause, Stop, StorageBudget, StorageClass};
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_foundation::{BackendId, RequestIndex};
     use fsl_replay_base::certificate::subject::vocabulary::SubjectBinding;
@@ -62,8 +62,9 @@ fn component_refutation_requires_native_temporal_custody_on_both_routes() {
         storage,
     )
     .expect("genuine native declaration refutation");
+    let handoff_storage = StorageBudget::new(StorageClass::Workspace, 10_000_000);
     let bare = fixture
-        .bare(bounds, storage)
+        .bare(bounds, &handoff_storage)
         .expect("actual original package handoff");
     for decision in [
         PremiseDecision::observed(&observed),
@@ -395,7 +396,7 @@ fn source_mismatch_terminal_retains_its_actual_selection_and_first_denial() {
 #[test]
 #[trace("FR-289-AC-3", "FR-1051-AC-43", "FR-940-AC-64", "FSpec-FR-492-AC-13")]
 fn package_mismatch_terminal_preserves_source_parity_and_propagates_cancellation() {
-    use filament_exact::{CancelCause, Stop};
+    use filament_exact::{Bounds, Cancel, CancelCause, Stop, StorageBudget, StorageClass};
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_foundation::{BackendId, RequestIndex};
     use fsl_replay_base::proof_result::transfer_context::TransferOwner;
@@ -417,8 +418,9 @@ fn package_mismatch_terminal_preserves_source_parity_and_propagates_cancellation
             composition.node().clone(),
             fsl_replay_base::test_support::fixture_origin("claim", 0),
         );
-        let execution = FixtureContext::new();
-        let (bounds, storage) = (execution.bounds(), execution.storage());
+        let bounds = Bounds::new(fsl_replay_base::test_support::scalar_limits(), Cancel::new());
+        let storage = StorageBudget::new(StorageClass::Workspace, 10_000_000);
+        let (bounds, storage) = (&bounds, &storage);
         let bare = fixture
             .bare(bounds, storage)
             .expect("original strict byte handoff");

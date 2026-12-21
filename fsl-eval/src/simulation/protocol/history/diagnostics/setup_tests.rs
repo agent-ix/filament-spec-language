@@ -62,10 +62,12 @@ fn setup_registers_actual_evaluator_view_inputs_and_only_one_repeated_root() {
         );
         let mut producers = Producers::new(&owner);
         let mut roots = PreparedDataRoots::new(&owner, &producers)
-            .unwrap_or_else(|_| panic!("same original request owner"));
+            .unwrap_or_else(|error| panic!("same original request owner: {error:?}"));
         roots
             .source_body(body, &mut producers)
-            .unwrap_or_else(|_| panic!("real native input visitor and original retainer"));
+            .unwrap_or_else(|error| {
+                panic!("real native input visitor and original retainer: {error:?}")
+            });
         assert_eq!(roots.values.len(), 1);
         assert_eq!(roots.types.len(), 1);
         assert!(std::ptr::eq(roots.values[0], &native.0));
@@ -73,7 +75,7 @@ fn setup_registers_actual_evaluator_view_inputs_and_only_one_repeated_root() {
         let before = owner.usage();
         roots
             .source_body(body, &mut producers)
-            .unwrap_or_else(|_| panic!("same input roots"));
+            .unwrap_or_else(|error| panic!("same input roots: {error:?}"));
         assert_eq!(roots.values.len(), 1);
         assert_eq!(roots.types.len(), 1);
         assert_eq!(
@@ -234,19 +236,19 @@ fn prepared_native_node_registration_excludes_an_unmade_outgoing_copy() {
             let mut producers = Producers::new(&owner);
             producers
                 .retain_prepared_node(node)
-                .unwrap_or_else(|_| panic!("original root pin"));
+                .unwrap_or_else(|error| panic!("original root pin: {error:?}"));
             let before = owner.usage();
             let outgoing = if copy {
                 producers
                     .retain_node(node)
-                    .unwrap_or_else(|_| panic!("actual outgoing node"));
+                    .unwrap_or_else(|error| panic!("actual outgoing node: {error:?}"));
                 super::super::driver::work(&owner)
-                    .unwrap_or_else(|_| panic!("actual shallow clone work"));
+                    .unwrap_or_else(|error| panic!("actual shallow clone work: {error:?}"));
                 Some(node.clone())
             } else {
                 producers
                     .retain_prepared_node(node)
-                    .unwrap_or_else(|_| panic!("same borrowed root"));
+                    .unwrap_or_else(|error| panic!("same borrowed root: {error:?}"));
                 None
             };
             let after = owner.usage();
@@ -280,7 +282,7 @@ fn point_column_preserves_late_child_denial_before_its_parent_slot() {
             );
             let producers = Producers::new(&owner);
             let points = super::prepare_source_points(source.checked(), &[], &owner, &producers)
-                .unwrap_or_else(|_| panic!("actual native point preparation"));
+                .unwrap_or_else(|error| panic!("actual native point preparation: {error:?}"));
             let prepared_bytes = owner.usage().retained_bytes;
             let mut first = None;
             points
@@ -316,7 +318,9 @@ fn point_column_preserves_late_child_denial_before_its_parent_slot() {
             );
             let producers = Producers::new(&owner);
             let points = super::prepare_source_points(source.checked(), &[], &owner, &producers)
-                .unwrap_or_else(|_| panic!("same actual point setup fits measured prefix"));
+                .unwrap_or_else(|error| {
+                    panic!("same actual point setup fits measured prefix: {error:?}")
+                });
             assert_eq!(owner.usage().retained_bytes, prepared_bytes);
             let mut called = 0;
             let result = super::prepare_wire_points(&points, &owner, &mut |_, origin, owner| {

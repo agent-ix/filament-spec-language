@@ -139,7 +139,7 @@ invariant SkipWalk using v on M::ConfigVersion at current {
             let owner = DiagnosticBudget::new(100_000_000, LIMITS, &Cancel::new());
             let producers = Producers::new(&owner);
             let source_points = prepare_source_points(source.checked(), &[], &owner, &producers)
-                .unwrap_or_else(|_| panic!("prepare original source points"));
+                .unwrap_or_else(|error| panic!("prepare original source points: {error:?}"));
             let source_result = evaluate_state_clause_frame_with_points_diagnostic(
                 source,
                 clause,
@@ -181,7 +181,9 @@ invariant SkipWalk using v on M::ConfigVersion at current {
             )
             .expect("establish package point authority");
             add_package_projection_points(&mut package_points, projection, &owner)
-                .unwrap_or_else(|_| panic!("prepare original package projection points"));
+                .unwrap_or_else(|error| {
+                    panic!("prepare original package projection points: {error:?}")
+                });
             let declarations = bare
                 .clock_declaration_table(&kit.0, &kit.1)
                 .expect("package declarations");

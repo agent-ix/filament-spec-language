@@ -346,4 +346,21 @@ fn argument_order_does_not_change_the_call() {
         .requirements()
         .same_call(third.requirements(), &exec)
         .expect("the comparison is not stopped"));
+
+    let cancel = Cancel::new();
+    cancel.cancel(filament_exact::CancelCause::Requested);
+    let stopped_bounds = route_bounds(scalar_limits(), &cancel);
+    let stopped_exec = route_exec(&stopped_bounds);
+    let stopped = first
+        .requirements()
+        .same_call(second.requirements(), &stopped_exec);
+    assert!(
+        matches!(
+            &stopped,
+            Err(filament_exact::Stop::Cancelled {
+                cause: filament_exact::CancelCause::Requested
+            })
+        ),
+        "same_call must preserve the requested cancellation Stop: {stopped:?}"
+    );
 }
