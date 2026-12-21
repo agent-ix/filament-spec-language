@@ -328,7 +328,7 @@ impl Input {
                     self.name(),
                     self.source
                 );
-                self.round_trip(&checked, &inputs);
+                self.round_trip(&checked, &inputs, bounds.cancel());
             }
             Err(failure) => match failure.into_refused() {
                 Ok(refusal) => {
@@ -377,14 +377,13 @@ impl Input {
         );
     }
 
-    fn round_trip(&self, checked: &CheckedUnit, inputs: &ModelPackageInput) {
-        let cancel = Cancel::new();
-        let emitted = package(checked, PackageEmissionLimits::default(), &cancel)
+    fn round_trip(&self, checked: &CheckedUnit, inputs: &ModelPackageInput, cancel: &Cancel) {
+        let emitted = package(checked, PackageEmissionLimits::default(), cancel)
             .unwrap_or_else(|e| panic!("accepted source did not emit: {e:?}\n{}", self.source))
             .into_value();
         let bytes = emitted.package().bytes();
         let limits = V2ReadLimits::bounded(16_777_216);
-        let (bounds, storage) = limits.execution_resources(&cancel);
+        let (bounds, storage) = limits.execution_resources(cancel);
         let evidence =
             checked_package_evidence(inputs, &BTreeMap::new()).expect("selected model evidence");
         let read = admit_checked_package_with_catalog(
