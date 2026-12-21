@@ -1501,13 +1501,15 @@ fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> Option<&'s
             fsl_semantics::model::observation::AdmissionFailure::Fault(_) => {
                 "established-invariant-broken"
             }
+            fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
+                stop_catalog(stop).cause()
+            }
         },
         crate::analyze::AnalyzeRefusal::DiagnosticGrantRequired { .. }
         | crate::analyze::AnalyzeRefusal::Provision(_) => "missing-member",
         crate::analyze::AnalyzeRefusal::Binding(_) | crate::analyze::AnalyzeRefusal::Package(_) => {
             "invalid-value"
         }
-        crate::analyze::AnalyzeRefusal::HostAllocationFailed(_) => "host-allocation-failed",
         crate::analyze::AnalyzeRefusal::Emission(_) => "resource-exhausted",
         crate::analyze::AnalyzeRefusal::EngineConflict { .. }
         | crate::analyze::AnalyzeRefusal::UnsupportedSpill
