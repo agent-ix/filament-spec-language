@@ -305,7 +305,7 @@ fn classes(system: &ModelSystem<'_>) -> Vec<(Vec<u8>, TerminalClass)> {
                 !expansion.successors.is_empty(),
                 &mut TestRoot::new().exec(),
             )
-            .expect("the class reads");
+            .unwrap_or_else(|stop| std::panic::panic_any(stop));
         classes.push((key, class));
         queue.extend(expansion.successors.into_iter().map(|(_, next)| next));
     }
@@ -1340,7 +1340,7 @@ fn one_identity_refused_terminal_is_inconclusive_and_names_done() {
                 !expansion.successors.is_empty(),
                 &mut TestRoot::new().exec(),
             )
-            .expect("the terminal predicates read")
+            .unwrap_or_else(|stop| std::panic::panic_any(stop))
     };
     let fsl_eval::simulation::model::TerminalClass::Undecided {
         model: source_model,

@@ -3871,7 +3871,7 @@ fn a_refused_terminal_predicate_opens_its_node_and_outranks_an_undefined_one() {
         .expect("the stem ends at the dead end");
     let TerminalClass::Undecided { model: refused } = model
         .terminal_class(&dead_end, false, &mut crate::route::TestRoot::new().exec())
-        .expect("reads")
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
     else {
         panic!("a refused declaration leaves the state undecided");
     };
@@ -4052,7 +4052,7 @@ fn an_unknown_terminal_refuses_a_no_witness_possible_item_as_undecided() {
             false,
             &mut crate::route::TestRoot::new().exec(),
         )
-        .expect("terminal declarations are read")
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
     else {
         panic!("the refused second declaration makes the terminal unknown");
     };
@@ -4159,7 +4159,7 @@ fn undefined_terminal_aliases_refute_with_replayed_first_declaration() {
             false,
             &mut crate::route::TestRoot::new().exec(),
         )
-        .expect("terminal declarations are read")
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
     else {
         panic!("the first declaration defines the undefined terminal row");
     };
