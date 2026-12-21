@@ -112,10 +112,10 @@ fn mass(world: &World, witness: &ProbabilisticCounterexample) -> Rational {
     }
 }
 fn no_token(world: &World, witness: &ProbabilisticCounterexample) {
-    assert!(!matches!(
-        replay(world, witness, &ExactProbLimits::default(), &Cancel::new()),
-        Ok(ProbabilityWitnessReplay::Reproduced(_))
-    ));
+    match replay(world, witness, &ExactProbLimits::default(), &Cancel::new()) {
+        Ok(ProbabilityWitnessReplay::Parity) | Err(ProbabilityWitnessError::Refused) => {}
+        other => panic!("expected parity or a malformed-witness refusal, got {other:?}"),
+    }
 }
 const UNTIL: &str = "holds(m.attempts = 0) until holds(m.delivered)";
 const ALWAYS: &str = "always holds(m.attempts = 0 or m.delivered)";
