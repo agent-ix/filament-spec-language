@@ -1646,9 +1646,17 @@ fn components(
                                 let action = match action {
                                     ProductAction::Identity(identity) => {
                                         fsl_replay::ProductAction::Identity(
-                                            fsl_replay::Schedule::of(system, &identity).map_err(
-                                                |_| ProbabilityDocumentError::Unsupported,
-                                            )?,
+                                            fsl_replay::Schedule::of(system, &identity)
+                                                .map_err(|error| match error {
+                                                    fsl_replay::ProductActionError::Stopped(
+                                                        stop,
+                                                    ) => ProbabilityDocumentError::Build(
+                                                        Box::new(ExactProbBuildIssue::Expansion(
+                                                            stop,
+                                                        )),
+                                                    ),
+                                                    _ => ProbabilityDocumentError::Unsupported,
+                                                })?,
                                         )
                                     }
                                     ProductAction::TerminalStutter => {
