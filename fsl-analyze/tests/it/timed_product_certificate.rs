@@ -59,6 +59,58 @@ fn ratio(numerator: i64, denominator: i64) -> Rational {
     fixture_rational(numerator, denominator)
 }
 
+/// Copy an exact engine identity through the fixture bounds and storage owner.
+pub(super) fn copy_object_reference(
+    reference: &filament_exact::ObjectReference,
+) -> filament_exact::ObjectReference {
+    use filament_exact::{EffectiveId, ObjectId, ObjectReference, OriginalDeclarationKey, UniverseId};
+
+    let bounds = fsl_replay_base::test_support::fixture_bounds();
+    let storage = fsl_replay_base::test_support::fixture_storage();
+    let universe = UniverseId::construct(reference.universe().root_type().clone(), bounds, storage)
+        .expect("fixture universe fits");
+    let mut object_type = None;
+    for part in reference.object_type().owner_chain() {
+        bounds.poll().expect("fixture object type is not cancelled");
+        let package = copy_identity_text(part.package(), bounds, storage);
+        let node = copy_identity_text(part.node(), bounds, storage);
+        let declaration = OriginalDeclarationKey::construct(package, node, bounds, storage)
+            .expect("fixture declaration identity fits");
+        object_type = Some(
+            EffectiveId::construct(object_type.as_ref(), declaration, bounds, storage)
+                .expect("fixture effective identity fits"),
+        );
+    }
+    let object_type = object_type.expect("an effective identity has an owner chain");
+    let object = ObjectId::construct(
+        copy_identity_text(reference.object().as_str(), bounds, storage),
+        bounds,
+        storage,
+    )
+    .expect("fixture object identity fits");
+    ObjectReference::construct(universe, object_type, object, bounds, storage)
+        .expect("fixture object reference fits")
+}
+
+fn copy_identity_text(
+    value: &str,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> String {
+    bounds.poll().expect("fixture identity copy is not cancelled");
+    let bytes = u64::try_from(value.len()).expect("fixture identity length fits u64");
+    bounds
+        .check(filament_exact::LimitKind::TextInputBytes, bytes)
+        .expect("fixture identity fits the text input bound");
+    let _lease = storage.reserve(bytes).expect("fixture identity storage fits");
+    let mut copied = String::new();
+    copied
+        .try_reserve_exact(value.len())
+        .expect("fixture identity allocation fits");
+    copied.push_str(value);
+    copied
+}
+
 fn deadline(name: &str, scheduler: &str, bound: &str) -> String {
     format!(
         "probabilistic {name} using ev on M over (c: M::Call) {scheduler} on origin {{ \
@@ -1459,11 +1511,7 @@ fn a_timed_witness_with_another_binding_is_refused() {
         .expect("the original bound universe fits");
         witness.binding = Some(fixture_object_reference(universe, declared, "other"));
         refused("other object", witness);
-        witness.instance = Some(
-            bound
-                .checked_copy(fixture.bounds(), fixture.storage())
-                .expect("the original bound object fits"),
-        );
+        witness.instance = Some(copy_object_reference(&bound));
         witness.binding = Some(bound);
         refused("named instance", witness);
         witness.instance = None;

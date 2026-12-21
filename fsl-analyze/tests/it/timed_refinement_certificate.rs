@@ -522,7 +522,11 @@ fn the_locked_undo_post_state_is_a_locked_entry_node() {
     let cause = written_cause(
         TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
             rule: rejection.rule,
-            at: fsl_replay::SharedCertificateLocus::try_new(rejection.at, &mut output_admission)
+            at: fsl_replay::SharedCertificateLocus::try_new(
+                rejection.at,
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
                 .expect("the actual fixture request admits the original step locus"),
         }),
         &mut output_admission,
