@@ -213,6 +213,9 @@ fn stack_safe_analysis_request_deep() {
         ).expect("no model documents");
         let snapshots = DocumentProvision::new();
         provision.insert(package.checker_record().source(), UNIT.as_bytes().to_vec());
+        let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        limits.read.read_storage_bytes = 64 << 20;
+        limits.subject.emit = limits.subject.emit.with_read(limits.read);
         let _ = analyze(
             &package,
             &AnalyzeRequest {
@@ -229,7 +232,7 @@ fn stack_safe_analysis_request_deep() {
                 invocation: None,
             },
             &engines,
-            &AnalyzeLimits::published(DeadlineSupply::Unbounded),
+            &limits,
             &Cancel::new(),
         )
         .expect("the binding is admitted");
