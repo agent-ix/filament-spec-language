@@ -670,6 +670,7 @@ impl<C, P> StageFailure<C, P> {
     }
 
     /// The stage's refusal cause, or what stopped it instead.
+    #[implements("FR-276-AC-5", "FR-285-AC-3")]
     pub fn into_refused(self) -> Result<C, Stopped> {
         match self {
             Self::Refused(cause) => Ok(cause),
@@ -702,6 +703,7 @@ impl<C: CatalogCoded, P> StageFailure<C, P> {
     /// cause's: a profile-gated construct (`unsupported_construct`) is
     /// unsupported, any other refusal is a refusal. `Limit` and `Cancelled`
     /// are incomplete, and a `Fault` is the fault's own internal failure.
+    #[implements("FR-276-AC-5", "FR-285-AC-3")]
     pub fn category(&self) -> Category {
         match self {
             Self::Limit(_)

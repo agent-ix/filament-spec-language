@@ -979,6 +979,15 @@ impl ImportViewRefusal {
                 StageFailure::Limit(_) => Code::StageLimitExceeded,
                 StageFailure::LimitWithPayload(_, _) => Code::StageLimitExceeded,
                 StageFailure::Cancelled(_) => Code::Cancelled,
+                StageFailure::Stopped(stop) => match stop {
+                    filament_exact::Stop::Cancelled { .. } => Code::Cancelled,
+                    filament_exact::Stop::ValueLimit { .. } => Code::StageLimitExceeded,
+                    filament_exact::Stop::Physical(
+                        filament_exact::PhysicalStop::WorkspaceLimit { .. },
+                    ) => Code::StageLimitExceeded,
+                    filament_exact::Stop::Physical(_) => Code::ResourceExhausted,
+                    filament_exact::Stop::Semantic(_) => Code::RuntimeInvariant,
+                },
                 StageFailure::Fault(_) => Code::RuntimeInvariant,
             },
         }
