@@ -6,7 +6,8 @@
 use fsl_command::command::{self, CheckInputs};
 use fsl_forms::cst::{self, CompleteCause, CompleteCode};
 use fsl_foundation::SourceIdentity;
-use fsl_model_intake::compile_model_unit;
+use fsl_model_intake::{compile_model_unit, CompileFailure};
+use fsl_replay_base::test_support::FixtureContext;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -74,7 +75,7 @@ fn original_effective_identity_reaches_native_requests() {
     )
     .unwrap();
     let packages =
-        fsl_model_intake::package_input_from_sources([("example/identity", &model_source)])
+        crate::fixture_package_input_from_sources([("example/identity", &model_source)])
             .unwrap();
     std::fs::write(
         directory.path().join("model.json"),
@@ -218,7 +219,7 @@ fn result_view_hint_is_accepted_by_the_public_check_command() {
     )
     .unwrap();
     let packages =
-        fsl_model_intake::package_input_from_sources([("example/result-view", &model_source)])
+        crate::fixture_package_input_from_sources([("example/result-view", &model_source)])
             .unwrap();
     let model_path = directory.path().join("model.json");
     std::fs::write(
@@ -322,7 +323,7 @@ fn systems_source_compiles_to_the_same_checked_package_as_its_document() {
         )
         .unwrap();
         let packages =
-            fsl_model_intake::package_input_from_sources([("test/plant", &model_source)]).unwrap();
+            crate::fixture_package_input_from_sources([("test/plant", &model_source)]).unwrap();
         let wire = packages
             .get("test/plant")
             .expect("the model unit was admitted")
@@ -568,11 +569,17 @@ fn systems_source_rejects_each_invalid_endpoint_before_writing_a_document() {
             fsl_cst::SyntaxLimits::default(),
         )
         .unwrap();
-        let errors = fsl_model_intake::compile_model_unit_with_causes(
+        let context = FixtureContext::new();
+        let failure = fsl_model_intake::compile_model_unit_with_causes(
             &parsed,
             ModelNormalizationLimits::default(),
+            context.bounds(),
+            context.storage(),
         )
         .expect_err("invalid endpoint produces no document");
+        let CompileFailure::Diagnostics(errors) = failure else {
+            panic!("expected a model diagnostic, got {failure:?}");
+        };
         let [error] = errors.as_slice() else {
             panic!("{errors:?}")
         };
@@ -628,11 +635,17 @@ fn systems_source_rejects_each_invalid_endpoint_before_writing_a_document() {
                 fsl_cst::SyntaxLimits::default(),
             )
             .unwrap();
-            let errors = fsl_model_intake::compile_model_unit_with_causes(
+            let context = FixtureContext::new();
+            let failure = fsl_model_intake::compile_model_unit_with_causes(
                 &parsed,
                 ModelNormalizationLimits::default(),
+                context.bounds(),
+                context.storage(),
             )
             .expect_err("a declared non-system name has the wrong kind");
+            let CompileFailure::Diagnostics(errors) = failure else {
+                panic!("expected a model diagnostic, got {failure:?}");
+            };
             let [error] = errors.as_slice() else {
                 panic!("{errors:?}")
             };
@@ -923,7 +936,7 @@ fn a_native_model_unit_models_entry_compiles_like_its_document() {
         fsl_cst::SyntaxLimits::default().source_bytes,
     )
     .expect("the model source metadata is admitted");
-    let packages = fsl_model_intake::package_input_from_sources([("example/shop", &model_source)])
+    let packages = crate::fixture_package_input_from_sources([("example/shop", &model_source)])
         .expect("the source compiles to its Semantic IR document");
     let document = package_document_bytes(&packages, "example/shop");
     std::fs::write(
@@ -1064,7 +1077,7 @@ object Cell { relationship owns: Cell [0, 2] inverse ownedBy [0, 2]; }
     )
     .unwrap();
     let packages =
-        fsl_model_intake::package_input_from_sources([("test/relationship-export", &model_source)])
+        crate::fixture_package_input_from_sources([("test/relationship-export", &model_source)])
             .expect("the native model unit produces an admitted domain document");
     let canonical = "ix://test/relationship-export/relationship/Cell-owns-Cell";
     let (_, admitted) = fsl_semantics::model::intake::admit(
@@ -1211,7 +1224,7 @@ function primary using v(): Boolean pure { true }
             fsl_cst::SyntaxLimits::default().source_bytes,
         )
         .unwrap();
-        let packages = fsl_model_intake::package_input_from_sources([(identity, &model_source)])
+        let packages = crate::fixture_package_input_from_sources([(identity, &model_source)])
             .expect("each model document admits independently");
         std::fs::write(
             directory.join(&document),
@@ -1859,10 +1872,16 @@ fn a_compile_request_over_a_model_unit_writes_its_document() {
         fsl_cst::SyntaxLimits::default(),
     )
     .expect("the model unit parses");
-    let expected = compile_model_unit(&parsed, ModelNormalizationLimits::default())
-        .expect("the model unit compiles")
-        .bytes()
-        .to_vec();
+    let context = FixtureContext::new();
+    let expected = compile_model_unit(
+        &parsed,
+        ModelNormalizationLimits::default(),
+        context.bounds(),
+        context.storage(),
+    )
+    .expect("the model unit compiles")
+    .bytes()
+    .to_vec();
     assert_eq!(outcome.package_bytes(), expected.as_slice());
     let outcome_document: Value = serde_json::from_slice(
         &fsl_command::outcome_format::outcome_document_bytes(outcome.document()).unwrap(),
@@ -2286,7 +2305,7 @@ fn model_unit_file_with_parent_segment_inside_root() {
     )
     .unwrap();
     let packages =
-        fsl_model_intake::package_input_from_sources([("example/shop", &model_source)]).unwrap();
+        crate::fixture_package_input_from_sources([("example/shop", &model_source)]).unwrap();
     std::fs::write(
         dir.join("shop.semantic-ir.json"),
         package_document_bytes(&packages, "example/shop"),
@@ -2422,7 +2441,14 @@ fn model_unit_locator_aliases_keep_equal_bytes_and_authored_paths() {
         let parsed =
             fsl_forms::cst::parse_source(&parser, source.clone(), fsl_cst::SyntaxLimits::default())
                 .unwrap();
-        let compiled = compile_model_unit(&parsed, ModelNormalizationLimits::default()).unwrap();
+        let context = FixtureContext::new();
+        let compiled = compile_model_unit(
+            &parsed,
+            ModelNormalizationLimits::default(),
+            context.bounds(),
+            context.storage(),
+        )
+        .expect("the model unit compiles");
         assert_eq!(compiled.identity(), "example/shop");
         compilations.push(compiled.bytes().to_vec());
         outcomes.push(result.value.as_value().clone());
@@ -2508,12 +2534,20 @@ fn model_unit_operation_bounded_int_parameter() {
         fsl_cst::SyntaxLimits::default(),
     )
     .unwrap();
-    let compiled = compile_model_unit(&parsed, ModelNormalizationLimits::default()).unwrap();
+    let compile = || {
+        let context = FixtureContext::new();
+        compile_model_unit(
+            &parsed,
+            ModelNormalizationLimits::default(),
+            context.bounds(),
+            context.storage(),
+        )
+        .expect("the model unit compiles")
+    };
+    let compiled = compile();
     assert_eq!(
         compiled.bytes(),
-        compile_model_unit(&parsed, ModelNormalizationLimits::default())
-            .unwrap()
-            .bytes()
+        compile().bytes()
     );
     let document: Value = serde_json::from_slice(compiled.bytes()).unwrap();
     let types = document["types"].as_array().unwrap();
@@ -2614,11 +2648,17 @@ fn model_unit_operation_bounded_int_parameter() {
                     fsl_cst::SyntaxLimits::default(),
                 )
                 .unwrap();
-                let errors = fsl_model_intake::compile_model_unit_with_causes(
+                let context = FixtureContext::new();
+                let failure = fsl_model_intake::compile_model_unit_with_causes(
                     &parsed,
                     ModelNormalizationLimits::default(),
+                    context.bounds(),
+                    context.storage(),
                 )
                 .expect_err("generated types cannot collide with authored declarations");
+                let CompileFailure::Diagnostics(errors) = failure else {
+                    panic!("expected a model diagnostic, got {failure:?}");
+                };
                 assert_eq!(errors.len(), 1, "{errors:?}");
                 assert_eq!(errors[0].code, CompleteCode::AmbiguousDeclaration);
                 assert_eq!(errors[0].cause(), CompleteCause::AmbiguousName);

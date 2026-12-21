@@ -531,14 +531,13 @@ fn stage_compiled(
     let (evidence, dependencies) = acquire_evidence(&compiled, &exec)?;
     poll_cancel(cancel)?;
     let package = admit(environment.read(&bytes, READ_LIMITS, &evidence))?;
-    let selection =
-        CheckedHandoffSelection::derive(
-            &compiled,
-            &request.emit,
-            &bytes,
-            command_source_file,
-            &exec,
-        )?;
+    let selection = CheckedHandoffSelection::derive(
+        &compiled,
+        &request.emit,
+        &bytes,
+        command_source_file,
+        &exec,
+    )?;
     environment
         .check(&selection, &package)
         .map_err(|refusal| Error::ReadBackDiffers {

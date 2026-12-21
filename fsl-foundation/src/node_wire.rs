@@ -7,6 +7,128 @@ pub use crate::node_identity::{
 };
 pub use filament_exact::node_wire::*;
 
+/// Copy a borrowed structural node identity into an owned key under the
+/// caller's bounds and storage owner. Nested identities are visited iteratively;
+/// temporary frames, path entries and text copies remain leased until the copy
+/// is complete.
+///
+/// # Errors
+/// The caller's cancellation, value-limit, storage or physical allocation stop.
+pub fn node_key_from_view(
+    view: filament_exact::NodeKeyView<'_>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<filament_exact::NodeKey, filament_exact::Stop> {
+    use alloc::{string::String, vec::Vec};
+    use filament_exact::{NodeKeyView, PathSegment, PathSegmentView, PhysicalStop, StorageLease};
+
+    struct Frame<'a> {
+        view: NodeKeyView<'a>,
+        path: Vec<PathSegment>,
+    }
+
+    fn capacity_stop() -> filament_exact::Stop {
+        filament_exact::Stop::Physical(PhysicalStop::Capacity {
+            requested: filament_exact::Needed::Unrepresentable,
+        })
+    }
+
+    fn allocation_stop(bytes: usize) -> filament_exact::Stop {
+        filament_exact::Stop::Physical(PhysicalStop::Allocation {
+            requested_bytes: bytes,
+        })
+    }
+
+    fn reserve_more(lease: &mut StorageLease, bytes: usize) -> Result<(), filament_exact::Stop> {
+        let more = u64::try_from(bytes).map_err(|_| capacity_stop())?;
+        let total = lease.bytes().checked_add(more).ok_or_else(capacity_stop)?;
+        lease.resize(total)
+    }
+
+    fn copy_text(
+        text: &str,
+        bounds: &filament_exact::Bounds,
+        lease: &mut StorageLease,
+    ) -> Result<String, filament_exact::Stop> {
+        bounds.check(
+            filament_exact::LimitKind::TextInputBytes,
+            filament_exact::length_amount(text.len()),
+        )?;
+        reserve_more(lease, text.len())?;
+        let mut copy = String::new();
+        copy.try_reserve_exact(text.len())
+            .map_err(|_| allocation_stop(text.len()))?;
+        copy.push_str(text);
+        Ok(copy)
+    }
+
+    let mut lease = storage.reserve(0)?;
+    let mut frames: Vec<Frame<'_>> = Vec::new();
+    reserve_more(&mut lease, core::mem::size_of::<Frame<'_>>())?;
+    frames
+        .try_reserve_exact(1)
+        .map_err(|_| allocation_stop(core::mem::size_of::<Frame<'_>>()))?;
+    bounds.poll()?;
+    frames.push(Frame {
+        view,
+        path: Vec::new(),
+    });
+
+    loop {
+        bounds.poll()?;
+        let segment = frames
+            .last_mut()
+            .and_then(|frame| frame.view.path().next());
+        match segment {
+            Some(PathSegmentView::Text(text)) => {
+                let text = copy_text(text, bounds, &mut lease)?;
+                let frame = frames.last_mut().ok_or_else(capacity_stop)?;
+                if frame.path.len() == frame.path.capacity() {
+                    reserve_more(&mut lease, core::mem::size_of::<PathSegment>())?;
+                    frame
+                        .path
+                        .try_reserve(1)
+                        .map_err(|_| allocation_stop(core::mem::size_of::<PathSegment>()))?;
+                }
+                frame.path.push(PathSegment::Text(text));
+            }
+            Some(PathSegmentView::Node(child)) => {
+                reserve_more(&mut lease, core::mem::size_of::<Frame<'_>>())?;
+                frames
+                    .try_reserve(1)
+                    .map_err(|_| allocation_stop(core::mem::size_of::<Frame<'_>>()))?;
+                frames.push(Frame {
+                    view: child,
+                    path: Vec::new(),
+                });
+            }
+            None => {
+                let frame = frames.pop().ok_or_else(capacity_stop)?;
+                let key = filament_exact::NodeKey::construct(
+                    copy_text(frame.view.package(), bounds, &mut lease)?,
+                    frame.path,
+                    frame.view.ordinal(),
+                    bounds,
+                    storage,
+                )?;
+                match frames.last_mut() {
+                    Some(parent) => {
+                        if parent.path.len() == parent.path.capacity() {
+                            reserve_more(&mut lease, core::mem::size_of::<PathSegment>())?;
+                            parent
+                                .path
+                                .try_reserve(1)
+                                .map_err(|_| allocation_stop(core::mem::size_of::<PathSegment>()))?;
+                        }
+                        parent.path.push(PathSegment::Node(key));
+                    }
+                    None => return Ok(key),
+                }
+            }
+        }
+    }
+}
+
 /// FSpec FR-322's `NodeId` object of a node, as a document member.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WireNodeId(pub filament_exact::NodeKey);

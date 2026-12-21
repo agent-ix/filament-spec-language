@@ -54,15 +54,6 @@ fn producer_error(
     }
 }
 
-fn mapping_error(error: fsl_export::MapFailure, exec: &fsl_foundation::exec::Exec<'_>) -> RunCause {
-    match error {
-        fsl_export::MapFailure::Export(error) => producer_error(error, exec),
-        fsl_export::MapFailure::Stopped(stop) => {
-            super::stop_cause(stop, |stop| exec.stop_record(stop))
-        }
-    }
-}
-
 /// Run the request at `directory`/`bytes` when it carries an `export` member.
 ///
 /// # Errors
@@ -228,9 +219,12 @@ fn run_document(
         )?;
         super::poll_cancel(cancel)?;
         let exec = intake.exec();
-        let clauses =
-            fsl_export::package_clauses(&admitted.package, intake.bounds(), intake.storage())
-                .map_err(|failure| mapping_error(failure, &exec))?;
+        let exporter = fsl_replay_spine::route::route_ctx(
+            intake.bounds(),
+            filament_eval::StorageLimits::default(),
+        );
+        let clauses = fsl_export::package_clauses(&admitted.package, &exporter)
+            .map_err(|error| producer_error(error, &exporter))?;
         let models = admitted
             .models
             .iter()
@@ -258,6 +252,7 @@ fn run_document(
             .transpose()?;
         let mapped = fsl_export::map_package(
             &admitted.package,
+            &exporter,
             &program.identity,
             &clauses,
             &models,
@@ -269,10 +264,8 @@ fn run_document(
                 !request.universes.is_empty(),
             ),
             &request.limits.effective(),
-            intake.bounds(),
-            intake.storage(),
         )
-        .map_err(|failure| mapping_error(failure, &exec))?;
+        .map_err(|error| producer_error(error, &exporter))?;
         return finish(
             &request,
             &mapped,
@@ -644,6 +637,10 @@ fn compile_and_map<'a>(
             fsl_export::produce_compiled_source_export(
                 intake.bounds().cancel().clone(),
                 *intake.bounds().limits(),
+                &fsl_replay_spine::route::route_ctx(
+                    intake.bounds(),
+                    filament_eval::StorageLimits::default(),
+                ),
                 checked,
                 packages,
                 initial,
@@ -655,10 +652,14 @@ fn compile_and_map<'a>(
                 &models,
                 &selection,
                 &effective,
-                intake.bounds(),
-                intake.storage(),
             )
-            .map_err(|error| mapping_error(error, &intake.exec()))
+            .map_err(|error| {
+                let exporter = fsl_replay_spine::route::route_ctx(
+                    intake.bounds(),
+                    filament_eval::StorageLimits::default(),
+                );
+                producer_error(error, &exporter)
+            })
         },
     )?;
     let (mapped, derivation) = mapped;

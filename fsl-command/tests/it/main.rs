@@ -3,20 +3,6 @@
 
 pub use fsl_command::render_sources;
 
-/// Read a wire graph through its bounded native-join account for integration
-/// fixtures that inspect checked package identities.
-pub(crate) fn read_wire_graph(bytes: &[u8]) -> fsl_replay::WireGraph {
-    let native = filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX)
-        .with_read_storage_limit(u64::MAX);
-    fsl_replay::WireGraph::read_package_bytes_accounted(
-        bytes,
-        &native,
-        filament_semantic_value::identity_limits::IdentityLimits::default(),
-        &filament_exact::Cancel::new(),
-    )
-    .expect("the package wire graph is admitted under the fixture bounds")
-}
-
 mod certification_default_sites;
 mod check_imports;
 mod check_source_identity;
@@ -49,7 +35,6 @@ mod model_systems_admission;
 mod model_unit_request;
 mod model_unit_subsets;
 mod monitor_second_snapshot;
-mod native_join_checker_limits;
 mod native_source_projection;
 mod native_workflow_family_cases;
 mod negotiation;
@@ -87,15 +72,18 @@ mod spill_ceiling;
 #[path = "../support/mod.rs"]
 pub(crate) mod support;
 
-/// Read package documents under a fresh bounded fixture context.
-pub(crate) fn fixture_package_input<'a>(
-    documents: impl IntoIterator<Item = &'a [u8]>,
+mod bounded_fixtures;
+pub(crate) use bounded_fixtures::{fixture_package_input, read_wire_graph};
+
+/// Compile named model sources under a fresh bounded fixture context.
+pub(crate) fn fixture_package_input_from_sources<'a>(
+    sources: impl IntoIterator<Item = (&'a str, &'a fsl_foundation::Source)>,
 ) -> Result<
     fsl_model_intake::ModelPackageInput,
     fsl_semantics::model::intake::ReadFailure<fsl_semantics::model::intake::ModelRefusal>,
 > {
     let context = fsl_replay_base::test_support::FixtureContext::new();
-    fsl_model_intake::package_input(documents, context.bounds(), context.storage())
+    fsl_model_intake::package_input_from_sources(sources, context.bounds(), context.storage())
 }
 mod temporal_clause_run;
 mod temporal_owner_cohort;

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use filament_exact::Cancel;
 use fsl_command::command;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -20,7 +19,7 @@ pub(super) fn compile(dir: &Path) -> (tempfile::TempDir, std::path::PathBuf) {
     let mut compile = json!({
         "models":request["request"]["models"], "program":request["request"]["program"],
         "handoff":{"directory":directory,"package_name":request["request"]["program"]["source"]["identity"],
-            "native_join":{"work_units":1_u64 << 40,"storage":1_u64 << 24}}
+        }
     });
     if let Some(clocks) = request["request"].get("clocks") {
         compile["clocks"] = clocks.clone();
@@ -115,7 +114,9 @@ pub(super) fn prepare(
         },
     )
     .unwrap();
-    let run = command::analyze(&path, negotiate, &Cancel::new()).expect("public send witness");
+    let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new();
+    let run =
+        command::analyze(&path, negotiate, fixture.bounds().cancel()).expect("public send witness");
     let witness = &run.value.as_value()["items"][0];
     assert_eq!(run.exit_code, 10, "{witness}");
     let prefix = &witness["counterexample"]["prefix"];

@@ -28,7 +28,8 @@ impl ExternalProvider for Domain {
         let selection = request.induction_selection(item.index()).unwrap();
         let obligation = selection.obligation();
         let package: Value = serde_json::from_slice(request.package().bytes()).unwrap();
-        let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+        let context = fsl_replay_base::test_support::FixtureContext::new();
+        let (bounds, storage) = (context.bounds(), context.storage());
         let graph = fsl_replay::WireGraph::of_package_value(&package, bounds, storage).unwrap();
         let declaration = |name: &str| {
             let node = package["semantic_graph"]["nodes"]
@@ -37,7 +38,9 @@ impl ExternalProvider for Domain {
                 .iter()
                 .find(|n| n["declaration"]["qualified_name"] == json!([name]))
                 .unwrap_or_else(|| panic!("missing declaration {name}"));
-            graph.key_of_value(&node["node_id"]).unwrap()
+            graph
+                .key_of_value(&node["node_id"], bounds, storage)
+                .expect("the declaration has a structural key")
         };
         assert_eq!(obligation.property(), &declaration("P"));
         assert_eq!(obligation.base(), &declaration("B"));
@@ -128,20 +131,18 @@ impl ExternalProvider for BaseWitness {
         };
         let witness = match (self.0, obligation.domain()) {
             (Domain::Sequence, ValueType::Collection(ty)) => {
-                let bounds = filament_exact::Bounds::new(
-                    fsl_semantics::check::SCALAR_LIMITS_UNLIMITED,
-                    Cancel::new(),
-                );
-                let storage = filament_exact::StorageBudget::new(
-                    filament_exact::StorageClass::Builder,
-                    u64::MAX,
-                );
-                let filament_exact::Outcome::Completed(empty) =
-                    filament_exact::construct_collection(ty, vec![], &bounds, &storage)
-                else {
-                    panic!("the unbounded sequence admits an empty value");
-                };
-                empty
+                let context = fsl_replay_base::test_support::FixtureContext::new();
+                match filament_exact::construct_collection(
+                    ty,
+                    vec![],
+                    context.bounds(),
+                    context.storage(),
+                ) {
+                    filament_exact::Outcome::Completed(empty) => empty,
+                    filament_exact::Outcome::Stopped(stop) => {
+                        panic!("the unbounded sequence admits an empty value: {stop:?}")
+                    }
+                }
             }
             (Domain::Recursive, ValueType::Composite(link)) => link_witness(link),
             _ => panic!("expected the authored domain for {:?}", self.0),
