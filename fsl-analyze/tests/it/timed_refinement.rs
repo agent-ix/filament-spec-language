@@ -1366,7 +1366,7 @@ fn a_timed_refinement_settles_on_en6_through_analyze() {
     let body = refinement("self.inflight").replace("-> A::Call::send(self)", "-> stutter");
     let violated = refining(&req(), &treq(), &format!("{DENSE}{CONTRACTS}{body}"))
         .unwrap_or_else(|refusals| panic!("{refusals:?}"));
-    let (record, mut output_admission) = analyzed_with_reference_budget(&violated, None);
+    let (record, mut output_admission) = analyzed_with_reference_execution(&violated, None);
     let terminal = record.terminal().expect("a terminal record");
     assert!(matches!(terminal.value(), TerminalValue::Refuted));
     assert_eq!(

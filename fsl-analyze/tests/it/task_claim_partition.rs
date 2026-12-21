@@ -112,7 +112,7 @@ fn equal_task_set_labels_keep_each_admitted_claims_own_tasks_and_releases() {
             .find(|row| row.name.as_ref() == name)
             .expect("authenticated claim occurrence");
         let declaration = bare
-            .node_key(&row.declaration, budget.bounds(), budget.storage())
+            .node_key(&row.declaration, fixture.bounds(), fixture.storage())
             .expect("claim declaration identity fits")
             .expect("claim declaration identity");
         assert_eq!(plan.claim.node(), Some(&declaration));
