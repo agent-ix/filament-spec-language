@@ -817,16 +817,17 @@ fn a_package_route_refutation_replays_from_the_handoff_as_the_source_refutation(
     let admitted =
         fsl_package::admit_checked_package(&bytes, binding.packages, V2ReadLimits::fixture())
             .expect("the strict reader admits the bytes");
-    let mut budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
     let identities =
-        fsl_package::identity_rows(&emission, &admitted, &mut budget).expect("the identity rows");
-    let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
+        fsl_package::identity_rows(&emission, &admitted, witness_bounds, &witness_storage).expect("the identity rows");
+    let equality = fsl_package::equality_witness(&emission, &admitted, witness_bounds, &witness_storage)
         .expect("the equality rows");
     let identity_bytes = identities
-        .to_bytes(&admitted, budget.bounds(), budget.storage())
+        .to_bytes(&admitted, witness_bounds, &witness_storage)
         .expect("identities.json");
     let equality_bytes = equality
-        .to_bytes(&admitted, budget.bounds(), budget.storage())
+        .to_bytes(&admitted, witness_bounds, &witness_storage)
         .expect("equality.json");
     let bare = BarePackage::new(&admitted)
         .with_canonical_bytes(&bytes)
@@ -835,19 +836,20 @@ fn a_package_route_refutation_replays_from_the_handoff_as_the_source_refutation(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            witness_bounds,
+            &witness_storage,
         )
         .expect("the supply joins");
     let input = fsl_eval::simulation::model::PackageModelInput::of_bounded(
         &bare,
         binding.packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        budget.bounds(),
-        budget.storage(),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("the package route reads every form")
     .with_reference_budget(
-        std::sync::Arc::new(std::sync::Mutex::new(budget)),
+        std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(witness_bounds, &witness_storage)),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     let clause = &world.package.checked().temporal_clauses()[0];
@@ -918,16 +920,17 @@ fn over_package_route(
     let admitted =
         fsl_package::admit_checked_package(&bytes, binding.packages, V2ReadLimits::fixture())
             .expect("the strict reader admits the bytes");
-    let mut budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
     let identities =
-        fsl_package::identity_rows(&emission, &admitted, &mut budget).expect("the identity rows");
-    let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
+        fsl_package::identity_rows(&emission, &admitted, witness_bounds, &witness_storage).expect("the identity rows");
+    let equality = fsl_package::equality_witness(&emission, &admitted, witness_bounds, &witness_storage)
         .expect("the equality rows");
     let identity_bytes = identities
-        .to_bytes(&admitted, budget.bounds(), budget.storage())
+        .to_bytes(&admitted, witness_bounds, &witness_storage)
         .expect("identities.json");
     let equality_bytes = equality
-        .to_bytes(&admitted, budget.bounds(), budget.storage())
+        .to_bytes(&admitted, witness_bounds, &witness_storage)
         .expect("equality.json");
     let bare = BarePackage::new(&admitted)
         .with_canonical_bytes(&bytes)
@@ -936,18 +939,20 @@ fn over_package_route(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            witness_bounds,
+            &witness_storage,
         )
         .expect("the supply joins");
-    let input = fsl_eval::simulation::model::PackageModelInput::of(
+    let input = fsl_eval::simulation::model::PackageModelInput::of_bounded(
         &bare,
         binding.packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        &mut budget,
+        witness_bounds,
+        &witness_storage,
     )
     .expect("the package route reads every form")
     .with_reference_budget(
-        std::sync::Arc::new(std::sync::Mutex::new(budget)),
+        std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(witness_bounds, &witness_storage)),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     check(

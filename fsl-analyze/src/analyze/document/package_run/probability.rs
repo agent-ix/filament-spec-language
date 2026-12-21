@@ -273,12 +273,13 @@ mod tests {
         let admitted =
             fsl_package::admit_checked_package(emission.package().bytes(), &packages, read_limits)
                 .expect("the emitted fixture admits");
-        let mut budget = read_limits.native_join_limits().budget();
+        let witness_bounds = filament_exact::Bounds::new(read_limits.value_limits(), filament_exact::Cancel::new());
+        let witness_storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, read_limits.storage);
         let identities =
-            fsl_package::identity_rows(&emission, &admitted, budget.bounds(), budget.storage())
+            fsl_package::identity_rows(&emission, &admitted, &witness_bounds, &witness_storage)
                 .expect("identity rows join");
         let equality =
-            fsl_package::equality_witness(&emission, &admitted, budget.bounds(), budget.storage())
+            fsl_package::equality_witness(&emission, &admitted, &witness_bounds, &witness_storage)
                 .expect("equality rows join");
         let bare = fsl_package::BarePackage::new(&admitted)
             .with_supply(
@@ -286,16 +287,16 @@ mod tests {
                     identities: &identities,
                     equality: Some(&equality),
                 },
-                budget.bounds(),
-                budget.storage(),
+                &witness_bounds,
+                &witness_storage,
             )
             .expect("the package supply joins");
         let input = fsl_eval::simulation::model::PackageModelInput::of_bounded(
             &bare,
             &packages,
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-            budget.bounds(),
-            budget.storage(),
+            &witness_bounds,
+            &witness_storage,
         )
         .expect("the package model input admits");
         let declaration = admitted

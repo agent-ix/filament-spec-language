@@ -498,19 +498,20 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() -> Res
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(&bytes, compiled.packages(), limits)
         .expect("the actual package admits");
-    let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = limits.execution_resources(witness_bounds.cancel());
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("identity rows"),
         &admitted,
-        fixture_bounds(),
-        fixture_storage(),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("identity rows join");
     let equality = ReadEqualityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/equality.json"))).expect("equality rows"),
         &admitted,
-        budget.bounds(),
-        budget.storage(),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("equality rows join");
     let bare = BarePackage::new(&admitted)
@@ -519,8 +520,8 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() -> Res
                 identities: &identities,
                 equality: Some(&equality),
             },
-            fixture_bounds(),
-            fixture_storage(),
+            witness_bounds,
+            &witness_storage,
         )
         .expect("the actual supply joins");
     let world = bare.world(fixture_bounds(), fixture_storage())
@@ -652,18 +653,19 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(&bytes, &packages, limits)
         .expect("the actual producer package admits");
-    let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = limits.execution_resources(witness_bounds.cancel());
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("handoff identities"),
         &admitted,
-        fixture_bounds(),
-        fixture_storage(),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("identity rows admit");
     let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json")))
         .ok()
         .map(|bytes| {
-            ReadEqualityRows::read(&bytes, &admitted, budget.bounds(), budget.storage())
+            ReadEqualityRows::read(&bytes, &admitted, witness_bounds, &witness_storage)
                 .expect("equality admits")
         });
     let bare = BarePackage::new(&admitted)
@@ -672,13 +674,14 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
                 identities: &identities,
                 equality: equality.as_ref(),
             },
-            fixture_bounds(),
-            fixture_storage(),
+            witness_bounds,
+            &witness_storage,
         )
         .expect("the handoff supply joins");
     let package_form = {
-        let mut preparation = fsl_package::input_preparation::InputPreparation::of(
-            &budget,
+        let mut preparation = fsl_package::input_preparation::InputPreparation::new(
+            witness_bounds,
+            &witness_storage,
             filament_contract_model::NativeJoinLocus {
                 source: filament_contract_model::NativeJoinLocusSource::Package,
                 form: "timed-model-input",
@@ -848,7 +851,8 @@ fn package_replay_authenticates_owner_ordinal_model_and_slice(claim: &str) {
     )
     .expect("the same checked owner emits");
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
-    let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = limits.execution_resources(witness_bounds.cancel());
     let admitted =
         fsl_package::admit_checked_package(emission.package().bytes(), simulation.packages, limits)
             .expect("the real bytes admit");
@@ -872,12 +876,12 @@ fn package_replay_authenticates_owner_ordinal_model_and_slice(claim: &str) {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            fixture_bounds(),
-            fixture_storage(),
+            witness_bounds,
+            &witness_storage,
         )
         .expect("the real supply joins");
     let owner = PackageModelInput::of_bounded(
-        &bare, simulation.packages, simulation.limits.normalization, budget.bounds(), budget.storage(),
+        &bare, simulation.packages, simulation.limits.normalization, witness_bounds, &witness_storage,
     )
         .expect("the real owner reads all eventuality facts");
     let subject = fsl_replay::ProbabilityCheckSubject::from_package(

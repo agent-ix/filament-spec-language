@@ -303,11 +303,13 @@ fn package_hyper_interval_keeps_the_original_undefined_atom_and_caller_stops() {
     let admitted = fsl_package::admit_checked_package(&bytes, simulation.packages, limits).unwrap();
     let root = TestRoot::new();
     let exec = root.exec();
-    let mut budget = limits.native_join_limits().budget();
+    let witness_bounds = filament_exact::Bounds::new(limits.value_limits(), filament_exact::Cancel::new());
+    let witness_storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, limits.storage);
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).unwrap(),
         &admitted,
-        &mut budget,
+        &witness_bounds,
+        &witness_storage,
     )
     .unwrap();
     let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json")))
@@ -321,7 +323,8 @@ fn package_hyper_interval_keeps_the_original_undefined_atom_and_caller_stops() {
                 identities: &identities,
                 equality: equality.as_ref(),
             },
-            &mut budget,
+            &witness_bounds,
+            &witness_storage,
         )
         .unwrap();
     let row = bare.claim_name("Within").unwrap();

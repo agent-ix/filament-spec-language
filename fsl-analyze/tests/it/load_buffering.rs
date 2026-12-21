@@ -636,19 +636,20 @@ fn with_strict_package_input<Output>(
         V2ReadLimits::fixture(),
     )
     .expect("strict package admission");
-    let mut budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
     let identities = fsl_package::identity_rows(
         &emission,
         &admitted,
-        budget.bounds(),
-        budget.storage(),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("identity supply");
     let equality = fsl_package::equality_witness(
         &emission,
         &admitted,
-        budget.bounds(),
-        budget.storage(),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("equality supply");
     let bare = BarePackage::new(&admitted)
@@ -657,16 +658,16 @@ fn with_strict_package_input<Output>(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            budget.bounds(),
-            budget.storage(),
+            witness_bounds,
+            &witness_storage,
         )
         .expect("bare package supply");
     let input = PackageModelInput::of_bounded(
         &bare,
         &case.documents.packages,
         ModelNormalizationLimits::default(),
-        budget.bounds(),
-        budget.storage(),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("package model input");
     run(&input)

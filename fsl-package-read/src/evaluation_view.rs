@@ -11,7 +11,6 @@ use filament_exact::NodeKey;
 use filament_semantic_value::admission::{AdmissionRecord, ObservationAdmission};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::InternalFault;
-use fsl_package_base::NativeJoinLimitError;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::key::PopulationKey;
@@ -449,14 +448,7 @@ pub enum ViewFailure {
     Unsupported(Box<crate::reader_protocol_projection::UnsupportedView>),
     /// The admitted package broke a projection invariant; no view exists.
     Fault(InternalFault),
-    /// The read's native join work or storage ceiling was consumed while the
-    /// view joined the selected identities (FR-358); no view exists. The
-    /// stage diagnostic retains IR's native refusal, not a fault or an empty
-    /// identity set.
-    #[cfg(feature = "std")]
-    Exhausted(Box<NativeJoinLimitError>),
-    /// The caller's bounds, cancellation or storage owner stopped the view
-    /// before the read's own native ceiling; no view exists.
+    /// The caller's bounds or storage owner stopped the view.
     Stopped(filament_exact::Stop),
 }
 
