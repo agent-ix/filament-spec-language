@@ -199,7 +199,7 @@ fn written(holder: &Path) -> std::path::PathBuf {
                 out: None,
             },
             corpus: Corpus::None,
-            native_join: fsl_package::NativeJoinLimits::new(1 << 20, 1 << 20),
+            storage_bytes: 1 << 20,
         },
         &directory,
     )

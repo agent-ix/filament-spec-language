@@ -12,7 +12,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_contract_model::CheckedNativeTraversalBudget;
 #[cfg(test)]
 use filament_contract_model::NativeJoinBudget;
 use filament_exact::{Bounds, NodeKey, StorageBudget};
@@ -632,24 +631,23 @@ impl PlannerDeclaration {
                 Some(super::json::canonical_text(&request["temporal"]["subject"]));
         }
         let mut public = BTreeMap::new();
-        let traversal = CheckedNativeTraversalBudget::new(bounds, storage);
         for (&index, request) in &originals {
             let pointer = format!("/slots/{index}/result");
             let graph = original_component_graph(&self.slots[index], graphs, &pointer)?;
             charge_original_json(request, bounds, None)?;
             let wire = graph
-                .document_value_accounted(request, &traversal, identity_limits, bounds.cancel())
+                .document_value_with_identity_bounds(request, identity_limits, bounds, storage)
                 .map_err(|error| {
-                    super::accounting::AccountingContext::graph_error(
+                    AccountingContext::bounded_graph_error(
                         error,
                         &pointer,
                         identity_limits.input_bytes,
                     )
                 })?;
             let normalized = graph
-                .structural_value_accounted(&wire, &traversal, identity_limits, bounds.cancel())
+                .structural_value_with_identity_bounds(&wire, identity_limits, bounds, storage)
                 .map_err(|error| {
-                    super::accounting::AccountingContext::graph_error(
+                    AccountingContext::bounded_graph_error(
                         error,
                         &pointer,
                         identity_limits.input_bytes,
@@ -721,10 +719,9 @@ fn unbound_structural_value(
     pointer: &str,
 ) -> Result<Value, RequestRefusal> {
     let (bounds, storage, identity) = super::accounting::default_wire_context();
-    let traversal = CheckedNativeTraversalBudget::new(bounds, storage);
     graph
-        .structural_value_accounted(value, &traversal, identity, bounds.cancel())
-        .map_err(|error| AccountingContext::graph_error(error, pointer, identity.input_bytes))
+        .structural_value_with_identity_bounds(value, identity, bounds, storage)
+        .map_err(|error| AccountingContext::bounded_graph_error(error, pointer, identity.input_bytes))
 }
 
 #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-18")]
@@ -2303,7 +2300,8 @@ fn resolve_held_slots(
         context.json(slots, "planner_held_slot_copy")?;
     }
     use fsl_package_base::wire_id::{
-        check_component_key_package, component_key_structural_accounted, key_holds_index_segment,
+        check_component_key_package, component_key_structural_with_identity_bounds,
+        key_holds_index_segment,
     };
     let mut resolved = slots.to_vec();
     let mut assumed = scope.assumptions.iter();
@@ -2359,18 +2357,17 @@ fn resolve_held_slots(
                     )?,
                     None => {
                         let (bounds, storage, limits) = super::accounting::default_wire_context();
-                        let traversal = CheckedNativeTraversalBudget::new(bounds, storage);
-                        component_key_structural_accounted(
+                        component_key_structural_with_identity_bounds(
                             graph,
                             Some(package),
                             identity,
                             expected.map_or(&[], Vec::as_slice),
-                            &traversal,
                             limits,
-                            bounds.cancel(),
+                            bounds,
+                            storage,
                         )
                         .map_err(|error| {
-                            AccountingContext::graph_error(error, &pointer, limits.input_bytes)
+                            AccountingContext::bounded_graph_error(error, &pointer, limits.input_bytes)
                         })?
                     }
                 };

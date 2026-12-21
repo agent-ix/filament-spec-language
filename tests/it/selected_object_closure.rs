@@ -46,7 +46,7 @@ fn fixture_with_source(document: &Value, source_text: &str) -> Fixture {
             out: None,
         },
         corpus: Corpus::None,
-        native_join: fsl_package::V2ReadLimits::fixture().native_join_limits(),
+        storage_bytes: fsl_package::V2ReadLimits::fixture().storage,
     };
     let output = directory.path().join("handoff");
     write(&request, &output).expect("the genuine handoff writes");

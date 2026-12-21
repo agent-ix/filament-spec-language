@@ -25,12 +25,11 @@ use fsl_semantics::model::observation::{
     SnapshotValue,
 };
 
-use fsl_replay_spine::spine::{
-    CallIncomplete, CallOutcome, CallValue,
-    ClauseRunRequest, ClauseRunSelection, ClauseRunSource, ClauseRunStage, DependencyInput,
-    SpineLimits, SuppliedObservation,
-};
 use crate::spine::clause::{run_clause, ClauseDisposition, ClauseRunRefusal};
+use fsl_replay_spine::spine::{
+    CallIncomplete, CallOutcome, CallValue, ClauseRunRequest, ClauseRunSelection, ClauseRunSource,
+    ClauseRunStage, DependencyInput, RunRefusal, SpineLimits, SuppliedObservation,
+};
 use fsl_semantics::model::observation::{AdmissionFailure, AdmissionRecord};
 use ix_trace_rs::implements;
 
@@ -144,6 +143,8 @@ pub enum ClauseIncomplete {
         /// The catalog code.
         code: &'static str,
     },
+    /// The original kernel stop that has no portable record.
+    KernelStop(filament_exact::Stop),
     /// The observation lacks evidence the clause reads (an incomplete
     /// population or an unresolved closure), at admission, or its snapshot
     /// exceeds `observation.input_bytes` (`resource_exhausted`,
@@ -446,6 +447,11 @@ fn settle(mut disposition: ClauseDisposition) -> ClauseEvaluation {
         // catalog code, as `Coded`, or `Incomplete` when it is a resource
         // stop (category incomplete).
         ClauseDisposition::ArgumentRefusal(refusal) => {
+            if let RunRefusal::KernelStop(stop) = refusal.as_ref() {
+                return ClauseEvaluation::Incomplete(Box::new(ClauseIncomplete::KernelStop(
+                    stop.clone(),
+                )));
+            }
             let code = refusal.code().as_str();
             if category == Category::Incomplete {
                 ClauseEvaluation::Incomplete(Box::new(ClauseIncomplete::Stopped { code }))

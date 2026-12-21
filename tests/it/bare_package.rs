@@ -430,7 +430,7 @@ fn a_public_record_projection_requires_its_original_carried_native_witness() {
             out: None,
         },
         corpus: Corpus::None,
-        native_join: fsl_package::V2ReadLimits::fixture().native_join_limits(),
+        storage_bytes: fsl_package::V2ReadLimits::fixture().storage,
     };
     let out = holder.path().join("handoff");
     write(&asked, &out).expect("the genuine source-record protocol handoff writes");
@@ -1782,8 +1782,8 @@ fn the_writer_preserves_a_storage_stop_and_publishes_admitted_sidecars() {
     );
 
     let target = scratch.path().join("refused");
-    let original_storage = asked.native_join.storage;
-    asked.native_join.storage = 0;
+    let original_storage = asked.storage_bytes;
+    asked.storage_bytes = 0;
     assert!(matches!(
         write(&asked, &target),
         Err(Error::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
@@ -1794,7 +1794,7 @@ fn the_writer_preserves_a_storage_stop_and_publishes_admitted_sidecars() {
     ));
     assert!(!target.exists());
 
-    asked.native_join.storage = original_storage;
+    asked.storage_bytes = original_storage;
     let target = scratch.path().join("written");
     write(&asked, &target).expect("ample live storage writes the handoff");
     let compare = |path, emission, package: &CheckedPackageV2| {
@@ -1886,7 +1886,7 @@ fn a_guard_and_a_holds_term_project_their_ieee_operand_binders_at_the_checkers_l
             out: None,
         },
         corpus: Corpus::None,
-        native_join: fsl_package::V2ReadLimits::fixture().native_join_limits(),
+        storage_bytes: fsl_package::V2ReadLimits::fixture().storage,
     };
     let out = holder.path().join("handoff");
     write(&asked, &out).expect("the unit compiles and its handoff writes");

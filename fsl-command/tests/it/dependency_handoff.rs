@@ -1100,7 +1100,7 @@ fn duplicate_and_unreachable_selected_identities_refuse_at_the_manifest_row() {
                 out: None,
             },
             corpus: checked_handoff::Corpus::None,
-            native_join: fsl_package::V2ReadLimits::bounded(1 << 28).native_join_limits(),
+            storage_bytes: 1 << 28,
         },
         &unrelated,
     )
@@ -1319,7 +1319,7 @@ fn supply_under_root_name(directory: &Path) {
                 out: None,
             },
             corpus: checked_handoff::Corpus::None,
-            native_join: fsl_package::V2ReadLimits::bounded(1 << 28).native_join_limits(),
+            storage_bytes: 1 << 28,
         },
         &other,
     )

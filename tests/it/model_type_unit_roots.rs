@@ -113,7 +113,7 @@ fn assert_root(position: &str) {
             out: None,
         },
         corpus: Corpus::None,
-        native_join: fsl_package::V2ReadLimits::fixture().native_join_limits(),
+        storage_bytes: fsl_package::V2ReadLimits::fixture().storage,
     };
     let out = dir.path().join("handoff");
     write(&request, &out).unwrap_or_else(|error| {

@@ -1323,7 +1323,7 @@ fn a_compiled_handoff_publishes_its_source_provision() {
             out: None,
         },
         corpus: Corpus::None,
-        native_join: fsl_package::NativeJoinLimits::new(1_000_000, 1_000_000),
+        storage_bytes: 1_000_000,
     };
     write(&request, &handoff_path).expect("the checked handoff is written");
     let handoff = compile(&handoff_path).expect("the handoff compiles in process");

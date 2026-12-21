@@ -3188,9 +3188,10 @@ impl<'wire> BareWalker<'wire> {
             Ok(Some(view)) => Err(WalkFailure::Unsupported(view)),
             Err(PackageRefusal::Unsupported(view)) => Err(WalkFailure::Unsupported(view)),
             Err(PackageRefusal::Fault(fault)) => Err(WalkFailure::Fault(fault)),
-            Err(PackageRefusal::Exhausted(_)) => Err(WalkFailure::Fault(fault(
-                "location-pairing-does-not-project-types",
-            ))),
+            Err(PackageRefusal::Exhausted(failure)) => Err(match failure.into_stop() {
+                Ok(stop) => WalkFailure::Stopped(stop),
+                Err(_) => WalkFailure::Fault(fault("location-pairing-does-not-project-types")),
+            }),
         }
     }
 

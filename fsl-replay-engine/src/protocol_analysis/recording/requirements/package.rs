@@ -40,10 +40,15 @@ fn refusal_text(refusal: RunRefusal) -> String {
 fn call_failure_text(
     failure: filament_eval::CallFailure,
     exec: &fsl_foundation::exec::Exec<'_>,
-) -> String {
+) -> Result<String, RecordingRefusal> {
     match failure {
-        filament_eval::CallFailure::Admission(failure) => format!("PackageAdmission({failure:?})"),
-        other => refusal_text(*convert_call_failure(other, exec)),
+        filament_eval::CallFailure::Admission(failure) => {
+            Ok(format!("PackageAdmission({failure:?})"))
+        }
+        other => match *convert_call_failure(other, exec) {
+            RunRefusal::KernelStop(stop) => Err(super::stopped(stop)),
+            refusal => Ok(refusal_text(refusal)),
+        },
     }
 }
 
@@ -144,10 +149,10 @@ pub(super) fn package_requirement(
                 }
                 Some(HoldsStop::Failed(failure)) => Err(super::non_temporal(
                     name,
-                    call_failure_text(failure, ctx.route()),
+                    call_failure_text(failure, ctx.route())?,
                 )),
                 Some(HoldsStop::FailedUse { failure, slot }) => {
-                    let original = call_failure_text(failure, ctx.route());
+                    let original = call_failure_text(failure, ctx.route())?;
                     Err(super::non_temporal(
                         name,
                         format!("ConsumingSlot {{ original: {original}, slot: {slot:?} }}"),

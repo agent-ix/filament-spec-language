@@ -4054,7 +4054,7 @@ mod tests {
                     out: None,
                 },
                 corpus: Corpus::None,
-                native_join: limits.native_join_limits(),
+                storage_bytes: limits.storage,
             },
             &directory.join("handoff"),
         )

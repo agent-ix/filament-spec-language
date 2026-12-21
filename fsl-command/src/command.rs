@@ -5444,10 +5444,7 @@ fn stage_compile_handoff(
     let writer_request = crate::checked_handoff::CheckedHandoffRequest {
         emit,
         corpus,
-        native_join: fsl_package_base::NativeJoinLimits::new(
-            native_join.work_units,
-            native_join.storage,
-        ),
+        storage_bytes: native_join.storage,
     };
     crate::checked_handoff::stage_compiled_from_command(
         &writer_request,

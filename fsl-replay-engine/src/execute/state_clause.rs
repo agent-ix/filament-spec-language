@@ -438,6 +438,9 @@ pub fn stopped_reason(
         convert_outcome(evaluation, graph, sources, ctx.route()).map_err(
             |refusal| match *refusal {
                 fsl_replay_spine::spine::RunRefusal::Fault(fault) => ReplayRefusal::Fault(fault),
+                fsl_replay_spine::spine::RunRefusal::KernelStop(stop) => {
+                    ReplayRefusal::ValueMaterialization(stop)
+                }
                 _ => fault("separation-evaluation-maps-to-an-outcome"),
             },
         )?;

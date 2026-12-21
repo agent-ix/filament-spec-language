@@ -448,6 +448,22 @@ impl MonitorRefusal {
                 *requested,
                 location.as_ref(),
             ),
+            Self::NativeConstruction(
+                fsl_replay::spine::NativeConstructionFailure::KernelStop(stop),
+            ) => {
+                if let Some(requested) = fsl_foundation::stop_record::stop_allocation_bytes(stop) {
+                    return OutcomeDocument::native_allocation(Operation::Monitor, requested, None);
+                }
+                let (code, cause) = fsl_foundation::stop_record::stop_catalog(stop);
+                OutcomeDocument::new(Operation::Monitor, None, code.category()).with_diagnostics(
+                    vec![OutcomeDiagnostic::new(
+                        Some(cause),
+                        code.as_str(),
+                        None,
+                        "the kernel stopped the monitor request",
+                    )],
+                )
+            }
             Self::NativeConstruction(_) => {
                 OutcomeDocument::new(Operation::Monitor, None, Category::InternalFailure)
             }
@@ -1020,6 +1036,9 @@ pub(crate) fn request_failure(clause: &str, disposition: &ClauseDisposition) -> 
             failure: Box::new(failure.clone()),
         }),
         D::ArgumentRefusal(refusal) => match refusal.as_ref() {
+            RunRefusal::KernelStop(stop) => StageFailure::Refused(MonitorRefusal::NativeConstruction(
+                fsl_replay::spine::NativeConstructionFailure::KernelStop(stop.clone()),
+            )),
             RunRefusal::SourceNotSupplied { reference, .. } => {
                 StageFailure::Refused(MonitorRefusal::SourceNotSupplied {
                     clause: clause.to_owned(),

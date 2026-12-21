@@ -4894,6 +4894,13 @@ fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause>
                 "resource_exhausted",
                 Some("resource_exhausted"),
             )),
+            RunRefusal::KernelStop(stop) => {
+                let (code, cause) = fsl_foundation::stop_record::stop_catalog(stop);
+                Some(ItemCause {
+                    code: Some(code.as_str().to_owned()),
+                    ..ItemCause::kind(cause)
+                })
+            }
             _ => classified_cause(report),
         },
         ClauseDisposition::Evaluate(CallOutcome::FamilyIncomplete(cause)) => Some(ItemCause {
@@ -7035,6 +7042,17 @@ impl OutcomeDocument {
                     )])
                 }
             },
+            RunRefusal::KernelStop(stop) => {
+                if let Some(requested) =
+                    fsl_replay_base::shared_wire::diagnostic::stop_allocation_bytes(stop)
+                {
+                    return Self::native_allocation(operation, requested, None);
+                }
+                let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop);
+                Self::new(operation, None, code.category()).with_diagnostics(vec![
+                    OutcomeDiagnostic::new(Some(cause), code.as_str(), None, "the kernel stopped the run"),
+                ])
+            }
             RunRefusal::Fault(fault) => Self::faulted(operation, fault),
             RunRefusal::SourceEnum(error) => {
                 Self::new(operation, Some(OutcomeStage::S6a), refusal.category()).with_diagnostics(

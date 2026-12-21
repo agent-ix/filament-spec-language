@@ -42,7 +42,6 @@ fn compile_handoff(directory: &Path) {
     for (file, body) in &files {
         std::fs::write(directory.join(file), body).unwrap();
     }
-    let limits = fsl_package::V2ReadLimits::bounded(1 << 26);
     checked_handoff::write(
         &CheckedHandoffRequest {
             emit: package_inputs::Request {
@@ -58,7 +57,7 @@ fn compile_handoff(directory: &Path) {
                 out: None,
             },
             corpus: Corpus::None,
-            native_join: limits.native_join_limits(),
+            storage_bytes: 1 << 26,
         },
         &directory.join("handoff"),
     )

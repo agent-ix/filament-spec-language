@@ -104,6 +104,7 @@ fn source_requirement(
                     match convert_outcome(evaluation, package.checker_record(), &[], ctx.route()) {
                         Ok(outcome) => Err(non_temporal(name, format!("Evaluate({outcome:?})"))),
                         Err(refusal) => match *refusal {
+                            RunRefusal::KernelStop(stop) => Err(stopped(stop)),
                             RunRefusal::Fault(_) | RunRefusal::SourceNotSupplied { .. } => {
                                 Err(source_failure(name))
                             }

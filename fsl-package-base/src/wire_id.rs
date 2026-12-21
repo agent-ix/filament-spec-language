@@ -1827,6 +1827,41 @@ pub fn component_key_held(
     graph.document_value_accounted(key, native, identity, cancel)
 }
 
+/// Resolve a component key under the route's configured identity byte limit,
+/// bounds and live storage owner.
+#[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
+pub fn component_key_structural_with_identity_bounds(
+    graph: &WireGraph,
+    package: Option<&str>,
+    key: &serde_json::Value,
+    assumptions: &[usize],
+    identity: IdentityLimits,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<serde_json::Value, BoundedWireGraphError> {
+    let traversal = filament_contract_model::CheckedNativeTraversalBudget::new(bounds, storage);
+    component_key_structural_accounted(
+        graph, package, key, assumptions, &traversal, identity, bounds.cancel(),
+    )
+    .map_err(bounded_graph_error)
+}
+
+/// Write a component key's document-held form under the route's configured
+/// identity byte limit, bounds and live storage owner.
+#[implements("FR-1044-AC-15", "FR-530-AC-10", "FSpec-FR-492-AC-18")]
+pub fn component_key_held_with_identity_bounds(
+    graph: &WireGraph,
+    key: &serde_json::Value,
+    assumptions: &[usize],
+    identity: IdentityLimits,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<serde_json::Value, BoundedWireGraphError> {
+    let traversal = filament_contract_model::CheckedNativeTraversalBudget::new(bounds, storage);
+    component_key_held(graph, key, assumptions, &traversal, identity, bounds.cancel())
+        .map_err(bounded_graph_error)
+}
+
 /// Resolve a structural component key against its package graph under the
 /// route's bounded execution context.
 pub fn component_key_structural_bounded(
@@ -2695,7 +2730,7 @@ impl WireGraph {
     /// # Errors
     /// The original native denial, cancellation, identity or graph refusal.
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
-    pub fn read_package_bytes_accounted(
+    fn read_package_bytes_accounted(
         bytes: &[u8],
         native: &impl CheckedTraversalBudget,
         identity: IdentityLimits,
@@ -2834,6 +2869,36 @@ impl WireGraph {
         storage: &filament_exact::StorageBudget,
     ) -> Result<serde_json::Value, BoundedWireGraphError> {
         self.project_value_bounded(value, true, bounds, storage)
+    }
+
+    /// Resolve document-held identities using the caller's structural identity
+    /// byte limit, cancellation handle, and live storage owner.
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
+    pub fn structural_value_with_identity_bounds(
+        &self,
+        value: &serde_json::Value,
+        identity: IdentityLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<serde_json::Value, BoundedWireGraphError> {
+        let traversal = filament_contract_model::CheckedNativeTraversalBudget::new(bounds, storage);
+        self.structural_value_accounted(value, &traversal, identity, bounds.cancel())
+            .map_err(bounded_graph_error)
+    }
+
+    /// Write structural identities in their document-held form using the
+    /// caller's identity byte limit and live execution resources.
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
+    pub fn document_value_with_identity_bounds(
+        &self,
+        value: &serde_json::Value,
+        identity: IdentityLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<serde_json::Value, BoundedWireGraphError> {
+        let traversal = filament_contract_model::CheckedNativeTraversalBudget::new(bounds, storage);
+        self.document_value_accounted(value, &traversal, identity, bounds.cancel())
+            .map_err(bounded_graph_error)
     }
 
     fn project_value_bounded(
