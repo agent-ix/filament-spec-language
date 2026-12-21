@@ -375,9 +375,8 @@ fn atomic_candidate(
 fn first_duplicate_entry<E>(
     prepared: &PreparedLifecycle,
     step: usize,
-    admit_work: impl FnOnce(u128) -> Result<(), E>,
+    mut poll: impl FnMut() -> Result<(), E>,
 ) -> Result<Option<usize>, E> {
-    admit_work(prepared.by_observation.len() as u128 + 1)?;
     let mut first = None;
     let mut second = None;
     for position in prepared
@@ -386,6 +385,7 @@ fn first_duplicate_entry<E>(
         .zip(&prepared.binding_positions)
         .filter_map(|(bound, entry)| entry.filter(|_| *bound == Some(step)))
     {
+        poll()?;
         if first.is_none_or(|minimum| position < minimum) {
             second = first.replace(position);
         } else if second.is_none_or(|next| position < next) {
@@ -404,13 +404,13 @@ pub(super) fn preserve_causality(
     funds: &mut dyn RecordingFunds,
 ) -> Result<(), RecordingRefusal> {
     let mut compare = |from: usize, to: usize| {
+        funds.poll()?;
         let Some(left) = document.observations.get(from) else {
             return Ok(());
         };
         let Some(right) = document.observations.get(to) else {
             return Ok(());
         };
-        funds.poll()?;
         let original_left = original_indices[from];
         let original_right = original_indices[to];
         let (Some(a), Some(b)) = (
@@ -444,7 +444,7 @@ pub(super) fn preserve_causality(
             // the first duplicate among all its entries, in supplied binding
             // order (FSpec FR-737-AC-17).
             let position = if a == b && left.kind == ObservationKind::Recommend {
-                first_duplicate_entry(prepared, a, |_| funds.poll())?.ok_or_else(|| {
+                first_duplicate_entry(prepared, a, || funds.poll())?.ok_or_else(|| {
                     RecordingRefusal::fault(
                         "recording-lifecycle-binding",
                         "a duplicate binding lost its entries",
@@ -618,23 +618,30 @@ pub(super) fn admit_carrier_with(
     };
     for (entry, binding) in selected.entries().iter().enumerate() {
         funds.poll()?;
-        if binding.observation() >= original_count
-            || selected.entries()[..entry]
-                .iter()
-                .any(|previous| previous.observation() == binding.observation())
-        {
+        let mut duplicate = false;
+        for previous in &selected.entries()[..entry] {
+            funds.poll()?;
+            if previous.observation() == binding.observation() {
+                duplicate = true;
+                break;
+            }
+        }
+        if binding.observation() >= original_count || duplicate {
             return Err(invalid(entry, &["observation"], funds)?);
         }
     }
     let mut complete = selected.entries().len() == original_count;
     for (observation, original) in document.observations.iter().zip(original_indices) {
         funds.poll()?;
-        let Some((entry, binding)) = selected
-            .entries()
-            .iter()
-            .enumerate()
-            .find(|(_, binding)| binding.observation() == *original)
-        else {
+        let mut found = None;
+        for (entry, binding) in selected.entries().iter().enumerate() {
+            funds.poll()?;
+            if binding.observation() == *original {
+                found = Some((entry, binding));
+                break;
+            }
+        }
+        let Some((entry, binding)) = found else {
             complete = false;
             continue;
         };
