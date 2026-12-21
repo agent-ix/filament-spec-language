@@ -880,9 +880,19 @@ fn recomputed_half_widths(cycles: &[(Rational, Rational)], z: &Rational) -> Vec<
                 &mul(&mul(&estimate, &estimate), &ll),
             );
             let variance = div(&squares, &sub(&n, &int(1)))?;
-            let root = sqrt(&add(&variance, &div(&int(1), &n)?)).ok()?.upper;
+            let root = sqrt(&add(&variance, &div(&int(1), &n)?))
+                .expect("the recomputed variance has a square root")
+                .upper;
             let mean = div(&l, &n)?;
-            div(&mul(z, &root), &mul(&mean, &sqrt(&n).ok()?.lower))
+            div(
+                &mul(z, &root),
+                &mul(
+                    &mean,
+                    &sqrt(&n)
+                        .expect("the recomputed sample count has a square root")
+                        .lower,
+                ),
+            )
         })();
         widths.push(width);
     }

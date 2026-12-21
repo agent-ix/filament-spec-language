@@ -228,7 +228,10 @@ fn role_slots_carry_their_selected_model_type_through_read_back() {
                 .nodes
                 .iter()
                 .any(|node| &*node.semantic_form == "object_type"
-                    && graph.key(&node.node_id, &bounds, &storage).ok().as_ref() == Some(model)),
+                    && graph
+                        .key(&node.node_id, &bounds, &storage)
+                        .expect("wire graph node identity is admitted")
+                        == *model),
             "{model:?} is an emitted object type node"
         );
     }

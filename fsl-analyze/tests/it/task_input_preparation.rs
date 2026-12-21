@@ -146,7 +146,7 @@ fn task_occurrence_lookup_matches_the_original_occurrence_only() {
                 fixture.bounds(),
                 fixture.storage(),
             )
-            .expect("the missing occurrence copies within fixture bounds"),
+            .unwrap_or_else(|stop| std::panic::panic_any(stop)),
             fixture_origin("claim", row.occurrence.ordinal + 1),
         );
         assert!(input.task_sets_for(&missing).is_none());

@@ -7092,6 +7092,7 @@ fn replay_was_published(
 #[implements("FR-621-AC-42")]
 #[implements("FR-237-AC-16")]
 #[implements("FR-621-AC-11")]
+#[implements("FR-276-AC-4", "FR-620-AC-6")]
 fn write_run(
     mut outcome: SettledParts<'_>,
     settled: BTreeMap<RequestIndex, SettledItem>,
@@ -7243,6 +7244,12 @@ fn write_run(
         })
         .max_by_key(|stage| super::stage_rank(*stage))
         .unwrap_or(fsl_replay::OutcomeStage::S4);
+    let projection = super::SettledProjection::after_cancellation(
+        records.iter().map(|record| record.value()),
+        exec,
+    );
+    let projection_exec = projection.as_ref().map(super::SettledProjection::exec);
+    let exec = projection_exec.as_ref().unwrap_or(exec);
     let base = super::analyze_document_routed_with_precomputed(
         super::RoutedRecordViews {
             records: &mut records,

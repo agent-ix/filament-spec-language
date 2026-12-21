@@ -80,7 +80,7 @@ fn safety_with_limits(world: &Refining) -> TimedSafetyOutcome<serde_json::Value>
     let mut request = safety_request(world);
     request.limits = LIMITS;
     check_timed_refinement(request, &mut crate::route::TestRoot::new().exec())
-        .expect("EN-6 takes the refinement")
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .safety
 }
 
@@ -98,11 +98,12 @@ fn checked(world: &Refining, certificate: &Certificate) -> ZoneCertificateVerdic
     check_zone_certificate(
         certificate_request(world, &provision, abstract_package),
         &obligation(world),
-        &fsl_replay::read_stored_certificate(certificate, &exec).expect("a matrix"),
+        &fsl_replay::read_stored_certificate(certificate, &exec)
+            .unwrap_or_else(|error| std::panic::panic_any(error)),
         CertificateCheckLimits::default(),
         &mut exec,
     )
-    .expect("the check runs")
+    .unwrap_or_else(|error| std::panic::panic_any(error))
 }
 
 /// The indices of the certificate's positions with exactly one alive
@@ -941,7 +942,7 @@ fn an_undelayed_failure_into_a_locked_successor_is_completeness_only() {
     let mut request = safety_request(&world);
     request.limits = LIMITS;
     let outcome = check_timed_refinement(request, &mut crate::route::TestRoot::new().exec())
-        .expect("EN-6 checks the timed refinement");
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     assert!(
         matches!(
             outcome.safety,
@@ -1145,7 +1146,7 @@ fn both_halves(
     let mut request = safety_request(world);
     request.limits = LIMITS;
     check_timed_refinement(request, &mut crate::route::TestRoot::new().exec())
-        .expect("EN-6 takes the refinement")
+        .unwrap_or_else(|error| std::panic::panic_any(error))
 }
 
 /// The liveness half's violation beside a holding safety half.
