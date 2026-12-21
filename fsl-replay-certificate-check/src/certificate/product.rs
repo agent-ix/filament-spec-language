@@ -494,7 +494,15 @@ fn instance_tuples(
         }
         let mut next = Vec::with_capacity(tuples.len() * instances.len());
         for tuple in &tuples {
+            exec.bounds().poll().map_err(|stop| {
+                NoClaimInstances::NotSimulated(fsl_eval::simulation::NotSimulated::Stopped(stop))
+            })?;
             for instance in &instances {
+                exec.bounds().poll().map_err(|stop| {
+                    NoClaimInstances::NotSimulated(fsl_eval::simulation::NotSimulated::Stopped(
+                        stop,
+                    ))
+                })?;
                 let mut extended = tuple.clone();
                 extended.push(ParameterBinding {
                     parameter: (*name).to_owned(),
@@ -729,7 +737,10 @@ fn check(
             return Err(ProductClosureRefusal::Input("copy-group"));
         }
     }
-    let group = copy.map(|_| fsl_eval::hyper::copy_symmetry(evaluator_copy));
+    let group = copy
+        .map(|_| fsl_eval::hyper::copy_symmetry(evaluator_copy, exec.bounds()))
+        .transpose()
+        .map_err(|stop| kernel_refusal(exec, stop))?;
     let variables: Vec<&str> = clause.quantifiers().iter().map(|q| q.variable()).collect();
     let mut product = Product::build(ProductBuild {
         clause,
@@ -750,11 +761,13 @@ fn check(
     }
     let mut members = IdentitySet::default();
     for key in closure.iter().cloned() {
+        poll_product(exec)?;
         members.insert(key);
     }
     let mut pending = VecDeque::new();
     let mut seen = IdentityMap::default();
     for state in product.initial(exec) {
+        poll_product(exec)?;
         let state = canonical(&product, state, group.as_ref(), request, limits, exec)?;
         let key = product_state_key(&product.key(&state), limits.identity)?;
         if !members.contains(&key) {
@@ -809,6 +822,7 @@ fn check(
             .get(&key)
             .ok_or(ProductClosureRefusal::Recompute("source-key"))?;
         for (transition, next) in expansion.successors {
+            poll_product(exec)?;
             if edges.len() >= limits.limits.max_transitions {
                 return Ok(stopped(
                     ModelCheckLimit::MaxTransitions,
@@ -844,6 +858,7 @@ fn check(
         &retained,
         &edges,
         &product.automaton(),
+        exec,
     )?;
     drop(product);
     if let Some(components) = &certificate.components {
@@ -1230,67 +1245,65 @@ fn fairness_graph(
     members: &[HyperProductMember],
     edges: &[(usize, usize, HyperTransition)],
     automaton: &PropertyAutomaton,
+    exec: &EvalContext<'_>,
 ) -> Result<(ProductGraph<ProductStateKey>, Vec<Constraint>), ProductClosureRefusal> {
     use filament_semantic_value::fairness::FairnessGranularity;
     use filament_semantic_value::model_transition::ModelTransition;
-    let joints: BTreeSet<&HyperTransition> = edges.iter().map(|(_, _, edge)| edge).collect();
-    let joint_ids: BTreeMap<&HyperTransition, Identity> = joints
-        .iter()
-        .enumerate()
-        .map(|(index, joint)| {
-            Ok((
-                *joint,
-                Identity::new(
-                    u64::try_from(index)
-                        .map_err(|_| ProductClosureRefusal::Recompute("joint-count"))?,
-                ),
-            ))
-        })
-        .collect::<Result<_, ProductClosureRefusal>>()?;
+    let mut joints = BTreeSet::new();
+    for (_, _, edge) in edges {
+        poll_product(exec)?;
+        joints.insert(edge);
+    }
+    let mut joint_ids = BTreeMap::new();
+    for (index, joint) in joints.iter().enumerate() {
+        poll_product(exec)?;
+        let identity = Identity::new(
+            u64::try_from(index).map_err(|_| ProductClosureRefusal::Recompute("joint-count"))?,
+        );
+        joint_ids.insert(*joint, identity);
+    }
     let mut enabled = BTreeSet::<(usize, &ModelTransition)>::new();
     for (_, _, findings) in members {
+        poll_product(exec)?;
         for finding in findings {
-            if let HyperFinding::Enabled {
-                component,
-                transitions,
-            } = finding
-            {
-                enabled.extend(
-                    transitions
-                        .iter()
-                        .map(|transition| (*component, transition)),
-                );
-            }
-        }
-    }
-    let enabled_ids: BTreeMap<(usize, &ModelTransition), Identity> = enabled
-        .iter()
-        .enumerate()
-        .map(|(index, key)| {
-            Ok((
-                *key,
-                Identity::new(
-                    u64::try_from(
-                        index
-                            .checked_add(joint_ids.len())
-                            .ok_or(ProductClosureRefusal::Recompute("identity-count"))?,
-                    )
-                    .map_err(|_| ProductClosureRefusal::Recompute("identity-count"))?,
-                ),
-            ))
-        })
-        .collect::<Result<_, ProductClosureRefusal>>()?;
-    let mut graph = ProductGraph::new();
-    let mut vertices = Vec::new();
-    for (key, _, findings) in members {
-        let mut enabled = Vec::new();
-        for finding in findings {
+            poll_product(exec)?;
             if let HyperFinding::Enabled {
                 component,
                 transitions,
             } = finding
             {
                 for transition in transitions {
+                    poll_product(exec)?;
+                    enabled.insert((*component, transition));
+                }
+            }
+        }
+    }
+    let mut enabled_ids = BTreeMap::new();
+    for (index, key) in enabled.iter().enumerate() {
+        poll_product(exec)?;
+        let index = index
+            .checked_add(joint_ids.len())
+            .ok_or(ProductClosureRefusal::Recompute("identity-count"))?;
+        let identity = Identity::new(
+            u64::try_from(index).map_err(|_| ProductClosureRefusal::Recompute("identity-count"))?,
+        );
+        enabled_ids.insert(*key, identity);
+    }
+    let mut graph = ProductGraph::new();
+    let mut vertices = Vec::new();
+    for (key, _, findings) in members {
+        poll_product(exec)?;
+        let mut enabled = Vec::new();
+        for finding in findings {
+            poll_product(exec)?;
+            if let HyperFinding::Enabled {
+                component,
+                transitions,
+            } = finding
+            {
+                for transition in transitions {
+                    poll_product(exec)?;
                     enabled.push(
                         *enabled_ids
                             .get(&(*component, transition))
@@ -1306,6 +1319,7 @@ fn fairness_graph(
         );
     }
     for (source, target, transition) in edges {
+        poll_product(exec)?;
         let label = if !transition.0.is_empty()
             && transition
                 .0
@@ -1334,10 +1348,12 @@ fn fairness_graph(
     }
     let mut constraints = Vec::new();
     for (component, quantifier) in clause.quantifiers().iter().enumerate() {
+        poll_product(exec)?;
         let system = systems
             .get(component)
             .ok_or(ProductClosureRefusal::Input("component-system"))?;
         for constraint in quantifier.fairness() {
+            poll_product(exec)?;
             let operation = constraint.operation();
             let text = system
                 .operation_text(operation.declaring_type(), operation.name())
@@ -1345,58 +1361,75 @@ fn fairness_graph(
             let kind = constraint.kind();
             let mut covered = Vec::new();
             for ((owner, transition), identity) in &enabled_ids {
+                poll_product(exec)?;
                 if *owner != component || transition.operation() != text {
                     continue;
                 }
                 let mut identities = vec![*identity];
-                identities.extend(joint_ids.iter().filter_map(|(joint, id)|
-                    matches!(joint.0.get(component), Some(ComponentStep::Model(taken)) if taken == *transition)
-                        .then_some(*id)));
+                for (joint, id) in &joint_ids {
+                    poll_product(exec)?;
+                    if matches!(joint.0.get(component), Some(ComponentStep::Model(taken)) if taken == *transition)
+                    {
+                        identities.push(*id);
+                    }
+                }
                 covered.push(identities);
             }
             match constraint.granularity() {
                 FairnessGranularity::Whole => constraints.push(
                     super::fairness::enablement_constraint(kind, covered.into_iter().flatten()),
                 ),
-                FairnessGranularity::Each => constraints.extend(
-                    covered
-                        .into_iter()
-                        .map(|ids| super::fairness::enablement_constraint(kind, ids)),
-                ),
+                FairnessGranularity::Each => {
+                    for ids in covered {
+                        poll_product(exec)?;
+                        constraints.push(super::fairness::enablement_constraint(kind, ids));
+                    }
+                }
             }
         }
     }
     if matches!(clause.form(), Some(HyperForm::ForallExistsSafety)) {
-        graph.add_acceptance_set(
-            members
-                .iter()
-                .enumerate()
-                .filter(|(_, (_, property, _))| {
-                    matches!(property, Property::Witnesses(witnesses) if witnesses.members().is_empty())
-                })
-                .map(|(index, _)| vertices[index]),
-        )
+        let mut accepting = Vec::new();
+        for (index, (_, property, _)) in members.iter().enumerate() {
+            poll_product(exec)?;
+            if matches!(property, Property::Witnesses(witnesses) if witnesses.members().is_empty())
+            {
+                accepting.push(vertices[index]);
+            }
+        }
+        graph
+            .add_acceptance_set(accepting)
             .map_err(|_| ProductClosureRefusal::Recompute("witness-acceptance"))?;
     } else if matches!(clause.form(), Some(HyperForm::Universal)) {
         // Without an acceptance set of the automaton, every live member is
         // accepting.
         let sets = automaton.acceptance_set_count();
         for set in 0..sets.max(1) {
-            graph.add_acceptance_set(
-                members
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, (_, property, _))| {
-                        matches!(property, Property::After(at) if sets == 0 || automaton.is_accepting_in(set, *at))
-                    })
-                    .map(|(index, _)| vertices[index]),
-            )
-                .map_err(|_| ProductClosureRefusal::Recompute(
-                    if sets == 0 { "live-acceptance" } else { "automaton-acceptance" },
-                ))?;
+            poll_product(exec)?;
+            let mut accepting = Vec::new();
+            for (index, (_, property, _)) in members.iter().enumerate() {
+                poll_product(exec)?;
+                if matches!(property, Property::After(at) if sets == 0 || automaton.is_accepting_in(set, *at))
+                {
+                    accepting.push(vertices[index]);
+                }
+            }
+            graph.add_acceptance_set(accepting).map_err(|_| {
+                ProductClosureRefusal::Recompute(if sets == 0 {
+                    "live-acceptance"
+                } else {
+                    "automaton-acceptance"
+                })
+            })?;
         }
     }
     Ok((graph, constraints))
+}
+
+fn poll_product(exec: &EvalContext<'_>) -> Result<(), ProductClosureRefusal> {
+    exec.bounds()
+        .poll()
+        .map_err(|stop| kernel_refusal(exec, stop))
 }
 
 #[cfg(test)]

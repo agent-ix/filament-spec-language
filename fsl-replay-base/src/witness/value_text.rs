@@ -403,7 +403,10 @@ fn sort_keyed(
             requested_bytes: bytes,
         })
     })?;
-    scratch.resize(keyed.len(), (0, 0));
+    for _ in 0..keyed.len() {
+        w.bounds.poll()?;
+        scratch.push((0, 0));
+    }
     let mut width = 1_usize;
     while width < keyed.len() {
         w.bounds.poll()?;
@@ -447,7 +450,6 @@ fn sort_keyed(
     }
     Ok(())
 }
-
 /// `value`'s JCS bytes in one streaming pass of one writer, children
 /// expanded in place. Sets and bags inside are written in their given order,
 /// so a caller uses this only for a value with none.
@@ -555,7 +557,10 @@ fn encode_pieces(
         }
     }
     let mut arena: Vec<Vec<Piece>> = Vec::new();
-    arena.resize_with(preorder.len(), Vec::new);
+    for _ in 0..preorder.len() {
+        w.bounds.poll()?;
+        arena.push(Vec::new());
+    }
     let mut work = Work::default();
     for (id, value) in preorder.iter().enumerate().rev() {
         w.bounds.poll()?;

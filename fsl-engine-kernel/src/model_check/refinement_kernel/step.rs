@@ -1208,6 +1208,9 @@ fn completions(
         .values()
         .flat_map(|objects| objects.iter())
     {
+        ctx.bounds()
+            .poll()
+            .map_err(|stop| kernel_verdict(system, stop))?;
         match system.object_reference(&object.type_identity, key, ctx) {
             Ok(reference) => {
                 reserve(&mut objects, 1).map_err(|stop| stop_verdict(system, stop))?;
@@ -1219,6 +1222,9 @@ fn completions(
     }
     let mut domains: Vec<Vec<Option<StorageBox<Value>>>> = Vec::with_capacity(mapped.hidden.len());
     for slot in &mapped.hidden {
+        ctx.bounds()
+            .poll()
+            .map_err(|stop| kernel_verdict(system, stop))?;
         let Some(object) = mapped
             .visible
             .populations
@@ -1240,6 +1246,9 @@ fn completions(
         reserve(&mut values, domain.len().saturating_add(1))
             .map_err(|stop| stop_verdict(system, stop))?;
         for value in domain {
+            ctx.bounds()
+                .poll()
+                .map_err(|stop| kernel_verdict(system, stop))?;
             values.push(Some(
                 StorageBox::admitted(value, ctx.bounds(), ctx.builder())
                     .map_err(|stop| kernel_verdict(system, stop))?,
@@ -1250,9 +1259,17 @@ fn completions(
         }
         domains.push(values);
     }
-    let total = domains.iter().try_fold(1u64, |total, domain| {
-        total.checked_mul(u64::try_from(domain.len()).ok()?)
-    });
+    let mut total = Some(1_u64);
+    let mut empty_domain = false;
+    for domain in &domains {
+        ctx.bounds()
+            .poll()
+            .map_err(|stop| kernel_verdict(system, stop))?;
+        empty_domain |= domain.is_empty();
+        total = total.and_then(|total| {
+            total.checked_mul(u64::try_from(domain.len()).ok()?)
+        });
+    }
     if total.is_none_or(|total| total > system.max_candidates()) {
         return Err(StepVerdict::Stopped(ReachedLimit {
             limit: ModelCheckLimit::MaxCandidates,
@@ -1262,11 +1279,17 @@ fn completions(
     let mut digits = vec![0_usize; domains.len()];
     let mut states = Vec::new();
     'assignments: loop {
-        if domains.iter().any(Vec::is_empty) {
+        ctx.bounds()
+            .poll()
+            .map_err(|stop| kernel_verdict(system, stop))?;
+        if empty_domain {
             break;
         }
         let mut state = mapped.visible.clone();
         for ((slot, domain), digit) in mapped.hidden.iter().zip(&domains).zip(&digits) {
+            ctx.bounds()
+                .poll()
+                .map_err(|stop| kernel_verdict(system, stop))?;
             let Some(Some(value)) = domain.get(*digit) else {
                 continue;
             };
@@ -1274,10 +1297,14 @@ fn completions(
                 object.fields.insert(slot.field.clone(), value.clone());
             }
         }
+        reserve(&mut states, 1).map_err(|stop| stop_verdict(system, stop))?;
         states.push(state);
         // The last slot moves fastest.
         let mut at = digits.len();
         loop {
+            ctx.bounds()
+                .poll()
+                .map_err(|stop| kernel_verdict(system, stop))?;
             let Some(previous) = at.checked_sub(1) else {
                 break 'assignments;
             };

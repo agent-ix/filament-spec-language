@@ -367,6 +367,7 @@ pub fn produce(
     let mut buffers = Vec::new();
     let mut tick_bounds = std::collections::BTreeMap::new();
     for operator in facts.operators() {
+        bounds.poll().map_err(MonitorPlanError::Stopped)?;
         let Some(bound) = ticks.bound(operator, &exact)? else {
             continue;
         };
@@ -402,6 +403,7 @@ pub fn produce(
     // Every interval operator with an upper bound and every past operator
     // keeps a buffer (FR-251 "Buffers", "Unbounded past operators").
     for (index, node) in shape.nodes() {
+        bounds.poll().map_err(MonitorPlanError::Stopped)?;
         if node.buffered {
             buffers.push((
                 SubformulaId::new(*index),
@@ -413,6 +415,7 @@ pub fn produce(
     let formula = evaluator_clause.formula();
     let mut atoms = Vec::new();
     for (index, formula_node) in formula.nodes().iter().enumerate() {
+        bounds.poll().map_err(MonitorPlanError::Stopped)?;
         if matches!(formula_node, FormulaNode::Holds) {
             let id = filament_checked::model::temporal::FormulaNodeId::from_arena_index(index);
             let (body, slots) = node
@@ -506,22 +509,29 @@ fn call_closure<'b>(
     storage: &StorageBudget,
 ) -> Result<BTreeMap<NodeKey, CheckedBody>, MonitorPlanError> {
     let mut helpers = BTreeMap::new();
-    let mut pending: Vec<(&SourceCheckedGraph, CheckedBody)> = roots
-        .map(|body| {
+    let mut pending: Vec<(&SourceCheckedGraph, CheckedBody)> = Vec::new();
+    for body in roots {
+        bounds.poll().map_err(MonitorPlanError::Stopped)?;
+        pending.push((
+            package.checker_record(),
             body.checked_copy(bounds, storage)
-                .map(|body| (package.checker_record(), body))
-        })
-        .collect::<Result<_, _>>()
-        .map_err(MonitorPlanError::Stopped)?;
+                .map_err(MonitorPlanError::Stopped)?,
+        ));
+    }
     while let Some((graph, body)) = pending.pop() {
+        bounds.poll().map_err(MonitorPlanError::Stopped)?;
         // Only the nodes the root reaches are ever read (`CheckedBody`).
         let mut seen = BTreeSet::new();
         let mut walk = vec![body.root()];
         while let Some(node) = walk.pop() {
+            bounds.poll().map_err(MonitorPlanError::Stopped)?;
             if !seen.insert(node.id().index()) {
                 continue;
             }
-            walk.extend(node.children());
+            for child in node.children() {
+                bounds.poll().map_err(MonitorPlanError::Stopped)?;
+                walk.push(child);
+            }
             let mut callees: Vec<(&SourceCheckedGraph, usize)> = Vec::new();
             match node.kind() {
                 NodeKind::Call { function, .. } => callees.push((graph, *function)),
@@ -542,19 +552,21 @@ fn call_closure<'b>(
                         .get(*table)
                         .ok_or(MonitorPlanRefusal::MissingDispatchTable { table: *table })?;
                     for (_, candidate) in linked.entries() {
+                        bounds.poll().map_err(MonitorPlanError::Stopped)?;
                         callees.push((graph, candidate.body()));
-                        callees.extend(candidate.precondition().map(|index| (graph, index)));
-                        callees.extend(
-                            candidate
-                                .precondition_clauses()
-                                .iter()
-                                .map(|index| (graph, *index)),
-                        );
+                        if let Some(index) = candidate.precondition() {
+                            callees.push((graph, index));
+                        }
+                        for index in candidate.precondition_clauses() {
+                            bounds.poll().map_err(MonitorPlanError::Stopped)?;
+                            callees.push((graph, *index));
+                        }
                     }
                 }
                 _ => {}
             }
             for (owner, index) in callees {
+                bounds.poll().map_err(MonitorPlanError::Stopped)?;
                 let missing = MonitorPlanRefusal::MissingHelperBody { index };
                 let identity = owner.function_identity_at(index).ok_or(missing.clone())?;
                 if helpers.contains_key(&identity) {

@@ -74,16 +74,23 @@ fn effect_extension(
         funds,
     )?;
     let mut positions = causal_storage::<usize>(members.len(), funds)?;
-    positions.extend(members.keys().copied());
+    for &position in members.keys() {
+        funds.poll()?;
+        positions.push(position);
+    }
     let mut stack = causal_storage::<usize>(outgoing.len(), funds)?;
     let (mut extension, _) = causal_extension(
         positions.len(),
         |visit| {
             for (source, &start) in positions.iter().enumerate() {
                 visit(None)?;
-                seen.fill(false);
+                for visited in &mut seen {
+                    visit(None)?;
+                    *visited = false;
+                }
                 stack.push(start);
                 while let Some(current) = stack.pop() {
+                    visit(None)?;
                     for &target in &outgoing[current] {
                         visit(None)?;
                         if std::mem::replace(&mut seen[target], true) {
@@ -105,6 +112,7 @@ fn effect_extension(
         funds,
     )?;
     for index in &mut extension {
+        funds.poll()?;
         *index = positions[*index];
     }
     Ok(extension)
@@ -121,6 +129,7 @@ pub(super) fn assess(
 ) -> Result<Vec<RecordingObligation>, RecordingRefusal> {
     let mut groups = BTreeMap::new();
     for (position, observation) in document.observations.iter().enumerate() {
+        funds.poll()?;
         if observation.kind != ObservationKind::Effect {
             continue;
         }
@@ -131,7 +140,6 @@ pub(super) fn assess(
                 "missing admitted occurrence",
             ));
         };
-        funds.poll()?;
         let key = (
             instance,
             &observation.node,
@@ -146,11 +154,13 @@ pub(super) fn assess(
     }
     let mut rows = Vec::new();
     for ((instance, node, _, ordinal), (path, positions)) in groups {
+        funds.poll()?;
         if positions.len() < 2 {
             continue;
         }
         let mut counts = BTreeMap::new();
         for position in positions {
+            funds.poll()?;
             let observation = &document.observations[position];
             *counts
                 .entry(observation.replay_of.unwrap_or(position))
@@ -166,6 +176,7 @@ pub(super) fn assess(
             |position: usize| document.observations[position].keys["business_effect"].clone();
         let mut members = BTreeMap::new();
         for (&position, &observations) in &counts {
+            funds.poll()?;
             members.insert(position, &keys[&position]);
             if observations > 1 {
                 facts.push(RecordingFact::ReplayedObservation {
@@ -184,6 +195,7 @@ pub(super) fn assess(
             continue;
         };
         for (rank, &duplicate) in later.iter().enumerate() {
+            funds.poll()?;
             let witness = vec![first, duplicate];
             facts.push(RecordingFact::DuplicateBusinessEffect {
                 registration: document.observations[first]

@@ -292,9 +292,14 @@ pub fn closed_executions(
                     .map_err(ClosedStop::Encoding)?;
                 keyed.push(((order, key), transition, next, post_state));
             }
-            keyed.sort_by(|left, right| left.0.cmp(&right.0));
+            super::pollable_sort_by(
+                &mut keyed,
+                |left, right| Ok::<_, ClosedStop>(left.0.cmp(&right.0)),
+                || ctx.bounds().poll().map_err(ClosedStop::Cancelled),
+            )?;
             // The stack pops the last pushed first, so push in reverse order.
             for (_, transition, next, post_state) in keyed.into_iter().rev() {
+                ctx.bounds().poll().map_err(ClosedStop::Cancelled)?;
                 let mut states = execution.states.clone();
                 states.push(next);
                 let mut steps = execution.steps.clone();
@@ -443,8 +448,13 @@ fn shortest_undefined_impl(
                     .map_err(ClosedStop::Encoding)?;
                 keyed.push(((order, key.clone()), key, transition, next, post_state));
             }
-            keyed.sort_by(|left, right| left.0.cmp(&right.0));
+            super::pollable_sort_by(
+                &mut keyed,
+                |left, right| Ok::<_, ClosedStop>(left.0.cmp(&right.0)),
+                || ctx.bounds().poll().map_err(ClosedStop::Cancelled),
+            )?;
             for (_, key, transition, next, post_state) in keyed {
+                ctx.bounds().poll().map_err(ClosedStop::Cancelled)?;
                 let skipped = skips.contains(transition.operation());
                 let into = if skipped { level } else { level + 1 };
                 while levels.len() <= into {
