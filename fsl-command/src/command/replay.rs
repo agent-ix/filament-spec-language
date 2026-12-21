@@ -256,10 +256,11 @@ pub(super) fn run_bytes(
     let route_ctx =
         fsl_replay_spine::route::route_ctx(&route_bounds, filament_eval::StorageLimits::default());
     let cancelled = |cause| {
-        let refusal = fsl_replay::ReplayRefusal::Stopped(route_ctx.portable_stop(
-            filament_exact::Stop::Cancelled { cause },
-            None,
-        ));
+        let refusal = fsl_replay::ReplayRefusal::Stopped(
+            route_ctx
+                .portable_stop(filament_exact::Stop::Cancelled { cause }, None)
+                .expect("an explicit cancellation stop is portable"),
+        );
         let outcome = fsl_replay::OutcomeDocument::from_replay_refusal_at(&refusal, request_path);
         RunCause::Replay(Box::new(ReplayFailure { refusal, outcome }))
     };
@@ -280,10 +281,11 @@ pub(super) fn run_bytes(
         |path, pointer| {
             deadline.poll_at(DeadlineCheckpoint::ReplayInput(files));
             if let Some(cause) = cancel.cause() {
-                let refusal = fsl_replay::ReplayRefusal::Stopped(route_ctx.portable_stop(
-                    filament_exact::Stop::Cancelled { cause },
-                    None,
-                ));
+                let refusal = fsl_replay::ReplayRefusal::Stopped(
+                    route_ctx
+                        .portable_stop(filament_exact::Stop::Cancelled { cause }, None)
+                        .expect("an explicit cancellation stop is portable"),
+                );
                 let outcome =
                     fsl_replay::OutcomeDocument::from_replay_refusal_at(&refusal, request_path);
                 let diagnostics = outcome
