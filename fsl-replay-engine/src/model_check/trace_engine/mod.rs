@@ -244,23 +244,25 @@ pub fn behaviour_valuations(
             max_steps,
             ctx,
             |states, transitions, ctx| {
-                let mut positions = Vec::with_capacity(states.len());
-                for state in states {
-                    checkpoint(ctx)?;
-                    positions.push(Position {
+                let positions: Vec<Position> = states
+                    .iter()
+                    .map(|state| Position {
                         state: state.state.clone(),
                         state_key: state.key.clone(),
-                    });
-                }
-                let mut prefix = Vec::with_capacity(transitions.len());
-                for (transition, post) in transitions.iter().zip(states.iter().skip(1)) {
-                    checkpoint(ctx)?;
-                    prefix.push(fsl_replay_base::model_check::counterexample::ModelStep {
-                        transition: transition.clone(),
-                        post_state: post.key.clone(),
-                        delay: None,
-                    });
-                }
+                    })
+                    .collect();
+                let prefix: Vec<fsl_replay_base::model_check::counterexample::ModelStep> =
+                    transitions
+                        .iter()
+                        .zip(states.iter().skip(1))
+                        .map(|(transition, post)| {
+                            fsl_replay_base::model_check::counterexample::ModelStep {
+                                transition: transition.clone(),
+                                post_state: post.key.clone(),
+                                delay: None,
+                            }
+                        })
+                        .collect();
                 let mut replayed = ReplayedLetters {
                     system,
                     letters,

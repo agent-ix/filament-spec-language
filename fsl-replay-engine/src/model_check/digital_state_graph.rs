@@ -162,15 +162,7 @@ pub fn explore_digital_state_graph_with<E: From<DigitalGraphLimit>>(
             }
             Err(stop) => return Err(limit_from_stop(stop, max_states).into()),
         };
-        let mut already_undefined = false;
-        for reading in &undefined {
-            ctx.bounds().poll().map_err(DigitalGraphLimit::Stopped)?;
-            if reading.node == from {
-                already_undefined = true;
-                break;
-            }
-        }
-        if !already_undefined {
+        if !undefined.iter().any(|undefined| undefined.node == from) {
             if let Some(reading) = terminal_undefined(timed, &state, ctx)? {
                 undefined.push(DigitalGraphUndefined {
                     node: from,
@@ -300,7 +292,7 @@ fn capped(state: TimedState, cap: &Rational, ctx: &EvalContext<'_>) -> Result<Ti
 /// constants, and the cap one unit above the largest constant.
 fn grid(timed: &TimedSystem<'_, '_>, ctx: &EvalContext<'_>) -> Result<(Rational, Rational), Stop> {
     let numbers = Numbers::under(ctx.bounds(), ctx.builder());
-    let constants = model_constants(timed, ctx)?;
+    let constants = model_constants(timed);
     let mut scale = Integer::one();
     let mut largest: Option<&Rational> = None;
     for value in &constants {
@@ -321,51 +313,35 @@ fn grid(timed: &TimedSystem<'_, '_>, ctx: &EvalContext<'_>) -> Result<(Rational,
 /// The producer's constants for the closed integer-clock graph, read from
 /// its own timed model rather than the checker-side walk.
 #[implements("FR-852-AC-6")]
-fn model_constants<'a>(
-    timed: &'a TimedSystem<'_, '_>,
-    ctx: &EvalContext<'_>,
-) -> Result<Vec<&'a Rational>, Stop> {
+fn model_constants<'a>(timed: &'a TimedSystem<'_, '_>) -> Vec<&'a Rational> {
     let model = timed.model();
-    let mut parts = Vec::new();
-    for guard in model.guards() {
-        ctx.bounds().poll()?;
-        for part in guard.parts() {
-            ctx.bounds().poll()?;
-            parts.push(part);
-        }
-    }
+    let mut parts = model
+        .guards()
+        .iter()
+        .flat_map(|guard| guard.parts())
+        .collect::<Vec<_>>();
     let mut constants = Vec::new();
     let mut next = 0;
     while let Some(part) = parts.get(next).copied() {
-        ctx.bounds().poll()?;
         next += 1;
-        for constraint in part.clocks() {
-            ctx.bounds().poll()?;
-            constants.push(constraint.bound());
-        }
-        for family in part.families() {
-            ctx.bounds().poll()?;
-            for child in family.parts() {
-                ctx.bounds().poll()?;
-                parts.push(child);
-            }
-        }
+        constants.extend(part.clocks().iter().map(|constraint| constraint.bound()));
+        parts.extend(part.families().iter().flat_map(|family| family.parts()));
     }
-    for invariant in model.invariants() {
-        ctx.bounds().poll()?;
-        for constraint in invariant.bounds() {
-            ctx.bounds().poll()?;
-            constants.push(constraint.bound());
-        }
-    }
-    for resets in model.resets() {
-        ctx.bounds().poll()?;
-        for reset in resets.resets() {
-            ctx.bounds().poll()?;
-            constants.push(reset.value());
-        }
-    }
-    Ok(constants)
+    constants.extend(
+        model
+            .invariants()
+            .iter()
+            .flat_map(|invariant| invariant.bounds())
+            .map(|constraint| constraint.bound()),
+    );
+    constants.extend(
+        model
+            .resets()
+            .iter()
+            .flat_map(|resets| resets.resets())
+            .map(|reset| reset.value()),
+    );
+    constants
 }
 
 fn limit_from_stop(stop: TimedStop, max_states: u64) -> DigitalGraphLimit {

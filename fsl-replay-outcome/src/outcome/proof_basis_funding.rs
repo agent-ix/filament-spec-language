@@ -294,20 +294,33 @@ fn copy(
             exhaustive,
         } => {
             let horizon = horizon.checked_copy(owner.wire.bounds, owner.wire.storage)?;
-            let exhaustive = vector(exhaustive, owner, |dimension, _| Ok(*dimension))?;
+            let bytes = std::alloc::Layout::array::<
+                fsl_replay_base::proof_result::solver_basis::BoundDimension,
+            >(exhaustive.len())
+            .map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)?
+            .size();
+            storage(owner, bytes)?;
             if keep_native_solver {
                 return Ok(FundedBasis::Native(ProofBasis::BoundedSolver {
                     method: *method,
                     horizon,
                     jumps: *jumps,
-                    exhaustive,
+                    exhaustive: exhaustive.clone(),
                 }));
+            }
+            let mut dimensions = Vec::new();
+            dimensions
+                .try_reserve_exact(exhaustive.len())
+                .map_err(|_| CauseCodecError::ProofBasisAllocation { requested: bytes })?;
+            for dimension in exhaustive {
+                owner.wire.bounds.poll()?;
+                dimensions.push(*dimension);
             }
             FundedBasis::BoundedSolver {
                 method: *method,
                 horizon,
                 jumps: *jumps,
-                exhaustive,
+                exhaustive: dimensions,
             }
         }
         ProofBasis::InductiveSolver { method } => {

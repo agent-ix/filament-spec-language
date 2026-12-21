@@ -1842,39 +1842,25 @@ fn action_groups<'p>(
     item: &ItemExec<'_>,
 ) -> Result<Vec<Vec<&'p ProbEdge>>, FhError> {
     let edges = product.outgoing(state);
-    for edge in edges {
-        item.poll()?;
-        if edge.from != state {
-            return Err(FhError::InvalidState);
-        }
+    if edges.iter().any(|edge| edge.from != state) {
+        return Err(FhError::InvalidState);
     }
     if product.kind == ProductKind::Dtmc {
         return if edges.is_empty() {
             Ok(Vec::new())
         } else {
-            let mut group = Vec::with_capacity(edges.len());
-            for edge in edges {
-                item.poll()?;
-                group.push(edge);
-            }
-            Ok(vec![group])
+            Ok(vec![edges.iter().collect()])
         };
     }
     let mut groups: Vec<(ProductAction, Vec<&ProbEdge>)> = Vec::new();
     for edge in edges {
-        item.poll()?;
         if is_negative(&edge.probability) {
             return Err(FhError::InvalidProbability);
         }
-        let mut matching = None;
-        for (group_index, (action, _)) in groups.iter().enumerate() {
-            item.poll()?;
-            if action_equal(action, &edge.choice) {
-                matching = Some(group_index);
-                break;
-            }
-        }
-        match matching.and_then(|index| groups.get_mut(index)) {
+        match groups
+            .iter_mut()
+            .find(|(action, _)| action_equal(action, &edge.choice))
+        {
             Some((_, group)) => group.push(edge),
             None => groups.push((edge.choice.clone(), vec![edge])),
         }
