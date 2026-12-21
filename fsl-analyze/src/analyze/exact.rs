@@ -810,6 +810,9 @@ fn try_early_bounded_always_refutation(
         return Some(document_failure_at_claim(error, subject, claim, exec));
     }
     for state in &product.states {
+        if let Err(record) = exec.poll() {
+            return Some(stopped(&record));
+        }
         if let Err(issue) = witness_charge(&mut budget.retained, 0, limits, cancel) {
             return Some(settled(*issue, subject, exec));
         }
@@ -819,6 +822,9 @@ fn try_early_bounded_always_refutation(
     }
     let mut terminal = vec![None; lower_product.states.len()];
     for (state, verdict) in &lower_product.decided {
+        if let Err(record) = exec.poll() {
+            return Some(stopped(&record));
+        }
         if let Err(issue) = witness_charge(&mut budget.retained, 0, limits, cancel) {
             return Some(settled(*issue, subject, exec));
         }
@@ -907,6 +913,9 @@ fn try_early_bounded_always_refutation(
     let mut rejecting = vec![false; product.states.len()];
     let mut is_stopped = vec![false; product.states.len()];
     for (state, verdict) in &product.decided {
+        if let Err(record) = exec.poll() {
+            return Some(stopped(&record));
+        }
         if let Err(issue) = witness_charge(&mut budget.retained, 0, limits, cancel) {
             return Some(settled(*issue, subject, exec));
         }
@@ -930,6 +939,9 @@ fn try_early_bounded_always_refutation(
         Err(Fail::Kernel(_)) => return Some(broken()),
     };
     for (_, instance, initial) in &product.initial {
+        if let Err(record) = exec.poll() {
+            return Some(stopped(&record));
+        }
         let binding = match instance.as_ref() {
             Some(instance) => bindings
                 .iter()
