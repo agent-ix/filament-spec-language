@@ -893,7 +893,7 @@ fn every_scheduler(
             Err(error) => return document_failure(error, subject, exec),
         }
     }
-    if let Err(error) = sort(&mut rows, |row| &row.state, exec.cancel()) {
+    if let Err(error) = sort(&mut rows, |row| &row.state, exec) {
         return document_failure(error, subject, exec);
     }
     let mut evidence = solved.clone();
@@ -1454,7 +1454,7 @@ fn bias_rows(
                 .map_err(super::candidate::arithmetic_error)?,
         });
     }
-    sort(&mut rows, |row| &row.state, exec.cancel())?;
+    sort(&mut rows, |row| &row.state, exec)?;
     let offset_row = rows.first().ok_or(ProbabilityDocumentError::Malformed)?;
     let offset = super::arithmetic::owned_copy(exec, &offset_row.value)
         .map_err(super::candidate::arithmetic_error)?;
@@ -1533,7 +1533,7 @@ fn components(
                         choice: fsl_replay::LongRunPolicyChoice::Deterministic(choice),
                     });
                 }
-                sort(&mut rows, |row| &row.state, exec.cancel())?;
+                sort(&mut rows, |row| &row.state, exec)?;
                 Some(rows)
             }
             Some((system, ComponentPolicy::Randomized(selected))) => {
@@ -1622,7 +1622,7 @@ fn components(
                         choice: choices,
                     });
                 }
-                sort(&mut rows, |row| &row.state, exec.cancel())?;
+                sort(&mut rows, |row| &row.state, exec)?;
                 Some(rows)
             }
         };
@@ -1664,7 +1664,7 @@ fn components(
     sort(
         &mut components,
         |component| &component.bias[0].state,
-        exec.cancel(),
+        exec,
     )?;
     Ok(components)
 }
@@ -1719,7 +1719,7 @@ fn zero_weight_pair(
             choice: fsl_replay::LongRunPolicyChoice::Deterministic(action),
         });
     }
-    sort(&mut policy, |row| &row.state, exec.cancel())?;
+    sort(&mut policy, |row| &row.state, exec)?;
     Ok(fsl_replay::LongRunClassPair {
         value: super::arithmetic::owned_copy(exec, &pair.gain_bias.gain)
             .map_err(super::candidate::arithmetic_error)?,

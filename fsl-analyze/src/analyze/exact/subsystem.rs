@@ -274,7 +274,7 @@ pub(super) fn refute(
             Err(error) => return document_failure(error, subject, exec),
         }
     }
-    if let Err(error) = sort(&mut values, |row| &row.state, cancel) {
+    if let Err(error) = sort(&mut values, |row| &row.state, exec) {
         return document_failure(error, subject, exec);
     }
     let ranking = match &evidence.ranks {
@@ -290,7 +290,7 @@ pub(super) fn refute(
                     Err(error) => return document_failure(error, subject, exec),
                 }
             }
-            if let Err(error) = sort(&mut rows, |row| &row.0, cancel) {
+            if let Err(error) = sort(&mut rows, |row| &row.0, exec) {
                 return document_failure(error, subject, exec);
             }
             Some(rows)
@@ -546,9 +546,9 @@ fn subsystem_base(
             failures.push(key(budget, index)?);
         }
     }
-    sort(&mut targets, |key| key, exec.cancel())?;
+    sort(&mut targets, |key| key, exec)?;
     targets.dedup();
-    sort(&mut failures, |key| key, exec.cancel())?;
+    sort(&mut failures, |key| key, exec)?;
     failures.dedup();
     let reward = match &claim.form() {
         ProbForm::ExpectedReward { reward, .. } => {
