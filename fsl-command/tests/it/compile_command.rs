@@ -1057,11 +1057,17 @@ fn published_case_mismatches(group: &str) -> (Vec<String>, usize) {
             bounds,
             storage,
         );
-        match (&parsed, &causes) {
-            (Ok(_), Ok(_)) => {}
+        let (parsed, causes) = match (parsed, causes) {
+            (Err(ReadFailure::Stopped(parsed_stop)), Err(ReadFailure::Stopped(causes_stop))) => {
+                std::panic::panic_any((parsed_stop, causes_stop));
+            }
             (Err(ReadFailure::Stopped(stop)), _) | (_, Err(ReadFailure::Stopped(stop))) => {
                 std::panic::panic_any(stop);
             }
+            (parsed, causes) => (parsed, causes),
+        };
+        match (&parsed, &causes) {
+            (Ok(_), Ok(_)) => {}
             (Err(ReadFailure::Refused(summary)), Err(ReadFailure::Refused(causes))) => {
                 match causes.iter().next() {
                     Some(first) if summary.code == first.code && summary.cause == first.cause => {}
@@ -1085,13 +1091,13 @@ fn published_case_mismatches(group: &str) -> (Vec<String>, usize) {
                 }
             )),
         }
-        let semantic = match &parsed {
-            Err(ReadFailure::Refused(refusal)) => Err(vec![refusal.clone()]),
+        let semantic = match parsed {
+            Err(ReadFailure::Refused(refusal)) => Err(vec![refusal]),
             Err(ReadFailure::Stopped(stop)) => std::panic::panic_any(stop),
             Ok(input) => {
                 let read = fsl_semantics::model::intake::admit(
                     "acme/orders",
-                    input,
+                    &input,
                     fsl_model_intake::IntakeLimits::default(),
                 )
                 .map_err(|refusal| vec![refusal])

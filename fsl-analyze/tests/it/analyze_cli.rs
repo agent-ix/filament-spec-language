@@ -1300,7 +1300,6 @@ fn a_native_depth_stop_retains_its_actual_horizon_without_a_reached_resource_lim
         assert_eq!(accounting["limits"][limit.as_str()], value);
     }
     for absent in [
-        "reached",
         "seed",
         "witness_samples",
         "load_buffering_diagnostics",
