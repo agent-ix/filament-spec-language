@@ -146,7 +146,7 @@ pub(super) fn run<'exec>(
                 },
                 &scheduler,
             );
-            super::refuted_output(token, wire, &system, cancel)
+            super::refuted_output(token, wire, &system, cancel, exec)
         }
         Ok(ProbabilityWitnessReplay::Parity) => {
             EngineReport::Exact(Box::new(ExactReport::ReplayParity))
