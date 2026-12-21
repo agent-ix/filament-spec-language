@@ -1213,20 +1213,7 @@ fn product_key(
     let [instance] = instances.as_slice() else {
         panic!("the fixture binds one instance");
     };
-    let owner = object
-        .checked_owner_effective_type(fixture.bounds(), fixture.storage())
-        .expect("the reference owner fits");
-    let declared = filament_exact::EffectiveId::construct(
-        owner.as_ref(),
-        object.original().clone(),
-        fixture.bounds(),
-        fixture.storage(),
-    )
-    .expect("the reference type fits");
-    let binding = system
-        .written_reference(declared, instance, fixture.bounds(), fixture.storage())
-        .expect("the written reference fits")
-        .expect("the fixture instance has a reference");
+    let binding = prob_world::fixture_written_reference(&system, object, instance, &fixture);
     let raw = system
         .state_key(
             state,

@@ -138,12 +138,14 @@ fn generated_replay_valuation_checks_live_counts_before_value_evaluation() {
         ModelNormalizationLimits::default(),
     )
     .unwrap();
+    let fixture = FixtureContext::new();
     let claim = filament_semantic_value::provenance::OccurrenceKey::new(
         clause.identity().clone(),
         clause.claim().clone(),
     );
     let (package_clause, _) = fsl_semantics::source::package_clause(
-        bare.temporal_clause_form(&claim).unwrap(),
+        bare.temporal_clause_form(&claim, fixture.bounds(), fixture.storage())
+            .unwrap(),
         bare.world().unwrap().types(),
         filament_semantic_value::checking::CheckingLimits::default().nodes(),
     )

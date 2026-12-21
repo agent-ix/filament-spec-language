@@ -266,9 +266,9 @@ fn a_route_refuses_a_setting_it_never_reads() {
     }
 }
 
-/// FR-255-AC-38: a compile evaluates nothing, so it refuses an accounting
-/// counter and an observation setting; a model unit compile reads only its
-/// own declarations, so it refuses a stage setting.
+/// FR-255-AC-38: a compile reads no observations, so it refuses an observation
+/// setting; a model unit compile reads only its own declarations, so it refuses
+/// a stage setting.
 #[test]
 #[trace("FR-255-AC-38")]
 fn a_compile_refuses_what_it_never_reads() {
