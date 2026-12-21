@@ -16,10 +16,10 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::CheckedPackage;
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_semantics::check::{AdmittedImport, PackageDeclarations};
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef};
-use fsl_replay_base::test_support::prelude::FixtureContext;
 use serde_json::{json, Value as Json};
 
 /// A checked package, the documents it is read with and its initial states. A

@@ -69,7 +69,7 @@ fn check_with_cancel(
         request,
         &obligation(world),
         &fsl_replay::read_stored_certificate(&certificate, &TestRoot::new().exec())
-            .expect("a matrix"),
+            .unwrap_or_else(|error| std::panic::panic_any(error)),
         CertificateCheckLimits::default(),
         &mut root.exec(),
     )
@@ -85,7 +85,7 @@ fn check(world: &Refining, certificate: &Certificate) -> Checked {
 }
 
 fn verdict(world: &Refining, certificate: &Certificate) -> ZoneCertificateVerdict {
-    check(world, certificate).expect("the check runs")
+    check(world, certificate).unwrap_or_else(|error| std::panic::panic_any(error))
 }
 
 fn rejected(rule: CertificateRule, at: CertificateLocus) -> ZoneCertificateVerdict {
@@ -326,7 +326,7 @@ fn a_free_delay_refinement_certificate_has_only_the_abstract_clock() {
     let world = free_delay_world("self.y >= 0 ms");
     let root = TestRoot::new();
     let certificate = match check_free_delay_refinement(safety_request(&world), &mut root.exec())
-        .expect("the free-delay refinement is admitted")
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .safety
     {
         TimedSafetyOutcome::Holds { certificate, .. } => *certificate,
@@ -335,7 +335,7 @@ fn a_free_delay_refinement_certificate_has_only_the_abstract_clock() {
     assert_eq!(certificate.nodes[0].zone.dim(), 2);
     let checked_certificate =
         fsl_replay::read_stored_certificate(&certificate, &TestRoot::new().exec())
-            .expect("a matrix");
+            .unwrap_or_else(|error| std::panic::panic_any(error));
     let (provision, abstract_package) = refinement_provisions(&world);
     let checked = check_free_delay_zone_certificate(
         certificate_request(&world, &provision, abstract_package.clone()),
@@ -344,15 +344,15 @@ fn a_free_delay_refinement_certificate_has_only_the_abstract_clock() {
         CertificateCheckLimits::default(),
         &mut root.exec(),
     )
-    .expect("FR-245 checks the free-delay certificate");
+    .unwrap_or_else(|error| std::panic::panic_any(error));
     assert_zone_verdict!(checked, ZoneCertificateVerdict::Accepted);
 
     let mut altered = fsl_replay::read_stored_certificate(&certificate, &TestRoot::new().exec())
-        .expect("a matrix");
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     altered.nodes[certificate.initials[0]]
         .zone
         .reset(1, &fixture_integer_value(-1), &TestRoot::new().exec())
-        .expect("the abstract clock is a zone clock");
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     let rejected = check_free_delay_zone_certificate(
         certificate_request(&world, &provision, abstract_package),
         &obligation(&world),
@@ -360,7 +360,7 @@ fn a_free_delay_refinement_certificate_has_only_the_abstract_clock() {
         CertificateCheckLimits::default(),
         &mut root.exec(),
     )
-    .expect("the altered certificate is checked");
+    .unwrap_or_else(|error| std::panic::panic_any(error));
     assert!(matches!(rejected, ZoneCertificateVerdict::Rejected(_)));
 }
 

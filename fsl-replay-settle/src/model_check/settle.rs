@@ -316,27 +316,7 @@ impl<T: SubjectTransition, D> SettledModelCheck<T, D> {
 
     /// Consume the holder and restore the original Holds or Violated outcome.
     pub fn into_source(self) -> Option<ModelCheckOutcome<T>> {
-        let SettlementProduct { mut record, source } = self.inner;
-        match source {
-            RetainedModelCheckSource::Holds { certificate, stats } => {
-                Some(ModelCheckOutcome::Holds { certificate, stats })
-            }
-            RetainedModelCheckSource::ViolatedInRecord { stats } => record
-                .counterexample
-                .take()
-                .map(|counterexample| ModelCheckOutcome::Violated {
-                    counterexample,
-                    stats,
-                }),
-            RetainedModelCheckSource::ViolatedInSource {
-                counterexample,
-                stats,
-            } => Some(ModelCheckOutcome::Violated {
-                counterexample,
-                stats,
-            }),
-            RetainedModelCheckSource::Unavailable => None,
-        }
+        self.inner.into_source()
     }
 }
 
@@ -382,6 +362,39 @@ enum RetainedModelCheckSource<T: SubjectTransition> {
 impl<T: SubjectTransition, D> SettlementProduct<T, D> {
     fn into_record(self) -> ModelCheckRecord<T, D> {
         self.record
+    }
+
+    fn into_source(mut self) -> Option<ModelCheckOutcome<T>> {
+        match self.source {
+            RetainedModelCheckSource::Holds { certificate, stats } => {
+                Some(ModelCheckOutcome::Holds { certificate, stats })
+            }
+            RetainedModelCheckSource::ViolatedInRecord { stats } => self
+                .record
+                .counterexample
+                .take()
+                .map(|counterexample| ModelCheckOutcome::Violated {
+                    counterexample,
+                    stats,
+                }),
+            RetainedModelCheckSource::ViolatedInSource {
+                counterexample,
+                stats,
+            } => Some(ModelCheckOutcome::Violated {
+                counterexample,
+                stats,
+            }),
+            RetainedModelCheckSource::Unavailable => None,
+        }
+    }
+
+    fn has_source(&self) -> bool {
+        matches!(
+            &self.source,
+            RetainedModelCheckSource::Holds { .. }
+                | RetainedModelCheckSource::ViolatedInRecord { .. }
+                | RetainedModelCheckSource::ViolatedInSource { .. }
+        )
     }
 
     fn clear_counterexample(&mut self) {
@@ -1720,7 +1733,30 @@ fn settle_protocol_check_product(
             // no shared location, so FR-226 has no shape to warn of, and the
             // record is the run's `Stopped`.
             Err(Some(_)) if stopped => {}
-            Err(_) => {
+            Err(Some(stop)) => {
+                if product.has_source() {
+                    let error = match stop.into_kernel_stop() {
+                        Ok(stop) => settlement_stop(ctx, stop),
+                        Err(stop) => ModelCheckSettlementError::NativeConstruction(stop),
+                    };
+                    let outcome = product
+                        .into_source()
+                        .expect("a retained settlement source restores its original outcome");
+                    return Err(Box::new((outcome, error)));
+                }
+                let row = match stop.into_kernel_stop() {
+                    Ok(stop) => stop_row(ctx, stop),
+                    Err(stop) if stop.is_internal_failure() => row_failed(),
+                    Err(_) => row_incomplete(IncompleteCause::ResourceExhausted, None),
+                };
+                product.record.value = row.value;
+                product.record.label = row.label;
+                product.record.basis = row.basis;
+                product.record.execution = row.execution;
+                product.record.truth = row.truth;
+                product.record.limit_reached = row.limit_reached;
+            }
+            Err(None) => {
                 // The pre-check could not classify a subject the run explored:
                 // an internal fault, so the item fails rather than settle
                 // without the warnings it owes.

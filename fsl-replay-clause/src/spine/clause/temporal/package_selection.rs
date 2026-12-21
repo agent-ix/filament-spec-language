@@ -142,6 +142,15 @@ pub fn run_package_snapshots(
     let mut ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let mut report = evaluate_snapshots(request, &mut ctx)?;
+    // Cancellation is already the typed outcome of this route. Binding the
+    // report would perform more bounded work through the same cancelled
+    // context and turn that outcome into a top-level stop.
+    if matches!(
+        &report.disposition,
+        ClauseDisposition::Temporal(TemporalVerdict::Cancelled(_))
+    ) {
+        return Ok(report);
+    }
     super::bind_admitted(
         &mut report,
         request.package.package(),

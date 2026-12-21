@@ -52,6 +52,17 @@ fn copy_steps(steps: &[ModelStep]) -> Vec<ModelStep> {
         .collect()
 }
 
+/// Keep a replay's typed Stop visible when a caller expects a semantic
+/// refusal or a completed replay.
+pub(crate) fn preserve_replay_stop<T>(
+    result: Result<T, fsl_replay::ReplayRefusal>,
+) -> Result<T, fsl_replay::ReplayRefusal> {
+    match result {
+        Err(fsl_replay::ReplayRefusal::Stopped(stop)) => std::panic::panic_any(stop),
+        other => other,
+    }
+}
+
 static SPILL_TEST_LOCK: Mutex<()> = Mutex::new(());
 use filament_checked::model::state_graph::PredicateRole;
 use ix_trace_rs::trace;
@@ -345,7 +356,7 @@ pub(crate) fn assert_graph_fields(
                                 fixture_storage(),
                                 owner
                             )
-                            .expect("the parent owner funds exact clause-cause comparison")
+                            .unwrap_or_else(|failure| std::panic::panic_any(failure))
                         ),
                         _ => panic!("the native predicate refusal variants must match"),
                     }
@@ -604,7 +615,7 @@ pub(crate) fn assert_certificate_fields(
                 fixture_storage(),
                 owner
             )
-            .expect("the parent owner funds exact checker-cause comparison")
+            .unwrap_or_else(|failure| std::panic::panic_any(failure))
         ),
         (
             Check::MemoryBoundReached {
@@ -810,7 +821,7 @@ pub(crate) fn reachable(
     let mut edges = 0;
     let mut queue: VecDeque<ModelSimState> = system
         .try_initial(&mut crate::route::TestRoot::new().exec())
-        .expect("the fixture native initial domain constructs")
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
         .into();
     while let Some(state) = queue.pop_front() {
         let (bytes, _) = system
@@ -819,14 +830,14 @@ pub(crate) fn reachable(
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &crate::route::TestRoot::new().exec(),
             )
-            .expect("encodes");
+            .unwrap_or_else(|stop| std::panic::panic_any(stop));
         let state_key = StateKey::from_canonical_bytes(bytes);
         if seen.contains_key(&state_key) {
             continue;
         }
         let expansion = system
             .successors(&state, &mut crate::route::TestRoot::new().exec())
-            .expect("expands");
+            .unwrap_or_else(|stop| std::panic::panic_any(stop));
         edges += expansion.successors.len();
         queue.extend(expansion.successors.into_iter().map(|(_, next)| next));
         seen.insert(state_key, state);
@@ -1040,10 +1051,10 @@ fn possible_under_por_returns_holds_reduced_with_witnesses() {
             .successors(
                 &system
                     .try_initial(&mut crate::route::TestRoot::new().exec())
-                    .expect("the fixture native initial domain constructs")[0],
+                    .unwrap_or_else(|stop| std::panic::panic_any(stop))[0],
                 &mut crate::route::TestRoot::new().exec(),
             )
-            .unwrap()
+            .unwrap_or_else(|stop| std::panic::panic_any(stop))
             .successors
             .len(),
         3
@@ -1108,10 +1119,10 @@ fn possible_reachestwo_for_one_binding_uses_the_por_ample_set() {
             .successors(
                 &subject_system
                     .try_initial(&mut crate::route::TestRoot::new().exec())
-                    .expect("the fixture native initial domain constructs")[0],
+                    .unwrap_or_else(|stop| std::panic::panic_any(stop))[0],
                 &mut crate::route::TestRoot::new().exec(),
             )
-            .unwrap()
+            .unwrap_or_else(|stop| std::panic::panic_any(stop))
             .successors
             .len(),
         3,
@@ -1492,13 +1503,13 @@ fn positions(world: &World, keys: &[&str], path: &ModelPath) -> Vec<ModelSimStat
     let index = usize::try_from(path.initial).expect("fits");
     let mut current = system
         .try_initial(&mut crate::route::TestRoot::new().exec())
-        .expect("the fixture native initial domain constructs")[index]
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))[index]
         .clone();
     let mut states = vec![current.clone()];
     for step in &path.steps {
         current = system
             .successors(&current, &mut crate::route::TestRoot::new().exec())
-            .expect("expands")
+            .unwrap_or_else(|stop| std::panic::panic_any(stop))
             .successors
             .into_iter()
             .find(|(transition, state)| {
@@ -1509,7 +1520,7 @@ fn positions(world: &World, keys: &[&str], path: &ModelPath) -> Vec<ModelSimStat
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
                             &crate::route::TestRoot::new().exec(),
                         )
-                        .expect("encodes")
+                        .unwrap_or_else(|stop| std::panic::panic_any(stop))
                         .0
                         .as_slice()
                         == step.post_state.as_bytes()
@@ -1683,13 +1694,13 @@ fn expected_steps(
     let system = system(world, keys);
     let mut current = system
         .try_initial(&mut crate::route::TestRoot::new().exec())
-        .expect("the fixture native initial domain constructs")[start]
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))[start]
         .clone();
     let mut steps = Vec::new();
     for (name, key) in ops {
         let (transition, next) = system
             .successors(&current, &mut crate::route::TestRoot::new().exec())
-            .expect("expands")
+            .unwrap_or_else(|stop| std::panic::panic_any(stop))
             .successors
             .into_iter()
             .find(|(transition, _)| {
@@ -1701,7 +1712,7 @@ fn expected_steps(
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
                             &crate::route::TestRoot::new().exec(),
                         )
-                        .expect("encodes")
+                        .unwrap_or_else(|stop| std::panic::panic_any(stop))
                         .0
                         .into(),
                     delay: None,
@@ -1717,7 +1728,7 @@ fn expected_steps(
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
                     &crate::route::TestRoot::new().exec(),
                 )
-                .expect("encodes")
+                .unwrap_or_else(|stop| std::panic::panic_any(stop))
                 .0
                 .into(),
             delay: None,
@@ -3860,7 +3871,7 @@ fn a_refused_terminal_predicate_opens_its_node_and_outranks_an_undefined_one() {
         .expect("the stem ends at the dead end");
     let TerminalClass::Undecided { model: refused } = model
         .terminal_class(&dead_end, false, &mut crate::route::TestRoot::new().exec())
-        .expect("reads")
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
     else {
         panic!("a refused declaration leaves the state undecided");
     };
@@ -4041,7 +4052,7 @@ fn an_unknown_terminal_refuses_a_no_witness_possible_item_as_undecided() {
             false,
             &mut crate::route::TestRoot::new().exec(),
         )
-        .expect("terminal declarations are read")
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
     else {
         panic!("the refused second declaration makes the terminal unknown");
     };
@@ -4148,7 +4159,7 @@ fn undefined_terminal_aliases_refute_with_replayed_first_declaration() {
             false,
             &mut crate::route::TestRoot::new().exec(),
         )
-        .expect("terminal declarations are read")
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
     else {
         panic!("the first declaration defines the undefined terminal row");
     };
@@ -4554,7 +4565,7 @@ fn a_state_graph_envelope_must_name_the_claims_own_occurrence() {
         )
     };
     assert!(matches!(
-        &(replay_at(occurrence)
+        &(preserve_replay_stop(replay_at(occurrence))
             .expect("the claim's own occurrence replays")
             .settlement),
         GraphReplaySettlement::Reproduced
@@ -4618,18 +4629,19 @@ fn a_hyper_envelope_must_name_the_clauses_own_occurrence() {
             },
         )
     };
-    let claim_identity = |result: &Result<_, fsl_replay::ReplayRefusal>| {
+    let claim_identity = |result: Result<_, fsl_replay::ReplayRefusal>| {
+        let result = preserve_replay_stop(result);
         matches!(
-            result,
+            &result,
             Err(fsl_replay::ReplayRefusal::ModelGraphMismatch {
                 member: "claim_identity"
             })
         )
     };
-    assert!(!claim_identity(&replay_at(&own)));
+    assert!(!claim_identity(replay_at(&own)));
     let moved = filament_semantic_value::provenance::OccurrenceKey::new(
         own.node().clone(),
         fsl_replay_base::test_support::fixture_origin("claim", own.origin().ordinal() + 9),
     );
-    assert!(claim_identity(&replay_at(&moved)));
+    assert!(claim_identity(replay_at(&moved)));
 }

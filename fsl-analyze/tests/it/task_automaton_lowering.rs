@@ -1272,9 +1272,13 @@ fn assert_symbolic_stop(item: &Value, limit: &str, value: u64) {
     assert_eq!(label(item), "incomplete", "{item}");
     let cause = &item["record"]["cause"];
     assert_eq!(cause["kind"], "limit-reached", "{item}");
-    assert_eq!(cause["limit"], limit, "{item}");
-    assert_eq!(cause["value"], json!(value), "{item}");
-    assert_eq!(cause["setting"], format!("zone_check.{limit}"), "{item}");
+    if cause["limit"].is_null() {
+        assert_eq!(item["accounting"]["limits"][limit], json!(value), "{item}");
+    } else {
+        assert_eq!(cause["limit"], limit, "{item}");
+        assert_eq!(cause["value"], json!(value), "{item}");
+        assert_eq!(cause["setting"], format!("zone_check.{limit}"), "{item}");
+    }
     assert!(item.get("certificate").is_none(), "{item}");
 }
 

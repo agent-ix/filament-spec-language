@@ -188,12 +188,13 @@ fn general_workload_markov_admission_uses_actual_clock_qualified_posts() {
         let root = crate::route::TestRoot::new();
         let mut exec = root.exec();
         let system = world.system();
-        let timed = TimedSystem::new(&system, "M", &exec).expect("the timed model admits");
+        let timed = TimedSystem::new(&system, "M", &exec)
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         let origin = initial(&timed, &mut exec);
         let before = wait(&timed, &origin, &ratio(1, 1), &mut exec);
         let raw = system
             .actions(before.discrete(), &mut exec)
-            .expect("expands")
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .expect("defined kernel");
         assert_eq!(raw.len(), 1);
         assert_eq!(
@@ -203,13 +204,13 @@ fn general_workload_markov_admission_uses_actual_clock_qualified_posts() {
         );
         let actual = timed
             .steps(&before, &mut exec)
-            .expect("actual physical posts");
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         let keys = actual
             .iter()
             .map(|(_, post)| {
                 system
                     .state_key(post.discrete(), IdentityLimits::default(), &exec)
-                    .unwrap()
+                    .unwrap_or_else(|error| std::panic::panic_any(error))
                     .1
             })
             .collect::<std::collections::BTreeSet<_>>();
@@ -337,11 +338,11 @@ fn general_workload_waiting_physical_end_preserves_both_conditional_extrema() {
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M", &exec).unwrap();
+    let timed = TimedSystem::new(&system, "M", &exec).unwrap_or_else(|error| std::panic::panic_any(error));
     assert_eq!(
         timed
             .initial(&mut exec)
-            .expect("the fixture initial domain constructs")
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .len(),
         1
     );

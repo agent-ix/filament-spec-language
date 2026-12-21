@@ -113,11 +113,11 @@ fn check_flat(clock: usize, gate: usize) {
         NonZeroU64::MIN,
         &crate::route::TestRoot::new().exec(),
     )
-    .unwrap();
+    .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
     let certificate = proved(claim_within(&world, NonZeroU64::MIN)).checked();
     let wire = certificate
         .to_wire_with_source(json!({}), &timed, &crate::route::TestRoot::new().exec())
-        .unwrap();
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
     let edge = round_trip(&world, &timed, &certificate, &wire, clock);
     let transition = &wire["edges"][edge]["transition"];
     let schema = provider_definition("SourceTransitionIdentity");
@@ -281,11 +281,11 @@ fn earlier_missing_successor_precedes_later_stale_place() {
     let system = world.system();
     let timed =
         TimedSystem::with_max_clocks(&system, "M", max, &crate::route::TestRoot::new().exec())
-            .unwrap();
+            .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
     let certificate = proved(claim_within(&world, max)).checked();
     let mut wire = certificate
         .to_wire_with_source(json!({}), &timed, &crate::route::TestRoot::new().exec())
-        .unwrap();
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
     let edges = wire["edges"].as_array_mut().unwrap();
     let find = |name: &str| {
         let operation = ident(&format!("Call/{name}"));
