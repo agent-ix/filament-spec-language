@@ -308,7 +308,6 @@ fn join_catalog_rows<'a>(
         bounds,
         storage,
     );
-    drop(leases);
     projected.map_err(|error| match error {
         ExactTypeProjectionBoundedError::Refused(error) => ReferenceCatalogError::Projection(error),
         ExactTypeProjectionBoundedError::Stopped(stop) => ReferenceCatalogError::Denied(stop),
