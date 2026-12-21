@@ -263,6 +263,7 @@ pub(super) fn build(
     question: Question<'_>,
     reading: &mut dyn Reading,
     scope: &mut Scope<'_, '_>,
+    cancel: &Cancel,
 ) -> Result<Graph, Built> {
     poll(cancel)?;
     poll_item(scope.item)?;

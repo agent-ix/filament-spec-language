@@ -479,7 +479,7 @@ fn action(
             .reserve(std::mem::size_of::<fsl_replay::Schedule>() + schedule.as_bytes().len())?;
         return Ok(fsl_replay::ProductAction::Identity(schedule.clone()));
     }
-    canonical_action(system, &source.product, choice, candidate.item(), &|key| {
+    canonical_action(system, &source.product, choice, &|key| {
         key.certificate_state
             .clone()
             .ok_or(ProbabilityDocumentError::Malformed)

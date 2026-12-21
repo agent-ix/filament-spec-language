@@ -511,7 +511,7 @@ impl<'r, 's> WitnessProduct<'r, 's> {
         if unknown {
             return Ok(None);
         }
-        self.joint.joint_steps(&options, ctx).map(Some)
+        self.joint.joint_steps(&options).map(Some)
     }
 
     /// `X'` for the universal joint step `step` with post-states `posts`: the
@@ -666,7 +666,7 @@ impl TransitionSystem for WitnessProduct<'_, '_> {
         }
         let mut successors = Vec::new();
         let mut expansions: Vec<Option<Expanded>> = vec![None; members.members().len()];
-        for (step, posts) in self.joint.joint_steps(&options, ctx)? {
+        for (step, posts) in self.joint.joint_steps(&options)? {
             match self.joint.matched_universal(&step, ctx)? {
                 Matched::Holds => {}
                 Matched::Fails => continue,

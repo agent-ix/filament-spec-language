@@ -200,13 +200,7 @@ pub(super) fn refute(
         Ok(selected) => selected,
         Err(stop) => return solver_failure(stop),
     };
-    let chain = match induced_chain(product, &selected, exec) {
-        Ok(chain) => chain,
-        Err(crate::exact_probabilistic::WitnessError::Stopped(stop)) => {
-            return stopped(&stop.0)
-        }
-        Err(_) => return broken(),
-    };
+    let chain = induced_chain(product, &selected);
     let reached = match reached(&chain, start, &stop, budget) {
         Ok(reached) => reached,
         Err(error) => return document_failure(error, subject, exec),
@@ -280,7 +274,7 @@ pub(super) fn refute(
             Err(error) => return document_failure(error, subject, exec),
         }
     }
-    if let Err(error) = sort(&mut values, |row| &row.state, exec) {
+    if let Err(error) = sort(&mut values, |row| &row.state, cancel) {
         return document_failure(error, subject, exec);
     }
     let ranking = match &evidence.ranks {
@@ -296,7 +290,7 @@ pub(super) fn refute(
                     Err(error) => return document_failure(error, subject, exec),
                 }
             }
-            if let Err(error) = sort(&mut rows, |row| &row.0, exec) {
+            if let Err(error) = sort(&mut rows, |row| &row.0, cancel) {
                 return document_failure(error, subject, exec);
             }
             Some(rows)
@@ -552,9 +546,9 @@ fn subsystem_base(
             failures.push(key(budget, index)?);
         }
     }
-    sort(&mut targets, |key| key, exec)?;
+    sort(&mut targets, |key| key, exec.cancel())?;
     targets.dedup();
-    sort(&mut failures, |key| key, exec)?;
+    sort(&mut failures, |key| key, exec.cancel())?;
     failures.dedup();
     let reward = match &claim.form() {
         ProbForm::ExpectedReward { reward, .. } => {

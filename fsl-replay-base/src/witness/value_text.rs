@@ -190,7 +190,6 @@ fn encode_shell<'v>(
         let mut tasks = value_steps(value, order, w)?;
         tasks.reverse();
         while let Some(task) = tasks.pop() {
-            w.bounds.poll()?;
             match task {
                 Task::Name(name) => writer.name(name)?,
                 Task::Str(text) => writer.string(text)?,
@@ -329,15 +328,13 @@ fn compare(
     left: usize,
     right: usize,
     compared: &mut u64,
-    w: &WireLimits<'_>,
-) -> Result<std::cmp::Ordering, Stop> {
+) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     let mut lefts = Chunks::new(arena, left);
     let mut rights = Chunks::new(arena, right);
     let mut a: &[u8] = &[];
     let mut b: &[u8] = &[];
     loop {
-        w.bounds.poll()?;
         while a.is_empty() {
             match lefts.next() {
                 Some(chunk) => a = chunk,
@@ -351,26 +348,22 @@ fn compare(
             }
         }
         match (a.is_empty(), b.is_empty()) {
-            (true, true) => return Ok(Ordering::Equal),
-            (true, false) => return Ok(Ordering::Less),
-            (false, true) => return Ok(Ordering::Greater),
+            (true, true) => return Ordering::Equal,
+            (true, false) => return Ordering::Less,
+            (false, true) => return Ordering::Greater,
             (false, false) => {}
         }
         let n = a.len().min(b.len());
         *compared = compared.saturating_add(n as u64);
         let (a_head, a_rest) = a.split_at(n);
         let (b_head, b_rest) = b.split_at(n);
-        for (index, (left_byte, right_byte)) in a_head.iter().zip(b_head).enumerate() {
-            if index % 256 == 0 {
-                w.bounds.poll()?;
+        match a_head.cmp(b_head) {
+            Ordering::Equal => {
+                a = a_rest;
+                b = b_rest;
             }
-            match left_byte.cmp(right_byte) {
-                Ordering::Equal => {}
-                other => return Ok(other),
-            }
+            other => return other,
         }
-        a = a_rest;
-        b = b_rest;
     }
 }
 
@@ -457,7 +450,6 @@ fn encode_flat(value: &WitnessValue, w: &WireLimits<'_>) -> Result<Vec<u8>, Valu
         let mut writer = Writer::new(&mut bytes, Limits::new(u64::MAX));
         let mut tasks = vec![Task::Value(value)];
         while let Some(task) = tasks.pop() {
-            w.bounds.poll()?;
             match task {
                 Task::Name(name) => writer.name(name)?,
                 Task::Str(text) => writer.string(text)?,
@@ -497,57 +489,25 @@ fn encode_pieces(
     let mut parents = Vec::new();
     let mut pending = vec![(root, usize::MAX)];
     while let Some((value, parent)) = pending.pop() {
-        w.bounds.poll()?;
         let id = preorder.len();
         preorder.push(value);
         parents.push(parent);
-        match value {
-            WitnessValue::Option(Some(child)) => {
-                w.bounds.poll()?;
-                pending.push((child, id));
-            }
-            WitnessValue::Record { fields, .. } => {
-                for field in fields {
-                    w.bounds.poll()?;
-                    if let WitnessSlot::Present(child) = &field.slot {
-                        pending.push((child, id));
-                    }
-                }
-            }
-            WitnessValue::Tuple { components, .. } | WitnessValue::Union { components, .. } => {
-                for child in components {
-                    w.bounds.poll()?;
-                    pending.push((child, id));
-                }
-            }
-            WitnessValue::Sequence(children)
-            | WitnessValue::OrderedSet(children)
-            | WitnessValue::Set(children)
-            | WitnessValue::Bag(children) => {
-                for child in children {
-                    w.bounds.poll()?;
-                    pending.push((child, id));
-                }
-            }
-            _ => {}
-        }
+        pending.extend(value.children().into_iter().map(|child| (child, id)));
     }
-    let mut ids = HashMap::new();
-    for (id, value) in preorder.iter().enumerate() {
-        w.bounds.poll()?;
-        ids.insert(std::ptr::from_ref(*value), id);
-    }
+    let ids: HashMap<*const WitnessValue, usize> = preorder
+        .iter()
+        .enumerate()
+        .map(|(id, value)| (std::ptr::from_ref(*value), id))
+        .collect();
     let missing = || CanonicalError::Internal {
         invariant: "a child is finished before its parent",
     };
     // Whether a set or bag sits at or below each value.
-    let mut has_set = Vec::new();
-    for value in &preorder {
-        w.bounds.poll()?;
-        has_set.push(matches!(value, WitnessValue::Set(_) | WitnessValue::Bag(_)));
-    }
+    let mut has_set: Vec<bool> = preorder
+        .iter()
+        .map(|value| matches!(value, WitnessValue::Set(_) | WitnessValue::Bag(_)))
+        .collect();
     for id in (1..preorder.len()).rev() {
-        w.bounds.poll()?;
         let below = has_set.get(id).copied().unwrap_or(false);
         let parent = parents.get(id).copied().unwrap_or(usize::MAX);
         if let Some(flag) = has_set.get_mut(parent) {
@@ -555,13 +515,9 @@ fn encode_pieces(
         }
     }
     let mut arena: Vec<Vec<Piece>> = Vec::new();
-    for _ in 0..preorder.len() {
-        w.bounds.poll()?;
-        arena.push(Vec::new());
-    }
+    arena.resize_with(preorder.len(), Vec::new);
     let mut work = Work::default();
     for (id, value) in preorder.iter().enumerate().rev() {
-        w.bounds.poll()?;
         let sets_below = has_set.get(id).copied().unwrap_or(false);
         if !sets_below {
             // Part of a set-free subtree: its top is written in one pass,
@@ -581,12 +537,12 @@ fn encode_pieces(
             WitnessValue::Set(elements) | WitnessValue::Bag(elements) => {
                 let mut keyed = Vec::with_capacity(elements.len());
                 for (index, element) in elements.iter().enumerate() {
-                    w.bounds.poll()?;
                     let child = *ids.get(&std::ptr::from_ref(element)).ok_or_else(missing)?;
                     keyed.push((child, index));
                 }
                 let mut compared = 0;
-                sort_keyed(&mut keyed, &arena, &mut compared, w)?;
+                keyed
+                    .sort_by(|(left, _), (right, _)| compare(&arena, *left, *right, &mut compared));
                 work.compared = work.compared.saturating_add(compared);
                 Some(
                     keyed
@@ -603,7 +559,6 @@ fn encode_pieces(
             .saturating_add(u64::try_from(shell.bytes.len()).unwrap_or(u64::MAX));
         let mut children = Vec::with_capacity(shell.children.len());
         for child in &shell.children {
-            w.bounds.poll()?;
             children.push(*ids.get(&std::ptr::from_ref(*child)).ok_or_else(missing)?);
         }
         let pieces = cut(&shell.bytes, &children)?;
@@ -618,25 +573,6 @@ fn array<'v>(elements: Vec<&'v WitnessValue>) -> Vec<Task<'v>> {
     steps.extend(elements.into_iter().map(Task::Value));
     steps.push(Task::EndArray);
     steps
-}
-
-fn bounded_values<'v>(
-    elements: &'v [WitnessValue],
-    w: &WireLimits<'_>,
-) -> Result<Vec<&'v WitnessValue>, Stop> {
-    let mut values = Vec::new();
-    values.try_reserve_exact(elements.len()).map_err(|_| {
-        Stop::Physical(filament_exact::PhysicalStop::Allocation {
-            requested_bytes: elements
-                .len()
-                .saturating_mul(std::mem::size_of::<&WitnessValue>()),
-        })
-    })?;
-    for element in elements {
-        w.bounds.poll()?;
-        values.push(element);
-    }
-    Ok(values)
 }
 
 /// An object holding `members`, then the member `name` whose value is the
@@ -784,7 +720,6 @@ fn value_steps<'v>(
         } => {
             let mut elements = vec![Task::BeginArray];
             for field in fields {
-                w.bounds.poll()?;
                 elements.extend(object(
                     vec![
                         ("name", Task::Str(&field.name)),
@@ -812,7 +747,7 @@ fn value_steps<'v>(
                 ("name", Task::Owned(node_text(declaration, w)?)),
             ],
             "components",
-            array(bounded_values(components, w)?),
+            array(components.iter().collect()),
         ),
         WitnessValue::Union {
             declaration,
@@ -825,17 +760,17 @@ fn value_steps<'v>(
                 ("member", Task::Str(member)),
             ],
             "components",
-            array(bounded_values(components, w)?),
+            array(components.iter().collect()),
         ),
         WitnessValue::Sequence(elements) => with_array(
             vec![tag("sequence")],
             "elements",
-            array(bounded_values(elements, w)?),
+            array(elements.iter().collect()),
         ),
         WitnessValue::OrderedSet(elements) => with_array(
             vec![tag("ordered-set")],
             "elements",
-            array(bounded_values(elements, w)?),
+            array(elements.iter().collect()),
         ),
         WitnessValue::Set(elements) | WitnessValue::Bag(elements) => {
             let name = if matches!(value, WitnessValue::Set(_)) {
@@ -844,23 +779,13 @@ fn value_steps<'v>(
                 "bag"
             };
             // The element order is the sorted one computed for this node.
-            let mut ordered = Vec::new();
-            match order {
-                Some(order) => {
-                    for index in order {
-                        w.bounds.poll()?;
-                        if let Some(element) = elements.get(*index) {
-                            ordered.push(element);
-                        }
-                    }
-                }
-                None => {
-                    for element in elements {
-                        w.bounds.poll()?;
-                        ordered.push(element);
-                    }
-                }
-            }
+            let ordered: Vec<&WitnessValue> = match order {
+                Some(order) => order
+                    .iter()
+                    .filter_map(|index| elements.get(*index))
+                    .collect(),
+                None => elements.iter().collect(),
+            };
             with_array(vec![tag(name)], "elements", array(ordered))
         }
     })

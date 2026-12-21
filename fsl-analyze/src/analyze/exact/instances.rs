@@ -655,7 +655,7 @@ fn reset_certificate(
         let (action, _) = groups
             .get(selected)
             .ok_or(fsl_replay::ProbabilityDocumentError::Malformed)?;
-        let canonical = super::canonical_action(system, &product, action, exec, &|state| {
+        let canonical = super::canonical_action(system, &product, action, &|state| {
             state
                 .certificate_state
                 .clone()

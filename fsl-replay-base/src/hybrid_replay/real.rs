@@ -206,11 +206,12 @@ impl ExactReal {
         let Self::Root(mut root) = self else {
             return Ok(self);
         };
-        let mut reach = 0_u64;
-        for coefficient in root.poly.coefficients() {
-            ops.poll()?;
-            reach = reach.saturating_add(coefficient.denominator().magnitude_bits());
-        }
+        let reach = root
+            .poly
+            .coefficients()
+            .iter()
+            .map(|c| c.denominator().magnitude_bits())
+            .fold(0_u64, u64::saturating_add);
         let limit = reach.saturating_mul(2).saturating_add(2);
         let mut halvings = 0_u64;
         while halvings <= limit {

@@ -982,6 +982,9 @@ fn prepare<'item: 'exec, 'exec>(
         |row| &row.state,
         candidate.item(),
     )?;
+    sort(&mut reset_document.ranking, |(key, _)| key, candidate.item())?;
+    sort(&mut reset_document.policy, |row| &row.state, candidate.item())?;
+    sort(&mut outer.certificate.values, |row| &row.state, candidate.item())?;
     let post_bytes =
         write_general_long_run_probability_certificate(&post, document_limits, cancel)?;
     let reset_bytes = fsl_replay::write_general_long_run_reset_probability_certificate(

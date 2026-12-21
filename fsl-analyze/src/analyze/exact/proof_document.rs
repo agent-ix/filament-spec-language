@@ -516,7 +516,7 @@ pub(super) fn graph(
         item: cx.exec,
         storage: &mut cx.storage,
     };
-    let built = model_graph::build(system, question, &mut reading, &mut scope)
+    let built = model_graph::build(system, question, &mut reading, &mut scope, cancel)
         .map_err(|stop| super::cyclic_admission::shape(stop, limits))?;
     Ok((built, reading.capture.unwrap_or_default()))
 }

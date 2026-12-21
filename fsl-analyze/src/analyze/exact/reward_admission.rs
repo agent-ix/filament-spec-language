@@ -349,6 +349,7 @@ impl Subject<'_, '_, '_> {
                 question(None, false),
                 &mut reading,
                 scope,
+                self.cancel,
             ))?;
             for node in original.states.values() {
                 poll(self.cancel)?;
@@ -366,6 +367,7 @@ impl Subject<'_, '_, '_> {
             question(Some(self.until), profile != Profile::Acyclic),
             &mut reading,
             scope,
+            self.cancel,
         ))?;
         let costs = std::mem::take(&mut reading.costs);
         let found = match profile {
@@ -384,7 +386,7 @@ impl Subject<'_, '_, '_> {
                     objective: None,
                 })
             }
-            Profile::Acyclic => acyclic_ranks(graph, costs, expand, limits, scope),
+            Profile::Acyclic => acyclic_ranks(graph, costs, expand, limits, self.cancel, scope),
         };
         found.map(|found| RewardSubject {
             objective: Some(objective),
@@ -914,6 +916,7 @@ fn reserve_order(
     graph: &Graph,
     scope: &mut Scope<'_, '_>,
     bound: u64,
+    cancel: &Cancel,
 ) -> Result<(), ProbabilityDocumentError> {
     let label = std::mem::size_of::<fsl_replay::ProbabilityProductKey>() as u64;
     for key in graph.states.keys() {
@@ -939,10 +942,11 @@ fn acyclic_ranks(
     mut costs: BTreeMap<Vec<u8>, Vec<Vec<Q>>>,
     expand: Option<&BTreeSet<Vec<u8>>>,
     limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
     scope: &mut Scope<'_, '_>,
 ) -> Result<RewardSubject, ProbabilityDocumentError> {
     let label = std::mem::size_of::<fsl_replay::ProbabilityProductKey>() as u64;
-    reserve_order(&graph, scope, limits.storage_bytes)?;
+    reserve_order(&graph, scope, limits.storage_bytes, cancel)?;
     model_graph::topological_order(&graph, scope.item)?;
     // A state a partial product leaves unexpanded has no choices to read, so
     // only an expanded one can be a non-target terminal.
@@ -994,10 +998,6 @@ fn acyclic_ranks(
             costs.remove(&key);
         } else {
             for edge in node.choices.iter().flatten() {
-                scope
-                    .item
-                    .poll()
-                    .map_err(ProbabilityDocumentError::Stopped)?;
                 if queued.insert(edge.target.clone()) {
                     pending.push_back(edge.target.clone());
                 }
@@ -1006,7 +1006,7 @@ fn acyclic_ranks(
         stopped.insert(key, node);
     }
     graph.states = stopped;
-    reserve_order(&graph, scope, limits.storage_bytes)?;
+    reserve_order(&graph, scope, limits.storage_bytes, cancel)?;
     for key in graph.states.keys() {
         scope
             .item

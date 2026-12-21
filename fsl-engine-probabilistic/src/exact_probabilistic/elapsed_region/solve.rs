@@ -682,7 +682,7 @@ pub fn solve_at(
     if !mixed {
         return Ok(solution);
     }
-    let graph = choices(&evaluation.product, item)?;
+    let graph = choices(&evaluation.product);
     let mut recipe = Vec::new();
     let mut reached = BTreeSet::new();
     let mut pending = VecDeque::from([initial]);
@@ -755,7 +755,7 @@ fn solve_normalized(
         bytes: limits.document.storage_bytes,
     };
     budget.step()?;
-    let graph = choices(product, item)?;
+    let graph = choices(product);
     let decided: BTreeMap<_, _> = product
         .decided
         .iter()

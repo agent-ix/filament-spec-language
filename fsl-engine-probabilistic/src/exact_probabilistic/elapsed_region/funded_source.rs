@@ -96,17 +96,10 @@ impl SourceGraph {
         admission
             .poll()
             .map_err(|_| super::super::source_admission_refusal(admission.denied()))?;
-        let mut has_negative_bound = false;
-        for constraint in &constraints {
-            admission
-                .poll()
-                .map_err(|_| super::super::source_admission_refusal(admission.denied()))?;
-            if constraint.bound().numerator().is_negative() {
-                has_negative_bound = true;
-                break;
-            }
-        }
-        if has_negative_bound {
+        if constraints
+            .iter()
+            .any(|constraint| constraint.bound().numerator().is_negative())
+        {
             return Err(ProductRefusal::TimedFormShape {
                 span: claim.facts().span(),
                 claim: claim.claim().occurrence().cloned(),

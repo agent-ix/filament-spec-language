@@ -636,7 +636,6 @@ pub fn spec_from_plan(
         .map_err(EntryError::Stopped)?;
     let mut nodes = Vec::new();
     for (index, info) in shape.nodes() {
-        bounds.poll().map_err(EntryError::Stopped)?;
         // An unbounded past operator written with no interval is `[0, *]`.
         let bound = match (&info.bound, info.future) {
             (Some(bound), _) => Some(bound.clone()),

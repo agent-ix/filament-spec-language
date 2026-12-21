@@ -1138,7 +1138,7 @@ impl TransitionSystem for HyperProduct<'_, '_> {
         // first undefined `μ_U` is the first in canonical order (FR-176-AC-4).
         let mut successors = Vec::new();
         let mut cut = false;
-        for (step, posts) in self.joint.joint_steps(&options, ctx)? {
+        for (step, posts) in self.joint.joint_steps(&options)? {
             match self.joint.matched_universal(&step, ctx)? {
                 Matched::Fails => continue,
                 Matched::Holds => {}

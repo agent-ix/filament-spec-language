@@ -75,7 +75,7 @@ fn acyclic_model_graph_with_identity(
         storage_bytes,
         cancel,
     };
-    let graph = match model_graph::build(system, question, &mut reading, &mut scope) {
+    let graph = match model_graph::build(system, question, &mut reading, &mut scope, cancel) {
         Ok(graph) => graph,
         Err(Built::Refused(ProbabilityDocumentError::Unsupported)) => return Ok(false),
         Err(Built::Refused(error)) => return Err(error),
