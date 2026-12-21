@@ -128,7 +128,9 @@ fn public_root_consumer_runs_builds_and_settles() {
         fsl_replay::PluginReplayRefusal::NotACallItem { request_index }
             if *request_index == foreign_index
     ));
-    let record = refusal.record(foreign_index, plugin.clone());
+    let record = refusal
+        .record(foreign_index, plugin.clone())
+        .expect("an unknown call item settles a failed record");
     assert!(matches!(record.value(), TerminalValue::Failed));
     assert_eq!(record.backend(), Some(&plugin));
 }

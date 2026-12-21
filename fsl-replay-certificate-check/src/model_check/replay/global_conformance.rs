@@ -245,7 +245,10 @@ fn scan<M: MemoryModel>(
     let mut states = Vec::new();
     let mut queue = Vec::new();
     let mut seen = Vec::new();
-    let mut held = ctx.builder().reserve(0).map_err(|stop| stop_refusal(ctx, stop))?;
+    let mut held = ctx
+        .builder()
+        .reserve(0)
+        .map_err(|stop| stop_refusal(ctx, stop))?;
     let mut initials = system.initial_iter();
     let mut initial = 0usize;
     while let Some(state) = initials.next_with(ctx) {
@@ -279,7 +282,7 @@ fn scan<M: MemoryModel>(
             });
         }
         if expanded == request.limits.limits.max_states {
-            return Ok(cut(ModelCheckLimit::MaxStates, expanded));
+            return cut(owner, ModelCheckLimit::MaxStates, expanded);
         }
         expanded += 1;
         let (expansion, _) = system
@@ -291,10 +294,18 @@ fn scan<M: MemoryModel>(
                 .iter()
                 .any(|(transition, _)| transition.kind() == StepKind::Finish)
         {
+            let mut prefix_nodes = 0u64;
+            let mut cursor = index;
+            while let Some((parent, _)) = &states[cursor].parent {
+                prefix_nodes = prefix_nodes.saturating_add(1);
+                cursor = *parent;
+            }
+            owner
+                .admit_projected_nodes(prefix_nodes.saturating_add(1))
+                .map_err(ReplayRefusal::OutputAdmission)?;
             let mut prefix = Vec::new();
             let mut cursor = index;
             while let Some((parent, step)) = &states[cursor].parent {
-                owner.admit_projected_nodes(1).map_err(ReplayRefusal::OutputAdmission)?;
                 reserve(&mut prefix, &mut held, ctx)?;
                 prefix.push(
                     step.copy_within(ctx.bounds(), ctx.builder())
@@ -320,7 +331,7 @@ fn scan<M: MemoryModel>(
         }
         for (transition, state) in expansion.successors {
             if transitions == request.limits.limits.max_transitions {
-                return Ok(cut(ModelCheckLimit::MaxTransitions, transitions));
+                return cut(owner, ModelCheckLimit::MaxTransitions, transitions);
             }
             transitions += 1;
             let key = native_wire::global_state_key(system, &state, ctx)?;
@@ -359,7 +370,11 @@ fn retain_binding(
     ctx: &EvalContext<'_>,
 ) -> Result<ModelInstance, ReplayRefusal> {
     #[implements("FR-1051-AC-43")]
-    fn text(value: &str, held: &mut filament_exact::StorageLease, ctx: &EvalContext<'_>) -> Result<String, ReplayRefusal> {
+    fn text(
+        value: &str,
+        held: &mut filament_exact::StorageLease,
+        ctx: &EvalContext<'_>,
+    ) -> Result<String, ReplayRefusal> {
         super::reserve_scratch(ctx, held, value.len())?;
         let mut retained = String::new();
         retained.try_reserve_exact(value.len()).map_err(|_| {
@@ -379,17 +394,28 @@ fn retain_binding(
     })
 }
 
-fn cut(limit: ModelCheckLimit, value: usize) -> GlobalConformanceScan {
-    GlobalConformanceScan::Stopped {
+fn cut(
+    owner: &mut OutputAdmission,
+    limit: ModelCheckLimit,
+    value: usize,
+) -> Result<GlobalConformanceScan, ReplayRefusal> {
+    owner
+        .admit_projected_nodes(1)
+        .map_err(ReplayRefusal::OutputAdmission)?;
+    Ok(GlobalConformanceScan::Stopped {
         cause: IncompleteCause::ResourceExhausted,
         limit: Some(ReachedLimit {
             limit,
             value: u64::try_from(value).unwrap_or(u64::MAX),
         }),
-    }
+    })
 }
 
-fn reserve<T>(values: &mut Vec<T>, held: &mut filament_exact::StorageLease, ctx: &EvalContext<'_>) -> Result<(), ReplayRefusal> {
+fn reserve<T>(
+    values: &mut Vec<T>,
+    held: &mut filament_exact::StorageLease,
+    ctx: &EvalContext<'_>,
+) -> Result<(), ReplayRefusal> {
     if values.len() < values.capacity() {
         return Ok(());
     }

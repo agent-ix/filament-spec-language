@@ -37,9 +37,7 @@ pub(super) use vocabulary::Row;
 use fsl_eval::context::EvalContext;
 
 use crate::settling::attach_warnings;
-use crate::settling::{
-    record_provenance, settled_record, RetainedProvenance, SettledEvidence,
-};
+use crate::settling::{record_provenance, settled_record, RetainedProvenance, SettledEvidence};
 use crate::TerminalRecord;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::protocol::{
@@ -52,15 +50,14 @@ use fsl_replay_base::model_check::outcome::{
     MemoryCause, ModelCheckOutcome, ReductionCause, RunStats,
 };
 use fsl_replay_base::proof_result::proof_certificate::ProofCertificate;
-use fsl_replay_base::proof_result::{
-    Certification, InconclusiveCause, InstanceBound, MemoryBound, MemoryBoundMember, ProofBasis,
-    SettlementBasis, SharedCertificateLocus, StaleIdentity, StatedInstanceBound,
-    StatedMemoryBound, TerminalRecordRefusal, TerminalValue, UnavailabilityCause,
-    WeakAccessFailure,
-};
-use fsl_replay_base::result::terminal_data::IncompleteCause;
 #[cfg(test)]
 use fsl_replay_base::proof_result::RecordWarning;
+use fsl_replay_base::proof_result::{
+    Certification, InconclusiveCause, InstanceBound, MemoryBound, MemoryBoundMember, ProofBasis,
+    SettlementBasis, SharedCertificateLocus, StaleIdentity, StatedInstanceBound, StatedMemoryBound,
+    TerminalRecordRefusal, TerminalValue, UnavailabilityCause, WeakAccessFailure,
+};
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use fsl_replay_certificate_check::certificate::closure::{
     check_closure, check_components, check_components_over_stutter_closure, check_protocol_closure,
@@ -1238,9 +1235,7 @@ impl SmtProofSettlement {
     /// Consume the settlement into its terminal result and retained proof evidence.
     #[implements("FR-290-AC-16", "FR-290-AC-17")]
     #[must_use]
-    pub fn into_parts(
-        self,
-    ) -> SmtProofParts {
+    pub fn into_parts(self) -> SmtProofParts {
         (
             self.value,
             self.checker,
@@ -1314,7 +1309,7 @@ pub fn settle_smt_proof_with_evidence(
         Ok(validated) => validated,
         Err(stop) => {
             return Ok(SmtProofSettlement {
-                value: stop_row(ctx, stop).value,
+                value: smt_stop_row(ctx, stop)?.value,
                 checker: None,
                 query_digests: None,
                 cross_check,
@@ -1691,7 +1686,9 @@ fn settle_protocol_check_product(
     )?;
     store_model_record_cancellation(
         &mut product.record,
-        Some(fsl_foundation::budget::VerdictCancellation::capture(ctx.bounds().cancel())),
+        Some(fsl_foundation::budget::VerdictCancellation::capture(
+            ctx.bounds().cancel(),
+        )),
     );
     let bound = match SubjectMemory::of(
         &certificate.subject.memory,
@@ -1985,7 +1982,8 @@ fn settle_with_source<T: SubjectTransition>(
             ModelCheckOutcome::Violated {
                 counterexample: payload,
                 ..
-            } => match replay(payload, output_owner, ctx).map(ModelTraceReplayResult::into_observations)
+            } => match replay(payload, output_owner, ctx)
+                .map(ModelTraceReplayResult::into_observations)
             {
                 Ok((observation, replayed_hints, _)) => {
                     if matches!(observation, ModelTraceObservation::Reproduced { .. }) {
@@ -2236,10 +2234,28 @@ pub(super) fn settlement_stop(
 
 /// The row of a kernel stop raised under `ctx`: `incomplete` with its
 /// carried cause, or `failed` for a semantic stop, which is no route stop.
-pub(super) fn stop_row(ctx: &fsl_eval::context::EvalContext<'_>, stop: filament_exact::Stop) -> Row {
+pub(super) fn stop_row(
+    ctx: &fsl_eval::context::EvalContext<'_>,
+    stop: filament_exact::Stop,
+) -> Row {
     match crate::settling::ctx_stop_cause(ctx, stop) {
         Some(cause) => row_incomplete(cause, None),
         None => row_failed(),
+    }
+}
+
+fn smt_stop_row(
+    ctx: &EvalContext<'_>,
+    stop: filament_exact::Stop,
+) -> Result<Row, ModelCheckSettlementError> {
+    use filament_exact::{PhysicalStop, Stop};
+
+    match stop {
+        Stop::Semantic(_)
+        | Stop::Physical(PhysicalStop::Allocation { .. } | PhysicalStop::Capacity { .. }) => {
+            Err(settlement_stop(ctx, stop))
+        }
+        stop => Ok(stop_row(ctx, stop)),
     }
 }
 
@@ -2283,7 +2299,18 @@ pub(super) fn row_stale_refinement(requested: String, recompiled: String) -> Row
 #[implements("FR-1051-AC-43", "FR-128-AC-20")]
 #[implements("FR-255-AC-1")]
 pub(super) fn row_refused(refusal: ReplayRefusal) -> Result<Row, ModelCheckSettlementError> {
+    use fsl_eval::simulation::NotSimulated;
+    use fsl_semantics::model::observation::AdmissionFailure;
+
     let refusal = match refusal {
+        ReplayRefusal::Admission(AdmissionFailure::Stopped(stop)) => return row_replay_stop(stop),
+        ReplayRefusal::ModelTrace(trace) => match *trace {
+            ModelTraceRefusal::NotSimulated(refusal) => match *refusal {
+                NotSimulated::Stopped(stop) => return row_replay_stop(stop),
+                _ => ReplayRefusal::ModelTrace(Box::new(ModelTraceRefusal::NotSimulated(refusal))),
+            },
+            _ => ReplayRefusal::ModelTrace(trace),
+        },
         original @ ReplayRefusal::Admission(_)
             if original.native_allocation_requested().is_some() =>
         {
@@ -2295,10 +2322,16 @@ pub(super) fn row_refused(refusal: ReplayRefusal) -> Result<Row, ModelCheckSettl
         | ReplayRefusal::NativeClausePreparation(_)
         | ReplayRefusal::NativeProtocolKey(_)
         | ReplayRefusal::InitialMapping(_)
+        | ReplayRefusal::ValueMaterialization(_)
         | ReplayRefusal::Provision(_)) => {
             return Err(ModelCheckSettlementError::ReplayMaterialization(Box::new(
                 original,
             )))
+        }
+        ReplayRefusal::ConsumingUse { failure } if failure.stop().is_some() => {
+            return Err(ModelCheckSettlementError::ReplayMaterialization(Box::new(
+                ReplayRefusal::ConsumingUse { failure },
+            )));
         }
         ReplayRefusal::NativeExpansion(stop) if stop.allocation_requested.is_some() => {
             return Err(ModelCheckSettlementError::NativeConstruction(stop))
@@ -2331,6 +2364,18 @@ pub(super) fn row_refused(refusal: ReplayRefusal) -> Result<Row, ModelCheckSettl
         ReplayRefusal::Stopped(stop) => row_stopped_run(IncompleteCause::Stopped { stop }, None),
         refusal => row_inconclusive(InconclusiveCause::from(&refusal)),
     })
+}
+
+fn row_replay_stop(stop: filament_exact::Stop) -> Result<Row, ModelCheckSettlementError> {
+    match stop {
+        filament_exact::Stop::Cancelled { cause } => Ok(row_stopped_run(
+            IncompleteCause::Cancelled { source: cause },
+            None,
+        )),
+        stop => Err(ModelCheckSettlementError::NativeConstruction(
+            ExpansionStop::from_stop(stop),
+        )),
+    }
 }
 
 /// A run that `cause` stopped at `limit`: a limit stop names it as
@@ -2381,33 +2426,58 @@ pub(super) fn row_of_check(
     accepted: impl FnOnce() -> Result<Row, ExpansionStop>,
     ctx: &EvalContext<'_>,
 ) -> Result<Row, ModelCheckSettlementError> {
-    if let Err(ClosureRefusal::Admission(failure)) = &check {
-        if let Some(requested) = failure.allocation_requested() {
-            return Err(ModelCheckSettlementError::NativeConstruction(
-                ExpansionStop::allocation(requested),
-            ));
-        }
-    }
-    if let Err(ClosureRefusal::NotSimulated(refusal)) = &check {
-        if let Some(requested) = refusal.allocation_requested() {
-            return Err(ModelCheckSettlementError::NativeConstruction(
-                ExpansionStop::allocation(requested),
-            ));
-        }
-    }
+    use fsl_eval::simulation::{model::ModelKeyError, NotSimulated};
+    use fsl_semantics::model::observation::AdmissionFailure;
+
     Ok(match check {
+        Err(ClosureRefusal::Admission(failure)) => match *failure {
+            AdmissionFailure::Stopped(stop) => {
+                return Err(settlement_stop(ctx, stop));
+            }
+            failure => {
+                if let Some(requested) = failure.allocation_requested() {
+                    return Err(ModelCheckSettlementError::NativeConstruction(
+                        ExpansionStop::allocation(requested),
+                    ));
+                }
+                row_failed()
+            }
+        },
+        Err(ClosureRefusal::NotSimulated(refusal)) => match *refusal {
+            NotSimulated::Stopped(stop) => {
+                return Err(settlement_stop(ctx, stop));
+            }
+            refusal => {
+                if let Some(requested) = refusal.allocation_requested() {
+                    return Err(ModelCheckSettlementError::NativeConstruction(
+                        ExpansionStop::allocation(requested),
+                    ));
+                }
+                row_failed()
+            }
+        },
+        Err(ClosureRefusal::KeyConstruction(ModelKeyError::Stopped(stop))) => {
+            return Err(settlement_stop(ctx, stop));
+        }
+        Err(ClosureRefusal::Item(fsl_replay_base::model_check::item::ItemRefusal::Stopped(
+            stop,
+        ))) => {
+            return Err(settlement_stop(ctx, stop));
+        }
         Err(ClosureRefusal::NativeClause(original)) => {
             return Err(ModelCheckSettlementError::ReplayMaterialization(Box::new(
                 ReplayRefusal::NativeClause(original),
             )))
         }
         Err(ClosureRefusal::RefinementPreparation(original)) => {
+            use fsl_eval::simulation::model::PendingPackageForm;
             use fsl_replay_base::refinement::vocabulary::ProtocolSystemsRefusal;
-            return row_refused(ReplayRefusal::RefinementSubject(Box::new(
-                ProtocolSystemsRefusal::Package(Box::new(
-                    fsl_eval::simulation::model::PendingPackageForm::Preparation(original),
-                )),
-            )));
+            return match PendingPackageForm::Preparation(original).into_stop() {
+                Ok(stop) => Err(settlement_stop(ctx, stop)),
+                Err(refusal) => row_refused(ReplayRefusal::RefinementSubject(Box::new(
+                    ProtocolSystemsRefusal::Package(Box::new(refusal)),
+                ))),
+            };
         }
         Ok(TemporalCertificateCheck::Accepted) => {
             return accepted().map_err(ModelCheckSettlementError::NativeConstruction)
@@ -2500,7 +2570,7 @@ pub(super) fn row_of_smt_check(
     ctx: &EvalContext<'_>,
 ) -> Result<Row, ModelCheckSettlementError> {
     Ok(match check {
-        Ok(SmtProofCheck::Kernel(stop)) => stop_row(ctx, stop),
+        Ok(SmtProofCheck::Kernel(stop)) => smt_stop_row(ctx, stop)?,
         Ok(SmtProofCheck::NativeConstruction(stop)) => {
             return Err(ModelCheckSettlementError::NativeConstruction(stop))
         }
@@ -2616,6 +2686,71 @@ mod family_incomplete_settlement_tests {
                 pending: "storage.pending_bytes",
             },
         )
+    }
+
+    #[test]
+    #[trace("FR-090-AC-27", "FR-259-AC-7")]
+    fn certificate_setup_keeps_portable_and_native_stops() {
+        use super::ReplayRefusal;
+        use filament_exact::CancelCause;
+        use fsl_eval::simulation::{model::ModelKeyError, NotSimulated};
+        use fsl_foundation::stop_record::StopCause;
+        use fsl_semantics::model::observation::AdmissionFailure;
+
+        let context = context(0);
+        let wrap: [fn(Stop) -> ClosureRefusal; 3] = [
+            |stop| ClosureRefusal::Admission(Box::new(AdmissionFailure::Stopped(stop))),
+            |stop| ClosureRefusal::NotSimulated(Box::new(NotSimulated::Stopped(stop))),
+            |stop| ClosureRefusal::KeyConstruction(ModelKeyError::Stopped(stop)),
+        ];
+        for wrap in wrap {
+            let deadline = Stop::Cancelled {
+                cause: CancelCause::Deadline,
+            };
+            let stopped = row_of_check(
+                Err(wrap(deadline)),
+                || panic!("a stopped check cannot accept a certificate"),
+                &context,
+            );
+            assert!(matches!(
+                stopped,
+                Err(ModelCheckSettlementError::ReplayMaterialization(refusal))
+                    if matches!(refusal.as_ref(), ReplayRefusal::Stopped(record)
+                        if record.cause == StopCause::Deadline)
+            ));
+
+            let allocation = Stop::Physical(PhysicalStop::Allocation {
+                requested_bytes: 64,
+            });
+            let stopped = row_of_check(
+                Err(wrap(allocation.clone())),
+                || panic!("a stopped check cannot accept a certificate"),
+                &context,
+            );
+            let Err(ModelCheckSettlementError::NativeConstruction(native)) = stopped else {
+                panic!("the original allocation stop must remain typed");
+            };
+            assert_eq!(native.kernel_stop(), Some(&allocation));
+        }
+    }
+
+    #[test]
+    #[trace("FR-127-AC-14", "FR-259-AC-7")]
+    fn smt_check_preserves_the_original_native_stop() {
+        use super::{row_of_smt_check, ProofBasis, SmtProofCheck};
+
+        let stop = Stop::Physical(PhysicalStop::Allocation {
+            requested_bytes: 64,
+        });
+        let result = row_of_smt_check(
+            Ok(SmtProofCheck::Kernel(stop.clone())),
+            ProofBasis::BoundedComplete { depth: 3 },
+            &context(0),
+        );
+        let Err(ModelCheckSettlementError::NativeConstruction(original)) = result else {
+            panic!("the SMT check must return the original native construction failure");
+        };
+        assert_eq!(original.kernel_stop(), Some(&stop));
     }
 
     #[test]
@@ -2782,7 +2917,9 @@ mod shared_stop_outcome_tests {
     fn shared_stop_outcome_updates_stats_and_forwards_original_cause_handle() {
         let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let cause = fsl_replay_base::proof_result::RetainedOutput::admit(
-            IncompleteCause::Cancelled { source: CancelCause::Requested },
+            IncompleteCause::Cancelled {
+                source: CancelCause::Requested,
+            },
             fixture.bounds(),
             fixture.storage(),
         )
@@ -2828,7 +2965,7 @@ mod shared_stop_outcome_tests {
 #[cfg(test)]
 mod retained_terminal_tests {
     use super::*;
-    use filament_exact::{CancelCause, PhysicalStop, Stop, StorageBudget, StorageClass};
+    use filament_exact::{CancelCause, Needed, PhysicalStop, Stop, StorageBudget, StorageClass};
     use fsl_replay_base::proof_result::settling::storage_value;
     use fsl_replay_base::result::terminal_data::ExactRational;
     use fsl_replay_base::test_support::fixture_bounds;
@@ -2864,18 +3001,22 @@ mod retained_terminal_tests {
     fn dynamically_retained_cause() -> IncompleteCause {
         let fixture = fsl_replay_base::test_support::FixtureContext::new();
         IncompleteCause::PrecisionBudget {
-            lower: Box::new(ExactRational::new(
-                fsl_replay_base::test_support::fixture_rational(0_i64, 1_i64),
-                fixture.bounds(),
-                fixture.storage(),
-            )
-            .expect("fixture rational is admissible")),
-            upper: Box::new(ExactRational::new(
-                fsl_replay_base::test_support::fixture_rational(1_i64, 1_i64),
-                fixture.bounds(),
-                fixture.storage(),
-            )
-            .expect("fixture rational is admissible")),
+            lower: Box::new(
+                ExactRational::new(
+                    fsl_replay_base::test_support::fixture_rational(0_i64, 1_i64),
+                    fixture.bounds(),
+                    fixture.storage(),
+                )
+                .expect("fixture rational is admissible"),
+            ),
+            upper: Box::new(
+                ExactRational::new(
+                    fsl_replay_base::test_support::fixture_rational(1_i64, 1_i64),
+                    fixture.bounds(),
+                    fixture.storage(),
+                )
+                .expect("fixture rational is admissible"),
+            ),
         }
     }
 
@@ -3043,8 +3184,9 @@ mod retained_terminal_tests {
             failure,
             Stop::Physical(PhysicalStop::WorkspaceLimit {
                 class: StorageClass::Retained,
-                ..
-            })
+                bound,
+                requested: Needed::Exact(requested),
+            }) if bound == value_only_bytes && requested > bound
         ));
         assert_eq!(original.warnings.as_ptr(), warnings_storage);
         let [RecordWarning::LoadBufferingShape { load, .. }] = &original.warnings[..] else {

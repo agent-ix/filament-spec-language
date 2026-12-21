@@ -115,12 +115,11 @@ fn package_bytes(
 ) -> (Vec<u8>, fsl_replay::FunctionSite, usize, CompilePhaseTimes) {
     let identity = SourceIdentity::new(AUTHORITY, SOURCE_ID);
     let context = FixtureContext::new();
-    let source_limits = fsl_cst::SyntaxLimits {
-        source_bytes: 1 << 28,
-        tokens: 2_000_000,
-        nodes: 2_000_000,
-        diagnostics: 100,
-    };
+    let source_limits = fsl_cst::SyntaxLimits::default()
+        .with_source_bytes(1 << 28)
+        .with_tokens(2_000_000)
+        .with_nodes(2_000_000)
+        .with_diagnostics(100);
     let limits = SpineLimits {
         source: source_limits,
         model: model_limits,
@@ -381,7 +380,6 @@ fn request_file_value(wire: &ReplayRequestWire) -> Value {
             },
             "backend": wire.backend.as_str(),
             "state_environment": [],
-            "accounting_limits": {},
             "stage_limits": stage_limits,
             "supplied_limits": null,
             "object_environment": null,

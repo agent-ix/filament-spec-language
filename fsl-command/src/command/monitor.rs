@@ -1498,10 +1498,8 @@ impl<'a> MonitorPreparation<'a> {
 ///
 /// `caller` carries the monitor limits. FSL applies the stage settings, the
 /// window and the retention bounds. It also carries the plan preparation
-/// bounds, `monitor.preparation_work_units` and `monitor.preparation_storage`
-/// ([`CommandLimits::preparation`]), but FSL enforces neither: the driver
-/// enforces them in its own monitor plan preparation, and reports a reached
-/// one with [`MonitorPreparationLimits::refusal`].
+/// work and storage allowances ([`CommandLimits::preparation`]) to the
+/// driver; the driver enforces them in its own monitor plan preparation.
 ///
 /// # Errors
 ///

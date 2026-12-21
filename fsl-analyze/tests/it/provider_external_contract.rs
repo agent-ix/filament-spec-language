@@ -396,16 +396,19 @@ impl ExternalProvider for ScalarQueryProvider {
         let selection = request
             .scalar_query_selection(item.index())
             .expect("the request pairs this exact value target");
+        let root = crate::route::TestRoot::with_cancel(cancel);
+        let exec = root.exec();
+        let before = exec.builder().live();
         let query = provider::encode_scalar_smt_query(
             &selection,
             &fsl_replay::SmtEncodingLimits::default(),
             output_admission,
-            &crate::route::TestRoot::with_cancel(cancel).exec(),
+            &exec,
         )
         .expect("the source-checked div target encodes");
         *self.0.lock().expect("the query record lock") = Some((
             query.bytes().to_vec(),
-            output_admission.output_bytes(),
+            exec.builder().live().saturating_sub(before),
             selection.item().occurrence().clone(),
         ));
         Ok(vec![ProviderAnswer::new(
@@ -418,7 +421,7 @@ impl ExternalProvider for ScalarQueryProvider {
 }
 
 /// FR-1065 derives canonical zero-divisor bytes from the exact provider item
-/// and charges those retained bytes to the original analyze output owner.
+/// and reserves those retained bytes on the route's storage owner.
 #[trace("FR-1065-AC-1", "FR-1065-AC-4", "FR-1065-AC-9")]
 #[test]
 fn scalar_query_selection_is_request_bound_and_canonical() {
@@ -446,11 +449,11 @@ fn scalar_query_selection_is_request_bound_and_canonical() {
     );
     assert_eq!(served.records.len(), 1);
     let recorded = observed.lock().expect("the query record lock").clone();
-    let Some((bytes, charged_bytes, claim)) = recorded else {
+    let Some((bytes, reserved_bytes, claim)) = recorded else {
         panic!("the provider encoded its paired scalar query")
     };
     assert_eq!(claim, fixture.claim);
-    assert!(charged_bytes >= u64::try_from(bytes.len()).expect("query bytes fit u64"));
+    assert!(reserved_bytes >= u64::try_from(bytes.len()).expect("query bytes fit u64"));
     assert_eq!(
         bytes,
         b"(set-logic QF_LIA)\n(declare-const p0 Int)\n(declare-const p1 Int)\n(assert (= p1 0))\n(check-sat)\n"
@@ -1528,22 +1531,64 @@ fn pre_cancelled_external_requests_do_not_invoke_the_provider() {
         fsl_route::ProviderParty::FirstParty,
         false,
     );
-    let (mut analyzed, mut served) = both_entries(
-        &fixture,
-        &engines,
-        ExtentClassification::Unbounded {
-            finite_bound_available: false,
+    let context = FixtureContext::new();
+    let packages = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        context.bounds(),
+        context.storage(),
+    )
+    .expect("no domain packages are required");
+    let snapshots = fsl_semantics::model::observation::DocumentProvision::default();
+    let request = AnalyzeRequest {
+        binding: SubjectBinding {
+            universe_selectors: Vec::new(),
+            packages: &packages,
+            snapshots: &snapshots,
+            initial: Vec::new(),
+            universes: Vec::new(),
         },
-        true,
+        provision: SourceProvision::single(
+            fixture.package.checker_record().source(),
+            &fixture.source,
+        ),
+        items: vec![fixture.item(
+            &engines,
+            ExtentClassification::Unbounded {
+                finite_bound_available: false,
+            },
+        )],
+        certification: CertificationPolicy::AdmitAny,
+        invocation: None,
+    };
+    let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Requested);
+    let analyzed = analyze(&fixture.package, &request, &engines, &limits, &cancel);
+    assert!(matches!(
+        analyzed,
+        Err(fsl_foundation::diagnostic::StageFailure::Stopped(
+            filament_exact::Stop::Cancelled {
+                cause: CancelCause::Requested
+            }
+        ))
+    ));
+    let served = provider::run(
+        &fixture.package,
+        &request.binding,
+        &request.provision,
+        &request.items,
+        &engines,
+        &limits,
+        &cancel,
+        CertificationPolicy::AdmitAny,
     );
     assert_eq!(calls.load(Ordering::SeqCst), 0);
-    assert!(matches!(
-        analyzed.records[0].value(),
-        TerminalValue::Incomplete(IncompleteCause::Cancelled {
-            source: CancelCause::Requested
+    assert_eq!(
+        served.stopped,
+        Some(filament_exact::Stop::Cancelled {
+            cause: CancelCause::Requested,
         })
-    ));
-    assert!(analyzed.counterexamples.is_empty());
+    );
     assert!(served.counterexamples.is_empty());
 }
 

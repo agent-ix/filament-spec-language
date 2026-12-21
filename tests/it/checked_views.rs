@@ -13,7 +13,7 @@ use fsl_package::checked_views::{
     checked_predicate, temporal_subject, ActivationArgument as Activation, PredicateKind,
     PredicateSelection, TemporalSubjectView,
 };
-use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
+use fsl_replay_base::test_support::{FixtureContext, FixtureNumberExt};
 use ix_trace_rs::trace;
 use serde_json::Value;
 
@@ -81,8 +81,8 @@ fn bounds(view: &TemporalSubjectView<'_>) -> Vec<(String, Bounds)> {
             let interval = used.interval.as_ref().map(|interval| match interval {
                 CheckedOperationInterval::Integer { lower, upper } => {
                     (
-                        lower.as_str().to_owned(),
-                        upper.as_ref().map(|value| value.as_str().to_owned()),
+                        lower.fixture_to_string(),
+                        upper.as_ref().map(|value| value.fixture_to_string()),
                     )
                 }
                 timed => panic!("an integer interval: {timed:?}"),
@@ -98,14 +98,15 @@ fn bounds(view: &TemporalSubjectView<'_>) -> Vec<(String, Bounds)> {
 #[trace("FR-515-AC-1", "TC-1310")]
 #[test]
 fn every_clause_of_each_recipe_package_reads_its_node_facts() {
+    let fixture = FixtureContext::new();
     let mut seen = Vec::new();
     for kind in KINDS {
         let (package, sidecar) = recipe_package(kind);
         for row in sidecar["clauses"].as_array().unwrap() {
             let name = row["name"].as_str().unwrap();
             let id = id_of(&row["node"]);
-            let view = temporal_subject(&package, &id, fixture_bounds(), fixture_storage())
-                .expect("the bounded clause read finishes")
+            let view = temporal_subject(&package, &id, fixture.bounds(), fixture.storage())
+                .expect("the clause view fits fixture bounds")
                 .expect("the clause reads");
             seen.push(name.to_owned());
 
@@ -200,6 +201,7 @@ fn every_clause_of_each_recipe_package_reads_its_node_facts() {
 
 /// The `value`/`parameter` node named `name` in `package`, read from its term.
 fn parameter_named(package: &CheckedPackageV2, name: &str) -> CheckedNodeId {
+    let fixture = FixtureContext::new();
     let found: Vec<_> = package
         .resolved_graph()
         .nodes
@@ -210,9 +212,10 @@ fn parameter_named(package: &CheckedPackageV2, name: &str) -> CheckedNodeId {
             Some(CheckedTerm::Aggregate { members, .. }) => members.iter().any(|member| {
                 matches!(member, CheckedTerm::Binding { name: bound, value, .. }
                     if CheckedBindingNameKind::Other("name") == bound.kind()
-                        && value.literal_read(fixture_bounds(), fixture_storage())
-                            .expect("the bounded literal read finishes").is_some_and(|literal|
-                            literal.value == CheckedLiteralValue::Text(name)))
+                        && value
+                            .literal_read(fixture.bounds(), fixture.storage())
+                            .expect("the parameter name reads within fixture bounds")
+                            .is_some_and(|literal| literal.value == CheckedLiteralValue::Text(name)))
             }),
             _ => false,
         })
@@ -227,6 +230,7 @@ fn parameter_named(package: &CheckedPackageV2, name: &str) -> CheckedNodeId {
 #[trace("FR-515-AC-4", "TC-1310")]
 #[test]
 fn the_recipe_due_leaf_reads_the_view_binder() {
+    let fixture = FixtureContext::new();
     let (package, sidecar) = recipe_package("event_position");
     let row = sidecar["clauses"]
         .as_array()
@@ -235,8 +239,8 @@ fn the_recipe_due_leaf_reads_the_view_binder() {
         .find(|row| row["name"] == "Due")
         .expect("the clause Due");
     let id = id_of(&row["node"]);
-    let subject = temporal_subject(&package, &id, fixture_bounds(), fixture_storage())
-        .expect("the bounded subject read finishes")
+    let subject = temporal_subject(&package, &id, fixture.bounds(), fixture.storage())
+        .expect("the subject fits fixture bounds")
         .expect("the subject reads");
     let [leaf] = subject.predicate_leaves() else {
         panic!("one holds leaf");
@@ -247,10 +251,10 @@ fn the_recipe_due_leaf_reads_the_view_binder() {
             clause: id.clone(),
             leaf: leaf.clone(),
         },
-        fixture_bounds(),
-        fixture_storage(),
+        fixture.bounds(),
+        fixture.storage(),
     )
-    .expect("the bounded predicate read finishes")
+    .expect("the predicate view fits fixture bounds")
     .expect("the leaf reads");
     assert_eq!(view.kind(), PredicateKind::HoldsLeaf);
     assert_eq!(view.leaf(), leaf);
@@ -264,22 +268,23 @@ fn the_recipe_due_leaf_reads_the_view_binder() {
 #[trace("FR-515-AC-14", "TC-1310")]
 #[test]
 fn a_view_names_its_clause_as_the_sidecar_does() {
+    let fixture = FixtureContext::new();
     for kind in KINDS {
         let (package, sidecar) = recipe_package(kind);
         for row in sidecar["clauses"].as_array().unwrap() {
             let id = id_of(&row["node"]);
-            let view = temporal_subject(&package, &id, fixture_bounds(), fixture_storage())
-                .expect("the bounded subject read finishes")
-                .expect("the subject reads");
+            let view = temporal_subject(&package, &id, fixture.bounds(), fixture.storage())
+                .expect("the clause view fits fixture bounds")
+                .expect("the clause reads");
             assert_eq!(view.name(), row["name"].as_str());
             let leaf = view.predicate_leaves()[0].clone();
             let predicate = checked_predicate(
                 &package,
                 &PredicateSelection { clause: id, leaf },
-                fixture_bounds(),
-                fixture_storage(),
+                fixture.bounds(),
+                fixture.storage(),
             )
-            .expect("the bounded predicate read finishes")
+            .expect("the predicate view fits fixture bounds")
             .expect("the predicate reads");
             assert_eq!(predicate.name(), row["name"].as_str());
         }

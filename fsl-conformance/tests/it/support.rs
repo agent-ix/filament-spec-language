@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Helpers the row tests share.
 
+use filament_exact::{compare_bytes, order_numbers, OrderedOperands, OrderingOperator};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::identity_text::WireLimits;
 use fsl_qualification::{
@@ -138,7 +139,7 @@ pub fn assert_no_counterexample(outcome: &CaseOutcome) {
 #[implements("FR-565-AC-2", "FR-565-AC-3")]
 pub fn assert_same_outcome(left: &CaseOutcome, right: &CaseOutcome, label: &str) {
     let fixture = FixtureContext::new();
-    let limits = WireLimits::new(fixture.bounds(), fixture.storage());
+    let wire = WireLimits::new(fixture.bounds(), fixture.storage());
     match (left.report(), right.report()) {
         (Report::Document(left), Report::Document(right)) => {
             let left_bytes = fsl_command::outcome_format::outcome_document_bytes(left)
@@ -152,7 +153,7 @@ pub fn assert_same_outcome(left: &CaseOutcome, right: &CaseOutcome, label: &str)
             assert_text(
                 left_json["format"].as_str().expect("format is text"),
                 right_json["format"].as_str().expect("format is text"),
-                &limits,
+                &wire,
                 label,
             );
             assert_eq!(left.operation(), right.operation(), "{label}");
@@ -189,14 +190,14 @@ pub fn assert_same_outcome(left: &CaseOutcome, right: &CaseOutcome, label: &str)
                 left.filament_fences().is_none() && right.filament_fences().is_none(),
                 "{label}: source lifecycle rows have no Filament fences"
             );
-            assert_diagnostics(left.diagnostics(), right.diagnostics(), &limits, label);
+            assert_diagnostics(left.diagnostics(), right.diagnostics(), &wire, label);
             assert_eq!(left.items().len(), right.items().len(), "{label}");
             for (left, right) in left.items().iter().zip(right.items()) {
-                assert_same_item(left, right, &limits, label);
+                assert_same_item(left, right, &wire, label);
             }
         }
         (Report::Item(left), Report::Item(right)) => {
-            assert_same_item(left, right, &limits, label)
+            assert_same_item(left, right, &wire, label)
         }
         _ => panic!("{label}: document/item variants differ"),
     }
@@ -211,7 +212,7 @@ pub fn assert_same_outcome(left: &CaseOutcome, right: &CaseOutcome, label: &str)
     );
     assert_eq!(left.records().len(), right.records().len(), "{label}");
     for (left, right) in left.records().iter().zip(right.records()) {
-        limits.bounds.poll().expect("fixture terminal comparison runs");
+        wire.bounds.poll().expect("fixture terminal comparison runs");
         assert_eq!(left.request_index(), right.request_index(), "{label}");
         assert_eq!(left.backend(), right.backend(), "{label}");
         assert_eq!(left.diagnostic(), right.diagnostic(), "{label}");
@@ -235,7 +236,7 @@ pub fn assert_same_outcome(left: &CaseOutcome, right: &CaseOutcome, label: &str)
             right.verdict_cancellation().map(|value| value.cause()),
             "{label}"
         );
-        assert_value(left.value(), right.value(), &limits, label);
+        assert_value(left.value(), right.value(), &wire, label);
         assert_eq!(left.cross_check(), right.cross_check(), "{label}");
         assert!(
             left.protocol_analysis_key().is_none() && right.protocol_analysis_key().is_none(),
@@ -249,18 +250,12 @@ pub fn assert_same_outcome(left: &CaseOutcome, right: &CaseOutcome, label: &str)
             (Some(left), Some(right)) => {
                 assert_eq!(left.values.len(), right.values.len(), "{label}");
                 for (left, right) in left.values.iter().zip(&right.values) {
-                    assert_eq!(
-                        filament_exact::compare_bytes(
-                            left.state.as_bytes(),
-                            right.state.as_bytes(),
-                            limits.bounds,
-                            limits.storage,
-                        )
-                        .expect("fixture certificate state comparison is funded"),
-                        std::cmp::Ordering::Equal,
-                        "{label}"
+                    assert_bytes(left.state.as_bytes(), right.state.as_bytes(), &wire, label);
+                    assert_same_number(
+                        OrderedOperands::Rationals(&left.value, &right.value),
+                        &wire,
+                        label,
                     );
-                    assert_eq!(left.value, right.value, "{label}");
                 }
             }
             _ => assert_eq!(
@@ -319,12 +314,7 @@ pub fn assert_same_outcome(left: &CaseOutcome, right: &CaseOutcome, label: &str)
             ),
         ] {
             match (left, right) {
-                (Some(left), Some(right)) => assert_eq!(
-                    filament_exact::compare_bytes(left, right, limits.bounds, limits.storage)
-                    .expect("fixture certificate comparison is funded"),
-                    std::cmp::Ordering::Equal,
-                    "{label}"
-                ),
+                (Some(left), Some(right)) => assert_bytes(left, right, &wire, label),
                 _ => assert_eq!(left.is_some(), right.is_some(), "{label}"),
             }
         }
@@ -333,8 +323,8 @@ pub fn assert_same_outcome(left: &CaseOutcome, right: &CaseOutcome, label: &str)
         loop {
             match (left_warnings.next(), right_warnings.next()) {
                 (Some(left), Some(right)) => assert!(
-                    left.equal_using(&right, limits.bounds)
-                        .expect("fixture warning comparison is funded"),
+                    left.equal_using(&right, wire.bounds)
+                        .expect("fixture warning comparison completes"),
                     "{label}"
                 ),
                 (None, None) => break,
@@ -361,28 +351,27 @@ fn assert_no_diagnostic_stream(stream: Option<&fsl_replay::RecordedDiagnosticStr
     );
 }
 
-fn assert_text(left: &str, right: &str, limits: &WireLimits<'_>, label: &str) {
+fn assert_bytes(left: &[u8], right: &[u8], wire: &WireLimits<'_>, label: &str) {
     assert_eq!(
-        filament_exact::compare_bytes(
-            left.as_bytes(),
-            right.as_bytes(),
-            limits.bounds,
-            limits.storage,
-        )
-        .expect("fixture text comparison is funded"),
+        compare_bytes(left, right, wire.bounds, wire.storage)
+            .expect("fixture byte comparison completes"),
         std::cmp::Ordering::Equal,
         "{label}"
     );
 }
 
+fn assert_text(left: &str, right: &str, wire: &WireLimits<'_>, label: &str) {
+    assert_bytes(left.as_bytes(), right.as_bytes(), wire, label);
+}
+
 fn assert_optional_text(
     left: Option<&str>,
     right: Option<&str>,
-    limits: &WireLimits<'_>,
+    wire: &WireLimits<'_>,
     label: &str,
 ) {
     match (left, right) {
-        (Some(left), Some(right)) => assert_text(left, right, limits, label),
+        (Some(left), Some(right)) => assert_text(left, right, wire, label),
         _ => assert_eq!(left.is_some(), right.is_some(), "{label}"),
     }
 }
@@ -390,19 +379,19 @@ fn assert_optional_text(
 fn assert_diagnostics(
     left: &[fsl_replay::OutcomeDiagnostic],
     right: &[fsl_replay::OutcomeDiagnostic],
-    limits: &WireLimits<'_>,
+    wire: &WireLimits<'_>,
     label: &str,
 ) {
     assert_eq!(left.len(), right.len(), "{label}");
     for (left, right) in left.iter().zip(right) {
-        assert_text(left.code(), right.code(), limits, label);
-        assert_optional_text(left.cause(), right.cause(), limits, label);
-        assert_text(left.message(), right.message(), limits, label);
-        assert_optional_text(left.construct(), right.construct(), limits, label);
-        assert_optional_text(left.declaration(), right.declaration(), limits, label);
-        assert_optional_text(left.profile(), right.profile(), limits, label);
-        assert_optional_text(left.text(), right.text(), limits, label);
-        assert_optional_text(left.hint(), right.hint(), limits, label);
+        assert_text(left.code(), right.code(), wire, label);
+        assert_optional_text(left.cause(), right.cause(), wire, label);
+        assert_text(left.message(), right.message(), wire, label);
+        assert_optional_text(left.construct(), right.construct(), wire, label);
+        assert_optional_text(left.declaration(), right.declaration(), wire, label);
+        assert_optional_text(left.profile(), right.profile(), wire, label);
+        assert_optional_text(left.text(), right.text(), wire, label);
+        assert_optional_text(left.hint(), right.hint(), wire, label);
         assert_eq!(left.locus(), right.locus(), "{label}");
         assert_eq!(left.source_label(), right.source_label(), "{label}");
         assert_eq!(left.selection(), right.selection(), "{label}");
@@ -414,10 +403,10 @@ fn assert_diagnostics(
 pub fn assert_same_item(
     left: &fsl_replay::OutcomeItem,
     right: &fsl_replay::OutcomeItem,
-    limits: &WireLimits<'_>,
+    wire: &WireLimits<'_>,
     label: &str,
 ) {
-    limits.bounds.poll().expect("fixture row comparison runs");
+    wire.bounds.poll().expect("fixture row comparison runs");
     assert_eq!(left.request_index(), right.request_index(), "{label}");
     assert_eq!(left.category(), right.category(), "{label}");
     assert_eq!(left.result(), right.result(), "{label}");
@@ -446,7 +435,7 @@ pub fn assert_same_item(
                 (left.required(), right.required()),
                 (left.text_position(), right.text_position()),
             ] {
-                assert_optional_text(left, right, limits, label);
+                assert_optional_text(left, right, wire, label);
             }
             assert_eq!(left.limit_bytes(), right.limit_bytes(), "{label}");
             assert_eq!(left.value(), right.value(), "{label}");
@@ -470,7 +459,7 @@ pub fn assert_same_item(
             assert_eq!(left.outcome_locus(), right.outcome_locus(), "{label}");
             for (left, right) in [(left.lower(), right.lower()), (left.upper(), right.upper())] {
                 match (left, right) {
-                    (Some(left), Some(right)) => assert_rational(left, right, label),
+                    (Some(left), Some(right)) => assert_eq!(left, right, "{label}"),
                     _ => assert_eq!(left.is_some(), right.is_some(), "{label}"),
                 }
             }
@@ -479,8 +468,8 @@ pub fn assert_same_item(
     }
     match (left.diagnostic(), right.diagnostic()) {
         (Some(left), Some(right)) => {
-            assert_text(left.code(), right.code(), limits, label);
-            assert_text(left.cause(), right.cause(), limits, label);
+            assert_text(left.code(), right.code(), wire, label);
+            assert_text(left.cause(), right.cause(), wire, label);
             assert_eq!(left.detail(), right.detail(), "{label}");
         }
         _ => assert_eq!(
@@ -489,7 +478,7 @@ pub fn assert_same_item(
             "{label}"
         ),
     }
-    assert_diagnostics(left.diagnostics(), right.diagnostics(), limits, label);
+    assert_diagnostics(left.diagnostics(), right.diagnostics(), wire, label);
     assert_eq!(left.has_basis(), right.has_basis(), "{label}");
     assert_eq!(
         left.backend_basis().map(|basis| basis.form()),
@@ -497,7 +486,7 @@ pub fn assert_same_item(
         "{label}"
     );
     match (left.native_basis(), right.native_basis()) {
-        (Some(left), Some(right)) => assert_basis(left, right, limits, label),
+        (Some(left), Some(right)) => assert_basis(left, right, wire, label),
         _ => {
             assert!(
                 (!left.has_basis() || left.backend_basis().is_some())
@@ -533,8 +522,8 @@ pub fn assert_same_item(
                     assert_eq!(left.len(), right.len(), "{label}");
                     for (left, right) in left.iter().zip(right) {
                         assert!(
-                            left.equal_using(right, limits.bounds)
-                                .expect("fixture accounting warning comparison is funded"),
+                            left.equal_using(right, wire.bounds)
+                                .expect("fixture accounting warning comparison completes"),
                             "{label}"
                         );
                     }
@@ -553,9 +542,9 @@ pub fn assert_same_item(
         ),
     }
     assert_eq!(left.position(), right.position(), "{label}");
-    assert_optional_text(left.clause(), right.clause(), limits, label);
+    assert_optional_text(left.clause(), right.clause(), wire, label);
     assert_eq!(left.axes(), right.axes(), "{label}");
-    assert_optional_text(left.measured(), right.measured(), limits, label);
+    assert_optional_text(left.measured(), right.measured(), wire, label);
     assert!(
         !left.has_verdict() && !right.has_verdict(),
         "{label}: lifecycle rows do not use sampled verdicts"
@@ -603,25 +592,45 @@ pub fn assert_same_item(
     assert_no_diagnostic_stream(right.load_buffering_diagnostics(), label);
 }
 
-fn assert_rational(left: &fsl_replay::ExactRational, right: &fsl_replay::ExactRational, label: &str) {
-    assert_eq!(left.value(), right.value(), "{label}");
+fn assert_same_number(operands: OrderedOperands<'_>, wire: &WireLimits<'_>, label: &str) {
+    for operator in [OrderingOperator::LessOrEqual, OrderingOperator::GreaterOrEqual] {
+        assert!(
+            fsl_eval::value::stop::into_stop(order_numbers(
+                operator,
+                operands,
+                wire.bounds,
+                wire.storage,
+            ))
+            .expect("fixture number comparison completes"),
+            "{label}"
+        );
+    }
+}
+
+fn assert_rational(
+    left: &fsl_replay::ExactRational,
+    right: &fsl_replay::ExactRational,
+    wire: &WireLimits<'_>,
+    label: &str,
+) {
+    assert_same_number(OrderedOperands::Rationals(left.value(), right.value()), wire, label);
 }
 
 fn assert_basis(
     left: &fsl_replay::ProofBasis,
     right: &fsl_replay::ProofBasis,
-    limits: &WireLimits<'_>,
+    wire: &WireLimits<'_>,
     label: &str,
 ) {
     use fsl_replay::ProofBasis;
-    limits.bounds.poll().expect("fixture basis comparison runs");
+    wire.bounds.poll().expect("fixture basis comparison runs");
     match (left, right) {
         (ProofBasis::Checks { success_checks: left }, ProofBasis::Checks { success_checks: right }) => assert_eq!(left, right, "{label}"),
         (ProofBasis::Exhaustive, ProofBasis::Exhaustive) | (ProofBasis::ZoneCertified, ProofBasis::ZoneCertified) => {},
         (ProofBasis::Inductive { depth: left }, ProofBasis::Inductive { depth: right }) | (ProofBasis::BoundedComplete { depth: left }, ProofBasis::BoundedComplete { depth: right }) => assert_eq!(left, right, "{label}"),
         (ProofBasis::ClosedForm { analysis: left }, ProofBasis::ClosedForm { analysis: right }) => assert_eq!(left, right, "{label}"),
         (ProofBasis::ExactValue { value: left, entries: left_entries, reductions: left_reductions }, ProofBasis::ExactValue { value: right, entries: right_entries, reductions: right_reductions }) => {
-            assert_rational(left, right, label);
+            assert_rational(left, right, wire, label);
             assert_eq!(left_entries.len(), right_entries.len(), "{label}");
             for (left, right) in left_entries.iter().zip(right_entries) {
                 assert_eq!(left.initial, right.initial, "{label}");
@@ -629,7 +638,7 @@ fn assert_basis(
                 assert_eq!(left.instance, right.instance, "{label}");
                 assert_eq!(left.extremum, right.extremum, "{label}");
                 match (&left.value, &right.value) {
-                    (fsl_replay::ExactOrBounds::Exact { value: left }, fsl_replay::ExactOrBounds::Exact { value: right }) => assert_rational(left, right, label),
+                    (fsl_replay::ExactOrBounds::Exact { value: left }, fsl_replay::ExactOrBounds::Exact { value: right }) => assert_rational(left, right, wire, label),
                     _ => panic!("{label}: exact fixture entries must stay exact"),
                 }
             }
@@ -642,14 +651,14 @@ fn assert_basis(
 fn assert_value(
     left: &fsl_replay::TerminalValue,
     right: &fsl_replay::TerminalValue,
-    limits: &WireLimits<'_>,
+    wire: &WireLimits<'_>,
     label: &str,
 ) {
     use fsl_replay::{IncompleteCause, TerminalValue};
     assert_eq!(left.category(), right.category(), "{label}");
     assert_eq!(left.certification(), right.certification(), "{label}");
     if let (Some((left, _)), Some((right, _))) = (left.proof_view(), right.proof_view()) {
-        assert_basis(left, right, limits, label);
+        assert_basis(left, right, wire, label);
         return;
     }
     if let (Some(left), Some(right)) = (left.incomplete_cause(), right.incomplete_cause()) {
@@ -659,7 +668,12 @@ fn assert_value(
             (IncompleteCause::Stopped { stop: left }, IncompleteCause::Stopped { stop: right }) => assert_eq!(left, right, "{label}"),
             (IncompleteCause::LimitReached { limit: left, value: lv, required: lr }, IncompleteCause::LimitReached { limit: right, value: rv, required: rr }) => {
                 assert_eq!(left, right, "{label}"); assert_eq!(lv, rv, "{label}");
-                assert_eq!(lr, rr, "{label}");
+                match (lr, rr) {
+                    (Some(left), Some(right)) => {
+                        assert_same_number(OrderedOperands::Integers(left, right), wire, label);
+                    }
+                    _ => assert_eq!(lr.is_some(), rr.is_some(), "{label}"),
+                }
             }
             _ => panic!("{label}: fixture incomplete cause needs explicit field assertions: {left:?}/{right:?}"),
         }

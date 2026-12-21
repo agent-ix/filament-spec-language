@@ -14,8 +14,10 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use filament_exact::{Cancel, CancelCause};
+use filament_exact::{Cancel, CancelCause, StorageBudget, StorageClass};
 use filament_semantic_value as semantic_value;
+use fsl_foundation::exec::{Exec, StorageOwner};
+use fsl_foundation::Setting;
 use fsl_replay::{read_outcome_document, OutcomeDocumentRead};
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
@@ -471,7 +473,6 @@ impl GeneratePackageInputs {
                 subject,
                 model_input: model_input.as_ref(),
                 hybrid_read: self.hybrid_read.as_ref(),
-                hybrid_work_limit,
                 bounds,
                 storage,
             },
@@ -1123,8 +1124,6 @@ pub struct GenerateRouteInputs<'a, 'model> {
     pub model_input: Option<&'a fsl_eval::simulation::model::PackageModelInput<'model>>,
     /// The original admitted hybrid view, when available.
     pub hybrid_read: Option<&'a fsl_package::HybridRead>,
-    /// The caller's hybrid preparation work bound.
-    pub hybrid_work_limit: u64,
     /// Caller-owned bounded execution limits for structural identities.
     pub bounds: &'a filament_exact::Bounds,
     /// Caller-owned storage budget for structural identities.
@@ -1645,7 +1644,6 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             subject,
             model_input,
             hybrid_read,
-            hybrid_work_limit,
             bounds: _,
             storage: _,
         } = inputs;
@@ -1664,7 +1662,6 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             subject,
             model_input,
             hybrid_read,
-            hybrid_work_limit,
         )?;
         let requirements = route.requirements().clone();
         let kind = requirements.kind();
@@ -1776,7 +1773,6 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         subject: &fsl_analyze::analyze::document::SubjectSelection,
         model_input: Option<&fsl_eval::simulation::model::PackageModelInput<'_>>,
         hybrid_read: Option<&fsl_package::HybridRead>,
-        _hybrid_work_limit: u64,
     ) -> Result<GeneratePackageCandidateContext, GeneratePackageItemError> {
         let row = self
             .rows
@@ -3583,12 +3579,21 @@ fn generate_bytes_under_deadline<E: GenerateExecutor>(
     let request = GenerateRequest::read(bytes)?;
     deadline.shorten(request.deadline_ms);
     let limits = request.effective_limits(caller_limits)?;
+    let caller = caller_limits.resolved();
+    let bounds = fsl_replay_spine::route::route_bounds(caller.value, cancel);
+    let exec = Exec::route_root(
+        &bounds,
+        StorageOwner::new(
+            StorageBudget::new(StorageClass::Builder, caller.spine.imports.storage),
+            Setting::I2NativeJoinStorage.name(),
+        ),
+    );
     let admitted_inputs = super::analyze::admit_generate_inputs(
         directory,
         &request.admission_document(),
         read_limits,
         caller_limits,
-        cancel,
+        &exec,
     );
     let inputs = match admitted_inputs {
         Ok(inputs) => inputs,
@@ -3623,8 +3628,6 @@ fn generate_bytes_under_deadline<E: GenerateExecutor>(
             directory.join(path)
         }
     });
-    let bounds = inputs.bounds().clone();
-    let storage = inputs.storage().clone();
     bounds.poll()?;
     generate_admitted(
         request,
@@ -3635,7 +3638,7 @@ fn generate_bytes_under_deadline<E: GenerateExecutor>(
         cancel,
         deadline,
         &bounds,
-        &storage,
+        exec.storage().budget(),
     )
 }
 
@@ -4172,12 +4175,12 @@ mod tests {
             let subject = fsl_analyze::analyze::document::SubjectSelection::default();
             let unsupplied = GeneratePackageRequirementRows::new(admitted, bounds, storage);
             assert!(
-                matches!(unsupplied.candidate_context(row_index, &subject, Some(&input), None, 1_048_576),
+                matches!(unsupplied.candidate_context(row_index, &subject, Some(&input), None),
                 Err(GeneratePackageItemError::RouteContextUnavailable { row_index: at,
                     field: "admitted identity rows for refinement selection" }) if at == row_index)
             );
             assert!(
-                matches!(rows.candidate_context(row_index, &subject, None, None, 1_048_576),
+                matches!(rows.candidate_context(row_index, &subject, None, None),
                 Err(GeneratePackageItemError::RouteContextUnavailable { row_index: at,
                     field: "admitted package model input for refinement selection" }) if at == row_index)
             );
@@ -4186,7 +4189,6 @@ mod tests {
                 &subject,
                 Some(&input),
                 None,
-                1_048_576,
             );
             if open {
                 assert!(
@@ -4241,7 +4243,6 @@ mod tests {
                     &subject,
                     Some(&input),
                     None,
-                    1_048_576,
                 ) else {
                     panic!("the route's storage owner must stop the join");
                 };
@@ -5452,35 +5453,36 @@ mod tests {
         .unwrap();
         assert_eq!(source_executor.seen, Some(1));
         assert_eq!(result.exit_code, 22);
-        for setting in [fsl_foundation::Setting::I2NativeJoinStorage] {
-            let mut limits = super::super::CommandLimits::generate();
-            limits.set(setting, 1).unwrap();
-            let mut executor = FakeExecutor {
-                cancel_in_callback: None,
-                calls: 0,
-            };
-            let result = generate_from_path(
-                &request,
-                None,
-                &mut executor,
-                &limits,
-                RunLimits::default(),
-                &Cancel::new(),
-            )
-            .unwrap();
-            assert_eq!(
-                result.exit_code,
-                22,
-                "{setting}: {}",
-                String::from_utf8_lossy(&result.bytes)
-            );
-            assert_eq!(executor.calls, 0);
-            assert!(result
-                .outcome
-                .items()
-                .iter()
-                .all(|item| item["artifacts"].as_array().unwrap().is_empty()));
-        }
+        let setting = Setting::I2NativeJoinStorage;
+        let mut limits = super::super::CommandLimits::generate();
+        limits.set(setting, 1).unwrap();
+        let mut executor = FakeExecutor {
+            cancel_in_callback: None,
+            calls: 0,
+        };
+        let output = directory.path().join("artifacts");
+        let result = generate_from_path(
+            &request,
+            Some(&output),
+            &mut executor,
+            &limits,
+            RunLimits::default(),
+            &Cancel::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            result.exit_code,
+            22,
+            "{setting}: {}",
+            String::from_utf8_lossy(&result.bytes)
+        );
+        assert_eq!(executor.calls, 0);
+        assert!(!output.exists());
+        assert!(result
+            .outcome
+            .items()
+            .iter()
+            .all(|item| item["artifacts"].as_array().unwrap().is_empty()));
     }
 
     struct MixedStops {

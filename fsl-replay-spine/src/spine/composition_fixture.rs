@@ -118,15 +118,11 @@ pub fn compose_in_mode(
     );
     let refusal = |failure| match refusal_or_fault(failure) {
         Ok(refusal) => ComposeFailure::Compile(refusal),
-        Err(fsl_replay_spine::spine::lifecycle::FrontEndStop::Cancelled(cause)) => {
+        Err(fsl_replay_spine::spine::FrontEndStop::Cancelled(cause)) => {
             ComposeFailure::Cancelled(cause)
         }
-        Err(fsl_replay_spine::spine::lifecycle::FrontEndStop::Kernel(stop)) => {
-            ComposeFailure::Stopped(stop)
-        }
-        Err(fsl_replay_spine::spine::lifecycle::FrontEndStop::Fault(fault)) => {
-            ComposeFailure::Fault(fault)
-        }
+        Err(fsl_replay_spine::spine::FrontEndStop::Kernel(stop)) => ComposeFailure::Stopped(stop),
+        Err(fsl_replay_spine::spine::FrontEndStop::Fault(fault)) => ComposeFailure::Fault(fault),
     };
     let parsed = parse(
         &ParseRequest {

@@ -55,6 +55,7 @@ fn recording_view_borrows_real_folded_registration_activation_and_captures() {
     let fixture = fixture_for_template_with_event(1, None, "Refund", true);
     let system = system(&fixture);
     let (_, effects) = bounded_step_successors(&system, StepKind::Event)
+        .expect("the source fixture forward-effect walk completes")
         .expect("the source fixture reaches its forward effect");
     let (effect, registered) = effects.first().expect("the effect has a native successor");
     let occurrence = effect
@@ -133,6 +134,7 @@ fn recording_view_retains_original_attempt_record_outcome_and_live_thread() {
     let fixture = fixture_for_template_with_event(1, None, "Refund", true);
     let system = system(&fixture);
     let (_, attempts) = bounded_step_successors(&system, StepKind::CFail)
+        .expect("the native fixture failed-attempt walk completes")
         .expect("the native fixture reaches a failed compensation attempt");
     let (attempt, state) = attempts
         .first()
@@ -180,8 +182,9 @@ fn recording_view_retains_original_attempt_record_outcome_and_live_thread() {
 fn recording_view_uses_boolean_cend_status_and_keeps_attempt_labels_separate() {
     let fixture = fixture_with_recovery_view(1, true);
     let system = system(&fixture);
-    let (prefix, completions) =
-        recovery_cend_successors(&system).expect("the genuine bounded source prefix reaches cend");
+    let (prefix, completions) = recovery_cend_successors(&system)
+        .expect("the genuine bounded source-prefix walk completes")
+        .expect("the genuine bounded source prefix reaches cend");
     let expected_attempt = prefix
         .iter()
         .rev()

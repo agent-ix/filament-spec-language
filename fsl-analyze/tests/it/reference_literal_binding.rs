@@ -54,7 +54,7 @@ fn temporal(name: &str, formula: &str) -> String {
 
 fn guarded_protocol(key: &str) -> String {
     format!(
-        "record Pick {{ target: Reference<M::Counter>; }}\n\
+        "record Pick {{ selected: Reference<M::Counter>; }}\n\
          protocol L using p over (c: M::Counter) on origin {{\n\
          role R on M::Counter;\nrole S on M::Counter;\n\
          channel ch from R to S carries Pick ordering unordered delivery \
@@ -62,8 +62,8 @@ fn guarded_protocol(key: &str) -> String {
          run sequence Main {{\n\
          send Go via ch as (go: Pick) {{ true }};\n\
          receive Got via ch of Go as (got: Pick) {{ true }};\n\
-         choice Decide by S visible (got.target) {{ \
-         case yes when {{ true or got.target = M::Counter#\"{key}\" }} sequence Yes {{ }} \
+         choice Decide by S visible (got.selected) {{ \
+         case yes when {{ true or got.selected = M::Counter#\"{key}\" }} sequence Yes {{ }} \
          case no when {{ false }} sequence No {{ }} }} }}\n\
          finish Done as (d: Boolean) {{ true }};\n}}\n"
     )
@@ -257,10 +257,13 @@ fn hyper_letters_refuse_disagreeing_reference_bindings() {
     )
     .expect("the subject admits");
     let evaluator_clause = &fixed.extra.clause;
+    let letter_root = crate::route::TestRoot::new();
+    let letter_context = letter_root.exec();
     let refusal = CheckedHyperLetters::new(
         &fixed.package,
         &evaluator_clause,
         vec![&fixed_system, &created_system],
+        &letter_context,
     )
     .err();
     let text = format!("{refusal:?}");
@@ -277,6 +280,7 @@ fn hyper_letters_refuse_disagreeing_reference_bindings() {
         &fixed.package,
         &evaluator_clause,
         vec![&fixed_system, &fixed_system],
+        &letter_context,
     )
     .is_ok());
 }

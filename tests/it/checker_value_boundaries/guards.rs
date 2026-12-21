@@ -47,6 +47,7 @@ impl Formula {
 #[trace("TC-053")]
 fn accepted_three_variable_guards_never_admit_an_absent_unwrap() {
     use filament_exact::{OptionValue, Value, ValueType};
+    let fixture = FixtureContext::new();
     let atoms = [Formula::Present, Formula::A, Formula::B];
     let mut formulas = Vec::new();
     for x in &atoms {
@@ -113,7 +114,6 @@ fn accepted_three_variable_guards_never_admit_an_absent_unwrap() {
                             &[None]
                         };
                         for payload in payloads {
-                            let fixture = FixtureContext::new();
                             let value = payload.map(|value| Value::Integer(fixture_integer_value(i128::from(value))));
                             let x = fsl_eval::value::stop::into_stop(OptionValue::construct(
                                 ValueType::Integer,

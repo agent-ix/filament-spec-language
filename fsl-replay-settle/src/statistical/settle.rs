@@ -9,6 +9,7 @@
 //! outcome with no terminal record. No record carries an FR-242 truth or an
 //! FR-243 basis: the record has neither.
 
+use filament_exact::Stop;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::model::ClauseOutcome;
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
@@ -30,6 +31,7 @@ use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::statistical::vocabulary::{
     OnEachRead, StatisticalOutcome, StatisticalRefusal, StatisticalStop, StatisticalUnsupported,
 };
+use fsl_semantics::model::observation::AdmissionFailure;
 
 pub(crate) use fsl_replay_base::statistical::settle::vocabulary;
 use vocabulary::UnsettledRefusal;
@@ -173,15 +175,12 @@ pub fn settle_statistical(
 /// `runtime_invariant`/`established-invariant-broken` for an internal
 /// failure and the stop's own cause otherwise.
 fn expansion_stop(
-    mut stop: ExpansionStop,
+    stop: ExpansionStop,
     subject: SubjectLimits<'_>,
     exec: &Exec<'_>,
 ) -> Result<StatisticalRecord, UnsettledRefusal> {
-    if stop.allocation_requested.is_some() {
-        return Err(UnsettledRefusal::NativeConstruction(stop));
-    }
-    if let Some(kernel) = stop.kernel.take() {
-        return Ok(kernel_stopped(exec, *kernel));
+    if stop.allocation_requested.is_some() || stop.kernel_stop().is_some() {
+        return native_construction(stop, exec);
     }
     let reached = |limit, value| {
         statistical_record_of(TerminalValue::Incomplete(IncompleteCause::LimitReached {
@@ -205,12 +204,38 @@ fn expansion_stop(
     })
 }
 
-/// A kernel stop, carried as [`crate::settling::stop_cause`] carries it; a
-/// semantic stop is a broken invariant.
-fn kernel_stopped(exec: &Exec<'_>, stop: filament_exact::Stop) -> StatisticalRecord {
-    match crate::settling::stop_cause(exec, stop) {
-        Some(cause) => statistical_record_of(TerminalValue::Incomplete(cause)),
-        None => statistical_record_failed(BROKEN),
+/// Settle a portable stop while retaining its native payload on refusal.
+fn kernel_stopped(exec: &Exec<'_>, stop: Stop) -> Result<StatisticalRecord, Stop> {
+    let cause = match stop {
+        Stop::Cancelled { cause } => IncompleteCause::Cancelled { source: cause },
+        other => IncompleteCause::Stopped {
+            stop: exec
+                .stop_record(other)
+                .map_err(|fsl_foundation::stop_record::NotAStop(stop)| stop)?,
+        },
+    };
+    Ok(statistical_record_of(TerminalValue::Incomplete(cause)))
+}
+
+fn native_construction(
+    stop: ExpansionStop,
+    exec: &Exec<'_>,
+) -> Result<StatisticalRecord, UnsettledRefusal> {
+    match stop.kernel_stop() {
+        Some(kernel) => kernel_stopped(exec, kernel.clone())
+            .map_err(|_| UnsettledRefusal::NativeConstruction(stop)),
+        None => Err(UnsettledRefusal::NativeConstruction(stop)),
+    }
+}
+
+fn admission_refused(
+    failure: AdmissionFailure,
+    exec: &Exec<'_>,
+) -> Result<StatisticalRecord, UnsettledRefusal> {
+    match failure {
+        AdmissionFailure::Stopped(stop) => kernel_stopped(exec, stop)
+            .map_err(|stop| UnsettledRefusal::NativeConstruction(stop.into())),
+        _ => Err(UnsettledRefusal::Admission),
     }
 }
 
@@ -231,9 +256,7 @@ pub fn settle_statistical_refusal(
         ))
     };
     Ok(match refusal {
-        StatisticalRefusal::NativeConstruction(stop) => {
-            return Err(UnsettledRefusal::NativeConstruction(stop))
-        }
+        StatisticalRefusal::NativeConstruction(stop) => native_construction(stop, exec)?,
         StatisticalRefusal::NotStatistical { method, form } => {
             return Err(UnsettledRefusal::NotStatistical(NotStatisticalRequest {
                 method,
@@ -241,7 +264,7 @@ pub fn settle_statistical_refusal(
             }))
         }
         StatisticalRefusal::RequiresBound(_) => return Err(UnsettledRefusal::RequiresBound),
-        StatisticalRefusal::Admission(_) => return Err(UnsettledRefusal::Admission),
+        StatisticalRefusal::Admission(failure) => admission_refused(*failure, exec)?,
         StatisticalRefusal::Symmetry(_) => return Err(UnsettledRefusal::Symmetry),
         StatisticalRefusal::PredicateRefused(outcome) => predicate_refused(outcome, exec)?,
         StatisticalRefusal::PredicateShared(outcome) => predicate_shared(outcome, exec)?,
@@ -255,7 +278,7 @@ pub fn settle_statistical_refusal(
         StatisticalRefusal::FractionForEvent => {
             request(StatisticalRequestRefusal::FractionForEvent)
         }
-        StatisticalRefusal::OnEach(read) => settle_on_each(*read)?,
+        StatisticalRefusal::OnEach(read) => settle_on_each(*read, exec)?,
         StatisticalRefusal::EveryScheduler => request(StatisticalRequestRefusal::EveryScheduler),
         StatisticalRefusal::ExactOnlyForm => request(StatisticalRequestRefusal::ExactOnlyForm),
         StatisticalRefusal::MissingConfidence => {
@@ -278,7 +301,10 @@ pub fn settle_statistical_refusal(
 /// FR-875 "Profile boundary": the record of an `on each` claim requested with
 /// statistical evidence.
 #[implements("FR-875-AC-1", "FR-875-AC-5")]
-fn settle_on_each(read: OnEachRead) -> Result<StatisticalRecord, UnsettledRefusal> {
+fn settle_on_each(
+    read: OnEachRead,
+    exec: &Exec<'_>,
+) -> Result<StatisticalRecord, UnsettledRefusal> {
     use ExactProbabilityGraphError as Graph;
     use ProbabilityDocumentError as Document;
     let not_yet = || StatisticalRecord {
@@ -298,13 +324,18 @@ fn settle_on_each(read: OnEachRead) -> Result<StatisticalRecord, UnsettledRefusa
             statistical_record_of(TerminalValue::Inconclusive(InconclusiveCause::NoInstance))
         }
         OnEachRead::Unimplemented => not_yet(),
-        OnEachRead::Admission(_) => return Err(UnsettledRefusal::Admission),
+        OnEachRead::Admission(failure) => admission_refused(*failure, exec)?,
         OnEachRead::Cancelled(cause)
         | OnEachRead::Document(
             Document::Cancelled(cause) | Document::Graph(Graph::Cancelled(cause)),
         ) => cancelled(cause),
+        OnEachRead::Document(Document::Stopped(stop)) => {
+            statistical_record_of(TerminalValue::Incomplete(IncompleteCause::Stopped { stop }))
+        }
+        OnEachRead::Document(Document::Kernel(stop)) => kernel_stopped(exec, *stop)
+            .map_err(|stop| UnsettledRefusal::NativeConstruction(stop.into()))?,
         OnEachRead::Document(Document::Graph(Graph::NativeConstruction(stop))) => {
-            return Err(UnsettledRefusal::NativeConstruction(stop))
+            native_construction(stop, exec)?
         }
         OnEachRead::Document(Document::Graph(Graph::RequiresBound)) => {
             return Err(UnsettledRefusal::RequiresBound)
@@ -328,11 +359,10 @@ fn settle_on_each(read: OnEachRead) -> Result<StatisticalRecord, UnsettledRefusa
     })
 }
 
-/// FR-192's `PredicateRefused` rows, settled as EN-5 settles it (FR-203): a
-/// kernel refusal other than `CheckedInvariant`, or a family refusal, is
-/// `failed` with the refusal's own code and cause; an exhausted accounting
-/// counter is `incomplete` naming the counter and its configured bound
-/// (FR-255 Behavior 9); every other outcome is a broken invariant.
+/// Settle FR-192's `PredicateRefused` rows by EN-5's rules (FR-203).
+/// Ordinary refusals keep their catalog diagnostics. Cancellation, bounded
+/// execution stops and family incompletes settle incomplete with their
+/// available causes. Allocation failures return the native outcome.
 #[implements("FR-192-AC-7", "FR-090-AC-27")]
 fn predicate_refused(
     outcome: ClauseOutcome,
@@ -342,7 +372,7 @@ fn predicate_refused(
         return Ok(record);
     }
     match outcome {
-        outcome @ ClauseOutcome::Allocation { .. } => {
+        outcome @ (ClauseOutcome::Allocation { .. } | ClauseOutcome::KernelStopped(_)) => {
             Err(UnsettledRefusal::PredicateRefused(outcome))
         }
         ClauseOutcome::FamilyIncomplete(cause) => Ok(statistical_record_of(
@@ -384,7 +414,7 @@ fn predicate_record(outcome: &ClauseOutcome, exec: &Exec<'_>) -> Option<Statisti
         ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => {
             statistical_record_failed(*code)
         }
-        ClauseOutcome::KernelStopped(stop) => kernel_stopped(exec, stop.clone()),
+        ClauseOutcome::KernelStopped(stop) => return kernel_stopped(exec, stop.clone()).ok(),
         ClauseOutcome::KernelUndefined(_)
         | ClauseOutcome::FamilyUndefined(_)
         | ClauseOutcome::NotBoolean => statistical_record_failed(BROKEN),

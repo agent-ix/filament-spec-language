@@ -4,6 +4,7 @@
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{EffectiveId, OriginalDeclarationKey, Presence};
+use fsl_replay_base::test_support::FixtureContext;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, FieldMemberRecord, Multiplicity, ObjectTypeRecord,
@@ -73,8 +74,13 @@ fn diamond_fixture() -> DomainPackage {
     )
 }
 
-fn complete(package: &DomainPackage) -> EffectiveView {
-    match normalize(package, ModelNormalizationLimits::UNLIMITED) {
+fn complete(package: &DomainPackage, fixture: &FixtureContext) -> EffectiveView {
+    match normalize(
+        package,
+        ModelNormalizationLimits::UNLIMITED,
+        fixture.bounds(),
+        fixture.storage(),
+    ) {
         NormalizeOutcome::Completed(view) => view,
         other => panic!("expected admitted effective view, got {other:?}"),
     }
@@ -98,8 +104,29 @@ fn declaration<'a>(
 #[trace("FR-400-AC-10", "FR-400-AC-17")]
 #[test]
 fn effective_declaration_identity_is_structural_and_derivation_refusals_are_typed() {
-    let view = complete(&diamond_fixture());
-    let entries = view.declarations().to_vec();
+    let fixture = FixtureContext::new();
+    let (bounds, storage) = (fixture.bounds(), fixture.storage());
+    let view = complete(&diamond_fixture(), &fixture);
+    let entries = view
+        .declarations()
+        .to_vec(bounds, storage)
+        .expect("the effective declaration traversal completes");
+    let identity = |preimage: &EffectiveDeclarationPreimage| {
+        preimage
+            .identity(bounds, storage)
+            .expect("the effective declaration identity is admitted")
+    };
+    let expected_identity = |owner: Option<&EffectiveId>, original: &str| {
+        let original = OriginalDeclarationKey::construct(
+            "test/orders".to_owned(),
+            original.to_owned(),
+            bounds,
+            storage,
+        )
+        .expect("the expected original declaration key is admitted");
+        EffectiveId::construct(owner, original, bounds, storage)
+            .expect("the expected effective identity is admitted")
+    };
     let a = declaration(&entries, "ix://test/orders/A", None);
     let b = declaration(&entries, "ix://test/orders/B", None);
     let c = declaration(&entries, "ix://test/orders/C", None);
@@ -112,8 +139,8 @@ fn effective_declaration_identity_is_structural_and_derivation_refusals_are_type
     ];
     for (entry, original) in type_entries {
         assert_eq!(
-            fsl_semantics::model::key::EffectiveDeclarationPreimage::identity(entry),
-            EffectiveId::new(None, OriginalDeclarationKey::new("test/orders", original)),
+            identity(entry),
+            expected_identity(None, original),
             "type identity {original} is the structural declaration key"
         );
         assert_eq!(
@@ -130,19 +157,17 @@ fn effective_declaration_identity_is_structural_and_derivation_refusals_are_type
         (d, "ix://test/orders/D"),
     ]
     .map(|(owner, owner_key)| {
+        let owner = identity(owner);
         (
-            declaration(&entries, "ix://test/orders/A/x", Some(&owner.identity())),
+            declaration(&entries, "ix://test/orders/A/x", Some(&owner)),
             owner,
             owner_key,
         )
     });
     for (member, owner, owner_key) in member_entries {
         assert_eq!(
-            fsl_semantics::model::key::EffectiveDeclarationPreimage::identity(member),
-            EffectiveId::new(
-                Some(owner.identity()),
-                OriginalDeclarationKey::new("test/orders", "ix://test/orders/A/x"),
-            ),
+            identity(member),
+            expected_identity(Some(&owner), "ix://test/orders/A/x"),
             "member identity under {owner_key} includes that effective owner"
         );
         assert_eq!(
@@ -152,7 +177,7 @@ fn effective_declaration_identity_is_structural_and_derivation_refusals_are_type
             Ok(())
         );
     }
-    let d_x = declaration(&entries, "ix://test/orders/A/x", Some(&d.identity()));
+    let d_x = declaration(&entries, "ix://test/orders/A/x", Some(&identity(d)));
 
     let mut unsorted = d_x.clone();
     unsorted.derivation.swap(0, 1);

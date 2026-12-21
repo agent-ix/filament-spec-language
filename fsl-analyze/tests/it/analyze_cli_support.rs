@@ -670,9 +670,10 @@ pub(crate) fn assert_identity_names_claim(ws: &Workspace, item: &Value) {
     assert_eq!(item["certificate"]["identity"]["node_id"], claim, "{item}");
 }
 
-/// FSpec FR-322 "A path never holds a node_id object": no object in `document`
-/// is a node id whose path holds another node id. A certificate identity's
-/// `node_id` is the one exception (FSpec FR-412): it is the structural id.
+/// FSpec FR-322 "A path never holds a node_id object": no result object in
+/// `document` is a node id whose path holds another node id. The echoed
+/// `request` is caller input and is skipped; a certificate identity's
+/// `node_id` is the one exception (FSpec FR-412) and must be structural.
 pub(crate) fn assert_no_nested_node_ids(document: &Value) {
     let mut pending = vec![document];
     while let Some(current) = pending.pop() {
@@ -692,7 +693,19 @@ pub(crate) fn assert_no_nested_node_ids(document: &Value) {
             "a result holds a nested node id {current} in {document}"
         );
         match current {
-            Value::Object(object) => pending.extend(object.values()),
+            Value::Object(object) => {
+                let is_outcome_item = object.contains_key("request_index")
+                    && object.contains_key("record")
+                    && object.contains_key("request");
+                pending.extend(
+                    object
+                        .iter()
+                        .filter(|(member, _)| {
+                            !(is_outcome_item && member.as_str() == "request")
+                        })
+                        .map(|(_, value)| value),
+                );
+            }
             Value::Array(items) => pending.extend(items.iter()),
             _ => {}
         }

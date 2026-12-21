@@ -1965,22 +1965,24 @@ fn the_certificate_budgets_and_cancellation_stop_the_task_product_check() {
     );
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
-    let fixture = FixtureContext::new().with_cancel(cancel);
-    assert_task_verdict(
-        verdict_with(
-            &world,
-            "SFp",
-            &built.certificate,
-            CertificateCheckLimits::default(),
-            fixture.bounds().cancel(),
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
+    let stopped = verdict_with(
+        &world,
+        "SFp",
+        &built.certificate,
+        CertificateCheckLimits::default(),
+        fixture.bounds().cancel(),
+    )
+    .expect("the cancelled check returns a typed Stop verdict");
+    assert!(
+        matches!(
+            &stopped,
+            ZoneCertificateVerdict::Stopped(fsl_replay::IncompleteCause::Stopped { stop })
+                if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ),
-        Ok(ZoneCertificateVerdict::Stopped(
-            fsl_replay::IncompleteCause::Cancelled {
-                source: filament_exact::CancelCause::Requested,
-            },
-        )),
-        format_args!("task-product certificate"),
+        "task-product certificate: cancellation remains a typed Stop: {stopped:?}"
     );
+    assert_eq!(cancel.cause(), Some(filament_exact::CancelCause::Requested));
 }
 
 /// The nodes of the quotient that share a state key with exactly one other

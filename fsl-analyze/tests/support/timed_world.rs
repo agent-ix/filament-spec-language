@@ -29,7 +29,11 @@ mod timed_fixture {
                 fsl_replay_base::test_support::fixture_bounds(),
                 filament_eval::StorageLimits::default(),
             );
-            let mut owner = UseEmissionBudget::new(EmitLimits::fixture(), context.bounds().cancel());
+            let mut owner = UseEmissionBudget::for_execution(
+                EmitLimits::fixture(),
+                context.bounds(),
+                context.builder(),
+            );
             let graph = match owner.check_source_with_execution(
                 declarations.with_unwritten_timed_members(),
                 mode,

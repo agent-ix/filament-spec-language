@@ -52,7 +52,9 @@ use fsl_replay_base::proof_result::refinement_values::{
 use fsl_replay_base::proof_result::{
     Certification, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
 };
+use fsl_replay_base::refinement::vocabulary::ProtocolSystemsRefusal;
 use fsl_replay_base::result::terminal_data::IncompleteCause;
+use fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError;
 use fsl_replay_certificate_check::certificate::simulation::{
     check_simulation_certificate, SimulationCertificateRequest, SimulationRefusal,
 };
@@ -60,11 +62,13 @@ use fsl_replay_certificate_check::model_check::refinement_replay::ProtocolAssump
 use fsl_replay_certificate_check::model_check::refinement_replay::{
     replay_protocol_assumption_witness, replay_refinement_trace, RefinementReplayRequest,
 };
+use fsl_replay_certificate_check::model_check::replay::stop_refusal;
 use fsl_replay_certificate_check::refinement::Undetermined;
 use fsl_replay_certificate_check::refinement::{
     LivenessHalf, ProtocolAssumptionWitness, RefinementOutcome, SafetyOutcome, SafetyUndecided,
 };
 use fsl_replay_engine::execute::ReplayRefusal;
+use fsl_semantics::model::observation::AdmissionFailure;
 
 #[derive(Debug)]
 enum RetainedRefinementTraceStorage {
@@ -88,8 +92,8 @@ pub struct RetainedRefinementTraceSettlement {
 }
 
 impl RetainedRefinementTraceSettlement {
-    /// Retain the original result, charging shared storage to the request's
-    /// existing output owner before allocating it.
+    /// Retain the original replay result. Inconclusive results reserve shared
+    /// storage under the caller's bounds before allocation.
     #[implements("FSpec-FR-145-AC-15", "FSpec-FR-331-AC-87")]
     #[allow(
         clippy::result_large_err,
@@ -101,7 +105,8 @@ impl RetainedRefinementTraceSettlement {
         storage: &filament_exact::StorageBudget,
     ) -> Result<Self, (RefinementTraceSettlement, filament_exact::Stop)> {
         if matches!(&original, RefinementTraceSettlement::Inconclusive(_)) {
-            let source = fsl_replay_base::proof_result::RetainedOutput::admit(original, bounds, storage)?;
+            let source =
+                fsl_replay_base::proof_result::RetainedOutput::admit(original, bounds, storage)?;
             Ok(Self {
                 storage: RetainedRefinementTraceStorage::Shared(source),
                 fairness: Vec::new(),
@@ -332,7 +337,10 @@ pub fn settle_refinement_with_assumption_replay(
 fn reserve_transfer_context(
     request: &SimulationCertificateRequest<'_>,
     ctx: &fsl_eval::context::EvalContext<'_>,
-) -> Result<Option<filament_exact::StorageLease>, fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError> {
+) -> Result<
+    Option<filament_exact::StorageLease>,
+    fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError,
+> {
     use fsl_replay_base::certificate::subject::vocabulary::SubjectPackage;
     let SubjectPackage::Source { package, .. } = request.concrete.package else {
         return Ok(None);
@@ -520,7 +528,7 @@ fn settle_liveness(
                 replay_settlement = Some(retained);
                 row
             }
-            Err(refusal) => row_refused(refusal)?,
+            Err(refusal) => refinement_replay_refusal_row(refusal, ctx)?,
         },
         ModelCheckOutcome::Undecided { cause, .. } => row_inconclusive(match cause {
             UndecidedCause::UndecidedSuccessor => InconclusiveCause::UndecidedSuccessor,
@@ -608,6 +616,28 @@ fn record_of(
         None,
         None,
     )
+}
+
+fn refinement_replay_refusal_row(
+    refusal: ReplayRefusal,
+    ctx: &EvalContext<'_>,
+) -> Result<Row, ModelCheckSettlementError> {
+    let refusal = match refusal {
+        ReplayRefusal::Admission(AdmissionFailure::Stopped(stop)) => stop_refusal(ctx, stop),
+        ReplayRefusal::RefinementSubject(original) => {
+            let ProtocolSystemsRefusal::Package(failure) = *original else {
+                return row_refused(ReplayRefusal::RefinementSubject(original));
+            };
+            match (*failure).into_stop() {
+                Ok(stop) => stop_refusal(ctx, stop),
+                Err(failure) => ReplayRefusal::RefinementSubject(Box::new(
+                    ProtocolSystemsRefusal::Package(Box::new(failure)),
+                )),
+            }
+        }
+        other => other,
+    };
+    row_refused(refusal)
 }
 
 /// FR-144: settle `outcome`, a safety run under `limits`, as one terminal
@@ -754,7 +784,7 @@ fn settle_refinement_safety_retaining(
                 replay_settlement = Some(retained);
                 row
             }
-            Err(refusal) => row_refused(refusal)?,
+            Err(refusal) => refinement_replay_refusal_row(refusal, ctx)?,
         },
         SafetyOutcome::BoundReached { depth: reached, .. } => {
             depth = Some(*reached);
@@ -861,7 +891,7 @@ fn settle_refinement_safety_with_assumption_replay_retaining(
         Ok(ProtocolAssumptionReplaySettlement::Stopped(reached)) => {
             row_stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
         }
-        Err(refusal) => row_refused(refusal)?,
+        Err(refusal) => refinement_replay_refusal_row(refusal, ctx)?,
     };
     Ok((record_of(row, limits, None, None), None))
 }
