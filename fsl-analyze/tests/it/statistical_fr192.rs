@@ -9,23 +9,26 @@ use fsl_analyze::statistical::{
     check_sampled, BehaviourSampler, ClaimBound, Comparison, Drawn, RegenerationWalk, Sample,
     SampleHalt, SampledRequest, StatisticalClaim, TestSubject, WalkStep, Weight,
 };
+use fsl_engine_statistical::statistical::Numbers;
 use fsl_eval::simulation::StateKey;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::statistical::{
-    verify_statistical_result_bound, BoundComparison, ClaimForm, StatisticalConfidence, Decision,
+    verify_statistical_result_bound, BoundComparison, ClaimForm, Decision, StatisticalConfidence,
     StatisticalLimit, StatisticalLimits, StatisticalMethod, StatisticalOutcome, StatisticalStop,
     UndecidedCause, VerdictBound,
 };
 use fsl_replay::{UndefinedEvaluation, UndefinedLocus, UndefinedSite};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use ix_trace_rs::trace;
 use serde_json::json;
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+    fixture_rational(numerator, denominator)
 }
 
 fn confidence() -> StatisticalConfidence {
-    StatisticalConfidence::new(ratio(1, 100), ratio(1, 100), ratio(1, 10)).expect("valid confidence")
+    StatisticalConfidence::new(ratio(1, 100), ratio(1, 100), ratio(1, 10))
+        .expect("valid confidence")
 }
 
 fn claim() -> StatisticalClaim {
@@ -36,6 +39,7 @@ fn claim() -> StatisticalClaim {
             threshold: ratio(1, 2),
         },
         confidence(),
+        &Numbers::under(fixture_bounds(), fixture_storage()),
     )
     .expect("valid probability claim")
 }
@@ -92,7 +96,16 @@ impl BehaviourSampler for FixedSample {
     ) -> Result<Drawn, SampleHalt> {
         self.calls += 1;
         Ok(Drawn {
-            sample: self.sample.clone(),
+            sample: match &self.sample {
+                Sample::Event(holds) => Sample::Event(*holds),
+                Sample::Undefined(undefined) => Sample::Undefined(
+                    undefined
+                        .copy_within(fixture_bounds(), fixture_storage())
+                        .expect("the fixture undefined reading fits"),
+                ),
+                Sample::UndecidedSuccessor => Sample::UndecidedSuccessor,
+                other => panic!("unexpected fixed sample: {other:?}"),
+            },
             steps: Vec::new(),
             end: None,
         })
@@ -134,8 +147,13 @@ fn fr192_ac9_fixed_n_preflight_settles_required_count_without_partial_basis() {
                 comparison: Comparison::AtLeast,
                 threshold: ratio(999, 1000),
             },
-            StatisticalConfidence::new(error_probability.clone(), error_probability, ratio(1, 2000))
-                .expect("valid fixed-N confidence"),
+            StatisticalConfidence::new(
+                error_probability.fixture_copy(),
+                error_probability,
+                ratio(1, 2000),
+            )
+            .expect("valid fixed-N confidence"),
+            &Numbers::under(fixture_bounds(), fixture_storage()),
         )
         .expect("valid fixed-N claim");
         let sampler =
@@ -160,19 +178,9 @@ fn fr192_ac9_fixed_n_preflight_settles_required_count_without_partial_basis() {
                 },
             ),
             &mut probe,
-            TestRoot::new().bounds(),
+            &Numbers::under(fixture_bounds(), fixture_storage()),
         )
         .expect("fixed-N preflight is a stopped outcome");
-        let meter = filament_exact::ValueLimits {
-            integer_bits: u64::MAX,
-            decimal_digits: u64::MAX,
-            scale_expansion: u64::MAX,
-            text_input_bytes: u64::MAX,
-            text_scalars: u64::MAX,
-            normalized_scalars: u64::MAX,
-            unit_edges: u64::MAX,
-            value_occurrences: u64::MAX,
-        };
         let StatisticalOutcome::Stopped {
             stop:
                 StatisticalStop::PreflightLimit {
@@ -189,12 +197,15 @@ fn fr192_ac9_fixed_n_preflight_settles_required_count_without_partial_basis() {
         assert_eq!(*required, Integer::from(expected_count));
         assert_eq!((partial.samples, partial.draws), (0, 0));
         assert_eq!(probe.calls, 0);
+        let root = TestRoot::new();
+        let exec = root.exec();
         let record = fsl_replay::settle::settle_statistical(
             outcome,
             fsl_replay::statistical::SubjectLimits {
                 expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 2 },
-                meter: &meter,
+                meter: root.bounds().limits(),
             },
+            exec.route(),
         )
         .expect("the fixture native construction succeeds");
         assert_eq!(
@@ -233,7 +244,8 @@ impl RegenerationWalk for CycleWalk {
     fn step(&mut self) -> Result<WalkStep, SampleHalt> {
         Ok(WalkStep::Position {
             holds: true,
-            weight: Weight::unit(),
+            weight: Weight::unit(&Numbers::under(fixture_bounds(), fixture_storage()))
+                .expect("the unit weight fits"),
             returned: true,
         })
     }
@@ -286,6 +298,7 @@ fn fr192_ac9_regenerative_limit_keeps_closed_cycle_and_draw_counts() {
             threshold: ratio(1, 2),
         },
         confidence(),
+        &Numbers::under(fixture_bounds(), fixture_storage()),
     )
     .expect("valid long-run claim");
     let sampler =
@@ -301,7 +314,7 @@ fn fr192_ac9_regenerative_limit_keeps_closed_cycle_and_draw_counts() {
             },
         ),
         &mut CycleSampler,
-        TestRoot::new().bounds(),
+        &Numbers::under(fixture_bounds(), fixture_storage()),
     )
     .expect("regenerative run stops at max_samples");
     let StatisticalOutcome::Stopped {
@@ -349,7 +362,7 @@ fn fr192_ac9_undefined_sample_increments_draws_without_counting_sample() {
             StatisticalLimits::default(),
         ),
         &mut probe,
-        TestRoot::new().bounds(),
+        &Numbers::under(fixture_bounds(), fixture_storage()),
     )
     .expect("undefined is a measured rejection");
     let StatisticalOutcome::Completed(verdict) = outcome else {
@@ -391,7 +404,7 @@ fn fr192_ac9_sprt_limit_keeps_partial_counts_and_every_verdict_keeps_claim_bound
             },
         ),
         &mut probe,
-        TestRoot::new().bounds(),
+        &Numbers::under(fixture_bounds(), fixture_storage()),
     )
     .expect("SPRT stops at its configured sample limit");
     let StatisticalOutcome::Stopped {
@@ -433,7 +446,7 @@ fn fr192_ac9_sprt_limit_keeps_partial_counts_and_every_verdict_keeps_claim_bound
                 StatisticalLimits::default(),
             ),
             &mut probe,
-            TestRoot::new().bounds(),
+            &Numbers::under(fixture_bounds(), fixture_storage()),
         )
         .expect("the sample yields a completed measured verdict");
         let StatisticalOutcome::Completed(verdict) = outcome else {
@@ -459,11 +472,16 @@ fn fr192_ac9_result_reader_refuses_missing_malformed_and_mismatched_claim_bounds
         "threshold": {"numerator": "1", "denominator": "2"}
     }});
     assert_eq!(
-        verify_statistical_result_bound(&matching, &expected, TestRoot::new().bounds(), TestRoot::new().exec().builder()),
+        verify_statistical_result_bound(&matching, &expected, fixture_bounds(), fixture_storage()),
         Ok(())
     );
     assert_eq!(
-        verify_statistical_result_bound(&json!({"decision": "accepted"}), &expected, TestRoot::new().bounds(), TestRoot::new().exec().builder()),
+        verify_statistical_result_bound(
+            &json!({"decision": "accepted"}),
+            &expected,
+            fixture_bounds(),
+            fixture_storage()
+        ),
         Err(fsl_replay::statistical::StatisticalBoundReadError::Missing)
     );
     assert_eq!(
@@ -472,7 +490,10 @@ fn fr192_ac9_result_reader_refuses_missing_malformed_and_mismatched_claim_bounds
                 "type": "probability", "comparison": "greater-or-equal",
                 "threshold": {"numerator": "one", "denominator": "2"}
             }}),
-            &expected, TestRoot::new().bounds(), TestRoot::new().exec().builder()),
+            &expected,
+            fixture_bounds(),
+            fixture_storage()
+        ),
         Err(fsl_replay::statistical::StatisticalBoundReadError::Malformed)
     );
     assert_eq!(
@@ -481,7 +502,10 @@ fn fr192_ac9_result_reader_refuses_missing_malformed_and_mismatched_claim_bounds
                 "type": "probability", "comparison": "less-or-equal",
                 "threshold": {"numerator": "1", "denominator": "2"}
             }}),
-            &expected, TestRoot::new().bounds(), TestRoot::new().exec().builder()),
+            &expected,
+            fixture_bounds(),
+            fixture_storage()
+        ),
         Err(fsl_replay::statistical::StatisticalBoundReadError::Mismatch)
     );
 }

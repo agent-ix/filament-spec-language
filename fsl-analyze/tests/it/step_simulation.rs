@@ -324,7 +324,14 @@ fn public_step_boundary_rejects_empty_rows_after_actual_request_certification() 
         )
         .expect("the real checked refinement emits Initial and seven rows");
         assert!(matches!(
-            fsl_replay::settle_step_records(&[], certification, &[], None, None),
+            fsl_replay::settle_step_records(
+                &[],
+                certification,
+                &[],
+                None,
+                None,
+                &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
+            ),
             Err(StepSimulationRefusal::RecordCount {
                 expected: 8,
                 given: 0
