@@ -81,11 +81,15 @@ fn select_in(
     use filament_contract_model::{CapabilityKind, RequirementRecord};
 
     let input = owner.input();
-    let clause = input
-        .state_clauses
-        .iter()
-        .find(|clause| &clause.identity == claim.node() && &clause.claim == claim.origin())
-        .ok_or(ContractSelection::NoForm)?;
+    let mut selected_clause = None;
+    for candidate in &input.state_clauses {
+        bounds.poll().map_err(Failure::Stopped)?;
+        if &candidate.identity == claim.node() && &candidate.claim == claim.origin() {
+            selected_clause = Some(candidate);
+            break;
+        }
+    }
+    let clause = selected_clause.ok_or(ContractSelection::NoForm)?;
     let target = if clause.invariant {
         Target::Invariant {
             clause: clause.identity.clone(),
