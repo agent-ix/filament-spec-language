@@ -58,6 +58,7 @@ pub(crate) fn compose(
         packages,
         dependencies,
         formatted_limits,
-    )?;
+    )
+    .unwrap_or_else(|refusal| panic!("{path}: formatted private fixture refuses: {refusal:?}"));
     Ok(original)
 }

@@ -272,7 +272,7 @@ fn predicate_undefined_only_after_target_is_not_evaluated() {
     )
     .unwrap();
     let root = TestRoot::new();
-    let mut exec = fsl_analyze::exact_probabilistic::ItemExec::new(
+    let exec = fsl_analyze::exact_probabilistic::ItemExec::new(
         root.exec(),
         limits().state_edge_visits,
     );
@@ -282,7 +282,7 @@ fn predicate_undefined_only_after_target_is_not_evaluated() {
             world.claim("Cost"),
             limits(),
             &Cancel::new(),
-            &mut exec
+            &exec
         ),
         Ok(())
     ));
@@ -315,7 +315,7 @@ fn predicate_undefined_only_after_target_is_not_evaluated() {
     )
     .unwrap();
     let relevant_root = TestRoot::new();
-    let mut relevant_exec = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(
+    let relevant_exec = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(
         relevant_root.exec(),
         limits().state_edge_visits,
     );
@@ -324,7 +324,7 @@ fn predicate_undefined_only_after_target_is_not_evaluated() {
         relevant.claim("Cost"),
         limits(),
         &Cancel::new(),
-        &mut relevant_exec,
+        &relevant_exec,
     );
     let expected = rejection.map(|_| ());
     match (admitted, expected) {
@@ -451,7 +451,7 @@ fn fallback_retains_the_same_cumulative_storage_quota() {
         let mut cap = limits();
         cap.storage_bytes = bytes;
         let root = TestRoot::new();
-        let mut exec = fsl_analyze::exact_probabilistic::ItemExec::new(
+        let exec = fsl_analyze::exact_probabilistic::ItemExec::new(
             root.exec(),
             cap.state_edge_visits,
         );
@@ -460,16 +460,16 @@ fn fallback_retains_the_same_cumulative_storage_quota() {
             world.claim("Cost"),
             cap,
             &Cancel::new(),
-            &mut exec,
+            &exec,
         )
     };
     let admit = |cap: ProbabilityDocumentLimits| {
         let root = TestRoot::new();
-        let mut exec = fsl_analyze::exact_probabilistic::ItemExec::new(
+        let exec = fsl_analyze::exact_probabilistic::ItemExec::new(
             root.exec(),
             cap.state_edge_visits,
         );
-        admit_expected_reward_subject(&system, world.claim("Cost"), cap, &Cancel::new(), &mut exec)
+        admit_expected_reward_subject(&system, world.claim("Cost"), cap, &Cancel::new(), &exec)
     };
     let (mut low, mut high) = (0, limits().storage_bytes);
     assert!(direct(high).is_ok());

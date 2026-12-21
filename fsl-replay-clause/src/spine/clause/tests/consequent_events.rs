@@ -56,7 +56,7 @@ fn checked_implications(
         &DependencyInput::default(),
         SpineLimits::default(),
     )
-    .unwrap_or_else(|failure| std::panic::panic_any(failure));
+    .unwrap_or_else(|refusal| panic!("compile refused: {refusal:?}"));
     let graph = composed.package.checker_record();
     let clause = graph
         .checked()
@@ -277,7 +277,7 @@ fn native_observation(
         &DependencyInput::default(),
         SpineLimits::default(),
     )
-    .unwrap_or_else(|failure| std::panic::panic_any(failure))
+    .unwrap()
     .package;
     let clause = package.checked().state_clause("NoCycle").unwrap();
     let fixture = FixtureContext::new();
@@ -453,7 +453,7 @@ fn run_observed(body: &str) -> ClauseRunReport {
         &DependencyInput::default(),
         SpineLimits::default(),
     )
-    .unwrap_or_else(|failure| std::panic::panic_any(failure));
+    .expect("independent source-map oracle");
     for event in produced(&report) {
         if let Some(occurrence) = &event.occurrence {
             assert_eq!(
@@ -770,7 +770,7 @@ fn observed_source_and_admitted_package_share_native_recording() {
         &DependencyInput::default(),
         SpineLimits::default(),
     )
-    .unwrap_or_else(|failure| std::panic::panic_any(failure));
+    .expect("compile");
     let package = &compiled.package;
     let clause = package.checked().state_clause("NoCycle").expect("clause");
     let observations = no_cycle_observations(

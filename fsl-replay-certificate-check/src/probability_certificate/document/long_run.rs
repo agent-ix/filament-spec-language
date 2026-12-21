@@ -1128,7 +1128,6 @@ fn subject(
     };
     let mut predicate_keys = BTreeSet::new();
     let mut issue = None;
-    let meter = cx.borrow().meter;
     let graph = enumerate_model_graph_with_distributions(
         system,
         None::<&filament_checked::model::probabilistic::CheckedPredicate>,
@@ -1136,7 +1135,7 @@ fn subject(
         limits.states,
         limits.edges,
         cancel,
-        meter,
+        cx.borrow().meter,
         false,
         &key_of,
         &mut |bytes| {

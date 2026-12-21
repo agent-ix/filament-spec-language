@@ -124,11 +124,6 @@ fn a_broken_setup_is_a_tool_failure() {
          function f using v(): Boolean pure { true }\n",
         SpineLimits::default(),
     );
-    let unknown_profile = match unknown_profile {
-        Ok(unit) => Ok(unit),
-        Err(crate::composition_fixture::ComposeFailure::Compile(refusal)) => Err(refusal),
-        Err(failure) => std::panic::panic_any(failure),
-    };
     let classified = classify_compile(&unknown_profile);
     assert_eq!(classified.class, RefinementClass::ToolFailure);
     assert_eq!(
@@ -183,14 +178,10 @@ fn a_broken_setup_is_a_tool_failure() {
         ),
         SpineLimits::default(),
     );
-    let refusal = match missing_import {
-        Err(crate::composition_fixture::ComposeFailure::Compile(refusal)) => *refusal,
-        Err(failure) => std::panic::panic_any(failure),
-        Ok(_) => panic!("nothing is supplied"),
-    };
-    assert!(matches!(&refusal, CompileRefusal::Import { .. }));
+    let refusal = missing_import.as_ref().expect_err("nothing is supplied");
+    assert!(matches!(**refusal, CompileRefusal::Import { .. }));
     assert_eq!(
-        classify_refusal(&refusal).class,
+        classify_compile(&missing_import).class,
         RefinementClass::ToolFailure
     );
 
@@ -214,11 +205,6 @@ fn a_typed_refusal_cause_anywhere_is_refused() {
         &format!("{HEADER}function f using v(): Boolean pure {{ 1 + true }}\n"),
         SpineLimits::default(),
     );
-    let ill_typed_body = match ill_typed_body {
-        Ok(unit) => Ok(unit),
-        Err(crate::composition_fixture::ComposeFailure::Compile(refusal)) => Err(refusal),
-        Err(failure) => std::panic::panic_any(failure),
-    };
     let classified = classify_compile(&ill_typed_body);
     assert_eq!(classified.class, RefinementClass::Refused);
     assert_eq!(
@@ -264,13 +250,7 @@ fn a_reached_limit_is_incomplete_naming_the_limit() {
 
     let mut limits = SpineLimits::default();
     assert!(limits.set_bound(Setting::S1Nodes, 1));
-    let source_stage = match compile(&unit, limits) {
-        Ok(unit) => classify_compile(&Ok::<_, Box<CompileRefusal>>(unit)),
-        Err(crate::composition_fixture::ComposeFailure::Compile(refusal)) => {
-            classify_refusal(&refusal)
-        }
-        Err(failure) => std::panic::panic_any(failure),
-    };
+    let source_stage = classify_compile(&compile(&unit, limits));
     assert_eq!(source_stage.class, RefinementClass::Incomplete);
     assert_eq!(
         source_stage.limits(),
@@ -282,20 +262,13 @@ fn a_reached_limit_is_incomplete_naming_the_limit() {
 
     let mut limits = SpineLimits::default();
     assert!(limits.set_bound(Setting::S3Nodes, 1));
-    let check_result = compile(
+    let check_stage = classify_compile(&compile(
         &format!(
             "{HEADER}function g using v(): Boolean pure {{ true }}\n\
              function f using v(): Boolean pure {{ not not true }}\n"
         ),
         limits,
-    );
-    let check_stage = match check_result {
-        Ok(unit) => classify_compile(&Ok::<_, Box<CompileRefusal>>(unit)),
-        Err(crate::composition_fixture::ComposeFailure::Compile(refusal)) => {
-            classify_refusal(&refusal)
-        }
-        Err(failure) => std::panic::panic_any(failure),
-    };
+    ));
     assert_eq!(check_stage.class, RefinementClass::Incomplete);
     assert_eq!(
         check_stage.limits(),

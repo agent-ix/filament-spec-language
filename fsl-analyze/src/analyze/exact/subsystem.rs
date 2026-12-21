@@ -932,6 +932,7 @@ mod charge_tests {
         pass: impl FnOnce(
             &ProbProduct,
             &mut CandidateBudget<'_, '_>,
+            &ItemExec<'_>,
         ) -> Result<T, ProbabilityDocumentError>,
     ) -> Result<T, ProbabilityDocumentError> {
         let limits = ProbabilityDocumentLimits {
@@ -944,9 +945,9 @@ mod charge_tests {
         };
         let cancel = Cancel::new();
         let root = crate::test_context::TestRoot::with_cancel(&cancel);
-        let mut exec = ItemExec::new(root.exec(), u64::MAX);
-        let mut budget = CandidateBudget::new(limits, &mut exec);
-        pass(&chain(), &mut budget)
+        let exec = ItemExec::new(root.exec(), u64::MAX);
+        let mut budget = CandidateBudget::new(limits, &exec);
+        pass(&chain(), &mut budget, &exec)
     }
 
     /// `reached` from `s0` stopping at the target `s2` takes up the four
@@ -955,7 +956,7 @@ mod charge_tests {
     #[trace("FR-203-AC-38")]
     #[test]
     fn the_witness_walk_reaches_every_state_through_followed_edges() {
-        let reached = run(|product, budget| {
+        let reached = run(|product, budget, _exec| {
             let start = product.ids().next().expect("a start state");
             let target = [false, false, true, false];
             reached(product, start, &target, budget)
@@ -969,7 +970,7 @@ mod charge_tests {
     #[trace("FR-203-AC-38")]
     #[test]
     fn the_distance_search_ranks_the_predecessors_of_the_goal() {
-        let distance = run(|product, budget| {
+        let distance = run(|product, budget, _exec| {
             let goal = [false, false, true, false];
             distances(product, &goal, &[true; 4], budget)
         })
@@ -992,8 +993,8 @@ mod charge_tests {
         };
         let cancel = Cancel::new();
         let root = crate::test_context::TestRoot::with_cancel(&cancel);
-        let mut exec = ItemExec::new(root.exec(), u64::MAX);
-        let mut budget = CandidateBudget::new(limits, &mut exec);
+        let exec = ItemExec::new(root.exec(), u64::MAX);
+        let mut budget = CandidateBudget::new(limits, &exec);
         cancel.cancel(filament_exact::CancelCause::Requested);
         let product = chain();
         let start = product.ids().next().expect("a start state");

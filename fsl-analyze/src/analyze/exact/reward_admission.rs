@@ -57,7 +57,7 @@ fn admit_expected_reward_subject(
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    item: &mut ItemExec<'_>,
+    item: &ItemExec<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
     admit_expected_reward_subject_with_identity(
         system,
@@ -81,7 +81,7 @@ fn admit_expected_reward_subject_with_identity(
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    item: &mut ItemExec<'_>,
+    item: &ItemExec<'_>,
     identity: IdentityLimits,
 ) -> Result<(), ProbabilityDocumentError> {
     poll(cancel)?;
@@ -89,8 +89,10 @@ fn admit_expected_reward_subject_with_identity(
         return Err(ProbabilityDocumentError::Unsupported);
     };
     let mut storage = 0_u64;
+    let mut context = item.ctx_mut();
     let mut scope = Scope {
         item,
+        exec: &mut context,
         storage: &mut storage,
     };
     let subject = Subject {
@@ -101,6 +103,7 @@ fn admit_expected_reward_subject_with_identity(
         limits,
         identity,
         cancel,
+        item,
     };
     let first = match subject.markov(Profile::Acyclic, &mut scope) {
         Err(error) if may_retry(&error) => error,
@@ -135,6 +138,7 @@ pub(super) fn admit_cyclic_dtmc_reward_subject(
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
+    item: &ItemExec<'_>,
     identity: IdentityLimits,
     scope: &mut Scope<'_, '_>,
 ) -> Result<(), ProbabilityDocumentError> {
@@ -150,6 +154,7 @@ pub(super) fn admit_cyclic_dtmc_reward_subject(
         limits,
         identity,
         cancel,
+        item,
     }
     .markov(Profile::CyclicDtmc, scope)
     .map(drop)
@@ -197,7 +202,7 @@ fn untimed(
     )
 }
 
-struct Subject<'s, 'm, 'e> {
+struct Subject<'s, 'm, 'i, 'e> {
     system: &'s ModelSystem<'m>,
     claim: fsl_replay::ClaimRef<'s>,
     reward: &'s Identifier,
@@ -205,9 +210,10 @@ struct Subject<'s, 'm, 'e> {
     limits: ProbabilityDocumentLimits,
     identity: IdentityLimits,
     cancel: &'s Cancel,
+    item: &'i ItemExec<'e>,
 }
 
-impl Subject<'_, '_, '_> {
+impl Subject<'_, '_, '_, '_> {
     /// The acyclic or cyclic-DTMC reading, under the claim's own scheduler.
     fn markov(
         &self,
@@ -218,10 +224,10 @@ impl Subject<'_, '_, '_> {
         if profile == Profile::CyclicDtmc && !infinite_trace(claim) {
             return Err(ProbabilityDocumentError::Unsupported);
         }
-        if !claim.fairness().is_empty() || !untimed(self.system, claim, scope.item.ctx_mut()) {
+        if !claim.fairness().is_empty() || !untimed(self.system, claim, scope.exec) {
             return Err(ProbabilityDocumentError::Unsupported);
         }
-        let bindings = super::claim_subject::claim_bindings(self.system, claim, scope.item)
+        let bindings = super::claim_subject::claim_bindings(self.system, claim, self.item)
             .map_err(claim_subject_error)?;
         let references = bindings
             .iter()
@@ -271,11 +277,11 @@ impl Subject<'_, '_, '_> {
         if !matches!(claim.scheduler(), ProbScheduler::Every)
             || !claim.fairness().is_empty()
             || !infinite_trace(claim)
-            || !untimed(self.system, claim, scope.item.ctx_mut())
+            || !untimed(self.system, claim, scope.exec)
         {
             return Err(ProbabilityDocumentError::Unsupported);
         }
-        let bindings = super::claim_subject::claim_bindings(self.system, claim, scope.item)
+        let bindings = super::claim_subject::claim_bindings(self.system, claim, self.item)
             .map_err(claim_subject_error)?;
         let references = bindings
             .iter()
@@ -310,7 +316,7 @@ impl Subject<'_, '_, '_> {
             self.reward,
             limits,
             self.cancel,
-            scope.item,
+            self.item,
             scope.storage,
         )?;
         let unit = objective.unit.clone();
@@ -326,6 +332,7 @@ impl Subject<'_, '_, '_> {
             collect: profile == Profile::Acyclic,
             remaining_edges: limits.edges,
             costs: BTreeMap::new(),
+            item: self.item,
         };
         let question = |target, stop_at_target| Question {
             target,
@@ -378,7 +385,7 @@ impl Subject<'_, '_, '_> {
                 objective: None,
             }),
             Profile::CyclicDtmc => {
-                let ranks = progress_ranks(&graph, limits, self.cancel, scope)?;
+                let ranks = progress_ranks(&graph, limits, self.cancel, self.item, scope)?;
                 Ok(RewardSubject {
                     graph,
                     ranks,
@@ -420,6 +427,7 @@ pub(super) fn reward_subject(
     profile: Profile,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
+    item: &ItemExec<'_>,
     identity: IdentityLimits,
     scope: &mut Scope<'_, '_>,
     expand: Option<&BTreeSet<Vec<u8>>>,
@@ -436,18 +444,19 @@ pub(super) fn reward_subject(
         limits,
         identity,
         cancel,
+        item,
     };
     match (profile, expand) {
         (Profile::CyclicMdp, _) => subject.mdp(scope, expand),
         (_, None) => subject.markov(profile, scope),
         (_, Some(_)) => {
             if !claim.fairness().is_empty()
-                || !untimed(system, claim, scope.item.ctx_mut())
+                || !untimed(system, claim, scope.exec)
                 || !infinite_trace(claim)
             {
                 return Err(ProbabilityDocumentError::Unsupported);
             }
-            let bindings = super::claim_subject::claim_bindings(system, claim, scope.item)
+            let bindings = super::claim_subject::claim_bindings(system, claim, item)
                 .map_err(claim_subject_error)?;
             let references = bindings
                 .iter()
@@ -563,7 +572,7 @@ fn built(result: Result<Graph, Built>) -> Result<Graph, ProbabilityDocumentError
 
 /// The reward reading: full product keys and, once `collect` is set, every
 /// expanded state's draw costs.
-struct Costs<'a, 'm> {
+struct Costs<'a, 'm, 'i, 'e> {
     system: &'a ModelSystem<'m>,
     workload: Option<&'a Workload>,
     name: &'a Identifier,
@@ -575,9 +584,10 @@ struct Costs<'a, 'm> {
     collect: bool,
     remaining_edges: usize,
     costs: BTreeMap<Vec<u8>, Vec<Vec<Q>>>,
+    item: &'i ItemExec<'e>,
 }
 
-impl Reading for Costs<'_, '_> {
+impl Reading for Costs<'_, '_, '_, '_> {
     fn key(
         &mut self,
         scope: &mut Scope<'_, '_>,
@@ -585,7 +595,7 @@ impl Reading for Costs<'_, '_> {
         binding: Option<&ObjectReference>,
     ) -> Result<Vec<u8>, ProbabilityDocumentError> {
         poll(self.cancel)?;
-        let exec = scope.item.ctx();
+        let exec: &EvalContext<'_> = scope.exec;
         let key = self
             .system
             .state_key_bytes_with_budget(state, self.identity, exec)
@@ -653,14 +663,14 @@ impl Costs<'_, '_, '_, '_> {
                 .ok_or(ProbabilityDocumentError::Unsupported)?;
             let steps = self
                 .system
-                .weighted_steps_with_budget(state, workload, self.identity, scope.item.ctx_mut())
-                .map_err(|error| super::candidate::expansion_refusal(scope.item.ctx(), error))?
+                .weighted_steps_with_budget(state, workload, self.identity, scope.exec)
+                .map_err(|error| super::candidate::expansion_refusal(scope.exec, error))?
                 .map_err(|stop| {
                     model_graph::unsteppable(
                         self.system,
                         stop,
-                        scope.item.bounds(),
-                        scope.item.storage(),
+                        self.item.bounds(),
+                        self.item.storage(),
                     )
                 })?;
             let mut stutter = false;
@@ -694,8 +704,8 @@ impl Costs<'_, '_, '_, '_> {
         }
         let actions = self
             .system
-            .actions_with_budget(state, self.identity, scope.item.ctx_mut())
-            .map_err(|error| super::candidate::expansion_refusal(scope.item.ctx(), error))?
+            .actions_with_budget(state, self.identity, scope.exec)
+            .map_err(|error| super::candidate::expansion_refusal(scope.exec, error))?
             .map_err(|_| {
                 ProbabilityDocumentError::Build(Box::new(ExactProbBuildIssue::UndecidedSuccessor))
             })?;
@@ -746,7 +756,7 @@ impl Costs<'_, '_, '_, '_> {
             std::mem::size_of::<Q>() as u64,
         )?;
         let Some((_, value)) = rewards.iter().find(|(name, _)| name == self.name) else {
-            return arithmetic::from_integer(scope.item, &filament_exact::Integer::from(0_i64))
+            return arithmetic::from_integer(self.item, &filament_exact::Integer::from(0_i64))
                 .map_err(arithmetic_error);
         };
         let (numerator, denominator) = match value {
@@ -774,16 +784,16 @@ impl Costs<'_, '_, '_, '_> {
         )?;
         let value = match (value, &self.unit) {
             (Value::Integer(integer), None) => {
-                arithmetic::from_integer(scope.item, integer).map_err(arithmetic_error)?
+                arithmetic::from_integer(self.item, integer).map_err(arithmetic_error)?
             }
             (Value::Quantity(quantity), Some(unit)) if quantity.unit() == unit => {
-                arithmetic::copy(scope.item, quantity.magnitude()).map_err(arithmetic_error)?
+                arithmetic::copy(self.item, quantity.magnitude()).map_err(arithmetic_error)?
             }
             _ => return Err(ProbabilityDocumentError::Unsupported),
         };
-        let zero = arithmetic::from_integer(scope.item, &filament_exact::Integer::from(0_i64))
+        let zero = arithmetic::from_integer(self.item, &filament_exact::Integer::from(0_i64))
             .map_err(arithmetic_error)?;
-        if arithmetic::compare(scope.item, &value, &zero).map_err(arithmetic_error)?
+        if arithmetic::compare(self.item, &value, &zero).map_err(arithmetic_error)?
             == std::cmp::Ordering::Less
         {
             return Err(ProbabilityDocumentError::Unsupported);
@@ -825,20 +835,18 @@ fn arithmetic_error(error: crate::exact_probabilistic::Fail) -> ProbabilityDocum
 pub(super) fn progress_ranks(
     graph: &Graph,
     limits: ProbabilityDocumentLimits,
-    _cancel: &Cancel,
+    cancel: &Cancel,
+    item: &ItemExec<'_>,
     scope: &mut Scope<'_, '_>,
 ) -> Result<BTreeMap<Vec<u8>, u64>, ProbabilityDocumentError> {
     let reference = std::mem::size_of::<&Vec<u8>>() as u64;
     let mut reverse = BTreeMap::<&[u8], Vec<&[u8]>>::new();
     let mut ranks = BTreeMap::<&[u8], u64>::new();
     let mut pending = VecDeque::new();
-    let zero = arithmetic::from_integer(scope.item, &filament_exact::Integer::from(0_i64))
+    let zero = arithmetic::from_integer(item, &filament_exact::Integer::from(0_i64))
         .map_err(arithmetic_error)?;
     for (key, node) in &graph.states {
-        scope
-            .item
-            .poll()
-            .map_err(ProbabilityDocumentError::Stopped)?;
+        item.poll().map_err(ProbabilityDocumentError::Stopped)?;
         charge(
             scope.storage,
             limits.storage_bytes,
@@ -853,12 +861,8 @@ pub(super) fn progress_ranks(
             pending.push_back(key.as_slice());
         }
         for edge in node.choices.iter().flatten() {
-            scope
-                .item
-                .poll()
-                .map_err(ProbabilityDocumentError::Stopped)?;
-            if arithmetic::compare(scope.item, &edge.probability, &zero)
-                .map_err(arithmetic_error)?
+            item.poll().map_err(ProbabilityDocumentError::Stopped)?;
+            if arithmetic::compare(item, &edge.probability, &zero).map_err(arithmetic_error)?
                 == std::cmp::Ordering::Greater
             {
                 charge(
@@ -876,10 +880,7 @@ pub(super) fn progress_ranks(
     }
     let mut seen = BTreeSet::new();
     while let Some(key) = pending.pop_front() {
-        scope
-            .item
-            .poll()
-            .map_err(ProbabilityDocumentError::Stopped)?;
+        item.poll().map_err(ProbabilityDocumentError::Stopped)?;
         let next = ranks
             .get(key)
             .copied()
@@ -888,10 +889,7 @@ pub(super) fn progress_ranks(
             .filter(|rank| *rank <= MAX_RANK)
             .ok_or_else(rank_limit)?;
         for previous in reverse.get(key).into_iter().flatten() {
-            scope
-                .item
-                .poll()
-                .map_err(ProbabilityDocumentError::Stopped)?;
+            item.poll().map_err(ProbabilityDocumentError::Stopped)?;
             if graph
                 .states
                 .get(*previous)

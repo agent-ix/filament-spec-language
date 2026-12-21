@@ -65,10 +65,10 @@ fn grow_cost(world: &World, claim: &str, reward: &str, allowed: &[&str]) -> i64 
     let cancel = Cancel::new();
     let root = TestRoot::with_cancel(&cancel);
     let request = world.request(claim, ModelCheckLimits::default());
-    let mut item = ItemExec::new(root.exec(), request.limits.max_state_edge_visits);
+    let item = ItemExec::new(root.exec(), request.limits.max_state_edge_visits);
     let product = match build_product(
         request,
-        &mut item,
+        &item,
         &cancel,
         crate::prob_world::native_operations::NativeProbabilityOperations,
     ) {

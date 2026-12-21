@@ -314,18 +314,19 @@ fn subject(
         if !matches!(claim.scheduler(), ProbScheduler::Every)
             || !claim.fairness().is_empty()
             || !infinite_trace(claim)
-            || !cx.with_scope(|scope| untimed(system, claim, scope.item.ctx()))
+            || !cx.with_scope(|_, scope| untimed(system, claim, scope.exec))
         {
             return Err(ProbabilityDocumentError::Unsupported);
         }
         let (limits, cancel, identity) = (cx.limits, cx.exec.cancel(), cx.identity);
-        let found = cx.with_scope(|scope| {
+        let found = cx.with_scope(|item, scope| {
             reward_admission::reward_subject(
                 system,
                 claim,
                 Profile::CyclicMdp,
                 limits,
                 cancel,
+                item,
                 identity,
                 scope,
                 expand,
@@ -386,7 +387,7 @@ fn subject(
     if !matches!(claim.scheduler(), ProbScheduler::Every)
         || !claim.fairness().is_empty() && !mode.fair
         || !infinite_trace(claim)
-        || !cx.with_scope(|scope| untimed(system, claim, scope.item.ctx()))
+        || !cx.with_scope(|_, scope| untimed(system, claim, scope.exec))
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
@@ -941,11 +942,11 @@ fn fair_zero_states(
             .get(label)
             .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
         let identity = cx.identity;
-        let actions = cx.with_scope(|scope| {
-            match system.actions_with_budget(state, identity, scope.item.ctx_mut()) {
+        let actions = cx.with_scope(|_, scope| {
+            match system.actions_with_budget(state, identity, scope.exec) {
                 Ok(Ok(actions)) => Ok(actions),
                 Ok(Err(_)) => Err(ProbabilityDocumentError::Unsupported),
-                Err(error) => Err(super::candidate::expansion_refusal(scope.item.ctx(), error)),
+                Err(error) => Err(super::candidate::expansion_refusal(scope.exec, error)),
             }
         })?;
         let mut rows = Vec::new();
@@ -957,15 +958,15 @@ fn fair_zero_states(
                     continue;
                 }
                 for (_, successor) in draw.successors {
-                    let label = cx.with_scope(|scope| {
+                    let label = cx.with_scope(|_, scope| {
                         system
-                            .state_key_bytes_with_budget(&successor, identity, scope.item.ctx_mut())
+                            .state_key_bytes_with_budget(&successor, identity, scope.exec)
                             .and_then(|raw| {
                                 super::keys::model_state_key_with_budget(
-                                    reference, &raw, identity, scope.item.ctx_mut(),
+                                    reference, &raw, identity, scope.exec,
                                 )
                             })
-                            .map_err(|error| super::candidate::key_refusal(scope.item.ctx(), error))
+                            .map_err(|error| super::candidate::key_refusal(scope.exec, error))
                     })?;
                     successors.insert(
                         *index
@@ -978,14 +979,14 @@ fn fair_zero_states(
                 continue;
             }
             if !enabled.contains(&action.identity) {
-                let copied = cx.with_scope(|scope| {
+                let copied = cx.with_scope(|_, scope| {
                     system
                         .clone_scheduled_identity_with_budget(
                             &action.identity,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
-                            scope.item.ctx_mut(),
+                            scope.exec,
                         )
-                        .map_err(|error| super::candidate::key_refusal(scope.item.ctx(), error))
+                        .map_err(|error| super::candidate::key_refusal(scope.exec, error))
                 })?;
                 enabled.push(copied);
             }
@@ -1010,14 +1011,14 @@ fn fair_zero_states(
             for node in &nodes {
                 for identity in &node.enabled {
                     if identity.operation == text && !identities.contains(identity) {
-                        let copied = cx.with_scope(|scope| {
+                        let copied = cx.with_scope(|_, scope| {
                             system
                                 .clone_scheduled_identity_with_budget(
                                     identity,
                                     filament_semantic_value::identity_limits::IdentityLimits::default(),
-                                    scope.item.ctx_mut(),
+                                    scope.exec,
                                 )
-                                .map_err(|error| super::candidate::key_refusal(scope.item.ctx(), error))
+                                .map_err(|error| super::candidate::key_refusal(scope.exec, error))
                         })?;
                         identities.push(copied);
                     }

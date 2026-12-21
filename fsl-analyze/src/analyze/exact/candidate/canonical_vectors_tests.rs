@@ -164,9 +164,7 @@ fn assert_fixed_outcome(
         }
         Value::Null => match actual {
             Err(ExactProbabilityGraphError::NativeConstruction(stop)) => {
-                panic!(
-                    "{name}: expected a canonical-input rejection, construction stopped: {stop:?}"
-                )
+                panic!("{name}: expected a canonical-input rejection, construction stopped: {stop:?}")
             }
             Err(ExactProbabilityGraphError::Cancelled(cause)) => {
                 panic!("{name}: expected a canonical-input rejection, check cancelled: {cause:?}")

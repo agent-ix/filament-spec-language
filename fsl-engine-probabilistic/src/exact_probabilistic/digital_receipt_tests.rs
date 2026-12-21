@@ -209,9 +209,7 @@ mod receipt_tests {
                 target: Some((*path.key).clone()),
             }],
         };
-        builder.owner = ItemOwner::Funded(Rc::new(RefCell::new(
-            scenario.operations().admission(item),
-        )));
+        builder.caller_admission = Some(Rc::new(RefCell::new(scenario.operations().admission(item))));
         let retained_before = item.storage().live();
         let copied = builder
             .copy_source_trace(&trace)

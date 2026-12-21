@@ -58,7 +58,8 @@ impl From<ProbabilityDocumentError> for Built {
 
 /// The execution context and working storage one admission spends.
 pub(super) struct Scope<'a, 'e> {
-    pub(super) item: &'a mut ItemExec<'e>,
+    pub(super) item: &'a ItemExec<'e>,
+    pub(super) exec: &'a mut EvalContext<'e>,
     pub(super) storage: &'a mut u64,
 }
 
@@ -172,9 +173,9 @@ pub(super) fn distributions(
         let workload = super::claim_subject::evaluator_workload(system, workload)
             .ok_or(ProbabilityDocumentError::Unsupported)?;
         let steps = system
-            .weighted_steps_with_budget(state, workload, identity, scope.item.ctx_mut())
-            .map_err(|error| super::candidate::expansion_refusal(scope.item.ctx(), error))?
-            .map_err(|stop| unsteppable(system, stop, scope.item.bounds(), scope.item.builder()))?;
+            .weighted_steps_with_budget(state, workload, identity, scope.exec)
+            .map_err(|error| super::candidate::expansion_refusal(scope.exec, error))?
+            .map_err(|stop| unsteppable(system, stop, scope.exec.bounds(), scope.exec.builder()))?;
         let single_step = steps.len() == 1;
         let mut stutter = false;
         let mut row = Vec::with_capacity(steps.len());
@@ -196,8 +197,8 @@ pub(super) fn distributions(
         return Ok(vec![row]);
     }
     let actions = system
-        .actions_with_budget(state, identity, scope.item.ctx_mut())
-        .map_err(|error| super::candidate::expansion_refusal(scope.item.ctx(), error))?
+        .actions_with_budget(state, identity, scope.exec)
+        .map_err(|error| super::candidate::expansion_refusal(scope.exec, error))?
         .map_err(|_| {
             ProbabilityDocumentError::Build(Box::new(ExactProbBuildIssue::UndecidedSuccessor))
         })?;
@@ -265,9 +266,8 @@ pub(super) fn build(
     scope: &mut Scope<'_, '_>,
     cancel: &Cancel,
 ) -> Result<Graph, Built> {
-    poll(cancel)?;
     poll_item(scope.item)?;
-    let initials = system.try_initial(scope.item.ctx_mut()).map_err(|stop| {
+    let initials = system.try_initial(scope.exec).map_err(|stop| {
         Built::Refused(ProbabilityDocumentError::Build(Box::new(
             ExactProbBuildIssue::Expansion(stop),
         )))
@@ -317,7 +317,7 @@ pub(super) fn build(
         let terminal = match question.target {
             Some(target) => {
                 let readings = system
-                    .state_predicates(&state, &[(target, binding)], scope.item.ctx_mut())
+                    .state_predicates(&state, &[(target, binding)], scope.exec)
                     .map_err(|stop| match poll_item(scope.item) {
                         Err(error) => error,
                         Ok(()) => ProbabilityDocumentError::Build(Box::new(

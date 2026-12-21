@@ -18,10 +18,10 @@ fn offer_infinity(world: &World) -> Value {
     let cancel = Cancel::new();
     let input = request(world, CLAIM);
     let root = crate::route::TestRoot::new();
-    let mut item = super::bounded_monitor_profile::fixture_item(&root, &input.limits);
+    let item = super::bounded_monitor_profile::fixture_item(&root, &input.limits);
     let ProbBuild::Built(product) = build_product(
         input,
-        &mut item,
+        &item,
         &cancel,
         crate::prob_world::native_operations::NativeProbabilityOperations,
     )

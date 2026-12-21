@@ -49,11 +49,11 @@ fn read(
     )
     .unwrap();
     let root = crate::route::TestRoot::with_cancel(cancel);
-    let mut item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(
+    let item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(
         root.exec(),
         limits.max_state_edge_visits,
     );
-    acyclic_model_graph_with_identity(&system, limits, cancel, &mut item, identity)
+    acyclic_model_graph_with_identity(&system, limits, cancel, &item, identity)
 }
 
 #[trace("FR-1051-AC-26")]
@@ -68,22 +68,22 @@ fn a_terminating_subject_reads_acyclic_and_a_self_loop_cyclic() {
     .unwrap();
     let root = crate::route::TestRoot::with_cancel(&cancel);
     let limits = ExactProbLimits::default();
-    let mut item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(
+    let item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(
         root.exec(),
         limits.max_state_edge_visits,
     );
-    assert!(acyclic_model_graph(&system, &limits, &cancel, &mut item).unwrap());
+    assert!(acyclic_model_graph(&system, &limits, &cancel, &item).unwrap());
     let world = health();
     let system = ModelSystem::new(
         world.subject().simulation,
         &mut crate::route::TestRoot::new().exec(),
     )
     .unwrap();
-    let mut item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(
+    let item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(
         root.exec(),
         limits.max_state_edge_visits,
     );
-    assert!(!acyclic_model_graph(&system, &limits, &cancel, &mut item).unwrap());
+    assert!(!acyclic_model_graph(&system, &limits, &cancel, &item).unwrap());
 }
 
 #[trace("FR-1051-AC-26")]
@@ -99,11 +99,11 @@ fn the_state_and_edge_ceilings_stop_at_the_hand_counted_graph() {
     let root = crate::route::TestRoot::with_cancel(&cancel);
     let read = |states, edges| {
         let limits = limits(states, edges);
-        let mut item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(
+        let item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(
             root.exec(),
             limits.max_state_edge_visits,
         );
-        acyclic_model_graph(&system, &limits, &cancel, &mut item)
+        acyclic_model_graph(&system, &limits, &cancel, &item)
     };
     assert!(read(LINK_STATES, LINK_EDGES).unwrap());
     assert!(
