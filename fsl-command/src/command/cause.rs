@@ -6,6 +6,54 @@ use fsl_foundation::Code;
 use fsl_replay::OutcomeLocus;
 use ix_trace_rs::implements;
 
+pub(super) fn i2_read_stop_record(
+    refusal: &fsl_replay::spine::RunRefusal,
+) -> Option<&fsl_foundation::stop_record::StopRecord> {
+    match refusal {
+        fsl_replay::spine::RunRefusal::Stopped(record)
+            if record.setting == Some("i2.read_storage_bytes") =>
+        {
+            Some(record)
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn i2_read_stop_details(
+    refusal: &fsl_replay::spine::RunRefusal,
+) -> Option<serde_json::Map<String, serde_json::Value>> {
+    use filament_exact::Needed;
+    use fsl_foundation::stop_record::StopUnit;
+
+    let record = i2_read_stop_record(refusal)?;
+    let mut fields = serde_json::Map::from_iter([(
+        "kind".to_owned(),
+        serde_json::Value::String("input-bytes-exceeded".to_owned()),
+    )]);
+    if let Some(setting) = record.setting {
+        fields.insert(
+            "setting".to_owned(),
+            serde_json::Value::String(setting.to_owned()),
+        );
+    }
+    if let Some(bound) = record.bound {
+        fields.insert(
+            "bound".to_owned(),
+            serde_json::Value::String(bound.to_string()),
+        );
+    }
+    if let Some(needed) = record.needed {
+        if needed.unit == StopUnit::Bytes {
+            let actual = match needed.amount {
+                Needed::Exact(amount) | Needed::AtLeast(amount) => amount.to_string(),
+                Needed::Unrepresentable => "unrepresentable".to_owned(),
+            };
+            fields.insert("actual".to_owned(), serde_json::Value::String(actual));
+        }
+    }
+    Some(fields)
+}
+
 #[implements("FR-1012-AC-19")]
 pub(super) fn plan_predicate_catalog(
     original: &fsl_eval::simulation::model::SharedClauseOutcome,
@@ -242,6 +290,9 @@ impl RunCause {
             Self::CallSite(refusal) => refusal.code(),
             Self::ExtensionCatalog(_) => Code::InvalidPackage,
             Self::UnknownExtensionCapability(_) => Code::UnknownRequiredFeature,
+            Self::SpineRun(refusal) if i2_read_stop_record(refusal).is_some() => {
+                Code::StageLimitExceeded
+            }
             Self::SpineRun(refusal) => refusal.code(),
             Self::CancelledCallRequirements(retained) => retained.refusal.code(),
             Self::UnknownRequirementClaim { .. } => Code::MissingDeclaration,
@@ -347,6 +398,9 @@ impl RunCause {
                 }
                 _ => self.code().category(),
             },
+            Self::SpineRun(refusal) if i2_read_stop_record(refusal).is_some() => {
+                Code::StageLimitExceeded.category()
+            }
             Self::SpineRun(refusal) => refusal.category(),
             Self::CancelledCallRequirements(retained) => retained.category,
             // FSpec FR-805-AC-13: a reader limit the request may raise refuses.

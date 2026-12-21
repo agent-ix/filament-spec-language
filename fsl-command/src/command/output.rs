@@ -869,7 +869,13 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 observation: refusal.observation.as_deref(),
             },
         ),
-        RunCause::SpineRun(refusal) => compile::run_failure_details(refusal),
+        RunCause::SpineRun(refusal) => match super::cause::i2_read_stop_details(refusal) {
+            Some(details) => (
+                types::Stage::PackageRead,
+                types::Details::Object(details),
+            ),
+            None => compile::run_failure_details(refusal),
+        },
         RunCause::CancelledCallRequirements(retained) => {
             compile::run_failure_details(&retained.refusal)
         }
@@ -932,6 +938,11 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             }
             RunCause::SpineRun(refusal) if refusal.cancel_cause().is_some() => {
                 refusal.execution_cause()
+            }
+            RunCause::SpineRun(refusal)
+                if super::cause::i2_read_stop_record(refusal).is_some() =>
+            {
+                Some("input-bytes-exceeded")
             }
             RunCause::CancelledCallRequirements(retained) => retained.refusal.execution_cause(),
             RunCause::SpineRun(refusal) => match refusal.as_ref() {

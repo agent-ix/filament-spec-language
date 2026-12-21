@@ -622,15 +622,22 @@ fn compile_and_map<'a>(
             .map_err(admission_cause)?;
             super::handoff::supply_extension_definitions(&mut evidence, definition_catalog)
                 .map_err(super::handoff::AdmissionFailure::for_run)?;
+            let import_limits = overrides.spine_limits().imports;
+            let read_storage = filament_exact::StorageBudget::new(
+                filament_exact::StorageClass::Builder,
+                import_limits.read_storage_bytes,
+            );
             let admitted = fsl_package::admit_checked_package_with_catalog(
                 emitted.package().bytes(),
                 &evidence,
                 definition_catalog,
-                overrides.spine_limits().imports,
+                import_limits,
                 intake.bounds(),
-                intake.storage(),
+                &read_storage,
             )
-            .map_err(admission_cause)?;
+            .map_err(|refusal| {
+                admission_cause_with_read_storage(refusal, intake.bounds(), &read_storage)
+            })?;
             let selection = MapSelection::new(
                 request.target,
                 &request.obligations,
@@ -941,6 +948,28 @@ fn admission_cause(refusal: fsl_package::PackageAdmissionRefusal) -> RunCause {
         pointer,
         message,
     }
+}
+
+/// Preserve a strict package reader's stop with the storage owner that bounded
+/// that read; other admission outcomes retain their existing mapping.
+fn admission_cause_with_read_storage(
+    refusal: fsl_package::PackageAdmissionRefusal,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> RunCause {
+    if let Some(fsl_package::PackageAdmissionReaderFailure::Stopped(stop)) =
+        refusal.reader_failure.as_deref()
+    {
+        if matches!(
+            stop,
+            filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::WorkspaceLimit { .. }
+            )
+        ) {
+            return super::package_read_stop_cause(stop.clone(), bounds, storage.clone());
+        }
+    }
+    admission_cause(refusal)
 }
 
 #[cfg(test)]

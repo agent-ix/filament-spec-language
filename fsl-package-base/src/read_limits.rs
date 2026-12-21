@@ -198,8 +198,9 @@ impl V2ReadLimits {
         self
     }
 
-    /// The ceilings IR's reader receives: every field passed through
-    /// unchanged.
+    /// The structural ceilings IR's reader receives, passed through
+    /// unchanged. `CheckedPackageReadLimits` has no storage field; the strict
+    /// read's storage ceiling is enforced by the caller's `StorageBudget`.
     #[must_use]
     pub fn for_ir(self) -> CheckedPackageReadLimits {
         CheckedPackageReadLimits {

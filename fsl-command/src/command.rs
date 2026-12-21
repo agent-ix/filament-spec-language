@@ -2377,7 +2377,19 @@ impl RunError {
                 self.category(),
             )
             .with_diagnostics(vec![OutcomeDiagnostic::from_call_site_refusal(refusal)]),
-            RunCause::SpineRun(refusal) => OutcomeDocument::from_run_refusal(operation, refusal),
+            RunCause::SpineRun(refusal) => match cause::i2_read_stop_details(refusal) {
+                Some(details) => OutcomeDocument::new(operation, None, self.category())
+                    .with_diagnostics(vec![
+                        OutcomeDiagnostic::new(
+                            Some("input-bytes-exceeded"),
+                            Code::StageLimitExceeded.as_str(),
+                            None,
+                            self.to_string(),
+                        )
+                        .with_details(Some(details)),
+                    ]),
+                None => OutcomeDocument::from_run_refusal(operation, refusal),
+            },
             RunCause::CancelledCallRequirements(retained) => {
                 OutcomeDocument::from_run_refusal(operation, &retained.refusal)
                     .with_requirement_items(
@@ -2991,6 +3003,20 @@ fn outcome_locus(locus: &fsl_foundation::diagnostic::Locus) -> Result<fsl_replay
 /// The run's stop for the portable `record` a lower layer already built.
 pub(super) fn stopped(record: Box<fsl_foundation::stop_record::StopRecord>) -> RunCause {
     RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Stopped(record)))
+}
+
+/// Preserve a strict package reader's native stop as the portable record for
+/// the caller-owned I2 read-storage bound.
+pub(super) fn package_read_stop_cause(
+    stop: filament_exact::Stop,
+    bounds: &filament_exact::Bounds,
+    storage: filament_exact::StorageBudget,
+) -> RunCause {
+    let exec = fsl_foundation::exec::Exec::route_root(
+        bounds,
+        fsl_foundation::exec::StorageOwner::new(storage, "i2.read_storage_bytes"),
+    );
+    stop_cause(stop, |stop| exec.stop_record(stop))
 }
 
 /// [`stop_cause`] with the portable record of `ctx`, the route's evaluator
