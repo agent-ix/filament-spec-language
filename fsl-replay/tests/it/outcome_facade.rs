@@ -71,6 +71,60 @@ fn plugin_proof_keeps_the_trusted_certification() {
     assert_eq!(written["items"][0]["certification"], "trusted");
 }
 
+#[trace("TC-3300", "FR-286-AC-42")]
+#[test]
+fn strict_package_read_stop_uses_the_closed_common_record_schema() {
+    use serde_json::{json, Value};
+
+    let schema: Value = serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_1)
+        .expect("published outcome schema JSON");
+    let validator = jsonschema::JSONSchema::options()
+        .with_draft(jsonschema::Draft::Draft202012)
+        .compile(&schema)
+        .expect("published outcome schema compiles");
+
+    let wire = json!({
+        "format": "filament-outcome/1", "operation": "export",
+        "last_stage": null, "category": "incomplete", "items": [],
+        "diagnostics": [{
+            "cause": "storage-limit", "code": "stage_limit_exceeded",
+            "details": {"stop": {
+                "cause": "storage-limit", "setting": "i2.read_storage_bytes",
+                "bound": "31", "needed": {"kind": "exact", "amount": "32", "unit": "bytes"},
+                "location": "/semantic_graph/nodes/0", "call_stack": null, "position": null
+            }},
+            "locus": null, "message": "strict package read storage exhausted"
+        }],
+        "artifacts": [], "result": null
+    });
+    assert!(validator.is_valid(&wire), "{wire}");
+    let mut lower_bound = wire.clone();
+    lower_bound["diagnostics"][0]["details"]["stop"]["needed"]["kind"] = json!("at-least");
+    assert!(validator.is_valid(&lower_bound));
+    let mut unrepresentable = wire.clone();
+    unrepresentable["diagnostics"][0]["details"]["stop"]["needed"] =
+        json!({"kind": "unrepresentable", "amount": null, "unit": "bytes"});
+    assert!(validator.is_valid(&unrepresentable));
+
+    for (pointer, value) in [
+        ("/diagnostics/0/details/bound", json!("31")),
+        ("/diagnostics/0/details/stop/foreign", json!(true)),
+        ("/diagnostics/0/details/stop/needed/amount", Value::Null),
+        ("/diagnostics/0/details/stop/needed/unit", json!("work")),
+        ("/diagnostics/0/details/stop/location", json!("invalid-pointer")),
+    ] {
+        let mut malformed = wire.clone();
+        let (parent, member) = pointer.rsplit_once('/').expect("member pointer");
+        malformed
+            .pointer_mut(parent)
+            .expect("parent exists")
+            .as_object_mut()
+            .expect("parent is an object")
+            .insert(member.to_owned(), value);
+        assert!(!validator.is_valid(&malformed), "{pointer}: {malformed}");
+    }
+}
+
 // ---- QSL-2063: determinism of the outcome document and order-free folds -----
 
 /// QSL-2063. A call request is a function with no parameters whose body folds a

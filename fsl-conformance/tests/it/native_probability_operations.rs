@@ -19,10 +19,18 @@ use ix_trace_rs::implements;
 pub(crate) struct NativeProbabilityOperations;
 
 impl ProbabilityOperations for NativeProbabilityOperations {
-    type Admission<'a> = NativeProbabilityAdmission<'a>;
+    type Admission<'borrow, 'ctx> = NativeProbabilityAdmission<'borrow, 'ctx>
+    where
+        'ctx: 'borrow;
 
     #[implements("FR-204-AC-45")]
-    fn admission<'a>(&self, item: &'a ItemExec<'a>) -> Self::Admission<'a> {
+    fn admission<'borrow, 'ctx>(
+        &self,
+        item: &'borrow mut ItemExec<'ctx>,
+    ) -> Self::Admission<'borrow, 'ctx>
+    where
+        'ctx: 'borrow,
+    {
         NativeProbabilityAdmission {
             item,
             leases: Vec::new(),
@@ -31,13 +39,13 @@ impl ProbabilityOperations for NativeProbabilityOperations {
     }
 }
 
-pub(crate) struct NativeProbabilityAdmission<'a> {
-    item: &'a ItemExec<'a>,
+pub(crate) struct NativeProbabilityAdmission<'borrow, 'ctx> {
+    item: &'borrow mut ItemExec<'ctx>,
     leases: Vec<StorageLease>,
     stopped: Option<ProbabilityDocumentError>,
 }
 
-impl NativeProbabilityAdmission<'_> {
+impl<'borrow, 'ctx> NativeProbabilityAdmission<'borrow, 'ctx> {
     fn deny(&mut self, error: ProbabilityDocumentError) -> FundingDenied {
         self.stopped.get_or_insert(error);
         FundingDenied
@@ -142,12 +150,16 @@ fn key_refusal(item: &ItemExec<'_>, error: ModelKeyError) -> ProbabilityDocument
     }
 }
 
-impl<'a> ProbabilityFunding<'a> for NativeProbabilityAdmission<'a> {
-    fn item(&self) -> &'a ItemExec<'a> {
+impl<'borrow, 'ctx> ProbabilityFunding<'ctx> for NativeProbabilityAdmission<'borrow, 'ctx> {
+    fn item(&self) -> &ItemExec<'ctx> {
         self.item
     }
 
-    fn cancel(&self) -> &'a Cancel {
+    fn item_mut(&mut self) -> &mut ItemExec<'ctx> {
+        self.item
+    }
+
+    fn cancel(&self) -> &'ctx Cancel {
         self.item.cancel()
     }
 
@@ -278,7 +290,7 @@ impl<'a> ProbabilityFunding<'a> for NativeProbabilityAdmission<'a> {
     }
 }
 
-impl<'a> FundedProbability<'a> for NativeProbabilityAdmission<'a> {
+impl<'borrow, 'ctx> FundedProbability<'ctx> for NativeProbabilityAdmission<'borrow, 'ctx> {
     fn encode_identity(
         &mut self,
         value: &impl filament_canonical::Encode,

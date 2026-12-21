@@ -65,22 +65,23 @@ fn reward_admission_preserves_the_identity_limit_separate_from_document_limits()
         &mut crate::route::TestRoot::new().exec(),
     )
     .unwrap();
-    let root = TestRoot::new();
-    let item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(root.exec(), u64::MAX);
+    let cancel = Cancel::new();
+    let root = TestRoot::with_cancel(&cancel);
+    let mut item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(root.exec(), u64::MAX);
     admit_expected_reward_subject(
         &system,
         world.claim("Growth"),
         limits(),
-        &Cancel::new(),
-        &item,
+        &cancel,
+        &mut item,
     )
     .unwrap();
     let error = admit_expected_reward_subject_with_identity(
         &system,
         world.claim("Growth"),
         limits(),
-        &Cancel::new(),
-        &item,
+        &cancel,
+        &mut item,
         IdentityLimits { input_bytes: 0 },
     )
     .unwrap_err();
@@ -175,14 +176,15 @@ fn producer_bounds_larger_candidate_keys_after_a_small_initial_key() {
         let mut request = world.request("Growth", fsl_replay::ModelCheckLimits::default());
         request.limits.document.storage_bytes = limits().storage_bytes;
         let bounds = ItemBounds::new(&request.limits, &cancel);
-        let exec = bounds.exec();
+        let mut exec = bounds.exec();
+        let exec_cancel = exec.cancel();
         let result = build_product_with_key_budget(
             request,
             IdentityLimits {
                 input_bytes: initial_bytes,
             },
-            &exec,
-            &cancel,
+            &mut exec,
+            exec_cancel,
             crate::prob_world::native_operations::NativeProbabilityOperations,
         );
         let Err(BudgetedProductError::Key(error)) = result else {
@@ -199,12 +201,13 @@ fn producer_bounds_larger_candidate_keys_after_a_small_initial_key() {
         assert!(exceeded.actual() > u128::from(initial_bytes));
         let mut request = world.request("Growth", fsl_replay::ModelCheckLimits::default());
         request.limits.document.storage_bytes = limits().storage_bytes;
-        let control_exec = bounds.exec();
+        let mut control_exec = bounds.exec();
+        let exec_cancel = control_exec.cancel();
         let control = build_product_with_key_budget(
             request,
             IdentityLimits::default(),
-            &control_exec,
-            &cancel,
+            &mut control_exec,
+            exec_cancel,
             crate::prob_world::native_operations::NativeProbabilityOperations,
         )
         .unwrap();

@@ -201,28 +201,22 @@ fn constraint_request_key_truth_and_invalid_selections_are_typed() {
         !package_bytes.is_empty(),
         "the compiled request has package bytes"
     );
-    let package: Value = serde_json::from_slice(&package_bytes).expect("the package is JSON");
-    let nodes = package["semantic_graph"]["nodes"]
-        .as_array()
-        .expect("the package emits semantic nodes");
-    let wide_key = nodes
-        .iter()
-        .find(|node| {
-            node["node_tag"] == "state"
-                && node["semantic_form"] == "state_clause"
-                && node["body"]["operation"]["member"]["clause"] == "invariant"
-        })
-        .expect("Wide emits an invariant state-clause node")["node_id"]
-        .clone();
-    let low_key = nodes
-        .iter()
-        .find(|node| {
-            node["node_tag"] == "state"
-                && node["semantic_form"] == "state_clause"
-                && node["body"]["operation"]["member"]["clause"] == "constraint"
-        })
-        .expect("Low emits a constraint state-clause node")["node_id"]
-        .clone();
+    let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF))
+        .expect("the producer handoff recompiles");
+    let checked = compiled.checked().checked();
+    let node_key = |name| {
+        let clause = checked
+            .state_clause(name)
+            .unwrap_or_else(|| panic!("{name} is a checked state clause"));
+        fsl_foundation::node_wire::node_key_to_json(
+            clause.identity(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .unwrap_or_else(|stop| panic!("{name}'s canonical node key fits fixture bounds: {stop:?}"))
+    };
+    let wide_key = node_key("Wide");
+    let low_key = node_key("Low");
     let package_path = ws.write(
         "analyze-package.json",
         json!({"format": "native-analyze/1", "request": selected})
@@ -302,17 +296,7 @@ fn constraint_request_key_truth_and_invalid_selections_are_typed() {
         if name == "state-constraint-invariant-key" {
             assert_eq!(
                 diagnostic_name,
-                &json!({
-                    "ordinal": 0,
-                    "package": "analyze-unit",
-                    "path": [
-                        "state",
-                        "state_clause",
-                        "invariant",
-                        {"node": 8},
-                        {"node": 23}
-                    ]
-                }),
+                &wide_key,
                 "the refusal names the canonical node key for Wide: {invalid}"
             );
         } else {

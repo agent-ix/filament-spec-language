@@ -1322,15 +1322,19 @@ pub(super) fn run_bytes(
                 )
             })?;
     let definition_catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
+    let read = super::package_read_exec(intake.bounds(), read_limits);
     let admitted = fsl_package::admit_checked_package_with_catalog(
         compiled.emitted.package().bytes(),
         &evidence,
         &definition_catalog,
         read_limits,
-        intake.bounds(),
-        intake.storage(),
+        read.bounds(),
+        read.storage().budget(),
     )
     .map_err(|failure| {
+        if let Some(stopped) = super::package_read_stopped(&failure, &read) {
+            return stopped;
+        }
         if let Some(fsl_package::PackageAdmissionReaderFailure::Stopped(stop)) =
             failure.reader_failure.as_deref()
         {

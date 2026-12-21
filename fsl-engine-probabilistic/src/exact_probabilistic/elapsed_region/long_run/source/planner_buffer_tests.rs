@@ -4,7 +4,7 @@
 use super::*;
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::route::ProbabilityOperations;
-type Admission<'a, O> = <O as ProbabilityOperations>::Admission<'a>;
+type Admission<'a, O> = <O as ProbabilityOperations>::Admission<'a, 'static>;
 use crate::exact_probabilistic::elapsed_region::scenario_support::{
     limited, stop_cause, storage_bound, storage_needed,
 };

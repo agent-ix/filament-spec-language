@@ -27,7 +27,7 @@ fn private_history_and_maybe_history_source_keeps_format_identity() {
         &DependencyInput::default(),
         SpineLimits::default(),
     )
-    .expect("the original history member fixture emits");
+    .unwrap_or_else(|failure| std::panic::panic_any(failure));
 }
 
 /// Count authored comparisons retained on an invariant's own level.

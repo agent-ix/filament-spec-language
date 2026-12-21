@@ -117,19 +117,19 @@ struct Golden<'a> {
 }
 fn check_pair(world: &World, predicate: &[bool], name: &str, golden: Golden<'_>) -> Vec<u8> {
     let root = crate::route::TestRoot::new();
-    let exec = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(
+    let mut exec = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(
         root.exec(),
         fsl_replay::ExactProbLimits::default().max_state_edge_visits,
     );
     let system = ModelSystem::new(
         world.subject().simulation,
-        &mut exec.ctx_mut(),
+        exec.ctx_mut(),
     )
     .unwrap();
     let binding = crate::prob_world::fixture_claim_binding(&system, world.claim(name))
         .unwrap()
         .reference;
-    let mut pending = vec![system.try_initial(&mut exec.ctx_mut()).unwrap().remove(0)];
+    let mut pending = vec![system.try_initial(exec.ctx_mut()).unwrap().remove(0)];
     let mut keys = BTreeMap::new();
     let mut schedules = BTreeMap::new();
     while let Some(state) = pending.pop() {
@@ -145,7 +145,7 @@ fn check_pair(world: &World, predicate: &[bool], name: &str, golden: Golden<'_>)
             )
             .unwrap(),
         );
-        for action in system.actions(&state, &mut exec.ctx_mut()).unwrap().unwrap() {
+        for action in system.actions(&state, exec.ctx_mut()).unwrap().unwrap() {
             let operation = action.identity.operation.clone();
             schedules.insert(
                 (at, operation),
