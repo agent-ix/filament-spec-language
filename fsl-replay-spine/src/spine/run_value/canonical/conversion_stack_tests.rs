@@ -2,7 +2,7 @@
 //! Canonical normalization order, bounded prior-body oracle and deep native boundary.
 
 use super::*;
-use filament_exact::{Bounds, Cancel, CancelCause, StorageBudget, StorageClass, ValueLimits};
+use filament_exact::{Bounds, Cancel, CancelCause, StorageBudget, StorageClass};
 use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
 use ix_trace_rs::trace;
 use std::sync::Mutex;
