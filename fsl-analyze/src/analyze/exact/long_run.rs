@@ -73,6 +73,7 @@ pub(super) fn run(
     let limits = request.limits;
     let subject = SubjectLimits {
         expansion: simulation.limits.expansion,
+        meter: exec.bounds().limits(),
     };
     let system = match admit_in_scope(simulation.clone(), exec, cancel) {
         Ok(system) => system,
@@ -82,9 +83,15 @@ pub(super) fn run(
         Ok(item) => item,
         Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim), exec),
     };
-    let binding = match claim_binding(&system, claim) {
+    let binding = match claim_binding(&system, claim, exec) {
         Ok(binding) => binding,
-        Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim), exec),
+        Err(crate::analyze::exact::claim_subject::ClaimSubjectError::Graph(error)) => {
+            return graph_failure_at_claim(error, &limits, subject, Some(claim), exec)
+        }
+        Err(crate::analyze::exact::claim_subject::ClaimSubjectError::Stopped(record)) => {
+            return stopped(&record)
+        }
+        Err(crate::analyze::exact::claim_subject::ClaimSubjectError::Kernel(_)) => return broken(),
     };
     let io = ProbabilityDocumentIoLimits {
         bytes: limits.document.bytes,
@@ -96,6 +103,7 @@ pub(super) fn run(
         states: limits.model.limits.max_states,
         edges: limits.model.limits.max_transitions,
         scalar_bits: limits.max_rational_bits,
+        state_edge_visits: limits.max_state_edge_visits,
     };
     let claims = probabilistic.claims();
     // The delay-weighted workload and the every-scheduler weighted form over a
@@ -129,7 +137,7 @@ pub(super) fn run(
                 exec,
                 accounting,
             ),
-            Ok((ProbBuild::Partial { .. }, _)) => max_states_limit(&limits, subject),
+            Ok((ProbBuild::Partial { .. }, _)) => max_states_limit(&limits, subject, exec),
             // A timed walk that reaches no undefined read is refused as the
             // long-run form's shape: the form is not yet decided here.
             Ok((ProbBuild::Built(_), _))
@@ -151,7 +159,7 @@ pub(super) fn run(
             candidate::NativeProbabilityOperations,
         ) {
             Ok((ProbBuild::Built(product), _)) => product,
-            Ok((ProbBuild::Partial { .. }, _)) => return max_states_limit(&limits, subject),
+            Ok((ProbBuild::Partial { .. }, _)) => return max_states_limit(&limits, subject, exec),
             Ok((ProbBuild::ActivationFrontier { .. }, _)) => return not_yet(NOT_YET),
             Ok((ProbBuild::Undefined(path), monitor)) => {
                 return undefined::run(
@@ -203,7 +211,7 @@ pub(super) fn run(
                         );
                     }
                     Ok((ProbBuild::Partial { .. }, _)) => {
-                        return max_states_limit(&limits, subject);
+                        return max_states_limit(&limits, subject, exec);
                     }
                     Ok((ProbBuild::ActivationFrontier { .. }, _)) => return not_yet(NOT_YET),
                     Ok((ProbBuild::Built(_), _)) => return broken(),
@@ -233,7 +241,13 @@ pub(super) fn run(
     }
     if let Some(weight) = weight {
         let rewards = product.edges.iter().map(|edge| edge.rewards.as_slice());
-        if let Err(error) = admit_weights(rewards, weight, document_limits, &mut candidate, exec) {
+        if let Err(error) = admit_weights(
+            rewards,
+            weight,
+            document_limits,
+            &mut candidate,
+            &exec.ctx(),
+        ) {
             return document_failure(error, subject, exec);
         }
     }
@@ -410,7 +424,7 @@ pub(super) fn run(
             Ok(subsystem) => subsystem,
             Err(error) => return document_failure(error, subject, exec),
         };
-        let initial_state = match super::model_initial_state(&system, &product, *initial, exec) {
+        let initial_state = match super::model_initial_state(&system, &product, initial, exec) {
             Ok(Some(initial)) => initial,
             Ok(None) => return broken(),
             Err(stop) => {
@@ -805,7 +819,7 @@ fn every_scheduler(
         }
         // A deterministic witness counts only when its induced chain is fair;
         // the fair extremum need not be attained by one (FR-411).
-        match deterministic_policy_is_fair(product, &policy, initial) {
+        match deterministic_policy_is_fair(product, &policy, initial, exec) {
             Ok(true) => {}
             Ok(false) => return not_yet(NOT_YET),
             Err(_) => return super::broken(),
@@ -826,7 +840,9 @@ fn every_scheduler(
     };
     let comparison = match super::arithmetic::compare(exec, induced, threshold) {
         Ok(comparison) => comparison,
-        Err(crate::exact_probabilistic::Fail::Stopped(record)) => return stopped(&record),
+        Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
+            return stopped(UnboundedError::Stopped(record.into()))
+        }
         Err(crate::exact_probabilistic::Fail::Kernel(_)) => return broken(),
     };
     let refutes = match bound {
@@ -935,10 +951,16 @@ fn every_scheduler(
         let Ok(schedule) = fsl_replay::Schedule::of(system, identity) else {
             return not_yet(NOT_YET);
         };
-        let owned_identity = match exec.kernel(identity.checked_copy(exec.bounds(), exec.storage())) {
+        let owned_identity = match system.clone_scheduled_identity_within(
+            identity,
+            system.identity_limits(),
+            exec.bounds(),
+            exec.storage(),
+        ) {
             Ok(identity) => identity,
-            Err(crate::exact_probabilistic::Fail::Stopped(record)) => return stopped(&record),
-            Err(crate::exact_probabilistic::Fail::Kernel(_)) => return broken(),
+            Err(error) => {
+                return document_failure(candidate::key_refusal(&exec.ctx(), error), subject, exec)
+            }
         };
         spelled.push((
             fsl_eval::simulation::StateKey::from_canonical_bytes(key.as_bytes().to_vec()),
@@ -1058,16 +1080,22 @@ fn worst_initial_value<'a>(
             continue;
         };
         let ordering = match (previous, candidate.1) {
-            (crate::exact_probabilistic::ExtRational::Finite(left),
-             crate::exact_probabilistic::ExtRational::Finite(right)) => {
-                super::arithmetic::compare(exec, left, right)?
-            }
-            (crate::exact_probabilistic::ExtRational::Finite(_),
-             crate::exact_probabilistic::ExtRational::PlusInfinity) => std::cmp::Ordering::Less,
-            (crate::exact_probabilistic::ExtRational::PlusInfinity,
-             crate::exact_probabilistic::ExtRational::Finite(_)) => std::cmp::Ordering::Greater,
-            (crate::exact_probabilistic::ExtRational::PlusInfinity,
-             crate::exact_probabilistic::ExtRational::PlusInfinity) => std::cmp::Ordering::Equal,
+            (
+                crate::exact_probabilistic::ExtRational::Finite(left),
+                crate::exact_probabilistic::ExtRational::Finite(right),
+            ) => super::arithmetic::compare(exec, left, right)?,
+            (
+                crate::exact_probabilistic::ExtRational::Finite(_),
+                crate::exact_probabilistic::ExtRational::PlusInfinity,
+            ) => std::cmp::Ordering::Less,
+            (
+                crate::exact_probabilistic::ExtRational::PlusInfinity,
+                crate::exact_probabilistic::ExtRational::Finite(_),
+            ) => std::cmp::Ordering::Greater,
+            (
+                crate::exact_probabilistic::ExtRational::PlusInfinity,
+                crate::exact_probabilistic::ExtRational::PlusInfinity,
+            ) => std::cmp::Ordering::Equal,
         };
         let replace = match bound {
             filament_checked::model::probabilistic::Bound::AtLeast(_) => {
@@ -1270,10 +1298,20 @@ fn fair_randomized_refutation(
                 Ok(schedule) => schedule,
                 Err(_) => return super::broken(),
             };
-            let identity = match exec.kernel(identity.checked_copy(exec.bounds(), exec.storage())) {
+            let identity = match system.clone_scheduled_identity_within(
+                &identity,
+                system.identity_limits(),
+                exec.bounds(),
+                exec.storage(),
+            ) {
                 Ok(identity) => identity,
-                Err(crate::exact_probabilistic::Fail::Stopped(record)) => return stopped(&record),
-                Err(crate::exact_probabilistic::Fail::Kernel(_)) => return broken(),
+                Err(error) => {
+                    return document_failure(
+                        candidate::key_refusal(&exec.ctx(), error),
+                        subject,
+                        exec,
+                    )
+                }
             };
             spelled.push((spelled_key.clone(), identity));
             let probability = match super::arithmetic::owned_copy(exec, &probability) {
@@ -1291,7 +1329,7 @@ fn fair_randomized_refutation(
         scheduler.push((state_key, choice));
     }
     scheduler.sort_by(|left, right| left.0.cmp(&right.0));
-    let initial_model = match system.try_initial(exec) {
+    let initial_model = match system.try_initial(&mut exec.ctx_mut()) {
         Ok(initials) => initials,
         Err(stop) => {
             return EngineReport::Refused(crate::analyze::items::native_construction(stop))

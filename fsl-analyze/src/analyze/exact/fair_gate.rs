@@ -144,7 +144,15 @@ pub(super) fn admit<'a>(
                     let [post] = draw.posts.as_slice() else {
                         return Err(premise());
                     };
-                    law.push((*post, draw.probability.clone()));
+                    let probability =
+                        super::arithmetic::copy(exec, &draw.probability).map_err(|fail| {
+                            Box::new(document_failure(
+                                candidate::arithmetic_error(fail),
+                                subject,
+                                exec,
+                            ))
+                        })?;
+                    law.push((*post, probability));
                 }
                 actions.push(law);
             }
