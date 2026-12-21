@@ -1336,7 +1336,7 @@ fn settled(
     subject: SubjectLimits<'_>,
     exec: &ItemExec<'_>,
 ) -> EngineReport {
-    match fsl_replay::settle_exact_prob_build_issue(issue, subject, exec.ctx().route()) {
+    match fsl_replay::settle_exact_prob_build_issue(issue, subject, exec.route()) {
         Ok(record) => EngineReport::Exact(Box::new(ExactReport::Settled(record))),
         Err(issue) => EngineReport::Refused(super::items::native_exact_build_issue(issue)),
     }
@@ -1376,7 +1376,7 @@ fn run_timed<'a>(
     let limits = request.limits;
     let subject = SubjectLimits {
         expansion: simulation.limits.expansion,
-        meter: exec.ctx().bounds().limits(),
+        meter: exec.bounds().limits(),
     };
     let window = crate::exact_probabilistic::is_window_claim(claim);
     let mean = crate::exact_probabilistic::is_window_mean(claim);
@@ -2756,7 +2756,7 @@ fn run_timed_mean<'a>(
     let policy_budget = Budget::from_settings(&limits, cancel);
     let subject = SubjectLimits {
         expansion: simulation.limits.expansion,
-        meter: exec.ctx().bounds().limits(),
+        meter: exec.bounds().limits(),
     };
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits);
     let system = match ModelSystem::new(simulation.clone(), &mut exec.ctx_mut()) {
@@ -3338,7 +3338,7 @@ fn region_not_built<'i>(
     let simulation = request.subject.simulation.clone();
     let subject = SubjectLimits {
         expansion: simulation.limits.expansion,
-        meter: exec.ctx().bounds().limits(),
+        meter: exec.bounds().limits(),
     };
     let Ok(system) = ModelSystem::new(simulation, &mut exec.ctx_mut()) else {
         return Ok(None);
@@ -3473,7 +3473,7 @@ fn run_accounted(
         report,
         index,
         BackendId::new(en5::BACKEND_ID),
-        exec.ctx().route(),
+        exec.route(),
     );
     accounting::stopped(&mut accounting, &report);
     report.with_accounting(accounting)
@@ -3582,7 +3582,7 @@ fn run<'item>(
             }
             let subject = SubjectLimits {
                 expansion: request.subject.simulation.limits.expansion,
-                meter: exec.ctx().bounds().limits(),
+                meter: exec.bounds().limits(),
             };
             let retry = ProductRequest {
                 subject: fsl_eval::model_subject::ModelSubject {
@@ -3886,7 +3886,7 @@ impl ProductCx<'_> {
     fn subject(&self) -> SubjectLimits<'_> {
         SubjectLimits {
             expansion: self.simulation.limits.expansion,
-            meter: self.exec.ctx().bounds().limits(),
+            meter: self.exec.bounds().limits(),
         }
     }
 }
@@ -6443,7 +6443,7 @@ fn document_failure(
             exec,
         ),
         ProbabilityDocumentError::Stopped(record) => stopped(&record),
-        ProbabilityDocumentError::Kernel(stop) => match exec.ctx().route().stop_record(*stop) {
+        ProbabilityDocumentError::Kernel(stop) => match exec.route().stop_record(*stop) {
             Ok(record) => stopped(&record),
             Err(_) => broken(),
         },
@@ -6487,7 +6487,7 @@ fn document_failure(
         ProbabilityDocumentError::KeyDenied => broken(),
         ProbabilityDocumentError::Build(issue) => settled(*issue, subject, exec),
         ProbabilityDocumentError::BuildOutput { issue, transition } => {
-            match fsl_replay::settle_exact_prob_build_issue(*issue, subject, exec.ctx().route()) {
+            match fsl_replay::settle_exact_prob_build_issue(*issue, subject, exec.route()) {
                 Ok(record) => EngineReport::Exact(Box::new(ExactReport::Settled(
                     record.with_backend_transition(transition),
                 ))),

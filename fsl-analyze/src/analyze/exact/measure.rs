@@ -1106,7 +1106,7 @@ fn refute<'item>(
                         .as_ref()
                         .ok_or(ProbabilityDocumentError::Malformed)?,
                     exec.bounds(),
-                    exec.ctx().builder(),
+                    exec.storage(),
                 )
                 .map_err(ProbabilityDocumentError::from)
         })

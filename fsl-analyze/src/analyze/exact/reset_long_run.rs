@@ -44,7 +44,7 @@ pub(super) fn run<'i>(
     let simulation = request.subject.simulation.clone();
     let subject = SubjectLimits {
         expansion: simulation.limits.expansion,
-        meter: exec.ctx().bounds().limits(),
+        meter: exec.bounds().limits(),
     };
     let limits = request.limits;
     if claim.activation().is_each()
