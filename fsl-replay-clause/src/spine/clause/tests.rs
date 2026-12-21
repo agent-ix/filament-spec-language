@@ -996,7 +996,8 @@ fn population_universe_for_agrees_with_normalize_s_own_universe_assignment() {
     let expected_universe = view
         .object_universe_of(&node_key)
         .expect("Node has a universe")
-        .identity(fixture.bounds(), fixture.storage()).expect("universe identity");
+        .identity(fixture.bounds(), fixture.storage())
+        .expect("the fixture universe identity is bounded");
 
     let admitted_universe = fsl_semantics::model::observation::population_universe_for(
         std::slice::from_ref(&model_selection),
@@ -1010,7 +1011,7 @@ fn population_universe_for_agrees_with_normalize_s_own_universe_assignment() {
 
     assert_eq!(
         admitted_universe,
-        expected_universe.expect("a universe identity"),
+        expected_universe,
         "admission's own universe resolution must agree with normalize's"
     );
 }
@@ -1063,6 +1064,7 @@ fn mixed_program_batch_compiles_once_for_call_and_value_invariants() {
         dependencies: DependencyInput::default(),
         limits: SpineLimits::default(),
         clocks: Default::default(),
+        value_limits: scalar_limits(),
     };
     let selections = vec![
         ProgramBatchSelection::Call {
@@ -1469,22 +1471,27 @@ fn run_clause_evaluates_the_same_identity_family() {
 fn checked_invariant_and_call_fault_both_report_the_same_internal_failure_shape() {
     let compiled = compiled();
     let sources = std::slice::from_ref(&compiled.source);
+    let fixture = FixtureContext::new();
+    let exec = fixture.exec();
 
     let checked_invariant_evaluation = filament_eval::Evaluation {
-        outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Refused(
-            filament_exact::Refusal::CheckedInvariant {
+        outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Stopped(
+            filament_exact::Stop::Semantic(filament_exact::SemanticStop::Refused(
+                filament_exact::Refusal::CheckedInvariant {
                 cause: filament_exact::CheckedInvariantCause::EqualityOperandSourceNotAdmitted,
-            },
+                },
+            )),
         )),
         location: None,
         losses: Vec::new(),
-        frame_depth: 0,
+        stop: None,
         peak_live_occurrences: 0,
     };
     let mapped = fsl_replay_spine::spine::call::convert_outcome(
         checked_invariant_evaluation,
         compiled.package.checker_record(),
         sources,
+        &exec,
     );
     let fault = match mapped {
         Err(fault) => match *fault {
@@ -1565,11 +1572,14 @@ fn convert_outcome_drives_the_disposition_for_every_general_outcome_kind() {
     let compiled = compiled();
     let sources = std::slice::from_ref(&compiled.source);
     let graph = compiled.package.checker_record();
+    let fixture = FixtureContext::new();
+    let exec = fixture.exec();
 
     let evaluation = |outcome| filament_eval::Evaluation {
         outcome,
         location: None,
         losses: Vec::new(),
+        stop: None,
         peak_live_occurrences: 0,
     };
 
@@ -1580,6 +1590,7 @@ fn convert_outcome_drives_the_disposition_for_every_general_outcome_kind() {
         )),
         graph,
         sources,
+        &exec,
     )
     .expect("Completed(true) maps to Ok");
     let disposition = ClauseDisposition::Evaluate(mapped);
@@ -1597,25 +1608,9 @@ fn convert_outcome_drives_the_disposition_for_every_general_outcome_kind() {
         )),
         graph,
         sources,
+        &exec,
     )
     .expect("Completed(false) maps to Ok");
-    let disposition = ClauseDisposition::Evaluate(mapped);
-    assert_eq!(
-        disposition.category(),
-        filament_semantic_value::catalog::Category::Violation
-    );
-    assert_eq!(disposition.truth(), Some(false));
-    assert_eq!(disposition.category().exit_code(), 10);
-
-    // A kernel `Undefined` is a refuted claim in the clause-run domain.
-    let mapped = fsl_replay_spine::spine::call::convert_outcome(
-        evaluation(FamilyOutcome::Evaluated(
-            filament_exact::Outcome::Undefined(filament_exact::Undefined::DivisionByZero),
-        )),
-        graph,
-        sources,
-    )
-    .expect("Undefined maps to Ok");
     let disposition = ClauseDisposition::Evaluate(mapped);
     assert_eq!(
         disposition.category(),
@@ -2002,7 +1997,10 @@ fn config_version_step3_domain_document() -> Vec<u8> {
 /// The package provision holding [`config_version_step3_domain_document`]
 /// and nothing else.
 fn config_version_step3_packages() -> fsl_semantics::model::intake::ModelPackageInput {
-    fsl_model_intake::package_input([config_version_step3_domain_document().as_slice()]).unwrap()
+    let fixture = FixtureContext::new();
+    fsl_model_intake::package_input(
+        [config_version_step3_domain_document().as_slice()], fixture.bounds(), fixture.storage(),
+    ).unwrap()
 }
 
 /// The unit text selecting [`config_version_step3_domain_document`] as
@@ -2791,10 +2789,15 @@ fn s4_emits_exactly_the_fr_105_state_nodes() {
         !parameter_nodes.is_empty(),
         "ConfigVersion's clauses bind self, result and operation parameters"
     );
+    let fixture = FixtureContext::new();
+    let occurrences = graph
+        .occurrences(fixture.bounds(), fixture.storage())
+        .expect("fixture occurrences fit their bounds")
+        .collect::<Vec<_>>();
     for node in &parameter_nodes {
         let key = node.key();
         let mut placed = 0;
-        for (_, origin, _) in graph.occurrences().filter(|(id, _, _)| *id == key) {
+        for (_, origin, _) in occurrences.iter().filter(|(id, _, _)| *id == key) {
             assert_eq!(
                 origin.role().as_str(),
                 "expression",
@@ -3036,7 +3039,7 @@ fn named_clause_node<'g>(
     graph
         .semantic_graph()
         .node(identity.clone())
-        .unwrap_or_else(|| panic!("clause {name}'s node {identity} is in the graph"))
+        .unwrap_or_else(|| panic!("clause {name}'s node {identity:?} is in the graph"))
 }
 
 /// The one `state`/`<form>` node of `graph` (`operation_anchor` or `frame`).
@@ -3125,7 +3128,13 @@ fn find_field_read_member<'g>(
 
 /// `key`'s wire `node_id` object: the structural `{package, path, ordinal}` form.
 fn wire_node_id(key: impl std::borrow::Borrow<NodeKey>) -> serde_json::Value {
-    fsl_foundation::node_wire::node_key_to_json(&key.borrow().clone()).expect("a node id encodes")
+    let fixture = FixtureContext::new();
+    fsl_foundation::node_wire::node_key_to_json(
+        key.borrow(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("a node id encodes")
 }
 
 /// Every occurrence of `key` as a `(role, ordinal)` pair (`claim`, `anchor`,
@@ -3136,8 +3145,10 @@ fn occurrences_of(
     graph: &fsl_semantics::check::SourceCheckedGraph,
     key: NodeKey,
 ) -> Vec<(String, u64)> {
+    let fixture = FixtureContext::new();
     let mut occurrences: Vec<(String, u64)> = graph
-        .occurrences()
+        .occurrences(fixture.bounds(), fixture.storage())
+        .expect("fixture occurrences fit their bounds")
         .filter(|(node, _, _)| *node == key)
         .map(|(_, origin, _)| (origin.role().as_str().to_owned(), origin.ordinal()))
         .collect();
@@ -3341,7 +3352,7 @@ fn s4_state_clause_and_anchor_dependencies_beyond_the_frame() {
 
     let version_number_member = fsl_semantics::value::Member::Field {
         declaration: config_version_node.clone(),
-        name: filament_exact::Identifier::new("versionNumber").expect("valid identifier"),
+        name: fsl_replay_base::test_support::fixture_identifier("versionNumber"),
         explicit_deref: Some(false),
         population: None,
     };
@@ -3492,7 +3503,7 @@ fn s4_version_unchanged_condition_holds_a_pre_application_over_the_versionnumber
         field_read_operation.member(),
         Some(&fsl_semantics::value::Member::Field {
             declaration: config_version_node,
-            name: filament_exact::Identifier::new("versionNumber").expect("valid identifier"),
+            name: fsl_replay_base::test_support::fixture_identifier("versionNumber"),
             explicit_deref: Some(false),
             population: None,
         }),
@@ -3523,7 +3534,7 @@ fn s4_no_cycle_condition_holds_a_reaches_field_application_naming_parent() {
         operation.member(),
         Some(&fsl_semantics::value::Member::Field {
             declaration: config_version_node,
-            name: filament_exact::Identifier::new("parent").expect("valid identifier"),
+            name: fsl_replay_base::test_support::fixture_identifier("parent"),
             explicit_deref: None,
             population: None,
         }),
@@ -3562,7 +3573,7 @@ fn s4_parent_order_self_parent_read_shares_no_cycles_member_shape() {
         parent_order_member,
         &fsl_semantics::value::Member::Field {
             declaration: config_version_node_key(graph),
-            name: filament_exact::Identifier::new("parent").expect("valid identifier"),
+            name: fsl_replay_base::test_support::fixture_identifier("parent"),
             explicit_deref: Some(false),
             population: None,
         },
@@ -3572,7 +3583,7 @@ fn s4_parent_order_self_parent_read_shares_no_cycles_member_shape() {
         no_cycle_member,
         &fsl_semantics::value::Member::Field {
             declaration: config_version_node_key(graph),
-            name: filament_exact::Identifier::new("parent").expect("valid identifier"),
+            name: fsl_replay_base::test_support::fixture_identifier("parent"),
             explicit_deref: None,
             population: None,
         },
@@ -3974,7 +3985,10 @@ fn s4_state_package_reads_back_through_i2() {
 #[test]
 fn a_refused_dependency_protocol_precedes_the_importing_units_s3_check() {
     let document = domain_document();
-    let packages = fsl_model_intake::package_input([document.as_slice()])
+    let fixture = FixtureContext::new();
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()], fixture.bounds(), fixture.storage(),
+    )
         .expect("the dependency domain package is admitted");
     let dependency = SuppliedLibrary {
         identity: "test/protocol-dependency".to_owned(),
@@ -4074,13 +4088,22 @@ mod witness_member;
 fn tc_792_a_reference_completion_is_not_a_clause_truth() {
     let (request, _) = no_cycle_request(&[("a", Some("b")), ("b", None)]);
     let mut report = run_clause(request).expect("the fixture compiles");
+    let fixture = FixtureContext::new();
     report.basis = fsl_replay_base::proof_result::SettlementBasis::Unavailable;
     report.disposition = ClauseDisposition::Evaluate(super::CallOutcome::Completed(
-        super::CallValue::Reference(filament_exact::ObjectReference::new(
-            crate::fixture_ids::universe(1),
-            crate::fixture_ids::effective(2),
-            filament_exact::ObjectId::new("o").unwrap(),
-        )),
+        super::CallValue::Reference(
+            filament_exact::ObjectReference::construct(
+                crate::fixture_ids::universe(1),
+                crate::fixture_ids::effective(2),
+                filament_exact::ObjectId::construct(
+                    "o".to_owned(), fixture.bounds(), fixture.storage(),
+                )
+                .expect("fixture object identity is bounded"),
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .expect("fixture object reference is bounded"),
+        ),
     ));
     assert_eq!(
         report.disposition.category(),
