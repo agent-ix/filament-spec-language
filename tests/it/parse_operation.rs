@@ -260,9 +260,9 @@ fn parse_and_format_take_the_two_source_labels() {
 }
 
 /// FR-256-AC-5 (TC-750): `parse` takes its S1 limits as given. The defaults
-/// refuse a 100,000-deep source `stage_limit_exceeded` (exit 22); the limits
-/// raised to fit parse it (exit 0). `s1.work_units` lowered below the
-/// source's need refuses and raised admits it.
+/// refuse a 100,000-deep source `stage_limit_exceeded` (exit 22); limits
+/// raised to fit parse it (exit 0). A low token bound also stops S1 with its
+/// typed token-count limit, while the fixture fits the default bound.
 #[test]
 #[trace("TC-750", "FR-256-AC-5")]
 fn parse_takes_caller_limits_as_given() {
@@ -284,27 +284,24 @@ fn parse_takes_caller_limits_as_given() {
         source_bytes: 10_000_000,
         tokens: 1_000_000,
         nodes: 10_000_000,
-        work_units: 256,
         ..defaults
     };
     let (_, parsed) = parse_with(&identity, "deep.native", text.as_bytes(), raised);
     assert_eq!(parsed.category().exit_code(), 0);
     assert_eq!(document_value(&parsed)["category"], "success");
 
-    for (units, exit) in [(16, 22), (24, 0), (256, 0)] {
+    for (tokens, exit) in [(0, 22), (defaults.tokens, 0)] {
         let limits = SyntaxLimits {
-            work_units: units,
+            tokens,
             ..defaults
         };
         let (_, document) = parse_with(&identity, "unit.native", FIXTURE, limits);
-        assert_eq!(document.category().exit_code(), exit, "{units}");
+        assert_eq!(document.category().exit_code(), exit, "{tokens}");
         if exit == 22 {
             let value = document_value(&document);
-            assert_eq!(value["diagnostics"][0]["cause"], "work-budget-exceeded");
-            assert!(value["diagnostics"][0]["message"]
-                .as_str()
-                .unwrap()
-                .contains("S1 work limit"));
+            assert_eq!(value["category"], "incomplete");
+            assert_eq!(value["last_stage"], "S1");
+            assert_eq!(value["diagnostics"][0]["cause"], "token-count-exceeded");
         }
     }
 }
