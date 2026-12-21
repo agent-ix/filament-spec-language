@@ -157,7 +157,7 @@ fn check_publication(mode: Publication) {
                         calls.set(calls.get() + 1);
                         let output = raw(matches!(mode, Publication::Contradicts));
                         if calls.get() != 1 {
-                            return Ok(output);
+                            return Ok(Ok(output));
                         }
                         assert_eq!(
                             assessment.global().label,
@@ -165,7 +165,7 @@ fn check_publication(mode: Publication) {
                             "the real send before its prerequisite receive: {route}"
                         );
                         match mode {
-                            Publication::Skips | Publication::Contradicts => Ok(output),
+                            Publication::Skips | Publication::Contradicts => Ok(Ok(output)),
                             Publication::Repeats => {
                                 let before = original.0.lock().unwrap().visits();
                                 assert!(check(_ctx), "the actual cut reproduces: {route}");
@@ -178,13 +178,13 @@ fn check_publication(mode: Publication) {
                                     once,
                                     "no repeated work or refund"
                                 );
-                                Ok(output)
+                                Ok(Ok(output))
                             }
-                            Publication::RefusesBefore => Err(RecordingRefusal::new(
+                            Publication::RefusesBefore => Ok(Err(RecordingRefusal::new(
                                 "invalid-value",
                                 "earlier publication refusal",
                                 None,
-                            )),
+                            ))),
                         }
                     });
                 if matches!(mode, Publication::RefusesBefore) {
