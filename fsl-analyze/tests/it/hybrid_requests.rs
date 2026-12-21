@@ -44,8 +44,7 @@ fn copied_hybrid_occurrence(
     let origin = Origin::construct(role, claim.ordinal(), bounds, storage)
         .expect("fixture hybrid origin copies within bounds");
     filament_semantic_value::provenance::OccurrenceKey::new(
-        identity
-            .checked_copy(bounds, storage)
+        fsl_foundation::node_wire::node_key_from_view(identity.view(), bounds, storage)
             .expect("fixture hybrid identity copies within bounds"),
         origin,
     )

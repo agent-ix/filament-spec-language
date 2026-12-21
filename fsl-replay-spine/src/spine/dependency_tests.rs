@@ -14,9 +14,8 @@ use ix_trace_rs::trace;
 use serde_json::Value;
 
 use super::{
-    compose, CompileRefusal, ComposedUnit, ComposeFailure, DependencyInput,
-    DependencyInputRefusal, DependencyLimits, ImportRefusal, SourceHolder, SpineLimits,
-    SpineStage, SuppliedLibrary,
+    compose, CompileRefusal, ComposeFailure, ComposedUnit, DependencyInput, DependencyInputRefusal,
+    DependencyLimits, ImportRefusal, SourceHolder, SpineLimits, SpineStage, SuppliedLibrary,
 };
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -89,11 +88,11 @@ fn compile_as(
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         dependencies,
         SpineLimits::default(),
-    ) {
-        Ok(unit) => Ok(unit),
-        Err(ComposeFailure::Compile(refusal)) => Err(refusal),
-        Err(failure) => panic!("compile fixture failed outside compilation: {failure:?}"),
-    }
+    )
+    .map_err(|failure| match failure {
+        ComposeFailure::Compile(refusal) => refusal,
+        other => panic!("composition stopped before a compile refusal: {other:?}"),
+    })
 }
 
 /// The importing unit `u`: the header, then `body`.
@@ -496,11 +495,11 @@ fn compile_under(
             dependencies,
             ..SpineLimits::default()
         },
-    ) {
-        Ok(unit) => Ok(unit),
-        Err(ComposeFailure::Compile(refusal)) => Err(refusal),
-        Err(failure) => panic!("compile fixture failed outside compilation: {failure:?}"),
-    }
+    )
+    .map_err(|failure| match failure {
+        ComposeFailure::Compile(refusal) => refusal,
+        other => panic!("composition stopped before a dependency refusal: {other:?}"),
+    })
 }
 
 /// The dependency limit a compile stopped at, and the identity of the
@@ -792,8 +791,20 @@ fn an_imported_name_whose_signature_is_package_dependent_refuses() {
         ),
     ] {
         let source = unit(&format!("{declaration}{body}"));
-        let refusal = compile_with(&u, source.as_bytes(), &dependencies)
-            .expect_err("a package-dependent signature is ineligible");
+        let refusal = match compile_with(&u, source.as_bytes(), &dependencies)
+            .expect_err("a package-dependent signature is ineligible")
+        {
+            ComposeFailure::Compile(refusal) => refusal,
+            ComposeFailure::Cancelled(cause) => {
+                panic!("{callee}: composition cancelled unexpectedly: {cause:?}")
+            }
+            ComposeFailure::Stopped(stop) => {
+                panic!("{callee}: composition stopped unexpectedly: {stop:?}")
+            }
+            ComposeFailure::Fault(fault) => {
+                panic!("{callee}: composition faulted unexpectedly: {fault:?}")
+            }
+        };
         assert_eq!(refusal.code(), Code::IllTyped, "{callee}: {refusal}");
         let cause = match &*refusal {
             CompileRefusal::Check { refusals } => refusals[0].cause.cause(),

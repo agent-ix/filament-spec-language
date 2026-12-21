@@ -649,7 +649,7 @@ mod stop_tests;
 
 #[cfg(test)]
 mod tests {
-    use super::{compose, CompileRefusal, DependencyInput, ImportRefusal, SpineStage};
+    use super::{compose, CompileRefusal, ComposeFailure, DependencyInput, ImportRefusal, SpineStage};
     use crate::limits::spine_limits::SpineLimits;
     use filament_semantic_value::checking::CheckingLimits;
     use filament_semantic_value::location::{
@@ -661,6 +661,14 @@ mod tests {
     use fsl_semantics::value::DefinitionRole;
     use ix_trace_rs::trace;
     use std::collections::BTreeMap;
+
+    #[track_caller]
+    fn compile_refusal(failure: ComposeFailure) -> Box<CompileRefusal> {
+        let ComposeFailure::Compile(refusal) = failure else {
+            panic!("expected a compile refusal: {failure:?}");
+        };
+        refusal
+    }
 
     #[trace("TC-1339", "FR-534-AC-3")]
     #[test]
@@ -855,6 +863,7 @@ mod tests {
             },
         )
         .expect_err("a node limit of 4 stops `f` after `g`");
+        let refusal = compile_refusal(refusal);
         assert_eq!(refusal.stage(), SpineStage::Check);
         assert_eq!(refusal.code(), Code::StageLimitExceeded);
         let region = refusal.region().expect("the stop is located");
@@ -898,6 +907,7 @@ mod tests {
             SpineLimits::default(),
         )
         .expect_err("a protocol naming an undeclared model must not compile to a package");
+        let refusal = compile_refusal(refusal);
         match refusal.as_ref() {
             CompileRefusal::Assembly { refusal } => {
                 assert!(
@@ -932,6 +942,7 @@ mod tests {
             SpineLimits::default(),
         )
         .expect_err("a trace subject is refused");
+        let refusal = compile_refusal(refusal);
         assert_eq!(refusal.stage(), SpineStage::Check);
         assert_eq!(refusal.code(), Code::InvalidProbabilisticModel);
         let message = refusal.to_string();
@@ -955,7 +966,7 @@ mod tests {
                  probabilistic C using ev on Service under Steady on origin \
                  {{ probability >= {threshold} [ holds(true) ] }}\n"
             );
-            compose(
+            let refusal = compose(
                 SourceIdentity::new("a", "u"),
                 "unit.native",
                 unit.as_bytes(),
@@ -963,7 +974,8 @@ mod tests {
                 &DependencyInput::default(),
                 SpineLimits::default(),
             )
-            .expect_err("an out-of-range probability threshold is refused")
+            .expect_err("an out-of-range probability threshold is refused");
+            compile_refusal(refusal)
         };
 
         let invalid_99 = refusal_for("99");
@@ -1125,6 +1137,7 @@ mod tests {
             SpineLimits::default(),
         )
         .expect_err("a protocol with unchecked content must not compile to a package");
+        let refusal = compile_refusal(refusal);
         match refusal.as_ref() {
             CompileRefusal::Check { refusals } => {
                 // Every part is checked now: the undeclared input, role and
@@ -1146,7 +1159,7 @@ mod tests {
     }
 
     /// The unit `header` declares, compiled through the spine's operations.
-    fn compile_header(header: &str) -> Result<super::ComposedUnit, Box<CompileRefusal>> {
+    fn compile_header(header: &str) -> Result<super::ComposedUnit, ComposeFailure> {
         let unit = format!(
             "language \"ix:native\" edition \"1-draft\";\n{header}\
              function f using v(): Boolean pure {{ true }}\n"
@@ -1204,6 +1217,7 @@ mod tests {
         // Step 2 (AC-2): an identity in no catalog.
         let header = profile_line("v", "test:unknown-profile");
         let refusal = compile_header(&header).expect_err("an unknown identity refuses");
+        let refusal = compile_refusal(refusal);
         assert_eq!(refusal.stage(), SpineStage::Assembly);
         assert_eq!(refusal.code(), Code::UnknownProfile);
         let [first] = profile_refusals(&refusal) else {
@@ -1224,6 +1238,7 @@ mod tests {
             let reference = role.reference();
             let refusal = compile_header(&profile_line("v", &reference.identity))
                 .expect_err("another row's identity refuses");
+            let refusal = compile_refusal(refusal);
             assert_eq!(refusal.code(), Code::UnknownProfile);
             let [first] = profile_refusals(&refusal) else {
                 panic!("expected one refusal");
@@ -1242,6 +1257,7 @@ mod tests {
             profile_line("x", "test:unknown-profile"),
         );
         let refusal = compile_header(&header).expect_err("w and x refuse");
+        let refusal = compile_refusal(refusal);
         let both = profile_refusals(&refusal);
         assert_eq!(
             both.iter()
@@ -1274,6 +1290,7 @@ mod tests {
         ] {
             let header = format!("profile v = \"filament.value.complete/v1\"{trailing};\n");
             let refusal = compile_header(&header).expect_err("a trailing token refuses");
+            let refusal = compile_refusal(refusal);
             assert_eq!(refusal.stage(), SpineStage::Source, "{trailing}");
             assert_eq!(refusal.code(), Code::InvalidSyntax, "{trailing}");
             let unit = format!("language \"ix:native\" edition \"1-draft\";\n{header}");
@@ -1307,6 +1324,7 @@ mod tests {
             SpineLimits::default(),
         )
         .expect_err("no dependency input supplies test/units");
+        let refusal = compile_refusal(refusal);
         assert_eq!(refusal.stage(), SpineStage::Intake);
         assert_eq!(refusal.code(), Code::MissingImport);
         let CompileRefusal::Import {
@@ -1342,9 +1360,7 @@ mod tests {
             SpineLimits::default(),
         )
         .expect_err("the claim names nothing");
-        let ComposeFailure::Compile(refusal) = refusal else {
-            panic!("composition stopped outside compilation: {refusal:?}");
-        };
+        let refusal = compile_refusal(refusal);
         assert_eq!(refusal.code(), Code::MissingDeclaration, "{refusal:?}");
         let region = refusal.region().expect("the refusal is located");
         let start = usize::try_from(region.start()).unwrap();
