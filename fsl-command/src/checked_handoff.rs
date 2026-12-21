@@ -52,6 +52,7 @@ use filament_contract_model::{
     CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageReadLimits,
     CheckedPackageRefusal, CheckedPackageV2,
 };
+use fsl_semantics::library::bundle::DefinitionCatalog;
 use ix_trace_rs::implements;
 
 use crate::package_inputs::{self, EmittedPackageInputs};
@@ -409,14 +410,10 @@ impl Environment for RealEnvironment {
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<CheckedPackageDispatchResult, filament_exact::Stop> {
-        fsl_package::read_checked_package_with_extensions_bounded(
-            bytes,
-            evidence,
-            &fsl_semantics::library::bundle::DefinitionCatalog::default(),
-            limits,
-            bounds,
-            storage,
-        )
+        CommandEnvironment {
+            catalog: &DefinitionCatalog::default(),
+        }
+        .read(bytes, limits, evidence, bounds, storage)
     }
 
     fn check(
@@ -447,6 +444,54 @@ impl Environment for RealEnvironment {
             file.write_all(block)?;
         }
         file.sync_all()
+    }
+}
+
+/// Read with the command's definition selections and the emission's evidence.
+struct CommandEnvironment<'a> {
+    catalog: &'a DefinitionCatalog,
+}
+
+impl Environment for CommandEnvironment<'_> {
+    #[implements("FR-660-AC-9")]
+    fn read(
+        &self,
+        bytes: &[u8],
+        limits: fsl_package_base::V2ReadLimits,
+        evidence: &CheckedPackageEvidence,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<CheckedPackageDispatchResult, filament_exact::Stop> {
+        fsl_package::read_checked_package_with_extensions_bounded(
+            bytes,
+            evidence,
+            self.catalog,
+            limits,
+            bounds,
+            storage,
+        )
+    }
+
+    fn check(
+        &self,
+        selection: &CheckedHandoffSelection,
+        package: &CheckedPackageV2,
+    ) -> Result<(), SelectionRefusal> {
+        RealEnvironment.check(selection, package)
+    }
+
+    fn write_file(&self, index: usize, path: &Path, contents: &[u8]) -> std::io::Result<()> {
+        RealEnvironment.write_file(index, path, contents)
+    }
+
+    fn write_file_with_cancel(
+        &self,
+        index: usize,
+        path: &Path,
+        contents: &[u8],
+        cancel: &filament_exact::Cancel,
+    ) -> std::io::Result<()> {
+        RealEnvironment.write_file_with_cancel(index, path, contents, cancel)
     }
 }
 
@@ -506,6 +551,7 @@ pub(crate) fn stage_compiled_from_command(
     compiled: EmittedPackageInputs,
     expected_package: &[u8],
     source_file: &str,
+    definition_catalog: Option<&DefinitionCatalog>,
 ) -> Result<StagedTree, Error> {
     let exec = request.execution();
     poll_cancel(exec.bounds().cancel())?;
@@ -520,10 +566,14 @@ pub(crate) fn stage_compiled_from_command(
             detail: "the command package differs from the retained checked package".to_owned(),
         });
     }
+    let default_catalog = DefinitionCatalog::default();
+    let environment = CommandEnvironment {
+        catalog: definition_catalog.unwrap_or(&default_catalog),
+    };
     stage_compiled(
         request,
         directory,
-        &RealEnvironment,
+        &environment,
         compiled,
         Some(source_file),
         &exec,
