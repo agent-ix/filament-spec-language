@@ -62,14 +62,17 @@ fn step_relation_package_preserves_whole_result_exit_and_tuple_charges() {
         .expect("actual producer bytes admit through the strict reader");
         let bare = BarePackage::new(&admitted);
         let form = bare
-            .model_relation_form(&bare.claim_name("Det").expect("relation occurrence"))
+            .model_relation_form(
+                &bare.claim_name("Det").expect("relation occurrence"),
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
             .expect("the admitted step-relation form");
         assert_eq!(
             form.requirement().kind,
             filament_contract_model::CapabilityKind::TemporalSatisfaction
         );
-        assert_tuple_evaluator_parity(&ws, &bytes, false, false);
-        drop(input);
+        assert_tuple_evaluator_parity(&ws, &bytes, false);
 
         std::fs::remove_file(ws.path("program.fsl")).expect("delete source program");
         std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources")))

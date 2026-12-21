@@ -4,10 +4,9 @@
 use crate::evidence::{InitialSnapshot, ReplayDerivation};
 use crate::{
     map_package, package_clauses, ClauseFact, EffectiveLimits, MapSelection, Mapped,
-    PopulationBound, Result,
+    PopulationBound,
 };
 use filament_contract_model::CheckedPackageV2;
-use filament_exact::{Bounds, StorageBudget};
 use fsl_replay::spine::CheckedUnit;
 use ix_trace_rs::implements;
 use serde_json::Value;
@@ -24,9 +23,9 @@ pub fn map_compiled_package(
     initial: Option<&Value>,
     selection: &MapSelection<'_>,
     limits: &EffectiveLimits,
-    bounds: &Bounds,
-    storage: &StorageBudget,
-) -> Result<Mapped> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> crate::map::MapResult<Mapped> {
     let (source_text, source_authority, source_identity) = source;
     let graph = checked.package().checker_record();
     let clauses = graph
@@ -116,9 +115,9 @@ pub fn produce_compiled_source_export(
     models: &[Vec<u8>],
     selection: &MapSelection<'_>,
     limits: &EffectiveLimits,
-    bounds: &Bounds,
-    storage: &StorageBudget,
-) -> Result<(Mapped, ReplayDerivation)> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> crate::map::MapResult<(Mapped, ReplayDerivation)> {
     let mapped = map_compiled_package(
         &checked,
         admitted,

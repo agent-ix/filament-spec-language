@@ -233,6 +233,8 @@ fn the_document_graph_of_a_package_the_reader_refuses_is_the_readers_refusal() {
             .subject
             .emit,
         AnalyzeLimits::published(DeadlineSupply::Unbounded).read,
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &Cancel::new(),
     )
     .expect_err("the reader refuses the package");
     let AnalyzeRefusal::Package(refusal) = refusal else {

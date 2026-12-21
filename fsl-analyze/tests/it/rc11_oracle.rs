@@ -254,7 +254,8 @@ fn the_parallel_explorer_matches_a_sequential_fifo_search() {
     let system = case.system(&selection, Ra::default()).expect("builds");
     let parallel = reachable(&system);
 
-    let mut exec = crate::route::TestRoot::new().exec();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let key_of = |state: &_, exec: &_| {
         SubjectSystem::canonical_state_key(&system, state, exec).expect("a key")
     };

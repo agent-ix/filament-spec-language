@@ -22,7 +22,7 @@ use crate::analyze_cli_support::{
     analyze_with_providers, bounded, counter_request, counter_snapshot, label, package_selection,
     request_members, request_over, Run, Workspace,
 };
-use crate::provider_test_support::answers;
+use crate::provider_test_support::{answers, copy_verdict};
 
 const SMT: &str = "fsl.test-smt";
 
@@ -39,23 +39,6 @@ struct Spy {
     verdict: ProviderVerdict,
     diagnostic: Option<fsl_replay::OutcomeDiagnostic>,
     seen: Arc<Mutex<Vec<Json>>>,
-}
-
-fn copy_verdict(verdict: &ProviderVerdict) -> ProviderVerdict {
-    match verdict {
-        ProviderVerdict::Proved => ProviderVerdict::Proved,
-        ProviderVerdict::Unknown => ProviderVerdict::Unknown,
-        ProviderVerdict::Refuted { counterexample } => ProviderVerdict::Refuted {
-            counterexample: counterexample.iter().map(|value| {
-                value.checked_copy(fixture_bounds(), fixture_storage())
-                    .expect("the fixture assignment fits")
-            }).collect(),
-        },
-        ProviderVerdict::RefutedUnusable { reason } => ProviderVerdict::RefutedUnusable {
-            reason: *reason,
-        },
-        other => panic!("unexpected fixture verdict {other:?}"),
-    }
 }
 
 impl ExternalProvider for Spy {

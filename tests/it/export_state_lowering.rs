@@ -1008,14 +1008,15 @@ fn an_incomplete_export_renders_its_limit() {
 }
 
 fn render(result: &fsl_command::command::RunResult) -> Vec<String> {
-    use filament_exact::Cancel;
     use fsl_inspect::{render_outcome, RenderForm, RenderSources};
+    let render_context = fsl_replay::test_support::FixtureContext::new();
     let rendered = render_outcome(
         result.outcome.as_ref().expect("an outcome document"),
         RenderForm::Text,
         &RenderSources::from_sources(Vec::new()),
         fsl_replay::RenderLimits::default(),
-        &Cancel::new(),
+        render_context.bounds(),
+        render_context.storage(),
     )
     .expect("the document renders");
     rendered

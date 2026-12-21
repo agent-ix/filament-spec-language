@@ -1620,14 +1620,14 @@ fn tla_domain(kind: &Kind) -> String {
 #[implements("FSpec-FR-814")]
 pub(super) fn lower(
     graph: &Graph<'_>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
     models: &[Vec<u8>],
     snapshot: Option<&Value>,
     target: Target,
     module: &str,
     wanted: &[(String, usize)],
     population_bounds: &[PopulationBound],
-    bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
 ) -> std::result::Result<Lowered, LowerError> {
     let clauses = state_clauses(graph)?;
     let enums = enum_declarations(graph, bounds, storage)?;

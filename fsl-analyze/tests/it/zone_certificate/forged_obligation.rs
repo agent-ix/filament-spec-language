@@ -34,7 +34,8 @@ fn two_clauses() -> World {
 /// EN-6's run of `world`'s clause `index` under the obligation `kind`.
 fn run(world: &World, index: usize, kind: ObligationKind) -> Outcome {
     let system = world.system();
-    let exec = crate::route::TestRoot::new().exec();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let timed = TimedSystem::new(&system, "M", &exec).expect("a timed subject");
     let node = &world.package.checked().temporal_clauses()[index];
     let letters = system.clause_letters(node, &exec).expect("letters");
@@ -53,7 +54,7 @@ fn run(world: &World, index: usize, kind: ObligationKind) -> Outcome {
             limits: ZoneCheckLimits::default(),
             reductions: &Reductions::default(),
         },
-        &Cancel::new(),
+        &mut exec,
     )
     .expect("EN-6 takes the claim")
 }
@@ -97,9 +98,13 @@ fn f2_obligation_named_for_another_clause_is_rejected() {
                 },
             },
             &certificate.obligation,
-            &fsl_replay::read_stored_certificate(&certificate).expect("a matrix"),
+            &fsl_replay::read_stored_certificate(
+                certificate,
+                &crate::route::TestRoot::new().exec(),
+            )
+            .expect("a matrix"),
             CertificateCheckLimits::default(),
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
     };
     assert!(matches!(

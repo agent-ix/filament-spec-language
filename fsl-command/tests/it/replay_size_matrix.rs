@@ -651,7 +651,7 @@ fn model_function_with_declarations(
 }
 
 fn empty_packages() -> fsl_semantics::model::intake::ModelPackageInput {
-    fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
+    crate::fixture_package_input(std::iter::empty::<&[u8]>())
         .expect("the empty model closure admits")
 }
 

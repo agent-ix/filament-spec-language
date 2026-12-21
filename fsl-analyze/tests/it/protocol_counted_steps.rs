@@ -42,6 +42,7 @@ use fsl_replay::{
     ProtocolTraceSubject, ReplayLimits, ReplayRefusal, ResultLabel, TemporalCertificateCheck,
     TemporalCounterexample, TerminalValue,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
@@ -192,7 +193,7 @@ impl Case {
                 limits: ModelCheckLimits::default(),
                 ignore_memory_constraints: false,
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("the protocol subject checks")
     }
@@ -319,7 +320,7 @@ fn protocol_en1_spill_preserves_temporal_violation_replay() {
                 limits: ModelCheckLimits::default(),
                 ignore_memory_constraints: false,
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("protocol check");
         let stats = outcome.stats();
@@ -397,7 +398,7 @@ fn protocol_en1_spill_storage_failure_is_typed() {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect_err("the injected spill failure refuses the EN-1 run");
     let ModelCheckRefusal::SpillStorage(error) = refusal else {
@@ -434,7 +435,7 @@ fn protocol_en1_spill_stops_below_the_minimum_ceiling() {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("a low spill ceiling is a typed stopped outcome");
     assert!(matches!(
@@ -596,7 +597,7 @@ fn a_refuted_protocol_clause_carries_its_spelled_counterexample() {
         &mut output_admission,
     )
     .expect("the explicit analysis request admits its output");
-    let (terminals, found) = split_records(records, &case.checked);
+    let (terminals, found) = split_records(records, &case.checked, &TestRoot::new().exec());
     assert!(matches!(
         (terminals[0].value()).native_value(),
         TerminalValue::Refuted
@@ -763,7 +764,6 @@ fn protocol_replay_reads_the_checked_clause_instead_of_the_producer_atoms() {
             "the counted prefix executes real steps"
         );
         let item = case.replaying_protocol_item("Fill", &letters);
-        let cancel = Cancel::new();
         let replayed = item
             .replay
             .expect("the original replay acquisition is available")
@@ -773,7 +773,7 @@ fn protocol_replay_reads_the_checked_clause_instead_of_the_producer_atoms() {
                 &item.clocks,
                 &counterexample,
                 &mut protocol_owner,
-                &cancel,
+                &mut TestRoot::new().exec(),
             )
             .expect("the native protocol witness replays");
         if refuted {
@@ -1169,7 +1169,7 @@ fn a_model_subject_counts_every_step() {
                 smt_run: Default::default(),
                 reductions: Default::default(),
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("the model subject checks");
         let ModelCheckOutcome::Violated { counterexample, .. } = &outcome else {
@@ -1653,7 +1653,7 @@ fn a_read_effect_keeps_its_ordinals_apart_in_the_cycle_key_and_an_unread_one_clo
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         };
-        let outcome = check_protocol_with_cycle_reads(request, &reads, &Cancel::new())
+        let outcome = check_protocol_with_cycle_reads(request, &reads, &mut TestRoot::new().exec())
             .expect("the protocol checks");
         assert!(
             matches!(outcome, ModelCheckOutcome::BoundReached { .. }),
@@ -2368,7 +2368,7 @@ fn walked_before_violation(
         &case.documents.packages,
         clause,
         &case.temporal_clock_selections,
-        &Cancel::new(),
+        (fixture_bounds(), fixture_storage()),
         fsl_package::EmitLimits::fixture(),
     )
     .expect("the package declares the clause");
@@ -2857,7 +2857,7 @@ fn an_unread_effect_loop_settles_holds_in_the_production_check() {
         limits,
         ignore_memory_constraints: false,
     };
-    let outcome = fsl_analyze::model_check::check_protocol(request, &Cancel::new())
+    let outcome = fsl_analyze::model_check::check_protocol(request, &mut TestRoot::new().exec())
         .expect("the protocol checks");
     assert!(
         matches!(outcome, ModelCheckOutcome::Holds { .. }),
@@ -2920,7 +2920,7 @@ fn a_read_effect_loop_is_never_proved_in_the_production_check() {
             limits,
             ignore_memory_constraints: false,
         };
-        check_protocol_with_cycle_reads(request, &reads, &Cancel::new())
+        check_protocol_with_cycle_reads(request, &reads, &mut TestRoot::new().exec())
             .expect("the protocol checks")
     };
     let read = CycleReads {
@@ -3067,7 +3067,7 @@ fn production_check(
         limits,
         ignore_memory_constraints: false,
     };
-    fsl_analyze::model_check::check_protocol(request, &Cancel::new()).expect("the protocol checks")
+    fsl_analyze::model_check::check_protocol(request, &mut TestRoot::new().exec()).expect("the protocol checks")
 }
 
 /// FR-205-AC-16 and AC-17 through the production letters: the same unbounded
@@ -3247,7 +3247,7 @@ fn the_closure_checker_keeps_a_read_effects_ordinals_apart() {
         ignore_memory_constraints: false,
     };
     let ModelCheckOutcome::Holds { certificate, .. } =
-        fsl_analyze::model_check::check_protocol(request, &Cancel::new())
+        fsl_analyze::model_check::check_protocol(request, &mut TestRoot::new().exec())
             .expect("the protocol checks")
     else {
         panic!("an unread effect loop is proved");
@@ -3373,7 +3373,7 @@ fn the_closure_checker_certifies_the_charge3_clause_that_reads_the_other_effect(
         limits,
         ignore_memory_constraints: false,
     };
-    let outcome = fsl_analyze::model_check::check_protocol(request, &Cancel::new())
+    let outcome = fsl_analyze::model_check::check_protocol(request, &mut TestRoot::new().exec())
         .expect("the protocol checks");
     let ModelCheckOutcome::Holds {
         certificate: fsl_replay::ProofCertificate::Closure(certificate),
@@ -3446,7 +3446,7 @@ fn a_step_read_over_an_on_each_subject_is_read_per_instance() {
         limits: ModelCheckLimits::default(),
         ignore_memory_constraints: false,
     };
-    let outcome = fsl_analyze::model_check::check_protocol(request, &Cancel::new())
+    let outcome = fsl_analyze::model_check::check_protocol(request, &mut TestRoot::new().exec())
         .expect("a step read over an on-each subject is read per instance");
     // The read of a tautology over the `on each` `Charge` has no counterexample
     // and, with one live instance allowed, settles `instance-bound-reached`:
@@ -3932,7 +3932,7 @@ fn check_charge_with(
         limits,
         ignore_memory_constraints: false,
     };
-    fsl_analyze::model_check::check_protocol(request, &Cancel::new())
+    fsl_analyze::model_check::check_protocol(request, &mut TestRoot::new().exec())
 }
 
 /// FSpec FR-828 "Identities and types" and FSL FR-894-AC-6 through the production
@@ -4024,7 +4024,7 @@ fn a_model_subject_step_read_is_refused_before_exploration() {
             smt_run: Default::default(),
             reductions: Default::default(),
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect_err("step reads have no position on a model subject");
     let diagnostic = refusal.to_string();
@@ -4123,7 +4123,7 @@ fn a_source_clause_with_no_read_over_an_on_each_protocol_is_not_refused() {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         };
-        fsl_analyze::model_check::check_protocol(request, &Cancel::new())
+        fsl_analyze::model_check::check_protocol(request, &mut TestRoot::new().exec())
     };
     // FSpec FR-828-AC-8 (QSL-4251): a clause that reads a step identity is
     // read per obligation instance by the safety engine, so it is not refused

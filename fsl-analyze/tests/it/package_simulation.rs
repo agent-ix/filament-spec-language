@@ -33,7 +33,12 @@ fn assert_traces_equal_with_owner(
             assert_eq!(actual.state, expected.state);
             assert_eq!(actual.depth, expected.depth);
             assert!(owner
-                .findings_equal(&actual.findings, &expected.findings, root.bounds(), exec.builder())
+                .findings_equal(
+                    &actual.findings,
+                    &expected.findings,
+                    root.bounds(),
+                    exec.builder()
+                )
                 .expect("the request-owned output allowance admits full finding comparison"));
         }
     }
@@ -63,7 +68,12 @@ fn assert_enumerations_equal_with_owner(
         assert_eq!(actual.depth, expected.depth);
         assert_eq!(actual.has_child, expected.has_child);
         assert!(owner
-            .findings_equal(&actual.findings, &expected.findings, root.bounds(), exec.builder())
+            .findings_equal(
+                &actual.findings,
+                &expected.findings,
+                root.bounds(),
+                exec.builder()
+            )
             .expect("the request-owned output allowance admits full finding comparison"));
     }
 }
@@ -213,6 +223,8 @@ fn assert_exploration_parity(
     let equality = ReadEqualityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/equality.json"))).expect("equality"),
         &admitted,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("equality rows admit");
     let bare = BarePackage::new(&admitted)

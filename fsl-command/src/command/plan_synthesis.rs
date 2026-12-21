@@ -155,6 +155,7 @@ fn objective_failure(error: fsl_analyze::plan_adapter::PlanObjectiveError) -> Ru
                 reason: "the checked objective's quantity unit has no source name".to_owned(),
             }
         }
+        fsl_analyze::plan_adapter::PlanObjectiveError::Stopped(stop) => super::bare_stop(stop),
     }
 }
 
@@ -364,6 +365,9 @@ pub(super) fn run(
                 fsl_analyze::plan_adapter::PlanModelError::Admission(
                     fsl_semantics::model::observation::AdmissionFailure::Fault(_),
                 ) => method_failure("initial snapshot admission violated its invariant"),
+                fsl_analyze::plan_adapter::PlanModelError::Admission(
+                    fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
+                ) => super::bare_stop(stop),
             },
             fsl_analyze::plan_adapter::PlanExecutionError::Policy {
                 position,
@@ -896,6 +900,13 @@ fn source_failure(
                 None => method_failure("ordinary native reservation unexpectedly denied"),
             };
         }
+        PlanReaderError::Stopped(stop) => return super::bare_stop(stop),
+        PlanReaderError::Policy(fsl_eval::automaton::PolicyStateError::Stopped(stop)) => {
+            return super::bare_stop(stop);
+        }
+        PlanReaderError::Policy(fsl_eval::automaton::PolicyStateError::Cancelled(cause)) => {
+            return RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(cause)));
+        }
         PlanReaderError::UnsupportedForm { location, .. } => location,
         PlanReaderError::UnsupportedResultDomain { location, .. } => location,
         PlanReaderError::NotAPlan(_)
@@ -904,6 +915,7 @@ fn source_failure(
         | PlanReaderError::PackageUnsupported(_) => {
             return method_failure(&error.to_string());
         }
+        PlanReaderError::Policy(_) => return method_failure(&error.to_string()),
         PlanReaderError::ConflictingIdentity(conflict) => {
             return match conflict.admission_failure() {
                 fsl_semantics::model::observation::AdmissionFailure::Refused(record) => {

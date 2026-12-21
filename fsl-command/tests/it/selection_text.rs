@@ -50,12 +50,14 @@ fn assert_kind(kind: &str, hint: &str, document: &OutcomeDocument) {
     assert_eq!(diagnostic["cause"], "missing-selection", "{wire}");
     assert_eq!(diagnostic["selection"], kind, "{wire}");
     assert_eq!(diagnostic["hint"], hint, "{wire}");
+    let render_context = fsl_replay::test_support::FixtureContext::new();
     let text = fsl_inspect::render_outcome(
         document,
         fsl_inspect::RenderForm::Text,
         &crate::render_sources(&fsl_command::Sources::default()),
         fsl_replay::RenderLimits::default(),
-        &filament_exact::Cancel::new(),
+        render_context.bounds(),
+        render_context.storage(),
     )
     .expect("the document renders")
     .value()
@@ -134,12 +136,14 @@ fn the_unimported_library_producer_text_holds_its_hint() {
     };
     let document = error.outcome_document();
     assert_kind("unimported-library", UNIMPORTED, &document);
+    let render_context = fsl_replay::test_support::FixtureContext::new();
     let text = fsl_inspect::render_outcome(
         &document,
         fsl_inspect::RenderForm::Text,
         &crate::render_sources(&error.sources),
         fsl_replay::RenderLimits::default(),
-        &filament_exact::Cancel::new(),
+        render_context.bounds(),
+        render_context.storage(),
     )
     .expect("the document renders")
     .value()

@@ -58,7 +58,7 @@ fn read(
     let system = system(world);
     let evaluator_clause = &world.extra.evaluator_clause;
     let systems = vec![&system; evaluator_clause.quantifiers().len()];
-    CheckedHyperLetters::new(&world.package, evaluator_clause, systems)
+    CheckedHyperLetters::new(&world.package, evaluator_clause, systems, exec)
         .expect("the letters admit")
         .atom(atom, &instance(), states, exec)
 }

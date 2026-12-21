@@ -669,7 +669,7 @@ fn replayed(world: &World, name: &str, formula: &str, trace: TraceInput) -> Clau
             bytes: unit_text(&clause_text(name, "", formula)).into_bytes(),
         },
         package_name: "package".to_owned(),
-        packages: fsl_model_intake::package_input([world.documents.document.as_slice()])
+        packages: crate::fixture_package_input([world.documents.document.as_slice()])
             .expect("packages"),
         dependencies: DependencyInput::default(),
         snapshots: world.documents.snapshots.clone(),

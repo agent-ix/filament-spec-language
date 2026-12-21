@@ -133,8 +133,8 @@ impl<'a> MapSelection<'a> {
 /// A producer refusal that the edge maps to its public run cause.
 #[derive(Debug, thiserror::Error)]
 pub enum ExportError {
-    /// The caller's bounds or live storage owner stopped a bounded export read.
-    #[error("the export stopped: {0:?}")]
+    /// The bounded route stopped while mapping the export.
+    #[error("the export route stopped: {0:?}")]
     Stopped(filament_exact::Stop),
     /// The mapper encountered an internal invariant failure.
     #[error("the export mapper does not lower {construct}: {reason}")]
@@ -154,6 +154,11 @@ pub enum ExportError {
         /// Explanation of the invalid selection.
         reason: String,
     },
+}
+impl From<filament_exact::Stop> for ExportError {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Stopped(stop)
+    }
 }
 /// Result type returned by producer mapping functions.
 pub type Result<T> = std::result::Result<T, ExportError>;
@@ -288,4 +293,4 @@ impl Unlowered {
     }
 }
 pub(crate) use fsl_foundation::identifier_mangling::{mangle, module_name};
-pub use map::{map_package, package_clauses, ClauseFact, PopulationBound};
+pub use map::{map_package, package_clauses, ClauseFact, MapFailure, MapResult, PopulationBound};

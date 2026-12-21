@@ -442,6 +442,8 @@ impl GeneratePackageInputs {
             &self.package,
             &self.identity_rows,
             self.equality_rows.as_ref(),
+            &self.bounds,
+            &self.storage,
         );
         rows.route_context(
             row_index,
@@ -484,6 +486,8 @@ impl GeneratePackageInputs {
                 &self.package,
                 &self.identity_rows,
                 self.equality_rows.as_ref(),
+                &self.bounds,
+                &self.storage,
             )
             .function_clause_context(
                 claim,
@@ -624,6 +628,9 @@ pub enum GeneratePackageItemError {
     /// A typed row member names no node in the strict admitted package.
     #[error("a requirement row identity is absent from the strict package")]
     NodeNotInPackage,
+    /// A bounded structural identity operation stopped in the owning route.
+    #[error("a bounded package identity operation stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
     /// The package name could not form the structural built-in Boolean key.
     #[error("the package's built-in Boolean key is invalid: {0}")]
     BooleanNodeKey(filament_exact::InvalidNodeKey),
@@ -702,7 +709,17 @@ pub enum GeneratePackageItemError {
     },
 }
 
+impl From<filament_exact::Stop> for GeneratePackageItemError {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
 impl GeneratePackageItemError {
+    fn from_stop(stop: filament_exact::Stop) -> Self {
+        Self::Stopped(stop)
+    }
+
     #[implements("FR-255-AC-19")]
     fn native_join(
         row_index: usize,
@@ -766,6 +783,32 @@ impl GeneratePackageItemError {
         item: &GenerateRequestItem,
         claim: Option<&GenerateClaimContext>,
     ) -> GenerateSettlement {
+        if let Self::Stopped(stop) = self {
+            let (cause, code, message) = match stop {
+                filament_exact::Stop::Cancelled { cause } => (
+                    Some(match cause {
+                        filament_exact::CancelCause::Requested => "requested",
+                        filament_exact::CancelCause::Deadline => "deadline",
+                    }),
+                    fsl_foundation::Code::Cancelled.as_str(),
+                    self.to_string(),
+                ),
+                filament_exact::Stop::ValueLimit { .. } => (
+                    None,
+                    fsl_foundation::Code::StageLimitExceeded.as_str(),
+                    self.to_string(),
+                ),
+                filament_exact::Stop::Physical(_) => (
+                    None,
+                    fsl_foundation::Code::ResourceExhausted.as_str(),
+                    self.to_string(),
+                ),
+            };
+            return GenerateSettlement::from_diagnostic(
+                GenerateTerminal::Incomplete,
+                fsl_replay::outcome::OutcomeDiagnostic::new(cause, code, None, message),
+            );
+        }
         let native_join = match self {
             Self::NativeJoin { failure, .. }
             | Self::FunctionClauseUnread {
@@ -1134,6 +1177,26 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         }
     }
 
+    fn node_key(
+        &self,
+        node: &filament_contract_model::CheckedNodeId,
+    ) -> Result<filament_exact::NodeKey, GeneratePackageItemError> {
+        fsl_package::BarePackage::new(self.package)
+            .node_key(node, self.bounds, self.storage)?
+            .ok_or(GeneratePackageItemError::NodeNotInPackage)
+    }
+
+    fn occurrence(
+        &self,
+        node: filament_exact::NodeKey,
+        role: &str,
+        ordinal: u64,
+    ) -> Result<semantic_value::provenance::OccurrenceKey, GeneratePackageItemError> {
+        let role = filament_exact::Role::construct(role.to_owned(), self.bounds, self.storage)?;
+        let origin = filament_exact::Origin::construct(role, ordinal, self.bounds, self.storage)?;
+        Ok(semantic_value::provenance::OccurrenceKey::new(node, origin))
+    }
+
     /// Whether the selected strict package row needs model admission for its
     /// canonical route context.
     pub fn requires_model_input(&self, row_index: usize) -> Result<bool, GeneratePackageItemError> {
@@ -1185,7 +1248,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         &self,
         name: &str,
     ) -> Result<GenerateClaimContext, GeneratePackageItemError> {
-        let Some(Resolved::Tables(claim)) = self.resolve_claim(name, None) else {
+        let Some(Resolved::Tables(claim)) = self.resolve_claim(name, None)? else {
             return Err(GeneratePackageItemError::ClaimNameUnresolved {
                 claim: name.to_owned(),
             });
@@ -1197,18 +1260,12 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         &self,
         claim: &fsl_package::ClaimOccurrence,
     ) -> Result<GenerateClaimContext, GeneratePackageItemError> {
-        let node = fsl_package::BarePackage::new(self.package)
-            .node_key(&claim.declaration)
-            .ok_or(GeneratePackageItemError::NodeNotInPackage)?;
-        Ok(GenerateClaimContext::from_occurrence(
-            semantic_value::provenance::OccurrenceKey::new(
-                node,
-                filament_exact::Origin::new(
-                    filament_exact::Role::new(claim.occurrence.role.as_wire()),
-                    claim.occurrence.ordinal,
-                ),
-            ),
-        ))
+        let node = self.node_key(&claim.declaration)?;
+        Ok(GenerateClaimContext::from_occurrence(self.occurrence(
+            node,
+            claim.occurrence.role.as_wire(),
+            claim.occurrence.ordinal,
+        )?))
     }
 
     /// All rows in the admitted package's original order, paired with their
@@ -1229,25 +1286,35 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         &self,
         name: &str,
         kind: Option<filament_checked::model::capability::Capability>,
-    ) -> Option<Resolved> {
+    ) -> Result<Option<Resolved>, GeneratePackageItemError> {
         use fsl_package::AnalysisView;
         let view = fsl_package::BarePackage::new(self.package);
         if let Some(claim) = view.claim_name(name) {
-            return Some(Resolved::Tables(claim));
+            return Ok(Some(Resolved::Tables(claim)));
         }
-        (kind == Some(filament_checked::model::capability::Capability::ValueValidity))
-            .then(|| fsl_analyze::analyze::document::package_value_claim(&view, name, None))
-            .flatten()
-            .map(Resolved::Function)
+        if kind == Some(filament_checked::model::capability::Capability::ValueValidity) {
+            return Ok(fsl_analyze::analyze::document::package_value_claim(
+                &view,
+                name,
+                None,
+                self.bounds,
+                self.storage,
+            )?
+            .map(Resolved::Function));
+        }
+        Ok(None)
     }
 
     /// Resolve one checked-package claim name using FSL's sealed package
     /// view. The returned node and occurrence can be matched against rows
     /// without interpreting a wire name in the caller.
-    pub fn claim_occurrence(&self, name: &str) -> Option<fsl_package::ClaimOccurrence> {
+    pub fn claim_occurrence(
+        &self,
+        name: &str,
+    ) -> Result<Option<fsl_package::ClaimOccurrence>, GeneratePackageItemError> {
         match self.resolve_claim(name, None)? {
-            Resolved::Tables(claim) => Some(claim),
-            Resolved::Function(_) => None,
+            Some(Resolved::Tables(claim)) => Ok(Some(claim)),
+            Some(Resolved::Function(_)) | None => Ok(None),
         }
     }
 
@@ -1259,10 +1326,10 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         &self,
         name: &str,
         kind: filament_checked::model::capability::Capability,
-    ) -> Option<usize> {
-        match self.claim_route(name, kind) {
-            Ok(ClaimRoute::Row(index)) => Some(index),
-            _ => None,
+    ) -> Result<Option<usize>, GeneratePackageItemError> {
+        match self.claim_route(name, kind)? {
+            ClaimRoute::Row(index) => Ok(Some(index)),
+            ClaimRoute::FunctionClause(_) => Ok(None),
         }
     }
 
@@ -1284,10 +1351,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         let unresolved = || GeneratePackageItemError::ClaimNameUnresolved {
             claim: name.to_owned(),
         };
-        match self
-            .resolve_claim(name, Some(kind))
-            .ok_or_else(unresolved)?
-        {
+        match self.resolve_claim(name, Some(kind))?.ok_or_else(unresolved)? {
             Resolved::Function(claim) => Ok(ClaimRoute::FunctionClause(claim)),
             Resolved::Tables(claim) => {
                 let mut found = self.rows.iter().enumerate().filter_map(|(index, row)| {
@@ -1313,7 +1377,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         name: &str,
         kind: filament_checked::model::capability::Capability,
     ) -> Result<(GenerateClaimContext, Option<UnsupportedClaim>), GeneratePackageItemError> {
-        let Some(resolved) = self.resolve_claim(name, Some(kind)) else {
+        let Some(resolved) = self.resolve_claim(name, Some(kind))? else {
             return Err(GeneratePackageItemError::ClaimNameUnresolved {
                 claim: name.to_owned(),
             });
@@ -1359,16 +1423,8 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                 Ok(claim.clone())
             }
             ValueClaim::Pending { function } => {
-                let node = fsl_package::BarePackage::new(self.package)
-                    .node_key(&function.node)
-                    .ok_or(GeneratePackageItemError::NodeNotInPackage)?;
-                Ok(semantic_value::provenance::OccurrenceKey::new(
-                    node,
-                    filament_exact::Origin::new(
-                        filament_exact::Role::new("declaration"),
-                        function.declaration.ordinal,
-                    ),
-                ))
+                let node = self.node_key(&function.node)?;
+                self.occurrence(node, "declaration", function.declaration.ordinal)
             }
         }
     }
@@ -1419,7 +1475,13 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                 reason: failure.to_string(),
                 native_join: Some(Box::new(failure)),
             })?;
-        match fsl_analyze::analyze::document::clause_target(&bare, function, claim) {
+        match fsl_analyze::analyze::document::clause_target(
+            &bare,
+            function,
+            claim,
+            self.bounds,
+            self.storage,
+        ) {
             fsl_analyze::analyze::document::ClauseTarget::Target(target) => Ok(target
                 .clause_extent()
                 .cloned()
@@ -1531,17 +1593,12 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             .rows
             .get(row_index)
             .ok_or(GeneratePackageItemError::MissingRow { row_index })?;
-        let view = fsl_package::BarePackage::new(self.package);
-        let claim = view
-            .node_key(&row.claim)
-            .ok_or(GeneratePackageItemError::NodeNotInPackage)?;
-        let occurrence = semantic_value::provenance::OccurrenceKey::new(
+        let claim = self.node_key(&row.claim)?;
+        let occurrence = self.occurrence(
             claim.clone(),
-            filament_exact::Origin::new(
-                filament_exact::Role::new(row.occurrence.role.as_wire()),
-                row.occurrence.ordinal,
-            ),
-        );
+            row.occurrence.role.as_wire(),
+            row.occurrence.ordinal,
+        )?;
         let route = self.candidate_context(
             row_index,
             subject,
@@ -1564,9 +1621,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                         let domain = match domain {
                             filament_contract_model::DomainKey::Node { node, path } => {
                                 semantic_value::bound::DomainKey::Node {
-                                    node: view
-                                        .node_key(node)
-                                        .ok_or(GeneratePackageItemError::NodeNotInPackage)?,
+                                    node: self.node_key(node)?,
                                     path: path.clone(),
                                 }
                             }
@@ -1574,9 +1629,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                                 member_type,
                                 ordinal,
                             } => semantic_value::bound::DomainKey::Population {
-                                member_type: view
-                                    .node_key(member_type)
-                                    .ok_or(GeneratePackageItemError::NodeNotInPackage)?,
+                                member_type: self.node_key(member_type)?,
                                 ordinal: *ordinal,
                             },
                         };
@@ -1594,23 +1647,13 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         };
         let (result_bound, conversion_context, path_condition) = match &row.record {
             Some(filament_contract_model::RequirementRecord::ValueValidity(record)) => {
-                let result_bound = view
-                    .node_key(&record.result_bound)
-                    .ok_or(GeneratePackageItemError::NodeNotInPackage)?;
+                let result_bound = self.node_key(&record.result_bound)?;
                 let conversion_context = record
                     .conversion
                     .as_ref()
                     .map(|(node, ordinal)| {
-                        let key = view
-                            .node_key(node)
-                            .ok_or(GeneratePackageItemError::NodeNotInPackage)?;
-                        Ok(semantic_value::provenance::OccurrenceKey::new(
-                            key,
-                            filament_exact::Origin::new(
-                                filament_exact::Role::new("expression"),
-                                *ordinal,
-                            ),
-                        ))
+                        let key = self.node_key(node)?;
+                        self.occurrence(key, "expression", *ordinal)
                     })
                     .transpose()?;
                 let path_condition = self
@@ -1618,17 +1661,9 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                     .path_condition(record)
                     .iter()
                     .map(|guard| {
-                        let key = view
-                            .node_key(guard.guard)
-                            .ok_or(GeneratePackageItemError::NodeNotInPackage)?;
+                        let key = self.node_key(guard.guard)?;
                         Ok(fsl_semantics::check::PathGuard::new(
-                            semantic_value::provenance::OccurrenceKey::new(
-                                key,
-                                filament_exact::Origin::new(
-                                    filament_exact::Role::new("expression"),
-                                    guard.occurrence,
-                                ),
-                            ),
+                            self.occurrence(key, "expression", guard.occurrence)?,
                             guard.holds,
                         ))
                     })
@@ -1636,17 +1671,18 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                 (result_bound, conversion_context, path_condition)
             }
             Some(filament_contract_model::RequirementRecord::OperationContract(record)) => {
-                let result_bound = view
-                    .node_key(&record.result_bound)
-                    .ok_or(GeneratePackageItemError::NodeNotInPackage)?;
+                let result_bound = self.node_key(&record.result_bound)?;
                 (result_bound, None, Vec::new())
             }
             None if kind == filament_checked::model::capability::Capability::Composition => {
                 (claim.clone(), None, Vec::new())
             }
             None => (
-                fsl_semantics::check::builtin_boolean_type_key(self.package.name())
-                    .map_err(GeneratePackageItemError::BooleanNodeKey)?,
+                fsl_semantics::check::builtin_boolean_type_key(
+                    self.package.name(),
+                    self.bounds,
+                    self.storage,
+                )?,
                 None,
                 Vec::new(),
             ),
@@ -1858,7 +1894,6 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             .rows
             .get(row_index)
             .ok_or(GeneratePackageItemError::MissingRow { row_index })?;
-        let view = fsl_package::BarePackage::new(self.package);
         match &row.extent {
             filament_contract_model::RequirementExtent::Bounded => {
                 Ok(fsl_semantics::family::ClaimExtent::Bounded)
@@ -1870,9 +1905,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                         let domain = match domain {
                             filament_contract_model::DomainKey::Node { node, path } => {
                                 semantic_value::bound::DomainKey::Node {
-                                    node: view
-                                        .node_key(node)
-                                        .ok_or(GeneratePackageItemError::NodeNotInPackage)?,
+                                    node: self.node_key(node)?,
                                     path: path.clone(),
                                 }
                             }
@@ -1880,9 +1913,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                                 member_type,
                                 ordinal,
                             } => semantic_value::bound::DomainKey::Population {
-                                member_type: view
-                                    .node_key(member_type)
-                                    .ok_or(GeneratePackageItemError::NodeNotInPackage)?,
+                                member_type: self.node_key(member_type)?,
                                 ordinal: *ordinal,
                             },
                         };
@@ -2069,18 +2100,12 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             .rows
             .get(row_index)
             .ok_or(GeneratePackageItemError::MissingRow { row_index })?;
-        let node = fsl_package::BarePackage::new(self.package)
-            .node_key(&row.claim)
-            .ok_or(GeneratePackageItemError::NodeNotInPackage)?;
-        Ok(GenerateClaimContext::from_occurrence(
-            semantic_value::provenance::OccurrenceKey::new(
-                node,
-                filament_exact::Origin::new(
-                    filament_exact::Role::new(row.occurrence.role.as_wire()),
-                    row.occurrence.ordinal,
-                ),
-            ),
-        ))
+        let node = self.node_key(&row.claim)?;
+        Ok(GenerateClaimContext::from_occurrence(self.occurrence(
+            node,
+            row.occurrence.role.as_wire(),
+            row.occurrence.ordinal,
+        )?))
     }
 
     #[implements("FR-280-AC-12")]
@@ -2180,6 +2205,8 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                 package: self.package,
                 row,
                 record,
+                bounds: self.bounds,
+                storage: self.storage,
             })
         })
     }
@@ -2189,8 +2216,8 @@ impl<'a> GeneratePackageRequirementRows<'a> {
     pub fn node_key(
         &self,
         node: &filament_contract_model::CheckedNodeId,
-    ) -> Option<filament_exact::NodeKey> {
-        fsl_package::BarePackage::new(self.package).node_key(node)
+    ) -> Result<Option<filament_exact::NodeKey>, filament_exact::Stop> {
+        fsl_package::BarePackage::new(self.package).node_key(node, &self.bounds, &self.storage)
     }
 
     /// The shared path-condition frames referenced by rows in this view.
@@ -2210,6 +2237,8 @@ pub struct GenerateValueValidityRecord<'a> {
     package: &'a filament_contract_model::CheckedPackageV2,
     row: &'a filament_contract_model::RequirementItemRow,
     record: &'a filament_contract_model::ValueValidityRecord,
+    bounds: &'a filament_exact::Bounds,
+    storage: &'a filament_exact::StorageBudget,
 }
 
 /// FSL-derived candidate constraints for one admitted package requirement.
@@ -2245,55 +2274,82 @@ impl<'a> GenerateValueValidityRecord<'a> {
         self.record
     }
     /// The exact checked occurrence that owns this value-validity row.
-    pub fn record_occurrence(&self) -> Option<semantic_value::provenance::OccurrenceKey> {
+    pub fn record_occurrence(
+        &self,
+    ) -> Result<Option<semantic_value::provenance::OccurrenceKey>, filament_exact::Stop> {
         let package = fsl_package::BarePackage::new(self.package);
-        let node = package.node_key(&self.row.claim)?;
-        Some(semantic_value::provenance::OccurrenceKey::new(
-            node,
-            filament_exact::Origin::new(
-                filament_exact::Role::new(self.row.occurrence.role.as_wire()),
-                self.row.occurrence.ordinal,
-            ),
-        ))
+        let Some(node) = package.node_key(&self.row.claim, self.bounds, self.storage)? else {
+            return Ok(None);
+        };
+        let role = filament_exact::Role::construct(
+            self.row.occurrence.role.as_wire().to_owned(),
+            self.bounds,
+            self.storage,
+        )?;
+        let origin = filament_exact::Origin::construct(
+            role,
+            self.row.occurrence.ordinal,
+            self.bounds,
+            self.storage,
+        )?;
+        Ok(Some(semantic_value::provenance::OccurrenceKey::new(node, origin)))
     }
     /// The record's application node, resolved in the same checked graph.
-    pub fn application_key(&self) -> Option<filament_exact::NodeKey> {
-        fsl_package::BarePackage::new(self.package).node_key(&self.record.application)
+    pub fn application_key(&self) -> Result<Option<filament_exact::NodeKey>, filament_exact::Stop> {
+        fsl_package::BarePackage::new(self.package)
+            .node_key(&self.record.application, self.bounds, self.storage)
     }
     /// The result-bound type node, resolved in the same checked graph.
-    pub fn result_bound_key(&self) -> Option<filament_exact::NodeKey> {
-        fsl_package::BarePackage::new(self.package).node_key(&self.record.result_bound)
+    pub fn result_bound_key(&self) -> Result<Option<filament_exact::NodeKey>, filament_exact::Stop> {
+        fsl_package::BarePackage::new(self.package)
+            .node_key(&self.record.result_bound, self.bounds, self.storage)
     }
     /// The function owner node, resolved in the same checked graph.
-    pub fn owner_key(&self) -> Option<filament_exact::NodeKey> {
-        fsl_package::BarePackage::new(self.package).node_key(&self.record.owner)
+    pub fn owner_key(&self) -> Result<Option<filament_exact::NodeKey>, filament_exact::Stop> {
+        fsl_package::BarePackage::new(self.package).node_key(&self.record.owner, self.bounds, self.storage)
     }
     /// The wrapping conversion node and occurrence, if the record has one.
-    pub fn conversion_key(&self) -> Option<Option<(filament_exact::NodeKey, u64)>> {
-        self.record.conversion.as_ref().map(|(node, occurrence)| {
-            fsl_package::BarePackage::new(self.package)
-                .node_key(node)
-                .map(|key| (key, *occurrence))
-        })
+    pub fn conversion_key(
+        &self,
+    ) -> Result<Option<Option<(filament_exact::NodeKey, u64)>>, filament_exact::Stop> {
+        self.record
+            .conversion
+            .as_ref()
+            .map(|(node, occurrence)| {
+                fsl_package::BarePackage::new(self.package)
+                    .node_key(node, self.bounds, self.storage)
+                    .map(|key| key.map(|key| (key, *occurrence)))
+            })
+            .transpose()
     }
     /// The wrapping conversion occurrence, if present, with its exact checked
     /// node identity and expression role.
     pub fn conversion_occurrence(
         &self,
-    ) -> Option<Option<semantic_value::provenance::OccurrenceKey>> {
-        self.record.conversion.as_ref().map(|(node, ordinal)| {
-            fsl_package::BarePackage::new(self.package)
-                .node_key(node)
-                .map(|key| {
-                    semantic_value::provenance::OccurrenceKey::new(
-                        key,
-                        filament_exact::Origin::new(
-                            filament_exact::Role::new("expression"),
+    ) -> Result<Option<Option<semantic_value::provenance::OccurrenceKey>>, filament_exact::Stop> {
+        self.record
+            .conversion
+            .as_ref()
+            .map(|(node, ordinal)| {
+                fsl_package::BarePackage::new(self.package)
+                    .node_key(node, self.bounds, self.storage)?
+                    .map(|key| {
+                        let role = filament_exact::Role::construct(
+                            "expression".to_owned(),
+                            self.bounds,
+                            self.storage,
+                        )?;
+                        let origin = filament_exact::Origin::construct(
+                            role,
                             *ordinal,
-                        ),
-                    )
-                })
-        })
+                            self.bounds,
+                            self.storage,
+                        )?;
+                        Ok(semantic_value::provenance::OccurrenceKey::new(key, origin))
+                    })
+                    .transpose()
+            })
+            .transpose()
     }
     /// Ordered path guards, with each guard's checked identity, occurrence
     /// and required truth value preserved.
@@ -3233,7 +3289,11 @@ fn generate_admitted<E: GenerateExecutor>(
     if selections.len() != request.items.len() {
         return Err(GenerateRunFailure::SelectionPlan);
     }
-    let rows = GeneratePackageRequirementRows::new(prepared.checked_package());
+    let rows = GeneratePackageRequirementRows::new(
+        prepared.checked_package(),
+        inputs.bounds(),
+        inputs.storage(),
+    );
     let mut claim_contexts = Vec::with_capacity(request.items.len());
     let mut unsupported_claims: Vec<Option<UnsupportedClaim>> =
         Vec::with_capacity(request.items.len());

@@ -665,7 +665,7 @@ fn the_canonical_false_guard_capture_example_is_inactive() {
     let source = &input["request"]["program"]["source"];
     let bytes = read(&source["file"]);
     let model = read(&input["request"]["models"][0]["source"]["file"]);
-    let packages = fsl_model_intake::package_input([model.as_slice()]).unwrap();
+    let packages = crate::fixture_package_input([model.as_slice()]).unwrap();
     let stop = read(&input["request"]["clause"]["observations"]["stop"]);
     let document: Value = serde_json::from_slice(&stop).unwrap();
     let label = fsl_semantics::model::observation::DocumentRef {

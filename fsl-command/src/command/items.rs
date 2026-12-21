@@ -1127,12 +1127,9 @@ fn value_invariant_items(
             )),
         ),
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Preparation(original)) => {
-            use filament_contract_model::CheckedTraversalBudgetError;
             use fsl_package::input_preparation::InputPreparationStop;
             match original.stop() {
-                Some(InputPreparationStop::Cancelled(cause)
-                    | InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled { cause, .. })) =>
-                    Err(cancelled_cause(cause)),
+                Some(InputPreparationStop::Cancelled { cause }) => Err(cancelled_cause(*cause)),
                 _ => Err(super::analyze::preparation_cause(original)),
             }
         }
@@ -1173,50 +1170,16 @@ fn cancelled_cause(cause: filament_exact::CancelCause) -> RunCause {
 /// with the first unpaid charge, a cancel is the request's cancellation.
 #[implements("FR-255-AC-66")]
 fn funding_cause(failure: &fsl_package::BareFundingFailure) -> RunCause {
-    use filament_contract_model::{
-        CheckedReferenceTraversalError as Traversal, CheckedTraversalBudgetError as Budget,
-        NativeJoinChargeKind,
-    };
-    let stage_limit = |setting: fsl_foundation::Setting| RunCause::AnalyzePackage {
-        code: fsl_foundation::Code::StageLimitExceeded,
-        cause: None,
-        pointer: None,
-        message: format!("stage_limit_exceeded: {setting}: type invariant table read: {failure}"),
-    };
-    let native_join_limit = |setting, bound, actual| RunCause::NativeJoinLimit {
-        limit: Box::new(fsl_foundation::diagnostic::LimitExceeded::new(
-            setting, bound, actual,
-        )),
-        message: format!("stage_limit_exceeded: {setting}: type invariant table read: {failure}"),
-    };
+    use filament_contract_model::CheckedReferenceTraversalError as Traversal;
     match failure {
-        Traversal::Budget(Budget::Cancelled { cause, .. }) => cancelled_cause(*cause),
-        Traversal::Budget(Budget::Exhausted {
-            denied,
-            bound,
-            paid,
-            ..
-        }) => {
-            let (setting, attempted_total) = match denied.kind {
-                NativeJoinChargeKind::Work => (
-                    fsl_foundation::Setting::I2WorkUnits,
-                    u128::from(paid.work).saturating_add(denied.amount),
-                ),
-                NativeJoinChargeKind::Storage => (
-                    fsl_foundation::Setting::I2NativeJoinStorage,
-                    u128::from(paid.storage).saturating_add(denied.amount),
-                ),
-            };
-            native_join_limit(setting, *bound, attempted_total)
-        }
-        Traversal::Budget(Budget::ReadStorageExhausted { .. }) => {
-            stage_limit(fsl_foundation::Setting::I2ReadStorageBytes)
-        }
-        Traversal::Allocation { .. } => RunCause::AnalyzePackage {
+        Traversal::Budget(stop) => super::bare_stop(stop.clone()),
+        Traversal::Allocation { requested, .. } => RunCause::AnalyzePackage {
             code: fsl_foundation::Code::ResourceExhausted,
             cause: None,
             pointer: None,
-            message: format!("resource_exhausted: type invariant table read: {failure}"),
+            message: format!(
+                "resource_exhausted: type invariant table read allocation of {requested} bytes failed"
+            ),
         },
     }
 }

@@ -1668,6 +1668,7 @@ dependencies = [
  "fsl-package-base",
  "fsl-package-read",
  "fsl-proptest-policy",
+ "fsl-replay-base",
  "fsl-semantics",
  "fsv-failing-allocator",
  "ix-trace-rs",

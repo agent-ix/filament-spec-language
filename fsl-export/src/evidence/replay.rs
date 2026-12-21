@@ -269,28 +269,22 @@ pub(crate) fn reproduces(
         Ok(target) => target,
         Err(_) => return Ok(Err(ReplayMismatch::InternalTarget)),
     };
-    let run_limits = *ctx.bounds().limits();
+    let run_limits = assembled.replay.accounting;
+    let payload = TemporalCounterexample {
+        initial_state,
+        prefix: steps,
+        over_binding: None,
+        fairness: node.clause().fairness().to_vec(),
+        kind: CounterexampleKind::Formula,
+        lasso,
+        blocked: Vec::new(),
+        refinement: None,
+        final_delay: None,
+        closure_stutters: Vec::new(),
+    };
     for over_binding in candidates {
-        let prefix = steps
-            .iter()
-            .map(|step| step.copy_within(ctx.bounds(), ctx.builder()))
-            .collect::<Result<Vec<_>, _>>()?;
-        let lasso = lasso
-            .as_ref()
-            .map(|lasso| lasso.copy_within(ctx.bounds(), ctx.builder()))
-            .transpose()?;
-        let payload = TemporalCounterexample {
-            initial_state,
-            prefix,
-            over_binding: Some(over_binding),
-            fairness: node.clause().fairness().to_vec(),
-            kind: CounterexampleKind::Formula,
-            lasso,
-            blocked: Vec::new(),
-            refinement: None,
-            final_delay: None,
-            closure_stutters: Vec::new(),
-        };
+        let mut payload = payload.copy_within(ctx.bounds(), ctx.builder())?;
+        payload.over_binding = Some(over_binding);
         let packet = WitnessPacket {
             obligation_identity: Some(obligation_identity.clone()),
             occurrence_key: Some(occurrence.clone()),
@@ -394,12 +388,14 @@ fn trace_snapshot(
                 ctx.builder(),
             )
             .map_err(ExpansionStop::from)?);
-            let type_node = fsl_foundation::node_wire::node_key_to_text(
+            let type_node = match fsl_foundation::node_wire::node_key_to_text(
                 &type_node,
                 ctx.bounds(),
                 ctx.builder(),
-            )
-            .map_err(ExpansionStop::from)?;
+            ) {
+                Ok(type_node) => type_node,
+                Err(stop) => return Err(stop.into()),
+            };
             let variable = some!(name_map.iter().find_map(|entry| {
                 (entry["node"].as_str() == Some(type_node.as_str()))
                     .then(|| entry["name"].as_str())

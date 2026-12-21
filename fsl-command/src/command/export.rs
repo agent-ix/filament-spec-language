@@ -31,9 +31,14 @@ struct Program {
     version: String,
 }
 
-fn producer_error(error: fsl_export::ExportError) -> RunCause {
+fn producer_error(
+    error: fsl_export::ExportError,
+    exec: &fsl_foundation::exec::Exec<'_>,
+) -> RunCause {
     match error {
-        fsl_export::ExportError::Stopped(stop) => super::bare_stop(stop),
+        fsl_export::ExportError::Stopped(stop) => {
+            super::stop_cause(stop, |stop| exec.stop_record(stop))
+        }
         fsl_export::ExportError::Mapper { construct, reason } => {
             RunCause::ExportMapper { construct, reason }
         }
@@ -212,12 +217,22 @@ fn run_document(
             cancel,
         )?;
         super::poll_cancel(cancel)?;
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_replay_base::limits::default_value_limits(),
+            cancel,
+        );
+        let exec = fsl_replay_spine::route::route_exec(&bounds);
         let clauses = fsl_export::package_clauses(
             &admitted.package,
-            admitted.budget.bounds(),
-            admitted.budget.storage(),
+            exec.bounds(),
+            exec.builder(),
         )
-        .map_err(producer_error)?;
+        .map_err(|failure| match failure {
+            fsl_export::MapFailure::Export(error) => producer_error(error, &exec),
+            fsl_export::MapFailure::Stopped(stop) => {
+                super::stop_cause(stop, |stop| exec.stop_record(stop))
+            }
+        })?;
         let models = admitted
             .models
             .iter()
@@ -256,10 +271,15 @@ fn run_document(
                 !request.universes.is_empty(),
             ),
             &request.limits.effective(),
-            admitted.budget.bounds(),
-            admitted.budget.storage(),
+            exec.bounds(),
+            exec.builder(),
         )
-        .map_err(producer_error)?;
+        .map_err(|failure| match failure {
+            fsl_export::MapFailure::Export(error) => producer_error(error, &exec),
+            fsl_export::MapFailure::Stopped(stop) => {
+                super::stop_cause(stop, |stop| exec.stop_record(stop))
+            }
+        })?;
         return finish(
             &request,
             &mapped,
@@ -628,11 +648,6 @@ fn compile_and_map(
                 &request.protocols,
                 !request.universes.is_empty(),
             );
-            let export_budget = spine_limits.imports.native_join_budget();
-            let export_bounds =
-                filament_exact::Bounds::new(*export_budget.bounds().limits(), cancel.clone());
-            let export_storage = export_budget.storage().clone();
-            let export_budget = export_budget.with_execution(&export_bounds, &export_storage);
             fsl_export::produce_compiled_source_export(
                 cancel.clone(),
                 overrides.accounting_over(fsl_replay_base::limits::default_value_limits()),
@@ -647,10 +662,15 @@ fn compile_and_map(
                 &models,
                 &selection,
                 &effective,
-                export_budget.bounds(),
-                export_budget.storage(),
+                _intake.bounds(),
+                _intake.storage(),
             )
-            .map_err(producer_error)
+            .map_err(|error| match error {
+                fsl_export::MapFailure::Export(error) => producer_error(error, &_intake.exec()),
+                fsl_export::MapFailure::Stopped(stop) => {
+                    super::stop_cause(stop, |stop| _intake.exec().stop_record(stop))
+                }
+            })
         },
     )?;
     let (mapped, derivation) = mapped;

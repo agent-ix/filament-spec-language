@@ -331,12 +331,14 @@ const CONFIG_UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
 
 /// The text `fsl check` writes for `outcome`.
 fn text_of(outcome: &command::CheckOutcome) -> String {
+    let render_context = fsl_replay::test_support::FixtureContext::new();
     fsl_inspect::render_outcome(
         outcome.document(),
         fsl_inspect::RenderForm::Text,
         &crate::render_sources(outcome.sources()),
         fsl_replay::RenderLimits::default(),
-        &filament_exact::Cancel::new(),
+        render_context.bounds(),
+        render_context.storage(),
     )
     .expect("the document renders")
     .value()
@@ -443,12 +445,14 @@ fn missing_model_refusal_carries_its_selection_hint_and_text() {
     let hint = "Supply the model in the request's models member, or with --model <identity>=<file> on fsl check.";
     assert_eq!(diagnostic["selection"], "model", "{document}");
     assert_eq!(diagnostic["hint"], hint, "{document}");
+    let render_context = fsl_replay::test_support::FixtureContext::new();
     let text = fsl_inspect::render_outcome(
         outcome.document(),
         fsl_inspect::RenderForm::Text,
         &crate::render_sources(outcome.sources()),
         fsl_replay::RenderLimits::default(),
-        &filament_exact::Cancel::new(),
+        render_context.bounds(),
+        render_context.storage(),
     )
     .expect("the document renders")
     .value()

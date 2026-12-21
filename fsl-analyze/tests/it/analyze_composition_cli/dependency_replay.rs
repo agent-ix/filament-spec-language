@@ -4,7 +4,6 @@ use std::path::Path;
 use std::sync::Arc;
 
 use filament_contract_model::CheckedPackageEvidence;
-use filament_exact::{Cancel, Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::document::{settle_package_run, PackageRun};
 use fsl_analyze::analyze::Engines;
@@ -13,6 +12,7 @@ use fsl_package::{
     ReadIdentityRows, V2ReadLimits,
 };
 use fsl_semantics::library::bundle::DefinitionCatalog;
+use fsl_replay_base::test_support::{fixture_origin, FixtureContext};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -34,7 +34,9 @@ fn dependency(
     let path = dependency_directory(ws, name);
     let file = |name| std::fs::read(path.join(name)).expect("dependency file");
     let limits = V2ReadLimits::fixture();
-    let mut budget = limits.native_join_budget();
+    let fixture = FixtureContext::new();
+    let mut budget = limits.native_join_budget()
+        .with_execution(fixture.bounds(), fixture.storage());
     let package = AdmittedDependencyPackage::read(
         file("checked-package.json"),
         evidence,
@@ -47,7 +49,12 @@ fn dependency(
     let equality_bytes = file("equality.json");
     let identities = ReadIdentityRows::read(&identity_bytes, package.package(), &mut budget)
         .expect("the component identities");
-    let equality = ReadEqualityRows::read(&equality_bytes, package.package())
+    let equality = ReadEqualityRows::read(
+        &equality_bytes,
+        package.package(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
         .expect("the component equalities");
     DependencyArtifact::from_admission(
         package,
@@ -64,11 +71,19 @@ fn clause_occurrence(artifact: &DependencyArtifact) -> OccurrenceKey {
         .iter()
         .find(|row| row.name.as_ref() == "Capped")
         .expect("the selected clause");
-    let node = fsl_package::checked_views::temporal_subject(package, &row.declaration)
+    let fixture = FixtureContext::new();
+    let node = fsl_package::checked_views::temporal_subject(
+        package,
+        &row.declaration,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+        .expect("the clause form fits the bounds")
         .expect("the clause form")
-        .declaration_key()
+        .declaration_key(fixture.bounds(), fixture.storage())
+        .expect("the declaration key fits the bounds")
         .expect("the declaration key");
-    OccurrenceKey::new(node, Origin::new(Role::new("claim"), row.occurrence))
+    OccurrenceKey::new(node, fixture_origin("claim", row.occurrence))
 }
 
 #[trace("FR-1051-AC-43")]
@@ -149,7 +164,9 @@ fn package_item(
     let identity_bytes = read("identities");
     let equality_bytes = read("equality");
     let limits = V2ReadLimits::fixture();
-    let mut budget = limits.native_join_budget();
+    let fixture = FixtureContext::new();
+    let mut budget = limits.native_join_budget()
+        .with_execution(fixture.bounds(), fixture.storage());
     let dependencies = owners
         .iter()
         .map(|owner| (owner.identity.clone(), Arc::clone(&owner.package)))
@@ -166,7 +183,12 @@ fn package_item(
     .expect("the root admits against these component admissions");
     let identities =
         ReadIdentityRows::read(&identity_bytes, &package, &mut budget).expect("root identities");
-    let equality = ReadEqualityRows::read(&equality_bytes, &package).expect("root equalities");
+    let equality = ReadEqualityRows::read(
+        &equality_bytes,
+        &package,
+        fixture.bounds(),
+        fixture.storage(),
+    ).expect("root equalities");
     let bare = BarePackage::new(&package)
         .with_canonical_bytes(&bytes)
         .with_dependency_artifacts(owners, &mut budget)
@@ -213,7 +235,7 @@ fn package_item(
             source_observation: input.source_observation,
         },
         &Fr290,
-        &Cancel::new(),
+        fixture.bounds().cancel(),
     )
     .expect("the composition settles");
     result.document["items"]
