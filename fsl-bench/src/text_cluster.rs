@@ -25,12 +25,27 @@ const SPAN: fsl_foundation::Span = fsl_foundation::Span { start: 0, end: 0 };
 
 /// The caller's handle for record `R{index}`: a structural key under the
 /// bench package. `check` re-keys every declared record (FR-092).
-fn handle(index: usize) -> NodeKey {
-    NodeKey::new("fsl-bench", vec![PathSegment::Text(format!("R{index}"))], 0)
-        .expect("a bench record key is well formed")
+fn handle(
+    index: usize,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> NodeKey {
+    NodeKey::construct(
+        "fsl-bench".to_owned(),
+        vec![PathSegment::Text(format!("R{index}"))],
+        0,
+        bounds,
+        storage,
+    )
+    .expect("a bench record key is well formed")
 }
 
-fn record(index: usize, records: usize) -> CompositeDeclaration {
+fn record(
+    index: usize,
+    records: usize,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> CompositeDeclaration {
     let label = TextType::new(0, 8, TextProfile::Nfc).expect("a valid text type");
     let mut fields = vec![FieldDeclaration::new(
         "label",
@@ -40,12 +55,12 @@ fn record(index: usize, records: usize) -> CompositeDeclaration {
     fields.extend((0..records).filter(|other| *other != index).map(|other| {
         FieldDeclaration::new(
             format!("r{other}"),
-            ValueType::Composite(handle(other)),
+            ValueType::Composite(handle(other, bounds, storage)),
             Presence::Optional,
         )
     }));
     CompositeDeclaration::new(
-        handle(index),
+        handle(index, bounds, storage),
         format!("R{index}"),
         CompositeShape::Record(fields),
     )
@@ -54,8 +69,12 @@ fn record(index: usize, records: usize) -> CompositeDeclaration {
 /// `records` mutually referencing, Text-reachable records and one
 /// structural equality over `R0`.
 pub fn text_cluster(records: usize) -> PackageDeclarations {
-    let declarations: Vec<_> = (0..records).map(|index| record(index, records)).collect();
-    equality_package(declarations, "R0")
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let storage = crate::route::builder();
+    let declarations: Vec<_> = (0..records)
+        .map(|index| record(index, records, &bounds, &storage))
+        .collect();
+    equality_package(declarations, "R0", &bounds, &storage)
 }
 
 /// The review's deep-and-wide chain length.
@@ -76,14 +95,20 @@ pub const DEEP_WIDE_LEVELS: usize = 17;
 /// which a harness defect alone causes.
 pub fn deep_wide(chain: usize, levels: usize, name_bytes: usize) -> PackageDeclarations {
     assert!(name_bytes > 0, "a field name is at least one byte");
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let storage = crate::route::builder();
     let name = |tag: char| format!("{tag}{}", "x".repeat(name_bytes - 1));
     let optional = |field: String, to: usize| {
-        FieldDeclaration::new(field, ValueType::Composite(handle(to)), Presence::Optional)
+        FieldDeclaration::new(
+            field,
+            ValueType::Composite(handle(to, &bounds, &storage)),
+            Presence::Optional,
+        )
     };
     let mut declarations: Vec<CompositeDeclaration> = (0..chain)
         .map(|at| {
             CompositeDeclaration::new(
-                handle(at),
+                handle(at, &bounds, &storage),
                 format!("C{at}"),
                 CompositeShape::Record(vec![optional(name('c'), at + 1)]),
             )
@@ -102,18 +127,20 @@ pub fn deep_wide(chain: usize, levels: usize, name_bytes: usize) -> PackageDecla
             )]
         };
         CompositeDeclaration::new(
-            handle(at),
+            handle(at, &bounds, &storage),
             format!("T{level}"),
             CompositeShape::Record(fields),
         )
     }));
-    equality_package(declarations, "C0")
+    equality_package(declarations, "C0", &bounds, &storage)
 }
 
 /// `declarations` and one structural equality over `compared`.
 fn equality_package(
     declarations: Vec<CompositeDeclaration>,
     compared: &str,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> PackageDeclarations {
     let operand = || TypeForm::name(compared, SPAN);
     let eq = FunctionDeclaration::new(
@@ -133,8 +160,14 @@ fn equality_package(
             "fsl-bench",
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
-        package_declarations.types =
-            TypeEnvironment::new(declarations, []).expect("FR-143 admits the records");
+        package_declarations.types = TypeEnvironment::bounded(
+            [],
+            declarations,
+            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+            bounds,
+            storage,
+        )
+        .expect("FR-143 admits the records");
         package_declarations.functions = vec![eq];
         package_declarations
     }

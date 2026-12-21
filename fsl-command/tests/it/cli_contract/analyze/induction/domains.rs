@@ -5,7 +5,7 @@ use filament_exact::{
     CollectionKind, CollectionType, FieldValue, IntegerInterval, OptionValue, Presence, ValueType,
 };
 use filament_semantic_value::declaration::{
-    CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
+    CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment, TypeEnvironmentLimits,
 };
 use fsl_analyze::provider::ProviderVerdict;
 
@@ -47,11 +47,11 @@ impl ExternalProvider for Domain {
         assert_eq!(obligation.step(), &declaration("S"));
         assert_eq!(obligation.order(), &declaration("O"));
         let expected = match self {
-            Self::Sequence => ValueType::collection(CollectionType::new(
-                CollectionKind::Sequence,
-                ValueType::Integer,
-                None,
-            )),
+            Self::Sequence => ValueType::collection(
+                CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None),
+                bounds,
+                storage,
+            ).expect("the fixture sequence type constructs"),
             Self::Recursive => ValueType::Composite(declaration("Link")),
         };
         assert_eq!(obligation.domain(), &expected);
@@ -156,22 +156,32 @@ impl ExternalProvider for BaseWitness {
 fn link_witness(link: &filament_exact::NodeKey) -> Scalar {
     use fsl_replay_base::test_support::prelude::{fixture_integer_value, FixtureContext};
 
-    let ty = ValueType::Composite(link.clone());
     let fixture = FixtureContext::new();
+    let (bounds, storage) = (fixture.bounds(), fixture.storage());
     let head = ValueType::Int(
         IntegerInterval::construct(
             fixture_integer_value(0),
             fixture_integer_value(9),
-            fixture.bounds(),
-            fixture.storage(),
+            bounds,
+            storage,
         )
         .expect("the authored integer domain is non-empty"),
     );
+    let tail_type = ValueType::option(ValueType::Composite(link.clone()), bounds, storage)
+        .expect("the recursive option type constructs");
+    let filament_exact::Outcome::Completed(tail) = OptionValue::construct_admitted(
+        ValueType::Composite(link.clone()), None, bounds, storage,
+    ) else {
+        panic!("the fixture's absent option must construct");
+    };
     let shape = CompositeShape::Record(vec![
         FieldDeclaration::new("head", head, Presence::Required),
-        FieldDeclaration::new("tail", ValueType::option(ty.clone()), Presence::Required),
+        FieldDeclaration::new("tail", tail_type, Presence::Required),
     ]);
-    TypeEnvironment::new([CompositeDeclaration::new(link.clone(), "Link", shape)], [])
+    TypeEnvironment::bounded(
+        [CompositeDeclaration::new(link.clone(), "Link", shape)],
+        [], TypeEnvironmentLimits::default(), bounds, storage,
+    )
         .unwrap()
         .record(
             link.clone(),
@@ -182,8 +192,10 @@ fn link_witness(link: &filament_exact::NodeKey) -> Scalar {
                         fsl_replay_base::test_support::fixture_integer_value(0),
                     )),
                 ),
-                ("tail", FieldValue::Present(OptionValue::none(ty))),
+                ("tail", FieldValue::Present(tail)),
             ],
+            bounds,
+            storage,
         )
         .unwrap()
 }

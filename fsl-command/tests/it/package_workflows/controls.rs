@@ -570,14 +570,32 @@ fn negotiated_steps_keep_original_zero_and_nonzero_indices_once() {
     use fsl_analyze::analyze::{ClaimItem, DispositionDiagnostic};
     use fsl_route::{routing::RouteDisposition, CandidateOutcome};
     #[derive(Default)]
-    struct Recording(std::cell::RefCell<Vec<ClaimItem>>);
+    struct Recording(std::cell::RefCell<Vec<(usize, filament_semantic_value::provenance::OccurrenceKey)>>);
     impl Negotiate for Recording {
         fn negotiate(
             &self,
             item: &ClaimItem,
             candidates: &CandidateOutcome,
         ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
-            self.0.borrow_mut().push(item.clone());
+            self.0.borrow_mut().push((item.request_index.get(), item.claim.clone()));
+            assert_eq!(item.backend.as_ref().unwrap().as_str(), fsl_route::tie::EN1);
+            assert!(item.options.required);
+            assert_eq!(item.options.max_cases.unwrap().get(), 6);
+            assert_eq!(
+                item.options.backend_options,
+                BTreeMap::from([("method".to_owned(), "digital-clocks".to_owned())])
+            );
+            assert_eq!(
+                item.kind,
+                filament_checked::model::capability::Capability::TemporalSatisfaction
+            );
+            assert_eq!(item.extent, fsl_route::request::ExtentClassification::Bounded);
+            let Some(fsl_analyze::analyze::ItemForm::Temporal(form)) = &item.form else {
+                panic!("the authored model_check method retains its temporal form");
+            };
+            assert_eq!(form.max_depth, Some(6));
+            assert_eq!(form.item_kind, fsl_route::request::ItemKind::Formula);
+            assert!(form.proof_bounds.is_empty());
             assert!(
                 matches!(candidates, CandidateOutcome::Candidates(set)
                 if set.candidates().iter().any(|candidate| candidate.id().as_str() == fsl_route::tie::EN1)),
@@ -621,32 +639,7 @@ fn negotiated_steps_keep_original_zero_and_nonzero_indices_once() {
         );
         let source_calls = source_calls.0.into_inner();
         assert_eq!(source_calls.len(), 1);
-        let source_item = &source_calls[0];
-        assert_eq!(source_item.request_index.get(), usize::from(tester_first));
-        assert_eq!(
-            source_item.backend.as_ref().unwrap().as_str(),
-            fsl_route::tie::EN1
-        );
-        assert!(source_item.options.required);
-        assert_eq!(source_item.options.max_cases.unwrap().get(), 6);
-        assert_eq!(
-            source_item.options.backend_options,
-            BTreeMap::from([("method".to_owned(), "digital-clocks".to_owned())])
-        );
-        assert_eq!(
-            source_item.kind,
-            filament_checked::model::capability::Capability::TemporalSatisfaction
-        );
-        assert_eq!(
-            source_item.extent,
-            fsl_route::request::ExtentClassification::Bounded
-        );
-        let Some(fsl_analyze::analyze::ItemForm::Temporal(form)) = &source_item.form else {
-            panic!("the authored model_check method retains its temporal form");
-        };
-        assert_eq!(form.max_depth, Some(6));
-        assert_eq!(form.item_kind, fsl_route::request::ItemKind::Formula);
-        assert!(form.proof_bounds.is_empty());
+        assert_eq!(source_calls[0].0, usize::from(tester_first));
         std::fs::remove_file(root.join("program.native")).unwrap();
         let package_calls = Recording::default();
         let actual = run_with_negotiation(
@@ -659,29 +652,6 @@ fn negotiated_steps_keep_original_zero_and_nonzero_indices_once() {
         assert_run_equal(&actual, &expected);
         let package_calls = package_calls.0.into_inner();
         assert_eq!(package_calls.len(), 1);
-        let package_item = &package_calls[0];
-        assert_eq!(package_item.request_index, source_item.request_index);
-        assert_eq!(package_item.claim, source_item.claim);
-        assert_eq!(package_item.backend, source_item.backend);
-        assert_eq!(package_item.kind, source_item.kind);
-        assert_eq!(package_item.extent, source_item.extent);
-        let Some(fsl_analyze::analyze::ItemForm::Temporal(form)) = &package_item.form else {
-            panic!("package dispatch retains the authored temporal form");
-        };
-        assert_eq!(form.max_depth, Some(6));
-        assert_eq!(form.item_kind, fsl_route::request::ItemKind::Formula);
-        assert!(form.proof_bounds.is_empty());
-        assert_eq!(
-            (
-                package_item.options.required,
-                package_item.options.max_cases,
-                &package_item.options.backend_options
-            ),
-            (
-                source_item.options.required,
-                source_item.options.max_cases,
-                &source_item.options.backend_options
-            )
-        );
+        assert_eq!(package_calls, source_calls);
     }
 }

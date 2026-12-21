@@ -18,7 +18,7 @@ use fsl_command::{
     },
 };
 use fsl_foundation::{
-    budget::{OutputAdmission, OutputAdmissionLimits},
+    budget::OutputAdmission,
     canonical_json::encode,
     diagnostic::Locus,
     source::provenance::RawSourceRef,
@@ -32,6 +32,11 @@ use sha2::{Digest, Sha256};
 
 const ITEM: usize = 0;
 const NATIVE_BOUND: u64 = 1_000_000_000;
+
+fn output_owner(bytes: u64) -> OutputAdmission {
+    let limits = fsl_package::EmitLimits::new(bytes);
+    OutputAdmission::new(fsl_package_base::internal::output_admission_limits(&limits))
+}
 
 struct NativeOnly;
 
@@ -211,9 +216,7 @@ fn check_with(
         AttachmentBudget {
             bounds: &bounds,
             storage: &storage,
-            output: &mut OutputAdmission::new(OutputAdmissionLimits {
-                output_bytes,
-            }),
+            output: &mut output_owner(output_bytes),
             max_input_bytes: 1 << 20,
         },
     )
@@ -489,9 +492,7 @@ fn graph_denial_moves_caller_sized_document_identity() {
             bounds: &bounds,
             storage: &storage,
             max_input_bytes: 1024,
-            output: &mut OutputAdmission::new(OutputAdmissionLimits {
-                output_bytes: 0,
-            }),
+            output: &mut output_owner(0),
         },
     );
     let Err(EvidenceAttachmentError::GraphStop {
@@ -528,9 +529,7 @@ fn graph_funds_dynamic_refusal_pointer_before_materialization() {
                 bounds: &bounds,
                 storage: &storage,
                 max_input_bytes: 1 << 16,
-                output: &mut OutputAdmission::new(OutputAdmissionLimits {
-                    output_bytes: 1 << 20,
-                }),
+                output: &mut output_owner(1 << 20),
             },
         )
     };
@@ -626,9 +625,7 @@ fn strict_document_admission_and_effective_graph_budgets() {
             StorageClass::Builder,
             if fail == "graph" { 0 } else { 1 << 20 },
         );
-        let mut output = OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: if fail == "output" { 0 } else { 1 << 20 },
-        });
+        let mut output = output_owner(if fail == "output" { 0 } else { 1 << 20 });
         let result = attach_evidence(
             payload,
             document(),
@@ -668,9 +665,10 @@ fn recording_binding_preserves_projection_deadline() {
         assert!(matches!(
             binding,
             Err(RecordingAttachmentError::Admission(
-                AnalyzeReadError::NativePrefix(fsl_replay::NativeProtocolPrefixRefusal::Cancelled(
-                    CancelCause::Deadline
-                ))
+                AnalyzeReadError::NativePrefix(fsl_replay::NativeProtocolPrefixRefusal::Stopped {
+                    stop: filament_exact::Stop::Cancelled { cause: CancelCause::Deadline },
+                    ..
+                })
             ))
         ));
     });

@@ -93,7 +93,11 @@ fn lifecycle_outcome() -> JsonValue {
         .expect("the fixture package emits")
         .into_value();
 
-    let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
+    let mut run = SuppliedRun::new(
+        SuppliedLimits::default(),
+        context.bounds().clone(),
+        context.storage().clone(),
+    )
         .expect("the supplied-value run starts");
     let executed = fsl_eval::simulation::test_route::with_ctx(|ctx| {
         execution::execute(
@@ -255,16 +259,12 @@ fn replay_outcome() -> JsonValue {
         )],
         documents: source_documents(),
     };
+    let mut emission = spine::PackageEmissionLimits::default();
+    if let Some(bound) = wire.stage_limits.get(fsl_foundation::Setting::EmitOutputBytes.name()) {
+        emission = emission.with_output_bytes(*bound);
+    }
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            output_bytes: wire
-                .stage_limits
-                .get(fsl_foundation::setting::Setting::EmitOutputBytes.name())
-                .copied()
-                .unwrap_or_else(|| {
-                    fsl_replay::spine::PackageEmissionLimits::default().output_bytes
-                }),
-        },
+        fsl_package_base::internal::output_admission_limits(&emission.emit()),
     );
     let replayed = fsl_replay::replay(fsl_replay::ReplayJob::new(
         fsl_replay::decode_replay_request(wire, ReplayLimits::default()),
