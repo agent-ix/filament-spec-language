@@ -400,6 +400,7 @@ fn witness_unreadable_regions_fall_back_without_panicking() {
 #[test]
 #[trace("FR-865-AC-2")]
 fn json_outcome_render_does_not_consult_optional_witness_source_map() {
+    let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
     let document = OutcomeDocument::settled(
         fsl_replay::Operation::Monitor,
         Some(fsl_replay::OutcomeStage::S6a),
@@ -415,6 +416,8 @@ fn json_outcome_render_does_not_consult_optional_witness_source_map() {
         &RenderSources::from_sources([]),
         RenderLimits::default(),
         &Cancel::new(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the JSON document renders");
     let with_map = render_outcome(
@@ -425,6 +428,8 @@ fn json_outcome_render_does_not_consult_optional_witness_source_map() {
         )),
         RenderLimits::default(),
         &Cancel::new(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the JSON document renders with retained source correspondence");
 
@@ -496,6 +501,7 @@ fn text_outcome_renders_execute_results_and_indeterminate_exit_code() {
 fn replay_text_faults_on_missing_results_and_row_labels() {
     use fsl_replay::{Operation, OutcomeDocument, OutcomeStage};
 
+    let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
     let limits = RenderLimits::default();
     let cancel = Cancel::new();
     let render = |result| {
@@ -508,6 +514,8 @@ fn replay_text_faults_on_missing_results_and_row_labels() {
             &RenderSources::from_sources([]),
             limits,
             &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         )
     };
 

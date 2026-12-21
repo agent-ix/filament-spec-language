@@ -13,12 +13,15 @@ use fsl_replay::{
 use ix_trace_rs::trace;
 
 fn text(document: &OutcomeDocument) -> String {
+    let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
     let rendered = render_outcome(
         document,
         RenderForm::Text,
         &RenderSources::from_sources(Vec::new()),
         RenderLimits::default(),
         &Cancel::new(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the document renders");
     rendered.value().as_str().to_owned()
