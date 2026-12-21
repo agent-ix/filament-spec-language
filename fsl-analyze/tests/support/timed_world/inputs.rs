@@ -43,6 +43,14 @@ fn package_input_or_stop(
     }
 }
 
+fn link_or_stop(result: Result<CheckedPackage, fsl_package::EmitRefusal>) -> CheckedPackage {
+    match result {
+        Ok(package) => package,
+        Err(fsl_package::EmitRefusal::Stopped(stop)) => std::panic::panic_any(*stop),
+        Err(refusal) => panic!("timed fixture source owner links: {refusal:?}"),
+    }
+}
+
 pub(crate) fn ident(suffix: &str) -> String {
     format!("ix://{PACKAGE}/{suffix}")
 }
@@ -742,7 +750,7 @@ fn world_built_in_with_protocol_selection_and_source(
     };
     let initial = vec![documents.write("s0", package, vec![population])];
     World {
-        package: std::sync::Arc::new(prepared.link().expect("the original prepared source owner")),
+        package: std::sync::Arc::new(link_or_stop(prepared.link())),
         documents,
         initial,
         extra: TimedExtra {
@@ -1134,9 +1142,7 @@ fn refining_from_units(
         None,
     );
     Ok(Refining {
-        package: prepared
-            .link()
-            .expect("the original prepared source owner links"),
+        package: link_or_stop(prepared.link()),
         packages,
         snapshots,
         concrete_initials: vec![concrete_initial],
