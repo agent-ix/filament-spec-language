@@ -2028,7 +2028,7 @@ fn run_timed<'a>(
             exec,
         ),
         &system,
-        cancel,
+        exec,
     )
 }
 
@@ -2992,7 +2992,7 @@ fn run_timed_mean<'a>(
                     exec,
                 ),
                 &system,
-                cancel,
+                exec,
             );
         };
         let evidence = Box::new(ExactProbabilityEvidence {
@@ -3019,7 +3019,7 @@ fn run_timed_mean<'a>(
                 evidence,
             })),
             &system,
-            cancel,
+            exec,
         );
     }
     // FR-922-AC-6: where the grid does not state the dense value (a region
@@ -3200,7 +3200,7 @@ fn run_timed_mean<'a>(
             exec,
         ),
         &system,
-        cancel,
+        exec,
     )
 }
 
@@ -4201,15 +4201,15 @@ fn resolve_build(
         }
         (ProbBuild::Undefined(path), monitor) => {
             return stop(undefined::run(
-                simulation.clone(),
-                claim,
+                cx.simulation.clone(),
+                cx.claim,
                 path,
                 monitor,
-                &limits,
-                cancel,
-                subject,
-                tamper_witness,
-                exec,
+                &cx.limits,
+                cx.cancel,
+                cx.subject(),
+                cx.tamper_witness,
+                cx.exec,
                 accounting,
             ));
         }
@@ -4683,13 +4683,28 @@ fn solve_cyclic_interval(
                     precision_bits,
                     sweeps,
                     policy,
-                }) => Ok(crate::exact_probabilistic::UnboundedOutcome::Bounds {
-                    lower: upper.iter().map(complement_dyadic).collect(),
-                    upper: lower.iter().map(complement_dyadic).collect(),
-                    precision_bits,
-                    sweeps,
-                    policy,
-                }),
+                }) => {
+                    let complement = |values: &[crate::exact_probabilistic::Dyadic]| {
+                        values
+                            .iter()
+                            .map(|value| complement_dyadic(value, cx.exec))
+                            .collect::<Result<Vec<_>, _>>()
+                    };
+                    let (lower, upper) = match (complement(&upper), complement(&lower)) {
+                        (Ok(lower), Ok(upper)) => (lower, upper),
+                        (Err(Fail::Stopped(record)), _) | (_, Err(Fail::Stopped(record))) => {
+                            return stop(stopped(&record))
+                        }
+                        _ => return stop(broken()),
+                    };
+                    Ok(crate::exact_probabilistic::UnboundedOutcome::Bounds {
+                        lower,
+                        upper,
+                        precision_bits,
+                        sweeps,
+                        policy,
+                    })
+                }
                 Ok(crate::exact_probabilistic::UnboundedOutcome::Exact(mut solved)) => {
                     for value in &mut solved.values {
                         let ExtRational::Finite(finite) = value else {
@@ -4721,12 +4736,27 @@ fn solve_cyclic_interval(
                 Ok(crate::exact_probabilistic::UnboundedOutcome::PrecisionBudget {
                     lower,
                     upper,
-                }) => Ok(
-                    crate::exact_probabilistic::UnboundedOutcome::PrecisionBudget {
-                        lower: upper.iter().map(complement_dyadic).collect(),
-                        upper: lower.iter().map(complement_dyadic).collect(),
-                    },
-                ),
+                }) => {
+                    let complement = |values: &[crate::exact_probabilistic::Dyadic]| {
+                        values
+                            .iter()
+                            .map(|value| complement_dyadic(value, cx.exec))
+                            .collect::<Result<Vec<_>, _>>()
+                    };
+                    let (lower, upper) = match (complement(&upper), complement(&lower)) {
+                        (Ok(lower), Ok(upper)) => (lower, upper),
+                        (Err(Fail::Stopped(record)), _) | (_, Err(Fail::Stopped(record))) => {
+                            return stop(stopped(&record))
+                        }
+                        _ => return stop(broken()),
+                    };
+                    Ok(
+                        crate::exact_probabilistic::UnboundedOutcome::PrecisionBudget {
+                            lower,
+                            upper,
+                        },
+                    )
+                }
                 result
                 @ (Ok(crate::exact_probabilistic::UnboundedOutcome::Stopped(_)) | Err(_)) => result,
             }
@@ -5280,11 +5310,11 @@ struct Settling<'s, 'a> {
 /// complete product (FR-1041, FR-1042): from the interval's two documents when
 /// the solve ended in one, else from the exact values.
 #[implements("FR-1041-AC-1")]
-fn settle_fair_proved(
-    at: &Settling<'_, '_>,
+fn settle_fair_proved<'s, 'exec>(
+    at: &'s Settling<'s, 'exec>,
     interval: Option<&Interval>,
-    candidate_budget: &mut Option<candidate::CandidateBudget<'_, '_>>,
-    exec: &ItemExec<'_>,
+    candidate_budget: &mut Option<candidate::CandidateBudget<'_, 'exec>>,
+    exec: &'exec ItemExec<'exec>,
     accounting: &mut accounting::Capture,
 ) -> Option<EngineReport> {
     let Settling {
@@ -5465,10 +5495,10 @@ fn copy_probability_values(
 }
 
 #[implements("FR-1042-AC-11", "FSpec-FR-411-AC-8")]
-fn settle_partial_lower(
+fn settle_partial_lower<'exec>(
     at: &Settling<'_, '_>,
     interval: Option<&Interval>,
-    exec: &ItemExec<'_>,
+    exec: &'exec ItemExec<'exec>,
     accounting: &mut accounting::Capture,
 ) -> Option<EngineReport> {
     let Settling {
@@ -5633,12 +5663,12 @@ fn settle_partial_lower(
 /// The refutation of a claim whose bound does not hold: the fair witness, the
 /// subsystem lower certificate, or the replayed path set, by the claim's form
 /// and the subject's shape.
-fn refute(
-    at: &Settling<'_, '_>,
+fn refute<'item, 'exec>(
+    at: &Settling<'_, 'exec>,
     interval: Option<&Interval>,
     monitor: Option<PropertyMonitor>,
-    candidate_budget: &mut Option<candidate::CandidateBudget<'_, '_>>,
-    exec: &ItemExec<'_>,
+    candidate_budget: &mut Option<candidate::CandidateBudget<'item, 'exec>>,
+    exec: &'item ItemExec<'exec>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let Settling {
@@ -5770,11 +5800,11 @@ fn refute(
 /// The proved settlement of a claim the solve ended in an interval for
 /// (FR-1042): the interval's two documents, with precision raised until the
 /// checker accepts them when the claim has a monitor.
-fn settle_interval_claim(
-    at: &Settling<'_, '_>,
+fn settle_interval_claim<'exec>(
+    at: &Settling<'_, 'exec>,
     interval: Interval,
     monitor: Option<PropertyMonitor>,
-    exec: &ItemExec<'_>,
+    exec: &'exec ItemExec<'exec>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let Settling {
@@ -5863,11 +5893,11 @@ fn settle_interval_claim(
 
 /// The proved settlement of a claim whose bound holds with exact values:
 /// the certificate, its proof document, and the checker's acceptance.
-fn settle_certificate(
-    at: &Settling<'_, '_>,
+fn settle_certificate<'exec>(
+    at: &Settling<'_, 'exec>,
     monitor: Option<PropertyMonitor>,
-    candidate_budget: &mut Option<candidate::CandidateBudget<'_, '_>>,
-    exec: &ItemExec<'_>,
+    candidate_budget: &mut Option<candidate::CandidateBudget<'_, 'exec>>,
+    exec: &'exec ItemExec<'exec>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let Settling {
@@ -5975,7 +6005,7 @@ fn settle_certificate(
                 exec,
             )?,
             None => {
-                let mut cx = proof_document::Cx::new(document_limits, exec);
+                let mut cx = proof_document::Cx::new(document_limits, cx.exec);
                 proof_document::probability_proof_document_with_infinite_values(
                     system,
                     claim,
@@ -5991,6 +6021,7 @@ fn settle_certificate(
         let bytes = write_probability_proof_document(
             &document,
             accounting::document(accounting, document_limits),
+            cancel,
         )?;
         checker.check_document_as(
             claims,
@@ -6468,11 +6499,7 @@ fn copy_values(
 ) -> Result<Vec<filament_exact::Value>, Fail> {
     values
         .iter()
-        .map(|value| {
-            value
-                .checked_copy(exec.bounds(), exec.storage())
-                .map_err(Fail::Stopped)
-        })
+        .map(|value| exec.kernel(value.checked_copy(exec.bounds(), exec.storage())))
         .collect()
 }
 
@@ -6643,14 +6670,14 @@ fn raise_until_accepted(
 /// and settle by the claim's side. Each document is checked before it is
 /// reported, and a rejection of either settles `inconclusive`.
 #[implements("FR-621-AC-37")]
-fn settle_interval(
-    subject_of: &IntervalSubject<'_>,
+fn settle_interval<'subject, 'item, 'exec>(
+    subject_of: &'subject IntervalSubject<'item>,
     interval: &Interval,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     subject: SubjectLimits<'_>,
-    exec: &ItemExec<'_>,
+    exec: &'exec ItemExec<'exec>,
     accounting: &mut accounting::Capture,
 ) -> Result<EngineReport, Box<EngineReport>> {
     use fsl_replay::SubsystemBoundKind;
@@ -6664,7 +6691,7 @@ fn settle_interval(
         (SubsystemBoundKind::Upper, &interval.upper),
     ] {
         let mut values = Vec::with_capacity(ends.len());
-        for end in *ends {
+        for end in ends {
             let value = match end.rational(exec) {
                 Ok(value) => value,
                 Err(FhError::Stopped(stop)) => return Ok(stopped(&stop.0)),
@@ -8042,17 +8069,7 @@ fn replay_produced_witness<
                                         }
                                     }),
                                     transition: Some(transition),
-                                    draw: Some(match copy_values(exec, &draw.random) {
-                                        Ok(values) => values,
-                                        Err(error) => {
-                                            return document_failure_at_claim(
-                                                candidate::arithmetic_error(error),
-                                                subject,
-                                                claim,
-                                                exec,
-                                            )
-                                        }
-                                    }),
+                                    draw: Some(draw),
                                     post,
                                     post_key: post_key.clone(),
                                     resolved: None,
@@ -8680,10 +8697,14 @@ fn replay_timed_paths(
                     exec,
                 ) {
                     Ok(Some(elapsed)) => {
-                        step.elapsed = match arithmetic::copy_boxed(exec, &elapsed) {
+                        step.elapsed = match filament_exact::StorageBox::admitted(
+                            elapsed,
+                            exec.bounds(),
+                            exec.storage(),
+                        ) {
                             Ok(elapsed) => elapsed,
-                            Err(failure) => return witness_copy_failure(failure),
-                        }
+                            Err(stop) => return witness_copy_failure(exec.fail(stop)),
+                        };
                     }
                     Ok(None) => return not_yet(NOT_YET),
                     Err(failure) => return region_walk_failure(failure, subject, claim, exec),
