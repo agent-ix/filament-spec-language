@@ -35,7 +35,7 @@ use fsl_replay::{
     ModelCheckLimits, ReachedLimit, ResultLabel, RunStats, SettlementBasis, TerminalValue, Truth,
     UnavailabilityCause, UndecidedCause, EXPLICIT_STATE,
 };
-use fsl_replay_base::test_support::fixture_origin;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_origin, fixture_storage};
 use fsl_route::reductions::Reductions;
 use fsl_route::request::items_from_requirements;
 use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin, Registry};
@@ -731,7 +731,13 @@ fn routed_hp4_hyper_item_settles_unsupported_requested_capability() {
         requirements.unsupported(),
         Some(&UnsupportedItem::HyperForm { reason })
     );
-    let record = RequirementRecord::model_claim(requirements, crate::fixture_ids::node_key([18]));
+    let record = RequirementRecord::model_claim(
+        requirements,
+        crate::fixture_ids::node_key([18]),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the requirement record fits the fixture bounds");
     let records = [(occurrence, record)].into_iter().collect();
     let mut registry = Registry::new();
     registry

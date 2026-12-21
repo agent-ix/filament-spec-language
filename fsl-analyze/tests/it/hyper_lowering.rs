@@ -243,7 +243,7 @@ fn the_match_conjuncts_are_evaluated_in_order_and_short_circuit() {
     let (zero, one) = steps(&world);
     let root = TestRoot::new();
     let mut exec = root.exec();
-    let both =
+    let mut both =
         |a: StepLabel<'_>, b: StepLabel<'_>| universal(&world, &[a, b], &mut exec).expect("complete");
     assert!(matches!(
         both(StepLabel::Operation(&zero), StepLabel::Operation(&zero)),
