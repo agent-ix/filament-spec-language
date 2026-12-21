@@ -271,8 +271,12 @@ fn assert_same_records(
 #[test]
 fn exact_claim_is_certified_and_equal_through_analyze_and_provider() {
     let world = World::new(&prob_world::link(CLAIMS));
+    let analyzed = direct(
+        &world,
+        vec![item(&world, 7, ExactProbLimits::default())],
+        &Cancel::new(),
+    );
     let routed = item(&world, 7, ExactProbLimits::default());
-    let analyzed = direct(&world, vec![routed.clone()], &Cancel::new());
     let records = served(&world, &[routed], &Cancel::new());
     assert_same_records(&analyzed.records, &records, &mut route_comparison_owner());
     assert_eq!(records.len(), 1);
@@ -299,8 +303,8 @@ fn exact_claim_is_certified_and_equal_through_analyze_and_provider() {
 #[test]
 fn exact_state_budget_settles_incomplete_through_both_entries() {
     let world = World::new(&prob_world::link(CLAIMS));
+    let analyzed = direct(&world, vec![item(&world, 3, one_state())], &Cancel::new());
     let routed = item(&world, 3, one_state());
-    let analyzed = direct(&world, vec![routed.clone()], &Cancel::new());
     let records = served(&world, &[routed], &Cancel::new());
     assert_same_records(&analyzed.records, &records, &mut route_comparison_owner());
     assert_eq!(records.len(), 1);
@@ -320,7 +324,9 @@ fn reversed_exact_items_keep_their_records_and_indices() {
     let world = World::new(&prob_world::link(CLAIMS));
     let first = item(&world, 9, ExactProbLimits::default());
     let second = item(&world, 2, one_state());
-    let forward = served(&world, &[first.clone(), second.clone()], &Cancel::new());
+    let forward = served(&world, &[first, second], &Cancel::new());
+    let second = item(&world, 2, one_state());
+    let first = item(&world, 9, ExactProbLimits::default());
     let reverse = served(&world, &[second, first], &Cancel::new());
     assert_eq!(forward.len(), 2);
     let mut comparison_owner = route_comparison_owner();
@@ -341,7 +347,7 @@ fn exact_member_on_a_sampling_backend_is_unsupported_and_affects_required_aggreg
     wrong.item.backend = Some(BackendId::new("en-4"));
     wrong.item.candidates = vec![Candidate::new(BackendId::new("en-4"))];
     wrong.disposition = RouteDisposition::Supported(Candidate::new(BackendId::new("en-4")));
-    let required = direct(&world, vec![wrong.clone()], &Cancel::new());
+    let required = direct(&world, vec![wrong], &Cancel::new());
     assert_eq!(required.records.len(), 1);
     assert!(matches!(
         required.records[0].value(),
@@ -363,10 +369,19 @@ fn exact_member_on_a_sampling_backend_is_unsupported_and_affects_required_aggreg
             request_index: RequestIndex::new(4)
         })
     );
-    wrong.item.options.required = false;
-    let optional = direct(&world, vec![wrong.clone()], &Cancel::new());
+    let mut optional_item = item(&world, 4, ExactProbLimits::default());
+    optional_item.item.backend = Some(BackendId::new("en-4"));
+    optional_item.item.candidates = vec![Candidate::new(BackendId::new("en-4"))];
+    optional_item.disposition = RouteDisposition::Supported(Candidate::new(BackendId::new("en-4")));
+    optional_item.item.options.required = false;
+    let optional = direct(&world, vec![optional_item], &Cancel::new());
     assert_eq!(optional.aggregate, Ok(Aggregate::Attainable));
-    let served_records = served(&world, &[wrong], &Cancel::new());
+    let mut served_item = item(&world, 4, ExactProbLimits::default());
+    served_item.item.backend = Some(BackendId::new("en-4"));
+    served_item.item.candidates = vec![Candidate::new(BackendId::new("en-4"))];
+    served_item.disposition = RouteDisposition::Supported(Candidate::new(BackendId::new("en-4")));
+    served_item.item.options.required = false;
+    let served_records = served(&world, &[served_item], &Cancel::new());
     assert_same_records(
         &optional.records,
         &served_records,

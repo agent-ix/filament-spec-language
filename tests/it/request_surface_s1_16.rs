@@ -4993,6 +4993,12 @@ fn package_window_adapter_controls(
     };
     let accounting = fsl_replay_base::limits::default_value_limits();
     let run = |sources: &[Source], ledger, capacity, accounting| {
+        let fixture = fsl_replay_base::test_support::FixtureContext::new()
+            .with_limits(accounting);
+        let mut exec = fsl_replay_spine::route::route_ctx(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+        );
         replay::run_package_sampled(&replay::PackageSampledRequest {
             package: &bare,
             sources,
@@ -5005,9 +5011,7 @@ fn package_window_adapter_controls(
             trace: &trace,
             authenticated: Some(package),
             native_join_budget: Some(std::sync::Arc::clone(&native_join_budget)),
-            cancel: &filament_exact::Cancel::new(),
-            accounting,
-        })
+        }, &mut exec)
     };
     let full = run(
         &sources,
@@ -5024,21 +5028,28 @@ fn package_window_adapter_controls(
         let owner = native_join_budget.lock().unwrap();
         (owner.consumed(), owner.read_storage_consumed())
     };
-    let legacy = replay::run_package_sampled(&replay::PackageSampledRequest {
-        package: &bare,
-        sources: &sources,
-        ledger: None,
-        progress_capacity: limits.progress.covered_positions,
-        evaluator: (&bare).into(),
-        name: "StampedPulse",
-        clause: Some((&source_clause, &key)),
-        types: model.input().types,
-        trace: &trace,
-        authenticated: Some(package),
-        native_join_budget: None,
-        cancel: &filament_exact::Cancel::new(),
-        accounting,
-    })
+    let legacy_fixture = fsl_replay_base::test_support::FixtureContext::new()
+        .with_limits(accounting);
+    let mut legacy_exec = fsl_replay_spine::route::route_ctx(
+        legacy_fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
+    let legacy = replay::run_package_sampled(
+        &replay::PackageSampledRequest {
+            package: &bare,
+            sources: &sources,
+            ledger: None,
+            progress_capacity: limits.progress.covered_positions,
+            evaluator: (&bare).into(),
+            name: "StampedPulse",
+            clause: Some((&source_clause, &key)),
+            types: model.input().types,
+            trace: &trace,
+            authenticated: Some(package),
+            native_join_budget: None,
+        },
+        &mut legacy_exec,
+    )
     .expect("the legacy no-ledger entry keeps its supported native result");
     let after_legacy = {
         let owner = native_join_budget.lock().unwrap();

@@ -1366,9 +1366,8 @@ fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
     assert_eq!(fsl_package::test_support::strict_read_count(), reads);
     let cancelled = Cancel::new();
     cancelled.cancel(CancelCause::Requested);
-    let fixture = FixtureContext::new().with_cancel(cancelled);
     assert!(matches!(
-        resolve(&subject.simulation, fixture.bounds().cancel()),
+        resolve(&subject.simulation),
         Err(ClauseRootRefusal::Cancelled(_))
     ));
     subject.simulation.limits.emit = under;
@@ -3351,6 +3350,12 @@ fn a_claim_the_request_package_does_not_hold_settles_failed() {
             .collect(),
     )
     .expect("the selected foreign owner");
+    let cancelled = Cancel::new();
+    cancelled.cancel(CancelCause::Requested);
+    let replay_stop = crate::route::TestRoot::with_cancel(&cancelled)
+        .exec()
+        .poll()
+        .expect_err("the replay context observes cancellation");
     let record = transact(&mut instance, |native| {
         settle_state_graph(
             native,
@@ -3361,9 +3366,7 @@ fn a_claim_the_request_package_does_not_hold_settles_failed() {
                     world.claim("ReachesTwo"),
                     &[],
                 ),
-                replay: Err(fsl_replay::ReplayRefusal::Cancelled(
-                    filament_exact::CancelCause::Requested,
-                )),
+                replay: Err(fsl_replay::ReplayRefusal::Stopped(replay_stop)),
             },
             &mut graph_output_owner,
             &mut crate::route::TestRoot::new().exec(),
@@ -3492,6 +3495,8 @@ fn a_confirmed_refutation_decides_over_a_disagreeing_replay_in_either_order() {
             world.binding(AB),
             output_limits,
             occurrence,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the package route rebuilds the claim")
         .altering_evidence(altered)

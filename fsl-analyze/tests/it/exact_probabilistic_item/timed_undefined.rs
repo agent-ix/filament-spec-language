@@ -852,7 +852,7 @@ fn timed_undefined_tied_chain_stops_at_its_first_undefined_hop() {
     );
     // The equal-weight race selects aa_drop(c) first with probability 1/2;
     // its precomputed unavailable suffix does not price this undefined read.
-    assert_eq!(path.probability, ratio(1, 2));
+    assert_eq!(path.probability.as_ref(), &ratio(1, 2));
 
     let engines = Engines::fsl().expect("the linked engines are admitted");
     let records = {

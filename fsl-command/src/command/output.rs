@@ -1929,14 +1929,10 @@ mod tests {
     /// tests cover that distinction.
     fn assert_undefined_renders(reason: &'static str) {
         let source = formal_source();
-        let cancel = filament_exact::Cancel::new();
-        let bounds = fsl_replay_spine::route::route_bounds(
-            fsl_replay_base::limits::default_value_limits(),
-            &cancel,
-        );
-        let exec = fsl_replay_spine::route::route_exec(&bounds);
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let route_ctx = test_route_context(&fixture);
         let result = spine_run_result(
-            &exec,
+            route_ctx.route(),
             &source,
             "seven",
             CallOutcome::Undefined {
@@ -2007,14 +2003,10 @@ mod tests {
     }
 
     fn render(outcome: CallOutcome) -> RunResult {
-        let cancel = filament_exact::Cancel::new();
-        let bounds = fsl_replay_spine::route::route_bounds(
-            fsl_replay_base::limits::default_value_limits(),
-            &cancel,
-        );
-        let exec = fsl_replay_spine::route::route_exec(&bounds);
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let route_ctx = test_route_context(&fixture);
         spine_run_result(
-            &exec,
+            route_ctx.route(),
             &formal_source(),
             "seven",
             outcome,
@@ -2023,6 +2015,19 @@ mod tests {
             None,
         )
         .unwrap()
+    }
+
+    fn test_route_context(
+        fixture: &fsl_replay_base::test_support::FixtureContext,
+    ) -> fsl_eval::context::EvalContext<'_> {
+        fsl_eval::context::EvalContext::route_root(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        )
     }
 
     #[test]
@@ -2104,6 +2109,10 @@ mod tests {
     fn refused_foreign_reference_renders_record_and_exits_20() {
         use fsl_replay::spine::CallRefusal;
         let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let spelling = fsl_foundation::diagnostic::Spelling::new(
+            fixture.bounds(),
+            fixture.storage(),
+        );
         let root = |name: &str| {
             filament_exact::NodeKey::construct(
                 "pkg".to_owned(),
@@ -2115,29 +2124,29 @@ mod tests {
             .expect("a bounded fixture root type key is well formed")
         };
         let (required_key, supplied_key) = (root("first"), root("second"));
+        let required_text = spelling.key(&required_key).expect("the root key is bounded");
+        let supplied_text = spelling.key(&supplied_key).expect("the root key is bounded");
         let required = filament_exact::UniverseId::construct(
-            required_key.clone(),
+            required_key,
             fixture.bounds(),
             fixture.storage(),
         )
         .expect("the required universe is bounded");
         let supplied = filament_exact::UniverseId::construct(
-            supplied_key.clone(),
+            supplied_key,
             fixture.bounds(),
             fixture.storage(),
         )
         .expect("the supplied universe is bounded");
-        let refusal = filament_exact::Refusal::ForeignReference { required, supplied };
-        let spelling = fsl_foundation::diagnostic::Spelling::new(
-            fixture.bounds(),
-            fixture.storage(),
-        );
         let record = fsl_foundation::diagnostic::kernel_refusal_record(
-            &refusal,
+            &filament_exact::Refusal::ForeignReference {
+                required,
+                supplied,
+            },
             None,
             &spelling,
         )
-        .expect("foreign_reference is spellable within fixture bounds")
+        .expect("foreign-reference record is bounded")
         .expect("foreign_reference has a code");
         let result = render(CallOutcome::Refused(CallRefusal::Record {
             code: record.code(),
@@ -2153,8 +2162,8 @@ mod tests {
                 "code": "foreign_reference",
                 "cause": "foreign-universe",
                 "fields": {
-                    "required": required_key.to_string(),
-                    "supplied": supplied_key.to_string(),
+                    "required": required_text,
+                    "supplied": supplied_text,
                 },
             })
         );
@@ -2253,14 +2262,6 @@ mod tests {
             projected_nodes: 4096,
         };
         let owner = fsl_foundation::budget::OutputAdmission::new(observation_limits);
-        let cancel = filament_exact::Cancel::new();
-        let bounds = fsl_replay_spine::route::route_bounds(
-            fsl_replay_base::limits::default_value_limits(),
-            &cancel,
-        );
-        let exec = fsl_replay_spine::route::route_exec(&bounds);
-        let ctx =
-            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         #[derive(Debug)]
         struct DynamicFields;
 
@@ -2291,21 +2292,16 @@ mod tests {
                 source: Some(Box::new(DynamicFields)),
             },
         );
-        let cancel = filament_exact::Cancel::new();
-        let bounds = fsl_replay_spine::route::route_bounds(
-            fsl_replay_base::limits::default_value_limits(),
-            &cancel,
-        );
-        let exec = fsl_replay_spine::route::route_exec(&bounds);
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let route_ctx = test_route_context(&fixture);
         let result = spine_run_result(
-            &exec,
+            route_ctx.route(),
             &formal_source(),
             "seven",
             outcome,
             Some(filament_eval::ExecutionBackendChoice::Interpreter),
             None,
             Some(owner),
-            &ctx,
         )
         .expect("the declared observation owner admits the original source projection");
         assert_eq!(

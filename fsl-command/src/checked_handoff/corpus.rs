@@ -1004,7 +1004,8 @@ mod tests {
 
     use filament_contract_model::{
         CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageRefusal,
-        CheckedPackageRefusalCode, CheckedPackageV2,
+        CheckedPackageRefusalData, CheckedPackageRefusalLocation, CheckedPackageRefusalCode,
+        CheckedPackageV2,
     };
     use serde_json::{json, Value};
 
@@ -1028,15 +1029,31 @@ mod tests {
             _bytes: &[u8],
             _limits: fsl_package_base::V2ReadLimits,
             _evidence: &CheckedPackageEvidence,
-            _bounds: &filament_exact::Bounds,
-            _storage: &filament_exact::StorageBudget,
+            bounds: &filament_exact::Bounds,
+            storage: &filament_exact::StorageBudget,
         ) -> Result<CheckedPackageDispatchResult, filament_exact::Stop> {
-            Ok(CheckedPackageDispatchResult::Refused(CheckedPackageRefusal {
-                code: CheckedPackageRefusalCode::InvalidPackage,
-                loci: vec![],
-                cause: None,
-                locus: None,
-            }))
+            Ok(CheckedPackageDispatchResult::Refused(
+                CheckedPackageRefusal::from_data(
+                    CheckedPackageRefusalData {
+                        code: CheckedPackageRefusalCode::InvalidPackage,
+                        loci: vec![CheckedPackageRefusalLocation {
+                            path: None,
+                            source_region: None,
+                        }],
+                        cause: None,
+                        locus: None,
+                        contract_version: None,
+                        document_pointer: None,
+                        extension_detail: None,
+                        protocol_detail: None,
+                        type_argument_detail: None,
+                        selected_function_name: None,
+                        clause_occurrence: None,
+                    },
+                    bounds,
+                    storage,
+                )?,
+            ))
         }
 
         fn check(
@@ -1093,12 +1110,15 @@ mod tests {
             home: EVENT,
             make: unchanged,
         }];
+        let context = fsl_replay_base::test_support::prelude::FixtureContext::new();
+        let exec = context.exec();
         let result = build_cases(
             cases,
             &base_bytes,
             &empty_selection(),
             &CheckedPackageEvidence::default(),
             &Agreeing,
+            &exec,
         );
         match result {
             Err(Error::CaseMismatch { identity }) => assert_eq!(identity, "unchanged-case"),

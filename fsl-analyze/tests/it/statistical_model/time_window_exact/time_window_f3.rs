@@ -199,7 +199,7 @@ fn check_document(world: &crate::timed_world::World, document: &Json) -> String 
             states: 4096,
             edges: 65_536,
             scalar_bits: 1 << 20,
-            accounting: crate::timed_world::VALUE_LIMITS,
+            state_edge_visits: fsl_replay::ExactProbLimits::default().max_state_edge_visits,
         },
         &Cancel::new(),
     );

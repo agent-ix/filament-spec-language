@@ -2380,9 +2380,9 @@ fn measured_and_proved_items_validate_against_the_backend_provider_schema() {
     let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(&ExactProbLimits::default());
     let root = TestRoot::new();
     let mut exec = root.exec();
-    let decoded = fsl_replay::read_probability_certificate(&certificate_bytes, limits, &mut exec)
+    let decoded = fsl_replay::read_probability_certificate(&certificate_bytes, limits, exec.bounds().cancel())
         .expect("the emitted certificate passes the strict reader");
-    let rewritten = fsl_replay::write_probability_certificate(&decoded, limits, &mut exec)
+    let rewritten = fsl_replay::write_probability_certificate(&decoded, limits, exec.bounds().cancel())
         .expect("the admitted certificate writes canonically");
     assert_eq!(
         rewritten, certificate_bytes,

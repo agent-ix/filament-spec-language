@@ -1003,7 +1003,6 @@ mod tests {
     use super::*;
     use ix_trace_rs::trace;
 
-
     #[trace("FR-922-AC-6")]
     #[test]
     fn a_value_crosses_an_upper_bound_only_above_it() {
@@ -1221,11 +1220,10 @@ mod tests {
             limit: 100,
             cancel: &cancel,
         };
-        let stop =
-            match evaluate(&grid, &[true, true], &[Some(0), None], &mut work, &exec) {
-                Err(stop) => stop,
-                Ok(_) => panic!("cancelled"),
-            };
+        let stop = match evaluate(&grid, &[true, true], &[Some(0), None], &mut work, &exec) {
+            Err(stop) => stop,
+            Ok(_) => panic!("cancelled"),
+        };
         assert!(matches!(stop, Stop::Cancelled(_)));
     }
 }

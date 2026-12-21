@@ -1106,7 +1106,7 @@ predicate Ready using v (ready: Boolean): Boolean { ready }
             .expect("the protocol writes its dependency artifacts");
         let compiled = checked_handoff::compile(&handoff)
             .expect("the explicit source entry recompiles the same protocol");
-        let emission = compiled.compiled.emitted.emission();
+        let emission = compiled.compiled.emitted.shared_emission();
         let read = fsl_package::read_evaluation_emission(
             compiled.checked(),
             emission,
@@ -1129,40 +1129,51 @@ predicate Ready using v (ready: Boolean): Boolean { ready }
 mod message_tests {
     use super::Error;
     use filament_contract_model::{
-        CheckedPackageHostAllocationFailed, CheckedPackageRefusal, CheckedPackageRefusalCause,
-        CheckedPackageRefusalCode, NativeJoinLocus, NativeJoinLocusSource, PackageReadStage,
+        CheckedPackageRefusal, CheckedPackageRefusalCause, CheckedPackageRefusalCode,
+        CheckedPackageRefusalData, CheckedPackageRefusalLocation,
     };
 
-    /// The reader's refusal and a host allocation failure name the refusal
-    /// and the read stage in words, with no `Debug` structure of either.
+    /// The reader's refusal and a bounded stop keep their typed messages
+    /// without exposing a debug structure of the refusal.
     #[test]
-    fn reader_refusal_and_allocation_messages_carry_no_debug_text() {
-        let refusal = Error::ReaderRefused(Box::new(CheckedPackageRefusal {
+    fn reader_refusal_and_bounded_stop_keep_their_messages() {
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_replay_base::limits::default_value_limits(),
+            &filament_exact::Cancel::new(),
+        );
+        let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 24);
+        let refusal = Error::ReaderRefused(Box::new(
+            CheckedPackageRefusal::from_data(CheckedPackageRefusalData {
             code: CheckedPackageRefusalCode::InvalidPackage,
-            loci: vec![],
+            loci: vec![CheckedPackageRefusalLocation {
+                path: None,
+                source_region: None,
+            }],
             cause: Some(CheckedPackageRefusalCause::StaleNodeKey),
             locus: None,
-        }))
+            contract_version: None,
+            document_pointer: None,
+            extension_detail: None,
+            protocol_detail: None,
+            type_argument_detail: None,
+            selected_function_name: None,
+            clause_occurrence: None,
+        }, &bounds, &storage)
+            .expect("the refusal fits test storage"),
+        ))
         .to_string();
         assert_eq!(
             refusal,
             "the reader refused the emitted package: a package member fails validation \
              (cause stale-node-key)"
         );
-        let allocation = Error::ReaderHostAllocationFailed(CheckedPackageHostAllocationFailed {
-            stage: PackageReadStage::SourceMap,
-            locus: NativeJoinLocus {
-                source: NativeJoinLocusSource::Package,
-                form: "source-map",
-            },
-            requested: 64,
-            consumed: 128,
+        let stop = Error::Stopped(filament_exact::Stop::Cancelled {
+            cause: filament_exact::CancelCause::Requested,
         })
         .to_string();
         assert_eq!(
-            allocation,
-            "host allocation failed while reading the package source map: requested 64 bytes \
-             after 128 bytes were admitted"
+            stop,
+            "handoff preparation stopped: Cancelled { cause: Requested }"
         );
     }
 }
