@@ -2,7 +2,7 @@
 //! Genuine call-world acceptance for canonical conversion accounting.
 
 use crate::reference_codec::ReferenceCodec;
-use filament_exact::{Cancel, StorageBudget, StorageClass};
+use filament_exact::{StorageBudget, StorageClass};
 use fsl_package::ReferenceCatalog;
 use serde_json::json;
 use super::fixture::fixture;
@@ -32,7 +32,6 @@ fn review_fix_codec_depth_policy_has_no_implicit_ceiling() {
     for _ in 0..100 {
         value = json!({"type":"sequence","elements":[value]});
     }
-    let cancel = Cancel::new();
     let bounds = crate::route::test_bounds();
     let storage = StorageBudget::new(StorageClass::Builder, 10_000_000);
     let resources = crate::reference_budget::ReferenceResources::new(&bounds, &storage);
