@@ -18,6 +18,14 @@ use crate::zone_search::{claim, deadlock, deadlock_result, operations, violated,
 
 mod nested;
 
+fn fixture_zone_result<T>(result: Result<T, fsl_replay::ZoneError>, context: &str) -> T {
+    match result {
+        Ok(value) => value,
+        Err(fsl_replay::ZoneError::Stopped(stop)) => std::panic::panic_any(stop),
+        Err(error) => panic!("{context}: {error:?}"),
+    }
+}
+
 /// `ts: Sequence<Timer>[0, max]` (`Timer { x: Clock; n: Phase }`) granted by
 /// `grow`, with the precondition `guard` and the further text `claim`.
 fn timers(max: u64, guard: &str, claim: &str) -> World {
@@ -330,7 +338,10 @@ fn the_zone_search_frees_an_absent_option_clock() {
     // from above, against `x` either way.
     let free = |zone: &fsl_replay::Zone, clock: usize| {
         let dim = zone.dim();
-        let unbounded = |i: usize, j: usize| zone.bound(i, j, &crate::route::TestRoot::new().exec()).expect("in range").is_none();
+        let unbounded = |i: usize, j: usize| {
+            let root = crate::route::TestRoot::new();
+            fixture_zone_result(zone.bound(i, j, &root.exec()), "in range").is_none()
+        };
         (0..dim).all(|other| other == clock || unbounded(clock, other))
             && (1..dim).all(|other| other == clock || unbounded(other, clock))
     };
