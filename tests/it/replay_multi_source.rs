@@ -12,10 +12,11 @@ use fsl_model_intake::package_input;
 use fsl_package::ObligationIdentity;
 use fsl_replay::spine::{self, ParseRequest};
 use fsl_replay::{
-    call_site, replay_state_clause, DependencyEntryWire, DependencyInput, DisagreementCause,
-    EnvelopeSource, QualifiedName, ReplayLimits, ReplayRefusal, ReplayRequestWire, ReplayResult,
-    ReplayResultVerdict, ReplaySource, ReplayTargetMembers, RequestTargetWire,
-    StateClauseCounterexample, StateEnvironment, SuppliedLibrary, WitnessEnvelope, WitnessPacket,
+    call_site, replay_state_clause, CallSiteInputs, DependencyEntryWire, DependencyInput,
+    DisagreementCause, EnvelopeSource, QualifiedName, ReplayLimits, ReplayRefusal,
+    ReplayRequestWire, ReplayResult, ReplayResultVerdict, ReplaySource, ReplayTargetMembers,
+    RequestTargetWire, StateClauseCounterexample, StateEnvironment, SuppliedLibrary,
+    WitnessEnvelope, WitnessPacket,
 };
 use fsl_replay_base::test_support::prelude::*;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -518,7 +519,7 @@ fn d10_replay(reverse: bool) -> (fsl_replay::StateClauseReplayResult, Vec<u8>) {
         fixture.bounds(),
         fixture.storage(),
     )
-        .expect("D10 replay envelope reconstructs");
+    .expect("D10 replay envelope reconstructs");
     let references = units
         .iter()
         .map(|(identity, _)| ("test".to_owned(), (*identity).to_owned()))
@@ -568,7 +569,7 @@ fn d10_replay(reverse: bool) -> (fsl_replay::StateClauseReplayResult, Vec<u8>) {
         ReplayLimits::default(),
         &Cancel::new(),
     )
-        .expect("D10 state clause replays from either reference order");
+    .expect("D10 state clause replays from either reference order");
     (replayed, package_bytes)
 }
 

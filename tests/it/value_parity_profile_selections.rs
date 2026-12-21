@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use filament_exact::{Value, ValueLimits};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::{
-    call_site, replay_value_parity, CanonicalAssignment, DependencyInput, EnvelopeSource,
-    NoPayload, ProfileSelection, QualifiedName, ReplayLimits,
+    call_site, replay_value_parity, CallSiteInputs, CanonicalAssignment, DependencyInput,
+    EnvelopeSource, NoPayload, ProfileSelection, QualifiedName, ReplayLimits,
     ReplayRequestWire, RequestTargetWire, ScalarOutcome, StateEnvironment, TracePosition,
     ValueClaim, ValueParityResult, WitnessEnvelope, WitnessValue,
 };
@@ -62,19 +62,18 @@ fn a_unit_whose_lock_selects_profiles_replays_with_an_empty_selection_list() {
     let document = crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes();
     let source = uc();
     let fixture = FixtureContext::new();
+    let packages = fsl_model_intake::package_input([document], fixture.bounds(), fixture.storage())
+        .expect("fixture model packages admit");
+    let dependencies = DependencyInput::default();
+    let clocks = fsl_replay::RequestClocks::default();
     let located = call_site(
         &fsl_cst::ParserContext::new(),
         source_identity(),
         fsl_replay::CallSiteUnit::new("fixture".to_owned(), "uc.native", source.as_bytes()),
-        fsl_replay::CallSiteInputs {
-            packages: &fsl_model_intake::package_input(
-                [document],
-                fixture.bounds(),
-                fixture.storage(),
-            )
-            .expect("fixture model packages admit"),
-            dependencies: &DependencyInput::default(),
-            clocks: &fsl_replay::RequestClocks::default(),
+        CallSiteInputs {
+            packages: &packages,
+            dependencies: &dependencies,
+            clocks: &clocks,
         },
         &inc(),
         &fixture.exec(),

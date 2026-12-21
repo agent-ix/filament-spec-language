@@ -204,6 +204,7 @@ mod tests {
 
     use fsl_replay::outcome::accounting::AccountingMethod;
     use fsl_replay::{AppliedReduction, Certification, ProofBasis, Proviso, TerminalValue};
+    use crate::test_context::TestRoot;
     use ix_trace_rs::trace;
 
     use super::exploration_method;
@@ -226,6 +227,8 @@ mod tests {
             } else {
                 AccountingMethod::Exploration
             };
+            let root = TestRoot::new();
+            let exec = root.exec();
             let native = TerminalValue::Proved {
                 basis: ProofBasis::Reduced {
                     reductions: reductions(),
@@ -235,12 +238,17 @@ mod tests {
             assert_eq!(exploration_method(&native), expected);
             assert_eq!(native.certification(), Some(Certification::Uncertified));
 
-            let original = Arc::new(TerminalValue::Proved {
-                basis: ProofBasis::Reduced {
-                    reductions: reductions(),
+            let original = fsl_replay::RetainedOutput::admit(
+                TerminalValue::Proved {
+                    basis: ProofBasis::Reduced {
+                        reductions: reductions(),
+                    },
+                    certification: Certification::Certified,
                 },
-                certification: Certification::Certified,
-            });
+                exec.bounds(),
+                exec.builder(),
+            )
+            .expect("the original proof fits the test route");
             assert_eq!(exploration_method(original.as_ref()), expected);
             let original_basis = original.proof_view().expect("authored proof source").0;
             let ProofBasis::Reduced { reductions } = original_basis else {

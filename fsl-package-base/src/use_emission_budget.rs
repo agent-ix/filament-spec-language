@@ -16,6 +16,8 @@ pub struct UseEmissionBudgetState {
     pub bounds: filament_exact::Bounds,
     /// The emission's live storage owner.
     pub storage: filament_exact::StorageBudget,
+    /// The emission setting recorded when selecting this operation.
+    pub use_location_storage: u64,
     /// Identity of the graph prepared under this state.
     pub prepared_graph: Option<fsl_semantics::check::SourceUseIdentity>,
     /// State shared by a retained source-use grant.

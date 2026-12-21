@@ -79,7 +79,11 @@ protocol Flow using p over (input: M::Widget) on origin {{
                     .collect(),
             },
             corpus: Corpus::None,
-            native_join_storage: filament_exact::StorageBudget::new(
+            bounds: filament_exact::Bounds::new(
+                fsl_replay_base::limits::default_value_limits(),
+                filament_exact::Cancel::new(),
+            ),
+            storage: filament_exact::StorageBudget::new(
                 filament_exact::StorageClass::Builder,
                 1 << 28,
             ),

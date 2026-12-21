@@ -86,7 +86,7 @@ pub use obligation_identity::{
 #[cfg(feature = "std")]
 mod read_limits;
 #[cfg(feature = "std")]
-pub use read_limits::{NativeJoinLimits, V2ReadLimits};
+pub use read_limits::V2ReadLimits;
 
 #[cfg(feature = "std")]
 mod use_emission_budget;

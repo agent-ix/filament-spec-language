@@ -151,9 +151,9 @@ fn a_claim_inside_a_case_arm_is_requested_as_a_value_validity_item() {
         fsl_replay_base::test_support::fixture_bounds(),
         fsl_replay_base::test_support::fixture_storage(),
     )
-        .expect("the emitted graph")
-        .wire_value(item.node())
-        .expect("the item's node is written to the package");
+    .expect("the emitted graph")
+    .wire_value(item.node())
+    .expect("the item's node is written to the package");
     let written = nodes(&wire)
         .iter()
         .find(|candidate| candidate["node_id"] == node)

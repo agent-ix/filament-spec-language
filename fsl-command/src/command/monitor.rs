@@ -22,8 +22,7 @@ use fsl_foundation::source::Source;
 use fsl_replay::shared_wire::LocatedReason;
 use fsl_replay::spine::{
     read_cover, read_lower_boundary, read_progress_assertion, read_sample_text,
-    write_clause_run_result, OverObject, ProgressLowerBoundary, TimestampedMissingValuation,
-    TimestampedOrderKey,
+    OverObject, ProgressLowerBoundary, TimestampedMissingValuation, TimestampedOrderKey,
 };
 use fsl_replay_spine::spine::{read_ledger, read_trace_binding, write_ledger};
 use ix_trace_rs::implements;
@@ -214,10 +213,35 @@ fn cause_of(failure: StageFailure<MonitorRefusal>) -> RunCause {
     }
 }
 
-fn report_value(status: &ClauseStatus) -> Result<(Value, Value, Value)> {
-    let bytes =
-        write_clause_run_result(status.record().report()).map_err(RunCause::clause_output)?;
-    let document: Value = serde_json::from_slice(&bytes).map_err(RunCause::Output)?;
+fn report_value(
+    status: &ClauseStatus,
+    output: &mut fsl_foundation::budget::OutputAdmission,
+    context: &fsl_eval::context::EvalContext<'_>,
+) -> Result<(Value, Value, Value)> {
+    let wire = fsl_foundation::identity_text::WireLimits::new(
+        context.bounds(),
+        context.builder(),
+    );
+    let bytes = fsl_replay::spine::write_clause_run_result_for_with_admission(
+        status.record().report(),
+        None,
+        None,
+        output,
+        &wire,
+    )
+    .map_err(|error| match error {
+        fsl_replay::spine::NativeRunResultError::Stopped(stop)
+        | fsl_replay::spine::NativeRunResultError::Witness(
+            fsl_replay::CauseCodecError::Stopped(stop)
+            | fsl_replay::CauseCodecError::ProofBasisIdentityCopy(stop)
+            | fsl_replay::CauseCodecError::IdentityComparison(stop)
+            | fsl_replay::CauseCodecError::ValueWire(
+                fsl_foundation::value_wire::ValueWireError::Stopped(stop),
+            ),
+        ) => super::package_run::route_stop(context, stop),
+        other => RunCause::clause_output(other),
+    })?;
+    let document: Value = serde_json::from_slice(bytes.as_ref()).map_err(RunCause::Output)?;
     let take = |member: &str| document.get(member).cloned().unwrap_or(Value::Null);
     Ok((take("disposition"), take("basis"), take("ledger")))
 }
@@ -227,8 +251,10 @@ fn event(
     position: Option<u64>,
     clause: &str,
     status: &ClauseStatus,
+    output: &mut fsl_foundation::budget::OutputAdmission,
+    context: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<Value> {
-    let (disposition, basis, _) = report_value(status)?;
+    let (disposition, basis, _) = report_value(status, output, context)?;
     let mut event = json!({
         "format": EVENT_FORMAT,
         "record": record,
@@ -1141,6 +1167,7 @@ fn stream(
     root: &RouteDeadline<'_>,
     exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<MonitorSummary> {
+    let mut output = super::package_run::output_owner();
     let mut observed = session.observations_seen();
     let mut read = 0_u64;
     let mut refused = 0_u64;
@@ -1255,7 +1282,7 @@ fn stream(
             match stepped {
                 Ok(step) => {
                     let position = observed.checked_sub(1);
-                    for value in step_events(index, position, &step)? {
+                    for value in step_events(index, position, &step, &mut output, context)? {
                         emit(value);
                     }
                 }
@@ -1312,7 +1339,7 @@ fn stream(
         .zip(outcome.records.iter().zip(&outcome.settlements))
     {
         let status = ClauseStatus::Pending(record.clone());
-        let (disposition, basis, _) = report_value(&status)?;
+        let (disposition, basis, _) = report_value(&status, &mut output, context)?;
         codes.push(record.category.exit_code());
         clauses.push(json!({
             "clause": name,
@@ -1361,12 +1388,22 @@ fn stream(
     })
 }
 
-fn step_events(record: usize, position: Option<u64>, step: &MonitorStep) -> Result<Vec<Value>> {
-    step.statuses
+fn step_events(
+    record: usize,
+    position: Option<u64>,
+    step: &MonitorStep,
+    output: &mut fsl_foundation::budget::OutputAdmission,
+    context: &fsl_eval::context::EvalContext<'_>,
+) -> Result<Vec<Value>> {
+    let mut events = Vec::new();
+    for (name, status) in step
+        .statuses
         .iter()
         .filter(|(name, _)| step.changed.contains(name))
-        .map(|(name, status)| event(record, position, name, status))
-        .collect()
+    {
+        events.push(event(record, position, name, status, output, context)?);
+    }
+    Ok(events)
 }
 
 fn file_lines(intake: &mut super::Intake<'_>, path: Option<&str>) -> Result<Vec<Result<Vec<u8>>>> {

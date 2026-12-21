@@ -76,33 +76,6 @@ impl SettingLimits for V2ReadLimits {
     }
 }
 
-/// The finite work and logical-storage ceilings of one pass of native
-/// identity joins (FR-358), for an outer entry that owns no reader limits.
-/// The type has no `Default`: every constructor states both ceilings.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct NativeJoinLimits {
-    /// Native inspection and validation steps.
-    pub work: u64,
-    /// Logical ownership units: containers, rows, keys, handles and copied
-    /// bytes.
-    pub storage: u64,
-}
-
-impl NativeJoinLimits {
-    /// Limits of `work` steps and `storage` units.
-    #[must_use]
-    pub const fn new(work: u64, storage: u64) -> Self {
-        Self { work, storage }
-    }
-
-    /// A new budget of these limits for one pass. The pass entry calls this
-    /// once and threads the same budget through every join (FR-358).
-    #[must_use]
-    pub fn budget(self) -> filament_contract_model::NativeJoinBudget {
-        filament_contract_model::NativeJoinBudget::new(self.work, self.storage)
-    }
-}
-
 impl V2ReadLimits {
     /// The reader's published FSL work allowance, IR's bounded graph ceilings
     /// and 16 MiB of input, with the caller's native-join `storage` ceiling.
@@ -135,13 +108,6 @@ impl V2ReadLimits {
         Self::bounded(1 << 24)
     }
 
-    /// The native-join limits of a pass over a package read under these
-    /// limits: [`Self::work`] and [`Self::storage`] (FR-358).
-    #[must_use]
-    pub const fn native_join_limits(&self) -> NativeJoinLimits {
-        NativeJoinLimits::new(self.work, self.storage)
-    }
-
     /// The value bounds and live storage owner of one read and its projection.
     pub fn execution_resources(
         &self,
@@ -153,25 +119,6 @@ impl V2ReadLimits {
             self.storage.saturating_add(self.read_storage_bytes),
         );
         (bounds, storage)
-    }
-
-    /// The native-join and strict-read budget of a pass over a package read
-    /// under these limits; every join and read charge shares this value. Its
-    /// value bounds are [`Self::value_limits`], so a pass over an admitted
-    /// package holds every value the read admitted. Its execution bounds are
-    /// the caller's, including its cancellation handle.
-    #[must_use]
-    #[implements("FR-255-AC-51")]
-    pub fn native_join_budget(
-        &self,
-        bounds: &filament_exact::Bounds,
-    ) -> filament_contract_model::NativeJoinBudget {
-        let budget = filament_contract_model::NativeJoinBudget::new(
-            self.work,
-            self.storage.saturating_add(self.read_storage_bytes),
-        );
-        let storage = budget.storage().clone();
-        budget.with_execution(bounds, &storage)
     }
 
     /// The value bounds IR's strict read derives from [`Self::for_ir`]:

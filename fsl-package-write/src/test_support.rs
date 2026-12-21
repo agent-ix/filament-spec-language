@@ -5,9 +5,10 @@ use filament_contract_model::{CheckedSemanticNodeV2, CheckedSourceMapEntry};
 /// assertion without exposing the writer's producer helper in normal builds.
 pub fn selected_source_enum_rows(
     emission: &fsl_package_base::Emission,
-    budget: &mut filament_contract_model::NativeJoinBudget,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<Vec<filament_contract_model::SelectedSourceEnumRow>, crate::NativeRowError> {
-    let mut ledger = fsl_package_base::NativeLedger::of(&*budget).map_err(|stop| {
+    let mut ledger = fsl_package_base::NativeLedger::new(bounds, storage).map_err(|stop| {
         crate::NativeRowError::stopped(
             stop,
             filament_contract_model::NativeJoinLocus {
@@ -23,9 +24,10 @@ pub fn selected_source_enum_rows(
 /// assertion without exposing the writer's producer helper in normal builds.
 pub fn selected_ir_model_enum_shape_rows(
     emission: &fsl_package_base::Emission,
-    budget: &mut filament_contract_model::NativeJoinBudget,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<Vec<filament_contract_model::SelectedModelEnumShapeRow>, crate::NativeRowError> {
-    let mut ledger = fsl_package_base::NativeLedger::of(&*budget).map_err(|stop| {
+    let mut ledger = fsl_package_base::NativeLedger::new(bounds, storage).map_err(|stop| {
         crate::NativeRowError::stopped(
             stop,
             filament_contract_model::NativeJoinLocus {

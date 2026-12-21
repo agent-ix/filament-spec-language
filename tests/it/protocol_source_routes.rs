@@ -225,7 +225,7 @@ fn assessed_root() -> fsl_replay::protocol_analysis::AssessedRootDraft {
 fn handoff(directory: &Path, file: &Path) -> fsl_command::checked_handoff::CompiledHandoff {
     let mut request = compile_request(file);
     request["request"]["handoff"] = json!({"directory":"handoff","package_name":"protocol-corpus",
-        "native_join":{"work_units":1_u64<<28,"storage":1_u64<<24}});
+        "native_join":{"storage":1_u64<<24}});
     command::compile(&fsl_command::command::CompileRequest::new(&write(
         directory, &request,
     )))

@@ -1671,14 +1671,10 @@ fn package_await_ineligible_matches_refuse_in_both_routes() {
                 .expect("the handoff's domain documents");
         let mut wire: Value = serde_json::from_slice(&bytes).expect("the emitted package");
         let original = wire.clone();
-        let native = fsl_package::V2ReadLimits::fixture()
-            .native_join_budget(fsl_replay_base::test_support::fixture_bounds())
-            .with_execution(fixture_bounds(), fixture_storage());
-        fsl_package::wire_id::resolve_operand_slots(
+        fsl_package::wire_id::resolve_operand_slots_bounded(
             &mut wire,
-            &native,
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-            fixture_bounds().cancel(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("resolve node-held IDs through their actual operand rows");
         let mut roundtrip = wire.clone();

@@ -213,13 +213,15 @@ fn run(world: &World, limits: ClauseExplorationLimits) -> fsl_analyze::analyze::
     records.remove(0)
 }
 
-/// A source invocation with its caller-owned ledger, matching the package
+/// A source invocation with its caller-owned bounds and storage, matching the package
 /// fixture's retained output context while keeping the two admissions separate.
 fn subject_with_native_budget(world: &World, limits: ClauseExplorationLimits) -> ClauseSubject<'_> {
     let mut input = fsl_analyze::analyze::RunInput::source(&world.package);
+    let (bounds, storage) =
+        fsl_package::V2ReadLimits::fixture().execution_resources(fixture_bounds().cancel());
     input.model = input.model.with_reference_budget(
-        std::sync::Arc::new(std::sync::Mutex::new(
-            fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
+        std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+            &bounds, &storage,
         )),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
@@ -1066,13 +1068,6 @@ fn package_fairness_and_capture_items_match_source_with_the_original_budget() {
             "{source:?}",
         );
         over_package_route(&world, |input, bytes, supply| {
-            let original = input
-                .input()
-                .reference_budget()
-                .expect("the invocation ledger")
-                .0
-                .clone();
-            let before = original.lock().expect("the original ledger").consumed();
             let subject = fsl_analyze::analyze::PackageClauseSubject::new(
                 input,
                 bytes,
@@ -1108,15 +1103,6 @@ fn package_fairness_and_capture_items_match_source_with_the_original_budget() {
             assert_eq!(records.len(), 1);
             let package = records.remove(0);
             assert_eq!(format!("{package:?}"), format!("{source:?}"));
-            assert!(
-                original
-                    .lock()
-                    .expect("the original ledger")
-                    .consumed()
-                    .work
-                    > before.work,
-                "the public capture item charges the already consumed invocation ledger"
-            );
         });
     }
 }

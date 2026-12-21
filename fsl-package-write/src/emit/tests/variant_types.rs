@@ -221,8 +221,8 @@ fn a_variant_type_is_one_model_owned_node_with_one_enum_value_per_case() {
 #[test]
 fn selected_model_enum_rows_join_and_refuse_missing_mismatched_duplicate_and_foreign_rows() {
     use filament_contract_model::{
-        SelectedModelEnumDeclarationRow, SelectedModelEnumErrorCode, SelectedModelEnumMemberRow,
-        SelectedModelEnums,
+        SelectedModelEnumBoundedError, SelectedModelEnumDeclarationRow, SelectedModelEnumErrorCode,
+        SelectedModelEnumMemberRow, SelectedModelEnums,
     };
 
     let emitted = emit_unit(
@@ -234,6 +234,21 @@ fn selected_model_enum_rows_join_and_refuse_missing_mismatched_duplicate_and_for
     };
     let declarations = emitted.emission.selected_model_enum_declaration_rows();
     let members = emitted.emission.selected_model_enum_member_rows();
+    let (bounds, storage) = execution();
+    let selected = SelectedModelEnums::from_stage_rows_bounded(
+        &admitted,
+        declarations.iter().cloned(),
+        members.iter().cloned(),
+        &bounds,
+        &storage,
+    )
+    .expect("the selected enum rows join");
+    let refusal_code = |error| match error {
+        SelectedModelEnumBoundedError::Refused(error) => error.code,
+        SelectedModelEnumBoundedError::Stopped(stop) => {
+            panic!("the fixture limit was reached: {stop:?}")
+        }
+    };
     assert_eq!(declarations.len(), 4);
     assert_eq!(members.len(), 9);
     for row in declarations {
@@ -246,12 +261,8 @@ fn selected_model_enum_rows_join_and_refuse_missing_mismatched_duplicate_and_for
         ]
         .iter()
         .any(|identity| identity.as_str() == row.original_identity.as_ref()));
-        let selected = emitted
-            .emission
-            .selected_model_enums(&admitted, &mut ample_enums())
-            .expect("the selected enum declaration rows join");
         assert_eq!(
-            selected.read_declaration(&admitted, &row.structural_node, &mut ample_enums()),
+            selected.read_declaration_bounded(&admitted, &row.structural_node, &bounds, &storage),
             Ok(row)
         );
     }
@@ -287,10 +298,6 @@ fn selected_model_enum_rows_join_and_refuse_missing_mismatched_duplicate_and_for
             row.member_original_identity.as_ref(),
             fixture::id(member).as_str()
         );
-        let selected = emitted
-            .emission
-            .selected_model_enums(&admitted, &mut ample_enums())
-            .expect("the selected enum member rows join");
         let row_id = serde_json::to_value(&row.structural_node)
             .expect("the selected enum row id serializes");
         assert!(
@@ -300,50 +307,61 @@ fn selected_model_enum_rows_join_and_refuse_missing_mismatched_duplicate_and_for
             "the selected enum member row names an emitted enum_value node"
         );
         assert_eq!(
-            selected.read_member(&admitted, &row.structural_node, &mut ample_enums()),
+            selected.read_member_bounded(&admitted, &row.structural_node, &bounds, &storage),
             Ok(row)
         );
     }
 
     let declaration = declarations[0].clone();
-    let missing = SelectedModelEnums::from_stage_rows(
+    let missing = SelectedModelEnums::from_stage_rows_bounded(
         &admitted,
         Vec::<SelectedModelEnumDeclarationRow>::new(),
         Vec::<SelectedModelEnumMemberRow>::new(),
-        &mut ample_enums(),
+        &bounds,
+        &storage,
     )
     .expect("an empty row index is valid until read");
     assert_eq!(
-        missing
-            .read_declaration(&admitted, &declaration.structural_node, &mut ample_enums())
-            .unwrap_err()
-            .code,
+        refusal_code(
+            missing
+                .read_declaration_bounded(
+                    &admitted,
+                    &declaration.structural_node,
+                    &bounds,
+                    &storage
+                )
+                .unwrap_err()
+        ),
         SelectedModelEnumErrorCode::UnavailableWitness
     );
 
     let mut mismatched = declaration.clone();
     mismatched.selected_document = "foreign/document".into();
     assert_eq!(
-        SelectedModelEnums::from_stage_rows(
-            &admitted,
-            [mismatched],
-            Vec::<SelectedModelEnumMemberRow>::new(),
-            &mut ample_enums(),
-        )
-        .unwrap_err()
-        .code,
+        refusal_code(
+            SelectedModelEnums::from_stage_rows_bounded(
+                &admitted,
+                [mismatched],
+                Vec::<SelectedModelEnumMemberRow>::new(),
+                &bounds,
+                &storage,
+            )
+            .unwrap_err()
+        ),
         SelectedModelEnumErrorCode::MismatchedWitness
     );
 
     assert_eq!(
-        SelectedModelEnums::from_stage_rows(
-            &admitted,
-            [declaration.clone(), declaration.clone()],
-            Vec::<SelectedModelEnumMemberRow>::new(),
-            &mut ample_enums(),
-        )
-        .unwrap_err()
-        .code,
+        refusal_code(
+            SelectedModelEnums::from_stage_rows_bounded(
+                &admitted,
+                [declaration.clone(), declaration.clone()],
+                Vec::<SelectedModelEnumMemberRow>::new(),
+                &bounds,
+                &storage,
+            )
+            .unwrap_err()
+        ),
         SelectedModelEnumErrorCode::ConflictingWitness
     );
 
@@ -356,32 +374,32 @@ fn selected_model_enum_rows_join_and_refuse_missing_mismatched_duplicate_and_for
     let mut mismatched_member = member.clone();
     mismatched_member.case = "unknown-case".into();
     assert_eq!(
-        SelectedModelEnums::from_stage_rows(
-            &admitted,
-            [declaration.clone()],
-            [mismatched_member],
-            &mut ample_enums(),
-        )
-        .unwrap_err()
-        .code,
+        refusal_code(
+            SelectedModelEnums::from_stage_rows_bounded(
+                &admitted,
+                [declaration.clone()],
+                [mismatched_member],
+                &bounds,
+                &storage,
+            )
+            .unwrap_err()
+        ),
         SelectedModelEnumErrorCode::MismatchedWitness
     );
     assert_eq!(
-        SelectedModelEnums::from_stage_rows(
-            &admitted,
-            [declaration.clone()],
-            [member.clone(), member],
-            &mut ample_enums(),
-        )
-        .unwrap_err()
-        .code,
+        refusal_code(
+            SelectedModelEnums::from_stage_rows_bounded(
+                &admitted,
+                [declaration.clone()],
+                [member.clone(), member],
+                &bounds,
+                &storage,
+            )
+            .unwrap_err()
+        ),
         SelectedModelEnumErrorCode::ConflictingWitness
     );
 
-    let selected = emitted
-        .emission
-        .selected_model_enums(&admitted, &mut ample_enums())
-        .expect("all rows join");
     let Read::Verified {
         admitted: foreign, ..
     } = emitted.read(emitted.emission.package().bytes())
@@ -389,10 +407,11 @@ fn selected_model_enum_rows_join_and_refuse_missing_mismatched_duplicate_and_for
         panic!("a second reader admits an independent package")
     };
     assert_eq!(
-        selected
-            .read_declaration(&foreign, &declaration.structural_node, &mut ample_enums())
-            .unwrap_err()
-            .code,
+        refusal_code(
+            selected
+                .read_declaration_bounded(&foreign, &declaration.structural_node, &bounds, &storage)
+                .unwrap_err()
+        ),
         SelectedModelEnumErrorCode::ForeignPackage
     );
 }
@@ -762,19 +781,12 @@ fn a_model_enum_shape_row_refuses_an_unemitted_case_or_declaration() {
 fn model_enums_round_trip_unused_declarations_and_canonical_runtime_members() {
     let (bounds, storage) = crate::emit::tests::execution();
     use crate::{BarePackage, BareSupply, ReadIdentityRows};
-    use filament_contract_model::NativeJoinBudget;
     let emitted = bare_enums();
     let Read::Verified { admitted, .. } = emitted.read(emitted.emission.package().bytes()) else {
         panic!("the selected model admits")
     };
-    let mut budget = NativeJoinBudget::new(10_000_000, 10_000_000);
     let original =
-        crate::emit::identity_rows::identity_rows(
-            &emitted.emission,
-            &admitted,
-            budget.bounds(),
-            budget.storage(),
-        )
+        crate::emit::identity_rows::identity_rows(&emitted.emission, &admitted, &bounds, &storage)
             .expect("producer rows");
     let bytes = original
         .to_bytes(&admitted, &bounds, &storage)
@@ -787,14 +799,14 @@ fn model_enums_round_trip_unused_declarations_and_canonical_runtime_members() {
     );
     assert_eq!(value["model_enum_members"].as_array().unwrap().len(), 5);
     assert_eq!(value["model_enum_shapes"].as_array().unwrap().len(), 2);
-    let rows =
-        ReadIdentityRows::read(&bytes, &admitted, budget.bounds(), budget.storage()).expect("native authenticated read");
+    let rows = ReadIdentityRows::read(&bytes, &admitted, &bounds, &storage)
+        .expect("native authenticated read");
     assert_eq!(rows, original);
     let identities = rows
-        .selected(&admitted, budget.bounds(), budget.storage())
+        .selected(&admitted, &bounds, &storage)
         .expect("same local join");
     let types = admitted
-        .project_selected_type_declarations(&identities, &[], &[], &mut budget)
+        .project_selected_type_declarations_bounded(&identities, &[], &[], &bounds, &storage)
         .expect("complete full projection");
     assert_eq!(types.enums().len(), 2);
     let bare = BarePackage::new(&admitted)
@@ -803,8 +815,8 @@ fn model_enums_round_trip_unused_declarations_and_canonical_runtime_members() {
                 identities: &rows,
                 equality: None,
             },
-            budget.bounds(),
-            budget.storage(),
+            &bounds,
+            &storage,
         )
         .expect("bounded world admission");
     let world = bare.world(&bounds, &storage).expect("world");
@@ -856,7 +868,8 @@ fn model_enum_carrier_refuses_missing_repeated_foreign_and_conflicting_evidence(
                 ReadIdentityRows::read(
                     &serde_json::to_vec(&missing).unwrap(),
                     &admitted,
-                    &bounds, &storage
+                    &bounds,
+                    &storage
                 ),
                 Err(IdentityFileRefusal::Malformed { .. })
             ),
@@ -950,13 +963,9 @@ fn model_enum_identity_and_full_projection_refuse_without_storage() {
         panic!("selected model admits")
     };
     let (bounds, storage) = crate::emit::tests::execution();
-    let rows = crate::emit::identity_rows::identity_rows(
-        &emitted.emission,
-        &admitted,
-        &bounds,
-        &storage,
-    )
-    .expect("rows");
+    let rows =
+        crate::emit::identity_rows::identity_rows(&emitted.emission, &admitted, &bounds, &storage)
+            .expect("rows");
     let identities = rows
         .selected(&admitted, &bounds, &storage)
         .expect("native enum join");
@@ -965,13 +974,9 @@ fn model_enum_identity_and_full_projection_refuse_without_storage() {
         .expect("full projection");
     assert_eq!(types.enums().len(), 2);
     let empty = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
-    let denied = crate::emit::identity_rows::identity_rows(
-        &emitted.emission,
-        &admitted,
-        &bounds,
-        &empty,
-    )
-    .expect_err("the empty owner refuses producer identity rows");
+    let denied =
+        crate::emit::identity_rows::identity_rows(&emitted.emission, &admitted, &bounds, &empty)
+            .expect_err("the empty owner refuses producer identity rows");
     assert!(matches!(
         denied,
         crate::IdentityFileRefusal::Rows(error) if error.stop().is_some()
@@ -1059,7 +1064,8 @@ fn model_union_rows_round_trip_and_refuse_missing_foreign_and_reordered_evidence
         ReadIdentityRows::read(
             &serde_json::to_vec(&missing).unwrap(),
             &admitted,
-            &bounds, &storage
+            &bounds,
+            &storage
         ),
         Err(IdentityFileRefusal::Malformed { .. })
     ));
@@ -1104,23 +1110,17 @@ fn model_union_identity_and_join_refuse_without_storage() {
         panic!("selected model admits")
     };
     let (bounds, storage) = execution();
-    let rows = crate::emit::identity_rows::identity_rows(
-        &emitted.emission,
-        &admitted,
-        &bounds,
-        &storage,
-    )
-    .expect("producer identity rows");
-    let joined = rows.selected(&admitted, &bounds, &storage).expect("native union join");
+    let rows =
+        crate::emit::identity_rows::identity_rows(&emitted.emission, &admitted, &bounds, &storage)
+            .expect("producer identity rows");
+    let joined = rows
+        .selected(&admitted, &bounds, &storage)
+        .expect("native union join");
     assert_eq!(joined.model_union_rows().count(), 2);
     let empty = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
-    let denied = crate::emit::identity_rows::identity_rows(
-        &emitted.emission,
-        &admitted,
-        &bounds,
-        &empty,
-    )
-    .expect_err("the empty owner refuses producer identity rows");
+    let denied =
+        crate::emit::identity_rows::identity_rows(&emitted.emission, &admitted, &bounds, &empty)
+            .expect_err("the empty owner refuses producer identity rows");
     assert!(matches!(
         denied,
         crate::IdentityFileRefusal::Rows(error) if error.stop().is_some()
@@ -1174,9 +1174,4 @@ fn a_malformed_model_union_witness_is_refused() {
             (_, other) => panic!("{edit} must keep its typed refusal: {other:?}"),
         }
     }
-}
-
-/// A generous caller budget for the selected model enum joins and reads.
-fn ample_enums() -> filament_contract_model::NativeJoinBudget {
-    filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX)
 }

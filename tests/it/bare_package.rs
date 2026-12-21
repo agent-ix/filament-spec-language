@@ -430,7 +430,11 @@ fn a_public_record_projection_requires_its_original_carried_native_witness() {
             out: None,
         },
         corpus: Corpus::None,
-        native_join_storage: filament_exact::StorageBudget::new(
+        bounds: filament_exact::Bounds::new(
+            fsl_replay_base::limits::default_value_limits(),
+            filament_exact::Cancel::new(),
+        ),
+        storage: filament_exact::StorageBudget::new(
             filament_exact::StorageClass::Builder,
             fsl_package::V2ReadLimits::fixture().storage,
         ),
@@ -1786,7 +1790,7 @@ fn the_writer_preserves_a_storage_stop_and_publishes_admitted_sidecars() {
 
     let target = scratch.path().join("refused");
     let original_storage = std::mem::replace(
-        &mut asked.native_join_storage,
+        &mut asked.storage,
         StorageBudget::new(StorageClass::Builder, 0),
     );
     assert!(matches!(
@@ -1799,7 +1803,7 @@ fn the_writer_preserves_a_storage_stop_and_publishes_admitted_sidecars() {
     ));
     assert!(!target.exists());
 
-    asked.native_join_storage = original_storage;
+    asked.storage = original_storage;
     let target = scratch.path().join("written");
     write(&asked, &target).expect("ample live storage writes the handoff");
     let compare = |path, emission, package: &CheckedPackageV2| {
@@ -1891,7 +1895,11 @@ fn a_guard_and_a_holds_term_project_their_ieee_operand_binders_at_the_checkers_l
             out: None,
         },
         corpus: Corpus::None,
-        native_join_storage: filament_exact::StorageBudget::new(
+        bounds: filament_exact::Bounds::new(
+            fsl_replay_base::limits::default_value_limits(),
+            filament_exact::Cancel::new(),
+        ),
+        storage: filament_exact::StorageBudget::new(
             filament_exact::StorageClass::Builder,
             fsl_package::V2ReadLimits::fixture().storage,
         ),

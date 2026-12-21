@@ -10,7 +10,6 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 use crate::support::lift_document::lift_document;
-use filament_exact::Cancel;
 use fsl_foundation::SourceIdentity;
 use fsl_model_intake::package_input;
 use fsl_replay::DependencyInput;
@@ -92,12 +91,9 @@ fn lifted_bundle() -> Vec<u8> {
 #[test]
 fn a_port_role_keeps_its_port_identity_through_emission_and_read_back() {
     let bytes = lifted_bundle();
-    let packages = fsl_model_intake::package_input(
-        [bytes.as_slice()],
-        fsl_replay_base::test_support::fixture_bounds(),
-        fsl_replay_base::test_support::fixture_storage(),
-    )
-    .expect("the lifted package enters I2");
+    let fixture = FixtureContext::new();
+    let packages = package_input([bytes.as_slice()], fixture.bounds(), fixture.storage())
+        .expect("the lifted package enters I2");
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile S = \"filament.value.complete/v1\";\n\
@@ -112,8 +108,6 @@ fn a_port_role_keeps_its_port_identity_through_emission_and_read_back() {
          }}\n"
     );
     let source = SourceIdentity::new("agent-ix", "test:tc-1062-port-role");
-    let cancel = Cancel::new();
-    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let limits = fsl_replay::spine::SpineLimits::default();
     let failure = |failure| {
         fsl_replay::spine::refusal_or_fault(failure).expect("no internal front-end fault")
@@ -125,7 +119,7 @@ fn a_port_role_keeps_its_port_identity_through_emission_and_read_back() {
             bytes: text.as_bytes(),
         },
         limits.source,
-        &cancel,
+        fixture.bounds().cancel(),
     )
     .map_err(failure)
     .expect("the native unit parses")
@@ -189,16 +183,16 @@ fn a_port_role_keeps_its_port_identity_through_emission_and_read_back() {
         crate::package_inputs_helpers::read_back(emitted.package().bytes(), &[bytes.as_slice()]);
     let schemas = fsl_package::protocol_occurrence_schemas_from_read(
         &read,
-        fsl_replay_base::test_support::fixture_bounds(),
-        fsl_replay_base::test_support::fixture_storage(),
+        fixture.bounds(),
+        fixture.storage(),
     )
-        .expect("read-back occurrence schema");
+    .expect("read-back occurrence schema");
     let in_process = fsl_package::protocol_occurrence_schemas(
         checked.package(),
-        fsl_replay_base::test_support::fixture_bounds(),
-        fsl_replay_base::test_support::fixture_storage(),
+        fixture.bounds(),
+        fixture.storage(),
     )
-        .expect("in-process occurrence schema");
+    .expect("in-process occurrence schema");
     assert_eq!(in_process, schemas, "in-process and read-back agree");
     let role = |name: &str| {
         schemas
