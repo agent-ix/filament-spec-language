@@ -61,6 +61,15 @@ pub(crate) type Certificate = ZoneCertificate<OccurrenceKey>;
 /// A certificate as the producer stores it.
 pub(crate) type Stored = fsl_replay::StoredZoneCertificate<OccurrenceKey>;
 
+fn fixture_zone_copy(zone: &Zone) -> Zone {
+    let exec = TestRoot::new().exec();
+    match zone.copy(&exec) {
+        Ok(copy) => copy,
+        Err(fsl_replay::ZoneError::Stopped(stop)) => std::panic::panic_any(stop),
+        Err(error) => panic!("the fixture zone copies: {error:?}"),
+    }
+}
+
 /// The checker's reading of a stored certificate.
 pub(crate) fn checked(stored: &Stored) -> Certificate {
     fsl_replay::read_stored_certificate(stored, &TestRoot::new().exec()).expect("a matrix")
@@ -364,7 +373,7 @@ fn build_with_expected_refusal(
             nodes.push(CertNode {
                 state_key: vertex.key.clone(),
                 automaton_state: 0,
-                zone: vertex.zone.copy(&exec).expect("the fixture zone copies"),
+                zone: fixture_zone_copy(&vertex.zone),
                 locked: false,
                 product: None,
             });
@@ -979,10 +988,7 @@ fn the_certificate_is_the_reachable_closure() {
         let copy = CertNode {
             state_key: first.state_key.clone(),
             automaton_state: first.automaton_state,
-            zone: first
-                .zone
-                .copy(&TestRoot::new().exec())
-                .expect("the fixture zone copies"),
+            zone: fixture_zone_copy(&first.zone),
             locked: first.locked,
             product: first.product,
         };
@@ -2043,9 +2049,7 @@ fn a_union_of_two_regions_covers_a_successor_in_either_and_one_region_does_not()
         format_args!("task-product certificate"),
     );
     let reduced = edit(&world, claim, |c| {
-        c.nodes[node].zone = first
-            .copy(&TestRoot::new().exec())
-            .expect("the fixture zone copies");
+        c.nodes[node].zone = fixture_zone_copy(first);
     });
     let (rule, at) = rejected(reduced);
     assert_eq!(rule, CertificateRule::SuccessorMissing);
@@ -2205,10 +2209,7 @@ fn a_node_not_closed_under_delay_is_successor_missing_at_itself() {
         })
         .expect("a node with one entry region and delay successors");
     let narrowed = edit(&world, "SFp", |c| {
-        c.nodes[node].zone = quotient.vertices[entry]
-            .zone
-            .copy(&TestRoot::new().exec())
-            .expect("the fixture zone copies");
+        c.nodes[node].zone = fixture_zone_copy(&quotient.vertices[entry].zone);
     });
     assert_task_rejection(
         rejected(narrowed),
