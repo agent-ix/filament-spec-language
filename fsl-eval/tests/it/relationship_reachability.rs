@@ -616,7 +616,7 @@ fn chain(orders: &Orders) -> ObjectEnvironment {
     )
 }
 
-/// One row of 'a true or false after a charge schedule' over `environment`.
+/// One Boolean result of a reachability query over `environment`.
 fn assert_decides(
     orders: &Orders,
     environment: &ObjectEnvironment,
@@ -636,7 +636,7 @@ fn assert_decides(
 /// TC-1048 row 1: a two-link chain reaches its far end.
 #[trace("TC-1048", "FR-365-AC-7", "FR-365-AC-9", "FR-047-AC-4")]
 #[test]
-fn row_1_a_chain_reaches_its_far_end_after_five_work_units() {
+fn row_1_a_chain_reaches_its_far_end() {
     let orders = Orders::base();
     assert_decides(&orders, &chain(&orders), "o1", "o3", true);
 }
