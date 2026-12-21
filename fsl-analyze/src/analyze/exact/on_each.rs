@@ -837,7 +837,7 @@ pub fn on_each_outcome(
         &instances,
         limits,
         cancel,
-        &mut exec.ctx_mut(),
+        exec.ctx_mut(),
     )?;
     let mut arith = Arith {
         exec,

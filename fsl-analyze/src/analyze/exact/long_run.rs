@@ -1328,7 +1328,7 @@ fn fair_randomized_refutation(
         scheduler.push((state_key, choice));
     }
     scheduler.sort_by(|left, right| left.0.cmp(&right.0));
-    let initial_model = match system.try_initial(&mut exec.ctx_mut()) {
+    let initial_model = match system.try_initial(exec.ctx_mut()) {
         Ok(initials) => initials,
         Err(stop) => {
             return EngineReport::Refused(crate::analyze::items::native_construction(stop))

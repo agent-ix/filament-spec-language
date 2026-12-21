@@ -355,7 +355,7 @@ pub(super) fn refute<'exec>(
         Ok(subsystem) => subsystem,
         Err(error) => return Some(document_failure(error, request.subject, exec)),
     };
-    let initials = match request.system.try_initial(&mut exec.ctx_mut()) {
+    let initials = match request.system.try_initial(exec.ctx_mut()) {
         Ok(initials) => initials,
         Err(stop) => {
             return Some(EngineReport::Refused(

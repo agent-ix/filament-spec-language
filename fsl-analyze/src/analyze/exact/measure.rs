@@ -41,7 +41,7 @@ pub(super) fn run<'item>(
         expansion: simulation.limits.expansion,
         meter: exec.bounds().limits(),
     };
-    let admitted = ModelSystem::new(simulation.clone(), &mut *exec.ctx_mut());
+    let admitted = ModelSystem::new(simulation.clone(), exec.ctx_mut());
     if let Some(cause) = cancel.tripped() {
         return settled(ExactProbBuildIssue::Cancelled(cause), subject, exec);
     }
@@ -1415,7 +1415,7 @@ fn refute_mean<'item>(
         }
     }
     scheduler.sort_by(|a, b| a.0.cmp(&b.0));
-    let initials = match system.try_initial(&mut *exec.ctx_mut()) {
+    let initials = match system.try_initial(exec.ctx_mut()) {
         Ok(initials) => initials,
         Err(stop) => {
             return EngineReport::Refused(crate::analyze::items::native_construction(stop))

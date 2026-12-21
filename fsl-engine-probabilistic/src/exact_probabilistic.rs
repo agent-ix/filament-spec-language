@@ -96,7 +96,7 @@ pub struct ExactProbabilityControls<'limits, 'item> {
     /// The caller's original resource limits.
     pub limits: &'limits ExactProbLimits,
     /// The item-wide bounded execution.
-    pub item: &'item ItemExec<'item>,
+    pub item: &'item mut ItemExec<'item>,
 }
 
 /// Build a digital timed product from activation roots already discovered by

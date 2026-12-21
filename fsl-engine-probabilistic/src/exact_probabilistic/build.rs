@@ -67,7 +67,7 @@ use crate::model_check::graph::{ProductStateId, RetainedGraph};
 #[implements("FR-203-AC-29")]
 pub fn build_product<'i, N: ProbabilityOperations>(
     request: ProductRequest<'_>,
-    item: &'i ItemExec<'i>,
+    item: &'i mut ItemExec<'i>,
     cancel: &Cancel,
     operations: N,
 ) -> Result<ProbBuild, ProductRefusal> {
@@ -78,7 +78,7 @@ pub fn build_product<'i, N: ProbabilityOperations>(
 #[cfg(feature = "test-support")]
 pub fn build_product_with_region_route<'i, N: ProbabilityOperations>(
     request: ProductRequest<'_>,
-    item: &'i ItemExec<'i>,
+    item: &'i mut ItemExec<'i>,
     cancel: &Cancel,
     operations: N,
 ) -> Result<ProbBuild, ProductRefusal> {
@@ -98,7 +98,7 @@ pub fn build_product_with_region_route<'i, N: ProbabilityOperations>(
 #[implements("FR-203-AC-29")]
 pub fn build_retaining_monitor_in_scope<'i, N: ProbabilityOperations>(
     request: ProductRequest<'_>,
-    item: &'i ItemExec<'i>,
+    item: &'i mut ItemExec<'i>,
     cancel: &Cancel,
     operations: N,
 ) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), ProductRefusal> {
@@ -116,7 +116,7 @@ pub fn build_retaining_monitor_in_scope<'i, N: ProbabilityOperations>(
 #[implements("FR-203-AC-29")]
 pub fn build_retaining_monitor_routed<'i, N: ProbabilityOperations>(
     request: ProductRequest<'_>,
-    item: &'i ItemExec<'i>,
+    item: &'i mut ItemExec<'i>,
     region: bool,
     cancel: &Cancel,
     operations: N,
@@ -158,7 +158,7 @@ struct KeyPolicy {
 pub fn build_retaining_monitor_with_budget_in_scope<'i, N: ProbabilityOperations>(
     request: ProductRequest<'_>,
     identity: IdentityLimits,
-    item: &'i ItemExec<'i>,
+    item: &'i mut ItemExec<'i>,
     cancel: &Cancel,
     operations: N,
 ) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), BudgetedProductError> {
@@ -171,7 +171,7 @@ pub fn build_retaining_monitor_with_budget_in_scope<'i, N: ProbabilityOperations
 pub fn build_product_with_key_budget<'i, N: ProbabilityOperations>(
     request: ProductRequest<'_>,
     identity: IdentityLimits,
-    item: &'i ItemExec<'i>,
+    item: &'i mut ItemExec<'i>,
     cancel: &Cancel,
     operations: N,
 ) -> Result<ProbBuild, BudgetedProductError> {
@@ -187,7 +187,7 @@ pub fn build_product_with_key_budget<'i, N: ProbabilityOperations>(
 /// admit, or the allowance cannot pay a reading admission makes.
 pub fn admit_in_scope<'a>(
     simulation: ModelSimulationRequest<'a>,
-    item: &ItemExec<'_>,
+    item: &mut ItemExec<'_>,
     cancel: &Cancel,
 ) -> Result<ModelSystem<'a>, ProductRefusal> {
     // The exclusive context borrow ends before a stop is recorded.
@@ -659,7 +659,7 @@ struct Builder<'r, 'i, 'c, 'p> {
     plan: Plan<'c>,
     /// The horizon of a bounded event: the last position it reads.
     event_horizon: Option<u64>,
-    item: &'r ItemExec<'i>,
+    item: &'r mut ItemExec<'i>,
     reads: Reads<'c>,
     /// Each `over` binding, with the reference its predicates are read for.
     bindings: Vec<(Option<ModelInstance>, Option<ObjectReference>)>,
@@ -2154,7 +2154,7 @@ pub fn probe_deep_window_keys<'i, N: ProbabilityOperations>(
     request: ProductRequest<'_>,
     depth: usize,
     sorted: bool,
-    item: &'i ItemExec<'i>,
+    item: &'i mut ItemExec<'i>,
     cancel: &Cancel,
     operations: N,
 ) -> Result<super::digital::WindowKeyProbe, ProductRefusal> {

@@ -113,7 +113,7 @@ pub(super) fn build<'s, 'a, 'i, N: ProbabilityOperations>(
     timed: TimedSystem<'s, 'a>,
     claim: fsl_semantics::source::ClaimRef<'_>,
     limits: &ExactProbLimits,
-    item: &'i ItemExec<'i>,
+    item: &'i mut ItemExec<'i>,
     decided: Option<bool>,
     operations: N,
 ) -> Result<ProbBuild, ProductRefusal> {
@@ -149,7 +149,7 @@ fn lattice_undefined<'i, N: ProbabilityOperations>(
     system: &ModelSystem<'_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
     limits: &ExactProbLimits,
-    item: &'i ItemExec<'i>,
+    item: &'i mut ItemExec<'i>,
     decided: Option<bool>,
     operations: N,
 ) -> Result<Option<ProbBuild>, ProductRefusal> {
@@ -195,11 +195,20 @@ pub(super) fn build_with_starts<'s, 'a, 'i, N: ProbabilityOperations>(
     seed: StartSeed,
     operations: N,
 ) -> Result<ProbBuild, ProductRefusal> {
-    let limits = controls.limits;
-    let item = controls.item;
+    let super::ExactProbabilityControls { limits, item } = controls;
     let activation_frontier = seed.activation_frontier;
-    let builder =
-        configured_with_starts(system, timed, claim, controls, decided, seed, operations)?;
+    let builder = configured_with_starts(
+        system,
+        timed,
+        claim,
+        super::ExactProbabilityControls {
+            limits,
+            item: &mut *item,
+        },
+        decided,
+        seed,
+        operations,
+    )?;
     if activation_frontier {
         return builder.run_activation_frontier();
     }
@@ -209,6 +218,7 @@ pub(super) fn build_with_starts<'s, 'a, 'i, N: ProbabilityOperations>(
         // (FR-202-AC-24, FR-196-AC-13).
         return match builder.run_symbolic().map(|(built, _)| built) {
             Err(shape @ ProductRefusal::TimedFormShape { .. }) => {
+                drop(builder);
                 match lattice_undefined(system, claim, limits, item, decided, operations)? {
                     Some(undefined) => Ok(undefined),
                     None => Err(shape),
@@ -253,7 +263,7 @@ pub(super) fn probe_window_keys<'s, 'a, 'i, N: ProbabilityOperations>(
     timed: TimedSystem<'s, 'a>,
     claim: fsl_semantics::source::ClaimRef<'_>,
     limits: &ExactProbLimits,
-    item: &'i ItemExec<'i>,
+    item: &'i mut ItemExec<'i>,
     options: WindowKeyProbeOptions,
     operations: N,
 ) -> Result<WindowKeyProbe, ProductRefusal> {
@@ -314,7 +324,7 @@ fn configured<'s, 'a, 'c, 'i, N: ProbabilityOperations>(
     timed: TimedSystem<'s, 'a>,
     claim: fsl_semantics::source::ClaimRef<'c>,
     limits: &ExactProbLimits,
-    item: &'i ItemExec<'i>,
+    item: &'i mut ItemExec<'i>,
     decided: Option<bool>,
     operations: N,
 ) -> Result<Builder<'s, 'a, 'c, 'i, N>, ProductRefusal> {
@@ -3036,7 +3046,7 @@ struct Builder<'r, 'a, 'c, 'i, N: ProbabilityOperations> {
     max_transitions: usize,
     budget: Budget,
     /// The item's bounds, storage, cancellation and visit count.
-    item: &'i ItemExec<'i>,
+    item: &'i mut ItemExec<'i>,
     cancel: &'i Cancel,
     locals: SourceMap<Vec<u8>, Rc<Local>>,
     nodes: Vec<Node>,
@@ -3304,7 +3314,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
     /// An omitted clock-selector or post-presence alternative is a failed
     /// source premise, never evidence of the absence of a continuation.
     #[implements("FR-204-AC-44", "FR-204-AC-45", "FR-877-AC-12", "FR-877-AC-17")]
-    fn qualify_source_action_context(&self, model: &ModelSimState, bare: &[Action]) -> Step<()> {
+    fn qualify_source_action_context(&mut self, model: &ModelSimState, bare: &[Action]) -> Step<()> {
         let Some(admission) = &self.caller_admission else {
             return Ok(());
         };
@@ -3500,7 +3510,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
     /// accounting/cancellation causes, and leave semantic source premises
     /// unestablished rather than treating the partial step set as complete.
     #[implements("FR-204-AC-44", "FR-204-AC-45")]
-    fn admitted_source_steps(&self, model: &ModelSimState) -> Step<Vec<GuardedStep>> {
+    fn admitted_source_steps(&mut self, model: &ModelSimState) -> Step<Vec<GuardedStep>> {
         let admission = self
             .caller_admission
             .as_ref()
@@ -4485,7 +4495,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
 
     /// Query physical post invariants without expanding its later kernels.
     #[implements("FR-204-AC-45", "FR-196-AC-21")]
-    fn invariants(&self, model: &ModelSimState) -> Step<Vec<PlaceConstraint>> {
+    fn invariants(&mut self, model: &ModelSimState) -> Step<Vec<PlaceConstraint>> {
         match &self.caller_admission {
             Some(admission) => {
                 let mut admission = admission.borrow_mut();
@@ -4960,7 +4970,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
     /// Whether the activation object has triggered at this timed position.
     #[implements("FR-875-AC-11")]
     #[implements("FR-875-AC-9")]
-    fn activation_holds(&self, state: &ModelSimState, binding: usize) -> Step<Result<bool, Hit>> {
+    fn activation_holds(&mut self, state: &ModelSimState, binding: usize) -> Step<Result<bool, Hit>> {
         // The activating instance is the binding's `each` object, or the
         // instance a per-instance window build is bound to.
         let (over, instance) = match (&self.bindings[binding].each, &self.form) {

@@ -452,7 +452,7 @@ impl Walk {
             caps.push(*cap);
         }
         let enabled = match system
-            .actions(source, &mut exec.ctx_mut())
+            .actions(source, exec.ctx_mut())
             .map_err(WalkFailure::Expansion)?
         {
             Ok(enabled) => enabled,

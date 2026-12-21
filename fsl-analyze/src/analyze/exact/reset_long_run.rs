@@ -163,7 +163,7 @@ pub(super) fn run<'i>(
             let reading = system.state_predicates(
                 &state.model,
                 &[(predicate, reference.as_ref())],
-                &mut exec.ctx_mut(),
+                exec.ctx_mut(),
             );
             match reading {
                 Ok(readings) => match readings.first() {
@@ -643,7 +643,7 @@ fn product_key(
                     &choice.scheduled,
                     &draw.random,
                     candidate.identity,
-                    &mut exec.ctx_mut(),
+                    exec.ctx_mut(),
                 );
                 let bytes =
                     pending_key.map_err(|error| candidate::key_refusal(&exec.ctx(), error))?;

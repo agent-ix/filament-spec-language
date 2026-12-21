@@ -218,7 +218,7 @@ impl Query<'_, '_, '_> {
     ) -> Result<Option<Vec<Outcome>>, Stop> {
         let steps = self
             .timed
-            .steps(delayed, &mut exec.ctx_mut())
+            .steps(delayed, exec.ctx_mut())
             .map_err(|_| Stop::Declined)?;
         let mut merged: Vec<Outcome> = Vec::new();
         for draw in &action.draws {
@@ -230,7 +230,7 @@ impl Query<'_, '_, '_> {
                 .state_key(
                     discrete_post,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    &mut exec.ctx_mut(),
+                    exec.ctx_mut(),
                 )
                 .map_err(|_| Stop::Declined)?;
             let mut reached = None;
@@ -243,7 +243,7 @@ impl Query<'_, '_, '_> {
                     .state_key(
                         post.discrete(),
                         filament_semantic_value::identity_limits::IdentityLimits::default(),
-                        &mut exec.ctx_mut(),
+                        exec.ctx_mut(),
                     )
                     .map_err(|_| Stop::Declined)?;
                 if key.0 == wanted.0 {
@@ -323,7 +323,7 @@ impl Query<'_, '_, '_> {
     ) -> Result<Grid, Stop> {
         let mut starts = self
             .timed
-            .initial(&mut exec.ctx_mut())
+            .initial(exec.ctx_mut())
             .map_err(Stop::NativeConstruction)?;
         let (Some(start), None) = (starts.pop(), starts.pop()) else {
             return Err(Stop::Declined);
@@ -344,7 +344,7 @@ impl Query<'_, '_, '_> {
         while at < grid.states.len() {
             work.charge(1)?;
             let state = grid.states[at].clone();
-            let goal = self.is_goal(&state, &mut exec.ctx_mut())?;
+            let goal = self.is_goal(&state, exec.ctx_mut())?;
             grid.goal.push(goal);
             let mut moves = Vec::new();
             if !goal {
@@ -352,14 +352,14 @@ impl Query<'_, '_, '_> {
                     work.charge(1)?;
                     let Some(delayed) = self
                         .timed
-                        .delay(&state, delay, &mut exec.ctx_mut())
+                        .delay(&state, delay, exec.ctx_mut())
                         .map_err(|_| Stop::Declined)?
                     else {
                         break;
                     };
                     let actions = self
                         .system
-                        .actions(delayed.discrete(), &mut exec.ctx_mut())
+                        .actions(delayed.discrete(), exec.ctx_mut())
                         .map_err(|_| Stop::Declined)?
                         .map_err(|_| Stop::Declined)?;
                     for action in &actions {

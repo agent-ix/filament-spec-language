@@ -386,7 +386,7 @@ fn materialize_inner<'exec>(
                 .map_err(ProbabilityWitnessError::from),
         }
     };
-    let initials = system.try_initial(&mut exec.ctx_mut())?;
+    let initials = system.try_initial(exec.ctx_mut())?;
     let initial_index =
         usize::try_from(path.initial).map_err(|_| ProbabilityWitnessError::Refused)?;
     let initial = initials
@@ -434,7 +434,7 @@ fn materialize_inner<'exec>(
             .condition(initial_monitor.atom().index())
             .ok_or(ProbabilityWitnessError::Refused)?;
         let readings = system
-            .state_predicates(initial, &[(predicate, reference)], &mut exec.ctx_mut())
+            .state_predicates(initial, &[(predicate, reference)], exec.ctx_mut())
             .map_err(|stop| {
                 ProbabilityWitnessError::Build(Box::new(ExactProbBuildIssue::Expansion(stop)))
             })?;
@@ -477,7 +477,7 @@ fn materialize_inner<'exec>(
             .map(|(_, predicate)| (*predicate, reference))
             .collect::<Vec<_>>();
         let truths = system
-            .state_predicates(initial, &inputs, &mut *exec.ctx_mut())
+            .state_predicates(initial, &inputs, exec.ctx_mut())
             .map_err(|error| {
                 ProbabilityWitnessError::Build(Box::new(
                     fsl_replay::ExactProbBuildIssue::Expansion(error),
@@ -541,7 +541,7 @@ fn materialize_inner<'exec>(
     };
     let timed_initials = timed_system
         .as_ref()
-        .map(|timed| timed.initial(&mut exec.ctx_mut()))
+        .map(|timed| timed.initial(exec.ctx_mut()))
         .transpose()?;
     let mut timed_state = None;
     if let Some(initials) = timed_initials {
@@ -620,7 +620,7 @@ fn materialize_inner<'exec>(
             })
             .map_err(ProbabilityWitnessError::from)?;
             let delayed = timed
-                .delay(current, &step.elapsed, &mut exec.ctx_mut())
+                .delay(current, &step.elapsed, exec.ctx_mut())
                 .map_err(|_| ProbabilityWitnessError::Refused)?
                 .ok_or(ProbabilityWitnessError::Refused)?;
             if !target_matches_model(system, &step.target, delayed.discrete(), &exec.ctx())?
@@ -717,7 +717,7 @@ fn materialize_inner<'exec>(
         }
         let mut matched = None;
         for candidate in system
-            .actions(&state, &mut exec.ctx_mut())
+            .actions(&state, exec.ctx_mut())
             .map_err(|stop| {
                 ProbabilityWitnessError::Build(Box::new(ExactProbBuildIssue::Expansion(stop)))
             })?
@@ -766,7 +766,7 @@ fn materialize_inner<'exec>(
         };
         if let (Some(timed), Some(current)) = (timed_system.as_ref(), timed_state.as_ref()) {
             let delayed = timed
-                .delay(current, &step.elapsed, &mut exec.ctx_mut())
+                .delay(current, &step.elapsed, exec.ctx_mut())
                 .map_err(|_| ProbabilityWitnessError::Refused)?
                 .ok_or(ProbabilityWitnessError::Refused)?;
             let post_key = system
@@ -779,7 +779,7 @@ fn materialize_inner<'exec>(
                 .0;
             let mut reached = None;
             for (guarded, next) in timed
-                .steps(&delayed, &mut exec.ctx_mut())
+                .steps(&delayed, exec.ctx_mut())
                 .map_err(|_| ProbabilityWitnessError::Refused)?
             {
                 if guarded.transition() == &transition

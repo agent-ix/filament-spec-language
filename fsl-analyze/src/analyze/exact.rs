@@ -756,7 +756,7 @@ fn try_early_bounded_always_refutation(
     };
     let monitor = monitor?;
 
-    let system = match ModelSystem::new(simulation.clone(), &mut exec.ctx_mut()) {
+    let system = match ModelSystem::new(simulation.clone(), exec.ctx_mut()) {
         Ok(system) => system,
         Err(failure) => {
             return Some(build_refusal(
@@ -1398,7 +1398,7 @@ fn run_timed<'a>(
     };
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits);
     let interval_limits = ProbabilityDocumentLimits::for_interval(&limits);
-    let admitted = ModelSystem::new(simulation.clone(), &mut exec.ctx_mut());
+    let admitted = ModelSystem::new(simulation.clone(), exec.ctx_mut());
     let checker = check_subject(&simulation, exec);
     if let Some(cause) = cancel.tripped() {
         return settled(ExactProbBuildIssue::Cancelled(cause), subject, exec);
@@ -2709,7 +2709,7 @@ fn run_timed_mean<'a>(
         meter: exec.ctx().bounds().limits(),
     };
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits);
-    let system = match ModelSystem::new(simulation.clone(), &mut exec.ctx_mut()) {
+    let system = match ModelSystem::new(simulation.clone(), exec.ctx_mut()) {
         Ok(system) => system,
         Err(failure) => return build_refusal(ProductRefusal::Admission(failure), subject, exec),
     };
@@ -3290,7 +3290,7 @@ fn region_not_built<'i>(
         expansion: simulation.limits.expansion,
         meter: exec.ctx().bounds().limits(),
     };
-    let Ok(system) = ModelSystem::new(simulation, &mut exec.ctx_mut()) else {
+    let Ok(system) = ModelSystem::new(simulation, exec.ctx_mut()) else {
         return Ok(None);
     };
     let Ok(timed) = TimedSystem::for_subject(&system, request.claim.subject(), &exec.ctx()) else {
@@ -3436,7 +3436,7 @@ fn run_accounted(
 /// the subject does not admit (the route's own admission then reports it).
 #[implements("FR-203-AC-20", "FR-203-AC-34", "FR-203-AC-37")]
 fn instancing_stop(request: &ProductRequest<'_>, exec: &ItemExec<'_>) -> Option<EngineReport> {
-    let system = ModelSystem::new(request.subject.simulation.clone(), &mut exec.ctx_mut()).ok()?;
+    let system = ModelSystem::new(request.subject.simulation.clone(), exec.ctx_mut()).ok()?;
     let parameters =
         crate::engine_kernel::on_each_instancing::claim_parameters(&system, request.claim.claim());
     let failure =
@@ -4021,7 +4021,7 @@ fn admit_subjects<'a>(
                 exec,
             ));
         }
-        let admitted = ModelSystem::new(simulation.clone(), &mut exec.ctx_mut());
+        let admitted = ModelSystem::new(simulation.clone(), exec.ctx_mut());
         if let Some(cause) = cancel.tripped() {
             return stop(settled(
                 ExactProbBuildIssue::Cancelled(cause),
@@ -4068,7 +4068,7 @@ fn admit_subjects<'a>(
         None
     };
     let state_subject_system = if state_predicate {
-        let system = match ModelSystem::new(simulation.clone(), &mut exec.ctx_mut()) {
+        let system = match ModelSystem::new(simulation.clone(), exec.ctx_mut()) {
             Ok(system) => system,
             Err(error) => {
                 return stop(build_refusal(
@@ -4085,7 +4085,7 @@ fn admit_subjects<'a>(
                 exec,
             ));
         }
-        if let Err(expansion) = system.try_initial(&mut exec.ctx_mut()) {
+        if let Err(expansion) = system.try_initial(exec.ctx_mut()) {
             return stop(settled(
                 ExactProbBuildIssue::Expansion(expansion),
                 subject,
@@ -5229,7 +5229,7 @@ impl<'a> ClaimSystem<'a> {
         };
         let admitted = match system {
             Some(system) => Ok(system),
-            None => ModelSystem::new(simulation.clone(), &mut *exec.ctx_mut()),
+            None => ModelSystem::new(simulation.clone(), exec.ctx_mut()),
         };
         let checker = check_subject(simulation, exec);
         if let Some(cause) = cancel.tripped() {
@@ -6086,7 +6086,7 @@ pub(super) fn model_initial_state(
     let Ok(index) = usize::try_from(*index) else {
         return Ok(None);
     };
-    let initials = system.try_initial(&mut *exec.ctx_mut())?;
+    let initials = system.try_initial(exec.ctx_mut())?;
     Ok(initials.get(index).cloned())
 }
 
@@ -7987,7 +7987,7 @@ fn replay_produced_witness<
                     next.push((state, extended));
                     continue;
                 };
-                let result = system.actions(&state, &mut *exec.ctx_mut());
+                let result = system.actions(&state, exec.ctx_mut());
                 if let Some(cause) = cancel.tripped() {
                     return settled(ExactProbBuildIssue::Cancelled(cause), subject, exec);
                 }
@@ -8015,7 +8015,7 @@ fn replay_produced_witness<
                             let post_model = match system.state_key(
                                 &post,
                                 filament_semantic_value::identity_limits::IdentityLimits::default(),
-                                &mut *exec.ctx_mut(),
+                                exec.ctx_mut(),
                             ) {
                                 Ok(key) => Some(key.0),
                                 Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => {
@@ -8747,7 +8747,7 @@ fn replay_timed_paths(
                     let own = match &runs {
                         None => None,
                         Some(ran) => {
-                            let result = system.actions(&state, &mut *exec.ctx_mut());
+                            let result = system.actions(&state, exec.ctx_mut());
                             if let Some(cause) = cancel.tripped() {
                                 return settled(
                                     ExactProbBuildIssue::Cancelled(cause),
@@ -8787,7 +8787,7 @@ fn replay_timed_paths(
                                         && match system.state_key(
                                             &post,
                                             filament_semantic_value::identity_limits::IdentityLimits::default(),
-                                            &mut *exec.ctx_mut(),
+                                            exec.ctx_mut(),
                                         ) {
                                             Ok(key) => serde_json::from_slice(&key.0)
                                                 .ok()
@@ -8841,7 +8841,7 @@ fn replay_timed_paths(
                                 wanted.as_ref(),
                                 &mut charge,
                                 exec,
-                                &mut *exec.ctx_mut(),
+                                exec.ctx_mut(),
                             ) {
                                 Ok(found) => found,
                                 Err(failure) => {
