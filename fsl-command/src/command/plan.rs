@@ -813,7 +813,7 @@ mod tests {
             fsl_replay_base::limits::default_value_limits(),
             &cancel,
         );
-        let exec = fsl_replay_spine::route::route_ctx(
+        let ctx = fsl_replay_spine::route::route_ctx(
             &bounds,
             filament_eval::StorageLimits::default(),
         );
@@ -825,7 +825,7 @@ mod tests {
                     requested: 2,
                 },
             ),
-        ), |stop| super::super::stop_cause(stop, |stop| exec.route().stop_record(stop)));
+        ), &ctx);
         assert_eq!(cause.code(), Code::StageLimitExceeded);
         let error = super::super::RunError::new(
             fsl_replay::Operation::Execute,
@@ -858,7 +858,7 @@ mod tests {
             fsl_replay_base::limits::default_value_limits(),
             &cancel,
         );
-        let exec = fsl_replay_spine::route::route_ctx(
+        let ctx = fsl_replay_spine::route::route_ctx(
             &bounds,
             filament_eval::StorageLimits::default(),
         );
@@ -866,9 +866,10 @@ mod tests {
             filament_exact::CancelCause::Requested,
             filament_exact::CancelCause::Deadline,
         ] {
-            let cause = super::plan_refusal(fsl_foundation::diagnostic::StageFailure::Cancelled(
-                original,
-            ), |stop| super::super::stop_cause(stop, |stop| exec.route().stop_record(stop)));
+            let cause = super::plan_refusal(
+                fsl_foundation::diagnostic::StageFailure::Cancelled(original),
+                &ctx,
+            );
             assert_eq!(cause.code(), Code::Cancelled);
             let RunCause::SpineRun(failure) = cause else {
                 panic!("the original cancellation retains the existing spine owner");

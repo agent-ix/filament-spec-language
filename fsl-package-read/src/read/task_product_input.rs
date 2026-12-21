@@ -5,6 +5,7 @@ use filament_checked::model::operation::OperationTable;
 use filament_checked::model::task::CheckedTaskSets;
 use crate::native_row::NativeChargeKind;
 use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
+use filament_exact::{Bounds, StorageBudget};
 use fsl_semantics::model::state::StateModel;
 use fsl_semantics::source::{
     package_declared_task_operation, package_task_mode_switch, package_task_release,
@@ -49,6 +50,26 @@ pub enum TaskInputRefusal {
     /// The original literal or scalar constructor refused preparation.
     #[error(transparent)]
     Codec(fsl_package_base::wire_id::WireGraphPreparationError),
+}
+
+impl TaskInputRefusal {
+    /// Take an original stop while retaining non-stop task refusals.
+    pub fn into_stop(self) -> Result<filament_exact::Stop, Self> {
+        match self {
+            Self::Native(failure) => match failure.into_stop() {
+                Ok(stop) => Ok(stop),
+                Err(failure) => Err(Self::Native(failure)),
+            },
+            Self::Cancelled(cause) => Ok(filament_exact::Stop::Cancelled { cause }),
+            Self::Preparation(stop)
+            | Self::Graph(NativeWireGraphError::Funding(stop))
+            | Self::Codec(fsl_package_base::wire_id::WireGraphPreparationError::Stopped(stop))
+            | Self::Graph(NativeWireGraphError::Preparation(
+                fsl_package_base::wire_id::WireGraphPreparationError::Stopped(stop),
+            )) => Ok(stop),
+            other => Err(other),
+        }
+    }
 }
 
 #[implements("FR-940-AC-76", "FR-940-AC-67")]
@@ -135,6 +156,28 @@ impl BarePackage<'_> {
     ) -> Result<TaskProductInputs<'a>, TaskInputRefusal> {
         let mut context = InputPreparation::of(
             budget,
+            NativeJoinLocus {
+                source: NativeJoinLocusSource::Package,
+                form: "task-product-input",
+            },
+        );
+        self.task_product_inputs_with_context(model, operations, selected, keys, &mut context)
+    }
+
+    /// Read selected task premises with the caller's direct bounds and
+    /// storage owner. Kernel stops remain `TaskInputRefusal` values.
+    pub fn task_product_inputs_with_keys_bounded<'a>(
+        &'a self,
+        model: &StateModel,
+        operations: &OperationTable,
+        selected: &[(&CheckedNodeId, u64)],
+        keys: &WireGraph,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<TaskProductInputs<'a>, TaskInputRefusal> {
+        let mut context = InputPreparation::new(
+            bounds,
+            storage,
             NativeJoinLocus {
                 source: NativeJoinLocusSource::Package,
                 form: "task-product-input",

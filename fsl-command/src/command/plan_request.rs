@@ -11,7 +11,7 @@
 //! value in FSpec FR-181's typed value form.
 
 use fsl_replay::plan_certificate::{PlanStep, RetainedPlanSemanticIncomplete, RuleStop};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::num::NonZeroU64;
 
 use filament_exact::{Bounds, CancelCause, Integer, Rational, Stop, StorageBudget};
@@ -20,7 +20,6 @@ use fsl_analyze::plan_search::{
     CertificateOutcome, Direction, PlanLimit, PlanResult, PlanSearchLimits, PlanStatus,
     PlanStopCause,
 };
-use fsl_foundation::{Setting, VALUE_SETTINGS};
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 
@@ -39,9 +38,6 @@ pub struct PlanRequest {
     pub policy: Vec<String>,
     /// The planner limits in force, defaults filled.
     pub limits: PlanSearchLimits,
-    /// The value-limit overrides by counter; each names one of the eight
-    /// value dimensions.
-    pub accounting: BTreeMap<Setting, NonZeroU64>,
     /// The I2 reader work bound the request states (`i2.work_units`); the
     /// published default applies when absent (FSpec FR-805-AC-13).
     pub i2_work_units: Option<NonZeroU64>,
@@ -101,12 +97,11 @@ pub enum PlanRequestReadError {
     Stopped(Stop),
 }
 
-const MEMBERS: [&str; 8] = [
+const MEMBERS: [&str; 7] = [
     "declaration",
     "initial",
     "policy",
     "limits",
-    "accounting",
     "i2",
     "deadline_ms",
     "dwell_grid",
@@ -191,27 +186,6 @@ impl PlanRequest {
             }
             Some(_) => return Err(refuse("/limits", PlanRequestCause::WrongValueKind)),
         }
-        let mut accounting = BTreeMap::new();
-        match object.get("accounting") {
-            None => {}
-            Some(Value::Object(members)) => {
-                for (name, value) in members {
-                    let path = format!("/accounting/{}", escape(name));
-                    // Only the value dimensions are bounded; `work_units`,
-                    // `result_units` and `projection_bytes` bound nothing.
-                    let Some(setting) = Setting::from_name(&format!("value.{name}"))
-                        .filter(|setting| VALUE_SETTINGS.contains(setting))
-                    else {
-                        return Err(refuse(&path, PlanRequestCause::UnknownMember));
-                    };
-                    accounting.insert(
-                        setting,
-                        positive(value).map_err(|cause| refuse(&path, cause))?,
-                    );
-                }
-            }
-            Some(_) => return Err(refuse("/accounting", PlanRequestCause::WrongValueKind)),
-        }
         let i2_work_units = read_i2(object, pointer)?;
         let deadline_ms = match object.get("deadline_ms") {
             None => None,
@@ -238,7 +212,6 @@ impl PlanRequest {
             initial,
             policy,
             limits,
-            accounting,
             i2_work_units,
             deadline_ms,
             dwell_grid,
@@ -868,16 +841,6 @@ mod tests {
             (
                 json!({"limits": {"max_steps": 1}}),
                 "/request/synthesis/limits/max_steps",
-                "unknown-member",
-            ),
-            (
-                json!({"accounting": {"steps": 1}}),
-                "/request/synthesis/accounting/steps",
-                "unknown-member",
-            ),
-            (
-                json!({"accounting": {"work_units": 1}}),
-                "/request/synthesis/accounting/work_units",
                 "unknown-member",
             ),
             (

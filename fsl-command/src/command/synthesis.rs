@@ -1053,7 +1053,6 @@ fn completed(
 
 struct Selection {
     limits: SearchLimits,
-    accounting: super::wire::Accounting,
 }
 
 /// The `synthesis` member as the caller sent it. Only the declaration is
@@ -1140,7 +1139,6 @@ fn route_ctx(bounds: &filament_exact::Bounds) -> EvalContext<'_> {
 /// The value limits a value synthesis states for itself.
 fn value_limits(selection: &Selection) -> RequestLimits {
     RequestLimits {
-        accounting: super::call_accounting(&selection.accounting),
         observation: None,
     }
 }
@@ -1287,6 +1285,7 @@ pub(super) fn run_bytes(
         settle.cancel,
     )
     .map_err(|error| match error {
+        crate::package_inputs::Error::Stopped(stop) => super::RunCause::NativeStop(stop),
         crate::package_inputs::Error::Producer(producer) => match *producer {
             fsl_replay::ReplayRefusal::Stopped(record) => super::stopped(record),
             fsl_replay::ReplayRefusal::Recompile { refusal, .. } => {
@@ -1385,12 +1384,12 @@ pub(super) fn run_bytes(
     if checked.plan().is_some() {
         let wire = fsl_package_base::wire_id::WireGraph::read_package_bytes_bounded(
             compiled.emitted.package().bytes(),
-            ctx.bounds(),
-            ctx.builder(),
+            request_context.bounds(),
+            request_context.builder(),
         )
         .map_err(|failure| match failure {
             fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
-                super::ctx_stop(&ctx, stop)
+                super::ctx_stop(&request_context, stop)
             }
             fsl_package_base::wire_id::BoundedWireGraphError::Graph(_) => refused(
                 "/request/synthesis",
@@ -1472,11 +1471,12 @@ pub(super) fn run_bytes(
                 format!("package admission: {failure:?}"),
             )
         })?;
-    let (check_world, check_projected) = read_value_synthesis(&bare, &claim.declaration, &ctx)?;
+    let (check_world, check_projected) =
+        read_value_synthesis(&bare, &claim.declaration, &request_context)?;
     let objective = ObjectiveSpec::read(&check_projected)?;
     // The search and the independent check are each a route root over the
     // request's value limits and the run's cancellation handle.
-    let ctx = RefCell::new(ctx);
+    let ctx = RefCell::new(request_context);
     let check_ctx = &ctx;
     let mut searcher = SourceEvaluator {
         package: compiled.checked.package(),
@@ -1719,7 +1719,7 @@ fn read_value_synthesis(
             refused(
                 "/request/synthesis",
                 format!("checked synthesis read: {failure:?}"),
-            ),
+            )
         })?;
     let world = bare.world(ctx.bounds(), ctx.builder()).map_err(|failure| {
         if let Some(stop) = failure.stop() {
@@ -1797,7 +1797,7 @@ fn read_selection(member: Value) -> super::Result<(Selection, Option<u64>)> {
     };
     if let Some(key) = object
         .keys()
-        .find(|key| !["declaration", "limits", "accounting", "deadline_ms"].contains(&key.as_str()))
+        .find(|key| !["declaration", "limits", "deadline_ms"].contains(&key.as_str()))
     {
         return Err(unknown_member(&format!("/request/synthesis/{key}")));
     }
@@ -1820,18 +1820,6 @@ fn read_selection(member: Value) -> super::Result<(Selection, Option<u64>)> {
         )?);
         limits.max_work = Some(read_limit(object, "max_work", DEFAULT_MAX_WORK)?);
     }
-    let accounting = object
-        .get("accounting")
-        .cloned()
-        .map(serde_json::from_value)
-        .transpose()
-        .map_err(|error| {
-            invalid_value(
-                "/request/synthesis/accounting",
-                format!("invalid accounting object: {error}"),
-            )
-        })?
-        .unwrap_or_default();
     let deadline_ms = match object.get("deadline_ms") {
         None => None,
         Some(value) => Some(
@@ -1846,7 +1834,7 @@ fn read_selection(member: Value) -> super::Result<(Selection, Option<u64>)> {
                 })?,
         ),
     };
-    Ok((Selection { limits, accounting }, deadline_ms))
+    Ok((Selection { limits }, deadline_ms))
 }
 
 fn read_limit(
@@ -2083,10 +2071,7 @@ mod tests {
         let fault = filament_semantic_value::catalog::InternalFault::new("S3", "synthesis-fixture");
         let expected = format!("checked synthesis expression fault: {fault:?}");
         let shown = super::ExpressionFault(fault).to_string();
-        assert_eq!(
-            shown,
-            expected
-        );
+        assert_eq!(shown, expected);
     }
 
     fn digit_domain() -> IntegerInterval {
@@ -2583,10 +2568,7 @@ mod tests {
             ]
         );
         assert_eq!(outcome["format"], "filament.synthesis-outcome/v1");
-        assert_eq!(
-            outcome["explored"],
-            serde_json::json!({"visited": 8})
-        );
+        assert_eq!(outcome["explored"], serde_json::json!({"visited": 8}));
         assert_eq!(
             outcome["limits"],
             serde_json::json!({"synthesis.max_candidates": 10_000_000})

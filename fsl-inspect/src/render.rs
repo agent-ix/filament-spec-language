@@ -2186,7 +2186,7 @@ mod tests {
             &self,
             state: &usize,
             _ctx: &fsl_eval::context::EvalContext<'_>,
-        ) -> Result<usize, fsl_analyze::model_check::ReconstructionError> {
+        ) -> Result<usize, fsl_engine_kernel::model_check::graph::ReconstructionError> {
             Ok(*state)
         }
 
