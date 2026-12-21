@@ -911,9 +911,6 @@ fn source_failure(
     };
     let location = match &error {
         PlanReaderError::Native(stop) => {
-            if let Some(original) = stop.kernel {
-                unreachable!("kernel stops are returned before source lookup: {original:?}");
-            }
             return match stop.allocation_requested {
                 Some(requested) => RunCause::NativeConstruction {
                     requested,
@@ -930,7 +927,7 @@ fn source_failure(
         PlanReaderError::NotAPlan(_)
         | PlanReaderError::UnknownOperation(_)
         | PlanReaderError::PackageInput(_)
-        | PlanReaderError::PackageUnsupported(_)) => {
+        | PlanReaderError::PackageUnsupported(_) => {
             return method_failure(&error.to_string());
         }
         PlanReaderError::ConflictingIdentity(conflict) => {
@@ -947,6 +944,21 @@ fn source_failure(
                 _ => method_failure("a conflicting identity was not an admission refusal"),
             };
         }
+    };
+    let (feature, declaration, profile) = match &error {
+        PlanReaderError::UnsupportedResultDomain {
+            declaration,
+            profile,
+            ..
+        } => (
+            Some(
+                "finite native plan result-set generation for non-enumerable result types"
+                    .to_owned(),
+            ),
+            Some(declaration.clone()),
+            Some(profile.clone()),
+        ),
+        _ => (None, None, None),
     };
     let broken = || RunCause::SynthesisRequest {
         last_stage: None,
