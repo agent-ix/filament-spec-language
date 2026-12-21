@@ -134,10 +134,11 @@ fn a_kept_witness_replays_and_each_alteration_is_caught() {
     let found = (8_u64..).take(512).find_map(|seed| {
         let mut provenance = copy_provenance(&verdict.provenance);
         provenance.seed = seed;
-        let Ok(SampledWitnessReplay::Inconclusive(SampledParity::Draw(
+        let replayed = replay(&world, "Two", &provenance, witness)
+            .expect("the replay remains admitted while searching for a draw mismatch");
+        let SampledWitnessReplay::Inconclusive(SampledParity::Draw(
             SampledDisagreement::Draw { step, .. },
-        ))) = replay(&world, "Two", &provenance, witness)
-        else {
+        )) = replayed else {
             return None;
         };
         let at = usize::try_from(step).ok()?;
@@ -152,7 +153,7 @@ fn a_kept_witness_replays_and_each_alteration_is_caught() {
             u64::try_from(witness.steps.len()).ok()?.saturating_add(1),
             &mut TestRoot::new().exec(),
         )
-        .ok()?;
+        .expect("the recomputed sample remains admitted while searching for a seed");
         let drawn = other.steps.get(at)?;
         (recorded.random.len() == 2
             && is_one(drawn.random.first())

@@ -300,3 +300,6 @@ fn locate_using(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod rational_tests;
