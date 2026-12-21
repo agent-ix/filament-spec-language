@@ -2420,6 +2420,7 @@ fn reader_backed_protocol_slot_uses_retained_view_and_preserves_refusal_evidence
         ),
         (foreign, "foreign_reference", "foreign-universe"),
     ] {
+        let supplied_universe = independent_universe_hex(value.universe());
         let result = reader_view.evaluate_protocol_slot(
             &capture,
             &supply(
@@ -2452,10 +2453,12 @@ fn reader_backed_protocol_slot_uses_retained_view_and_preserves_refusal_evidence
             );
         } else {
             let required = independent_universe_hex(reference.universe());
-            let supplied = independent_universe_hex(value.universe());
             assert_eq!(
                 record.record.fields,
-                std::collections::BTreeMap::from([("required", required), ("supplied", supplied),])
+                std::collections::BTreeMap::from([
+                    ("required", required),
+                    ("supplied", supplied_universe),
+                ])
             );
         }
     }

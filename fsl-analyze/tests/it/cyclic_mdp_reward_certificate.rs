@@ -140,17 +140,33 @@ fn initial_target_stops_query_and_real_reward_phases_preserve_cancellation() {
     );
     for which in 0..5 {
         let mut bound = limits();
-        match which {
-            0 => bound.storage_bytes = 1,
-            1 => bound.bytes = 1,
-            2 => bound.states = 1,
-            3 => bound.edges = 1,
-            _ => bound.scalar_bits = 1,
+        let (expected_limit, expected_bound) = match which {
+            0 => {
+                bound.storage_bytes = 1;
+                (fsl_replay::ProbabilityDocumentLimit::StorageBytes, 1)
+            }
+            1 => {
+                bound.bytes = 1;
+                (fsl_replay::ProbabilityDocumentLimit::Bytes, 1)
+            }
+            2 => {
+                bound.states = 1;
+                (fsl_replay::ProbabilityDocumentLimit::States, 1)
+            }
+            3 => {
+                bound.edges = 1;
+                (fsl_replay::ProbabilityDocumentLimit::Edges, 1)
+            }
+            _ => {
+                bound.scalar_bits = 1;
+                (fsl_replay::ProbabilityDocumentLimit::RationalBits, 1)
+            }
         }
-        assert!(
-            subject
-                .check_document(claims, &item, &bytes, bound, root.bounds().cancel())
-                .is_err(),
+        assert!(matches!(
+            subject.check_document(claims, &item, &bytes, bound, root.bounds().cancel()),
+            Err(ProbabilityDocumentError::Limit { limit, bound, actual })
+                if limit == expected_limit && bound == expected_bound && actual > bound
+        ),
             "quota {which}"
         );
     }

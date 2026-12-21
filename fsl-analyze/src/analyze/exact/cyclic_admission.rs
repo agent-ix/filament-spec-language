@@ -132,7 +132,7 @@ pub fn admit_cyclic_eventual_subject_with_identity(
         identity,
         cancel,
     };
-    let graph = model_graph::build(system, question, &mut reading, &mut scope, cancel)
+    let graph = model_graph::build(system, question, &mut reading, &mut scope)
         .map_err(|stop| shape(stop, limits))?;
     for node in graph.states.values() {
         poll(cancel)?;

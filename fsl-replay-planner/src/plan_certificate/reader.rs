@@ -356,6 +356,7 @@ impl<'a> CheckedPlanReader<'a> {
         exec: &mut EvalContext<'_>,
         check_work: u64,
     ) -> Result<Self, PlanReaderError> {
+        exec.bounds().poll()?;
         let plan = synthesis
             .plan()
             .ok_or_else(|| PlanReaderError::NotAPlan(synthesis.name().to_owned()))?;
@@ -364,30 +365,47 @@ impl<'a> CheckedPlanReader<'a> {
             .ok_or_else(|| PlanReaderError::NotAPlan(synthesis.name().to_owned()))?;
         let positive_length =
             !matches!(synthesis.domain(), ValueType::Int(domain) if domain.upper().is_zero());
-        let positive_policies = policies
-            .iter()
-            .all(|node| Self::admits_policy(node.clause(), true, facts.time_source()));
-        let canonical_policies = positive_policies
-            && policies
-                .iter()
-                .all(|node| StepPolicy::new(node.clause()).is_some());
-        if policies.iter().any(|node| !Self::admits_policy(node.clause(), positive_length, facts.time_source())) {
-            return Err(PlanReaderError::UnsupportedForm {
-                form: "positive-length policy requires a supported clock and plan profile"
-                    .to_owned(),
-                location: synthesis.satisfies().root().location().clone(),
-            });
+        let mut positive_policies = true;
+        for node in &policies {
+            exec.bounds().poll()?;
+            if !Self::admits_policy(node.clause(), true, facts.time_source()) {
+                positive_policies = false;
+                break;
+            }
+        }
+        let mut canonical_policies = positive_policies;
+        if canonical_policies {
+            for node in &policies {
+                exec.bounds().poll()?;
+                if StepPolicy::new(node.clause()).is_none() {
+                    canonical_policies = false;
+                    break;
+                }
+            }
+        }
+        for node in &policies {
+            exec.bounds().poll()?;
+            if !Self::admits_policy(node.clause(), positive_length, facts.time_source()) {
+                return Err(PlanReaderError::UnsupportedForm {
+                    form: "positive-length policy requires a supported clock and plan profile"
+                        .to_owned(),
+                    location: synthesis.satisfies().root().location().clone(),
+                });
+            }
         }
         let shape = plan.shape();
         let mut operations = BTreeMap::new();
         for (declaring, name, text) in system.operations() {
-            let index = shape
-                .operations()
-                .iter()
-                .position(|operation| {
-                    operation.declaring() == &declaring && operation.name() == name
-                })
-                .ok_or_else(|| PlanReaderError::UnknownOperation(name.to_owned()))?;
+            exec.bounds().poll()?;
+            let mut index = None;
+            for (at, operation) in shape.operations().iter().enumerate() {
+                exec.bounds().poll()?;
+                if operation.declaring() == &declaring && operation.name() == name {
+                    index = Some(at);
+                    break;
+                }
+            }
+            let index = index.ok_or_else(|| PlanReaderError::UnknownOperation(name.to_owned()))?;
             operations.insert(text.to_owned(), index);
         }
         validate_finite_result_domains(
@@ -398,12 +416,12 @@ impl<'a> CheckedPlanReader<'a> {
             facts.scope().operations(),
             exec,
         )?;
-        let native_operations = shape
-            .operations()
-            .iter()
-            .map(|operation| (operation.declaring().clone(), operation.name().to_owned()))
-            .collect::<Vec<_>>()
-            .into();
+        let mut native_operations = Vec::with_capacity(shape.operations().len());
+        for operation in shape.operations() {
+            exec.bounds().poll()?;
+            native_operations.push((operation.declaring().clone(), operation.name().to_owned()));
+        }
+        let native_operations = native_operations.into();
         let direction = match synthesis.objective_direction() {
             Some("maximize") => Direction::Maximize,
             _ => Direction::Minimize,
@@ -440,20 +458,27 @@ impl<'a> CheckedPlanReader<'a> {
         if goal_reads_final_attributes || objective_reads_final_attributes {
             let unique =
                 one_grammar_object(system, facts.scope().types(), shape.grammar(), exec)?;
-            let deletes = shape.operations().iter().any(|operation| {
-                facts
+            let mut deletes = false;
+            for operation in shape.operations() {
+                exec.bounds().poll()?;
+                for declaration in facts
                     .scope()
                     .operations()
                     .declared_by(operation.declaring().clone())
-                    .iter()
-                    .find(|declaration| declaration.name() == operation.name())
-                    .is_some_and(|declaration| {
+                {
+                    exec.bounds().poll()?;
+                    if declaration.name() == operation.name() {
                         let effect = declaration.effect();
-                        !effect.deletes.is_empty()
+                        deletes = !effect.deletes.is_empty()
                             || effect.deletes_receiver
-                            || !effect.deletes_arguments.is_empty()
-                    })
-            });
+                            || !effect.deletes_arguments.is_empty();
+                        break;
+                    }
+                }
+                if deletes {
+                    break;
+                }
+            }
             if !unique || deletes {
                 let body = if goal_reads_final_attributes {
                     synthesis.satisfies()
@@ -474,6 +499,7 @@ impl<'a> CheckedPlanReader<'a> {
         }
 
         for node in &policies {
+            exec.bounds().poll()?;
             if let Err(NoClaimInstances::NotSimulated(NotSimulated::ConflictingIdentity(
                 conflict,
             ))) = system.claim_instances(&node.clause().over().1, exec.bounds(), exec.builder())
@@ -498,37 +524,39 @@ impl<'a> CheckedPlanReader<'a> {
             ),
             None => None,
         };
-        let native_timed_guards = timed
+        let native_timed_guards = if let Some(model) = timed
             .as_ref()
             .and_then(fsl_eval::simulation::model::TimedSystem::timed_model)
-            .map(|model| {
-                model
-                    .guards()
-                    .iter()
-                    .map(|guard| {
-                        (
-                            guard.operation().declaring().clone(),
-                            guard.operation().declaration().name().to_owned(),
-                            guard.clause().to_owned(),
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .into()
-            });
+        {
+            let mut guards = Vec::with_capacity(model.guards().len());
+            for guard in model.guards() {
+                exec.bounds().poll()?;
+                guards.push((
+                    guard.operation().declaring().clone(),
+                    guard.operation().declaration().name().to_owned(),
+                    guard.clause().to_owned(),
+                ));
+            }
+            Some(guards.into())
+        } else {
+            None
+        };
 
         let types = facts.scope().types();
         let operation_enum = operation_enum(types, plan.shape().step(), exec)?
             .ok_or_else(|| PlanReaderError::NotAPlan(synthesis.name().to_owned()))?;
-        let native_time_source = match facts.time_source() {
-            Some(source) => Some(
-                package
-                    .checked()
-                    .time_sources()
-                    .iter()
-                    .find(|native| native.model_node() == source.model_node())
-                    .ok_or_else(|| PlanReaderError::NotAPlan(synthesis.name().to_owned()))?,
-            ),
-            None => None,
+        let native_time_source = if let Some(source) = facts.time_source() {
+            let mut found = None;
+            for native in package.checked().time_sources() {
+                exec.bounds().poll()?;
+                if native.model_node() == source.model_node() {
+                    found = Some(native);
+                    break;
+                }
+            }
+            Some(found.ok_or_else(|| PlanReaderError::NotAPlan(synthesis.name().to_owned()))?)
+        } else {
+            None
         };
         let goal = synthesis.satisfies().root();
         let goal_reads_time = plan_nodes::reads_field(goal, shape.plan(), "elapsed")
@@ -613,19 +641,36 @@ impl<'a> CheckedPlanReader<'a, &'a fsl_package::BareSynthesis> {
         exec: &mut EvalContext<'_>,
         check_work: u64,
     ) -> Result<Self, PlanReaderError> {
+        exec.bounds().poll()?;
         if !synthesis.belongs_to(input.package()) {
             return Err(PlanReaderError::NotAPlan(declaration.to_owned()));
         }
         let unsupported = |form: &str| PlanReaderError::PackageUnsupported(form.to_owned());
-        let positive_policies = policies.iter().all(|policy| {
-            CheckedPlanReader::admits_policy(policy.clause(), true, time_source)
-        });
-        let positive_length = !synthesis.domain().upper().is_zero();
-        if policies.iter().any(|policy| !CheckedPlanReader::admits_policy(policy.clause(), positive_length, time_source)) {
-            return Err(unsupported("positive-length policy requires a supported clock and plan profile"));
+        let mut positive_policies = true;
+        for policy in &policies {
+            exec.bounds().poll()?;
+            if !CheckedPlanReader::admits_policy(policy.clause(), true, time_source) {
+                positive_policies = false;
+                break;
+            }
         }
-        let canonical_policies = positive_policies
-            && policies.iter().all(|policy| StepPolicy::new(policy.clause()).is_some());
+        let positive_length = !synthesis.domain().upper().is_zero();
+        for policy in &policies {
+            exec.bounds().poll()?;
+            if !CheckedPlanReader::admits_policy(policy.clause(), positive_length, time_source) {
+                return Err(unsupported("positive-length policy requires a supported clock and plan profile"));
+            }
+        }
+        let mut canonical_policies = positive_policies;
+        if canonical_policies {
+            for policy in &policies {
+                exec.bounds().poll()?;
+                if StepPolicy::new(policy.clause()).is_none() {
+                    canonical_policies = false;
+                    break;
+                }
+            }
+        }
         let shape = plan.shape();
         let operations = system.operations();
         let mut operation_indices = BTreeMap::new();
@@ -633,14 +678,34 @@ impl<'a> CheckedPlanReader<'a, &'a fsl_package::BareSynthesis> {
         let mut native_operations = Vec::new();
         let mut deletes = false;
         for (index, operation) in shape.operations().iter().enumerate() {
-            let (_, _, identity) = operations.iter().find(|(owner, name, _)| {
-                operation.declaring() == owner && operation.name() == *name
-            }).ok_or_else(|| PlanReaderError::UnknownOperation(operation.name().to_owned()))?;
+            exec.bounds().poll()?;
+            let mut identity = None;
+            for (owner, name, candidate) in &operations {
+                exec.bounds().poll()?;
+                if operation.declaring() == owner && operation.name() == *name {
+                    identity = Some(candidate);
+                    break;
+                }
+            }
+            let identity = identity
+                .ok_or_else(|| PlanReaderError::UnknownOperation(operation.name().to_owned()))?;
             operation_indices.insert((*identity).to_owned(), index);
-            random_parameters.push(system.random_parameter_positions(identity).collect::<Vec<_>>());
+            let mut positions = Vec::new();
+            for position in system.random_parameter_positions(identity) {
+                exec.bounds().poll()?;
+                positions.push(position);
+            }
+            random_parameters.push(positions);
             native_operations.push((operation.declaring().clone(), operation.name().to_owned()));
-            let signature = system.input().operations.declared_by(operation.declaring().clone())
-                .iter().find(|declared| declared.name() == operation.name())
+            let mut signature = None;
+            for declared in system.input().operations.declared_by(operation.declaring().clone()) {
+                exec.bounds().poll()?;
+                if declared.name() == operation.name() {
+                    signature = Some(declared);
+                    break;
+                }
+            }
+            let signature = signature
                 .ok_or_else(|| PlanReaderError::UnknownOperation(operation.name().to_owned()))?;
             let effect = signature.effect();
             deletes |= !effect.deletes.is_empty() || effect.deletes_receiver || !effect.deletes_arguments.is_empty();
@@ -654,7 +719,14 @@ impl<'a> CheckedPlanReader<'a, &'a fsl_package::BareSynthesis> {
                 }
             }
         }
-        let has_probability = random_parameters.iter().any(|positions| !positions.is_empty());
+        let mut has_probability = false;
+        for positions in &random_parameters {
+            exec.bounds().poll()?;
+            if !positions.is_empty() {
+                has_probability = true;
+                break;
+            }
+        }
         let types = input.refinement_world().types();
         let operation_enum = operation_enum(types, shape.step(), exec)?
             .ok_or_else(|| PlanReaderError::NotAPlan(declaration.to_owned()))?;
@@ -676,6 +748,7 @@ impl<'a> CheckedPlanReader<'a, &'a fsl_package::BareSynthesis> {
             }
         }
         for policy in &policies {
+            exec.bounds().poll()?;
             if let Err(NoClaimInstances::NotSimulated(NotSimulated::ConflictingIdentity(conflict))) =
                 system.claim_instances(&policy.clause().over().1, exec.bounds(), exec.builder())
             {
@@ -708,13 +781,23 @@ impl<'a> CheckedPlanReader<'a, &'a fsl_package::BareSynthesis> {
                     })
                 })
         }).transpose()?;
-        let native_timed_guards = timed.as_ref()
+        let native_timed_guards = if let Some(model) = timed
+            .as_ref()
             .and_then(fsl_eval::simulation::model::TimedSystem::timed_model)
-            .map(|model| model.guards().iter().map(|guard| (
-                guard.operation().declaring().clone(),
-                guard.operation().declaration().name().to_owned(),
-                guard.clause().to_owned(),
-            )).collect::<Vec<_>>().into());
+        {
+            let mut guards = Vec::with_capacity(model.guards().len());
+            for guard in model.guards() {
+                exec.bounds().poll()?;
+                guards.push((
+                    guard.operation().declaring().clone(),
+                    guard.operation().declaration().name().to_owned(),
+                    guard.clause().to_owned(),
+                ));
+            }
+            Some(guards.into())
+        } else {
+            None
+        };
         let kind = match objective {
             None => ObjectiveKind::StepSum,
             Some(node) if plan_nodes::is_step_sum(node, shape.plan()) => ObjectiveKind::StepSum,

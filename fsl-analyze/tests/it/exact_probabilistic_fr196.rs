@@ -807,10 +807,12 @@ fn reset_extrema_keep_converged_rows_root_indexed_and_check_each_root() {
         world
             .checker()
             .on_each_outcome(claims, &item, storage_limited, 64, &Cancel::new()),
-        Err(fsl_replay::ProbabilityDocumentError::Limit {
-            limit: fsl_replay::ProbabilityDocumentLimit::StorageBytes,
-            ..
-        })
+        Err(fsl_replay::ProbabilityDocumentError::Stopped(record))
+            if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                && record.setting == Some("exact_prob.storage_bytes")
+                && record.bound == Some(0)
+                && record.needed.is_some_and(|needed|
+                    needed.unit == fsl_foundation::stop_record::StopUnit::Bytes)
     ));
     let fsl_replay::OnEachOutcome::Holds { document } = world
         .checker()

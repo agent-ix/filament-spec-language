@@ -1218,16 +1218,16 @@ fn prefix_check_kept(
     kept: &[usize],
     funds: &mut dyn RecordingFunds,
 ) -> Result<(), RecordingRefusal> {
-    funds.poll()?;
-    if kept
-        .iter()
-        .any(|index| *index >= admitted.observations.len())
-        || kept.windows(2).any(|pair| pair[0] >= pair[1])
-    {
-        return Err(RecordingRefusal::fault(
-            "recording-prefix-owner",
-            "causal subset is not in original array order",
-        ));
+    let mut previous = None;
+    for &index in kept {
+        funds.poll()?;
+        if index >= admitted.observations.len() || previous.is_some_and(|value| value >= index) {
+            return Err(RecordingRefusal::fault(
+                "recording-prefix-owner",
+                "causal subset is not in original array order",
+            ));
+        }
+        previous = Some(index);
     }
     Ok(())
 }

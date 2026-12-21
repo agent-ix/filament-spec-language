@@ -160,9 +160,20 @@ fn caller_stops_are_observed_in_actual_mdp_passes_and_limits_do_not_accept() {
     for tiny in [0, 1, 128] {
         let mut bound = limits();
         bound.storage_bytes = tiny;
-        assert!(subject
-            .check_document(claims, &item, &bytes, bound, TestRoot::new().bounds().cancel())
-            .is_err());
+        assert!(matches!(
+            subject.check_document(
+                claims,
+                &item,
+                &bytes,
+                bound,
+                TestRoot::new().bounds().cancel()
+            ),
+            Err(ProbabilityDocumentError::Limit {
+                limit: fsl_replay::ProbabilityDocumentLimit::StorageBytes,
+                bound: actual_bound,
+                actual,
+            }) if actual_bound == tiny && actual > actual_bound
+        ), "storage bound {tiny}");
     }
     let empty = world("<=", "false");
     let empty_bytes = produce(&empty, "Likely");

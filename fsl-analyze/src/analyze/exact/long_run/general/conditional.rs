@@ -431,12 +431,14 @@ fn reset(
                 self::state(product, source)?,
                 &other,
                 candidate,
+                route,
             )?),
         };
         output.policy.push(LongRunPolicyRow {
             state: key.clone(),
             choice,
         });
+        exec = route.ctx_mut();
     }
     let ExtRational::Finite(value) = &solution.values[initial] else {
         return Err(ProbabilityDocumentError::Malformed.into());
@@ -782,7 +784,7 @@ fn prepare(
         fairness.clone(),
         candidate,
         route,
-        |part, state, choice, candidate, exec| {
+        |part, state, choice, candidate, _exec| {
             let data = &parts[included[part]];
             action(
                 system,
@@ -790,7 +792,7 @@ fn prepare(
                 self::state(&data.source.product, data.original[state.index()])?,
                 choice,
                 candidate,
-                exec,
+                route,
             )
         },
     )?;
@@ -928,9 +930,6 @@ fn prepare(
         |row| &row.state,
         route.cancel(),
     )?;
-    sort(&mut reset_document.ranking, |(key, _)| key, route.cancel())?;
-    sort(&mut reset_document.policy, |row| &row.state, route.cancel())?;
-    sort(&mut outer.certificate.values, |row| &row.state, route.cancel())?;
     let post_bytes =
         write_general_long_run_probability_certificate(&post, document_limits, cancel)?;
     let reset_bytes = fsl_replay::write_general_long_run_reset_probability_certificate(

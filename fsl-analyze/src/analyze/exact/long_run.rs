@@ -226,24 +226,29 @@ where
             }
         }
     };
-    if product
-        .states
-        .iter()
-        .any(|state| state.certificate_state.is_some())
-    {
-        return not_yet(NOT_YET);
+    for state in &product.states {
+        if let Err(error) = candidate.poll() {
+            return document_failure(error, subject, exec);
+        }
+        if state.certificate_state.is_some() {
+            return not_yet(NOT_YET);
+        }
     }
     let kind = if every {
         ProductKind::Mdp
     } else {
         ProductKind::Dtmc
     };
-    if product.kind != kind
-        || product.states.iter().any(|state| {
-            state.monitor.is_some() || state.accumulator.is_some() || state.pending.is_some()
-        })
-    {
+    if product.kind != kind {
         return not_yet(NOT_YET);
+    }
+    for state in &product.states {
+        if let Err(error) = candidate.poll() {
+            return document_failure(error, subject, exec);
+        }
+        if state.monitor.is_some() || state.accumulator.is_some() || state.pending.is_some() {
+            return not_yet(NOT_YET);
+        }
     }
     if let Some(weight) = weight {
         let rewards = product.edges.iter().map(|edge| edge.rewards.as_slice());
@@ -251,11 +256,13 @@ where
             return document_failure(error, subject, exec);
         }
     }
-    let predicate = product
-        .labels
-        .iter()
-        .map(|labels| labels.first().copied().unwrap_or(false))
-        .collect::<Vec<_>>();
+    let mut predicate = Vec::with_capacity(product.labels.len());
+    for labels in &product.labels {
+        if let Err(error) = candidate.poll() {
+            return document_failure(error, subject, exec);
+        }
+        predicate.push(labels.first().copied().unwrap_or(false));
+    }
     let checker = check_subject(&simulation, exec);
     if let Some(cause) = cancel.tripped() {
         return settled(ExactProbBuildIssue::Cancelled(cause), subject, exec);
@@ -831,7 +838,13 @@ fn every_scheduler(
             Err(_) => return super::broken(),
         }
     }
-    let chain = induced_chain(product, &policy);
+    let chain = match induced_chain(product, &policy, exec) {
+        Ok(chain) => chain,
+        Err(crate::exact_probabilistic::WitnessError::Stopped(stop)) => {
+            return super::stopped(&stop.0)
+        }
+        Err(_) => return broken(),
+    };
     let solved = match crate::exact_probabilistic::decide_long_run_workload(
         &chain, predicate, weight, limits, exec,
     ) {
@@ -861,7 +874,13 @@ fn every_scheduler(
     let mut pending = vec![initial];
     reached[initial.index()] = true;
     while let Some(state) = pending.pop() {
+        if let Err(error) = candidate.poll() {
+            return document_failure(error, subject, exec);
+        }
         for edge in chain.outgoing(state) {
+            if let Err(error) = candidate.poll() {
+                return document_failure(error, subject, exec);
+            }
             if !edge.probability.is_zero() && !reached[edge.to.index()] {
                 reached[edge.to.index()] = true;
                 pending.push(edge.to);
@@ -869,17 +888,24 @@ fn every_scheduler(
         }
     }
     let mut rows = Vec::new();
+    let mut reached_count = 0usize;
+    for is_reached in &reached {
+        if let Err(error) = candidate.poll() {
+            return document_failure(error, subject, exec);
+        }
+        reached_count += usize::from(*is_reached);
+    }
     if let Err(error) = candidate.reserve(
         exec,
-        reached
-            .iter()
-            .filter(|reached| **reached)
-            .count()
-            .saturating_mul(std::mem::size_of::<ExactProbabilityValue>()),
+        reached_count.saturating_mul(std::mem::size_of::<ExactProbabilityValue>()),
+    ) {
     ) {
         return document_failure(error, subject, exec);
     }
     for (state, model) in product.states.iter().enumerate() {
+        if let Err(error) = candidate.poll() {
+            return document_failure(error, subject, exec);
+        }
         if !reached[state] {
             continue;
         }
@@ -899,7 +925,7 @@ fn every_scheduler(
             Err(error) => return document_failure(error, subject, exec),
         }
     }
-    if let Err(error) = sort(&mut rows, |row| &row.state, exec.cancel()) {
+    if let Err(error) = sort(&mut rows, |row| &row.state, exec) {
         return document_failure(error, subject, exec);
     }
     let mut evidence = solved.clone();
@@ -910,6 +936,9 @@ fn every_scheduler(
         .drain(..)
         .zip(evidence.gain_bias.drain(..))
     {
+        if let Err(error) = candidate.poll() {
+            return document_failure(error, subject, exec);
+        }
         if keep(component.states.first()) {
             kept_components.push(component);
             kept_gain_bias.push(gain_bias);
@@ -932,6 +961,9 @@ fn every_scheduler(
     let mut scheduler = Vec::new();
     let mut spelled = Vec::new();
     for state in product.ids() {
+        if let Err(error) = candidate.poll() {
+            return document_failure(error, subject, exec);
+        }
         if !reached[state.index()] {
             continue;
         }
@@ -953,8 +985,16 @@ fn every_scheduler(
             Ok(key) => key,
             Err(error) => return document_failure(error, subject, exec),
         };
-        let Ok(schedule) = fsl_replay::Schedule::of(system, identity) else {
-            return not_yet(NOT_YET);
+        let schedule = match fsl_replay::Schedule::of(system, identity) {
+            Ok(schedule) => schedule,
+            Err(fsl_replay::ProductActionError::Stopped(stop)) => {
+                return document_failure(
+                    ProbabilityDocumentError::Build(Box::new(ExactProbBuildIssue::Expansion(stop))),
+                    subject,
+                    exec,
+                )
+            }
+            Err(_) => return not_yet(NOT_YET),
         };
         let owned_identity = match system.clone_scheduled_identity_within(
             identity,
@@ -978,7 +1018,9 @@ fn every_scheduler(
             ),
         ));
     }
-    scheduler.sort_by(|a, b| a.0.cmp(&b.0));
+    if let Err(error) = candidate::sort(&mut scheduler, |row| &row.0, exec) {
+        return document_failure(error, subject, exec);
+    }
     let subsystem = if weight.is_some() {
         weighted_long_run_document(
             system,
@@ -1070,16 +1112,23 @@ fn worst_initial_value<'a>(
     )>,
     crate::exact_probabilistic::Fail,
 > {
-    let initial_values = product
-        .initial
-        .iter()
-        .filter_map(|(_, _, initial)| values.get(initial.index()).map(|value| (initial, value)))
-        .collect::<Vec<_>>();
+    let mut initial_values = Vec::with_capacity(product.initial.len());
+    for (_, _, initial) in &product.initial {
+        exec
+            .poll()
+            .map_err(crate::exact_probabilistic::Fail::Stopped)?;
+        if let Some(value) = values.get(initial.index()) {
+            initial_values.push((initial, value));
+        }
+    }
     if initial_values.len() != product.initial.len() {
         return Ok(None);
     }
     let mut worst = initial_values.first().copied();
     for candidate in initial_values.iter().skip(1).copied() {
+        exec
+            .poll()
+            .map_err(crate::exact_probabilistic::Fail::Stopped)?;
         let Some((_, previous)) = worst else {
             worst = Some(candidate);
             continue;
@@ -1207,7 +1256,13 @@ fn fair_randomized_refutation(
     reached[initial.index()] = true;
     pending.push(*initial);
     while let Some(state) = pending.pop() {
+        if let Err(error) = budget.poll() {
+            return document_failure(error, subject, exec);
+        }
         for edge in chain.outgoing(state) {
+            if let Err(error) = budget.poll() {
+                return document_failure(error, subject, exec);
+            }
             if !edge.probability.is_zero() && !reached[edge.to.index()] {
                 reached[edge.to.index()] = true;
                 pending.push(edge.to);
@@ -1221,6 +1276,9 @@ fn fair_randomized_refutation(
     let mut scheduler = Vec::new();
     let mut spelled = Vec::new();
     for state in product.ids() {
+        if let Err(error) = budget.poll() {
+            return document_failure(error, subject, exec);
+        }
         if !reached[state.index()] {
             continue;
         }
@@ -1263,6 +1321,9 @@ fn fair_randomized_refutation(
             crate::exact_probabilistic::SchedulerChoice::Randomized(distribution) => {
                 let mut alternatives = Vec::with_capacity(distribution.len());
                 for (ActionChoice(index), probability) in distribution {
+                    if let Err(error) = budget.poll() {
+                        return document_failure(error, subject, exec);
+                    }
                     let mut selected = vec![None; product.states.len()];
                     selected[state.index()] = Some(*index);
                     let resolved = match policy_action(product, state, &selected, exec) {
@@ -1296,11 +1357,23 @@ fn fair_randomized_refutation(
         let spelled_key =
             fsl_eval::simulation::StateKey::from_canonical_bytes(state_key.as_bytes().to_vec());
         for (action, probability) in alternatives {
+            if let Err(error) = budget.poll() {
+                return document_failure(error, subject, exec);
+            }
             let AnalyzerAction::Identity(identity) = action else {
                 return not_yet(NOT_YET);
             };
             let schedule = match fsl_replay::Schedule::of(system, &identity) {
                 Ok(schedule) => schedule,
+                Err(fsl_replay::ProductActionError::Stopped(stop)) => {
+                    return document_failure(
+                        ProbabilityDocumentError::Build(Box::new(
+                            ExactProbBuildIssue::Expansion(stop),
+                        )),
+                        subject,
+                        exec,
+                    )
+                }
                 Err(_) => return super::broken(),
             };
             let identity = match system.clone_scheduled_identity_within(
@@ -1333,8 +1406,10 @@ fn fair_randomized_refutation(
         };
         scheduler.push((state_key, choice));
     }
-    scheduler.sort_by(|left, right| left.0.cmp(&right.0));
-    let initial_model = match system.try_initial(exec.ctx_mut()) {
+    if let Err(error) = candidate::sort(&mut scheduler, |row| &row.0, exec) {
+        return document_failure(error, subject, exec);
+    }
+    let initial_model = match system.try_initial(&mut exec.ctx_mut()) {
         Ok(initials) => initials,
         Err(stop) => {
             return EngineReport::Refused(crate::analyze::items::native_construction(stop))
@@ -1394,6 +1469,8 @@ fn admit_weights<'e>(
     for rewards in edges {
         budget.poll(exec).map_err(|_| budget.denied())?;
         for (reward, value) in rewards {
+            budget.poll()?;
+            let admission = budget.admission();
             if reward != name {
                 continue;
             }
@@ -1451,6 +1528,7 @@ fn bias_rows(
     )?;
     let mut rows = Vec::with_capacity(evidence.bias.len());
     for (state, value) in &evidence.bias {
+        budget.poll()?;
         let state = product
             .states
             .get(state.index())
@@ -1462,7 +1540,7 @@ fn bias_rows(
                 .map_err(super::candidate::arithmetic_error)?,
         });
     }
-    sort(&mut rows, |row| &row.state, exec.cancel())?;
+    sort(&mut rows, |row| &row.state, exec)?;
     let offset_row = rows.first().ok_or(ProbabilityDocumentError::Malformed)?;
     let offset = super::arithmetic::owned_copy(exec, &offset_row.value)
         .map_err(super::candidate::arithmetic_error)?;
@@ -1500,9 +1578,7 @@ fn components(
     )?;
     let mut components = Vec::with_capacity(solution.components.len());
     for (component, evidence) in solution.components.iter().zip(&solution.gain_bias) {
-        if let Some(cause) = exec.cancel().tripped() {
-            return Err(ProbabilityDocumentError::Cancelled(cause));
-        }
+        budget.poll()?;
         if component.states.len() != evidence.bias.len() {
             return Err(ProbabilityDocumentError::Malformed);
         }
@@ -1513,6 +1589,7 @@ fn components(
             Some((system, ComponentPolicy::Deterministic(selected))) => {
                 let mut rows = Vec::with_capacity(component.states.len());
                 for state in &component.states {
+                    budget.poll()?;
                     let choice =
                         match policy_action(product, *state, selected, exec).map_err(|error| {
                             match error {
@@ -1525,7 +1602,7 @@ fn components(
                             Some(ProductAction::Identity(identity)) => {
                                 fsl_replay::ProductAction::Identity(
                                     fsl_replay::Schedule::of(system, &identity)
-                                        .map_err(|_| ProbabilityDocumentError::Unsupported)?,
+                                        .map_err(super::schedule_failure)?,
                                 )
                             }
                             Some(ProductAction::TerminalStutter) | None => {
@@ -1542,12 +1619,13 @@ fn components(
                         choice: fsl_replay::LongRunPolicyChoice::Deterministic(choice),
                     });
                 }
-                sort(&mut rows, |row| &row.state, exec.cancel())?;
+                sort(&mut rows, |row| &row.state, exec)?;
                 Some(rows)
             }
             Some((system, ComponentPolicy::Randomized(selected))) => {
                 let mut rows = Vec::with_capacity(component.states.len());
                 for state in &component.states {
+                    budget.poll()?;
                     let choices = match selected.get(state.index()).and_then(Option::as_ref) {
                         Some(crate::exact_probabilistic::SchedulerChoice::Deterministic(
                             crate::exact_probabilistic::ActionChoice(index),
@@ -1568,7 +1646,7 @@ fn components(
                                 ProductAction::Identity(identity) => {
                                     fsl_replay::ProductAction::Identity(
                                         fsl_replay::Schedule::of(system, &identity)
-                                            .map_err(|_| ProbabilityDocumentError::Unsupported)?,
+                                            .map_err(super::schedule_failure)?,
                                     )
                                 }
                                 ProductAction::TerminalStutter => {
@@ -1600,9 +1678,17 @@ fn components(
                                 let action = match action {
                                     ProductAction::Identity(identity) => {
                                         fsl_replay::ProductAction::Identity(
-                                            fsl_replay::Schedule::of(system, &identity).map_err(
-                                                |_| ProbabilityDocumentError::Unsupported,
-                                            )?,
+                                            fsl_replay::Schedule::of(system, &identity)
+                                                .map_err(|error| match error {
+                                                    fsl_replay::ProductActionError::Stopped(
+                                                        stop,
+                                                    ) => ProbabilityDocumentError::Build(
+                                                        Box::new(ExactProbBuildIssue::Expansion(
+                                                            stop,
+                                                        )),
+                                                    ),
+                                                    _ => ProbabilityDocumentError::Unsupported,
+                                                })?,
                                         )
                                     }
                                     ProductAction::TerminalStutter => {
@@ -1631,12 +1717,13 @@ fn components(
                         choice: choices,
                     });
                 }
-                sort(&mut rows, |row| &row.state, exec.cancel())?;
+                sort(&mut rows, |row| &row.state, exec)?;
                 Some(rows)
             }
         };
         let mut zero_weight = None;
         for pair in &solution.zero_weight {
+            budget.poll()?;
             let pair: &ZeroWeightResult = pair;
             if pair.component == component.states {
                 zero_weight = Some(zero_weight_pair(
@@ -1673,7 +1760,7 @@ fn components(
     sort(
         &mut components,
         |component| &component.bias[0].state,
-        exec.cancel(),
+        exec,
     )?;
     Ok(components)
 }
@@ -1702,10 +1789,12 @@ fn zero_weight_pair(
     )?;
     let mut selected = vec![None; product.states.len()];
     for (state, choice) in &pair.policy {
+        budget.poll()?;
         selected[state.index()] = Some(*choice);
     }
     let mut policy = Vec::new();
     for (state, _) in &pair.policy {
+        budget.poll()?;
         let action =
             match crate::exact_probabilistic::policy_action(product, *state, &selected, exec)
                 .map_err(|error| match error {
@@ -1717,7 +1806,7 @@ fn zero_weight_pair(
                 Some(crate::exact_probabilistic::ProductAction::Identity(identity)) => {
                     fsl_replay::ProductAction::Identity(
                         fsl_replay::Schedule::of(system, &identity)
-                            .map_err(|_| ProbabilityDocumentError::Unsupported)?,
+                            .map_err(super::schedule_failure)?,
                     )
                 }
                 Some(crate::exact_probabilistic::ProductAction::TerminalStutter) => {
@@ -1730,7 +1819,7 @@ fn zero_weight_pair(
             choice: fsl_replay::LongRunPolicyChoice::Deterministic(action),
         });
     }
-    sort(&mut policy, |row| &row.state, exec.cancel())?;
+    sort(&mut policy, |row| &row.state, exec)?;
     Ok(fsl_replay::LongRunClassPair {
         value: super::arithmetic::owned_copy(exec, &pair.gain_bias.gain)
             .map_err(super::candidate::arithmetic_error)?,

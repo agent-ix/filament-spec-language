@@ -298,8 +298,17 @@ pub(super) fn request(
     source: &str,
     snapshot: &[u8],
     exact: ExactProbLimits,
+) -> (Option<Value>, AnalysisSettlement) {
+    try_request(source, snapshot, exact)
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
+}
+
+pub(super) fn try_request(
+    source: &str,
+    snapshot: &[u8],
+    exact: ExactProbLimits,
 ) -> Result<(Option<Value>, AnalysisSettlement), filament_exact::Stop> {
-    request_with(source, snapshot, exact, DOMAIN)
+    try_request_with(source, snapshot, exact, DOMAIN)
 }
 
 pub(super) fn request_with(
@@ -307,8 +316,18 @@ pub(super) fn request_with(
     snapshot: &[u8],
     exact: ExactProbLimits,
     domain: &[u8],
+) -> (Option<Value>, AnalysisSettlement) {
+    try_request_with(source, snapshot, exact, domain)
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
+}
+
+pub(super) fn try_request_with(
+    source: &str,
+    snapshot: &[u8],
+    exact: ExactProbLimits,
+    domain: &[u8],
 ) -> Result<(Option<Value>, AnalysisSettlement), filament_exact::Stop> {
-    request_with_mode(source, snapshot, exact, domain, false)
+    try_request_with_mode(source, snapshot, exact, domain, false)
 }
 
 pub(super) fn request_with_mode(
@@ -317,8 +336,20 @@ pub(super) fn request_with_mode(
     exact: ExactProbLimits,
     domain: &[u8],
     kernel: bool,
+) -> (Option<Value>, AnalysisSettlement) {
+    try_request_with_mode(source, snapshot, exact, domain, kernel)
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
+}
+
+pub(super) fn try_request_with_mode(
+    source: &str,
+    snapshot: &[u8],
+    exact: ExactProbLimits,
+    domain: &[u8],
+    kernel: bool,
 ) -> Result<(Option<Value>, AnalysisSettlement), filament_exact::Stop> {
-    let (mut requests, settlement) = requests_with_mode(source, snapshot, exact, domain, kernel)?;
+    let (mut requests, settlement) =
+        try_requests_with_mode(source, snapshot, exact, domain, kernel)?;
     let first = (!requests.is_empty()).then(|| requests.remove(0));
     Ok((first, settlement))
 }
@@ -326,6 +357,17 @@ pub(super) fn request_with_mode(
 /// One checker request for the settled record's certificate document and, for a
 /// value-bounds proof, a second for its counterpart document.
 pub(super) fn requests_with_mode(
+    source: &str,
+    snapshot: &[u8],
+    exact: ExactProbLimits,
+    domain: &[u8],
+    kernel: bool,
+) -> (Vec<Value>, AnalysisSettlement) {
+    try_requests_with_mode(source, snapshot, exact, domain, kernel)
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
+}
+
+pub(super) fn try_requests_with_mode(
     source: &str,
     snapshot: &[u8],
     exact: ExactProbLimits,
@@ -345,6 +387,16 @@ pub(super) fn requests_with_mode(
 /// The finite subsystem lower retained by a reproduced refutation, offered to
 /// a fresh checker as the counterpart of the source claim's upper bound.
 pub(super) fn refutation_request(
+    source: &str,
+    snapshot: &[u8],
+    exact: ExactProbLimits,
+    domain: &[u8],
+) -> (Option<Value>, AnalysisSettlement) {
+    try_refutation_request(source, snapshot, exact, domain)
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
+}
+
+pub(super) fn try_refutation_request(
     source: &str,
     snapshot: &[u8],
     exact: ExactProbLimits,
@@ -375,6 +427,17 @@ pub(super) fn refutation_offering(
     exact: ExactProbLimits,
     domain: &[u8],
     offered: &dyn Fn(&mut fsl_replay::ProbabilisticCounterexample),
+) -> (Vec<Value>, AnalysisSettlement) {
+    try_refutation_offering(source, snapshot, exact, domain, offered)
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
+}
+
+pub(super) fn try_refutation_offering(
+    source: &str,
+    snapshot: &[u8],
+    exact: ExactProbLimits,
+    domain: &[u8],
+    offered: &dyn Fn(&mut fsl_replay::ProbabilisticCounterexample),
 ) -> Result<(Vec<Value>, AnalysisSettlement), filament_exact::Stop> {
     requests_for(
         source,
@@ -390,6 +453,17 @@ pub(super) fn refutation_offering(
 /// the solver's: the settlement and the documents are the analyzer's own for
 /// the offered values.
 pub(super) fn requests_offering(
+    source: &str,
+    snapshot: &[u8],
+    exact: ExactProbLimits,
+    domain: &[u8],
+    offered: Tamper<'_>,
+) -> (Vec<Value>, AnalysisSettlement) {
+    try_requests_offering(source, snapshot, exact, domain, offered)
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
+}
+
+pub(super) fn try_requests_offering(
     source: &str,
     snapshot: &[u8],
     exact: ExactProbLimits,
@@ -551,7 +625,7 @@ fn requests_for(
     .expect("the fixture output owner admits the bounded analysis");
     let record = records.remove(0);
     let Some(terminal) = record.terminal() else {
-        return (Vec::new(), record.settlement);
+        return Ok((Vec::new(), record.settlement));
     };
     if matches!(terminal.value(), fsl_replay::TerminalValue::Refuted) {
         let token = record
@@ -1803,6 +1877,14 @@ fn bounded_wrong_source_and_precision_budget_rows_never_accept_while_a_decided_i
 pub(super) fn replace_kernel_source_and_rebind(
     request: &mut Value,
     source: &str,
+) {
+    try_replace_kernel_source_and_rebind(request, source)
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
+}
+
+pub(super) fn try_replace_kernel_source_and_rebind(
+    request: &mut Value,
+    source: &str,
 ) -> Result<(), filament_exact::Stop> {
     replace_source_and_rebind_with_mode(
         request,
@@ -1816,6 +1898,13 @@ pub(super) fn replace_kernel_source_and_rebind(
 pub(super) fn replace_source(
     request: &mut Value,
     source: &str,
+) {
+    try_replace_source(request, source).unwrap_or_else(|stop| std::panic::panic_any(stop))
+}
+
+pub(super) fn try_replace_source(
+    request: &mut Value,
+    source: &str,
 ) -> Result<(), filament_exact::Stop> {
     replace_source_and_rebind_with_mode(request, source, None)
 }
@@ -1827,13 +1916,22 @@ pub(super) fn replace_source_once(
     request: &mut Value,
     needle: &str,
     with: &str,
+) {
+    try_replace_source_once(request, needle, with)
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
+}
+
+pub(super) fn try_replace_source_once(
+    request: &mut Value,
+    needle: &str,
+    with: &str,
 ) -> Result<(), filament_exact::Stop> {
     let edited = fsl_certificate_mutation::replace_once(
         request["source"]["content"].as_str().unwrap(),
         needle,
         with,
     );
-    replace_source(request, &edited)
+    try_replace_source(request, &edited)
 }
 
 /// Put `source` into the request WITHOUT re-binding the certificate: the

@@ -244,25 +244,31 @@ pub fn behaviour_valuations(
             max_steps,
             ctx,
             |states, transitions, ctx| {
-                let positions: Vec<Position> = states
-                    .iter()
-                    .map(|state| Position {
+                let mut positions = Vec::with_capacity(states.len());
+                for state in states {
+                    if let Err(stop) = ctx.poll() {
+                        return std::ops::ControlFlow::Break(
+                            fsl_eval::temporal::ValuationStop::Letter(LetterStop::Incomplete(stop)),
+                        );
+                    }
+                    positions.push(Position {
                         state: state.state.clone(),
                         state_key: state.key.clone(),
-                    })
-                    .collect();
-                let prefix: Vec<fsl_replay_base::model_check::counterexample::ModelStep> =
-                    transitions
-                        .iter()
-                        .zip(states.iter().skip(1))
-                        .map(|(transition, post)| {
-                            fsl_replay_base::model_check::counterexample::ModelStep {
-                                transition: transition.clone(),
-                                post_state: post.key.clone(),
-                                delay: None,
-                            }
-                        })
-                        .collect();
+                    });
+                }
+                let mut prefix = Vec::with_capacity(transitions.len());
+                for (transition, post) in transitions.iter().zip(states.iter().skip(1)) {
+                    if let Err(stop) = ctx.poll() {
+                        return std::ops::ControlFlow::Break(
+                            fsl_eval::temporal::ValuationStop::Letter(LetterStop::Incomplete(stop)),
+                        );
+                    }
+                    prefix.push(fsl_replay_base::model_check::counterexample::ModelStep {
+                        transition: transition.clone(),
+                        post_state: post.key.clone(),
+                        delay: None,
+                    });
+                }
                 let mut replayed = ReplayedLetters {
                     system,
                     letters,
@@ -312,7 +318,15 @@ pub fn behaviour_valuations(
                 }
             },
         )
-        .map_err(|_| fault("behaviour-enumeration-is-simulated"))?;
+        .map_err(|failure| match failure {
+            fsl_eval::simulation::NotSimulated::Stopped(stop)
+            | fsl_eval::simulation::NotSimulated::Extent(
+                fsl_semantics::family::ClassifyFailure::Stopped(stop),
+            ) => {
+                fsl_replay_certificate_check::model_check::replay::stop_refusal(ctx, stop)
+            }
+            _ => fault("behaviour-enumeration-is-simulated"),
+        })?;
         match end {
             fsl_eval::simulation::model::BehavioursEnd::Exhausted => {}
             fsl_eval::simulation::model::BehavioursEnd::Broken(
@@ -334,6 +348,30 @@ pub fn behaviour_valuations(
                     refusal @ fsl_eval::temporal::TemporalRefusal::PopulationRefused { .. },
                 ),
             ) => return Err(ReplayRefusal::ObservedTemporalRefusal(refusal)),
+            fsl_eval::simulation::model::BehavioursEnd::Broken(
+                fsl_eval::temporal::ValuationStop::Refused(
+                    fsl_eval::temporal::TemporalRefusal::NativeConstruction(outcome),
+                ),
+            ) => match *outcome {
+                fsl_eval::simulation::model::ClauseOutcome::KernelStopped(stop) => {
+                    return Err(fsl_replay_certificate_check::model_check::replay::stop_refusal(
+                        ctx, stop,
+                    ));
+                }
+                _ => return Err(fault("behaviour-valuation-reads-every-atom-and-activation")),
+            },
+            fsl_eval::simulation::model::BehavioursEnd::Broken(
+                fsl_eval::temporal::ValuationStop::Letter(
+                    fsl_eval::temporal::LetterStop::NativeConstruction(outcome),
+                ),
+            ) => match *outcome {
+                fsl_eval::simulation::model::ClauseOutcome::KernelStopped(stop) => {
+                    return Err(fsl_replay_certificate_check::model_check::replay::stop_refusal(
+                        ctx, stop,
+                    ));
+                }
+                _ => return Err(fault("behaviour-valuation-reads-every-atom-and-activation")),
+            },
             fsl_eval::simulation::model::BehavioursEnd::Broken(_) => {
                 return Err(fault("behaviour-valuation-reads-every-atom-and-activation"))
             }

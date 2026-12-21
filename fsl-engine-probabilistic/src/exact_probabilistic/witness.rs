@@ -152,8 +152,8 @@ pub enum WitnessError {
 ///
 /// # Errors
 ///
-/// [`WitnessError::Stopped`] when the item stops while copying a `FreeDelays`
-/// action.
+/// [`WitnessError::Stopped`] when the item stops while scanning choices or
+/// copying a `FreeDelays` action.
 #[implements("FR-877-AC-21", "FR-202-AC-3")]
 pub fn policy_action(
     product: &ProbProduct,
@@ -165,14 +165,12 @@ pub fn policy_action(
     let Some(first) = edges.first() else {
         return Ok(None);
     };
-    if has_rows(product, state) {
-        if let Some(action) = policy
-            .get(state.index())
-            .copied()
-            .flatten()
-            .and_then(|index| ordinary_choices(product, state).get(index).copied())
-        {
-            return Ok(Some(action.clone()));
+    if has_rows(product, state, item)? {
+        if let Some(index) = policy.get(state.index()).copied().flatten() {
+            let ordinary = ordinary_choices(product, state, item)?;
+            if let Some(action) = ordinary.get(index) {
+                return Ok(Some((*action).clone()));
+            }
         }
         return Ok(free_delays_choice(product, state, policy, item)?);
     }
@@ -182,7 +180,7 @@ pub fn policy_action(
     let Some(selected) = policy.get(state.index()).copied().flatten() else {
         return Ok(None);
     };
-    Ok(choices_at(product, state)
+    Ok(choices_at(product, state, item)?
         .get(selected)
         .map(|choice| (*choice).clone()))
 }
@@ -190,46 +188,107 @@ pub fn policy_action(
 /// The chain `policy` induces on `product`: each state keeps only the edges
 /// of its selected choice, its first when it selects none. A DTMC is its own
 /// induced chain.
-pub fn induced_chain(product: &ProbProduct, policy: &[Option<usize>]) -> ProbProduct {
-    let mut chain = product.clone();
-    if product.kind == ProductKind::Dtmc {
-        return chain;
+///
+/// # Errors
+///
+/// The item's cancellation or deadline while scanning states and edges.
+pub fn induced_chain(
+    product: &ProbProduct,
+    policy: &[Option<usize>],
+    item: &ItemExec<'_>,
+) -> Result<ProbProduct, WitnessError> {
+    let mut chain = ProbProduct {
+        states: Vec::with_capacity(product.states.len()),
+        kind: ProductKind::Dtmc,
+        edges: Vec::new(),
+        initial: Vec::with_capacity(product.initial.len()),
+        decided: Vec::with_capacity(product.decided.len()),
+        labels: Vec::with_capacity(product.labels.len()),
+        fairness_operations: Vec::with_capacity(product.fairness_operations.len()),
+        fairness: Vec::with_capacity(product.fairness.len()),
+    };
+    for state in &product.states {
+        item.poll()?;
+        chain.states.push(state.clone());
     }
-    chain.kind = ProductKind::Dtmc;
-    chain.edges = product
-        .ids()
-        .flat_map(|state| {
-            let selected = policy.get(state.index()).copied().flatten().unwrap_or(0);
-            let action = choices_at(product, state)
-                .get(selected)
-                .map(|choice| (*choice).clone());
-            product
-                .outgoing(state)
-                .iter()
-                .filter(move |edge| {
-                    action
-                        .as_ref()
-                        .is_some_and(|action| same_action(action, &edge.choice))
-                })
-                .cloned()
-        })
-        .collect();
-    chain
+    for initial in &product.initial {
+        item.poll()?;
+        chain.initial.push(initial.clone());
+    }
+    for decided in &product.decided {
+        item.poll()?;
+        chain.decided.push(decided.clone());
+    }
+    for labels in &product.labels {
+        item.poll()?;
+        let mut copied = Vec::with_capacity(labels.len());
+        for label in labels {
+            item.poll()?;
+            copied.push(*label);
+        }
+        chain.labels.push(copied);
+    }
+    for operation in &product.fairness_operations {
+        item.poll()?;
+        chain.fairness_operations.push(operation.clone());
+    }
+    for fairness in &product.fairness {
+        item.poll()?;
+        chain.fairness.push(fairness.clone());
+    }
+    if product.kind == ProductKind::Dtmc {
+        for edge in &product.edges {
+            item.poll()?;
+            chain.edges.push(edge.clone());
+        }
+        return Ok(chain);
+    }
+    for state in product.ids() {
+        item.poll()?;
+        let selected = policy.get(state.index()).copied().flatten().unwrap_or(0);
+        let action = choices_at(product, state, item)?
+            .get(selected)
+            .map(|choice| (*choice).clone());
+        for edge in product.outgoing(state) {
+            item.poll()?;
+            if action
+                .as_ref()
+                .is_some_and(|action| same_action(action, &edge.choice))
+            {
+                chain.edges.push(edge.clone());
+            }
+        }
+    }
+    Ok(chain)
 }
 
 /// The distinct choices of `state` in edge order.
+///
+/// # Errors
+///
+/// The item's cancellation or deadline while scanning edges and choices.
 #[implements("FR-201-AC-82", "FR-202-AC-3")]
-pub fn choices_at(product: &ProbProduct, state: ProbStateId) -> Vec<&ProductAction> {
+pub fn choices_at<'p>(
+    product: &'p ProbProduct,
+    state: ProbStateId,
+    item: &ItemExec<'_>,
+) -> Result<Vec<&'p ProductAction>, Fail> {
     let mut choices: Vec<&ProductAction> = Vec::new();
     for edge in product.outgoing(state) {
-        if !choices
-            .iter()
-            .any(|choice| same_action(choice, &edge.choice))
-        {
+        item.poll().map_err(Fail::Stopped)?;
+        let mut present = false;
+        for choice in &choices {
+            item.poll().map_err(Fail::Stopped)?;
+            if same_action(choice, &edge.choice) {
+                present = true;
+                break;
+            }
+        }
+        if !present {
             choices.push(&edge.choice);
         }
     }
-    choices
+    Ok(choices)
 }
 
 /// One entry of a witness scheduler (FR-202, FR-204 "Evidence").
@@ -279,7 +338,7 @@ pub fn entry_choice(
     let no_choice = || WitnessError::NoChoice { state: index };
     let max_alternatives = limits.model.limits.max_transitions;
     let first = product.outgoing(state).first().ok_or_else(no_choice)?;
-    let alternatives: Vec<(ProductAction, Q)> = if has_rows(product, state) {
+    let alternatives: Vec<(ProductAction, Q)> = if has_rows(product, state, item)? {
         free_delays_distribution(
             product,
             state,
@@ -296,7 +355,7 @@ pub fn entry_choice(
     } else if product.kind == ProductKind::Dtmc {
         vec![(first.choice.clone(), item.one()?)]
     } else {
-        let choices = choices_at(product, state);
+        let choices = choices_at(product, state, item)?;
         let selected = match policy.get(index).and_then(Option::as_ref) {
             Some(choice) => scheduler_distribution(choice, item)?,
             None => None,
@@ -343,6 +402,7 @@ pub fn witness_scheduler(
     let mut scheduler: BTreeMap<ProbStateId, EntryChoice> = BTreeMap::new();
     let mut queue = VecDeque::from([initial]);
     while let Some(state) = queue.pop_front() {
+        item.poll()?;
         let accepts = accepting
             .get(state.index())
             .copied()
@@ -353,21 +413,32 @@ pub fn witness_scheduler(
         let index = state.index();
         let entry = entry_choice(product, state, policy, limits, item)?;
         for action in entry.actions() {
+            item.poll()?;
             let steps = action_steps(product, state, action, item)?
                 .ok_or(WitnessError::MalformedAction { state: index })?;
-            queue.extend(steps.iter().map(|step| step.to));
+            for step in &steps {
+                item.poll()?;
+                queue.push_back(step.to);
+            }
         }
         scheduler.insert(state, entry);
     }
-    Ok(scheduler
-        .into_iter()
-        .filter(|(_, entry)| {
-            entry
-                .actions()
-                .into_iter()
-                .all(|action| resolves(scope, action))
-        })
-        .collect())
+    let mut resolved = Vec::new();
+    for (state, entry) in scheduler {
+        item.poll()?;
+        let mut scope_resolved = true;
+        for action in entry.actions() {
+            item.poll()?;
+            if !resolves(scope, action) {
+                scope_resolved = false;
+                break;
+            }
+        }
+        if scope_resolved {
+            resolved.push((state, entry));
+        }
+    }
+    Ok(resolved)
 }
 
 /// The steps `action` takes from `state`, with positive probability. Edges

@@ -102,13 +102,23 @@ impl CallRequirements {
             return Ok(false);
         }
         for argument in &self.arguments {
-            let mut named = other
-                .arguments
-                .iter()
-                .filter(|candidate| candidate.parameter == argument.parameter);
-            let same = match (named.next(), named.next()) {
-                (Some(candidate), None) => same_value(&argument.value, &candidate.value, exec)?,
-                _ => false,
+            exec.bounds().poll()?;
+            let mut named = None;
+            let mut duplicate = false;
+            for candidate in &other.arguments {
+                exec.bounds().poll()?;
+                if candidate.parameter == argument.parameter {
+                    if named.is_some() {
+                        duplicate = true;
+                        break;
+                    }
+                    named = Some(candidate);
+                }
+            }
+            let same = if let (Some(candidate), false) = (named, duplicate) {
+                same_value(&argument.value, &candidate.value, exec)?
+            } else {
+                false
             };
             if !same {
                 return Ok(false);

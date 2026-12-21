@@ -326,8 +326,8 @@ where
         fairness,
         &mut candidate,
         route,
-        |part, state, choice, candidate, exec| {
-            action(&system, &parts[part].source, state, choice, candidate, exec)
+        |part, state, choice, candidate, _exec| {
+            action(&system, &parts[part].source, state, choice, candidate, route)
         },
     ) {
         Ok(document) => document,
@@ -496,7 +496,7 @@ fn action(
         )?;
         return Ok(fsl_replay::ProductAction::Identity(schedule.clone()));
     }
-    canonical_action(system, &source.product, choice, &|key| {
+    canonical_action(system, &source.product, choice, exec, &|key| {
         key.certificate_state
             .clone()
             .ok_or(ProbabilityDocumentError::Malformed)

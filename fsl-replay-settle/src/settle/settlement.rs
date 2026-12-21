@@ -3,22 +3,22 @@
 //! higher rank: a checker's accepted certificate, a reproduced refutation or
 //! a settlement's own record (ADR-039). They are settle, not envelopes.
 
+use crate::model_check::hyper_settle::HyperRecord;
+use filament_exact::{ObjectReference, Rational, Stop};
+use fsl_foundation::exec::Exec;
+use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::ObligationIdentity;
 use fsl_replay_certificate_check::model_check::finite_hyper_replay::ReproducedFiniteHyperRefutation;
+use fsl_replay_certificate_check::probability_certificate::InitialCoverage as _;
 use fsl_replay_certificate_check::probability_certificate::{
     ExactProbabilityAcceptance, ExactProbabilityCertificateCheck, ReproducedProbabilityWitness,
     ReproducedTimedChain,
 };
-use crate::model_check::hyper_settle::HyperRecord;
-use filament_exact::{ObjectReference, Rational, Stop};
-use fsl_foundation::exec::Exec;
-use fsl_replay_certificate_check::probability_certificate::InitialCoverage as _;
-use fsl_foundation::{BackendId, RequestIndex};
 use ix_trace_rs::implements;
 
-use fsl_replay_base::proof_result::settling::invalid_not_markov;
 use crate::settling::{refuted_record, settled_record, SettledEvidence};
 use crate::TerminalRecord;
+use fsl_replay_base::proof_result::settling::invalid_not_markov;
 use fsl_replay_base::proof_result::{
     BoundsExploration, BoundsMethod, Certification, ExactBound, ExactEntry, ExactOrBounds,
     Extremum, ProofBasis, TerminalRecordRefusal, TerminalValue,
@@ -69,8 +69,13 @@ pub trait TerminalRecordSettlement: Sized {
         record: crate::model_check::graph_settle::StateGraphRecord,
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
-    ) -> Result<(Self, crate::model_check::graph_settle::StateGraphRecord),
-        Box<(crate::model_check::graph_settle::StateGraphRecord, filament_exact::Stop)>>;
+    ) -> Result<
+        (Self, crate::model_check::graph_settle::StateGraphRecord),
+        Box<(
+            crate::model_check::graph_settle::StateGraphRecord,
+            filament_exact::Stop,
+        )>,
+    >;
     /// FR-203: a `proved` record with basis `ExactValue` for an exact
     /// probability the EN-5 certificate checker accepted. The accepted check
     /// is the only evidence taken: its value is the record's value, and a
@@ -156,11 +161,16 @@ pub trait TerminalRecordSettlement: Sized {
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<(Self, Box<HyperRecord>), HyperTerminalRetentionError>;
-
 }
 
 impl ProofBasisSettlement for ProofBasis {
-    #[implements("FR-203-AC-8", "FR-125-AC-9", "FR-1042-AC-37", "FR-203-AC-24", "FR-203-AC-25")]
+    #[implements(
+        "FR-203-AC-8",
+        "FR-125-AC-9",
+        "FR-1042-AC-37",
+        "FR-203-AC-24",
+        "FR-203-AC-25"
+    )]
     fn from_exact_probability(
         check: &ExactProbabilityCertificateCheck,
         extremum: Option<Extremum>,
@@ -185,18 +195,23 @@ impl ProofBasisSettlement for ProofBasis {
                 if coverage.is_empty()
                     || (accepted.initial_instances().is_some()
                         && coverage.first().map(|(initial, _)| *initial) != Some(0))
-                    || coverage.windows(2).any(|pair| {
-                        pair[1].0 < pair[0].0
-                            || (accepted.initial_instances().is_some()
-                                && pair[1].0 != pair[0].0
-                                && pair[1].0 != pair[0].0 + 1)
-                    })
                 {
                     return Ok(None);
+                }
+                for pair in coverage.windows(2) {
+                    exec.bounds().poll()?;
+                    if pair[1].0 < pair[0].0
+                        || (accepted.initial_instances().is_some()
+                            && pair[1].0 != pair[0].0
+                            && pair[1].0 != pair[0].0 + 1)
+                    {
+                        return Ok(None);
+                    }
                 }
                 let mut entries = Vec::new();
                 reserve(&mut entries, coverage.len())?;
                 for (position, (initial, value)) in coverage.iter().enumerate() {
+                    exec.bounds().poll()?;
                     let Some(value) = value else {
                         continue;
                     };
@@ -337,7 +352,11 @@ impl ProofBasisSettlement for ProofBasis {
 /// route's bounds.
 fn exact(value: &Rational, exec: &Exec<'_>) -> Result<ExactRational, Stop> {
     let storage = exec.storage().budget();
-    ExactRational::new(value.checked_copy(exec.bounds(), storage)?, exec.bounds(), storage)
+    ExactRational::new(
+        value.checked_copy(exec.bounds(), storage)?,
+        exec.bounds(),
+        storage,
+    )
 }
 
 /// A copy of `bound` under the route's bounds.
@@ -431,6 +450,7 @@ fn interval_entries(
     let mut entries = Vec::new();
     reserve(&mut entries, lower_values.len())?;
     for (position, ((initial, low), binding)) in lower_values.iter().zip(bindings).enumerate() {
+        exec.bounds().poll()?;
         let Some(low) = low.as_ref() else {
             return Ok(None);
         };
@@ -471,9 +491,13 @@ impl TerminalRecordSettlement for TerminalRecord {
         record: crate::model_check::graph_settle::StateGraphRecord,
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
-    ) -> Result<(Self, crate::model_check::graph_settle::StateGraphRecord),
-        Box<(crate::model_check::graph_settle::StateGraphRecord, filament_exact::Stop)>>
-    {
+    ) -> Result<
+        (Self, crate::model_check::graph_settle::StateGraphRecord),
+        Box<(
+            crate::model_check::graph_settle::StateGraphRecord,
+            filament_exact::Stop,
+        )>,
+    > {
         record.retain_terminal(request_index, backend, bounds, storage)
     }
     fn proved_by_exact_certificate(
@@ -503,7 +527,8 @@ impl TerminalRecordSettlement for TerminalRecord {
         let ExactProbabilityCertificateCheck::Accepted(accepted) = check else {
             return Ok(None);
         };
-        let Some(basis) = ProofBasis::from_exact_probability(check, extremum, binding, exec)? else {
+        let Some(basis) = ProofBasis::from_exact_probability(check, extremum, binding, exec)?
+        else {
             return Ok(None);
         };
         let certificate = accepted

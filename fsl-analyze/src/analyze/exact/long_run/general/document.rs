@@ -187,7 +187,7 @@ pub(super) fn document(
             for (state, value) in &pair.bias {
                 bias.push(value_row(product, *state, value, candidate, exec)?);
             }
-            sort(&mut bias, |row| &row.state, exec.cancel())?;
+            sort(&mut bias, |row| &row.state, exec)?;
             let anchor = crate::analyze::exact::arithmetic::owned_copy(
                 exec,
                 &bias
@@ -283,11 +283,11 @@ pub(super) fn document(
             });
         }
     }
-    sort(&mut values, |row| &row.state, exec.cancel())?;
-    sort(&mut predicate_states, |row| row, exec.cancel())?;
-    sort(&mut ranking, |row| &row.0, exec.cancel())?;
-    sort(&mut policy, |row| &row.state, exec.cancel())?;
-    sort(&mut components, |row| &row.bias[0].state, exec.cancel())?;
+    sort(&mut values, |row| &row.state, exec)?;
+    sort(&mut predicate_states, |row| row, exec)?;
+    sort(&mut ranking, |row| &row.0, exec)?;
+    sort(&mut policy, |row| &row.state, exec)?;
+    sort(&mut components, |row| &row.bias[0].state, exec)?;
     Ok(GeneralLongRunDocument {
         certificate: LongRunProbabilityDocument {
             identity,

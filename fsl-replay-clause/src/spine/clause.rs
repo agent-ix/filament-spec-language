@@ -385,9 +385,11 @@ fn canonical_condition_record_fields(
 ) -> Result<BTreeMap<filament_exact::NodeKey, Vec<String>>, filament_exact::Stop> {
     let mut records = BTreeMap::new();
     for root in conditions {
+        ctx.bounds().poll()?;
         let mut pending = vec![*root];
         let mut visited = std::collections::HashSet::new();
         while let Some(node) = pending.pop() {
+            ctx.bounds().poll()?;
             if !visited.insert(node.id()) {
                 continue;
             }
@@ -401,9 +403,14 @@ fn canonical_condition_record_fields(
                     if let filament_semantic_value::declaration::CompositeShape::Record(fields) =
                         composite.shape()
                     {
+                        let mut names = Vec::with_capacity(fields.len());
+                        for field in fields {
+                            ctx.bounds().poll()?;
+                            names.push(field.name().to_owned());
+                        }
                         records.insert(
                             declaration.clone(),
-                            fields.iter().map(|field| field.name().to_owned()).collect(),
+                            names,
                         );
                     }
                 }
@@ -417,7 +424,10 @@ fn canonical_condition_record_fields(
                 ctx.bounds(),
                 ctx.builder(),
             )?;
-            pending.extend(children.into_iter().map(|child| node.at(child)));
+            for child in children {
+                ctx.bounds().poll()?;
+                pending.push(node.at(child));
+            }
         }
     }
     Ok(records)
@@ -430,9 +440,11 @@ fn canonical_condition_union_members(
 ) -> Result<BTreeMap<filament_exact::NodeKey, Vec<String>>, filament_exact::Stop> {
     let mut unions = BTreeMap::new();
     for root in conditions {
+        ctx.bounds().poll()?;
         let mut pending = vec![*root];
         let mut visited = std::collections::HashSet::new();
         while let Some(node) = pending.pop() {
+            ctx.bounds().poll()?;
             if !visited.insert(node.id()) {
                 continue;
             }
@@ -448,12 +460,14 @@ fn canonical_condition_union_members(
                     if let filament_semantic_value::declaration::CompositeShape::Union(members) =
                         composite.shape()
                     {
+                        let mut names = Vec::with_capacity(members.len());
+                        for member in members {
+                            ctx.bounds().poll()?;
+                            names.push(member.identifier().to_owned());
+                        }
                         unions.insert(
                             declaration.clone(),
-                            members
-                                .iter()
-                                .map(|member| member.identifier().to_owned())
-                                .collect(),
+                            names,
                         );
                     }
                 }
@@ -467,7 +481,10 @@ fn canonical_condition_union_members(
                 ctx.bounds(),
                 ctx.builder(),
             )?;
-            pending.extend(children.into_iter().map(|child| node.at(child)));
+            for child in children {
+                ctx.bounds().poll()?;
+                pending.push(node.at(child));
+            }
         }
     }
     Ok(unions)
@@ -480,9 +497,11 @@ fn canonical_condition_functions(
 ) -> Result<BTreeMap<usize, String>, filament_exact::Stop> {
     let mut functions = BTreeMap::new();
     for root in conditions {
+        ctx.bounds().poll()?;
         let mut pending = vec![*root];
         let mut visited = std::collections::HashSet::new();
         while let Some(node) = pending.pop() {
+            ctx.bounds().poll()?;
             if !visited.insert(node.id()) {
                 continue;
             }
@@ -502,7 +521,10 @@ fn canonical_condition_functions(
                 ctx.bounds(),
                 ctx.builder(),
             )?;
-            pending.extend(children.into_iter().map(|child| node.at(child)));
+            for child in children {
+                ctx.bounds().poll()?;
+                pending.push(node.at(child));
+            }
         }
     }
     Ok(functions)
@@ -515,6 +537,7 @@ fn canonical_condition_declarations(
 ) -> Result<BTreeMap<filament_exact::NodeKey, String>, filament_exact::Stop> {
     let mut declarations = BTreeMap::new();
     for (key, declaration) in graph.semantic_graph().source_enum_declarations() {
+        ctx.bounds().poll()?;
         declarations.insert(
             key.clone(),
             format!(
@@ -530,9 +553,11 @@ fn canonical_condition_declarations(
         );
     }
     for root in conditions {
+        ctx.bounds().poll()?;
         let mut pending = vec![*root];
         let mut visited = std::collections::HashSet::new();
         while let Some(node) = pending.pop() {
+            ctx.bounds().poll()?;
             if !visited.insert(node.id()) {
                 continue;
             }
@@ -584,7 +609,10 @@ fn canonical_condition_declarations(
                 ctx.bounds(),
                 ctx.builder(),
             )?;
-            pending.extend(children.into_iter().map(|child| node.at(child)));
+            for child in children {
+                ctx.bounds().poll()?;
+                pending.push(node.at(child));
+            }
         }
     }
     Ok(declarations)
@@ -615,7 +643,7 @@ impl ClauseDisposition {
     pub fn into_stop(
         mut self,
         ctx: &EvalContext<'_>,
-    ) -> Option<Result<Box<fsl_foundation::stop_record::StopRecord>, InternalFault>> {
+    ) -> Option<Result<Box<fsl_foundation::stop_record::StopRecord>, Box<RunRefusal>>> {
         self.take_stop(ctx)
     }
 
@@ -699,7 +727,7 @@ impl ClauseDisposition {
     pub fn take_stop(
         &mut self,
         ctx: &EvalContext<'_>,
-    ) -> Option<Result<Box<fsl_foundation::stop_record::StopRecord>, InternalFault>> {
+    ) -> Option<Result<Box<fsl_foundation::stop_record::StopRecord>, Box<RunRefusal>>> {
         let Self::ArgumentRefusal(refusal) = self else {
             return None;
         };
@@ -717,8 +745,8 @@ impl ClauseDisposition {
             RunRefusal::Stopped(record) => Ok(record),
             RunRefusal::Cancelled(cause) => ctx
                 .portable_stop(filament_exact::Stop::Cancelled { cause }, None)
-                .map_err(|_| InternalFault::new("clause", "a-cancellation-is-portable")),
-            _ => Err(InternalFault::new("clause", "taken-disposition")),
+                .map_err(|not_a_stop| Box::new(RunRefusal::KernelStop(not_a_stop.0))),
+            refusal => Err(Box::new(refusal)),
         })
     }
 

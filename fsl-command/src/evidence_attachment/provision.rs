@@ -56,12 +56,14 @@ impl<'a> Provision<'a> {
     ) -> Result<JsonPointer, Fault> {
         let mut capacity = 0_usize;
         for token in tokens.clone() {
+            self.poll()?;
             let token = token.as_ref();
             self.charge(Charge::Traversal, token.len() as u128 + 1)?;
-            let escaped = token
-                .bytes()
-                .filter(|byte| matches!(*byte, b'/' | b'~'))
-                .count();
+            let mut escaped = 0_usize;
+            for byte in token.bytes() {
+                self.poll()?;
+                escaped += usize::from(matches!(byte, b'/' | b'~'));
+            }
             capacity = capacity
                 .checked_add(token.len())
                 .and_then(|size| size.checked_add(escaped))
@@ -75,6 +77,7 @@ impl<'a> Provision<'a> {
             .try_reserve_exact(capacity)
             .map_err(|_| self.allocation())?;
         for token in tokens {
+            self.poll()?;
             pointer = pointer.key(token.as_ref());
         }
         Ok(pointer)
