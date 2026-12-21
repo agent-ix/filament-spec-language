@@ -124,6 +124,8 @@ fn dependency(
         &mut AdmittedPackages::default(),
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),
+        bounds,
+        storage,
     )
     .map_err(ExampleFailure)?;
     Ok(Dependency {

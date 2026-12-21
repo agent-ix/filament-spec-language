@@ -130,7 +130,7 @@ use fsl_eval::simulation::model::{
     TimedState, TimedStop, TimedSubjectRefusal, TimedSystem, TimedVacuity,
 };
 use fsl_eval::temporal::AtomReading;
-use fsl_foundation::diagnostic::Code;
+use fsl_foundation::diagnostic::{Code, StageFailure};
 use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_package_base::{
     AnalysisEmission, CheckedPackage, EmitRefusal, EmittedPackage, PackageProvision,
@@ -160,6 +160,7 @@ use fsl_replay_base::certificate::task_product::vocabulary::{
     TaskClockCeiling, TaskDiagonalConstraint, TaskProductCertificate, TaskQueueBound,
     TaskSubtraction,
 };
+use fsl_replay_base::model_check::item::ItemRefusal;
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
@@ -1014,9 +1015,10 @@ fn at_edge(edge: usize) -> CertificateLocus {
 fn subject_refusal<O>(refusal: SubjectRefusal) -> ZoneCertificateRefusal<O> {
     match refusal {
         SubjectRefusal::Admission(failure) => ZoneCertificateRefusal::Admission(failure),
-        SubjectRefusal::NoUniverse
-        | SubjectRefusal::Stopped(_)
-        | SubjectRefusal::InitialStateLimit(_) => ZoneCertificateRefusal::Unbounded,
+        SubjectRefusal::Stopped(stop) => ZoneCertificateRefusal::NativeConstruction(stop),
+        SubjectRefusal::NoUniverse | SubjectRefusal::InitialStateLimit(_) => {
+            ZoneCertificateRefusal::Unbounded
+        }
         SubjectRefusal::NoModels
         | SubjectRefusal::ProtocolSubject
         | SubjectRefusal::ProtocolAbstractSide
@@ -1465,7 +1467,11 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     };
     request.item = item;
     let own_clause = match &request.item {
-        CertifiedItem::Clause { claim } => own_clause(&request.subject.package, claim, &*exec).ok(),
+        CertifiedItem::Clause { claim } => match own_clause(&request.subject.package, claim, &*exec) {
+            Ok(clause) => Some(clause),
+            Err(ItemRefusal::Stopped(stop)) => return kernel_settled(stop, exec),
+            Err(_) => None,
+        },
         _ => None,
     };
     let source = simulation.source_package();
@@ -1528,8 +1534,20 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                     .map_err(ZoneCertificateRefusal::ProvisionBinding)?;
             let source_name = LibraryName::new(source_bytes.name())
                 .map_err(|_| ZoneCertificateRefusal::UnsupportedItem)?;
+            let read_failure = |failure| {
+                if let fsl_package_read::ImportViewRefusal::Read { refusal, .. } = &failure {
+                    match refusal.as_ref() {
+                        StageFailure::Stopped(stop) => return kernel_settled(stop.clone(), exec),
+                        StageFailure::Cancelled(cause) => {
+                            return kernel_settled(filament_exact::Stop::Cancelled { cause: *cause }, exec);
+                        }
+                        _ => {}
+                    }
+                }
+                Err(ZoneCertificateRefusal::Provision(Box::new(failure)))
+            };
             let mut source_admitted = AdmittedPackages::default();
-            read_import_view(
+            if let Err(refusal) = read_import_view(
                 source_bytes,
                 source_artifact,
                 source_name,
@@ -1537,8 +1555,11 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 &mut source_admitted,
                 simulation.limits.emit.read_limits(),
                 &source_provision.closure,
-            )
-            .map_err(|refusal| ZoneCertificateRefusal::Provision(Box::new(refusal)))?;
+                exec.bounds(),
+                exec.builder(),
+            ) {
+                return read_failure(refusal);
+            }
             let abstract_provision = match abstract_package {
                 Ok(provision) => provision,
                 Err(refusal) => return Err(ZoneCertificateRefusal::Package(Box::new(refusal))),
@@ -1560,7 +1581,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
             let abstract_name = LibraryName::new(abstract_provision.package.name())
                 .map_err(|_| ZoneCertificateRefusal::UnsupportedItem)?;
             let mut abstract_admitted = AdmittedPackages::default();
-            read_import_view(
+            if let Err(refusal) = read_import_view(
                 &abstract_provision.package,
                 abstract_provision.artifact_identity.clone(),
                 abstract_name.clone(),
@@ -1568,8 +1589,11 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 &mut abstract_admitted,
                 simulation.limits.emit.read_limits(),
                 &source_provision.closure,
-            )
-            .map_err(|refusal| ZoneCertificateRefusal::Provision(Box::new(refusal)))?;
+                exec.bounds(),
+                exec.builder(),
+            ) {
+                return read_failure(refusal);
+            }
             let abstract_checked = abstract_admitted
                 .package(&abstract_name)
                 .ok_or(ZoneCertificateRefusal::UnsupportedItem)?;

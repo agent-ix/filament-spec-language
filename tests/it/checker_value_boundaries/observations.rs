@@ -3,6 +3,7 @@
 use super::HEADER;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{CheckedUnit, DependencyInput};
+use fsl_replay_base::test_support::FixtureContext;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
@@ -103,6 +104,7 @@ fn snapshot() -> Value {
 #[test]
 #[trace("TC-985", "TC-992", "TC-1231", "FR-106-AC-61")]
 fn record_native_fields_distinguish_string_uuid_and_payload_kinds() {
+    let fixture = FixtureContext::new();
     let (checked, packages) = checked("function marker using v(): Integer pure { 41 }");
     let graph = checked.package().checker_record();
     let selected = DocumentRef {
@@ -118,6 +120,8 @@ fn record_native_fields_distinguish_string_uuid_and_payload_kinds() {
             &BTreeMap::from([(selected.clone(), serde_json::to_vec(document).unwrap())]),
             &selected,
             ObservationLimits::default(),
+            fixture.bounds(),
+            fixture.storage(),
         )
     };
     let healthy = snapshot();
@@ -144,6 +148,7 @@ fn record_native_fields_distinguish_string_uuid_and_payload_kinds() {
 #[test]
 #[trace("FR-106-AC-15")]
 fn nested_record_shape_defects_do_not_admit_partial_field_values() {
+    let fixture = FixtureContext::new();
     let (checked, packages) = checked("function marker using v(): Integer pure { 41 }");
     let graph = checked.package().checker_record();
     let selected = DocumentRef {
@@ -177,6 +182,8 @@ fn nested_record_shape_defects_do_not_admit_partial_field_values() {
             &provisions,
             &selected,
             ObservationLimits::default(),
+            fixture.bounds(),
+            fixture.storage(),
         );
         let AdmissionFailure::Refused(record) =
             result.expect_err("a malformed nested record has no admitted environment")
@@ -269,6 +276,7 @@ fn invocation_native_parameters_and_result_are_admitted_in_their_declared_roles(
     };
     let (checked, packages) =
         checked("post Stamped using v on M::Parcel::stamp { result = result }");
+    let fixture = FixtureContext::new();
     let graph = checked.package().checker_record();
     let clause = graph
         .checked()
@@ -281,9 +289,16 @@ fn invocation_native_parameters_and_result_are_admitted_in_their_declared_roles(
         context: clause.context().clone(),
         operation: Some(OperationFacts {
             declaring: operation.declaring().clone(),
-            declaration: operation.declaration().clone(),
+            declaration: operation
+                .declaration()
+                .checked_copy(fixture.bounds(), fixture.storage())
+                .expect("the operation declaration fits fixture bounds"),
         }),
-        operations: graph.scope().operations().clone(),
+        operations: graph
+            .scope()
+            .operations()
+            .checked_copy(fixture.bounds(), fixture.storage())
+            .expect("the operation table fits fixture bounds"),
         named_populations: vec![],
     };
     let reference = |name: &str| DocumentRef {
@@ -328,6 +343,8 @@ fn invocation_native_parameters_and_result_are_admitted_in_their_declared_roles(
             },
             &selection,
             ObservationLimits::default(),
+            fixture.bounds(),
+            fixture.storage(),
         )
     };
     let admitted = admit(&invocation).expect("typed parameter and result admit");

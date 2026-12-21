@@ -819,17 +819,56 @@ fn universal_package_refutation_replays_without_source() {
     universal_parity(2, "refuted");
 }
 
+fn secure_det_package_with_source_owner(
+    declaration: &str,
+) -> (fsl_package::CheckedPackage, Vec<u8>, String) {
+    let model = crate::hyper_world::document(false, false);
+    let source =
+        crate::hyper_world::unit_text(None, crate::hyper_world::Vault::Secure, false, declaration);
+    let declarations = crate::hyper_world::declarations(&[model.as_slice()], &source);
+    let root = crate::route::TestRoot::new();
+    let context = root.exec();
+    let mut owner = fsl_package::UseEmissionBudget::for_execution(
+        fsl_package::EmitLimits::fixture(),
+        context.bounds(),
+        context.builder(),
+    );
+    let graph = owner
+        .check_source_with_execution(
+            declarations,
+            filament_semantic_value::checking::CheckMode::Linked,
+            filament_semantic_value::checking::CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+            context.bounds(),
+            context.builder(),
+            false,
+        )
+        .unwrap_or_else(|failure| match failure {
+            fsl_semantics::check::ContextSourcePreparedCheckRefusal::Check(refusals) => {
+                panic!("the secure-det unit checks: {refusals:?}")
+            }
+            fsl_semantics::check::ContextSourcePreparedCheckRefusal::Source(refusal) => {
+                panic!("the secure-det source capture is admitted: {refusal:?}")
+            }
+            fsl_semantics::check::ContextSourcePreparedCheckRefusal::Stopped(stop) => {
+                std::panic::panic_any(stop)
+            }
+        });
+    let package =
+        fsl_package::link_prepared(graph, owner).unwrap_or_else(|refusal| match refusal {
+            fsl_package::EmitRefusal::Stopped(stop) => std::panic::panic_any(*stop),
+            refusal => panic!("the secure-det source owner links: {refusal:?}"),
+        });
+    assert_eq!(package.checked().step_relations().len(), 1, "one relation");
+    (package, model, source)
+}
+
 /// Preserve the genuine secure-det producer's selected regions and inputs.
 #[trace("FR-531-AC-66")]
 #[test]
 fn secure_det_emission_keeps_original_consuming_source_regions() {
     let declaration = crate::relation_claims_support::DETERMINISTIC;
-    let (package, _, model) = crate::relation_claims_support::package_and_relation(
-        crate::hyper_world::Vault::Secure,
-        declaration,
-    );
-    let source =
-        crate::hyper_world::unit_text(None, crate::hyper_world::Vault::Secure, false, declaration);
+    let (package, model, source) = secure_det_package_with_source_owner(declaration);
     let emission = fsl_package::emit(
         &package,
         &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),

@@ -267,8 +267,9 @@ impl Run<'_, '_, '_, '_> {
                 continue;
             }
             let idles = if dense {
-                self.timed(self.timed.is_quiescent(&vertex.state, &mut self.ctx()))?
-                    && self.elapses(&vertex.state)?
+                let timed = self.timed;
+                let read = timed.is_quiescent(&vertex.state, self.ctx_mut());
+                self.timed(read)? && self.elapses(&vertex.state)?
             } else {
                 self.steps_for(&vertex.state)?.is_empty()
             };

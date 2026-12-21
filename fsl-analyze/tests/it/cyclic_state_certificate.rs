@@ -1876,6 +1876,10 @@ fn is_cause(label: &str, error: &ProbabilityDocumentError) -> bool {
         ("edges", ProbabilityDocumentError::Limit { limit, .. }) => *limit == L::Edges,
         ("scalar bits", ProbabilityDocumentError::Limit { limit, .. }) => *limit == L::RationalBits,
         ("scalar bits", ProbabilityDocumentError::IntegerText { .. }) => true,
+        ("scalar bits", ProbabilityDocumentError::Stopped(record)) => {
+            record.cause == fsl_foundation::stop_record::StopCause::ValueLimit
+                && record.setting.as_deref() == Some("value.integer_bits")
+        }
         _ => false,
     }
 }

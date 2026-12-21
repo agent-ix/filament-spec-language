@@ -211,7 +211,7 @@ fn compile_text_with_execution_points(
     limits: SpineLimits,
 ) -> Result<CheckedUnit, Box<CompileRefusal>> {
     let source = SourceIdentity::new("a", "u");
-    let cancel = Cancel::new();
+    let cancel = fixture_bounds().cancel();
     let refusal = |failure| {
         spine::refusal_or_fault(failure).expect("the front end does not fault on this source")
     };
@@ -222,7 +222,7 @@ fn compile_text_with_execution_points(
             bytes: text.as_bytes(),
         },
         limits.source,
-        &cancel,
+        cancel,
     )
     .map_err(refusal)?
     .into_value();
@@ -265,7 +265,7 @@ fn accepted_execution_points_are_keyed_to_authored_state_clauses_and_emitted() {
 
     let document = package(vec![query("ConfigVersion", "probe", &[], None)], &[]);
     let limits = SpineLimits::default();
-    let cancel = Cancel::new();
+    let cancel = fixture_bounds().cancel();
     let cases = [
         (
             "invariant Boot using v on Config::ConfigVersion at current { true }\n",
@@ -309,7 +309,7 @@ fn accepted_execution_points_are_keyed_to_authored_state_clauses_and_emitted() {
         points.insert(clause.to_owned(), point);
         let checked = compile_with_execution_points(&document, declaration, &points, limits)
             .unwrap_or_else(|refusal| panic!("the accepted point checks: {refusal:?}"));
-        let emitted = spine::package(&checked, spine::PackageEmissionLimits::default(), &cancel)
+        let emitted = spine::package(&checked, spine::PackageEmissionLimits::default(), cancel)
             .expect("the point-bearing package emits")
             .into_value();
         let bytes = emitted.package().bytes();
@@ -1665,7 +1665,7 @@ fn a_synthesized_owners_application_item_is_not_replayable() {
     let document = add_package();
     let (text, packages) = unit(&document, &declarations);
     let source = SourceIdentity::new("a", "u");
-    let cancel = Cancel::new();
+    let cancel = fixture_bounds().cancel();
     let limits = SpineLimits::default();
     let parsed = spine::parse(
         &ParseRequest {
@@ -1674,7 +1674,7 @@ fn a_synthesized_owners_application_item_is_not_replayable() {
             bytes: text.as_bytes(),
         },
         limits.source,
-        &cancel,
+        cancel,
     )
     .expect("parses")
     .into_value();
@@ -1700,7 +1700,7 @@ fn a_synthesized_owners_application_item_is_not_replayable() {
     )
     .expect("checks")
     .into_value();
-    let emitted = spine::package(&checked, spine::PackageEmissionLimits::default(), &cancel)
+    let emitted = spine::package(&checked, spine::PackageEmissionLimits::default(), cancel)
         .expect("packages")
         .into_value();
     let route = test_bounds();
@@ -1751,7 +1751,9 @@ fn a_synthesized_owners_application_item_is_not_replayable() {
             refusal,
             fsl_replay::PluginReplayRefusal::NotReplayable { key: key.clone() }
         );
-        let settled = refusal.record(fsl_replay::RequestIndex::new(0), plugin.clone());
+        let settled = refusal
+            .record(fsl_replay::RequestIndex::new(0), plugin.clone())
+            .expect("a non-replayable owner settles an inconclusive record");
         assert!(matches!(
             (settled.value()).native_value(),
             fsl_replay::TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::ReplayRefused(

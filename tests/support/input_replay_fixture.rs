@@ -98,7 +98,7 @@ pub(crate) fn settle_plugin_request(
     index: fsl_replay::RequestIndex,
     backend: fsl_replay::BackendId,
     limits: fsl_replay::ReplayLimits,
-) -> fsl_replay::TerminalRecord {
+) -> Result<fsl_replay::TerminalRecord, fsl_replay::ReplayRefusal> {
     let fixture = fsl_replay_base::test_support::FixtureContext::new();
     let packages = fsl_model_intake::package_input_from_documents(
         wire.documents.iter().map(Vec::as_slice),

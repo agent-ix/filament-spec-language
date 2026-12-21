@@ -234,14 +234,18 @@ fn changing_refinement_diagnostic_source_preserves_verdict_and_stored_certificat
     // an intentionally wrong expected name, varying only the source.
     let (provision, abstract_package) = refinement_provisions(&world);
     let reader_locus = |artifact_identity: &RawSourceRef| {
+        let limits = world.concrete_request().limits.emit.read_limits();
+        let (bounds, storage) = limits.execution_resources(&filament_exact::Cancel::new());
         let result = fsl_package::test_support::read_import_view(
             &abstract_package.package,
             artifact_identity.clone(),
             fsl_semantics::library::LibraryName::new("test/different-package").unwrap(),
             world.concrete_request().packages,
             &mut fsl_package::AdmittedPackages::default(),
-            world.concrete_request().limits.emit.read_limits(),
+            limits,
             &provision.closure,
+            &bounds,
+            &storage,
         );
         let Err(fsl_package::ImportViewRefusal::Read { refusal, .. }) = result else {
             panic!("the package name mismatch is an I2 read refusal");
@@ -747,9 +751,7 @@ fn the_treq_certificate_refuses_foreign_join_evidence() {
 /// FR-245-AC-8 (TC-700): the `TReq` certificate checked on a route whose
 /// cancellation has tripped stops at the first `check_initial` or
 /// `check_step`, never `Rejected`; checked against the refinement over
-/// another abstract package it refuses `stale_dependency`. (The old
-/// evaluation-meter stop is gone with the work counter; a stop is the same
-/// stop whichever bound ends the run.)
+/// another abstract package it refuses `stale_dependency`.
 #[trace("TC-1197", "FR-245-AC-7")]
 #[trace("TC-700", "FR-245-AC-8")]
 #[test]

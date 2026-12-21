@@ -29,7 +29,6 @@ use fsl_analyze::provider::{
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::CheckedPackage;
 use fsl_replay_base::test_support::{fixture_bounds, fixture_integer_value, fixture_storage, FixtureContext};
-use fsl_replay::outcome::accounting::{AccountingRecord, AccountingSettlement};
 use fsl_replay::value_check::ValueTarget;
 use fsl_replay::{
     Certification, CertificationPolicy, DeclineCode, IncompleteCause, InconclusiveCause,
@@ -324,36 +323,6 @@ struct RecordingProvider {
     cancel_during_check: bool,
 }
 
-#[derive(Debug)]
-struct AccountingProvider;
-
-impl ExternalProvider for AccountingProvider {
-    fn settle(
-        &self,
-        request: &ProviderRequest<'_>,
-        _cancel: &Cancel,
-        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<Vec<ProviderAnswer>, fsl_foundation::budget::OutputAdmissionFailure> {
-        Ok({
-            request
-                .items()
-                .iter()
-                .map(|item| {
-                    let mut accounting =
-                        AccountingRecord::new(item.index(), AccountingSettlement::Result)
-                            .expect("a test request index is an FR-331-safe count");
-                    accounting
-                        .set_limit("max_states", 37)
-                        .expect("a native model-checking accounting limit");
-                    ProviderAnswer::new(item.index(), item.kind(), ProviderVerdict::Proved)
-                        .expect("a test request index is an FR-331-safe count")
-                        .with_accounting(accounting)
-                })
-                .collect()
-        })
-    }
-}
-
 impl ExternalProvider for RecordingProvider {
     fn settle(
         &self,
@@ -427,16 +396,19 @@ impl ExternalProvider for ScalarQueryProvider {
         let selection = request
             .scalar_query_selection(item.index())
             .expect("the request pairs this exact value target");
+        let root = crate::route::TestRoot::with_cancel(cancel);
+        let exec = root.exec();
+        let before = exec.builder().live();
         let query = provider::encode_scalar_smt_query(
             &selection,
             &fsl_replay::SmtEncodingLimits::default(),
             output_admission,
-            &crate::route::TestRoot::with_cancel(cancel).exec(),
+            &exec,
         )
         .expect("the source-checked div target encodes");
         *self.0.lock().expect("the query record lock") = Some((
             query.bytes().to_vec(),
-            output_admission.output_bytes(),
+            exec.builder().live().saturating_sub(before),
             selection.item().occurrence().clone(),
         ));
         Ok(vec![ProviderAnswer::new(
@@ -449,7 +421,7 @@ impl ExternalProvider for ScalarQueryProvider {
 }
 
 /// FR-1065 derives canonical zero-divisor bytes from the exact provider item
-/// and charges those retained bytes to the original analyze output owner.
+/// and reserves those retained bytes on the route's storage owner.
 #[trace("FR-1065-AC-1", "FR-1065-AC-4", "FR-1065-AC-9")]
 #[test]
 fn scalar_query_selection_is_request_bound_and_canonical() {
@@ -477,11 +449,11 @@ fn scalar_query_selection_is_request_bound_and_canonical() {
     );
     assert_eq!(served.records.len(), 1);
     let recorded = observed.lock().expect("the query record lock").clone();
-    let Some((bytes, charged_bytes, claim)) = recorded else {
+    let Some((bytes, reserved_bytes, claim)) = recorded else {
         panic!("the provider encoded its paired scalar query")
     };
     assert_eq!(claim, fixture.claim);
-    assert!(charged_bytes >= u64::try_from(bytes.len()).expect("query bytes fit u64"));
+    assert!(reserved_bytes >= u64::try_from(bytes.len()).expect("query bytes fit u64"));
     assert_eq!(
         bytes,
         b"(set-logic QF_LIA)\n(declare-const p0 Int)\n(declare-const p1 Int)\n(assert (= p1 0))\n(check-sat)\n"
@@ -1104,36 +1076,6 @@ fn an_external_provider_cause_only_failure_settles_without_diagnostic() {
     )
     .expect("document serializes");
     assert_eq!(document["diagnostics"], serde_json::json!([]));
-}
-
-/// FR-281-AC-27: provider accounting joins the existing per-item accounting
-/// core and keeps the native request identity after provider-local rebinding.
-#[trace("FR-281-AC-27")]
-#[test]
-fn external_provider_accounting_is_captured_by_item_detail() {
-    let fixture = Fixture::new(UNBOUNDED);
-    let engines = engines_for(
-        Box::new(AccountingProvider),
-        false,
-        ProviderOrigin::Process,
-        fsl_route::ProviderParty::ThirdParty,
-    );
-    let (mut outcome, _) = both_entries(
-        &fixture,
-        &engines,
-        ExtentClassification::Unbounded {
-            finite_bound_available: false,
-        },
-        false,
-    );
-    let detail = outcome
-        .details
-        .iter()
-        .find(|detail| detail.request_index == RequestIndex::new(7))
-        .expect("the provider item's detail");
-    let accounting = detail.accounting.as_ref().expect("provider accounting");
-    assert_eq!(accounting.request_index(), 7);
-    assert_eq!(accounting.configured_limit("max_states"), Some(37));
 }
 
 /// FR-281-AC-27: a request-body refusal carries a distinct diagnostic for

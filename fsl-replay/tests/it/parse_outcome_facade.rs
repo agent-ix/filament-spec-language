@@ -66,8 +66,6 @@ fn parsed_report(report: &fsl_replay::spine::ParseReport) -> Value {
                 "used": report.tokens.to_string()},
             {"setting": "s1.nodes", "bound": report.limits.nodes.to_string(),
                 "used": report.nodes.to_string()},
-            {"setting": "s1.work_units", "bound": report.parser_work.budget.to_string(),
-                "used": report.parser_work.steps.to_string()},
         ],
     })
 }

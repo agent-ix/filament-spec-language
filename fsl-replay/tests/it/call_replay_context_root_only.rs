@@ -137,7 +137,9 @@ fn a_consumer_runs_builds_and_settles_through_the_crate_root() {
             request_index: index
         }
     );
-    let record = refusal.record(index, plugin.clone());
+    let record = refusal
+        .record(index, plugin.clone())
+        .expect("an unknown call item settles a failed record");
     assert!(matches!(
         record.value().native_value(),
         TerminalValue::Failed

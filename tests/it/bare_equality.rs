@@ -55,7 +55,8 @@ fn node_key(package: &CheckedPackageV2, first: &str, last: &str) -> NodeKey {
                 })
         })
         .unwrap_or_else(|| panic!("{first} {last} is declared"));
-    ids.key(&node.node_id).expect("key")
+    ids.key(&node.node_id, fixture.bounds(), fixture.storage())
+        .expect("key")
 }
 
 fn select(
@@ -1214,6 +1215,8 @@ fn record(
                 .into_iter()
                 .map(|(field, value)| (field, filament_exact::FieldValue::Present(value)))
                 .collect(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the record is well formed")
 }
@@ -1568,9 +1571,8 @@ fn equality_slots_reuse_the_decisions_retained_by_exact_budget_admission() {
         )
         .expect("independent original owner decision");
     assert_eq!(decision.location(), &row.location);
-    let expected = Box::new(
-        filament_semantic_value::declaration::CheckedEquality::from_admitted_decision(&decision),
-    );
+    let expected =
+        filament_semantic_value::declaration::CheckedEquality::from_admitted_decision(&decision);
     let Some(filament_checked::node::NodeKind::Equality(operator, actual, _, _)) =
         projection.kind(*position)
     else {
@@ -1580,7 +1582,7 @@ fn equality_slots_reuse_the_decisions_retained_by_exact_budget_admission() {
         *operator,
         filament_semantic_value::declaration::EqualityOperator::Equal
     );
-    assert_eq!(actual, &expected);
+    assert_eq!(actual.as_ref(), expected);
     let world = bare.world(fixture_bounds(), fixture_storage()).expect("original admitted record declarations");
     let protocol_slot = fsl_eval::value::ProtocolSlot {
         node: descriptor.node().clone(),
@@ -1615,7 +1617,7 @@ fn equality_slots_reuse_the_decisions_retained_by_exact_budget_admission() {
             *operator,
             filament_semantic_value::declaration::EqualityOperator::Equal
         );
-        assert_eq!(actual, &expected);
+        assert_eq!(actual.as_ref(), expected);
         let given = supply_of(
             &selected,
             vec![

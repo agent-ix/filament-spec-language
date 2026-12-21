@@ -4,6 +4,7 @@
 //! emitter produced and the reader admitted. Expected values are read from
 //! the package and the request, never from the evaluator's own output.
 
+use filament_eval::{CallAdmissionFailure, CallFailure};
 use fsl_eval::temporal::evidence::{
     CounterKind, EvidenceCounter, EvidenceIncomplete, EvidencePackage, EvidenceRef,
     EvidenceRequest, EvidenceResult, ResultSubject, TemporalEvidenceLimits, Truth,
@@ -16,7 +17,7 @@ use ix_trace_rs::trace;
 
 use super::checked_handoff::KINDS;
 use super::temporal_package_route::{
-    clause_ids, event_clauses, recipe, request, run, twins, Built,
+    clause_ids, event_clauses, evidence_context, recipe, request, run, twins, Built,
 };
 
 fn claim(ordinal: u64) -> CheckedOccurrence {
@@ -27,11 +28,11 @@ fn claim(ordinal: u64) -> CheckedOccurrence {
 }
 
 fn read_back<'a>(read: &'a AdmittedPackageRead<'a>) -> EvidencePackage<'a> {
-    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
+    let evidence_context = evidence_context();
     EvidencePackage::from_read(
         read,
         evidence_context.bounds(),
-        evidence_context.storage(),
+        evidence_context.builder(),
     )
     .expect("the read-back package")
 }
@@ -97,13 +98,15 @@ fn assert_support_is_admitted(asked: &EvidenceRequest, result: &EvidenceResult) 
 #[trace("FR-526-AC-20", "TC-1321", "NFR-008-M-3", "NFR-008-M-6")]
 #[test]
 fn every_result_names_the_checked_subject_it_was_evaluated_for() {
+    let evidence_context = evidence_context();
     let mut called = 0;
     for kind in KINDS {
         let built = recipe(kind);
         let read = built.read(&built.emission);
         let package = read_back(&read);
         for clause in clause_ids(&package) {
-            let view = package.temporal_subject(&clause).expect("reads");
+            let view = package.temporal_subject(&clause, evidence_context.bounds(), evidence_context.builder())
+            .expect("the bounded view read finishes").expect("reads");
             let [only] = view.occurrences() else {
                 continue;
             };
@@ -111,9 +114,14 @@ fn every_result_names_the_checked_subject_it_was_evaluated_for() {
             let expected = expected_subject(read.admitted(), &clause, ordinal);
             let mut asked = request(&package, &clause, None, 3);
             asked.correspondence.authority_revision = "revision-7".to_owned();
-            let (result, _) = run(&package, &clause, &asked);
-            let Ok(result) = result else {
-                continue;
+            let result = match run(&package, &clause, &asked) {
+                Ok(result) => result,
+                Err(CallFailure::Admission(failure))
+                    if matches!(&*failure, CallAdmissionFailure::Refused(_)) =>
+                {
+                    continue;
+                }
+                Err(failure) => panic!("{kind}: unexpected evidence failure: {failure:?}"),
             };
             called += 1;
             assert_eq!(result.result().subject, expected, "{kind}");
@@ -142,7 +150,7 @@ fn every_result_names_the_checked_subject_it_was_evaluated_for() {
                 if used == 0 {
                     let mut zero = asked.clone();
                     zero.limits = TemporalEvidenceLimits::default().with_ceiling(counter, 0);
-                    let (zero, _) = run(&package, &clause, &zero);
+                    let zero = run(&package, &clause, &zero);
                     let zero = zero.expect("zero-use dimension remains complete at zero");
                     assert!(zero.result().incomplete.is_none(), "{kind} {counter:?}=0");
                     assert_eq!(zero.result().usage.get(counter), 0, "{kind} {counter:?}");
@@ -151,7 +159,7 @@ fn every_result_names_the_checked_subject_it_was_evaluated_for() {
                     let mut raised = asked.clone();
                     raised.limits = TemporalEvidenceLimits::default()
                         .with_ceiling(counter, ceiling.saturating_add(1));
-                    let (raised, _) = run(&package, &clause, &raised);
+                    let raised = run(&package, &clause, &raised);
                     let raised = raised.expect("zero-use counter remains complete above default");
                     assert!(raised.result().incomplete.is_none(), "{kind} {counter:?}");
                     assert_eq!(raised.result().usage.get(counter), 0, "{kind} {counter:?}");
@@ -163,7 +171,7 @@ fn every_result_names_the_checked_subject_it_was_evaluated_for() {
                     let mut raised = asked.clone();
                     raised.limits =
                         TemporalEvidenceLimits::default().with_ceiling(counter, raised_ceiling);
-                    let (raised, _) = run(&package, &clause, &raised);
+                    let raised = run(&package, &clause, &raised);
                     let raised = raised.expect("a cap above default yields a complete result");
                     assert!(raised.result().incomplete.is_none(), "{kind} {counter:?}");
                     assert_eq!(
@@ -191,7 +199,7 @@ fn every_result_names_the_checked_subject_it_was_evaluated_for() {
                     let mut funded = asked.clone();
                     funded.limits =
                         TemporalEvidenceLimits::default().with_ceiling(counter, ceiling);
-                    let (funded, _) = run(&package, &clause, &funded);
+                    let funded = run(&package, &clause, &funded);
                     let funded = funded.expect("funded result");
                     if ceiling == 0 {
                         let Some(EvidenceIncomplete::Limit(reached)) = &funded.result().incomplete
@@ -220,7 +228,7 @@ fn every_result_names_the_checked_subject_it_was_evaluated_for() {
                 }
                 let mut stopped = asked.clone();
                 stopped.limits = TemporalEvidenceLimits::default().with_ceiling(counter, used - 1);
-                let (stopped, _) = run(&package, &clause, &stopped);
+                let stopped = run(&package, &clause, &stopped);
                 let stopped = stopped.expect("an Ok result");
                 let Some(EvidenceIncomplete::Limit(reached)) = &stopped.result().incomplete else {
                     panic!(
@@ -264,7 +272,7 @@ fn twin_occurrences_return_subjects_that_differ_only_in_occurrence() {
     let mut subjects = Vec::new();
     for ordinal in [3, 7] {
         let asked = request(&package, &node, Some(ordinal), 3);
-        let (result, _) = run(&package, &node, &asked);
+        let result = run(&package, &node, &asked);
         let result = result.expect("a result");
         assert_eq!(
             result.result().subject,
@@ -292,9 +300,10 @@ fn both() -> Built {
 
 /// `a` and `b` true at position 0 and false at position 1.
 fn both_request(package: &EvidencePackage<'_>, clause: &CheckedNodeId) -> EvidenceRequest {
+    let evidence_context = evidence_context();
     let mut asked = request(package, clause, None, 2);
     let atoms = package
-        .subject(clause, None)
+        .subject(clause, None, &evidence_context)
         .expect("reads")
         .facts
         .formula()
@@ -423,7 +432,7 @@ fn two_atoms_of_one_position_are_two_support_entries() {
     let package = read_back(&read);
     let [clause] = clause_ids(&package).try_into().expect("one clause");
     let asked = both_request(&package, &clause);
-    let (result, _) = run(&package, &clause, &asked);
+    let result = run(&package, &clause, &asked);
     let result = result.expect("a result");
     assert_eq!(result.result().truth, Some(Truth::True));
     let mut entries: Vec<_> = result
@@ -456,7 +465,7 @@ fn no_support_entry_names_a_pair_without_an_admitted_valuation() {
     let [clause] = clause_ids(&package).try_into().expect("one clause");
     let mut asked = both_request(&package, &clause);
     // With `b` valued the verdict rests on the pair (position 0, `b`) ...
-    let (valued, _) = run(&package, &clause, &asked);
+    let valued = run(&package, &clause, &asked);
     let valued = valued.expect("a result");
     assert_eq!(valued.result().truth, Some(Truth::True));
     assert!(valued
@@ -467,7 +476,7 @@ fn no_support_entry_names_a_pair_without_an_admitted_valuation() {
     // ... and with it withdrawn the same decision still names the pair the
     // evaluator's support rule selects, so only the admission filter removes it.
     asked.positions[0].valuations.remove(&1);
-    let (result, _) = run(&package, &clause, &asked);
+    let result = run(&package, &clause, &asked);
     let result = result.expect("a result");
     assert_eq!(result.result().truth, None);
     assert!(result
@@ -482,7 +491,7 @@ fn no_support_entry_names_a_pair_without_an_admitted_valuation() {
     missing.positions[0]
         .valuations
         .insert(1, Valuation::Missing);
-    let (result, _) = run(&package, &clause, &missing);
+    let result = run(&package, &clause, &missing);
     let result = result.expect("a result");
     assert_support_is_admitted(&missing, result.result());
 }

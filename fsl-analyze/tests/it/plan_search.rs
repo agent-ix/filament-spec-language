@@ -133,7 +133,7 @@ impl<R: PlanRules> PlanOperations<R> for NativePlanOperations {
     }
     fn objective_bound(
         &self,
-        rules: &R,
+        rules: &mut R,
         ctx: &mut EvalContext<'_>,
         prefix: PlanPrefix<'_, Self::Step>,
     ) -> Result<Option<(Rational, bool)>, Self::Stop> {
@@ -216,7 +216,7 @@ impl<R: PlanRules> PlanOperations<R> for NativePlanOperations {
         state: &ModelSimState,
     ) -> Result<MonitorStep, Self::Stop> {
         let elapsed = PlanRules::policy_elapsed(rules, policy, step, ctx)?;
-        PlanRules::policy_advance(rules, policy, monitor, elapsed.as_ref(), state, ctx)
+        PlanRules::policy_advance(rules, policy, monitor, &elapsed, state, ctx)
     }
     fn policy_accepts(
         &self,
@@ -297,9 +297,6 @@ impl<R: PlanRules> PlanOperations<R> for NativePlanOperations {
         prefix: PlanPrefix<'_, Self::Step>,
     ) -> Result<ObjectiveEvaluation, Self::Stop> {
         PlanRules::objective_evaluation(rules, &native_view(prefix), ctx)
-    }
-    fn begin_replay(&self, rules: &mut R) {
-        PlanRules::begin_replay(rules)
     }
     fn wrap_transition(
         &self,
@@ -898,7 +895,7 @@ impl PlanRules for Counter<'_> {
         };
         fsl_eval::automaton::copy_policy_delay(&cost, exec)
             .map(Some)
-            .map_err(|stop| RuleStop::from_stop(exec, stop))
+            .map_err(RuleStop::from)
     }
 
     fn step_sum_objective(
@@ -932,7 +929,7 @@ impl PlanRules for Counter<'_> {
             .last()
             .map(|state| fsl_eval::automaton::copy_policy_delay(&integer(self.value(state)), exec))
             .transpose()
-            .map_err(|stop| RuleStop::from_stop(exec, stop))
+            .map_err(RuleStop::from)
     }
 
     fn begin_replay(&mut self) {
@@ -2868,7 +2865,12 @@ fn finite_reference_arguments_preserve_subtypes_and_canonical_identity_order() {
                     let [Value::Reference(target)] = arguments else {
                         panic!("one admitted reference argument");
                     };
-                    values.push((receiver.checked_copy(fixture_bounds(), fixture_storage()).unwrap(), target.checked_copy(fixture_bounds(), fixture_storage()).unwrap()));
+                    values.push((
+                        fsl_eval::simulation::model::reference_canonical_text(receiver)
+                            .expect("the admitted receiver reference encodes"),
+                        fsl_eval::simulation::model::reference_canonical_text(target)
+                            .expect("the admitted argument reference encodes"),
+                    ));
                 }
                 Control::Continue
             },
@@ -2898,17 +2900,33 @@ fn finite_reference_arguments_preserve_subtypes_and_canonical_identity_order() {
         .flat_map(|receiver| {
             expected
                 .iter()
-                .map(move |target| (receiver.checked_copy(fixture_bounds(), fixture_storage()).unwrap(), target.checked_copy(fixture_bounds(), fixture_storage()).unwrap()))
+                .map(move |target| (
+                    fsl_eval::simulation::model::reference_canonical_text(receiver)
+                        .expect("the expected receiver reference encodes"),
+                    fsl_eval::simulation::model::reference_canonical_text(target)
+                        .expect("the expected argument reference encodes"),
+                ))
         })
         .collect();
     assert_eq!(values, expected_pairs);
     assert_ne!(expected[0].object_type(), expected[1].object_type());
-    let mut lexical: Vec<_> = expected.iter().map(|reference| reference.checked_copy(fixture_bounds(), fixture_storage()).unwrap()).collect();
-    lexical.sort_by_key(|reference| {
-        fsl_eval::simulation::model::reference_canonical_text(reference).unwrap()
-    });
+    let typed: Vec<_> = expected
+        .iter()
+        .map(|reference| {
+            fsl_eval::simulation::model::reference_canonical_text(reference)
+                .expect("the typed reference encodes")
+        })
+        .collect();
+    let mut lexical: Vec<_> = expected
+        .iter()
+        .map(|reference| {
+            fsl_eval::simulation::model::reference_canonical_text(reference)
+                .expect("the lexically ordered reference encodes")
+        })
+        .collect();
+    lexical.sort();
     assert_ne!(
-        lexical, expected,
+        lexical, typed,
         "the fixture must distinguish JSON identity-first order from typed reference order"
     );
 }
@@ -4783,7 +4801,10 @@ population counters: Counter;
                             .values()
                             .find_map(|objects| objects.get(receiver.object().as_str()))
                             .unwrap();
-                        let Some(Value::Integer(number)) = object.fields.values().next() else {
+                        let Some(value) = object.fields.values().next() else {
+                            panic!("the inherited integer field is present");
+                        };
+                        let Value::Integer(number) = &**value else {
                             panic!("the inherited integer field is present");
                         };
                         assert_eq!(number, &fixture_integer_value(i128::from(expected)));
@@ -5956,13 +5977,13 @@ fn native_policy_timestamps_keep_distinct_times_and_cancellation() {
     for delay in [1, 2, 1] {
         let mut stamps = Vec::new();
         for increment in [0, delay] {
-            append_policy_stamp(&system, &mut stamps, &integer(increment), exec).unwrap();
+            append_policy_stamp(&mut stamps, &integer(increment), exec).unwrap();
         }
         let prefix = copy_policy_trace(&system, &states, exec).unwrap();
         let id =
             retain_policy_trace(&system, 0, prefix, stamps, &mut traces, &mut index, exec).unwrap();
         assert_eq!(
-            copy_policy_stamps(&system, 0, &id, &index, exec).unwrap(),
+            copy_policy_stamps(0, &id, &index, exec).unwrap(),
             [integer(0), integer(delay)],
         );
         ids.push(id);
@@ -5977,7 +5998,7 @@ fn native_policy_timestamps_keep_distinct_times_and_cancellation() {
         let fixture = cancelled_fixture(cause);
         let cancelled = TestRoot::with_cancel(fixture.bounds().cancel());
         let result =
-            append_policy_stamp(&system, &mut Vec::new(), &integer(1), &mut cancelled.exec());
+            append_policy_stamp(&mut Vec::new(), &integer(1), &cancelled.exec());
         assert!(
             matches!(&result, Err(PolicyStateError::Stopped(record)) if stopped_by(record, cause)),
             "{result:?}"
@@ -6384,7 +6405,7 @@ fn native_tick_word_reads_lasso_and_finite_traces() {
         let letters = system
             .prepare_plan_clause_letters(ClauseSource::Source(clause), &mut exec)
             .unwrap();
-        let trace = TimedTrace::lasso(vec![integer(0)], 0, integer(2)).unwrap();
+        let trace = TimedTrace::lasso(vec![integer(0)], 0, integer(2), &exec).unwrap();
         let outcome = read_prepared_tick_plan_clause::<RuleStop>(
             &letters, &instances, &states, &trace, &mut exec,
         )
@@ -6410,14 +6431,16 @@ fn native_tick_word_reads_lasso_and_finite_traces() {
     let letters = system
         .prepare_plan_clause_letters(ClauseSource::Source(clause), &mut exec)
         .unwrap();
-    let mut read = |trace: &TimedTrace| {
-        read_prepared_tick_plan_clause::<RuleStop>(&letters, &instances, &states, trace, &mut exec)
-            .unwrap()
-    };
-
     for (through, insufficient) in [(integer(0), true), (integer(1), false), (integer(2), false)] {
-        let trace = TimedTrace::through(vec![integer(0)], through).unwrap();
-        let result = read(&trace);
+        let trace = TimedTrace::through(vec![integer(0)], through, &exec).unwrap();
+        let result = read_prepared_tick_plan_clause::<RuleStop>(
+            &letters,
+            &instances,
+            &states,
+            &trace,
+            &mut exec,
+        )
+        .unwrap();
         assert_eq!(
             matches!(result, TemporalOutcome::Pending),
             insufficient,
@@ -6431,8 +6454,16 @@ fn native_tick_word_reads_lasso_and_finite_traces() {
         }
     }
 
-    let trace = TimedTrace::through(vec![integer(0)], integer(1)).unwrap();
-    assert!(matches!(read(&trace), TemporalOutcome::Violated { .. }));
+    let trace = TimedTrace::through(vec![integer(0)], integer(1), &exec).unwrap();
+    let result = read_prepared_tick_plan_clause::<RuleStop>(
+        &letters,
+        &instances,
+        &states,
+        &trace,
+        &mut exec,
+    )
+    .unwrap();
+    assert!(matches!(result, TemporalOutcome::Violated { .. }));
 }
 
 #[test]

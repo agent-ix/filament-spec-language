@@ -25,7 +25,11 @@ mod timed_fixture {
             mode: CheckMode,
             context: &fsl_eval::context::EvalContext<'_>,
         ) -> Result<Self, ContextSourcePreparedCheckRefusal<EmitRefusal>> {
-            let mut owner = UseEmissionBudget::new(EmitLimits::fixture(), context.bounds().cancel());
+            let mut owner = UseEmissionBudget::for_execution(
+                EmitLimits::fixture(),
+                context.bounds(),
+                context.builder(),
+            );
             let graph = owner.check_source_with_execution(
                 declarations.with_unwritten_timed_members(),
                 mode,

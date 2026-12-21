@@ -743,6 +743,8 @@ fn try_root_bytes_with(
         &wire,
         fsl_package::V2ReadLimits::fixture(),
         fsl_package::EmitLimits::fixture(),
+        fixture_bounds(),
+        fixture_storage(),
     )?;
     Ok((rooted.package().bytes().to_vec(), rooted.evidence().clone()))
 }

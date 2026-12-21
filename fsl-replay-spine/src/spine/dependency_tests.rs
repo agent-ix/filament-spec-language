@@ -44,14 +44,18 @@ fn view_of(
             .through_original_operation(),
     )
     .expect("the package emits");
+    let limits = fsl_package_base::V2ReadLimits::fixture();
+    let (bounds, storage) = limits.execution_resources(&filament_exact::Cancel::new());
     read_import_view(
         package,
         &emission,
         lib(identity),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         &mut fsl_package::AdmittedPackages::default(),
-        fsl_package_base::V2ReadLimits::fixture(),
+        limits,
         fsl_package_base::EmitLimits::fixture(),
+        &bounds,
+        &storage,
     )
     .map_err(Box::new)
 }

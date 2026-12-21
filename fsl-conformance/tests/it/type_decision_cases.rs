@@ -8,11 +8,16 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_forms::build_unit;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_replay::{compile_package, CompileUnit, ReplayLimits, StageLimits};
+use fsl_replay_base::test_support::FixtureContext;
 use fsl_semantics::check::{AssemblyRefusal, PackageDeclarations};
 use fsl_semantics::model::intake::SelectedModels;
 use ix_trace_rs::trace;
 
-fn assemble(name: &str, bytes: &[u8]) -> Result<PackageDeclarations, AssemblyRefusal> {
+fn assemble(
+    name: &str,
+    bytes: &[u8],
+    fixture: &FixtureContext,
+) -> Result<PackageDeclarations, AssemblyRefusal> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
@@ -30,27 +35,33 @@ fn assemble(name: &str, bytes: &[u8]) -> Result<PackageDeclarations, AssemblyRef
         unit,
         SelectedModels::default(),
         Vec::new(),
+        fixture.bounds(),
+        fixture.storage(),
     )
 }
 
 /// The accepting case checks and the ill-typed case gives one refusal with
 /// `code` and `cause`.
 fn assert_pair(accepted: (&str, &[u8]), refused: (&str, &[u8]), code: Code, cause: &str) {
-    compile_package(fsl_replay::CompileRequest::new(
-        CompileUnit {
-            source: SourceIdentity::new("fsl-conformance", accepted.0),
-            package_name: "conformance".to_owned(),
-            path: accepted.0,
-            bytes: accepted.1,
-        },
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &fsl_replay::spine::DependencyInput::default(),
-        StageLimits::default(),
-        ReplayLimits::default(),
-    ))
+    let fixture = FixtureContext::new();
+    compile_package(
+        fsl_replay::CompileRequest::new(
+            CompileUnit {
+                source: SourceIdentity::new("fsl-conformance", accepted.0),
+                package_name: "conformance".to_owned(),
+                path: accepted.0,
+                bytes: accepted.1,
+            },
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
+            &fsl_replay::spine::DependencyInput::default(),
+            StageLimits::default(),
+            ReplayLimits::default(),
+        ),
+        &fixture.exec(),
+    )
     .unwrap_or_else(|refusal| panic!("{} compiles through S4: {refusal:?}", accepted.0));
     // A type written in a signature is refused when the assembler resolves it.
-    let assembled = match assemble(refused.0, refused.1) {
+    let assembled = match assemble(refused.0, refused.1, &fixture) {
         Err(refusal) => {
             let [error] = refusal.errors() else {
                 panic!("{}: one typed assembly error: {refusal:?}", refused.0);

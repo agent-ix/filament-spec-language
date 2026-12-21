@@ -79,7 +79,7 @@ pub use request::{
 
 use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
-use filament_exact::{Bounds, Cancel, ObjectReference, ValueLimits};
+use filament_exact::{Bounds, Cancel, ObjectReference, PhysicalStop, Stop, ValueLimits};
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -2377,6 +2377,9 @@ pub enum AnalyzeRefusal {
     /// Recording settlement could not retain the native prefix stop record.
     #[error("native recording preparation stopped: {0:?}")]
     RecordingStop(filament_exact::Stop),
+    /// The original contract stop has no portable result record.
+    #[error("native contract execution stopped: {0:?}")]
+    ContractNativeStop(fsl_eval::simulation::ExpansionStop),
     /// Preserve the native completion when its terminal context cannot be retained.
     #[error("native contract terminal retention refused: {failure:?}")]
     ContractTerminalRetention {
@@ -3017,6 +3020,28 @@ impl AnalyzeRefusal {
             Self::ProviderOutputAdmission(failure)
             | Self::ContractOutputAdmission(failure) => {
                 output_retention_document(operation, failure)
+            }
+            Self::ContractNativeStop(stop) => {
+                use fsl_replay_base::shared_wire::diagnostic::{
+                    stop_allocation_bytes, stop_catalog,
+                };
+                let (code, cause) = if let Some(kernel) = stop.kernel_stop() {
+                    if let Some(requested) = stop_allocation_bytes(kernel) {
+                        return OutcomeDocument::native_allocation(operation, requested, None);
+                    }
+                    stop_catalog(kernel)
+                } else {
+                    let code = fsl_foundation::Code::from_code(stop.cause.code())
+                        .unwrap_or(fsl_foundation::Code::RuntimeInvariant);
+                    (code, stop.cause.cause())
+                };
+                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(
+                        Some(cause),
+                        code.as_str(),
+                        None,
+                        self.to_string(),
+                    )])
             }
             Self::ReplayMaterialization(error) => replay_materialization_document(operation, error),
             Self::HyperTerminalRetention(error) => match error {
@@ -6593,14 +6618,42 @@ pub(crate) fn is_replay_materialization_failure(error: &fsl_replay::ReplayRefusa
     )
 }
 
-fn has_replay_materialization_failure(report: &EngineReport) -> bool {
+fn is_nonportable_contract_stop(stop: &fsl_eval::simulation::ExpansionStop) -> bool {
+    matches!(
+        stop.kernel_stop(),
+        Some(
+            Stop::Semantic(_)
+                | Stop::Physical(PhysicalStop::Allocation { .. } | PhysicalStop::Capacity { .. })
+        )
+    )
+}
+
+fn has_native_contract_stop(refusal: Option<&crate::contract_check::ContractRefusal>) -> bool {
+    matches!(
+        refusal,
+        Some(crate::contract_check::ContractRefusal::Expansion(stop)) if is_nonportable_contract_stop(stop)
+    )
+}
+
+fn provider_has_native_contract_stop(report: &crate::provider::ProviderReport) -> bool {
+    use crate::provider::ProviderReport;
+    match report {
+        ProviderReport::Accounted { report, .. } | ProviderReport::Reported { report, .. } => {
+            provider_has_native_contract_stop(report)
+        }
+        ProviderReport::Contract(report) => has_native_contract_stop(report.2.as_ref()),
+        _ => false,
+    }
+}
+
+fn must_settle_original_refusal(report: &EngineReport) -> bool {
     match report {
         EngineReport::Refused(Refusal::ReplayMaterialization(_)) => true,
+        EngineReport::Contract(report) => has_native_contract_stop(report.2.as_ref()),
+        EngineReport::Provider(report) => provider_has_native_contract_stop(report),
         EngineReport::Accounted { original, .. }
         | EngineReport::RecordingIdentity { original, .. }
-        | EngineReport::ConsumingUse { original, .. } => {
-            has_replay_materialization_failure(original)
-        }
+        | EngineReport::ConsumingUse { original, .. } => must_settle_original_refusal(original),
         _ => false,
     }
 }
@@ -6628,7 +6681,7 @@ fn settle_finished_report(
     defer_accounting: bool,
     deadline_stop: Option<filament_exact::CancelCause>,
 ) -> Result<AnalyzeRecord, AnalyzeRefusal> {
-    if has_replay_materialization_failure(&report) {
+    if must_settle_original_refusal(&report) {
         return settle(index, kind, engine, report, output_admission, exec);
     }
     let record = |settlement| AnalyzeRecord::of(index, settlement);
@@ -7860,6 +7913,14 @@ fn settle(
                 ),
             })
         })?,
+    };
+    settled.contract_refusal = match settled.contract_refusal.take() {
+        Some(crate::contract_check::ContractRefusal::Expansion(stop))
+            if is_nonportable_contract_stop(&stop) =>
+        {
+            return Err(AnalyzeRefusal::ContractNativeStop(stop));
+        }
+        other => other,
     };
     for overlay in overlays.into_iter().rev() {
         match overlay {
