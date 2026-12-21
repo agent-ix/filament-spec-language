@@ -785,7 +785,12 @@ fn timed_intervals_remain_typed_refusals_for_untimed_model_checking() {
     let admitted = fsl_package::admit_checked_package(emission.package().bytes(), &domain, limits)
         .expect("the emitted timed bytes admit");
     let mut budget = limits.native_join_limits().budget();
-    let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget)
+    let identities = fsl_package::identity_rows(
+        &emission,
+        &admitted,
+        fixture_bounds(),
+        fixture_storage(),
+    )
         .expect("the emission's identity rows join");
     let bare = BarePackage::new(&admitted)
         .with_supply(
@@ -1170,12 +1175,20 @@ fn package_holds_equals_source_holds_where_undefined() {
         fsl_package::EmitLimits::fixture(),
     )
     .expect("the strict reader admits the Kernel package's emission");
-    let mut rows_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-    let rows = fsl_package::identity_rows(&read.emission(), read.admitted(), &mut rows_budget)
+    let rows = fsl_package::identity_rows(
+        &read.emission(),
+        read.admitted(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
         .expect("identity rows join the package");
-    let equality =
-        fsl_package::equality_witness(&read.emission(), read.admitted(), &mut rows_budget)
-            .expect("the emission writes its equality witness");
+    let equality = fsl_package::equality_witness(
+        &read.emission(),
+        read.admitted(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the emission writes its equality witness");
     let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
     let bare = BarePackage::new(read.admitted())
         .with_supply(
