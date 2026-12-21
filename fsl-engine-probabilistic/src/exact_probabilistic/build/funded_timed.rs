@@ -4,14 +4,17 @@
 use super::*;
 
 #[implements("FR-125-AC-9", "FR-230-AC-78")]
-pub(super) fn build_configured<N: ProbabilityOperations>(
+pub(super) fn build_configured<'borrow, N: ProbabilityOperations>(
     request: ProductRequest<'_>,
-    item: &mut ItemExec<'_>,
+    item: &'borrow mut ItemExec<'_>,
     cancel: &Cancel,
     key_policy: Option<&KeyPolicy>,
     region: Option<bool>,
     operations: N,
-) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), BudgetedProductError> {
+) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), BudgetedProductError>
+where
+    N: 'borrow,
+{
     let ProductRequest {
         subject,
         claim,
