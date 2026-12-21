@@ -51,7 +51,12 @@ pub(crate) fn compile_with(unit: &str, documents: &[Value]) -> Result<CheckedPac
         .iter()
         .map(|document| serde_json::to_vec(document).expect("the fixture serializes"))
         .collect();
-    let packages = fsl_model_intake::package_input(bytes.iter().map(Vec::as_slice)).unwrap();
+    let packages = fsl_model_intake::package_input(
+        bytes.iter().map(Vec::as_slice),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "test:planner-chain"),
@@ -73,9 +78,16 @@ pub(crate) fn compile_with(unit: &str, documents: &[Value]) -> Result<CheckedPac
         fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the models are admitted");
-    let assembled =
-        PackageDeclarations::assemble(raw, PACKAGE.to_owned(), built, models, Vec::new())
-            .map_err(Failure::Assembly)?;
+    let assembled = PackageDeclarations::assemble(
+        raw,
+        PACKAGE.to_owned(),
+        built,
+        models,
+        Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .map_err(Failure::Assembly)?;
     assembled
         .check(
             CheckMode::Linked,
@@ -103,7 +115,12 @@ fn fairness_wire(constraints: &[FairnessConstraint]) -> Vec<Value> {
 }
 
 fn node_wire(node: &NodeKey) -> Value {
-    node_key_to_json(node).expect("a node writes")
+    node_key_to_json(
+        node,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("a node writes")
 }
 
 /// The FR-331 request item of the route-written `item`, whose derived slot

@@ -4,9 +4,8 @@
 #[path = "../../../../fsl-qualification/tests/it/runtime_authority/input.rs"]
 mod owner_input;
 
-use filament_contract_model::{
-    CheckedPackageReadLimits, NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource,
-};
+use filament_contract_model::CheckedPackageReadLimits;
+use filament_exact::{StorageBudget, StorageClass};
 use fsl_analyze::monitor_root::{PlanAuthoritySelection, PlanAuthorityValidationCaps};
 use fsl_foundation::node_wire::WireNodeId;
 use fsl_replay::spine::SpineLimits;
@@ -28,7 +27,7 @@ fn staged_authority_matches_a_separate_direct_native_owner_call_in_complete_byte
     let descriptor = json!({"fixture":"plan-authority",
         "authority_limits":[maximum.max_input_bytes,maximum.max_output_bytes,maximum.max_depth,maximum.max_string_bytes,maximum.max_population_entries,maximum.max_positions,maximum.max_capture_bindings,maximum.max_required_sources,maximum.max_bundle_components,maximum.max_replacements,maximum.max_conflicts,maximum.max_lineage_children,maximum.max_visited_fields],
         "read_limits":[67108864,1000000,10000000,10000000,10000,1000000000],
-        "order_bytes":1048576,"locus":[37,"fsl_authority_selection"],
+        "order_bytes":1048576,"storage_bytes":100000000,
         "program":"monitor.native","models":["model.json"],"progress":"progress.json","events":null,
         "source":["agent-ix","monitor-root"],"checked_source":["agent-ix","monitor-root"],
         "package":"fixture","clause":"C",
@@ -83,7 +82,11 @@ fn staged_authority_matches_a_separate_direct_native_owner_call_in_complete_byte
         },
         order: filament_canonical::Limits::new(1048576),
     };
-    let mut ledger = NativeJoinBudget::new(100000000, 100000000).with_read_storage_limit(100000000);
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        &fsl_replay::Cancel::new(),
+    );
+    let storage = StorageBudget::new(StorageClass::Workspace, 100000000);
     let direct = fixture
         .root
         .admit_authority(
@@ -96,14 +99,11 @@ fn staged_authority_matches_a_separate_direct_native_owner_call_in_complete_byte
             },
             Some(progress),
             caps,
-            &mut ledger,
-            NativeJoinLocus {
-                source: NativeJoinLocusSource::ReachedRow(37),
-                form: "fsl_authority_selection",
-            },
+            &bounds,
+            &storage,
         )
         .unwrap();
-    let expected = super::super::runtime_authority_observation::observe(&Ok(direct), &ledger)
+    let expected = super::super::runtime_authority_observation::observe(&Ok(direct))
         .unwrap_or_else(|failure| {
             panic!(
                 "fixture ingress: {}",
@@ -143,7 +143,7 @@ fn staged_authority_matches_a_separate_direct_native_owner_call_in_complete_byte
         &expected,
         compilation,
         &fsl_replay::Cancel::new(),
-        |execution, native, _budget| {
+        |execution, native, _storage| {
             let native = native.expect("the actual native authority result is alive");
             let admitted = native
                 .as_ref()
@@ -203,9 +203,9 @@ fn staged_authority_matches_a_separate_direct_native_owner_call_in_complete_byte
         &Expected::Value { value },
         compilation,
         &fsl_replay::Cancel::new(),
-        |execution, native, budget| {
+        |execution, native, storage| {
             assert!(native.is_none());
-            assert!(budget.is_some());
+            assert!(storage.is_some());
             execution
         },
     )

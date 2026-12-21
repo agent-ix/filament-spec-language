@@ -139,19 +139,15 @@ fn check_component_labels(
     selected_source: &Identity,
     clock: &clock::Selection,
 ) -> Result<(), ProgressSelectionRefusalCode> {
-    let mut budget = NativeJoinBudget::new(1_000_000, 1_000_000);
+    let root = crate::test_context::TestRoot::new();
+    let exec = root.exec();
+    let storage = StorageBudget::new(StorageClass::Workspace, 1_000_000);
     let result = check_time_source_labels(
         source,
         row,
         selected_source,
         clock,
-        &mut charge::Charge::new(
-            &mut budget,
-            filament_contract_model::NativeJoinLocus {
-                source: filament_contract_model::NativeJoinLocusSource::Package,
-                form: "fsl_authority_selection",
-            },
-        ),
+        &mut charge::Charge::new(exec.bounds(), &storage),
     );
     match result {
         Ok(()) => Ok(()),

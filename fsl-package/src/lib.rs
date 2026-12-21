@@ -301,7 +301,8 @@ pub use fsl_package_read::dependency_artifact::{AdmittedDependencyPackage, Depen
 pub use fsl_package_read::internal::package_admission::{
     admit_checked_package_with_catalog, admit_checked_package_with_evidence,
     checked_package_evidence, incomplete_limit, read_checked_package_with_extensions,
-    PackageAdmissionReaderFailure, PackageAdmissionRefusal,
+    read_checked_package_with_extensions_bounded, PackageAdmissionReaderFailure,
+    PackageAdmissionRefusal,
 };
 #[cfg(all(feature = "std", feature = "test-support"))]
 pub use fsl_package_read::internal::test_support::package_admission::{
