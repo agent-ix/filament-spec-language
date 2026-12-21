@@ -3,7 +3,7 @@
 
 use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
 use filament_eval::StorageLimits;
-use filament_exact::{Bounds, Cancel, ValueLimits};
+use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
 use fsl_eval::context::{EvalContext, StorageSettings};
 use fsl_eval::simulation::model::ReferenceBudget;
 use serde_json::Value;
@@ -18,10 +18,22 @@ pub(crate) const LOCUS: NativeJoinLocus = NativeJoinLocus {
 /// are no longer charged to it: they come from the evaluation context.
 pub(crate) fn original_budget(visits: u64) -> ReferenceBudget {
     (
-        Arc::new(Mutex::new(filament_contract_model::NativeJoinBudget::new(
-            visits,
-            u64::MAX,
-        ))),
+        Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+            &Bounds::new(
+                ValueLimits {
+                    integer_bits: u64::MAX,
+                    decimal_digits: u64::MAX,
+                    scale_expansion: u64::MAX,
+                    text_input_bytes: u64::MAX,
+                    text_scalars: u64::MAX,
+                    normalized_scalars: u64::MAX,
+                    unit_edges: u64::MAX,
+                    value_occurrences: visits,
+                },
+                Cancel::new(),
+            ),
+            &StorageBudget::new(StorageClass::Builder, u64::MAX),
+        )),
         filament_semantic_value::identity_limits::IdentityLimits {
             input_bytes: 1_000_000,
         },
