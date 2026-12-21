@@ -237,26 +237,38 @@ fn a_timed_request_selecting_the_flag_still_refuses_a_closure_step() {
             &bounds,
             &storage,
         )
-        .unwrap_or_else(|stop| std::panic::panic_any(stop));
+        .unwrap_or_else(|stop| {
+            eprintln!("envelope node identity fixture copy stopped: {stop:?}");
+            std::panic::panic_any(stop)
+        });
         let occurrence_node = fsl_foundation::node_wire::node_key_from_view(
             node.identity().view(),
             &bounds,
             &storage,
         )
-        .unwrap_or_else(|stop| std::panic::panic_any(stop));
+        .unwrap_or_else(|stop| {
+            eprintln!("occurrence node identity fixture copy stopped: {stop:?}");
+            std::panic::panic_any(stop)
+        });
         let role = filament_exact::Role::construct(
             node.claim().role().as_str().to_owned(),
             &bounds,
             &storage,
         )
-        .unwrap_or_else(|stop| std::panic::panic_any(stop));
+        .unwrap_or_else(|stop| {
+            eprintln!("fixture claim role construction stopped: {stop:?}");
+            std::panic::panic_any(stop)
+        });
         let origin = filament_exact::Origin::construct(
             role,
             node.claim().ordinal(),
             &bounds,
             &storage,
         )
-        .unwrap_or_else(|stop| std::panic::panic_any(stop));
+        .unwrap_or_else(|stop| {
+            eprintln!("fixture claim origin construction stopped: {stop:?}");
+            std::panic::panic_any(stop)
+        });
         let refused = crate::model_intake_support::replay_model_trace(
             crate::model_settle_support::request(
                 &world.package,
