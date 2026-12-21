@@ -426,7 +426,7 @@ impl<'a> CanonicalExpression<'a> {
         };
         let mut pending = vec![Step::Enter(self.root, root_env)];
         while let Some(step) = pending.pop() {
-            self.bounds.poll()?;
+            bounds.poll()?;
             match step {
                 Step::Enter(index, env) => {
                     let key = (index, env);
@@ -436,7 +436,7 @@ impl<'a> CanonicalExpression<'a> {
                     let plan = printer.plan(index, env)?;
                     pending.push(Step::Exit(index, env));
                     for (child, child_env) in plan.iter().rev() {
-                        self.bounds.poll()?;
+                        bounds.poll()?;
                         pending.push(Step::Enter(*child, *child_env));
                     }
                     printer.plans.insert(key, plan);
