@@ -78,6 +78,7 @@ impl ClockConstraintOrder {
     ) -> Result<Ordering, Stop> {
         let exact = Exact::new(bounds, storage);
         for (left, right) in self.path.iter().zip(&other.path) {
+            bounds.poll()?;
             let order = step_order(left, right, exact)?;
             if order.is_ne() {
                 return Ok(order);
@@ -103,8 +104,10 @@ pub fn sort_clock_constraints<T: Ord>(
     storage: &StorageBudget,
 ) -> Result<(), Stop> {
     for next in 1..items.len() {
+        bounds.poll()?;
         let (mut low, mut high) = (0, next);
         while low < high {
+            bounds.poll()?;
             let middle = low + (high - low) / 2;
             let order = items[next]
                 .0
@@ -116,7 +119,12 @@ pub fn sort_clock_constraints<T: Ord>(
                 low = middle + 1;
             }
         }
-        items[low..=next].rotate_right(1);
+        let mut at = next;
+        while at > low {
+            bounds.poll()?;
+            items.swap(at - 1, at);
+            at -= 1;
+        }
     }
     Ok(())
 }
