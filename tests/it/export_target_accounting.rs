@@ -309,7 +309,7 @@ fn package_route(directory: &Path, path: &Path) -> (PathBuf, Value) {
     body.insert(
         "handoff".to_owned(),
         json!({"directory": "handoff", "package_name": "test:w21:unit.native",
-            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}),
+            "native_join": {"storage": 1_u64 << 24}}),
     );
     let compile_path = directory.join("compile.json");
     std::fs::write(&compile_path, compile.to_string()).unwrap();
