@@ -141,7 +141,8 @@ pub(crate) fn outcome_view<'a>(
             (Some(fsl_replay::OutcomeLocus::Occurrence { occurrence }), None) => {
                 return Err(StageFailure::Refused(InspectCause::SourceCorrespondence {
                     selector: occurrence.clone(),
-                }));
+                })
+                .into());
             }
             (Some(fsl_replay::OutcomeLocus::Artifact { .. }), None)
             | (Some(fsl_replay::OutcomeLocus::Located { .. }), None)
