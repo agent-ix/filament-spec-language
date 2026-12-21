@@ -1305,8 +1305,7 @@ fn a_model_walk_without_operations_has_the_same_no_successor_trace_with_a_memo()
         assert_eq!(replayed.findings.len(), ordinary.findings.len());
         let mut owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: 1_000_000,
-                output_bytes: 1_000_000,
+                projected_nodes: 1_000_000,
             },
         );
         for (actual, expected) in replayed.findings.iter().zip(&ordinary.findings) {
@@ -1974,8 +1973,8 @@ fn the_package_route_rebuilds_the_probabilistic_model_of_the_emitted_package() {
     )
     .expect("the package emits and its bytes are admitted");
     let admitted = read.admitted();
-    let mut rows_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-    let rows = fsl_package::identity_rows(read.emission(), admitted, &mut rows_budget)
+    let (bounds, storage) = crate::test_support::context();
+    let rows = fsl_package::identity_rows(read.emission(), admitted, &bounds, &storage)
         .expect("the identity rows join the package");
     let mut join_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
     let bare = fsl_package::BarePackage::new(admitted)
@@ -1987,7 +1986,6 @@ fn the_package_route_rebuilds_the_probabilistic_model_of_the_emitted_package() {
             &mut join_budget,
         )
         .expect("the bytes view admits its supply");
-    let (bounds, storage) = crate::test_support::context();
     let input = crate::simulation::model::PackageModelInput::of_bounded(
         &bare,
         world.packages(),
@@ -2078,12 +2076,11 @@ fn with_bare_witnesses<T>(
     )
     .expect("the package emits and its bytes are admitted");
     let admitted = read.admitted();
-    let mut rows_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-    let rows = fsl_package::identity_rows(read.emission(), admitted, &mut rows_budget)
+    let (bounds, storage) = crate::test_support::context();
+    let rows = fsl_package::identity_rows(read.emission(), admitted, &bounds, &storage)
         .expect("the identity rows join the package");
     let equality = matches!(equality_supply, EqualitySupply::Emitted).then(|| {
-        let mut equality_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-        fsl_package::equality_witness(read.emission(), admitted, &mut equality_budget)
+        fsl_package::equality_witness(read.emission(), admitted, &bounds, &storage)
             .expect("the emitted equality witness joins the package")
     });
     let mut join_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
@@ -2106,7 +2103,6 @@ fn through_the_wire<T>(
     use_input: impl FnOnce(crate::simulation::model::ModelCheckInput<'_>) -> T,
 ) -> T {
     with_bare(world, |bare| {
-        let (bounds, storage) = crate::test_support::context();
         let input = crate::simulation::model::PackageModelInput::of_bounded(
             bare,
             world.packages(),
