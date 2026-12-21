@@ -232,7 +232,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, '_, N> {
             }
             for (_, mass, _) in &mut conditioned {
                 *mass = self
-                    .item
+                    .item()
                     .div(mass, &total)?
                     .ok_or_else(|| fault("conditioned-given-mass"))?;
             }

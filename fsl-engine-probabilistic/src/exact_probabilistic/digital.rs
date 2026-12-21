@@ -20,6 +20,7 @@ use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::UnaryTemporal;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
 use filament_checked::model::probabilistic::Bound;
@@ -820,7 +821,7 @@ enum SourceOp {
 
 impl ShapeSource<'_, '_, '_> {
     fn window(&self, bounds: &Bounds) -> Result<residual::Window, SourceFault> {
-        let end = |value: &Q| units(&self.item(), value, self.scale)?.ok_or(SourceFault::Unscaled);
+        let end = |value: &Q| units(self.item, value, self.scale)?.ok_or(SourceFault::Unscaled);
         Ok(residual::Window {
             lower: end(&bounds.lower)?,
             lower_closed: bounds.lower_closed,
@@ -3247,8 +3248,8 @@ where
         &mut self,
         input: fsl_replay_base::probability_certificate::vocabulary::DigitalProductKeyInput,
         unit: &filament_exact::NodeKey,
-        true_sum: &Q,
-        total_sum: &Q,
+        true_sum: &Rational,
+        total_sum: &Rational,
         identity: IdentityLimits,
     ) -> Result<ProbabilityProductKey, ModelKeyError> {
         self.deref_mut()

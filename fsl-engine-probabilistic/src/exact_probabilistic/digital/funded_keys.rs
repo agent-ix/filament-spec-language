@@ -17,7 +17,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, '_, N> {
             return Err(fault("admitted-source-is-an-ordinary-dense-source").into());
         }
         let admission = self
-            .caller_admission
+            .caller_admission()
             .as_ref()
             .ok_or_else(|| fault("source-caller-admission-exists"))?;
         let dimensions = self.caps.len().saturating_add(1);
@@ -385,24 +385,27 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, '_, N> {
                 self.poll()?;
                 let scale = self.item().from_integer(&Integer::from(self.base_scale))?;
                 let true_sum = self
-                    .item
+                    .item()
                     .div(weighted, &scale)?
                     .ok_or_else(|| fault("certificate-scale-is-positive"))?;
                 let total_sum = self
-                    .item
+                    .item()
                     .div(total, &scale)?
                     .ok_or_else(|| fault("certificate-scale-is-positive"))?;
-                let mut admission = self.operations.admission(&self.item());
-                let result = admission.digital_key_with_delay(
-                    input,
-                    self.timed.source().unit_node(),
-                    &true_sum,
-                    &total_sum,
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
-                )
-                .and_then(|key| self.certificate_metadata_with_budget(key, state, binding_index, pending, &mut admission))
-                .map_err(|error| ProductRefusal::Document(Box::new(admission.refusal(error))));
-                return result.map_err(Halt::from);
+                let unit = self.timed.source().unit_node();
+                self.ensure_funded()?;
+                let key = self.with_key_budget(|admission| {
+                    admission
+                        .digital_key_with_delay(
+                            input,
+                            unit,
+                            &true_sum,
+                            &total_sum,
+                            IdentityLimits::default(),
+                        )
+                        .map_err(KeyFailure::from)
+                })?;
+                return self.certificate_metadata(key, state, binding_index, pending);
             }
             super::super::product_key::digital(input)
         } else {
@@ -445,10 +448,16 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, '_, N> {
         if pending.is_none() && state.activation.is_none() {
             return Ok(key);
         }
-        self.with_key_budget(|budget| {
-            self.certificate_metadata_with_budget(key, state, binding, pending, budget)
-                .map_err(KeyFailure::from)
-        })
+        self.ensure_funded()?;
+        let admission = self
+            .caller_admission()
+            .cloned()
+            .ok_or_else(|| fault("key-caller-admission-exists"))?;
+        let mut admission = admission.borrow_mut();
+        self.certificate_metadata_with_budget(key, state, binding, pending, &mut *admission)
+            .map_err(|error| {
+                admission_error(key_refusal(&mut *admission, KeyFailure::from(error)))
+            })
     }
 
     /// Borrow the original key caller and retain its spent storage on failure.
@@ -457,16 +466,14 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, '_, N> {
         &mut self,
         apply: impl FnOnce(&mut dyn ProbabilityFunding<'_>) -> Result<T, KeyFailure>,
     ) -> Step<T> {
-        if let Some(admission) = self.caller_admission() {
-            let mut admission = admission.borrow_mut();
-            return apply(&mut *admission)
-                .map_err(|failure| admission_error(key_refusal(&mut *admission, failure)));
-        }
-        let mut admission = self.operations.admission(&self.item());
-        let result = apply(&mut admission).map_err(|failure| {
-            ProductRefusal::Document(Box::new(key_refusal(&mut admission, failure)))
-        });
-        result.map_err(Halt::from)
+        self.ensure_funded()?;
+        let admission = self
+            .caller_admission()
+            .cloned()
+            .ok_or_else(|| fault("key-caller-admission-exists"))?;
+        let mut admission = admission.borrow_mut();
+        apply(&mut *admission)
+            .map_err(|failure| admission_error(key_refusal(&mut *admission, failure)))
     }
 
     /// The metadata operations share their caller with the native base-key encoder.
