@@ -18,6 +18,7 @@ fn with_protocol(
         &[u8],
     ),
 ) {
+    let fixture = FixtureContext::new();
     let documents = crate::litmus::Documents::new();
     let checked = crate::litmus::package_called(
         "analyze-unit",
