@@ -60,12 +60,10 @@ fn checked_source(digital: bool) -> (fsl_replay::spine::CheckedUnit, progress::C
         limits.source,
         &cancel,
     )
-    .map_err(|_| "parse")
-    .unwrap()
+    .unwrap_or_else(|error| panic!("parse fixture source: {error:?}"))
     .into_value();
     let admitted = select(&parsed, &packages, limits.model, context.bounds(), context.builder())
-        .map_err(|_| "model admission")
-        .unwrap()
+        .unwrap_or_else(|error| panic!("admit fixture model: {error:?}"))
         .into_value();
     let unit = check(
         &parsed,
@@ -78,8 +76,7 @@ fn checked_source(digital: bool) -> (fsl_replay::spine::CheckedUnit, progress::C
             context.builder(),
         ),
     )
-    .map_err(|_| "check")
-    .unwrap()
+    .unwrap_or_else(|error| panic!("check fixture unit: {error:?}"))
     .into_value();
     assert_eq!(unit.package().checker_record().time_sources().len(), 1);
     let clause = &unit.package().checker_record().checked().temporal_clauses()[0];

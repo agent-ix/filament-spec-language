@@ -2,14 +2,14 @@
 //! FR-248's settlement of EN-7's outcome: the checker's recomputation gates
 //! every claimed verdict, and an owned stop is retained without copying.
 
-use super::{settle_analyzed, stopped_outcome, ClosedFormRetentionError};
+use super::stopped_outcome;
 use crate::schedule_source::{
     checked_schedule, claim_key, claim_source, package_of, taskset_source, HEADER,
 };
 use filament_checked::model::task::{Arrival, Criticality, SchedulingPolicy, Wcet};
 use filament_exact::{Cancel, CancelCause, Rational};
 use filament_semantic_value::catalog::Category;
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_replay::{
     CertificateRefusal, Certification, CheckedSchedule, ClosedFormCheck, ClosedFormDisagreement,
     ClosedFormEvidence, ClosedFormOutcome, ClosedFormScheduleClaim, ClosedFormTask, ExactRational,
@@ -75,11 +75,26 @@ fn unexpected_terminal_retention_message_omits_debug_payload() {
     );
 }
 
-fn owner(bytes: u64) -> OutputAdmission {
+fn output_owner() -> OutputAdmission {
     OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 1024,
-        output_bytes: bytes,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
     })
+}
+
+fn with_storage<T>(bytes: u64, run: impl FnOnce(&fsl_eval::context::EvalContext<'_>) -> T) -> T {
+    let cancel = Cancel::new();
+    let bounds = fsl_replay_spine::route::route_bounds(
+        crate::test_context::value_limits(),
+        &cancel,
+    );
+    let exec = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits {
+            pending_bytes: bytes,
+            builder_bytes: bytes,
+        },
+    );
+    run(&exec)
 }
 
 fn dynamic_stop() -> ClosedFormOutcome {
@@ -116,25 +131,22 @@ fn evidence(last: i64) -> ClosedFormOutcome {
 #[test]
 #[trace("FSpec-FR-331-AC-87")]
 fn retaining_denial_returns_original_native_cause() {
-    let original = dynamic_stop();
-    let identity = lower(original.stopped_cause().unwrap()) as *const ExactRational;
-    let mut output = owner(0);
-    let ClosedFormRetentionError::OutputAdmission {
-        original: returned,
-        failure,
-    } = settle_analyzed(&schedule(), original, &mut output, &Cancel::new())
-        .expect_err("retention must precede source allocation")
-    else {
-        panic!("the configured output limit must refuse retention")
+    let ClosedFormOutcome::Stopped(cause) = dynamic_stop() else {
+        unreachable!()
     };
-    assert!(std::ptr::eq(
-        lower(returned.stopped_cause().unwrap()),
-        identity
-    ));
-    assert!(
-        matches!(failure, OutputAdmissionFailure::OutputBytes { limit: 0, consumed: 0, requested } if requested > 0)
-    );
-    assert_eq!(output.output_bytes(), 0);
+    let identity = lower(&cause) as *const ExactRational;
+    with_storage(0, |exec| {
+        let Err((returned, stop)) = TerminalValue::Incomplete(cause)
+            .try_split_for_retention(exec.bounds(), exec.builder())
+        else {
+            panic!("the configured builder bound must refuse retention")
+        };
+        let TerminalValue::Incomplete(returned) = returned else {
+            panic!("the original cause remains owned after refusal")
+        };
+        assert!(std::ptr::eq(lower(&returned), identity));
+        assert_eq!(stop.cause, fsl_foundation::stop_record::StopCause::StorageLimit);
+    });
 }
 
 #[test]
@@ -149,66 +161,49 @@ fn non_incomplete_retention_terminal_is_returned_as_typed_error() {
 #[test]
 #[trace("FSpec-FR-331-AC-87")]
 fn retaining_shares_one_original_cause_and_reuses_owner() {
-    let original = dynamic_stop();
-    let identity = lower(original.stopped_cause().unwrap()) as *const ExactRational;
-    let mut output = owner(65536);
-    let schedule = schedule();
-    let root = crate::test_context::TestRoot::new();
-    let exec = root.exec();
-    let (terminal, native) =
-        settle_analyzed(&schedule, original, &mut output, &Cancel::new()).unwrap();
-    let used = output.output_bytes();
-    assert!(used > 0);
-    let (
-        TerminalValue::IncompleteShared(terminal_cause),
-        ClosedFormOutcome::StoppedShared(native_cause),
-    ) = (&terminal, &native)
-    else {
-        panic!("one shared cause, not a shared whole outcome")
+    let ClosedFormOutcome::Stopped(cause) = dynamic_stop() else {
+        unreachable!()
     };
-    assert!(std::sync::Arc::ptr_eq(terminal_cause, native_cause));
-    assert!(std::ptr::eq(lower(native_cause), identity));
-    assert_eq!(
-        schedule.recompute(&native, &exec),
-        ClosedFormCheck::Agrees
-    );
-    let (second, native) = settle_analyzed(&schedule, native, &mut output, &Cancel::new()).unwrap();
-    assert_eq!(output.output_bytes(), used);
-    assert!(std::ptr::eq(
-        second.incomplete_cause().unwrap(),
-        terminal.incomplete_cause().unwrap()
-    ));
-    drop(terminal);
-    let moved = match schedule.settle(native, &exec) {
-        Ok(settlement) => settlement.into_parts().0,
-        Err(stop) => std::panic::panic_any(stop),
-    };
-    assert!(std::ptr::eq(
-        lower(moved.incomplete_cause().unwrap()),
-        identity
-    ));
+    let identity = lower(&cause) as *const ExactRational;
+    with_storage(65_536, |exec| {
+        let (terminal, native) = TerminalValue::Incomplete(cause)
+            .try_split_for_retention(exec.bounds(), exec.builder())
+            .expect("bounded builder storage admits retention");
+        let (
+            TerminalValue::IncompleteShared(terminal_cause),
+            TerminalValue::IncompleteShared(native_cause),
+        ) = (&terminal, &native)
+        else {
+            panic!("one shared cause, not a shared whole outcome")
+        };
+        assert!(std::sync::Arc::ptr_eq(terminal_cause, native_cause));
+        assert!(std::ptr::eq(lower(native_cause), identity));
+        let second = native
+            .try_split_for_retention(exec.bounds(), exec.builder())
+            .expect("sharing the retained cause needs no new storage")
+            .0;
+        assert!(std::ptr::eq(
+            second.incomplete_cause().unwrap(),
+            terminal.incomplete_cause().unwrap()
+        ));
+        drop(terminal);
+        assert!(std::ptr::eq(
+            lower(second.incomplete_cause().unwrap()),
+            identity
+        ));
+    });
 }
 
 #[test]
 #[trace("FSpec-FR-331-AC-87")]
 fn retaining_fixed_stops_stay_inline_without_storage() {
-    let mut output = owner(0);
-    let (terminal, native) = settle_analyzed(
-        &schedule(),
-        ClosedFormOutcome::Stopped(IncompleteCause::TimedOut),
-        &mut output,
-        &Cancel::new(),
-    )
-    .unwrap();
-    assert!(matches!(
-        terminal,
-        TerminalValue::Incomplete(IncompleteCause::TimedOut)
-    ));
-    assert!(matches!(
-        native,
-        ClosedFormOutcome::Stopped(IncompleteCause::TimedOut)
-    ));
-    assert_eq!(output.output_bytes(), 0);
+    with_storage(0, |exec| {
+        let (terminal, retained) = TerminalValue::Incomplete(IncompleteCause::TimedOut)
+            .try_split_for_retention(exec.bounds(), exec.builder())
+            .expect("an inline stop needs no retained storage");
+        assert!(matches!(terminal, TerminalValue::Incomplete(IncompleteCause::TimedOut)));
+        assert!(matches!(retained, TerminalValue::Incomplete(IncompleteCause::TimedOut)));
+    });
 }
 
 #[test]
@@ -220,9 +215,12 @@ fn agreeing_schedulable_settles_certified_and_keeps_its_evidence() {
         unreachable!()
     };
     let points_identity = points.as_ptr();
-    let mut output = owner(0);
-    let (terminal, native) =
-        settle_analyzed(&schedule, original, &mut output, &Cancel::new()).unwrap();
+    let root = crate::test_context::TestRoot::new();
+    let exec = root.exec();
+    let (terminal, native, _) = schedule
+        .settle(original, &exec)
+        .expect("the schedule checker agrees")
+        .into_parts();
     assert!(matches!(
         terminal,
         TerminalValue::Proved {
@@ -234,7 +232,6 @@ fn agreeing_schedulable_settles_certified_and_keeps_its_evidence() {
         panic!("the complete original evidence stays native")
     };
     assert_eq!(points.as_ptr(), points_identity);
-    assert_eq!(output.output_bytes(), 0);
 }
 
 #[test]
@@ -243,13 +240,14 @@ fn tampered_schedulable_settles_inconclusive_replay_parity() {
     let schedule = schedule();
     let root = crate::test_context::TestRoot::new();
     let exec = root.exec();
-    let mut output = owner(0);
     let expected = match schedule.settle(evidence(1), &exec) {
         Ok(settlement) => settlement.into_parts().0,
         Err(stop) => std::panic::panic_any(stop),
     };
-    let (terminal, _) =
-        settle_analyzed(&schedule, evidence(1), &mut output, &Cancel::new()).unwrap();
+    let (terminal, _, _) = schedule
+        .settle(evidence(1), &exec)
+        .expect("replay parity settles under the same checked schedule")
+        .into_parts();
     assert!(matches!(
         terminal.native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
@@ -263,12 +261,12 @@ fn pre_tripped_cancel_settles_incomplete_cancelled() {
     let schedule = schedule();
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
-    let mut output = owner(0);
-    let (terminal, _) = settle_analyzed(&schedule, evidence(2), &mut output, &cancel).unwrap();
-    assert!(matches!(
-        terminal.native_value(),
-        TerminalValue::Incomplete(IncompleteCause::Cancelled { .. })
-    ));
+    let root = crate::test_context::TestRoot::with_cancel(&cancel);
+    let exec = root.exec();
+    let stop = schedule
+        .settle(evidence(2), &exec)
+        .expect_err("the pre-tripped route must propagate its Stop");
+    assert_eq!(stop.cause, fsl_foundation::stop_record::StopCause::Cancelled);
 }
 
 fn pair_task(name: &str, wcet: i64, period: i64, priority: u64) -> ClosedFormTask {
@@ -462,7 +460,7 @@ fn closed_form_terminal_keeps_native_miss_and_binds_the_original_claim() {
     let miss = claim_key(&package, "PairFp");
     let root = crate::test_context::TestRoot::new();
     let exec = root.exec();
-    let mut output = owner(1 << 20);
+    let storage = exec.builder();
     for (claim, subject, expected) in [(&ok, pair(3), Category::Success), (&miss, pair(4), Category::Violation)] {
         let checked = match CheckedSchedule::from_checked(&package, claim, &exec) {
             Ok(Ok(schedule)) => schedule,
@@ -475,7 +473,7 @@ fn closed_form_terminal_keeps_native_miss_and_binds_the_original_claim() {
         };
         let (record, outcome) = closed_form_terminal(
             fsl_foundation::RequestIndex::new(0), fsl_foundation::BackendId::new("en-7"),
-            claim, settlement, &mut output,
+            claim, settlement, exec.bounds(), storage,
         ).unwrap();
         assert_eq!(record.value().category(), expected);
         assert_eq!(matches!(outcome, ClosedFormOutcome::Miss(_)), expected == Category::Violation);
@@ -489,17 +487,15 @@ fn closed_form_terminal_keeps_native_miss_and_binds_the_original_claim() {
         Ok(settlement) => settlement,
         Err(stop) => std::panic::panic_any(stop),
     };
-    let prefix = (output.work_units(), output.output_bytes());
     let error = closed_form_terminal(
         fsl_foundation::RequestIndex::new(0), fsl_foundation::BackendId::new("en-7"),
-        &ok, settlement, &mut output,
+        &ok, settlement, exec.bounds(), storage,
     ).unwrap_err();
     let ClosedFormTerminalRefusal::ForeignClaim(original) = error else {
         panic!("a foreign checked occurrence refuses before retention");
     };
     assert_eq!(original.claim(), &miss);
     assert!(matches!(original.value(), TerminalValue::Refuted));
-    assert_eq!((output.work_units(), output.output_bytes()), prefix);
 }
 
 /// FR-248-AC-5: a claim occurrence the package does not hold is refused as
@@ -537,7 +533,7 @@ fn an_occurrence_the_package_lacks_is_unresolved_and_its_item_fails() {
         1_000,
         crate::analyze::AnalyzeLimits::published(crate::analyze::DeadlineSupply::Unbounded),
     );
-    let mut owner = owner(1 << 20);
+    let mut owner = output_owner();
     let cancel = Cancel::new();
     let root = crate::test_context::TestRoot::with_cancel(&cancel);
     let exec = root.exec();
