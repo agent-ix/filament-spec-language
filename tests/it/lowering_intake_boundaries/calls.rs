@@ -110,7 +110,7 @@ fn malformed_and_unknown_function_selections_are_typed_call_refusals() {
 
 #[test]
 #[trace("FR-100-AC-6", "FR-100-AC-7")]
-fn a_named_boolean_call_completes_with_its_value() {
+fn a_named_boolean_call_completes_under_bounded_execution() {
     let arguments = || {
         vec![CallArgument {
             parameter: "flag".to_owned(),

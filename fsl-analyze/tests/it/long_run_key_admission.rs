@@ -64,12 +64,13 @@ fn reward_admission_preserves_the_identity_limit_separate_from_document_limits()
     )
     .unwrap();
     let root = TestRoot::new();
+    let item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(root.exec(), u64::MAX);
     admit_expected_reward_subject(
         &system,
         world.claim("Growth"),
         limits(),
         &Cancel::new(),
-        &mut root.exec(),
+        &item,
     )
     .unwrap();
     let error = admit_expected_reward_subject_with_identity(
@@ -77,7 +78,7 @@ fn reward_admission_preserves_the_identity_limit_separate_from_document_limits()
         world.claim("Growth"),
         limits(),
         &Cancel::new(),
-        &mut root.exec(),
+        &item,
         IdentityLimits { input_bytes: 0 },
     )
     .unwrap_err();

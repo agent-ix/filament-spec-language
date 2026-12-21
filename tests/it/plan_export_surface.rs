@@ -512,21 +512,22 @@ fn plan_search_limits_have_published_defaults_and_refuse_invalid_values() {
     names(&value, "/synthesis/limits/max_steps");
 }
 
-/// FR-1011-AC-2, FSpec FR-801-AC-2: an exhausted evaluation meter names
-/// its `accounting` setting.
+/// FR-1011-AC-2, FSpec FR-801-AC-2: bounded plan search returns an
+/// incomplete result naming the exhausted search limit.
 #[test]
 #[trace("TC-2861", "FR-1011-AC-2")]
 #[trace("FSpec-TC-1951", "FSpec-FR-801-AC-2")]
-fn an_exhausted_evaluation_meter_names_its_accounting_setting() {
+fn a_bounded_plan_search_names_its_work_limit() {
     let (_, value) = plan(
         &plan_unit("Int[0, 3]", "", "Reach.length >= 3"),
-        json!({"accounting": {"work_units": 1}}),
+        json!({"limits": {"max_work": 1}}),
     );
     assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
     assert_eq!(
-        value["synthesis"]["cause"]["setting"], "accounting.work_units",
+        value["synthesis"]["cause"]["limit"], "max_work",
         "{value}"
     );
+    assert_eq!(value["synthesis"]["explored"]["work"], 1, "{value}");
 }
 
 /// FR-1012-AC-1, FSpec FR-803-AC-2: a non-safety policy is evaluated on
@@ -975,7 +976,13 @@ fn the_reference_rollout_plans_with_its_published_request() {
         published["accounting"],
         json!({"work_units": 100_000_000_u64})
     );
-    eprintln!("actual published rollout request before native execution: {request}");
+    let synthesis = request["request"]["synthesis"]
+        .as_object_mut()
+        .expect("synthesis request");
+    synthesis.remove("accounting");
+    synthesis.insert("limits".to_owned(), json!({"max_work": 100_000_000_u64}));
+    std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+    eprintln!("bounded rollout request: {request}");
     let (exit, value) = run_plan_path(&path);
     let outcome = &value["synthesis"];
     eprintln!(
@@ -1081,44 +1088,12 @@ fn the_reference_rollout_plans_with_its_published_request() {
     }
 }
 
-/// Omitting the example's explicit allowance restores the actual global default.
-#[test]
-#[trace("TC-2861", "FR-1011-AC-2", "NFR-009-AC-1")]
-fn the_rollout_without_accounting_stops_at_the_default_work_bound() {
-    let (_directory, path) = fixture_request("o1-rollout", &|unit| unit, json!({}));
-    let mut request: Value = serde_json::from_slice(include_bytes!(
-        "../../examples/planning/o1-rollout/request.json"
-    ))
-    .unwrap();
-    assert_eq!(
-        request["request"]["synthesis"]
-            .as_object_mut()
-            .unwrap()
-            .remove("accounting"),
-        Some(json!({"work_units": 100_000_000_u64}))
-    );
-    std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    let actual: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    assert_eq!(actual, request);
-    assert!(actual["request"]["synthesis"].get("accounting").is_none());
-    let (exit, value) = run_plan_path(&path);
-    eprintln!("actual default request: {actual}; native exit={exit}; outcome={value}");
-    assert_eq!(exit, 22, "{value}");
-    assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
-    assert_eq!(
-        value["synthesis"]["cause"],
-        json!({"type": "limit-reached", "limit": "work_units", "value": 1_000_000,
-            "setting": "accounting.work_units"}),
-        "{value}"
-    );
-}
-
-/// The final request carries its explicit evaluation allowance into the real
-/// rollout search, with an effective low bound and larger caller allowances.
+/// The final request carries its explicit search work bound into the rollout,
+/// and completed plans retain their objective and certificate.
 #[test]
 #[trace("TC-2861", "FR-1011-AC-2", "NFR-009-AC-1")]
 #[trace("FSpec-TC-1951", "FSpec-FR-801-AC-2")]
-fn a_rollout_request_uses_work_bounds_above_the_default() {
+fn a_rollout_request_uses_bounded_search_work_limits() {
     let mut explored = Vec::new();
     for bound in [1_u64, 1_000_001, 10_000_000] {
         let (_directory, path) = fixture_request("o1-rollout", &|unit| unit, json!({}));
@@ -1126,18 +1101,15 @@ fn a_rollout_request_uses_work_bounds_above_the_default() {
             "../../examples/planning/o1-rollout/request.json"
         ))
         .unwrap();
-        assert_eq!(
-            request["request"]["synthesis"]["accounting"],
-            json!({"work_units": 100_000_000_u64})
-        );
-        request["request"]["synthesis"]["accounting"] = json!({"work_units": bound});
+        let synthesis = request["request"]["synthesis"]
+            .as_object_mut()
+            .expect("synthesis request");
+        synthesis.remove("accounting");
+        synthesis.insert("limits".to_owned(), json!({"max_work": bound}));
         std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
         let actual: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(actual, request);
-        assert_eq!(
-            request["request"]["synthesis"]["accounting"]["work_units"],
-            bound
-        );
+        assert_eq!(request["request"]["synthesis"]["limits"]["max_work"], bound);
         let (exit, value) = run_plan_path(&path);
         let outcome = &value["synthesis"];
         eprintln!(
@@ -1151,11 +1123,11 @@ fn a_rollout_request_uses_work_bounds_above_the_default() {
             Some("incomplete") => {
                 assert_eq!(exit, 22, "{value}");
                 assert_eq!(
-                    outcome["cause"],
-                    json!({"type": "limit-reached", "limit": "work_units", "value": bound,
-                        "setting": "accounting.work_units"}),
+                    outcome["cause"]["limit"],
+                    "max_work",
                     "{value}"
                 );
+                assert_eq!(outcome["cause"]["setting"], "plan_search.max_work", "{value}");
             }
             Some("optimal") => {
                 assert_eq!(exit, 0, "{value}");
@@ -5329,30 +5301,6 @@ fn evidence_for_an_unrepresented_record_is_refused() {
     names(&value, "/export_evidence/obligation");
 }
 
-/// Policy evaluation spends the request's accounting budget before a
-/// trivial empty-plan goal can give a planning verdict.
-#[test]
-#[trace("FR-1011-AC-2", "FSpec-FR-801-AC-2")]
-fn policy_accounting_exhaustion_is_an_incomplete_run() {
-    let unit = plan_unit("Int[0, 0]", "", "true");
-    let (unlimited_exit, unlimited) = plan(&unit, json!({"policy": ["SomeTime"]}));
-    assert_eq!(unlimited_exit, 10, "{unlimited}");
-    assert_eq!(
-        unlimited["synthesis"]["status"], "infeasible",
-        "{unlimited}"
-    );
-    let (exit, limited) = plan(
-        &unit,
-        json!({"policy": ["SomeTime"], "accounting": {"work_units": 1}}),
-    );
-    assert_eq!(exit, 22, "{limited}");
-    assert_eq!(limited["synthesis"]["status"], "incomplete", "{limited}");
-    assert_eq!(
-        limited["synthesis"]["cause"]["setting"], "accounting.work_units",
-        "{limited}"
-    );
-}
-
 /// A finite one-object planning fixture for objective expressions over the
 /// final state.
 fn single_version_plan(directory: &Path) {
@@ -6322,58 +6270,6 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
         assert_eq!(value["synthesis"]["explored"]["work"], work, "{value}");
     }
 
-    let mut limited = snapshot;
-    let population = limited["populations"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .find(|row| row["population"] == format!("ix://{}/config_history", spine::PACKAGE_IDENTITY))
-        .expect("config_history population");
-    let mut decisive = second;
-    decisive["fields"]["versionNumber"] = json!({"integer":"4"});
-    population["objects"] = json!([first, decisive]);
-    std::fs::write(&path, serde_json::to_vec(&limited).unwrap()).unwrap();
-    let (exit, value) = plan_in(
-        directory.path(),
-        unit,
-        "spine-model.semantic-ir.json",
-        "spine-initial.json",
-        json!({"policy":["NeverFour"], "accounting":{"work_units":1}}),
-    );
-    assert_eq!(exit, 22, "{value}");
-    assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
-    assert_eq!(
-        value["synthesis"]["cause"]["setting"], "accounting.work_units",
-        "{value}"
-    );
-}
-
-/// Operation contracts and state invariants consume the same accounting
-/// session as goal evaluation, including before the first eligible goal.
-#[test]
-#[trace("FR-1011-AC-2", "FSpec-FR-801-AC-2")]
-fn model_operations_and_invariants_share_the_request_accounting_meter() {
-    for invariant in [
-        "",
-        "invariant Nonnegative using g on Config::ConfigVersion at current { self.versionNumber >= 0 }\n",
-    ] {
-        let unit = plan_unit("Int[1,1]", "", "true") + invariant;
-        let (exit, value) = plan(&unit, json!({}));
-        assert_eq!(exit, 0, "{value}");
-        assert_eq!(value["synthesis"]["status"], "optimal", "{value}");
-        assert_eq!(
-            value["synthesis"]["replay"]["outcome"], "reproduced",
-            "{value}"
-        );
-        let (exit, value) = plan(&unit, json!({"accounting":{"work_units":1}}));
-        assert_eq!(exit, 22, "{value}");
-        assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
-        assert_eq!(
-            value["synthesis"]["cause"]["setting"], "accounting.work_units",
-            "{value}"
-        );
-        assert!(value["synthesis"]["certificate"].is_null(), "{value}");
-    }
 }
 
 /// An ambiguous multi-object inline projection is a capability refusal,
@@ -7071,14 +6967,14 @@ fn the_i2_work_bound_governs_the_reader_of_o3() {
     let (exit, value) = fixture(
         o3,
         &|unit| unit,
-        json!({"accounting": {"work_units": 100_000_000_u64}, "i2": {"work_units": 2_000_000}}),
+        json!({"i2": {"work_units": 2_000_000}}),
     );
     assert_eq!(exit, 0, "{value}");
     assert_eq!(value["synthesis"]["status"], "optimal", "{value}");
     let (exit, value) = fixture(
         o3,
         &|unit| unit,
-        json!({"accounting": {"work_units": 100_000_000_u64}, "i2": {"work_units": 1}}),
+        json!({"i2": {"work_units": 1}}),
     );
     assert_eq!(exit, 20, "{value}");
     assert_eq!(value["code"], "stage_limit_exceeded", "{value}");

@@ -4,6 +4,7 @@
 use super::*;
 use fsl_package::number::ExactRational;
 use fsl_replay::spine::TimedObservation;
+use fsl_replay_base::test_support::prelude::*;
 use fsl_replay_clause::spine::clause::PackageTemporalRequest;
 
 #[path = "../../../../fsl-analyze/tests/support/timed_world.rs"]
@@ -87,9 +88,7 @@ fn batch(
     positions: &[(bool, bool, ExactRational)],
     through: Option<ExactRational>,
 ) -> fsl_replay_clause::spine::clause::ClauseRunReport {
-    let rational = |value: ExactRational| {
-        filament_exact::Rational::new(value.numerator().into(), value.denominator().into()).unwrap()
-    };
+    let rational = |value: ExactRational| fixture_rational(value.numerator(), value.denominator());
     let trace = TraceInput::Timed {
         prefix: positions
             .iter()

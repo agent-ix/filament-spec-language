@@ -474,7 +474,7 @@ fn counterexample_request(directory: &Path) -> PathBuf {
         .as_ref()
         .expect("declaration");
     let obligation = &wire.obligation_identity;
-    let graph = fsl_replay::WireGraph::read_package_bytes(wire.package.bytes()).unwrap();
+    let graph = crate::read_wire_graph(wire.package.bytes());
     let package: Value = serde_json::from_slice(wire.package.bytes()).unwrap();
     let [(_, _, unit)] = wire.byte_provision.as_slice() else {
         panic!("one source")

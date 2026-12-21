@@ -1638,6 +1638,7 @@ pub(crate) fn unbounded_extent_wire<'a>(
 fn proof_bound_wire(
     graph: &WireGraph,
     bound: &ProofBound,
+    text: fsl_foundation::identity_text::WireLimits<'_>,
 ) -> Result<serde_json::Value, serde_json::Error> {
     use serde::ser::Error as _;
     let finite = match bound.bound() {
@@ -1646,8 +1647,12 @@ fn proof_bound_wire(
         }
         FiniteBound::IntegerRange(interval) => serde_json::json!({
             "type": "integer-range",
-            "lower": interval.lower().to_string(),
-            "upper": interval.upper().to_string(),
+            "lower": text
+                .integer_text(interval.lower())
+                .map_err(|stop| serde_json::Error::custom(format!("{stop:?}")))?,
+            "upper": text
+                .integer_text(interval.upper())
+                .map_err(|stop| serde_json::Error::custom(format!("{stop:?}")))?,
         }),
         FiniteBound::Depth { maximum } => {
             serde_json::json!({"type": "depth", "maximum": maximum.get()})
@@ -1680,6 +1685,24 @@ fn request_item_wire(
     cancel: &Cancel,
 ) -> Result<serde_json::Value, serde_json::Error> {
     use serde::ser::Error as _;
+    let bounds = filament_exact::Bounds::new(
+        filament_exact::ValueLimits {
+            integer_bits: identity.input_bytes.saturating_mul(4),
+            decimal_digits: identity.input_bytes,
+            scale_expansion: identity.input_bytes,
+            text_input_bytes: identity.input_bytes,
+            text_scalars: identity.input_bytes,
+            normalized_scalars: identity.input_bytes,
+            unit_edges: identity.input_bytes,
+            value_occurrences: identity.input_bytes,
+        },
+        cancel.clone(),
+    );
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        identity.input_bytes,
+    );
+    let text = fsl_foundation::identity_text::WireLimits::new(&bounds, &storage);
     let origin = item.occurrence().origin();
     let extent = match item.extent() {
         ExtentClassification::Bounded => serde_json::json!({
@@ -1687,7 +1710,7 @@ fn request_item_wire(
             "bounds": item
                 .proof_bounds()
                 .iter()
-                .map(|bound| proof_bound_wire(graph, bound))
+                .map(|bound| proof_bound_wire(graph, bound, text))
                 .collect::<Result<Vec<_>, _>>()?,
         }),
         ExtentClassification::Unbounded {
@@ -1758,7 +1781,7 @@ fn request_item_wire(
 
 /// What a provider reports for one item. Only `Refuted` carries evidence,
 /// and FSL replays it before it counts (FR-281 "External provider arm").
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum ProviderVerdict {
     /// The provider established that the claim holds for every assignment.
     Proved,
@@ -2482,7 +2505,7 @@ impl ProviderSelection<'_> {
         match self {
             Self::Composition(_, _) => false,
             Self::Value(selection, _) => selection.is_err(),
-            Self::Contract(selection, _) => selection.is_err(),
+            Self::Contract(selection, _, _) => selection.is_err(),
         }
     }
 
@@ -2490,8 +2513,8 @@ impl ProviderSelection<'_> {
         match self {
             Self::Composition(target, _) => Some(ProviderTarget::Composition(target)),
             Self::Value(Ok(target), _) => Some(ProviderTarget::Value(target)),
-            Self::Contract(Ok(request), _) => Some(ProviderTarget::Contract(&request.claim)),
-            Self::Value(Err(_), _) | Self::Contract(Err(_), _) => None,
+            Self::Contract(Ok(request), _, _) => Some(ProviderTarget::Contract(&request.claim)),
+            Self::Value(Err(_), _) | Self::Contract(Err(_), _, _) => None,
         }
     }
 }

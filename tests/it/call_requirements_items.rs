@@ -1276,11 +1276,6 @@ fn nested_predicate_query_preserves_nested_output_on_the_spine() {
     assert_eq!(format!("{input:?}"), original_input);
 }
 
-#[test]
-#[ignore = "QSL-4939: paid-work and result-retention ledger boundary injection was removed from bounded execution"]
-// QSL-4939: this test's only removed assertions injected work/result denials.
-fn nested_predicate_query_paid_work_and_result_boundaries_are_removed() {}
-
 /// TC-1308 row 14: call admission rejects wrong element kinds before query
 /// execution, while maximum-length and nested sequences retain duplicates
 /// and occurrence order.

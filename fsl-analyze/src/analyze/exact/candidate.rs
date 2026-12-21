@@ -2,7 +2,6 @@
 //! Cumulative candidate identity admission shared by quantitative proof profiles.
 
 use super::*;
-use crate::exact_probabilistic::route::ProbabilityFunding;
 use crate::exact_probabilistic::{action_steps, policy_action, ProbStateId};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::TransitionCause;
@@ -434,30 +433,31 @@ pub(super) fn rational_bytes(value: &Rational) -> usize {
 }
 
 /// The retained-storage account of one candidate document. It holds no
-/// context: every charge runs under the route context its caller passes, so
-/// the route can keep evaluating while the account is open.
-pub(super) struct CandidateBudget<'a> {
+/// context: every charge runs under the route context retained by its item,
+/// so the route can keep evaluating while the account is open.
+pub(super) struct CandidateBudget<'item, 'exec> {
     pub(super) retained: u64,
     storage_bound: u64,
     pub(super) identity: IdentityLimits,
-    pub(super) cancel: &'a Cancel,
+    item: &'item ItemExec<'exec>,
+    admission: NativeProbabilityAdmission<'item, 'exec>,
 }
-impl<'a> CandidateBudget<'a> {
+impl<'item, 'exec> CandidateBudget<'item, 'exec> {
     #[implements("FR-203-AC-29")]
-    pub(super) fn new(limits: ProbabilityDocumentLimits, cancel: &'a Cancel) -> Self {
+    pub(super) fn new(limits: ProbabilityDocumentLimits, item: &'item ItemExec<'exec>) -> Self {
         Self {
             retained: 0,
             storage_bound: limits.storage_bytes,
             identity: IdentityLimits::default(),
-            cancel,
+            item,
+            admission: NativeProbabilityAdmission::new(item),
         }
     }
-    pub(super) fn reserve(
-        &mut self,
-        exec: &EvalContext<'_>,
-        bytes: usize,
-    ) -> Result<(), ProbabilityDocumentError> {
-        self.poll(exec)?;
+    pub(super) fn admission(&mut self) -> &mut NativeProbabilityAdmission<'item, 'exec> {
+        &mut self.admission
+    }
+    pub(super) fn reserve(&mut self, bytes: usize) -> Result<(), ProbabilityDocumentError> {
+        self.poll()?;
         let bytes = u64::try_from(bytes).map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?;
         let actual = self
             .retained
@@ -470,40 +470,38 @@ impl<'a> CandidateBudget<'a> {
                 actual,
             });
         }
+        self.admission
+            .reserve(usize::try_from(bytes).map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?)
+            .map_err(|_| self.admission.denied())?;
         self.retained = actual;
         Ok(())
     }
     pub(super) fn key(
         &mut self,
-        exec: &EvalContext<'_>,
         binding: Option<&ObjectReference>,
         raw: &[u8],
     ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
-        let key = keys::model_state_key_with_budget(binding, raw, self.identity, exec)
-            .map_err(|error| key_refusal(exec, error))?;
+        let context = self.item.ctx();
+        let key = keys::model_state_key_with_budget(binding, raw, self.identity, &context)
+            .map_err(|error| key_refusal(&context, error))?;
         // The key is retained in the certificate rows: it counts against the
         // document's working storage like every other retained row byte.
-        self.reserve(exec, key.as_bytes().len())?;
+        self.reserve(key.as_bytes().len())?;
         Ok(key)
     }
     pub(super) fn retain_row(
         &mut self,
-        exec: &EvalContext<'_>,
         row: &ExactProbabilityValue,
     ) -> Result<(), ProbabilityDocumentError> {
         self.reserve(
-            exec,
             std::mem::size_of::<ExactProbabilityValue>()
                 .saturating_add(row.state.as_bytes().len())
                 .saturating_add(rational_bytes(&row.value)),
         )
     }
     /// Poll the route's cancellation and deadline between discrete steps.
-    pub(super) fn poll(&self, exec: &EvalContext<'_>) -> Result<(), ProbabilityDocumentError> {
-        if let Some(cause) = self.cancel.tripped() {
-            return Err(ProbabilityDocumentError::Cancelled(cause));
-        }
-        exec.poll().map_err(ProbabilityDocumentError::Stopped)
+    pub(super) fn poll(&self) -> Result<(), ProbabilityDocumentError> {
+        self.item.poll().map_err(ProbabilityDocumentError::Stopped)
     }
 }
 
@@ -512,14 +510,13 @@ pub(super) fn values(
     product: &ProbProduct,
     bindings: &[fsl_replay::ClaimBinding],
     values: &[ExtRational],
-    budget: &mut CandidateBudget<'_>,
+    budget: &mut CandidateBudget<'_, '_>,
     exec: &ItemExec<'_>,
 ) -> Result<ExactProbabilityCertificate, ProbabilityDocumentError> {
     if product.states.len() != values.len() {
         return Err(ProbabilityDocumentError::Malformed);
     }
     budget.reserve(
-        &exec.ctx(),
         values
             .len()
             .saturating_mul(std::mem::size_of::<ExactProbabilityValue>()),
@@ -530,9 +527,9 @@ pub(super) fn values(
             let ExtRational::Finite(value) = value else {
                 continue;
             };
-            budget.reserve(&exec.ctx(), rational_bytes(value))?;
+            budget.reserve(rational_bytes(value))?;
             rows.push(ExactProbabilityValue {
-                state: budget.key(&exec.ctx(), None, &state.model)?,
+                state: budget.key(None, &state.model)?,
                 value: super::arithmetic::owned_copy(exec, value).map_err(arithmetic_error)?,
             });
         }
@@ -572,15 +569,15 @@ pub(super) fn values(
                 let ExtRational::Finite(value) = value else {
                     continue;
                 };
-                budget.reserve(&exec.ctx(), rational_bytes(value))?;
+                budget.reserve(rational_bytes(value))?;
                 rows.push(ExactProbabilityValue {
-                    state: budget.key(&exec.ctx(), Some(&binding.reference), &state.model)?,
+                    state: budget.key(Some(&binding.reference), &state.model)?,
                     value: super::arithmetic::owned_copy(exec, value).map_err(arithmetic_error)?,
                 });
             }
         }
     }
-    sort(&mut rows, |row| &row.state, budget.cancel)?;
+    sort(&mut rows, |row| &row.state, exec.cancel())?;
     let mut unique = Vec::with_capacity(rows.len());
     for row in rows {
         if let Some(previous) = unique.last() {
@@ -603,7 +600,7 @@ pub(super) fn positive_infinity_values(
     product: &ProbProduct,
     bindings: &[fsl_replay::ClaimBinding],
     values: &[ExtRational],
-    budget: &mut CandidateBudget<'_>,
+    budget: &mut CandidateBudget<'_, '_>,
     exec: &ItemExec<'_>,
 ) -> Result<Vec<fsl_replay::ProbabilityProductKey>, ProbabilityDocumentError> {
     if product.states.len() != values.len() {
@@ -613,7 +610,7 @@ pub(super) fn positive_infinity_values(
     if bindings.is_empty() {
         for (state, value) in product.states.iter().zip(values) {
             if matches!(value, ExtRational::PlusInfinity) {
-                keys.push(budget.key(&exec.ctx(), None, &state.model)?);
+                keys.push(budget.key(None, &state.model)?);
             }
         }
     } else {
@@ -644,12 +641,12 @@ pub(super) fn positive_infinity_values(
             }
             for (index, (state, value)) in product.states.iter().zip(values).enumerate() {
                 if reached.contains(&index) && matches!(value, ExtRational::PlusInfinity) {
-                    keys.push(budget.key(&exec.ctx(), Some(&binding.reference), &state.model)?);
+                    keys.push(budget.key(Some(&binding.reference), &state.model)?);
                 }
             }
         }
     }
-    sort(&mut keys, |key| key, budget.cancel)?;
+    sort(&mut keys, |key| key, exec.cancel())?;
     keys.dedup();
     Ok(keys)
 }
@@ -658,7 +655,7 @@ pub(super) fn values_for_reference(
     product: &ProbProduct,
     binding: Option<&ObjectReference>,
     solved: &[ExtRational],
-    budget: &mut CandidateBudget<'_>,
+    budget: &mut CandidateBudget<'_, '_>,
     exec: &ItemExec<'_>,
 ) -> Result<ExactProbabilityCertificate, ProbabilityDocumentError> {
     let bindings = match binding {
@@ -746,7 +743,7 @@ pub(super) fn ranks(
     product: &ProbProduct,
     policy: &[Option<usize>],
     committed: &[bool],
-    candidate: &mut CandidateBudget<'_>,
+    candidate: &mut CandidateBudget<'_, '_>,
     exec: &ItemExec<'_>,
 ) -> Result<Vec<Option<u64>>, ProbabilityDocumentError> {
     ranks_where(product, policy, committed, |_| true, candidate, exec)
@@ -760,21 +757,18 @@ pub(super) fn ranks_where(
     policy: &[Option<usize>],
     committed: &[bool],
     included: impl Fn(ProbStateId) -> bool,
-    candidate: &mut CandidateBudget<'_>,
+    candidate: &mut CandidateBudget<'_, '_>,
     exec: &ItemExec<'_>,
 ) -> Result<Vec<Option<u64>>, ProbabilityDocumentError> {
     let count = product.states.len();
     if committed.len() != count {
         return Err(ProbabilityDocumentError::Malformed);
     }
-    candidate.reserve(
-        &exec.ctx(),
-        count.saturating_mul(
-            std::mem::size_of::<Vec<usize>>()
-                + std::mem::size_of::<Option<u64>>()
-                + std::mem::size_of::<usize>(),
-        ),
-    )?;
+    candidate.reserve(count.saturating_mul(
+        std::mem::size_of::<Vec<usize>>()
+            + std::mem::size_of::<Option<u64>>()
+            + std::mem::size_of::<usize>(),
+    ))?;
     let mut reverse = vec![Vec::new(); count];
     let mut rank: Vec<Option<u64>> = vec![None; count];
     let mut queue = VecDeque::new();
@@ -786,7 +780,7 @@ pub(super) fn ranks_where(
         )
     })?;
     for state in product.ids() {
-        candidate.poll(&exec.ctx())?;
+        candidate.poll()?;
         if !included(state) {
             continue;
         }
@@ -809,7 +803,7 @@ pub(super) fn ranks_where(
         let zero = super::arithmetic::from_integer(exec, &filament_exact::Integer::from(0_u64))
             .map_err(arithmetic_error)?;
         for step in steps {
-            candidate.poll(&exec.ctx())?;
+            candidate.poll()?;
             if super::arithmetic::compare(exec, &step.probability, &zero)
                 .map_err(arithmetic_error)?
                 == std::cmp::Ordering::Greater
@@ -821,7 +815,7 @@ pub(super) fn ranks_where(
                     let requested = capacity
                         .checked_mul(std::mem::size_of::<usize>())
                         .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
-                    candidate.reserve(&exec.ctx(), requested)?;
+                    candidate.reserve(requested)?;
                     targets
                         .try_reserve_exact(capacity - targets.len())
                         .map_err(|_| {
@@ -837,13 +831,13 @@ pub(super) fn ranks_where(
         }
     }
     while let Some(next) = queue.pop_front() {
-        candidate.poll(&exec.ctx())?;
+        candidate.poll()?;
         let following = rank[next]
             .ok_or(ProbabilityDocumentError::Malformed)?
             .checked_add(1)
             .ok_or(ProbabilityDocumentError::Malformed)?;
         for previous in &reverse[next] {
-            candidate.poll(&exec.ctx())?;
+            candidate.poll()?;
             if rank[*previous].is_none() {
                 rank[*previous] = Some(following);
                 queue.push_back(*previous);
@@ -851,7 +845,7 @@ pub(super) fn ranks_where(
         }
     }
     for state in product.ids() {
-        candidate.poll(&exec.ctx())?;
+        candidate.poll()?;
         if included(state) && rank[state.index()].is_none() {
             return Err(ProbabilityDocumentError::Malformed);
         }
@@ -881,7 +875,7 @@ pub(super) fn arithmetic_error(
 pub(super) fn build_product<'i>(
     cx: &ProductCx<'_>,
     mut request: ProductRequest<'_>,
-    candidate_budget: Option<&mut candidate::CandidateBudget<'_>>,
+    candidate_budget: Option<&mut candidate::CandidateBudget<'_, '_>>,
     exec: &'i ItemExec<'i>,
     accounting: &mut accounting::Capture,
 ) -> Step<(ProbBuild, Option<PropertyMonitor>)> {

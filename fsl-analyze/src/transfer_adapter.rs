@@ -847,8 +847,8 @@ pub fn execute_transfer(
         .map_err(transfer_subject_refusal)?;
     let units = [checked.source().reference().clone()];
     let route = limits.route_root(cancel);
-    let exec = route.exec();
-    let resolve =
+    let mut exec = route.exec();
+    let mut resolve =
         |subject: &SubjectSelection, binding: &SubjectBinding<'_>, selections: &[ItemSelection]| {
             resolve_items(
                 package,
@@ -858,7 +858,7 @@ pub fn execute_transfer(
                 &units,
                 binding,
                 &limits,
-                &exec,
+                &mut exec,
             )
             .into_iter()
             .map(|resolved| transfer_premise(resolved, subject, exec.bounds(), exec.builder()))
@@ -919,7 +919,7 @@ pub fn execute_transfer(
                 &refinement_premise.key,
                 &refinement_premise.wire,
                 "/refinement_transfer/premises/refinement",
-                exec.exec_mut(),
+                exec.route(),
             )
         })
         .transpose()
@@ -940,7 +940,7 @@ pub fn execute_transfer(
                             "/refinement_transfer/premises/claims/{}",
                             node.clause().name()
                         ),
-                        exec.exec_mut(),
+                        exec.route(),
                     )
                 })
                 .transpose()

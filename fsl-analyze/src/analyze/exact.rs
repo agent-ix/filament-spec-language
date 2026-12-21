@@ -130,13 +130,13 @@ use crate::engine_kernel::instance_tuples::parameter_instances;
 use crate::exact_probabilistic::{
     admit_in_scope, build_retaining_monitor_in_scope, build_retaining_monitor_routed,
     decide_always, decide_bounded_event, decide_expected_reward, decide_reachability, decide_until,
-    manifest as en5, ExtRational, FhError, FhResult, ItemExec, ProbBuild, ProbProduct,
+    manifest as en5, ExtRational, Fail, FhError, FhResult, ItemExec, ProbBuild, ProbProduct,
     ProductRefusal, ProductRequest, ProductStop, UnboundedError, UnboundedObjective,
 };
 
 /// The certificate EN-5 produced and the core's checker accepted for a
 /// `proved` item (FR-281-AC-1: the record carries the certificate).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ExactProbabilityEvidence {
     /// One exact value for every state of the checker's graph.
     pub certificate: ExactProbabilityCertificate,
@@ -711,9 +711,10 @@ fn try_early_bounded_always_refutation(
         }
         None => return Some(broken()),
     };
-    let bindings = match claim_subject::claim_bindings(&system, claim) {
+    let bindings = match claim_subject::claim_bindings(&system, claim, exec) {
         Ok(bindings) => bindings,
-        Err(error) => return Some(graph_failure_at_claim(error, limits, subject, Some(claim))),
+        Err(error) => return Some(document_failure_at_claim(
+            reward_admission::claim_subject_error(error), subject, claim)),
     };
     // The existing checker API exposes one claim binding per witness. Keep
     // this shortcut to the single-binding product shape it can represent.
@@ -725,7 +726,7 @@ fn try_early_bounded_always_refutation(
     // The lower completion's synthetic reject sink is a solver device only.
     let document_limits = ProbabilityDocumentLimits::for_exact(limits);
     let mut budget =
-        candidate::CandidateBudget::new(accounting::candidate(accounting, document_limits), cancel);
+        candidate::CandidateBudget::new(accounting::candidate(accounting, document_limits), exec);
     let mask_bytes = lower_product
         .states
         .len()
@@ -733,7 +734,7 @@ fn try_early_bounded_always_refutation(
         .saturating_add(product.states.len().saturating_mul(
             2 * std::mem::size_of::<bool>() + std::mem::size_of::<Option<usize>>(),
         ));
-    if let Err(error) = budget.reserve(exec, mask_bytes) {
+    if let Err(error) = budget.reserve(mask_bytes) {
         return Some(document_failure_at_claim(error, subject, claim));
     }
     for state in &product.states {
@@ -1255,6 +1256,7 @@ fn run_timed(
     let limits = request.limits;
     let subject = SubjectLimits {
         expansion: simulation.limits.expansion,
+        meter: exec.ctx().bounds().limits(),
     };
     let window = crate::exact_probabilistic::is_window_claim(claim);
     let mean = crate::exact_probabilistic::is_window_mean(claim);
@@ -1417,22 +1419,28 @@ fn run_timed(
     let decided = if mean {
         // A window fraction's decided states pay their sums' `t/T`, kept in
         // the key; a time-lock before the window completes pays 0.
-        let mut terminal = vec![None; product.states.len()];
+        let mut terminal = std::iter::repeat_with(|| None)
+            .take(product.states.len())
+            .collect::<Vec<Option<crate::exact_probabilistic::Q>>>();
         for (state, verdict) in &product.decided {
             let value = match verdict {
-                crate::exact_probabilistic::MonitorVerdict::Reject => {
-                    Rational::from_integer(0_i64.into())
-                }
+                crate::exact_probabilistic::MonitorVerdict::Reject => match exec.zero() {
+                    Ok(value) => value,
+                    Err(Fail::Stopped(record)) => return stopped(&record),
+                    Err(Fail::Kernel(_)) => return broken(),
+                },
                 crate::exact_probabilistic::MonitorVerdict::Accept => {
                     match &product.states[state.index()].accumulator {
                         Some(crate::exact_probabilistic::Accumulator::WeightedFraction {
                             true_sum,
                             total_sum,
-                        }) => match true_sum.div(total_sum) {
-                            Some(value) => value,
+                        }) => match exec.div(true_sum, total_sum) {
+                            Ok(Some(value)) => value,
                             // The build settled a zero-weight window as an undefined
                             // path before this product existed.
-                            None => return broken(),
+                            Ok(None) => return broken(),
+                            Err(Fail::Stopped(record)) => return stopped(&record),
+                            Err(Fail::Kernel(_)) => return broken(),
                         },
                         _ => return broken(),
                     }
@@ -1550,9 +1558,10 @@ fn run_timed(
         Ok(identity) => identity,
         Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
     };
-    let binding = match claim_binding(&system, claim) {
+    let binding = match claim_binding(&system, claim, exec) {
         Ok(binding) => binding,
-        Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
+        Err(error) => return document_failure_at_claim(
+            reward_admission::claim_subject_error(error), subject, claim),
     };
     // A set `tamper` (test support) builds the certificate of the claim's own
     // graph even where the bound fails, so a test can alter it and show the
@@ -2500,6 +2509,7 @@ fn run_timed_mean(
     let policy_budget = Budget::from_settings(&limits, cancel);
     let subject = SubjectLimits {
         expansion: simulation.limits.expansion,
+        meter: exec.ctx().bounds().limits(),
     };
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits);
     let system = match ModelSystem::new(simulation.clone(), &mut exec.ctx_mut()) {
@@ -2746,9 +2756,10 @@ fn run_timed_mean(
             Ok(result) => result,
             Err(error) => return document_failure_at_claim(error, subject, claim),
         };
-        let binding = match claim_binding(&system, claim) {
+        let binding = match claim_binding(&system, claim, exec) {
             Ok(binding) => binding,
-            Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
+            Err(error) => return document_failure_at_claim(
+                reward_admission::claim_subject_error(error), subject, claim),
         };
         let ExactProbabilityCertificateCheck::Accepted(accepted) = &check else {
             return proof_output(
@@ -2786,7 +2797,7 @@ fn run_timed_mean(
     // on a closed route is never searched.
     let unreachable_minimum = infinite && matches!(bound, Bound::AtLeast(_));
     let identity = crate::engine_kernel::claim_identity::claim_identity(claim);
-    let binding = claim_binding(&system, claim);
+    let binding = claim_binding(&system, claim, exec);
     if !workload
         && !fair
         && !unreachable_minimum
@@ -3026,6 +3037,7 @@ fn region_not_built(
     let simulation = request.subject.simulation.clone();
     let subject = SubjectLimits {
         expansion: simulation.limits.expansion,
+        meter: exec.ctx().bounds().limits(),
     };
     let Ok(system) = ModelSystem::new(simulation, &mut exec.ctx_mut()) else {
         return Ok(None);
@@ -3443,7 +3455,7 @@ fn run_product(
         Err(report) => return *report,
     };
     let mut candidate_budget = shape.candidate_limits.map(|limits| {
-        candidate::CandidateBudget::new(accounting::candidate(accounting, limits), cancel)
+        candidate::CandidateBudget::new(accounting::candidate(accounting, limits), exec)
     });
     let built = match build_product(&cx, request, candidate_budget.as_mut(), exec, accounting) {
         Ok(built) => built,
@@ -3547,6 +3559,7 @@ impl ProductCx<'_> {
     fn subject(&self) -> SubjectLimits<'_> {
         SubjectLimits {
             expansion: self.simulation.limits.expansion,
+            meter: self.exec.ctx().bounds().limits(),
         }
     }
 }
@@ -3772,10 +3785,11 @@ fn admit_subjects<'a>(
         if let Err(expansion) = system.try_initial(&mut exec.ctx_mut()) {
             return stop(settled(ExactProbBuildIssue::Expansion(expansion), subject));
         }
-        let bindings = match claim_subject::claim_bindings(&system, claim) {
+        let bindings = match claim_subject::claim_bindings(&system, claim, exec) {
             Ok(bindings) => bindings,
             Err(error) => {
-                return stop(graph_failure_at_claim(error, &limits, subject, Some(claim)))
+                return stop(document_failure_at_claim(
+                    reward_admission::claim_subject_error(error), subject, claim))
             }
         };
         if bindings.len() > 1 {
@@ -4719,10 +4733,11 @@ impl<'a> ClaimSystem<'a> {
         let Some(Ok(checker)) = checker else {
             return stop(broken());
         };
-        let bindings = match claim_subject::claim_bindings(&system, claim) {
+        let bindings = match claim_subject::claim_bindings(&system, claim, exec) {
             Ok(bindings) => bindings,
             Err(error) => {
-                return stop(graph_failure_at_claim(error, &limits, subject, Some(claim)))
+                return stop(document_failure_at_claim(
+                    reward_admission::claim_subject_error(error), subject, claim))
             }
         };
         let binding = match bindings.as_slice() {
@@ -4787,7 +4802,7 @@ struct Settling<'s, 'a> {
 fn settle_fair_proved(
     at: &Settling<'_, '_>,
     interval: Option<&Interval>,
-    candidate_budget: &mut Option<candidate::CandidateBudget<'_>>,
+    candidate_budget: &mut Option<candidate::CandidateBudget<'_, '_>>,
     exec: &ItemExec<'_>,
     accounting: &mut accounting::Capture,
 ) -> Option<EngineReport> {
@@ -5155,7 +5170,7 @@ fn refute<'s>(
         );
     }
     let mut own_budget =
-        candidate::CandidateBudget::new(accounting::candidate(accounting, document_limits), cancel);
+        candidate::CandidateBudget::new(accounting::candidate(accounting, document_limits), exec);
     let subsystem_refutation = || {
         let budget = match candidate_budget.as_mut() {
             Some(budget) => budget,
@@ -5316,7 +5331,7 @@ fn settle_interval_claim(
 fn settle_certificate(
     at: &Settling<'_, '_>,
     monitor: Option<PropertyMonitor>,
-    candidate_budget: &mut Option<candidate::CandidateBudget<'_>>,
+    candidate_budget: &mut Option<candidate::CandidateBudget<'_, '_>>,
     exec: &ItemExec<'_>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
@@ -6249,7 +6264,7 @@ fn bounded_certificate_of(
     monitor: &fsl_eval::automaton::QualifiedBoundedMonitor,
     io: fsl_replay::ProbabilityDocumentIoLimits,
     cancel: &Cancel,
-    mut budget: Option<&mut candidate::CandidateBudget<'_>>,
+    mut budget: Option<&mut candidate::CandidateBudget<'_, '_>>,
     exec: &EvalContext<'_>,
 ) -> Result<ExactProbabilityCertificate, ProbabilityDocumentError> {
     if values.len() != product.states.len() {
@@ -6257,7 +6272,6 @@ fn bounded_certificate_of(
     }
     if let Some(budget) = budget.as_mut() {
         budget.reserve(
-            exec,
             product
                 .states
                 .len()
@@ -6285,13 +6299,13 @@ fn bounded_certificate_of(
                 .map_err(|error| candidate::key_refusal(exec, error))?;
                 // The key is retained in the certificate rows, so it counts
                 // against the document's working storage.
-                budget.reserve(exec, key.as_bytes().len())?;
+                budget.reserve(key.as_bytes().len())?;
                 key
             }
             None => bounded_product_key(state, binding, monitor, io, cancel)?,
         };
         if let Some(budget) = budget.as_mut() {
-            budget.reserve(exec, candidate::rational_bytes(value))?;
+            budget.reserve(candidate::rational_bytes(value))?;
         }
         entries.push(ExactProbabilityValue {
             state: key,
@@ -6855,7 +6869,7 @@ fn replay_fair_refutation(
             }
             let mut budget = candidate::CandidateBudget::new(
                 accounting::candidate(accounting, ProbabilityDocumentLimits::for_exact(limits)),
-                cancel,
+                exec,
             );
             return subsystem::refute(
                 system,

@@ -303,7 +303,6 @@ fn common_native_clock_guard(include_package: bool) {
             serde_json::from_slice(&std::fs::read(&snapshot_path).unwrap()).unwrap();
         snapshot["populations"][0]["objects"][0]["fields"]["ready"] = json!({"boolean":false});
         std::fs::write(snapshot_path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
-        synthesis["accounting"] = json!({"work_units":100_000_000_u64});
         std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
         let source_result = run(
             directory.path(),
@@ -1278,7 +1277,6 @@ fn dense_plan_policies_quantify_over_every_divergent_idle_continuation() {
         let unit = unit
             .replace("time M dense unit s;", "unit half : Time = rational(1,2) * s; time M dense unit s;")
             .replace("Int[1,1]", &format!("Int[{length},{length}]"));
-        synthesis["accounting"] = json!({"work_units":100_000_000_u64});
         std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
         let from_source = run(
             directory.path(),
@@ -1759,7 +1757,6 @@ fn dense_each_reads_each_instances_captured_prehistory() {
                 (self.mark = 0 and self.x = 1 s) or (self.mark = 1 and self.x = 2 s)
             }
             "#;
-        synthesis["accounting"] = json!({"work_units":100_000_000_u64});
         std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
         let from_source = run(directory.path(), json!({
             "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis,
@@ -1808,7 +1805,6 @@ fn dense_safety_prunes_at_the_first_decisive_model_position() {
                 + "\npre AtStart using ops on M::Machine::go { self.x = 0 s }\n"
         } else { unit };
         synthesis["limits"] = json!({"max_work":work});
-        synthesis["accounting"] = json!({"work_units":100_000_000_u64});
         std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
         let from_source = run(directory.path(), json!({
             "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis,
@@ -1870,7 +1866,6 @@ fn dense_safety_removes_only_the_child_relation_over_a_refuted_parent() {
     // policy updates, one terminal goal and one objective. Early is a raw
     // trial at the live mark node, with no admitted timed child to update.
     synthesis["limits"] = json!({"max_work":11});
-    synthesis["accounting"] = json!({"work_units":100_000_000_u64});
     std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
     let from_source = run(directory.path(), json!({
         "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis,
@@ -1904,7 +1899,6 @@ fn dense_each_cannot_skip_its_final_position_at_one_second() {
             let (directory, unit, models, mut synthesis) = timed_plan_request(&model, body, &activation, 1);
             let unit = unit.replacen("profile v", "profile ops = \"filament.model.complete/v1\"; profile v", 1).replace("satisfies { true }", "satisfies { Reach.final.done and Reach.elapsed = 1 s }")
                 + "\npre AtOne using ops on M::Machine::go { self.x = 1 s }\n";
-            synthesis["accounting"] = json!({"work_units":100_000_000_u64});
             std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
             let from_source = run(directory.path(), json!({
                 "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis,

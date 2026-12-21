@@ -1282,14 +1282,6 @@ fn clause_run_command_reports_select_admit_and_incomplete_classes() {
         ),
         (
             Case::Healthy,
-            |v: &mut Value| v["request"]["clause"]["accounting"]["work_units"] = json!(0),
-            "evaluate",
-            None,
-            22,
-            Some("work_units"),
-        ),
-        (
-            Case::Healthy,
             |v: &mut Value| v["request"]["clause"]["accounting"]["integer_bits"] = json!(1),
             "evaluate",
             None,

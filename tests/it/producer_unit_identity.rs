@@ -248,11 +248,6 @@ fn conversion_handoff(compiled: &EmittedUnit<AdmittedContext>, oversized: bool) 
     }
 }
 
-#[test]
-#[ignore = "QSL-4939: bounded conversion no longer exposes Meter admission counts"]
-// QSL-4939: root identity and conversion outcomes remain live in adjacent tests.
-fn quantity_handoff_paid_work_admission_count_is_removed() {}
-
 #[trace("TC-1092", "FR-398-AC-8")]
 #[test]
 fn small_admitted_root_family_completes_exact_handoff() {

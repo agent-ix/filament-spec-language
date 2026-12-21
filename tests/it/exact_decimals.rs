@@ -305,11 +305,6 @@ fn d09_exact_bound_succeeds_and_each_named_denial_is_incomplete() {
 }
 
 /// Trace: FSpec-TC-185
-#[test]
-#[ignore = "QSL-4939: section 7 removes the decimal paid-work charge ledger and injected denial hooks"]
-// QSL-4939: the retained arithmetic cases cover value semantics; only ledger checks were removed.
-fn d09_paid_work_charge_ledger_and_injected_denials_are_removed() {}
-
 fn declared(lower: i64, upper: i64, min: u64, max: u64) -> Result<DecimalType, IllTyped> {
     DecimalType::new(
         fixture_integer_value(i128::from(lower)),
@@ -426,11 +421,6 @@ fn d13_discarded_zero_digits_are_not_a_rounding_step() {
     }
 }
 
-#[test]
-#[ignore = "QSL-4939: section 7 removes decimal paid-work charge telemetry and injected work denials"]
-// QSL-4939: this ignored case covered only paid-work telemetry and denial.
-fn d13_paid_work_charge_ledger_and_denial_are_removed() {}
-
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-3", "FSpec-FR-140-AC-6")]
 #[test]
 fn d14_strict_exact_refuses_before_rounding() {
@@ -450,11 +440,6 @@ fn d14_strict_exact_refuses_before_rounding() {
     ));
 }
 
-#[test]
-#[ignore = "QSL-4939: section 7 removes the decimal paid-work charge ordering and denial hook"]
-// QSL-4939: value and rounding assertions remain in the adjacent live case.
-fn d14_paid_work_charge_order_and_denial_are_removed() {}
-
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-5", "FSpec-FR-140-AC-6")]
 #[test]
 fn d15_zero_divisor_is_undefined_after_the_operands_charge() {
@@ -473,11 +458,6 @@ fn d15_zero_divisor_is_undefined_after_the_operands_charge() {
         )))
     );
 }
-
-#[test]
-#[ignore = "QSL-4939: section 7 removes the decimal paid-work denial before undefined division"]
-// QSL-4939: this case asserted only paid-work denial precedence.
-fn d15_paid_work_denial_precedence_is_removed() {}
 
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-5", "FSpec-FR-140-AC-6")]
 #[test]
@@ -504,11 +484,6 @@ fn d16_membership_refusal_follows_rounding_and_precedes_retention() {
         )))
     ));
 }
-
-#[test]
-#[ignore = "QSL-4939: section 7 removes the decimal paid-work ordering and denial hooks"]
-// QSL-4939: semantic ordering remains covered by the live D16 case.
-fn d16_paid_work_order_and_denial_are_removed() {}
 
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-2", "FSpec-FR-140-AC-6")]
 #[test]
@@ -630,11 +605,6 @@ fn d20_decimal_ordering_charges_the_aligned_coefficients() {
     );
 }
 
-#[test]
-#[ignore = "QSL-4939: section 7 removes decimal ordering charge telemetry"]
-// QSL-4939: only removed charge telemetry was asserted here.
-fn d20_ordering_paid_work_ledger_is_removed() {}
-
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-1", "FSpec-FR-140-AC-6")]
 #[test]
 fn d21_decimal_ordering_measures_the_retained_representation() {
@@ -652,11 +622,6 @@ fn d21_decimal_ordering_measures_the_retained_representation() {
         })
     );
 }
-
-#[test]
-#[ignore = "QSL-4939: section 7 removes decimal ordering charge telemetry"]
-// QSL-4939: only removed charge telemetry was asserted here.
-fn d21_ordering_paid_work_ledger_is_removed() {}
 
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-1")]
 #[test]
@@ -754,11 +719,6 @@ fn working_scales_above_the_target_never_materialize_the_excess_power() {
     assert_eq!(loss.mode(), RoundingMode::NearestEven);
 }
 
-#[test]
-#[ignore = "QSL-4939: section 7 removes decimal work-charge telemetry"]
-// QSL-4939: only removed work-charge telemetry was asserted here.
-fn working_scale_paid_work_charge_ledger_is_removed() {}
-
 /// Value limits of D22/D23 with the text and unit counters at zero.
 fn retain_limits(integer_bits: u64, decimal_digits: u64, scale_expansion: u64) -> ValueLimits {
     ValueLimits {
@@ -812,11 +772,6 @@ fn d22_result_retention_charges_the_target_scale_upscale_analytically() {
     );
 }
 
-#[test]
-#[ignore = "QSL-4939: section 7 removes decimal result-retention paid-work telemetry"]
-// QSL-4939: retained-result behavior stays covered by the live D22 case.
-fn d22_result_retention_paid_work_ledger_is_removed() {}
-
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-6")]
 #[test]
 fn d23_the_largest_target_scale_is_sized_without_materializing_its_power() {
@@ -836,11 +791,6 @@ fn d23_the_largest_target_scale_is_sized_without_materializing_its_power() {
         })
     );
 }
-
-#[test]
-#[ignore = "QSL-4939: section 7 removes decimal result-retention paid-work telemetry"]
-// QSL-4939: retained-result behavior stays covered by the live D23 case.
-fn d23_result_retention_paid_work_ledger_is_removed() {}
 
 fn big(value: &BigInt) -> Integer {
     fixture_integer(&value.to_string())
@@ -1087,8 +1037,3 @@ fn generated_operations_match_the_exact_rational_oracle_and_every_denial() {
     // Every oracle class, including ties and recurring quotients, was exercised.
     assert!(checked.iter().all(|count| *count > 100), "{checked:?}");
 }
-
-#[test]
-#[ignore = "QSL-4939: section 7 removes generated decimal paid-work denial checks"]
-// QSL-4939: generated decimal value checks remain live; only paid-work denial was removed.
-fn generated_decimal_paid_work_denial_checks_are_removed() {}

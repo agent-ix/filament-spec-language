@@ -721,12 +721,10 @@ fn chain_of(
     let mut states = Vec::with_capacity(order.len());
     for state in &order {
         if grid.goal[*state] {
+            let zero = super::arithmetic::from_integer(exec, &Integer::from(0_i64))?;
             states.push(TimedChainState {
                 state: grid.keys[*state].clone(),
-                delay: super::arithmetic::owned_copy(
-                    exec,
-                    &super::arithmetic::from_integer(exec, &Integer::from(0_i64))?,
-                )?,
+                delay: super::arithmetic::owned_copy(exec, zero.as_ref())?,
                 action: String::new(),
                 branches: Vec::new(),
                 goal: true,
