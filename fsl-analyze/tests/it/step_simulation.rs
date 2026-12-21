@@ -47,7 +47,9 @@ fn original_row_parent_retains_its_own_cause_despite_matching_foreign_handle_met
     let world = World::new(&format!("{}\n{PEEK}", cas_refines_counter()));
     with_request(&world, |request| {
         let mut output = owner();
-        let (mut records, _) = rows(request, &mut output);
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
+        let (mut records, _) = rows(request, &mut exec);
         let entries = world.refinement().facts().step_simulations();
         let claim = entries[1].occurrence();
         let fixture = fsl_replay_base::test_support::FixtureContext::new();
@@ -56,14 +58,14 @@ fn original_row_parent_retains_its_own_cause_despite_matching_foreign_handle_met
             copy_occurrence(claim, fixture.bounds(), fixture.storage()),
             1,
             1,
-            &mut output,
+            &mut exec,
         );
         let other = issue_with_limit(
             request,
             copy_occurrence(claim, fixture.bounds(), fixture.storage()),
             1,
             2,
-            &mut output,
+            &mut exec,
         );
         assert_eq!(
             first.transfer_context().unwrap().claim(),
@@ -80,8 +82,6 @@ fn original_row_parent_retains_its_own_cause_despite_matching_foreign_handle_met
             }) if value.to_owned() == limit as u64)
             );
         }
-        let root = crate::route::TestRoot::new();
-        let exec = root.exec();
         let (first, source) = first.try_share_value(exec.bounds(), exec.builder()).unwrap();
         let (_other, foreign) = other.try_share_value(exec.bounds(), exec.builder()).unwrap();
         assert!(!std::sync::Arc::ptr_eq(&source, &foreign));
@@ -138,8 +138,10 @@ fn genuine_native_rows_and_invariant_keep_their_own_certificate_standing() {
     let world = World::new(&format!("{}\n{CAS_INV}{PEEK}", cas_refines_counter()));
     with_request(&world, |request| {
         let mut output = owner();
-        let (records, _) = rows(request, &mut output);
-        let hypotheses = hypotheses(request, &mut output);
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
+        let (records, _) = rows(request, &mut exec);
+        let hypotheses = hypotheses(request, &mut exec);
         for hypothesis in &hypotheses {
             assert_eq!(
                 hypothesis.value().certification(),
@@ -170,7 +172,9 @@ fn genuine_native_rows_without_hypotheses_keep_the_certified_aggregate_control()
     let world = World::new(&format!("{}\n{PEEK}", cas_refines_counter()));
     with_request(&world, |request| {
         let mut output = owner();
-        let (records, labels) = rows(request, &mut output);
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
+        let (records, labels) = rows(request, &mut exec);
         assert!(labels.iter().all(|label| *label == ItemLabel::Proved));
         let settled = settle(
             request,
@@ -238,13 +242,15 @@ fn genuine_initial_replay_refutes_only_the_aggregate_and_never_a_per_query_row()
             closure_stutters: Vec::new(),
         };
         let mut output = owner();
-        let (records, labels) = rows(request, &mut output);
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
+        let (records, labels) = rows(request, &mut exec);
         assert_eq!(
             labels[0],
             ItemLabel::Refuted,
             "the Initial row comes from its actual native issuer"
         );
-        let hypotheses = hypotheses(request, &mut output);
+        let hypotheses = hypotheses(request, &mut exec);
         let settled = settle_step_simulations(
             StepSimulationItem {
                 request: &crate::refinement_proofs::smt_request(request),
@@ -302,7 +308,9 @@ fn actual_query_identity_rejects_empty_truncated_extra_and_different_outcome_per
     with_request(&world, |request| {
         for size in [0, 1, 9] {
             let mut output = owner();
-            let (mut records, _) = rows(request, &mut output);
+            let root = crate::route::TestRoot::new();
+            let mut exec = root.exec();
+            let (mut records, _) = rows(request, &mut exec);
             if size < 8 {
                 records.truncate(size);
             } else {
@@ -317,7 +325,7 @@ fn actual_query_identity_rejects_empty_truncated_extra_and_different_outcome_per
                             fixture.storage(),
                         ),
                         8,
-                        &mut output,
+                        &mut exec,
                     ))
                     .unwrap(),
                 );
@@ -333,7 +341,9 @@ fn actual_query_identity_rejects_empty_truncated_extra_and_different_outcome_per
     );
     with_request(&lost, |request| {
         let mut output = owner();
-        let (mut records, labels) = rows(request, &mut output);
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
+        let (mut records, labels) = rows(request, &mut exec);
         let other = labels
             .iter()
             .position(|label| *label != labels[0])
@@ -386,21 +396,29 @@ fn native_hypothesis_issuance_preserves_unproved_and_foreign_owner_results() {
     let foreign = World::new(&body);
     with_request(&world, |request| {
         let mut output = owner();
-        let (records, _) = rows(request, &mut output);
-        let native = hypotheses(request, &mut output);
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
+        let (records, _) = rows(request, &mut exec);
+        let native = hypotheses(request, &mut exec);
         let settled = settle(request, records, None, native, output).unwrap();
         assert_proved(settled.safety().value, Certification::Uncertified);
         with_request(&foreign, |foreign_request| {
             let mut output = owner();
-            let (records, _) = rows(request, &mut output);
-            let other_owner = hypotheses(foreign_request, &mut output);
+            let root = crate::route::TestRoot::new();
+            let mut exec = root.exec();
+            let (records, _) = rows(request, &mut exec);
+            let foreign_root = crate::route::TestRoot::new();
+            let mut foreign_exec = foreign_root.exec();
+            let other_owner = hypotheses(foreign_request, &mut foreign_exec);
             assert!(matches!(
                 settle(request, records, None, other_owner, output),
                 Err(StepSimulationRefusal::Hypotheses)
             ));
         });
         let mut output = owner();
-        let (records, _) = rows(request, &mut output);
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
+        let (records, _) = rows(request, &mut exec);
         assert!(matches!(
             settle(request, records, None, Vec::new(), output),
             Err(StepSimulationRefusal::Hypotheses)
@@ -409,8 +427,10 @@ fn native_hypothesis_issuance_preserves_unproved_and_foreign_owner_results() {
     let weak = World::new(&format!("{}\ninvariant CasInv using inf on Impl::Counter at current {{ self.busyA or self.tmpA <= self.value }}\n{PEEK}", cas_refines_counter()));
     with_request(&weak, |request| {
         let mut output = owner();
-        let (records, _) = rows(request, &mut output);
-        let native = hypotheses(request, &mut output);
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
+        let (records, _) = rows(request, &mut exec);
+        let native = hypotheses(request, &mut exec);
         let label = ItemLabel::of(native[0].value());
         assert_ne!(
             label,
@@ -430,8 +450,10 @@ fn an_empty_base_proof_keeps_the_real_rejection_locus() {
     let world = World::new(&format!("{}\n{CAS_INV}{PEEK}", cas_refines_counter()));
     with_request(&world, |request| {
         let mut output = owner();
-        let (records, _) = rows(request, &mut output);
-        let hypotheses = hypotheses(request, &mut output);
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
+        let (records, _) = rows(request, &mut exec);
+        let hypotheses = hypotheses(request, &mut exec);
         let mut proof = certificate(request, 7);
         proof.base.proof.clear();
         let settled = settle(request, records, Some(proof), hypotheses, output).unwrap();

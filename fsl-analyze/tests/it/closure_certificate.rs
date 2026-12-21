@@ -1003,14 +1003,14 @@ fn a_request_whose_clause_root_does_not_resolve_settles_failed() {
     // A clause the request's package does not declare.
     // The checker names the clause by its claim occurrence (FR-1051 "No
     // producer objects"), and the request's package lists none there.
-    let (other_package, mut others) = package_with_clauses(
+    let (other_package, others) = package_with_clauses(
         &world.documents.document,
         &world.extra.body,
         &[("Other", "", "always holds(c.value <= 2)")],
     );
-    let other = others.remove(0);
+    let other = &others[0];
     let foreign = ModelCheckItem::Clause {
-        clause: &other,
+        clause: other,
         letters: &*invariant.letters,
     };
     let foreign_occurrence =

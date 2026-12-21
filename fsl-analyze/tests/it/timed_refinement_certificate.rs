@@ -747,9 +747,7 @@ fn the_treq_certificate_refuses_foreign_join_evidence() {
 /// FR-245-AC-8 (TC-700): the `TReq` certificate checked on a route whose
 /// cancellation has tripped stops at the first `check_initial` or
 /// `check_step`, never `Rejected`; checked against the refinement over
-/// another abstract package it refuses `stale_dependency`. (The old
-/// evaluation-meter stop is gone with the work counter; a stop is the same
-/// stop whichever bound ends the run.)
+/// another abstract package it refuses `stale_dependency`.
 #[trace("TC-1197", "FR-245-AC-7")]
 #[trace("TC-700", "FR-245-AC-8")]
 #[test]

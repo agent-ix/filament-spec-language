@@ -3,15 +3,16 @@
 use crate::route::TestRoot;
 use crate::statistical_witness_support::{copy_step, copy_witness_with_system};
 use crate::prob_world::{self, Operation, World};
-use filament_exact::{Cancel, Rational};
+use filament_exact::{Cancel, CancelCause, Rational};
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
 use fsl_analyze::analyze::claim_identity;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    ExactProbLimits, ModelCheckLimits, ProbabilisticCounterexample, ProbabilityWitnessError,
-    ProbabilityWitnessPath, ProbabilityWitnessReplay, TerminalValue,
+    ExactProbLimits, ExactProbabilityGraphError, ModelCheckLimit, ModelCheckLimits,
+    ProbabilisticCounterexample, ProbabilityWitnessError, ProbabilityWitnessPath,
+    ProbabilityWitnessReplay, TerminalValue,
 };
 use fsl_replay_base::test_support::{fixture_integer_value, fixture_rational, FixtureCheckedCopy, FixtureContext};
 use ix_trace_rs::trace;
@@ -210,15 +211,32 @@ fn cancellation_and_caller_storage_arithmetic_limits_return_no_token() {
         let witness = evidence(&world);
         let cancel = Cancel::new();
         cancel.cancel(filament_exact::CancelCause::Requested);
-        assert!(replay(&world, &witness, &ExactProbLimits::default(), &cancel).is_err());
+        assert!(matches!(
+            replay(&world, &witness, &ExactProbLimits::default(), &cancel),
+            Err(ProbabilityWitnessError::Graph(
+                ExactProbabilityGraphError::Cancelled(CancelCause::Requested)
+            ))
+        ));
         let mut limits = ExactProbLimits::default();
         limits.document.storage_bytes = 1;
-        assert!(replay(&world, &witness, &limits, &Cancel::new()).is_err());
+        assert!(matches!(
+            replay(&world, &witness, &limits, &Cancel::new()),
+            Err(ProbabilityWitnessError::Limit {
+                limit: ModelCheckLimit::CertificateMaxWorkingBytes,
+                value: 1,
+            })
+        ));
         let limits = ExactProbLimits {
             max_rational_bits: 1,
             ..ExactProbLimits::default()
         };
-        assert!(replay(&world, &witness, &limits, &Cancel::new()).is_err());
+        assert!(matches!(
+            replay(&world, &witness, &limits, &Cancel::new()),
+            Err(ProbabilityWitnessError::Limit {
+                limit: ModelCheckLimit::ExactProbMaxRationalBits,
+                value: 1,
+            })
+        ));
     }
 }
 
