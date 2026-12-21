@@ -341,12 +341,19 @@ mod timed_fixture_tests {
     fn prepared_fixture_cannot_suppress_an_excluded_clock_guard() {
         let document = timed_world::document(&["x"], &[("read", &[])]);
         let packages = fsl_eval::simulation::test_route::with_ctx(|ctx| {
-            fsl_model_intake::package_input(
+            match fsl_model_intake::package_input(
                 [document.as_slice()],
                 ctx.bounds(),
                 ctx.builder(),
-            )
-            .unwrap()
+            ) {
+                Ok(packages) => packages,
+                Err(fsl_model_intake::ReadFailure::Refused(refusal)) => {
+                    panic!("the timed fixture package admits: {refusal:?}")
+                }
+                Err(fsl_model_intake::ReadFailure::Stopped(stop)) => {
+                    std::panic::panic_any(stop)
+                }
+            }
         });
         let prepare = |lower| {
             let body = format!(
@@ -355,7 +362,7 @@ mod timed_fixture_tests {
             );
             let unit =
                 timed_world::unit_text(timed_world::PACKAGE, timed_hand_models::PROFILES, &body);
-            let mut declarations = shared_world::declarations(
+            let mut declarations = match shared_world::declarations(
                 &unit,
                 &shared_world::UnitSource {
                     authority: "test",
@@ -366,8 +373,13 @@ mod timed_fixture_tests {
                 &packages,
                 shared_world::OperationClauses::Parsed,
                 Vec::new(),
-            )
-            .expect("the timed guard assembles");
+            ) {
+                Ok(declarations) => declarations,
+                Err(shared_world::UnitFailure::Stopped(stop)) => {
+                    std::panic::panic_any(stop)
+                }
+                Err(failure) => panic!("the timed guard assembles: {failure:?}"),
+            };
             declarations.emit_unwritten_timed_members = true;
             declarations.emit_unwritten_protocols = true;
             declarations.emit_unwritten_refinements = true;

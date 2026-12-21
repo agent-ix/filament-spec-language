@@ -16,9 +16,10 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::CheckedPackage;
+use filament_exact::Stop;
 use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_semantics::check::{AdmittedImport, PackageDeclarations};
-use fsl_semantics::model::intake::ModelPackageInput;
+use fsl_semantics::model::intake::{ModelPackageInput, UnitIntakeCause};
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef};
 use serde_json::{json, Value as Json};
 
@@ -131,6 +132,7 @@ pub(crate) enum UnitFailure {
     Syntax(String),
     Forms(String),
     Admission(String),
+    Stopped(Stop),
     OperationClauses(String),
     Assembly(String),
 }
@@ -174,14 +176,19 @@ pub(crate) fn declarations(
     let context = fsl_cst::ParserContext::new();
     let (parsed, built) = parse_unit(&context, text, source)?;
     let fixture = FixtureContext::new();
-    let models = fsl_semantics::model::intake::admit_unit(
+    let models = match fsl_semantics::model::intake::admit_unit(
         &built.selections().models,
         packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
         fixture.bounds(),
         fixture.storage(),
-    )
-    .map_err(|refusal| UnitFailure::Admission(format!("{refusal:?}")))?;
+    ) {
+        Ok(models) => models,
+        Err(refusal) => match refusal.cause {
+            UnitIntakeCause::Stopped(stop) => return Err(UnitFailure::Stopped(stop)),
+            cause => return Err(UnitFailure::Admission(format!("{cause:?}"))),
+        },
+    };
     let models = match clauses {
         OperationClauses::Parsed => models
             .with_parsed_operation_clauses(|text| {
