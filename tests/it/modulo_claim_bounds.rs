@@ -95,12 +95,15 @@ fn graph_type(graph: &SourceCheckedGraph, key: NodeKey) -> ValueType {
                     else {
                         panic!("integer endpoint")
                     };
-                    (binding.name.as_str(), value.clone())
+                    (binding.name.as_str(), value.fixture_copy())
                 })
                 .collect::<BTreeMap<_, _>>();
             assert_eq!(endpoints.len(), 2);
             ValueType::Int(
-                IntegerInterval::new(endpoints["min"].clone(), endpoints["max"].clone())
+                IntegerInterval::new(
+                    endpoints["min"].fixture_copy(),
+                    endpoints["max"].fixture_copy(),
+                )
                     .expect("nonempty integer range"),
             )
         }
@@ -537,7 +540,7 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
             Some(member.occurrence())
         );
         let replayed =
-            crate::support::replay_with_model_input(wire.clone(), ReplayLimits::default());
+            crate::support::replay_with_model_input(wire.fixture_copy(), ReplayLimits::default());
         let ReplayResult::Input(result) = replayed.as_ref().expect("request replays") else {
             panic!("input replay")
         };

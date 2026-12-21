@@ -86,7 +86,7 @@ pub(super) fn run<'item>(
         };
         match build_retaining_monitor_in_scope(
             accounting::timed_product(accounting, timed_request),
-            &mut *exec,
+            exec,
             cancel,
             candidate::NativeProbabilityOperations,
         ) {
@@ -135,7 +135,7 @@ pub(super) fn run<'item>(
         Some(built) => Ok(built),
         None => build_retaining_monitor_in_scope(
             accounting::product(accounting, request),
-            &mut *exec,
+            exec,
             cancel,
             candidate::NativeProbabilityOperations,
         ),
@@ -901,7 +901,7 @@ struct FinishMeasureInterval<'a, 'model, 'e> {
     optimization: ProbabilityObjective,
     binding: Option<&'a fsl_replay::ClaimBinding>,
     subject: SubjectLimits<'model>,
-    exec: &'a ItemExec<'e>,
+    exec: &'e ItemExec<'e>,
     accounting: &'a mut accounting::Capture,
 }
 

@@ -5,7 +5,7 @@ use super::*;
 use crate::analyze::exact::candidate::{ranks, rational_bytes, sort, CandidateBudget};
 use crate::exact_probabilistic::ItemExec;
 use crate::exact_probabilistic::{LongRunResult, ProbProduct, ProbStateId};
-use filament_exact::{Outcome, Rational, RationalArithmetic};
+use filament_exact::Rational;
 use fsl_replay::{
     FairnessRecord, GeneralLongRunDocument, LongRunOptimization, LongRunPolicyChoice,
     LongRunPolicyRow, LongRunProbabilityComponent, LongRunProbabilityDocument,
@@ -36,22 +36,7 @@ fn bounded_subtract(
     right: &Rational,
     exec: &ItemExec<'_>,
 ) -> Result<Rational, ProbabilityDocumentError> {
-    match filament_exact::evaluate_rational_arithmetic(
-        RationalArithmetic::Subtract(left, right),
-        None,
-        exec.bounds(),
-        exec.storage(),
-    ) {
-        Outcome::Completed(value) => Ok(value),
-        Outcome::Stopped(stop) => match exec.fail(stop) {
-            crate::exact_probabilistic::Fail::Stopped(record) => {
-                Err(ProbabilityDocumentError::Stopped(record))
-            }
-            crate::exact_probabilistic::Fail::Kernel(stop) => {
-                Err(ProbabilityDocumentError::Kernel(stop))
-            }
-        },
-    }
+    crate::analyze::exact::arithmetic::sub(exec, left, right).map_err(arithmetic_error)
 }
 
 fn bounded_compare(
@@ -201,12 +186,14 @@ pub(super) fn document(
                 bias.push(value_row(product, *state, value, candidate, exec)?);
             }
             sort(&mut bias, |row| &row.state, exec.cancel())?;
-            let anchor = bounded_rational_copy(
+            let anchor = crate::analyze::exact::arithmetic::owned_copy(
+                exec,
                 &bias
                     .first()
                     .ok_or(ProbabilityDocumentError::Malformed)?
                     .value,
-            )?;
+            )
+            .map_err(arithmetic_error)?;
             for row in &mut bias {
                 candidate
                     .reserve(rational_bytes(&row.value).saturating_add(rational_bytes(&anchor)))?;

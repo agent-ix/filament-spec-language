@@ -66,7 +66,7 @@ struct ConditionalPart {
 }
 
 #[implements("FR-204-AC-45")]
-fn scalar_buffer<'item, 'exec, T>(
+fn scalar_buffer<'item: 'exec, 'exec, T>(
     count: usize,
     candidate: &mut CandidateBudget<'item, 'exec>,
 ) -> Result<Vec<T>, ProbabilityDocumentError> {
@@ -76,7 +76,7 @@ fn scalar_buffer<'item, 'exec, T>(
 }
 
 #[implements("FR-204-AC-45")]
-fn reserve_scalar_append<'item, 'exec, T>(
+fn reserve_scalar_append<'item: 'exec, 'exec, T>(
     values: &mut Vec<T>,
     candidate: &mut CandidateBudget<'item, 'exec>,
 ) -> Result<(), ProbabilityDocumentError> {
@@ -84,7 +84,7 @@ fn reserve_scalar_append<'item, 'exec, T>(
 }
 
 #[implements("FR-204-AC-45")]
-fn filled_mask<'item, 'exec>(
+fn filled_mask<'item: 'exec, 'exec>(
     count: usize,
     value: bool,
     candidate: &mut CandidateBudget<'item, 'exec>,
@@ -95,7 +95,7 @@ fn filled_mask<'item, 'exec>(
 }
 
 #[implements("FR-204-AC-45")]
-fn phase_mask<'item, 'exec>(
+fn phase_mask<'item: 'exec, 'exec>(
     source: &kernel::Source,
     candidate: &mut CandidateBudget<'item, 'exec>,
 ) -> Result<Vec<bool>, ProbabilityDocumentError> {
@@ -107,7 +107,7 @@ fn phase_mask<'item, 'exec>(
 }
 
 #[implements("FR-204-AC-45")]
-fn accepting_indices<'item, 'exec>(
+fn accepting_indices<'item: 'exec, 'exec>(
     components: &[Vec<usize>],
     mask: &[bool],
     mapped: &[Option<usize>],
@@ -148,7 +148,7 @@ type Projection = (ProbProduct, Vec<usize>, Vec<Option<usize>>);
 /// A value-free native graph view. Complete source keys and actions retain
 /// their original history; only state indices change for the numerical owner.
 #[implements("FR-196-AC-15", "FR-204-AC-46", "FSpec-FR-725-AC-15")]
-fn project<'item, 'exec>(
+fn project<'item: 'exec, 'exec>(
     source: &ProbProduct,
     retained: &[bool],
     candidate: &mut CandidateBudget<'item, 'exec>,
@@ -210,7 +210,7 @@ fn project<'item, 'exec>(
 }
 
 #[implements("FR-196-AC-16", "FSpec-FR-725-AC-15")]
-fn predecessors<'item, 'exec>(
+fn predecessors<'item: 'exec, 'exec>(
     product: &ProbProduct,
     reached: Vec<bool>,
     candidate: &mut CandidateBudget<'item, 'exec>,
@@ -371,7 +371,7 @@ fn reset(
             draw: None,
             probability,
             elapsed,
-            rewards: Vec::new(),
+            rewards: route.boxed(Vec::new())?,
         });
         exec = route.ctx_mut();
     }
@@ -498,9 +498,9 @@ fn prepare(
     };
     let identity = crate::engine_kernel::claim_identity::claim_identity(claim)
         .map_err(|_| ProbabilityDocumentError::IdentityMismatch)?;
-    let bindings = reset_long_run::bindings(system, claim)?;
+    let bindings = reset_long_run::bindings(system, claim, route)?;
     let instances = system
-        .claim_bindings(value_type)
+        .claim_bindings(value_type, route.bounds(), route.storage())
         .map_err(ProductRefusal::NotSimulated)?
         .into_instances();
     drop(exec);
@@ -514,7 +514,21 @@ fn prepare(
         .iter()
         .map(|instance| {
             system
-                .written_reference(object.clone(), instance)
+                .written_reference(object.clone(), instance, route.bounds(), route.storage())
+                .map_err(|stop| {
+                    let ctx = route.ctx();
+                    match ctx.route().stop_record(stop) {
+                        Ok(record) => ProductRefusal::Stopped(
+                            crate::exact_probabilistic::ProductStop::Record(record),
+                        ),
+                        Err(_) => ProductRefusal::Internal(
+                            filament_semantic_value::catalog::InternalFault::new(
+                                "conditional-long-run",
+                                "reference-copy-stop-is-portable",
+                            ),
+                        ),
+                    }
+                })?
                 .map_err(ProductRefusal::Internal)
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -546,7 +560,7 @@ fn prepare(
                 },
                 document_limits,
                 cancel,
-                candidate.admission(),
+                candidate::NativeProbabilityOperations,
             )?;
             if source.product.initial.is_empty() {
                 return Err(Failure::Unavailable);
@@ -581,7 +595,7 @@ fn prepare(
                             .is_quiescent_with_budget(
                                 model,
                                 filament_semantic_value::identity_limits::IdentityLimits::default(),
-                                &*exec,
+                                &mut *exec,
                             )
                             .map_err(|error| candidate::key_refusal(&*exec, error))?
                             .map_err(kernel::SourceError::Timed)?;
@@ -615,7 +629,6 @@ fn prepare(
             grid,
             limits,
             document_limits,
-            cancel,
             candidate,
             route,
             accounting,
@@ -628,31 +641,19 @@ fn prepare(
             for state in &source.dead {
                 needed[state.index()] = true;
             }
-            super::refine_source_locks(
-                &mut source,
-                timed,
-                claim,
-                grid,
-                &needed,
-                limits,
-                document_limits.storage_bytes,
-                candidate,
-                &mut *exec,
-                cancel,
-            )?;
+            super::refine_source_locks(&mut source, timed, claim, grid, &needed, limits, route)?;
             if !source.dead.is_empty() {
                 return Err(Failure::Unavailable);
             }
         }
-        let components =
-            source
-                .accepting_components(&*exec, cancel)
-                .map_err(|error| match error {
-                    crate::exact_probabilistic::FairProductError::Product(error) => {
-                        Failure::Numerical(error)
-                    }
-                    _ => Failure::Unavailable,
-                })?;
+        let components = source
+            .accepting_components(route)
+            .map_err(|error| match error {
+                crate::exact_probabilistic::FairProductError::Product(error) => {
+                    Failure::Numerical(error)
+                }
+                _ => Failure::Unavailable,
+            })?;
         super::complete_source_locks(
             &mut source,
             &components,
@@ -660,10 +661,8 @@ fn prepare(
             claim,
             grid,
             limits,
-            document_limits.storage_bytes,
             candidate,
-            &mut *exec,
-            cancel,
+            route,
         )?;
         let mut targets = filled_mask(source.product.states.len(), false, candidate)?;
         let mut resettable = filled_mask(source.product.states.len(), false, candidate)?;
@@ -720,12 +719,8 @@ fn prepare(
         // Missing lock facts must not make an actual activation vacuous.
         let covered = {
             drop(exec);
-            let graph = Graph::new(&post)?;
-            let covered = graph.almost_sure_reach_with_work(&target, &mut || {
-                route
-                    .poll()
-                    .map_err(|record| UnboundedError::Stopped(record.into()))
-            })?;
+            let graph = Graph::new(&post, route)?;
+            let covered = graph.almost_sure_reach(&target, route)?;
             exec = route.ctx_mut();
             covered
         };
@@ -736,18 +731,8 @@ fn prepare(
                     needed[original[index]] = true;
                 }
             }
-            if !super::refine_source_locks(
-                &mut source,
-                timed,
-                claim,
-                grid,
-                &needed,
-                limits,
-                document_limits.storage_bytes,
-                candidate,
-                &mut *exec,
-                cancel,
-            )? {
+            if !super::refine_source_locks(&mut source, timed, claim, grid, &needed, limits, route)?
+            {
                 return Err(Failure::Unavailable);
             }
             for (state, value) in &source.product.decided {
@@ -766,13 +751,9 @@ fn prepare(
             }
             // New facts came from the complete original source; this
             // active view copies their indices and never reauthors origin.
-            let graph = Graph::new(&post)?;
+            let graph = Graph::new(&post, route)?;
             drop(exec);
-            let covered = graph.almost_sure_reach_with_work(&target, &mut || {
-                route
-                    .poll()
-                    .map_err(|record| UnboundedError::Stopped(record.into()))
-            })?;
+            let covered = graph.almost_sure_reach(&target, route)?;
             exec = route.ctx_mut();
             if covered.iter().any(|covered| !*covered) {
                 return Err(Failure::Unavailable);
@@ -1024,6 +1005,7 @@ pub(super) fn run(
     let simulation = request.subject.simulation.clone();
     let subject = SubjectLimits {
         expansion: simulation.limits.expansion,
+        meter: route.bounds().limits(),
     };
     let unavailable = || {
         settled(
@@ -1043,7 +1025,7 @@ pub(super) fn run(
         Err(error) => return build_refusal(error, subject, route),
     };
     let mut exec = route.ctx_mut();
-    let timed = match TimedSystem::for_subject(&system, claim.subject(), exec) {
+    let timed = match TimedSystem::for_subject(&system, claim.subject(), &*exec) {
         Ok(timed) => timed,
         Err(_) => return unavailable(),
     };
@@ -1055,15 +1037,9 @@ pub(super) fn run(
     }
     let document_limits = ProbabilityDocumentLimits::for_exact(&request.limits);
     let mut candidate = CandidateBudget::new(document_limits, route);
-    let grid = match kernel::derive_grid(
-        &timed,
-        claim,
-        &request.limits,
-        cancel,
-        candidate.admission(),
-    ) {
+    let grid = match kernel::derive_grid(&timed, claim, &request.limits, candidate.admission()) {
         Ok(grid) => grid,
-        Err(error) => return reset_long_run::build_error(error, subject),
+        Err(error) => return reset_long_run::build_error(error, subject, route),
     };
     drop(exec);
     let prepared = prepare(
@@ -1110,24 +1086,47 @@ pub(super) fn run(
             return build_refusal(*error, subject, route)
         }
         Err(Failure::Source(kernel::SourceError::Kernel(error))) => {
-            return reset_long_run::build_error(*error, subject)
+            return reset_long_run::build_error(*error, subject, route)
         }
         Err(Failure::Source(kernel::SourceError::Timed(error))) => {
             return reset_long_run::build_error(
-                crate::exact_probabilistic::reset_long_run::timed_error(error),
+                crate::exact_probabilistic::reset_long_run::timed_error(error, route),
                 subject,
+                route,
             )
         }
     };
     let ProbForm::LongRunFraction { bound, .. } = &claim.form() else {
         return broken();
     };
-    let failing = parts.iter().enumerate().find_map(|(part, data)| {
-        data.roots
-            .iter()
-            .find(|(_, value)| !holds(bound, value))
-            .map(|(state, _)| (part, *state))
-    });
+    let threshold = match bound {
+        Bound::AtLeast(threshold) | Bound::AtMost(threshold) => threshold,
+    };
+    let mut failing = None;
+    'parts: for (part, data) in parts.iter().enumerate() {
+        for (state, value) in &data.roots {
+            let comparison = match super::super::arithmetic::compare(route, value, threshold) {
+                Ok(comparison) => comparison,
+                Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
+                    return unbounded_failure(
+                        UnboundedError::Stopped(record.into()),
+                        &request.limits,
+                        subject,
+                        route,
+                    )
+                }
+                Err(crate::exact_probabilistic::Fail::Kernel(_)) => return broken(),
+            };
+            let holds = match bound {
+                Bound::AtLeast(_) => comparison != std::cmp::Ordering::Less,
+                Bound::AtMost(_) => comparison != std::cmp::Ordering::Greater,
+            };
+            if !holds {
+                failing = Some((part, *state));
+                break 'parts;
+            }
+        }
+    }
     let checker = match check_subject(&simulation, route) {
         Some(Ok(checker)) => checker,
         Some(Err(error)) => return EngineReport::Refused(admission(&error)),

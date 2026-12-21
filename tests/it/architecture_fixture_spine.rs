@@ -23,6 +23,7 @@ use filament_checked::key::DeclarationKey;
 use filament_exact::Cancel;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::DependencyInput;
+use fsl_replay_base::test_support::prelude::*;
 use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
 use fsl_semantics::model::domain_package::{DomainPackageRecord, PortDirection};
 use fsl_semantics::model::index::ModelIndex;
@@ -167,6 +168,7 @@ fn architecture_fixture_binds_references_through_spine_i2() {
     );
     let source = SourceIdentity::new("agent-ix", "test:tc-1308-fcd-i2");
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let limits = fsl_replay::spine::SpineLimits::default();
     let failure = |failure| {
         fsl_replay::spine::refusal_or_fault(failure).expect("no internal front-end fault")
@@ -183,7 +185,6 @@ fn architecture_fixture_binds_references_through_spine_i2() {
     .map_err(failure)
     .expect("the native unit parses")
     .into_value();
-    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
     let models = fsl_replay::spine::select(
         &parsed,
         &packages,
@@ -249,7 +250,8 @@ fn architecture_fixture_binds_references_through_spine_i2() {
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .map_err(failure)
@@ -373,6 +375,7 @@ fn spine_check(
 ) -> Result<fsl_replay::spine::CheckedUnit, Box<fsl_replay::spine::CompileRefusal>> {
     let source = SourceIdentity::new("agent-ix", "test:fcd-refusals");
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let limits = fsl_replay::spine::SpineLimits::default();
     let fault = |failure| {
         fsl_replay::spine::refusal_or_fault(failure).expect("no internal front-end fault")
@@ -388,7 +391,6 @@ fn spine_check(
     )
     .map_err(fault)?
     .into_value();
-    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
     let models = fsl_replay::spine::select(
         &parsed,
         packages,
@@ -405,7 +407,8 @@ fn spine_check(
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .map_err(fault)?

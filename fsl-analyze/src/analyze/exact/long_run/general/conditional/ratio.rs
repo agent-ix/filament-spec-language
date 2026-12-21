@@ -236,7 +236,10 @@ pub(super) fn prepare(
                 std::mem::size_of::<(ProbStateId, Rational)>()
                     + crate::analyze::exact::candidate::rational_bytes(&quotient),
             )?;
-            part.roots.push((*root, quotient));
+            part.roots.push((
+                *root,
+                crate::analyze::exact::arithmetic::owned_copy(exec, &quotient)?,
+            ));
         }
         if let Some(merged) = &mut denominator_document {
             merged.targets.append(&mut exact.targets);

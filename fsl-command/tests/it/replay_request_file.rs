@@ -317,7 +317,7 @@ impl Fixture {
             obligation_identity: site.site.obligation_identity().clone(),
             backend: "fr-862-ac-2".to_owned(),
             state_environment: StateEnvironment::default(),
-            value_limits: ValueLimits::default(),
+            value_limits: fsl_replay_base::limits::default_value_limits(),
             stage_limits: BTreeMap::new(),
             supplied_limits: None,
             object_environment: None,

@@ -774,7 +774,6 @@ fn an_exhausted_integer_bit_bound_is_incomplete() {
     };
     assert_eq!(incomplete.limit_kind.setting().name(), "value.integer_bits");
 }
-
 /// FR-275: a cancelled request stops with its cause and no record.
 #[test]
 fn a_cancelled_request_stops_with_its_cause() {

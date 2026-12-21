@@ -15,13 +15,10 @@ use fsl_replay::{
 use ix_trace_rs::trace;
 
 use crate::prob_world::{self, World};
+use fsl_replay_base::test_support::{fixture_less, fixture_rational, fixture_sub};
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(
-        filament_exact::Integer::from(numerator),
-        filament_exact::Integer::from(denominator),
-    )
-    .expect("a nonzero denominator")
+    fixture_rational(numerator, denominator)
 }
 
 /// Settle `claim` with `max_precision_bits` 16 and a `max_rational_bits`
@@ -180,7 +177,7 @@ fn fair_reachability_refutes_past_the_rational_budget_with_fair_evidence() {
                     }
                     fsl_replay::ProbabilisticSchedulerChoice::Randomized(rows) => rows
                         .iter()
-                        .any(|(action, weight)| action == &go && weight > &ratio(0, 1)),
+                        .any(|(action, weight)| action == &go && fixture_less(&ratio(0, 1), weight)),
                 }
         }),
         "FR-202 fair evidence: the replayed scheduler takes go at s: {witness:#?}"
@@ -216,12 +213,12 @@ fn fair_bounds_containing_the_threshold_settle_the_precision_budget() {
         };
         let (lower, upper) = (lower.value(), upper.value());
         assert!(
-            lower < &ratio(1, 3) && &ratio(1, 3) < upper,
+            fixture_less(lower, &ratio(1, 3)) && fixture_less(&ratio(1, 3), upper),
             "{claim}: {lower:?} {upper:?}"
         );
         let ulp = ratio(1, 1 << 16);
         assert!(
-            upper.sub(lower) <= ulp,
+            !fixture_less(&ulp, &fixture_sub(upper, lower)),
             "{claim}: the bounds are one 16-bit step apart: {lower:?} {upper:?}"
         );
         assert!(terminal.exact_certificate_document().is_none());
@@ -265,6 +262,7 @@ fn a_partial_fair_product_settles_no_precision_budget() {
                 vec![exact_probabilistic_item(
                     fsl_foundation::RequestIndex::new(0),
                     request,
+                    output_limits.value,
                 )],
                 &Cancel::new(),
                 fsl_replay::CertificationPolicy::AdmitAny,
@@ -360,6 +358,7 @@ fn a_cyclic_fair_product_proves_value_bounds_past_the_rational_budget() {
                     vec![exact_probabilistic_item(
                         fsl_foundation::RequestIndex::new(0),
                         request,
+                        output_limits.value,
                     )],
                     &Cancel::new(),
                     fsl_replay::CertificationPolicy::AdmitAny,
@@ -381,10 +380,10 @@ fn a_cyclic_fair_product_proves_value_bounds_past_the_rational_budget() {
             };
             let (lower, upper) = (lower.value(), upper.value());
             assert!(
-                lower <= &ratio(3, 8) && &ratio(3, 8) <= upper,
+                !fixture_less(&ratio(3, 8), lower) && !fixture_less(upper, &ratio(3, 8)),
                 "{claim}: {lower:?} {upper:?}"
             );
-            assert!(lower >= &threshold, "{claim}: {lower:?}");
+            assert!(!fixture_less(lower, &threshold), "{claim}: {lower:?}");
 
             // Forged `upper`s, one state at a time. `s` lowered to value and
             // rank 0 still meets `Q_wait(y) <= y`, but `s` lies outside `U`

@@ -24,6 +24,7 @@ use fsl_replay::spine::{
     self, run_package_temporal, DependencyInput, PackageAuthentication, ParseRequest,
     ProgressLowerBoundary, SpineLimits, StateClauseExecutionPoints, TimestampedObservation,
 };
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_replay_clause::spine::clause::PackageTemporalRequest;
 use fsl_replay_spine::spine::{TimestampedWindow, TraceInput};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -139,9 +140,16 @@ fn world_source(source: &str) -> World {
     )
     .expect("the unit parses")
     .into_value();
-    let models = spine::select(&parsed, &packages, limits.model, &cancel)
-        .expect("selects")
-        .into_value();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
+    let models = spine::select(
+        &parsed,
+        &packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("selects")
+    .into_value();
     let cst = fsl_cst::parse(
         &qsl3309_parser_context,
         identity,
@@ -163,7 +171,8 @@ fn world_source(source: &str) -> World {
                 &models,
                 &DependencyInput::default(),
                 limits,
-                &cancel,
+                fixture.bounds(),
+                fixture.storage(),
             )
         },
     )

@@ -15,7 +15,7 @@ use fsl_foundation::SourceIdentity;
 use fsl_inspect::query::{query_view, ViewDocument};
 use fsl_inspect::{InspectLimits, RenderSources};
 use fsl_replay::settle::replay_result_function_json;
-use fsl_replay::spine::{self, default_accounting, ParseRequest, SpineLimits};
+use fsl_replay::spine::{self, ParseRequest, SpineLimits};
 use fsl_replay::{
     DependencyInput, Identifier, InvocationDocumentRef, QualifiedName as ReplayQualifiedName,
     RenderLimits, ReplayLimits, ReplayPackage, ReplayRequestWire, ReplaySource, RequestTargetWire,
@@ -204,7 +204,7 @@ fn replay_outcome() -> JsonValue {
         profile_selections: Vec::new(),
         dependencies: Vec::new(),
         replay_target: RequestTargetWire::function(function, site.declaration.clone()),
-        source: ReplaySource::Input(Vec::new()),
+        source: ReplaySource::Input(Vec::new()).into(),
         invocation: Some(invocation.clone()),
         observation: Some(filament_semantic_value::value_path::ObservationIdentity {
             authority: "test".to_owned(),

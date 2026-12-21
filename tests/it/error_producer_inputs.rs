@@ -11,6 +11,7 @@ use fsl_cst::{
 use fsl_foundation::selection::ProfileCatalog;
 use fsl_foundation::source::SourceLabel;
 use fsl_foundation::{Phase, SourceIdentity, Span};
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 const DOCUMENTATION: &str = include_str!("../../docs/native-error-codes.md");
@@ -1465,6 +1466,7 @@ fn an_admitted_complete_population_distinguishes_dangling_protocol_seeds() {
     let text =
         source("profile m = \"filament.model.complete/v1\"; object Parcel { population parcels; }");
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let source_identity = identity();
     let parsed = fsl_replay::spine::parse(
         &fsl_replay::spine::ParseRequest {
@@ -1495,7 +1497,8 @@ fn an_admitted_complete_population_distinguishes_dangling_protocol_seeds() {
             &models,
             &fsl_replay::spine::DependencyInput::default(),
             fsl_replay::spine::SpineLimits::default(),
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .expect("original source checks")
@@ -1842,6 +1845,7 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
     let packages =
         fsl_model_intake::package_input([document.as_slice()]).expect("real selected domain");
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let source_identity = identity();
     let parsed = fsl_replay::spine::parse(
         &fsl_replay::spine::ParseRequest {
@@ -1871,7 +1875,8 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
             &models,
             &fsl_replay::spine::DependencyInput::default(),
             fsl_replay::spine::SpineLimits::default(),
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .expect("both original invariant declarations check")

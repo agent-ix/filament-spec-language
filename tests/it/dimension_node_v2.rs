@@ -7,6 +7,7 @@ use filament_exact::Cancel;
 use fsl_foundation::Setting;
 use fsl_replay::spine::{self, ParseRequest, SpineLimits};
 use fsl_replay::{compile_admitted, DependencyInput, ReplayLimits, SourceIdentity, StageLimits};
+use fsl_replay_base::test_support::prelude::*;
 use fsl_semantics::value::nominal_payload::NominalPayload;
 use ix_trace_rs::trace;
 
@@ -56,6 +57,7 @@ fn an_empty_derived_dimension_stays_derived_through_lowering_and_replay() {
     let source = SourceIdentity::new("a", "u");
     let spine_limits = SpineLimits::default();
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let parsed = spine::parse(
         &ParseRequest {
             source: &source,
@@ -67,7 +69,6 @@ fn an_empty_derived_dimension_stays_derived_through_lowering_and_replay() {
     )
     .expect("parses")
     .into_value();
-    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
     let models = spine::select(
         &parsed,
         &Default::default(),
@@ -84,7 +85,8 @@ fn an_empty_derived_dimension_stays_derived_through_lowering_and_replay() {
             &models,
             &DependencyInput::default(),
             spine_limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .expect("checks")
