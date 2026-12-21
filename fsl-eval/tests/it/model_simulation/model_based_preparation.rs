@@ -4,18 +4,18 @@
 use super::*;
 #[path = "model_based_preparation/declaring_context.rs"]
 mod declaring_context;
-use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
+use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
 use filament_exact::{Bounds, CancelCause, Stop, StorageBudget};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{
     run_model_based_test, ModelBasedTestError, ModelBasedTestEvidence, ModelBasedTestInput,
     ModelBasedTestRefusal, ModelBasedTestRequest, ModelBasedTestSubject, NativeAdmission,
-    PackageModelInput, PendingClauseForm, PendingPackageForm, RootAdmission,
+    PackageModelInput, PendingClauseForm, PendingPackageForm, ReferenceExecution, RootAdmission,
 };
 use std::cell::Cell;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-type SharedBudget = Arc<Mutex<NativeJoinBudget>>;
+type SharedReference = Arc<ReferenceExecution>;
 
 fn temporal_world() -> World {
     build_world_document_with_header(
@@ -70,7 +70,7 @@ fn request<'a>(
 
 /// Run `run` over the model input of `world`'s genuine emission, bound to
 /// its original native context.
-fn with_input<T>(world: &World, run: impl FnOnce(PackageModelInput<'_>, SharedBudget) -> T) -> T {
+fn with_input<T>(world: &World, run: impl FnOnce(PackageModelInput<'_>, SharedReference) -> T) -> T {
     let emit = fsl_package::EmitLimits::fixture();
     let graph = world.package.checker_record();
     let selections = [fsl_package::temporal_clock_selection(
@@ -100,11 +100,12 @@ fn with_input<T>(world: &World, run: impl FnOnce(PackageModelInput<'_>, SharedBu
         fsl_package::SourceWitnessSupplier::new(&emission),
     )
     .expect("the emitted bytes admit unchanged");
-    let mut original = NativeJoinBudget::unlimited();
-    let supply = fsl_package::source_supply(&read, &mut original)
+    let bounds = route::bounds();
+    let storage = route::builder(route::STORAGE_BYTES);
+    let supply = fsl_package::source_supply(&read, &bounds, &storage)
         .expect("the same caller holds the real supply");
     let bare = supply
-        .bare(&read, &mut original)
+        .bare(&read, &bounds, &storage)
         .expect("the same caller holds the admitted package view");
     let input = PackageModelInput::of_item_inputs_cancellable(
         &bare,
@@ -112,10 +113,11 @@ fn with_input<T>(world: &World, run: impl FnOnce(PackageModelInput<'_>, SharedBu
         &[],
         &world.packages,
         ModelNormalizationLimits::default(),
-        &mut original,
+        &bounds,
+        &storage,
     )
     .expect("the original invocation constructs its model input");
-    let original = Arc::new(Mutex::new(original));
+    let original = Arc::new(ReferenceExecution::new(&bounds, &storage));
     let input = input.with_reference_budget(Arc::clone(&original), IdentityLimits::default());
     assert!(Arc::ptr_eq(
         input
@@ -370,7 +372,10 @@ fn identical_reference_binding_preserves_preparation_but_ledger_or_policy_rebind
             let replacement = if change_identity_policy {
                 Arc::clone(&ledger)
             } else {
-                Arc::new(Mutex::new(NativeJoinBudget::unlimited()))
+                Arc::new(ReferenceExecution::new(
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                ))
             };
             let policy = if change_identity_policy {
                 IdentityLimits::default().with_input_bytes(1_048_576)
