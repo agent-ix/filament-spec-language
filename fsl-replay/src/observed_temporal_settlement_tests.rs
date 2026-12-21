@@ -147,14 +147,14 @@ fn observed_temporal_replay_retains_short_incomplete_and_mismatched_values() {
     let mut limited = observed_replay_request(
         "Undefined",
         Unit::Undefined,
-        &[-3, 1, 2],
+        &[-i64::from(u32::MAX), 1, 2],
         None,
         0,
         ObservedReplayExpectation::Formula,
     );
-    // Both the literals and every observed value fit. At the first position,
-    // temporal_mod_undefined computes 2 - (-3), which needs three bits.
-    limited.value_limits.integer_bits = 2;
+    // Package reading and every observed value fit 32 bits. At the first
+    // position, temporal_mod_undefined computes 2 + u32::MAX, which needs 33.
+    limited.value_limits.integer_bits = 32;
     let replayed = replay_observed(limited, crate::ReplayLimits::default())
         .expect("the limited temporal packet is admissible");
     let crate::ReplayResult::ObservedTemporal(replayed) = replayed else {
