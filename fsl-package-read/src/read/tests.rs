@@ -320,6 +320,40 @@ fn refuses_when_selected_name_disagrees_with_wire() {
     );
 }
 
+#[trace("FR-640-AC-17", "FR-322-AC-9")]
+#[test]
+fn strict_read_preserves_the_request_owners_storage_stop() {
+    use filament_exact::{Bounds, Cancel, Needed, PhysicalStop, Stop, StorageBudget, StorageClass};
+    use fsl_foundation::diagnostic::StageFailure;
+
+    let bytes = jcs(&valid_envelope(&base_lock(vec![])));
+    assert!(matches!(read(&bytes), Read::Verified { .. }));
+    let limits = V2ReadLimits::fixture();
+    let bounds = Bounds::new(limits.value_limits(), Cancel::new());
+    let storage = StorageBudget::new(StorageClass::Retained, 32);
+    let reserved = storage.reserve(32).expect("an earlier read holds the capacity");
+    let outcome = super::read_checked_package_v2_at(
+        &bytes,
+        identity("pkg"),
+        fixture_artifact_identity().expect("static test identity"),
+        limits,
+        &CheckedPackageEvidence::new(),
+        &bounds,
+        &storage,
+    );
+    assert!(matches!(
+        outcome,
+        Err(StageFailure::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
+            class: StorageClass::Retained,
+            bound: 32,
+            requested: Needed::Exact(requested),
+        }))) if requested > 32
+    ));
+    assert_eq!(storage.live(), 32);
+    drop(reserved);
+    assert_eq!(storage.live(), 0);
+}
+
 /// TC-253 step 8 on the wire path: an unsupported contract version
 /// refuses with the named version cause and yields no admitted package.
 #[trace("TC-253", "FR-087-AC-3")]
