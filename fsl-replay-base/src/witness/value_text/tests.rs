@@ -533,7 +533,11 @@ fn nested_sets(depth: usize) -> WitnessValue {
 /// The work `value` takes to encode, and the length of its output.
 fn work_of(value: &WitnessValue) -> (u64, usize) {
     let (arena, work) = super::encode_pieces(value, &crate::id_text::WireLimits::new(fixture_bounds(), fixture_storage())).unwrap();
-    let length = super::Chunks::new(&arena, 0).map(<[u8]>::len).sum();
+    let mut chunks = super::Chunks::new(&arena, 0);
+    let mut length = 0;
+    while let Some(chunk) = chunks.next(&fixture_bounds()).unwrap() {
+        length += chunk.len();
+    }
     (work.written + work.compared, length)
 }
 

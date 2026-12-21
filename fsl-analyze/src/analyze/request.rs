@@ -2691,7 +2691,7 @@ mod tests {
                 timed_sampling: None,
             };
             let work = super::probability_work(&analysis, &binding, occurrence, &form, &limits)
-                .expect("the adapter constructs a probability request");
+                .unwrap_or_else(|| panic!("the fixture has a probabilistic claim"));
             let simulation = match (evidence, work) {
                 (fsl_route::EvidenceKind::Exact, super::ProbabilityWork::Exact(request)) => {
                     assert_eq!(request.claim.claim().occurrence(), Some(occurrence));
