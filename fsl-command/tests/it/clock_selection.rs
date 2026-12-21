@@ -301,7 +301,7 @@ fn command_handoff_recompiles_with_its_clock_bindings() {
     request["request"]["handoff"] = json!({
         "directory": "handoff",
         "package_name": "clock-selection",
-        "native_join": {"work_units": 1_000_000, "storage": 1_000_000}
+        "native_join": {"storage": 1_000_000}
     });
     let path = write(
         directory.path(),

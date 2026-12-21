@@ -5,22 +5,17 @@
 use std::path::{Path, PathBuf};
 
 use filament_exact::{PhysicalStop, Stop, StorageBudget, StorageClass};
-use fsl_command::command;
+use fsl_command::checked_handoff::{self, CheckedHandoffRequest, Corpus};
+use fsl_command::{command, package_inputs};
 use fsl_foundation::{Setting, SettingLimits};
 use fsl_replay_base::test_support::FixtureContext;
 use ix_trace_rs::trace;
-use serde_json::{json, Value};
+use serde_json::json;
 
 const HEADER: &str =
     "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n";
 const COUNTER: &[u8] = include_bytes!("../fixtures/cli-contract/counter.semantic-ir.json");
-const WIDE: u64 = 1 << 40;
 const SOURCE_ID: &str = "test:charging:unit.native";
-
-fn source(file: &str) -> Value {
-    json!({"file": file, "authority": "agent-ix", "identity": format!("test:charging:{file}"),
-        "document": "Charging", "formal_revision": 1})
-}
 
 /// The smallest bound in `1..=ceiling` for which `succeeds` holds.
 fn smallest_sufficient(ceiling: u64, succeeds: impl Fn(u64) -> bool) -> u64 {
@@ -47,20 +42,27 @@ fn compile_handoff(directory: &Path) {
     for (file, body) in &files {
         std::fs::write(directory.join(file), body).unwrap();
     }
-    let libraries = json!([
-        {"identity": "test/a", "source": source("a.native")},
-        {"identity": "test/z", "source": source("z.native")}]);
-    let compile = json!({"models": [], "program": {"source": source("unit.native")},
-        "libraries": libraries,
-        "handoff": {"directory": "handoff", "package_name": "charging-root",
-            "native_join": {"work_units": WIDE, "storage": 1_u64 << 26}}});
-    let path = directory.join("compile.json");
-    std::fs::write(
-        &path,
-        serde_json::to_vec(&json!({"format": "native-compile/1", "request": compile})).unwrap(),
+    let limits = fsl_package::V2ReadLimits::bounded(1 << 26);
+    checked_handoff::write(
+        &CheckedHandoffRequest {
+            emit: package_inputs::Request {
+                source: directory.join("unit.native"),
+                package_name: "charging-root".to_owned(),
+                models: Vec::new(),
+                libraries: vec![
+                    ("test/a".to_owned(), directory.join("a.native")),
+                    ("test/z".to_owned(), directory.join("z.native")),
+                ],
+                execution_points: None,
+                temporal_selections: Vec::new(),
+                out: None,
+            },
+            corpus: Corpus::None,
+            native_join: limits.native_join_limits(),
+        },
+        &directory.join("handoff"),
     )
-    .unwrap();
-    command::compile(&command::CompileRequest::new(&path)).expect("the library program compiles");
+    .expect("the library program compiles to a handoff");
     for (file, _) in &files {
         std::fs::remove_file(directory.join(file)).unwrap();
     }
@@ -103,21 +105,33 @@ fn admit(request: &Path, bound: u64) -> Result<usize, Box<command::RunError>> {
 fn the_package_analyze_route_native_join_obeys_its_storage_bound() {
     let directory = tempfile::tempdir().unwrap();
     let request = analyze_request(directory.path());
-    let need = smallest_sufficient(1 << 24, |bound| admit(&request, bound).is_ok());
+    let assert_storage_refusal = |refusal: &command::RunError| {
+        let command::RunCause::AnalyzePackage {
+            code,
+            cause,
+            message,
+            ..
+        } = &refusal.cause
+        else {
+            panic!("the native admission owns the denial: {refusal:?}");
+        };
+        assert_eq!(*code, fsl_foundation::Code::StageLimitExceeded);
+        assert_eq!(cause.as_deref(), Some("logical-storage-exceeded"));
+        assert!(message.contains(Setting::I2NativeJoinStorage.name()), "{message}");
+    };
+    let need = smallest_sufficient(1 << 24, |bound| match admit(&request, bound) {
+        Ok(selections) => {
+            assert_eq!(selections, 0);
+            true
+        }
+        Err(refusal) => {
+            assert_storage_refusal(&refusal);
+            false
+        }
+    });
     assert_eq!(admit(&request, need).unwrap(), 0);
     let refusal = admit(&request, need - 1).unwrap_err();
-    let command::RunCause::AnalyzePackage {
-        code,
-        cause,
-        message,
-        ..
-    } = refusal.cause
-    else {
-        panic!("the native admission owns the denial: {refusal:?}");
-    };
-    assert_eq!(code, fsl_foundation::Code::StageLimitExceeded);
-    assert_eq!(cause.as_deref(), Some("logical-storage-exceeded"));
-    assert!(message.contains(Setting::I2NativeJoinStorage.name()), "{message}");
+    assert_storage_refusal(&refusal);
 }
 
 /// A model plus a source record exercises owned identity rows.
@@ -183,8 +197,8 @@ fn check_source(
     .into_value()
 }
 
-/// Fund the strict read separately. Observe the evaluation view's real
-/// supplier, then bracket the live storage required by admitted settlement.
+/// Fund the strict read separately, then bracket the live storage required
+/// by the real source supplier during admitted settlement.
 #[trace("FR-255-AC-66")]
 #[test]
 fn source_supply_obeys_storage_after_the_strict_read() {
@@ -192,38 +206,20 @@ fn source_supply_obeys_storage_after_the_strict_read() {
     let models = crate::fixture_package_input([COUNTER]).unwrap();
     let unit = check_source(&models);
     let package = unit.package();
+    let source_storage = 1 << 26;
+    let read_limits = limits.imports.with_storage(source_storage);
     let read = fsl_package::read_evaluation_package(
         package,
         fsl_semantics::library::LibraryName::new(SOURCE_ID).unwrap(),
         &models,
-        limits.imports,
+        read_limits,
         limits.package.emit(),
     )
-    .unwrap();
-    let observed = std::cell::Cell::new(None);
-    let mut changed = command::CommandLimits::analyze();
-    assert!(changed.set_bound(Setting::I2NativeJoinStorage, WIDE - 1));
-    let changed_limits = changed.spine().imports;
-    let observed_read = fsl_package::read_evaluation_emission(
-        package,
-        read.emission(),
-        fsl_semantics::library::LibraryName::new(SOURCE_ID).unwrap(),
-        &models,
-        changed_limits,
-        limits.package.emit(),
-        ObserveSupply {
-            source: fsl_package::SourceWitnessSupplier::new(read.emission()),
-            observed: &observed,
-        },
-    )
-    .unwrap();
-    observed_read.evaluation_view().expect("the witness joins");
-    assert_eq!(
-        observed.get(),
-        Some(changed_limits.native_join_budget().storage().bound())
-    );
+    .expect("the strict source package read succeeds");
+    assert_eq!(read.effective_limits().storage, source_storage);
+    read.evaluation_view().expect("the source witness joins");
     let need = smallest_sufficient(1 << 24, |bound| {
-        match supply_under_storage(&read, limits.imports, bound) {
+        match supply_under_storage(&read, read_limits, bound) {
             Ok(()) => true,
             Err(refusal) => match refusal.stop() {
                 Some(Stop::Physical(PhysicalStop::WorkspaceLimit {
@@ -235,29 +231,11 @@ fn source_supply_obeys_storage_after_the_strict_read() {
         }
     });
     assert!(need > 1);
-    supply_under_storage(&read, limits.imports, need).expect("the measured storage fits");
-    let short = supply_under_storage(&read, limits.imports, need - 1)
+    supply_under_storage(&read, read_limits, need).expect("the measured storage fits");
+    let short = supply_under_storage(&read, read_limits, need - 1)
         .expect_err("one byte below the measured storage must stop");
     assert!(matches!(
         short.stop(),
         Some(Stop::Physical(PhysicalStop::WorkspaceLimit { bound, .. })) if *bound == need - 1
     ));
-}
-
-/// Observe the storage bound the evaluation view hands its identity supplier.
-struct ObserveSupply<'a> {
-    source: fsl_package::SourceWitnessSupplier,
-    observed: &'a std::cell::Cell<Option<u64>>,
-}
-
-impl fsl_package::EvaluationWitnessSupplier for ObserveSupply<'_> {
-    fn supply(
-        &self,
-        admitted: &filament_contract_model::CheckedPackageV2,
-        budget: &mut filament_contract_model::NativeJoinBudget,
-    ) -> Result<fsl_package::EvaluationWitnesses, fsl_package::WitnessSupplyFailure> {
-        let supplied = self.source.supply(admitted, budget)?;
-        self.observed.set(Some(budget.storage().bound()));
-        Ok(supplied)
-    }
 }
