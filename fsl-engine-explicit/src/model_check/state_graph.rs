@@ -34,7 +34,7 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::state_graph::PredicateRole;
-use filament_exact::{ObjectReference, Stop, ValueType};
+use filament_exact::{CancelCause, ObjectReference, Stop, ValueType};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::context::EvalContext;
@@ -57,6 +57,7 @@ use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use fsl_route::reductions::Reductions;
 use fsl_semantics::model::footprint::SymbolicLocation;
+use fsl_semantics::model::observation::AdmissionFailure;
 
 use super::check::BOUND_POSITIONS;
 use crate::model_check::exec;
@@ -773,24 +774,15 @@ pub fn check_state_graph_with_accounting(
     let no_initial = request.subject.simulation.initial.is_empty();
     let system = match ModelSystem::new(request.subject.simulation, ctx) {
         Ok(system) => system,
-        Err(failure) => {
-            if matches!(
-                &failure,
-                fsl_semantics::model::observation::AdmissionFailure::Stopped(_)
-            ) {
-                if let Some(halt) = cancelled(ctx) {
-                    capture_stop(accounting.as_deref_mut(), &halt);
-                    return stopped_before_admission(
-                        &request.items,
-                        request.deadlock_freedom,
-                        halt,
-                        seed,
-                        ctx,
-                    );
-                }
-            }
-            return Err(ModelCheckRefusal::Admission(Box::new(failure)));
+        Err(AdmissionFailure::Stopped(Stop::Cancelled { cause })) => {
+            return Ok(stopped_before_admission(
+                &request.items,
+                request.deadlock_freedom,
+                cause,
+                seed,
+            ));
         }
+        Err(failure) => return Err(ModelCheckRefusal::Admission(Box::new(failure))),
     };
     check_model_bounds(&system, BOUND_POSITIONS, ctx).map_err(super::check::not_simulated)?;
     // FR-158 "Resolution": before any expansion.
@@ -1330,38 +1322,30 @@ fn stopped_before_exploring(
 
 /// A cancellation observed while admitting the model system stops the run
 /// before any instance or graph state can be discovered.
+#[implements("FR-166-AC-4")]
 fn stopped_before_admission(
     items: &[StateGraphItem<'_>],
     deadlock_freedom: bool,
-    halt: Halt,
+    source: CancelCause,
     seed: u64,
-    ctx: &EvalContext<'_>,
-) -> Result<StateGraphRun, ModelCheckRefusal> {
-    let end = halt.into_end(ctx)?;
-    let graph = explore::empty(retained_end(&end)?);
-    let deadlock = if deadlock_freedom {
-        let RunEnd::StoppedShared { cause, limit } = retained_end(&end)? else {
-            return Err(fault("admission-stop-has-an-admitted-cause"));
-        };
-        Some(ModelCheckOutcome::StoppedShared {
-            cause,
-            limit,
-            stats: fsl_replay_base::model_check::outcome::RunStats::default(),
-        })
-    } else {
-        None
-    };
-    let mut run = StateGraphRun {
+) -> StateGraphRun {
+    // With no instances to share the cause, the cancellation fits inline.
+    StateGraphRun {
         items: items.iter().map(|_| Vec::new()).collect(),
-        graph,
-        deadlock,
+        graph: explore::empty(RunEnd::Stopped {
+            cause: IncompleteCause::Cancelled { source },
+            limit: None,
+        }),
+        deadlock: deadlock_freedom.then_some(ModelCheckOutcome::Stopped {
+            cause: IncompleteCause::Cancelled { source },
+            limit: None,
+            stats: fsl_replay_base::model_check::outcome::RunStats::default(),
+        }),
         seed,
         phase_zero_started: false,
         exploration_started: false,
         fingerprint_key_inputs: None,
-    };
-    preserve_native_stop_shape(&mut run);
-    Ok(run)
+    }
 }
 
 /// Keep the graph and deadlock's native stop shape when the cause is the
