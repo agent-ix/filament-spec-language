@@ -1034,7 +1034,7 @@ pub(super) fn run_bytes(
             run_limits.dependent_bytes,
             overrides,
             settle.cancel,
-            &mut ctx,
+            ctx,
             #[cfg(feature = "test-support")]
             plan_fault,
         )
@@ -1403,7 +1403,7 @@ fn run_package_synthesis(
     dependent_bytes: usize,
     overrides: &super::RequestOverrides<'_>,
     cancel: &filament_exact::Cancel,
-    ctx: &mut EvalContext<'_>,
+    ctx: EvalContext<'_>,
     #[cfg(feature = "test-support")] plan_fault: Option<&fsl_analyze::plan_search::PlanFault>,
 ) -> super::Result<super::RunResult> {
     let route = if requested.has_initial() {

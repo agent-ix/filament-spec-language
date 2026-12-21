@@ -147,12 +147,24 @@ fn objective(
     package: &CheckedPackage,
     package_name: &str,
     checked: &CheckedSynthesis,
+    ctx: &EvalContext<'_>,
 ) -> Result<PlanObjective, RunCause> {
-    fsl_analyze::plan_adapter::objective(package, package_name, checked).map_err(objective_failure)
+    fsl_analyze::plan_adapter::objective(
+        package,
+        package_name,
+        checked,
+        ctx.bounds(),
+        ctx.builder(),
+    )
+    .map_err(|error| objective_failure(error, ctx))
 }
 
-fn objective_failure(error: fsl_analyze::plan_adapter::PlanObjectiveError) -> RunCause {
+fn objective_failure(
+    error: fsl_analyze::plan_adapter::PlanObjectiveError,
+    ctx: &EvalContext<'_>,
+) -> RunCause {
     match error {
+        fsl_analyze::plan_adapter::PlanObjectiveError::Stopped(stop) => super::ctx_stop(ctx, stop),
         fsl_analyze::plan_adapter::PlanObjectiveError::MissingTimeSource => refusal(
             "/request/synthesis/declaration/objective",
             "invalid-value",
@@ -328,7 +340,9 @@ pub(super) fn run(
             #[cfg(not(feature = "test-support"))]
             None,
         ),
-        |system, rules, result| render(Some(package.checked().scope()), system, rules, result),
+        |system, rules, result| {
+            render(Some(package.checked().scope()), system, rules, result, &ctx)
+        },
     )
     .or_else(|failure| {
         let failure = match failure {
@@ -410,7 +424,7 @@ pub(super) fn run(
         })
     })?;
 
-    let objective = objective(package, package_name, checked)?;
+    let objective = objective(package, package_name, checked, &ctx)?;
     let header = OutcomeHeader {
         package: package_name,
         declaration,
@@ -608,8 +622,14 @@ pub(super) fn run_package(
         let projected = owner
             .project_plan(bare, &claim.declaration, &mut ctx)
             .map_err(pending)?;
-        let objective = package_objective(bare, owner.refinement_world(), &projected)
-            .map_err(objective_failure)?;
+        let objective = package_objective(
+            bare,
+            owner.refinement_world(),
+            &projected,
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .map_err(|error| objective_failure(error, ctx))?;
         let lengths = plan_length_range(projected.domain()).map_err(lengths_failure)?;
         let input = owner.input();
         let binding = subject
@@ -652,7 +672,7 @@ pub(super) fn run_package(
                 fault: None,
             },
             &mut ctx,
-            |system, rules, result| render(None, system, rules, result),
+            |system, rules, result| render(None, system, rules, result, &ctx),
         )
         .or_else(|error| match error {
             PlanRenderFailure::Render(original) => Err(original),
@@ -776,7 +796,7 @@ fn run_hybrid_plan(
         wire,
         synthesis_node,
     } = context;
-    let objective = objective(package, package_name, checked)?;
+    let objective = objective(package, package_name, checked, ctx)?;
     let header = OutcomeHeader {
         package: package_name,
         declaration,
@@ -822,31 +842,36 @@ fn run_hybrid_plan(
             mut result,
             rendered,
         } => {
-            let rendered = rendered.map(
-                |rendered: fsl_analyze::hybrid_plan_adapter::HybridPlanRender| {
-                    let (initial_mode, target_mode, steps) = rendered.into_parts();
-                    RenderedPlan {
-                        steps: steps
+            let rendered = rendered
+                .map(
+                    |rendered: fsl_analyze::hybrid_plan_adapter::HybridPlanRender| {
+                        let (initial_mode, target_mode, steps) = rendered.into_parts();
+                        let steps = steps
                             .into_iter()
                             .map(|step: fsl_analyze::hybrid_plan_adapter::HybridPlanStep| {
                                 let (operation, delay) = step.into_parts();
-                                RenderedStep {
+                                Ok(RenderedStep {
                                     operation,
                                     arguments: Vec::new(),
                                     receiver: None,
                                     outcome_ordinal: None,
-                                    delay: Some(json!({
-                                        "type": "rational",
-                                        "numerator": delay.numerator().as_big().to_string(),
-                                        "denominator": delay.denominator().as_big().to_string(),
-                                    })),
-                                }
+                                    delay: Some(
+                                        plan_request::rational(&delay, ctx)
+                                            .map_err(|stop| super::ctx_stop(ctx, stop))?,
+                                    ),
+                                })
                             })
-                            .collect(),
-                        states: vec![json!({"mode": initial_mode}), json!({"mode": target_mode})],
-                    }
-                },
-            );
+                            .collect::<Result<Vec<_>, RunCause>>()?;
+                        Ok(RenderedPlan {
+                            steps,
+                            states: vec![
+                                json!({"mode": initial_mode}),
+                                json!({"mode": target_mode}),
+                            ],
+                        })
+                    },
+                )
+                .transpose()?;
             let output_admission = if matches!(
                 result.cause,
                 Some(fsl_analyze::plan_search::PlanStopCause::Cancelled(_))
@@ -1148,6 +1173,7 @@ fn render<'a, T: fsl_eval::value::PlanTerms<'a>>(
     system: &ModelSystem<'_>,
     rules: &CheckedPlanReader<'a, T>,
     result: &PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>,
+    ctx: &EvalContext<'_>,
 ) -> Result<Option<RenderedPlan>, RunCause> {
     let reported_plan: Option<&fsl_analyze::plan_search::ReportedPlan<PlanStep>> =
         result.plan.as_ref();
@@ -1179,14 +1205,15 @@ fn render<'a, T: fsl_eval::value::PlanTerms<'a>>(
             Ok(RenderedStep {
                 operation: operation.name().to_owned(),
                 arguments,
-                delay: rules.timed_delay(step).map(|(delay, unit)| {
-                    json!({
-                        "type": "rational",
-                        "numerator": delay.numerator().to_string(),
-                        "denominator": delay.denominator().to_string(),
-                        "unit": unit,
+                delay: rules
+                    .timed_delay(step)
+                    .map(|(delay, unit)| {
+                        let mut delay = super::plan_request::rational(delay, ctx)
+                            .map_err(|stop| super::ctx_stop(ctx, stop))?;
+                        delay["unit"] = json!(unit);
+                        Ok(delay)
                     })
-                }),
+                    .transpose()?,
                 receiver: step.receiver().map(rendered_argument).transpose()?,
                 outcome_ordinal: step.outcome_ordinal(),
             })
