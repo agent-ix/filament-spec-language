@@ -5,7 +5,7 @@
 
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
-use filament_exact::{Cancel, CancelCause, ScalarLimits};
+use filament_exact::{Cancel, CancelCause, ValueLimits};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_analyze::monitor::{
@@ -126,7 +126,7 @@ impl World {
         &self,
         names: &[&str],
         trace: &[u8],
-        accounting: ScalarLimits,
+        accounting: ValueLimits,
         cancel: &Cancel,
     ) -> Result<MonitorOutcome, StageFailure<MonitorRefusal>> {
         self.run_over(names, "c1", trace, accounting, cancel)
@@ -137,7 +137,7 @@ impl World {
         names: &[&str],
         key: &str,
         trace: &[u8],
-        accounting: ScalarLimits,
+        accounting: ValueLimits,
         cancel: &Cancel,
     ) -> Result<MonitorOutcome, StageFailure<MonitorRefusal>> {
         self.run_with(
@@ -156,7 +156,7 @@ impl World {
         names: &[&str],
         key: &str,
         trace: &[u8],
-        accounting: ScalarLimits,
+        accounting: ValueLimits,
         cancel: &Cancel,
     ) -> Result<MonitorOutcome, StageFailure<MonitorRefusal>> {
         let request = MonitorRequest {

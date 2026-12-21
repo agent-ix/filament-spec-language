@@ -619,8 +619,7 @@ fn a_trace_document_is_bounded_and_its_identity_object_is_closed() {
 
 /// FR-276-AC-1: `monitor` over a handle already cancelled with `Requested`
 /// returns `StageFailure::Cancelled(Requested)` and no output, on every trace
-/// shape; and the evaluation meter denies a charge once the handle is
-/// cancelled (TC-757).
+/// shape; the temporal route records cancellation as an interrupted stop.
 #[trace("TC-757", "FR-276-AC-1")]
 #[test]
 fn a_handle_cancelled_before_the_call_returns_cancelled() {
@@ -659,7 +658,10 @@ fn a_handle_cancelled_before_the_call_returns_cancelled() {
     else {
         panic!("a denied charge, got {:?}", stopped.disposition);
     };
-    assert_eq!(incomplete.limit_kind.as_str(), "work_units");
+    assert_eq!(
+        incomplete.cause,
+        fsl_foundation::stop_record::StopCause::Cancelled
+    );
 
     let bytes = world.document_trace("k2", &[0, 1, 0]);
     let request = MonitorRequest {

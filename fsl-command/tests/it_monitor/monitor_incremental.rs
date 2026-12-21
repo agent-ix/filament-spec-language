@@ -3055,57 +3055,46 @@ fn each_call_preserves_batch_report_and_session_order() {
     }
 }
 
-/// FR-820 "Bytes", FR-643-AC-12: a state whose call exhausted a per-call
-/// work limit writes that limit into its bytes, and the state read back
-/// reports the same `incomplete` report.
+/// FR-820 "Bytes": a value-limited state retains its incomplete report after
+/// reading the serialized checkpoint back.
 #[test]
 #[trace("TC-2320", "FR-820-AC-3")]
-fn an_exhausted_state_reads_back_from_its_bytes_with_its_limit() {
+fn a_value_limited_state_reads_back_from_its_bytes() {
+    use filament_exact::ValueLimits;
+
     let world = world();
     let cancel = Cancel::new();
-    for name in ["AtMostOne", "Bounded"] {
-        let mut open = clause_open(
-            &world,
-            ClauseTraceKind::Finite,
-            None,
-            ProgressLowerBoundary::AuthoritativeOrigin,
-        );
-        open.limits.accounting = filament_exact::ScalarLimits {
-            work_units: 3,
-            ..UNLIMITED
-        };
-        let node = clause_node(&world, name);
-        let mut state = ClauseState::open(world.unit.package(), node, &open).expect("opens");
-        let mut exhausted = false;
-        for (index, level) in [0, 1, 1, 0].iter().enumerate() {
-            let observed = text(*level);
-            let advance = state
-                .advance(admitted(&world, name, &observed, index as u64), &cancel)
-                .expect("advances");
-            if matches!(
-                advance.report.disposition,
-                spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Incomplete(_))
-            ) {
-                exhausted = true;
-                break;
-            }
-        }
-        assert!(exhausted, "{name}: the work limit ends the evaluation");
-        let bytes = state.to_bytes().expect("writes");
-        let document: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
-        assert_eq!(
-            document["exhausted"]["limit_kind"], "work_units",
-            "{name}: the bytes carry the limit"
-        );
-        let resumed = ClauseState::from_bytes(world.unit.package(), node, &open, &bytes, &cancel)
-            .expect("reads back");
-        assert_eq!(
-            members(&resumed.report()),
-            members(&state.report()),
-            "{name}"
-        );
-        assert_eq!(resumed.to_bytes().expect("writes"), bytes, "{name}");
-    }
+    let name = "AtMostOne";
+    let mut open = clause_open(
+        &world,
+        ClauseTraceKind::Finite,
+        None,
+        ProgressLowerBoundary::AuthoritativeOrigin,
+    );
+    open.limits.accounting = ValueLimits {
+        integer_bits: 0,
+        ..UNLIMITED
+    };
+    let node = clause_node(&world, name);
+    let mut state = ClauseState::open(world.unit.package(), node, &open).expect("opens");
+    let advance = state
+        .advance(admitted(&world, name, &text(0), 0), &cancel)
+        .expect("advances to the value bound");
+    let spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Incomplete(stop)) =
+        advance.report.disposition
+    else {
+        panic!("the value bound stops this call");
+    };
+    assert_eq!(
+        stop.cause,
+        fsl_foundation::stop_record::StopCause::ValueLimit
+    );
+
+    let bytes = state.to_bytes().expect("writes");
+    let resumed = ClauseState::from_bytes(world.unit.package(), node, &open, &bytes, &cancel)
+        .expect("reads back");
+    assert_eq!(members(&resumed.report()), members(&state.report()));
+    assert_eq!(resumed.to_bytes().expect("writes again"), bytes);
 }
 
 /// FR-820 "No partial state": `restore` puts back the state a `mark` was
