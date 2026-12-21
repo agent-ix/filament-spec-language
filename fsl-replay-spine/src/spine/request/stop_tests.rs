@@ -48,6 +48,11 @@ fn a_cancelled_read_is_stopped_with_its_observed_cause() {
         let exec = route_exec(&bounds);
         let record = stopped(exact_rational("1/3", "stamp", &exec));
         assert_eq!(record.cause, expected);
+        assert_eq!(
+            record.setting,
+            (cause == CancelCause::Deadline).then_some("evaluation.deadline_ms")
+        );
+        assert_eq!(record.bound, None);
     }
 }
 
