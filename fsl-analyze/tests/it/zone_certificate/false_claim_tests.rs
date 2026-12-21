@@ -16,13 +16,14 @@
 //! is enabled, and a later `first` at `t'` in [`t`, 1) leaves the same trap.
 
 use filament_checked::model::state_graph::{StateGraphForm, StateGraphFormView};
-use filament_exact::{Cancel, Integer, Rational, ValueType};
+use filament_exact::{Cancel, Rational, ValueType};
 use fsl_eval::simulation::model::{TimedSystem, DEFAULT_MAX_CLOCKS};
 use fsl_replay::{
     check_state_graph_certificate, CertificateCheckLimits, CertifiedItem,
     StateGraphCertificateDecision, StateGraphCertificateForm, ZoneCertificateRequest,
     ZoneCertificateVerdict,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 
 use ix_trace_rs::trace;
@@ -33,8 +34,20 @@ const CLAIMS: &str = "always possible Done using v over (c: M::Call) { c.phase >
     possible ReachThree using v over (c: M::Call) { c.phase = 3 }\n";
 
 fn rational(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator))
-        .expect("nonzero rational denominator")
+    fixture_rational(numerator, denominator)
+}
+
+fn fixture_declared_type(object: &filament_exact::EffectiveId) -> filament_exact::EffectiveId {
+    let owner = object
+        .checked_owner_effective_type(fixture_bounds(), fixture_storage())
+        .expect("the owning fixture type fits");
+    filament_exact::EffectiveId::construct(
+        owner.as_ref(),
+        object.original().clone(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the declared fixture type fits")
 }
 
 fn world() -> crate::timed_world::World {
@@ -112,7 +125,9 @@ struct Settled {
 fn settle(claim_name: &str) -> Settled {
     let world = world();
     let system = world.system();
-    let timed = TimedSystem::with_max_clocks(&system, "M", DEFAULT_MAX_CLOCKS)
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
+    let timed = TimedSystem::with_max_clocks(&system, "M", DEFAULT_MAX_CLOCKS, &exec)
         .expect("the fixture admits the timed model");
     let claim = world
         .package
@@ -127,13 +142,23 @@ fn settle(claim_name: &str) -> Settled {
         .clone();
     let parameter = claim.over().expect("the claim binds its call object");
     let instance = system
-        .instances(&ValueType::Reference(parameter.object().clone()))
+        .instances(
+            &ValueType::Reference(fixture_declared_type(parameter.object())),
+            fixture_bounds(),
+            fixture_storage(),
+        )
         .expect("the fixture's call instance")
         .into_iter()
         .next()
         .expect("one call instance");
     let over = system
-        .written_reference(parameter.object().clone(), &instance)
+        .written_reference(
+            fixture_declared_type(parameter.object()),
+            &instance,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("the call reference fits")
         .expect("the written call reference");
     let graph = fsl_engine_zone::zone_check::explore_timed_state_graph(
         &timed,
@@ -173,6 +198,7 @@ fn settle(claim_name: &str) -> Settled {
             obligation.clone(),
             form,
             ef_nodes,
+            &exec,
         )
         .expect("the typed zone certificate is built");
         check_state_graph_certificate(
@@ -192,7 +218,7 @@ fn settle(claim_name: &str) -> Settled {
                 },
             },
             &obligation,
-            &fsl_replay::read_stored_certificate(&certificate).expect("a matrix"),
+            &fsl_replay::read_stored_certificate(&certificate, &exec).expect("a matrix"),
             CertificateCheckLimits::default(),
             &Cancel::new(),
         )

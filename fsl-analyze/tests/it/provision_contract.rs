@@ -8,6 +8,7 @@
 
 use filament_checked::model::capability::Capability;
 use filament_exact::Cancel;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{
@@ -324,7 +325,7 @@ fn the_unbounded_exact_member_retains_the_checker_owned_certificate() {
             states: 100,
             edges: 1000,
             scalar_bits: 128,
-            accounting: fsl_replay::AccountingLimits::default().0,
+            state_edge_visits: fsl_analyze::exact_probabilistic::ExactProbLimits::default().max_state_edge_visits,
         },
         &Cancel::new(),
     )
@@ -490,7 +491,8 @@ fn a_value_claim_returns_its_native_replayed_assignment() {
         .expect("the checked Boolean body");
     let mut claims = package
         .checker_record()
-        .occurrences()
+        .occurrences(fixture_bounds(), fixture_storage())
+        .expect("the checked occurrences fit")
         .filter(|(node, origin, _)| {
             *node == body
                 && origin.role().as_str() == fsl_package::CheckedOccurrenceRole::Claim.as_wire()
@@ -503,7 +505,7 @@ fn a_value_claim_returns_its_native_replayed_assignment() {
         "one claim occurrence for this Boolean body"
     );
     let claim = OccurrenceKey::new(claim_node, claim_origin);
-    let target = fsl_replay::value_check::ValueTarget::select(&package, "Goal", &claim)
+    let target = fsl_replay::value_check::ValueTarget::select(&package, "Goal", &claim, fixture_bounds(), fixture_storage())
         .expect("the native selector accepts the producer's Boolean-body occurrence");
     let native_request = fsl_analyze::value_check::ValueRequest {
         target: fsl_analyze::value_check::NativeValueTarget::new(target),
@@ -513,7 +515,7 @@ fn a_value_claim_returns_its_native_replayed_assignment() {
     let native = fsl_analyze::value_check::check_value(
         &native_request,
         fsl_analyze::value_check::manifest::DEFAULT_MAX_CASES,
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("native value check");
     assert!(
@@ -532,6 +534,7 @@ fn a_value_claim_returns_its_native_replayed_assignment() {
             &package,
             &claim,
             Ok(native_request),
+            crate::route::value_limits(),
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
@@ -631,7 +634,7 @@ fn a_value_claim_returns_its_native_replayed_assignment() {
     let [filament_exact::Value::Integer(value)] = assignment.reproduced.assignment() else {
         panic!("one native integer assignment")
     };
-    assert_eq!(value, &filament_exact::Integer::from(3_i64));
+    assert_eq!(value, &fixture_integer_value(3));
 }
 
 #[trace("TC-761", "FR-280-AC-2")]
@@ -780,11 +783,7 @@ fn exact_refutation_retains_the_reproduced_path_set_through_both_entries() {
     assert!(matches!(served.records[0].value(), TerminalValue::Refuted));
     assert!(outcome.records[0].exact_certificate().is_none());
     let subject = world.checker();
-    let expected_mass = filament_exact::Rational::new(
-        filament_exact::Integer::from(1_i64),
-        filament_exact::Integer::from(25_i64),
-    )
-    .unwrap();
+    let expected_mass = fixture_rational(1, 25);
     for counterexamples in [&outcome.counterexamples, &served.counterexamples] {
         assert_eq!(counterexamples.len(), 1);
         assert_eq!(counterexamples[0].request_index, RequestIndex::new(0));
@@ -835,6 +834,8 @@ fn claim_construction_resolves_the_complete_checked_occurrence() {
             ExtentClassification::Unbounded {
                 finite_bound_available: true,
             },
+            fixture_bounds(),
+            fixture_storage(),
         )
     };
     assert_eq!(
@@ -917,7 +918,7 @@ fn a_call_item_fault_is_settled_by_disposition() {
         backend: None,
         options: std::collections::BTreeMap::new(),
     };
-    let resolved = resolve_call_items(&world.package, "sq", &[call_item], &registry);
+    let resolved = resolve_call_items(&world.package, "sq", &[call_item], &registry, &mut crate::route::TestRoot::new().exec());
     assert!(
         matches!(&resolved[..], [ResolvedItem::Settled { record, .. }]
             if matches!(record.value(), TerminalValue::Failed)),

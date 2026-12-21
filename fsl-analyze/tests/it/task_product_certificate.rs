@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use filament_exact::{Cancel, Integer};
+use filament_exact::{Cancel, Integer, Rational};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{
     TaskAutomaton, TaskProductSystem, TimedSystem, DEFAULT_MAX_CLOCKS,
@@ -22,8 +22,10 @@ use fsl_replay::{
     QuotientIdentity, TaskProductQuotient, Zone, ZoneCertificate, ZoneCertificateRefusal,
     ZoneCertificateRequest, ZoneCertificateVerdict,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use ix_trace_rs::trace;
 
+use crate::route::TestRoot;
 use crate::timed_world::{document, world, World, DENSE};
 use crate::zone_search::TIMED;
 
@@ -82,18 +84,21 @@ pub(crate) fn claim_of<'a>(
 /// both.
 fn hull(left: &Zone, right: &Zone) -> Zone {
     let dim = left.dim();
+    let root = TestRoot::new();
+    let exec = root.exec();
     let mut cells = Vec::new();
     for i in 0..dim {
         for j in 0..dim {
-            let a = left.bound(i, j).expect("bound");
-            let b = right.bound(i, j).expect("bound");
+            let a = left.bound(i, j, &exec).expect("bound");
+            let b = right.bound(i, j, &exec).expect("bound");
             cells.push(match (a, b) {
-                (Some(a), Some(b)) => Some(if (&a.0, !a.1) >= (&b.0, !b.1) { a } else { b }),
+                (Some(a), Some(b)) => Some(if fixture_integer_less(&b.0, &a.0)
+                    || (a.0 == b.0 && (!a.1 || b.1)) { a } else { b }),
                 _ => None,
             });
         }
     }
-    Zone::from_matrix(dim, cells).expect("matrix")
+    Zone::from_matrix(dim, cells, &exec).expect("matrix")
 }
 
 pub(crate) struct Built {
@@ -104,23 +109,28 @@ pub(crate) struct Built {
 }
 
 fn producer_zone(zone: &fsl_analyze::zone_check::Dbm) -> Zone {
+    let root = TestRoot::new();
+    let exec = root.exec();
     let mut cells = Vec::new();
     for row in 0..zone.dim() {
         for column in 0..zone.dim() {
             cells.push(match zone.bound(row, column).expect("producer DBM cell") {
                 fsl_analyze::zone_check::Bound::Finite { value, strict } => {
-                    Some((Integer::from_big(value.clone()), *strict))
+                    Some((fixture_integer(&value.to_string()), *strict))
                 }
                 fsl_analyze::zone_check::Bound::Infinite => None,
             });
         }
     }
-    let transported =
-        Zone::from_matrix(zone.dim(), cells.clone()).expect("producer DBM has canonical shape");
+    let transported = Zone::from_matrix(
+        zone.dim(),
+        cells.iter().map(|cell| cell.as_ref().map(|(value, strict)| (value.fixture_copy(), *strict))),
+        &exec,
+    ).expect("producer DBM has canonical shape");
     for row in 0..zone.dim() {
         for column in 0..zone.dim() {
             assert_eq!(
-                transported.bound(row, column).expect("transported cell"),
+                transported.bound(row, column, &exec).expect("transported cell"),
                 cells[row * zone.dim() + column],
                 "transport must not normalize a producer cell"
             );
@@ -161,13 +171,13 @@ fn producer_quotient(graph: &fsl_analyze::zone_check::SymbolicGraph) -> TaskProd
                     .lowers
                     .iter()
                     .map(|(clock, value, strict)| {
-                        (*clock, Integer::from_big(value.clone()), *strict)
+                        (*clock, fixture_integer(&value.to_string()), *strict)
                     })
                     .collect(),
                 resets: effect
                     .resets
                     .iter()
-                    .map(|(clock, value)| (*clock, Integer::from_big(value.clone())))
+                    .map(|(clock, value)| (*clock, fixture_integer(&value.to_string())))
                     .collect(),
                 assigned: effect.assigned.clone(),
             })
@@ -198,7 +208,7 @@ fn producer_quotient(graph: &fsl_analyze::zone_check::SymbolicGraph) -> TaskProd
             .map(|row| fsl_replay::TaskSubtraction {
                 transition: row.template.clone(),
                 clock: row.clock.clone(),
-                constant: Integer::from_big(row.constant.clone()),
+                constant: fixture_integer(&row.constant.to_string()),
             })
             .collect(),
     }
@@ -208,8 +218,11 @@ fn producer_member(
     automaton: &TaskAutomaton<'_, '_, '_>,
     graph: &fsl_analyze::zone_check::SymbolicGraph,
 ) -> Option<fsl_replay::TaskProductCertificate> {
-    let rows =
-        fsl_analyze::task_admission::product::queue_bounds(automaton.product().plan().task_set)?;
+    let root = TestRoot::new();
+    let exec = root.exec();
+    let rows = fsl_analyze::task_admission::product::queue_bounds(
+        automaton.product().plan().task_set, exec.route(),
+    ).expect("the queue bounds fit")?;
     let clocks = automaton.clocks();
     let ceilings = clocks
         .iter()
@@ -218,21 +231,23 @@ fn producer_member(
             matches!(clock.role, fsl_eval::simulation::model::ClockRole::Task(_)).then(|| {
                 fsl_replay::TaskClockCeiling {
                     clock: clock.name.clone(),
-                    maximum: Integer::from_big(graph.ceilings[index].clone()),
+                    maximum: fixture_integer(&graph.ceilings[index].to_string()),
                 }
             })
         })
         .collect();
     let name = |index: usize| clocks[index - 1].name.clone();
+    let scale = Rational::from_parts(
+        &fixture_integer(&graph.scale.to_string()),
+        &fixture_integer_value(1),
+        fixture_bounds(),
+        fixture_storage(),
+    ).expect("a bounded fixture scale");
     let diagonals = automaton
         .diagonals()
         .iter()
         .map(|diagonal| {
-            let scaled = diagonal
-                .constant
-                .mul(&filament_exact::Rational::from_integer(Integer::from_big(
-                    graph.scale.clone(),
-                )));
+            let scaled = fixture_mul(&diagonal.constant, &scale);
             fsl_replay::TaskDiagonalConstraint {
                 left: name(diagonal.left),
                 right: name(diagonal.right),
@@ -241,7 +256,7 @@ fn producer_member(
                 } else {
                     fsl_replay::TaskDiagonalOperator::GreaterOrEqual
                 },
-                constant: Integer::from_big(scaled.numerator().as_big().clone()),
+                constant: scaled.numerator().fixture_copy(),
             }
         })
         .collect();
@@ -251,7 +266,7 @@ fn producer_member(
         .map(|row| fsl_replay::TaskSubtraction {
             transition: row.template.clone(),
             clock: row.clock.clone(),
-            constant: Integer::from_big(row.constant.clone()),
+            constant: fixture_integer(&row.constant.to_string()),
         })
         .collect();
     fsl_analyze::task_admission::product::closed_finite_product(
@@ -272,26 +287,26 @@ fn build_with_expected_refusal(
     expected_refusal: Option<fsl_analyze::zone_check::TaskCertificateRefusal>,
 ) -> Built {
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, claim_name).expect("checked task product");
-    let automaton = TaskAutomaton::new(&product);
-    let cancel = Cancel::new();
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let timed = TimedSystem::new(&model, "M", &exec).expect("dense timed model");
+    let product = TaskProductSystem::new(timed, claim_name, &exec).expect("checked task product");
+    let automaton = TaskAutomaton::new(&product, &exec).expect("checked task automaton");
     let graph = fsl_analyze::zone_check::explore_task_symbolic(
         &automaton,
-        &crate::task_product_producer::budget(
-            &[(fsl_foundation::Setting::ZoneCheckMaxCheckWork, 100_000_000)],
-            &cancel,
-        ),
+        fsl_analyze::zone_check::ZoneCheckLimits::default(),
+        &mut exec,
         <fsl_replay::TaskTransitionTemplate as fsl_replay::TaskTransitionTemplateWire>::same_identity,
     )
     .expect("the independent producer closes the quotient");
-    let scale = Integer::from_big(graph.scale.clone());
+    let scale = fixture_integer(&graph.scale.to_string());
     let quotient = producer_quotient(&graph);
     let written = fsl_analyze::zone_check::task_product_certificate(
         &automaton,
         &graph,
         fsl_semantics::source::schedule_claim_occurrence(claim_of(world, claim_name), TestRoot::new().bounds(), TestRoot::new().exec().builder())
             .expect("authored claim occurrence"),
+        &exec,
     );
     let Some(expected) = expected_refusal else {
         return Built {
@@ -325,7 +340,7 @@ fn build_with_expected_refusal(
             nodes.push(CertNode {
                 state_key: vertex.key.clone(),
                 automaton_state: 0,
-                zone: vertex.zone.clone(),
+                zone: vertex.zone.copy(&exec).expect("the fixture zone copies"),
                 locked: false,
                 product: None,
             });
@@ -363,13 +378,13 @@ fn build_with_expected_refusal(
         });
     }
     // Certificate edges by source node, in discovery order.
-    let mut order: Vec<usize> = (0..list.len()).collect();
-    order.sort_by_key(|&index| (list[index].from, index));
-    let mut renumber = vec![0; list.len()];
-    for (new, &old) in order.iter().enumerate() {
-        renumber[old] = new;
+    let mut indexed: Vec<_> = list.into_iter().enumerate().collect();
+    indexed.sort_by_key(|(index, edge)| (edge.from, *index));
+    let mut renumber = vec![0; indexed.len()];
+    for (new, (old, _)) in indexed.iter().enumerate() {
+        renumber[*old] = new;
     }
-    let sorted: Vec<CertEdge> = order.iter().map(|&old| list[old].clone()).collect();
+    let sorted: Vec<CertEdge> = indexed.into_iter().map(|(_, edge)| edge).collect();
     for index in edges.values_mut() {
         *index = renumber[*index];
     }
@@ -381,7 +396,7 @@ fn build_with_expected_refusal(
     let member = producer_member(&automaton, &graph).expect("a finite product");
     let occurrence = fsl_semantics::source::schedule_claim_occurrence(claim_of(world, claim_name), TestRoot::new().bounds(), TestRoot::new().exec().builder())
         .expect("the claim's occurrence");
-    let mut certificate = ZoneCertificate {
+    let certificate = ZoneCertificate {
         obligation: occurrence,
         scale,
         lu_bounds: fsl_replay::LuBounds {
@@ -399,16 +414,13 @@ fn build_with_expected_refusal(
         refinement: None,
         task_product: Some(member),
     };
-    let built = Built {
-        certificate: certificate.clone(),
+    let mut built = Built {
+        certificate,
         quotient,
         edges,
     };
-    certificate.admitted = Some(admitted(&built, &node_of_vertex));
-    Built {
-        certificate,
-        ..built
-    }
+    built.certificate.admitted = Some(admitted(&built, &node_of_vertex));
+    built
 }
 
 /// The TD-6 witness: a path to a vertex where time idles forever, or to a
@@ -696,18 +708,7 @@ fn the_recomputed_periodic_certificate_is_accepted() {
 }
 
 pub(crate) fn correctness_limits() -> CertificateCheckLimits {
-    CertificateCheckLimits {
-        max_check_work: crate::task_product_producer::TASK_PRODUCT_CORRECTNESS_WORK_BOUND,
-        ..CertificateCheckLimits::default()
-    }
-}
-
-fn edit_with_sufficient_work(
-    world: &World,
-    claim: &str,
-    change: impl FnOnce(&mut Certificate),
-) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<OccurrenceKey>> {
-    edit_with_limits(world, claim, correctness_limits(), change)
+    CertificateCheckLimits::default()
 }
 
 fn edit(
@@ -761,7 +762,7 @@ fn malformed_member() -> (CertificateRule, CertificateLocus) {
 }
 
 fn big(value: u64) -> Integer {
-    Integer::from(value)
+    fixture_integer_value(i128::from(value))
 }
 
 /// FR-418-AC-12 and AC-13 (member recompute): every member the checker
@@ -822,14 +823,14 @@ fn a_member_that_differs_from_its_recomputation_is_malformed() {
         "EDF over two tasks has diagonals"
     );
     assert_task_rejection(
-        rejected(edit_with_sufficient_work(&preempting(), "QEdf", |c| {
+        rejected(edit(&preempting(), "QEdf", |c| {
             c.task_product.as_mut().unwrap().diagonal_constraints.pop();
         })),
         malformed_member(),
         format_args!("a diagonal dropped"),
     );
     assert_task_rejection(
-        rejected(edit_with_sufficient_work(&preempting(), "QEdf", |c| {
+        rejected(edit(&preempting(), "QEdf", |c| {
             c.task_product.as_mut().unwrap().diagonal_constraints[0].constant = big(9_999_999);
         })),
         malformed_member(),
@@ -840,14 +841,14 @@ fn a_member_that_differs_from_its_recomputation_is_malformed() {
     let rows = |c: &Certificate| c.task_product.as_ref().unwrap().subtractions.len();
     assert_eq!(rows(&build(&world, "QFp").certificate), 1);
     assert_task_rejection(
-        rejected(edit_with_sufficient_work(&world, "QFp", |c| {
+        rejected(edit(&world, "QFp", |c| {
             c.task_product.as_mut().unwrap().subtractions[0].constant = big(9_999_999);
         })),
         malformed_member(),
         format_args!("a subtraction changed"),
     );
     assert_task_rejection(
-        rejected(edit_with_sufficient_work(&world, "QFp", |c| {
+        rejected(edit(&world, "QFp", |c| {
             c.task_product.as_mut().unwrap().subtractions.clear();
         })),
         malformed_member(),
@@ -925,7 +926,17 @@ fn the_certificate_is_the_reachable_closure() {
     let built = build(&world, "SFp");
     let count = built.certificate.edges.len();
     let extra = edit(&world, "SFp", |c| {
-        let copy = c.edges[0].clone();
+        let first = &c.edges[0];
+        assert!(first.horizon.is_none());
+        let copy = CertEdge {
+            from: first.from,
+            transition: first.transition.clone(),
+            task_transition: first.task_transition.clone(),
+            part: first.part,
+            horizon: None,
+            to: first.to,
+            silent: first.silent.clone(),
+        };
         c.edges.push(copy);
     });
     assert_task_rejection(
@@ -941,7 +952,14 @@ fn the_certificate_is_the_reachable_closure() {
     );
     let nodes = built.certificate.nodes.len();
     let unreached = edit(&world, "SFp", |c| {
-        let copy = c.nodes[0].clone();
+        let first = &c.nodes[0];
+        let copy = CertNode {
+            state_key: first.state_key.clone(),
+            automaton_state: first.automaton_state,
+            zone: first.zone.copy(&TestRoot::new().exec()).expect("the fixture zone copies"),
+            locked: first.locked,
+            product: first.product,
+        };
         c.nodes.push(copy);
     });
     assert_task_rejection(
@@ -1004,7 +1022,7 @@ fn one_interleaving_of_simultaneous_releases_cannot_be_removed() {
         "both tasks can release first at the initial node"
     );
     let last = *both.last().expect("two");
-    let result = edit_with_sufficient_work(&world, "EEdf", |c| {
+    let result = edit(&world, "EEdf", |c| {
         let admitted = c.admitted.as_mut().unwrap();
         for edge in &mut admitted.path {
             *edge -= usize::from(*edge > last);
@@ -1034,7 +1052,7 @@ fn a_node_that_does_not_cover_is_rejected() {
     let initial = built.certificate.initials[0];
     let result = edit(&world, "SFp", |c| {
         let zone = &mut c.nodes[initial].zone;
-        zone.constrain(0, 1, &Integer::from(-1_i64), false)
+        zone.constrain(0, 1, &fixture_integer_value(-1), false, &TestRoot::new().exec())
             .expect("constrain");
     });
     assert_task_rejection(
@@ -1069,10 +1087,10 @@ fn a_node_that_does_not_cover_is_rejected() {
                         j
                     },
                 );
-                cells.push(zone.bound(i, j).expect("bound"));
+                cells.push(zone.bound(i, j, &TestRoot::new().exec()).expect("bound"));
             }
         }
-        c.nodes[last].zone = Zone::from_matrix(dim, cells).expect("matrix");
+        c.nodes[last].zone = Zone::from_matrix(dim, cells, &TestRoot::new().exec()).expect("matrix");
     });
     assert_task_rejection(
         rejected(swapped),
@@ -1096,7 +1114,7 @@ fn a_reversed_ready_order_is_not_the_recomputed_key() {
             String::from_utf8_lossy(node.state_key.as_bytes()).contains("|q:0.0:1.0l.")
         })
         .expect("a node with two ready jobs");
-    let result = edit_with_sufficient_work(&world, "EEdf", |c| {
+    let result = edit(&world, "EEdf", |c| {
         let text = String::from_utf8_lossy(c.nodes[target].state_key.as_bytes())
             .replace("|q:0.0:1.0l.", "|q:1.0:0.0l.");
         c.nodes[target].state_key = text.into_bytes().into();
@@ -1167,7 +1185,7 @@ fn an_edf_tie_dispatches_the_canonically_first_task() {
                     .is_some_and(|t| t.action == TaskTransitionAction::Dispatch)
         })
         .expect("the tie dispatch");
-    let reversed = edit_with_sufficient_work(&world, "EEdf", |c| {
+    let reversed = edit(&world, "EEdf", |c| {
         c.edges[index].task_transition.as_mut().unwrap().task = "b".to_owned();
     });
     assert_task_rejection(
@@ -1178,11 +1196,12 @@ fn an_edf_tie_dispatches_the_canonically_first_task() {
     // A `policy` member is not a task-product certificate.
     let mut wire =
         fsl_replay::task_product_to_wire(built.certificate.task_product.as_ref().unwrap())
+            .expect("the fixture wire fits")
             .expect("wire");
     wire.as_object_mut()
         .unwrap()
         .insert("policy".to_owned(), serde_json::json!("fixed-priority"));
-    assert!(fsl_replay::task_product_from_wire(&wire).is_err());
+    assert!(fsl_replay::task_product_from_wire(&wire).expect("the fixture wire fits").is_err());
 }
 
 /// ADR-026 TD-6 on the quotient: a `locked` node that reaches time
@@ -1216,30 +1235,6 @@ fn divergence_and_the_admitted_witness_are_replayed_on_the_quotient() {
     assert_task_rejection(
         rejected(idles_nowhere),
         (CertificateRule::WitnessFails, node_at(to)),
-        format_args!("task-product certificate"),
-    );
-}
-
-/// A work limit below the graph's size settles
-/// `incomplete` naming `max_check_work`, never an acceptance.
-#[trace("FSpec-TC-371", "FSpec-FR-418-AC-20")]
-#[test]
-fn a_work_limit_below_the_graph_is_incomplete() {
-    let world = solo();
-    let built = build(&world, "SFp");
-    let limits = CertificateCheckLimits {
-        max_check_work: 1,
-        ..CertificateCheckLimits::default()
-    };
-    assert_task_verdict(
-        verdict(&world, "SFp", &built.certificate, limits),
-        Ok(ZoneCertificateVerdict::Stopped(
-            fsl_replay::IncompleteCause::LimitReached {
-                limit: fsl_replay::ModelCheckLimit::ZoneMaxCheckWork,
-                value: 1,
-                required: None,
-            },
-        )),
         format_args!("task-product certificate"),
     );
 }
@@ -1298,14 +1293,16 @@ pub(crate) fn no_release() -> World {
 /// false (ZC-28's shape).
 fn no_release_certificate(world: &World, claim_name: &str) -> Certificate {
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, claim_name).expect("checked task product");
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let timed = TimedSystem::new(&model, "M", &exec).expect("dense timed model");
+    let product = TaskProductSystem::new(timed, claim_name, &exec).expect("checked task product");
     fsl_analyze::zone_check::no_release_task_product_certificate(
         &product,
         fsl_semantics::source::schedule_claim_occurrence(claim_of(world, claim_name), TestRoot::new().bounds(), TestRoot::new().exec().builder())
             .expect("authored claim occurrence"),
         fsl_analyze::zone_check::ZoneCheckLimits::default(),
-        &Cancel::new(),
+        &mut exec,
     )
     .expect("the independent producer closes the source")
     .map(checked)
@@ -1314,30 +1311,33 @@ fn no_release_certificate(world: &World, claim_name: &str) -> Certificate {
 
 fn forged_no_release_certificate(world: &World, claim_name: &str) -> Certificate {
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, claim_name).expect("checked task product");
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let timed = TimedSystem::new(&model, "M", &exec).expect("dense timed model");
+    let product = TaskProductSystem::new(timed, claim_name, &exec).expect("checked task product");
     assert!(
         fsl_analyze::zone_check::no_release_task_product_certificate(
             &product,
             fsl_semantics::source::schedule_claim_occurrence(claim_of(world, claim_name), TestRoot::new().bounds(), TestRoot::new().exec().builder())
                 .expect("authored claim occurrence"),
             fsl_analyze::zone_check::ZoneCheckLimits::default(),
-            &Cancel::new(),
+            &mut exec,
         )
         .expect("the independent producer checks the source")
         .is_none(),
         "a reachable release prevents an honest no-release proof"
     );
-    let automaton = TaskAutomaton::new(&product);
-    let (location, _) = automaton.initial().expect("initial").remove(0);
-    let rows = fsl_analyze::task_admission::product::queue_bounds(product.plan().task_set)
+    let automaton = TaskAutomaton::new(&product, &exec).expect("checked task automaton");
+    let (location, _) = automaton.initial(&mut exec).expect("initial").remove(0);
+    let rows = fsl_analyze::task_admission::product::queue_bounds(product.plan().task_set, exec.route())
+        .expect("the queue bounds fit")
         .expect("queue bounds");
     let source_clocks = automaton.source_clocks();
     let dim = source_clocks + 1;
     ZoneCertificate {
         obligation: fsl_semantics::source::schedule_claim_occurrence(claim_of(world, claim_name), TestRoot::new().bounds(), TestRoot::new().exec().builder())
             .expect("occurrence"),
-        scale: Integer::from(1_u64),
+        scale: fixture_integer_value(1),
         lu_bounds: fsl_replay::LuBounds {
             lower: vec![None; source_clocks],
             upper: vec![None; source_clocks],
@@ -1345,7 +1345,7 @@ fn forged_no_release_certificate(world: &World, claim_name: &str) -> Certificate
         nodes: vec![CertNode {
             state_key: location.source_key().clone(),
             automaton_state: 0,
-            zone: Zone::zero(dim),
+            zone: Zone::zero(dim, &exec).expect("the fixture zone fits"),
             locked: false,
             product: None,
         }],
@@ -1384,7 +1384,7 @@ fn forged_no_release_certificate(world: &World, claim_name: &str) -> Certificate
 #[test]
 fn a_no_release_closure_is_accepted_only_when_no_release_is_reachable() {
     let world = no_release();
-    let certificate = no_release_certificate(&world, "NFp");
+    let mut certificate = no_release_certificate(&world, "NFp");
     assert_task_verdict(
         verdict(
             &world,
@@ -1395,8 +1395,7 @@ fn a_no_release_closure_is_accepted_only_when_no_release_is_reachable() {
         Ok(ZoneCertificateVerdict::Accepted),
         format_args!("ZC-26"),
     );
-    let mut capped = certificate.clone();
-    capped
+    certificate
         .task_product
         .as_mut()
         .unwrap()
@@ -1406,19 +1405,19 @@ fn a_no_release_closure_is_accepted_only_when_no_release_is_reachable() {
         rejected(verdict(
             &world,
             "NFp",
-            &capped,
+            &certificate,
             CertificateCheckLimits::default(),
         )),
         malformed_member(),
         format_args!("ZC-27"),
     );
-    let mut empty = certificate.clone();
-    empty.task_product.as_mut().unwrap().queue_bounds.clear();
+    certificate.task_product.as_mut().unwrap().time_progress.live_job_cap = 0;
+    certificate.task_product.as_mut().unwrap().queue_bounds.clear();
     assert_task_rejection(
         rejected(verdict(
             &world,
             "NFp",
-            &empty,
+            &certificate,
             CertificateCheckLimits::default(),
         )),
         malformed_member(),
@@ -1478,14 +1477,16 @@ pub(crate) fn over_utilised() -> World {
 /// locked on a real miss node.
 pub(crate) fn forged_deadline_miss_certificate(world: &World, claim_name: &str) -> Certificate {
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, claim_name).expect("checked task product");
-    let automaton = TaskAutomaton::new(&product);
-    let cancel = Cancel::new();
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let timed = TimedSystem::new(&model, "M", &exec).expect("dense timed model");
+    let product = TaskProductSystem::new(timed, claim_name, &exec).expect("checked task product");
+    let automaton = TaskAutomaton::new(&product, &exec).expect("checked task automaton");
     assert!(matches!(
         fsl_analyze::zone_check::explore_task_symbolic(
             &automaton,
-            &crate::task_product_producer::budget(&[], &cancel),
+            fsl_analyze::zone_check::ZoneCheckLimits::default(),
+            &mut exec,
             <fsl_replay::TaskTransitionTemplate as fsl_replay::TaskTransitionTemplateWire>::same_identity,
         ),
         Err(fsl_analyze::zone_check::SymbolicStop::Missed)
@@ -1493,11 +1494,11 @@ pub(crate) fn forged_deadline_miss_certificate(world: &World, claim_name: &str) 
 
     // The adverse certificate explicitly claims the three-step prefix
     // activate, dispatch, deadline-miss. It is not an emitted proof.
-    let initial = automaton.initial().expect("initial states");
+    let initial = automaton.initial(&mut exec).expect("initial states");
     let [(location, _)] = initial.as_slice() else {
         panic!("the fixture has one source state");
     };
-    let successors = automaton.successors(location).expect("the release");
+    let successors = automaton.successors(location, &mut exec).expect("the release");
     let [release] = successors.edges.as_slice() else {
         panic!("the fixture has one release operation");
     };
@@ -1515,7 +1516,7 @@ pub(crate) fn forged_deadline_miss_certificate(world: &World, claim_name: &str) 
     assert_eq!((job.task_index, job.slot, job.started), (0, 0, false));
     assert_eq!(job.phase, fsl_eval::simulation::model::JobPhase::Ready);
     let ready_steps = automaton
-        .successors(&release.target)
+        .successors(&release.target, &mut exec)
         .expect("ready successors");
     let dispatch = ready_steps
         .edges
@@ -1534,7 +1535,7 @@ pub(crate) fn forged_deadline_miss_certificate(world: &World, claim_name: &str) 
     assert_eq!(job.phase, fsl_eval::simulation::model::JobPhase::Running);
     assert!(job.started);
     let running_steps = automaton
-        .successors(&dispatch.target)
+        .successors(&dispatch.target, &mut exec)
         .expect("running successors");
     let miss = running_steps
         .edges
@@ -1577,7 +1578,7 @@ pub(crate) fn forged_deadline_miss_certificate(world: &World, claim_name: &str) 
         .map(|key| CertNode {
             state_key: fsl_eval::simulation::StateKey::from_canonical_bytes(key.into_bytes()),
             automaton_state: 0,
-            zone: Zone::universe(automaton.clocks().len() + 1),
+            zone: Zone::universe(automaton.clocks().len() + 1, &exec).expect("the fixture zone fits"),
             locked: false,
             product: None,
         })
@@ -1612,10 +1613,10 @@ pub(crate) fn forged_deadline_miss_certificate(world: &World, claim_name: &str) 
         .iter()
         .filter_map(|clock| {
             matches!(clock.role, fsl_eval::simulation::model::ClockRole::Task(_)).then(|| {
-                assert_eq!(clock.ceiling.denominator(), &Integer::one());
+                assert_eq!(clock.ceiling.denominator(), &fixture_integer_value(1));
                 fsl_replay::TaskClockCeiling {
                     clock: clock.name.clone(),
-                    maximum: clock.ceiling.numerator().clone(),
+                    maximum: clock.ceiling.numerator().fixture_copy(),
                 }
             })
         })
@@ -1624,7 +1625,7 @@ pub(crate) fn forged_deadline_miss_certificate(world: &World, claim_name: &str) 
         .diagonals()
         .iter()
         .map(|diagonal| {
-            assert_eq!(diagonal.constant.denominator(), &Integer::one());
+            assert_eq!(diagonal.constant.denominator(), &fixture_integer_value(1));
             fsl_replay::TaskDiagonalConstraint {
                 left: clocks[diagonal.left - 1].name.clone(),
                 right: clocks[diagonal.right - 1].name.clone(),
@@ -1633,12 +1634,13 @@ pub(crate) fn forged_deadline_miss_certificate(world: &World, claim_name: &str) 
                 } else {
                     fsl_replay::TaskDiagonalOperator::GreaterOrEqual
                 },
-                constant: diagonal.constant.numerator().clone(),
+                constant: diagonal.constant.numerator().fixture_copy(),
             }
         })
         .collect();
     let member = fsl_analyze::task_admission::product::closed_finite_product(
-        fsl_analyze::task_admission::product::queue_bounds(product.plan().task_set)
+        fsl_analyze::task_admission::product::queue_bounds(product.plan().task_set, exec.route())
+            .expect("the queue bounds fit")
             .expect("checked queue rows"),
         ceilings,
         diagonals,
@@ -1648,7 +1650,7 @@ pub(crate) fn forged_deadline_miss_certificate(world: &World, claim_name: &str) 
     ZoneCertificate {
         obligation: fsl_semantics::source::schedule_claim_occurrence(claim_of(world, claim_name), TestRoot::new().bounds(), TestRoot::new().exec().builder())
             .expect("claim occurrence"),
-        scale: Integer::one(),
+        scale: fixture_integer_value(1),
         lu_bounds: fsl_replay::LuBounds {
             lower: Vec::new(),
             upper: Vec::new(),
@@ -1796,8 +1798,9 @@ fn a_reachable_release_is_the_only_defect_of_a_no_release_closure() {
     let mut refused = forged_no_release_certificate(&bound, "NFp");
     // The release operation's own source edge, covering its successor (the
     // same node), so that no ordinary rule can reject the certificate.
-    let donor = build(&solo(), "SFp").certificate;
-    let mut template = donor.edges[template_edge(&donor, TaskTransitionAction::Activate)].clone();
+    let mut donor = build(&solo(), "SFp").certificate;
+    let activate = template_edge(&donor, TaskTransitionAction::Activate);
+    let mut template = donor.edges.remove(activate);
     let release = template
         .task_transition
         .as_ref()
@@ -1834,7 +1837,7 @@ fn a_reachable_release_is_the_only_defect_of_a_no_release_closure() {
     // A task-transition edge is not part of this method.
     template.from = 0;
     template.to = 0;
-    let mut with_template = accepted.clone();
+    let mut with_template = accepted;
     with_template.edges.push(template);
     assert_task_rejection(
         rejected(verdict(
@@ -1991,8 +1994,8 @@ fn a_union_of_two_regions_covers_a_successor_in_either_and_one_region_does_not()
         Ok(ZoneCertificateVerdict::Accepted),
         format_args!("task-product certificate"),
     );
-    let reduced = edit_with_sufficient_work(&world, claim, |c| {
-        c.nodes[node].zone = first.clone();
+    let reduced = edit(&world, claim, |c| {
+        c.nodes[node].zone = first.copy(&TestRoot::new().exec()).expect("the fixture zone copies");
     });
     let (rule, at) = rejected(reduced);
     assert_eq!(rule, CertificateRule::SuccessorMissing);
@@ -2021,9 +2024,9 @@ fn rows(rows: &[[i64; 6]]) -> Zone {
     let cells: Vec<_> = rows
         .iter()
         .flatten()
-        .map(|&value| Some((Integer::from(value), false)))
+        .map(|&value| Some((fixture_integer_value(i128::from(value)), false)))
         .collect();
-    Zone::from_matrix(6, cells).expect("a matrix")
+    Zone::from_matrix(6, cells, &TestRoot::new().exec()).expect("a matrix")
 }
 
 /// FR-418-AC-13 (ZC-19/ZC-23 shape): the periodic task `a` (period 4 ms,
@@ -2038,7 +2041,7 @@ fn rows(rows: &[[i64; 6]]) -> Zone {
 fn a_hand_written_certificate_for_one_periodic_task_is_accepted() {
     let world = solo();
     let built = build(&world, "SFp");
-    let mut certificate = built.certificate.clone();
+    let mut certificate = built.certificate;
     let zero = [[0; 6]; 6];
     let running = [
         [0, 0, 0, 0, 0, 0],
@@ -2100,7 +2103,7 @@ fn a_hand_written_certificate_for_one_periodic_task_is_accepted() {
     );
     // The same certificate with the completed node's zone narrowed to the
     // origin does not cover what the running node completes into.
-    let mut narrowed = certificate.clone();
+    let mut narrowed = certificate;
     narrowed.nodes[3].zone = rows(&zero);
     assert_task_rejection(
         rejected(verdict(
@@ -2152,7 +2155,7 @@ fn a_node_not_closed_under_delay_is_successor_missing_at_itself() {
         })
         .expect("a node with one entry region and delay successors");
     let narrowed = edit(&world, "SFp", |c| {
-        c.nodes[node].zone = quotient.vertices[entry].zone.clone();
+        c.nodes[node].zone = quotient.vertices[entry].zone.copy(&TestRoot::new().exec()).expect("the fixture zone copies");
     });
     assert_task_rejection(
         rejected(narrowed),

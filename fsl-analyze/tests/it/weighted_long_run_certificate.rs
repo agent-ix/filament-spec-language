@@ -4,7 +4,7 @@
 use super::long_run_certificate::{availability_with_claims, produce};
 use crate::long_run_support::limits;
 use crate::prob_world::{self, Model, Operation, World};
-use filament_exact::{Cancel, CancelCause, Integer, Rational};
+use filament_exact::{Cancel, CancelCause, Rational};
 use fsl_analyze::analyze::claim_identity;
 use crate::route::TestRoot;
 use fsl_analyze::analyze::{
@@ -20,10 +20,11 @@ use fsl_replay::{
     ProbabilityCertificateRule, ProbabilityDocumentError, ProbabilityDocumentLimits,
     WeightedLongRunProbabilityDocument,
 };
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 fn ratio(n: i64, d: i64) -> Rational {
-    Rational::new(Integer::from(n), Integer::from(d)).unwrap()
+    fixture_rational(n, d)
 }
 
 /// FR-199-AC-6: Reward weights affect the MEC optimum, and the checker
@@ -118,7 +119,10 @@ fn assert_forged_mixed_zero_weight_maximum_rejected(transient_at_a: bool) {
 
     let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).unwrap();
     let root = TestRoot::new();
-    let mut exec = root.exec();
+    let exec = fsl_analyze::exact_probabilistic::ItemExec::new(
+        root.exec(),
+        limits().state_edge_visits,
+    );
     let target_shell = fsl_analyze::analyze::weighted_long_run_document(
         &system,
         world.claim("Maximum"),
@@ -127,7 +131,7 @@ fn assert_forged_mixed_zero_weight_maximum_rejected(transient_at_a: bool) {
         vec![],
         limits(),
         &Cancel::new(),
-        &mut exec,
+        &exec,
     )
     .expect("the maximum claim has a checked weighted objective");
     forged.certificate.predicate_states = target_shell.certificate.predicate_states;
@@ -218,7 +222,7 @@ fn assert_forged_mixed_zero_weight_maximum_rejected(transient_at_a: bool) {
         write_weighted_long_run_probability_certificate(&forged, limits(), &mut TestRoot::new().exec())
             .expect("the false proof remains structurally encodable");
     let result = check(&world, "Maximum", &encoded, &Cancel::new(), limits()).unwrap();
-    let binding = fsl_analyze::analyze::claim_binding(&system, world.claim("Maximum"))
+    let binding = fsl_analyze::analyze::claim_binding(&system, world.claim("Maximum"), &exec)
         .unwrap()
         .unwrap()
         .reference;
@@ -298,7 +302,8 @@ fn rebound(
         check(world, name, &bytes, &Cancel::new(), limits()),
         Err(ProbabilityDocumentError::IdentityMismatch)
     ));
-    let mut rebound = document.clone();
+    let mut rebound = read_weighted_long_run_probability_certificate(&bytes, limits(), &mut TestRoot::new().exec())
+        .expect("the original certificate reads");
     rebound.certificate.identity = claim_identity(world.claim(name)).unwrap();
     let bytes = write_weighted_long_run_probability_certificate(&rebound, limits(), &mut TestRoot::new().exec())
         .unwrap();
@@ -345,20 +350,22 @@ fn weighted_availability_checks_ratio_gain_bias_and_strict_objective() {
         );
         assert!(accepted(&world, name, &document));
         for mutation in 0..4 {
-            let mut bad = document.clone();
+            let mut bad = read_weighted_long_run_probability_certificate(&bytes, limits(), &mut TestRoot::new().exec())
+                .expect("the original certificate reads");
             match mutation {
                 0 => bad.certificate.components[0].gain = ratio(0, 1),
                 1 => bad.certificate.components[0].bias[1].value = ratio(-2001, 601),
                 2 => {
                     for row in &mut bad.certificate.components[0].bias {
-                        row.value = row.value.add(&ratio(1, 1));
+                        row.value = fixture_add(&row.value, &ratio(1, 1));
                     }
                 }
                 _ => bad.certificate.values[0].value = ratio(1800, 1801),
             }
             assert!(!accepted(&world, name, &bad), "mutation {mutation}");
         }
-        let mut bad = document.clone();
+        let mut bad = read_weighted_long_run_probability_certificate(&bytes, limits(), &mut TestRoot::new().exec())
+            .expect("the original certificate reads");
         bad.weight.name = filament_exact::Identifier::new("other").unwrap();
         let bytes = write_weighted_long_run_probability_certificate(&bad, limits(), &mut TestRoot::new().exec())
             .unwrap();
@@ -469,7 +476,8 @@ fn weighted_draws_and_transients_use_component_fractions_not_pooled_payoffs() {
                 .values
                 .iter()
                 .any(|r| r.value == ratio(11, 12)));
-            let mut bad = doc.clone();
+            let mut bad = read_weighted_long_run_probability_certificate(&bytes, limits(), &mut TestRoot::new().exec())
+                .expect("the original certificate reads");
             bad.certificate
                 .values
                 .iter_mut()
@@ -1007,7 +1015,7 @@ fn checked_weight_units_and_equivalent_expressions_are_not_display_aliases() {
     )
     .unwrap();
     assert_ne!(other_doc.weight.unit, document.weight.unit);
-    let mut wrong = document.clone();
+    let mut wrong = document;
     wrong.weight.unit = other_doc.weight.unit;
     let bytes =
         write_weighted_long_run_probability_certificate(&wrong, limits(), &mut TestRoot::new().exec()).unwrap();

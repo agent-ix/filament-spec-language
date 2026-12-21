@@ -3,6 +3,7 @@
 
 use crate::fill::CellStarts as _;
 use filament_checked::key::DeclarationKey;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::protocol::{
@@ -10,6 +11,7 @@ use fsl_eval::simulation::protocol::{
 };
 use fsl_eval::simulation::TransitionSystem;
 use fsl_replay::{RuntimeValuePath, ValuePathSubject};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
@@ -188,13 +190,11 @@ fn origin_prefix(
             model: crate::litmus::PACKAGE.to_owned(),
         })
         .collect();
-    let model = ModelSystem::new(
-        subject.model.simulation.clone(),
-        &mut crate::route::TestRoot::new().exec(),
-    )
-    .ok()?;
-    let system = ProtocolSystem::new(model, &subject, Sc).ok()?;
-    let initial = system.try_initial().ok()?.into_iter().next()?;
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let model = ModelSystem::new(subject.model.simulation.clone(), &mut exec).ok()?;
+    let system = ProtocolSystem::new(model, &subject, Sc, &mut exec).ok()?;
+    let initial = system.try_initial(&mut exec).ok()?.into_iter().next()?;
     let mut prefix = Vec::new();
     let mut bindings = Vec::new();
     let remaining = observations
@@ -213,6 +213,7 @@ fn origin_prefix(
         &mut prefix,
         &mut bindings,
         visited,
+        &mut exec,
     )? {
         return Some(None);
     }
@@ -262,6 +263,7 @@ fn match_native_successors(
     prefix: &mut Vec<Value>,
     bindings: &mut Vec<Value>,
     visited: &mut usize,
+    exec: &mut EvalContext<'_>,
 ) -> Option<bool> {
     if remaining.is_empty() {
         return Some(true);
@@ -270,7 +272,7 @@ fn match_native_successors(
     if *visited > SEARCH_BOUND {
         return None;
     }
-    let expansion = system.successors(&state).ok()?;
+    let expansion = system.successors(&state, exec).ok()?;
     for (transition, next) in expansion.successors {
         let Some(step) = native_prefix_step(system, &transition, &next) else {
             continue;
@@ -330,6 +332,7 @@ fn match_native_successors(
                     prefix,
                     bindings,
                     visited,
+                    exec,
                 )? {
                     return Some(true);
                 }
@@ -350,6 +353,7 @@ fn match_native_successors(
                 prefix,
                 bindings,
                 visited,
+                exec,
             )? {
                 return Some(true);
             }
@@ -405,7 +409,11 @@ pub(crate) fn native_prefix_step(
     next: &ProtocolState<Sc>,
 ) -> Option<Value> {
     let key = system
-        .encoded_state_key(next, system.identity_limits())
+        .encoded_state_key(
+            next,
+            system.identity_limits(),
+            &crate::route::TestRoot::new().exec(),
+        )
         .ok()?;
     let mut step = json!({
         "transition": fsl_replay::shared_wire::protocol_transition_wire(transition)?,
@@ -488,7 +496,8 @@ pub(crate) fn caller_root(
         .type_identity(object_type)
         .expect("fixture's checked model declares the selected type");
     let object = system
-        .written_reference(declared, instance)
+        .written_reference(declared, instance, fixture_bounds(), fixture_storage())
+        .expect("the fixture object reference fits")
         .expect("fixture's model admits the selected object");
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
@@ -506,6 +515,7 @@ pub(crate) fn caller_root(
             steps: Vec::new(),
         },
         Some(&mut output_owner),
+        &fsl_foundation::identity_text::WireLimits::new(fixture_bounds(), fixture_storage()),
     )
     .expect("the object root has an admitted wire representation");
     root.as_object_mut()

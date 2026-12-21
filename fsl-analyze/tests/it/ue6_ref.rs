@@ -177,7 +177,7 @@ fn ue6_refinement_concrete_guard_settles_refuted_after_replay() {
         limits: ModelCheckLimits::default(),
         retained: None,
     };
-    let record = settle_refinement_safety(outcome, &request, &mut output_owner)
+    let record = settle_refinement_safety(outcome, &request, &mut output_owner, &mut exec)
         .expect("the fixture native construction succeeds");
     let replayed = replay_refinement_trace(
         &request,

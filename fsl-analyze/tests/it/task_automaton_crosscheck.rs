@@ -5,12 +5,16 @@
 
 use std::collections::BTreeSet;
 
-use filament_exact::{NonZeroInteger, Rational};
+use filament_exact::{
+    divide, DivisionMember, DivisionProfile, IntegerDomain, Outcome, Rational, StorageBox,
+};
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     CertificationRefusal, EdgeKind, JobPhase, TaskAutomaton, TaskAutomatonRefusal, TaskEdge,
     TaskProductState, TaskProductSystem, TaskTemplate, TimedSystem,
 };
 use fsl_foundation::task_transition::{TaskTransitionAction, TaskTransitionIdentity};
+use fsl_replay_base::test_support::prelude::*;
 
 use crate::timed_world::{world, World, DENSE};
 
@@ -130,9 +134,26 @@ struct Coverage {
 }
 
 fn fractional_part(value: &Rational) -> Rational {
-    let denominator = NonZeroInteger::try_from(value.denominator()).expect("nonzero denominator");
-    let (_, remainder) = value.numerator().div_mod_floor(denominator);
-    Rational::new(remainder, value.denominator().clone()).expect("nonzero denominator")
+    let context = FixtureContext::new();
+    let remainder = match divide(
+        DivisionProfile::Floor,
+        DivisionMember::Remainder,
+        value.numerator(),
+        value.denominator(),
+        &IntegerDomain::Mathematical,
+        context.bounds(),
+        context.storage(),
+    ) {
+        Outcome::Completed(remainder) => remainder,
+        Outcome::Stopped(stop) => panic!("the fractional remainder fits: {stop:?}"),
+    };
+    Rational::from_parts(
+        &remainder,
+        value.denominator(),
+        context.bounds(),
+        context.storage(),
+    )
+    .expect("the fractional part fits the fixture bounds")
 }
 
 fn template_label(template: &TaskTemplate, missing: usize) -> String {
@@ -168,9 +189,13 @@ fn concrete_rank(
         .filter(|job| tasks[job.task_index].name() == task)
         .collect();
     same.sort_by(|a, b| {
-        a.activated_at
-            .cmp(&b.activated_at)
-            .then(a.occurrence.cmp(&b.occurrence))
+        if a.activated_at == b.activated_at {
+            a.occurrence.cmp(&b.occurrence)
+        } else if fixture_less(&a.activated_at, &b.activated_at) {
+            std::cmp::Ordering::Less
+        } else {
+            std::cmp::Ordering::Greater
+        }
     });
     u64::try_from(
         same.iter()
@@ -206,10 +231,12 @@ fn identity_label(
 /// edges (target, valuation and template label), delays and successors agree
 /// with the concrete product's.
 fn cross_check(world: &World, claim: &str, seeds: u64, depth: usize) -> Coverage {
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, claim).expect("checked task product");
-    let automaton = TaskAutomaton::new(&product);
+    let timed = TimedSystem::new(&model, "M", &exec).expect("dense timed model");
+    let product = TaskProductSystem::new(timed, claim, &exec).expect("checked task product");
+    let automaton = TaskAutomaton::new(&product, &exec).expect("bounded task automaton");
     automaton.certification().expect("fixed-work set");
     let mut coverage = Coverage::default();
     for seed in 0..seeds {
@@ -222,23 +249,31 @@ fn cross_check(world: &World, claim: &str, seeds: u64, depth: usize) -> Coverage
                 .expect("small")
         };
         let mut state: TaskProductState = product
-            .initial()
+            .initial(&mut exec)
             .expect("the fixture native initial domain constructs")
             .remove(0);
         for _ in 0..depth {
             if state.deadline_missed() {
                 break;
             }
-            let (location, v) = automaton.abstract_state(&state).expect("abstraction");
-            let info = automaton.location_info(&location).expect("location info");
+            let (location, v) = automaton
+                .abstract_state(&state, &mut exec)
+                .expect("abstraction");
+            let info = automaton
+                .location_info(&location, &mut exec)
+                .expect("location info");
             assert!(
-                info.invariant_holds(&v),
+                info.invariant_holds(&v, &exec)
+                    .expect("invariant comparison"),
                 "the abstraction satisfies the invariant"
             );
             let missing = state
                 .jobs()
                 .iter()
-                .filter(|job| state.now() >= &job.deadline && job.service < job.demand)
+                .filter(|job| {
+                    !fixture_less(state.now(), &job.deadline)
+                        && fixture_less(&job.service, &job.demand)
+                })
                 .count();
             let jobs = state.jobs();
             if jobs.iter().any(|a| {
@@ -247,29 +282,29 @@ fn cross_check(world: &World, claim: &str, seeds: u64, depth: usize) -> Coverage
             }) {
                 coverage.ties += 1;
             }
-            #[allow(
-                clippy::mutable_key_type,
-                reason = "exact rational ordering is immutable despite the integer representation cache"
-            )]
-            let fractions: BTreeSet<Rational> = v
+            let mut fractions = v
                 .iter()
                 .skip(1)
                 .filter(|value| !value.is_integer())
-                .map(fractional_part)
-                .collect();
-            if fractions.len() >= 2 {
+                .map(|value| fractional_part(value));
+            if fractions
+                .next()
+                .is_some_and(|first| fractions.any(|part| part != first))
+            {
                 coverage.fraction_orders += 1;
             }
-            if info.urgent.holds(&v) {
+            if info.urgent.holds(&v, &exec).expect("urgency comparison") {
                 coverage.boundaries += 1;
             }
 
             // Discrete moves: edges against concrete source and scheduler steps.
-            let successors = automaton.successors(&location).expect("successors");
+            let successors = automaton
+                .successors(&location, &mut exec)
+                .expect("successors");
             assert!(successors.overflows.is_empty());
             let mut symbolic = Vec::new();
             for edge in &successors.edges {
-                if let Some(next) = automaton.fire(edge, &v).expect("fire") {
+                if let Some(next) = automaton.fire(edge, &v, &mut exec).expect("fire") {
                     let (label, action) = match &edge.kind {
                         EdgeKind::Source {
                             activations,
@@ -295,15 +330,23 @@ fn cross_check(world: &World, claim: &str, seeds: u64, depth: usize) -> Coverage
                 }
             }
             let mut concrete = Vec::new();
-            let scheduler = product.scheduler_steps(&state);
-            let source = product.source_steps(&state).expect("source steps");
+            let scheduler = product
+                .scheduler_steps(&state, &mut exec)
+                .expect("scheduler steps");
+            let source = product
+                .source_steps(&state, &mut exec)
+                .expect("source steps");
             for step in &scheduler {
-                let (target, next) = automaton.abstract_state(&step.state).expect("abstraction");
+                let (target, next) = automaton
+                    .abstract_state(&step.state, &mut exec)
+                    .expect("abstraction");
                 let label = identity_label(&product, &state, &step.identity, missing);
                 concrete.push((target.key().expect("key"), next, label));
             }
             for step in &source {
-                let (target, next) = automaton.abstract_state(&step.state).expect("abstraction");
+                let (target, next) = automaton
+                    .abstract_state(&step.state, &mut exec)
+                    .expect("abstraction");
                 let label = if step.activations.is_empty() {
                     format!("source|{:?}", step.source.transition())
                 } else {
@@ -315,35 +358,43 @@ fn cross_check(world: &World, claim: &str, seeds: u64, depth: usize) -> Coverage
                 };
                 concrete.push((target.key().expect("key"), next, label));
             }
-            symbolic.sort();
-            symbolic.dedup();
-            concrete.sort();
-            concrete.dedup();
-            assert_eq!(symbolic, concrete, "discrete successors agree at {state:?}");
+            assert!(
+                symbolic.iter().all(|successor| concrete.contains(successor))
+                    && concrete.iter().all(|successor| symbolic.contains(successor)),
+                "discrete successors agree at {state:?}: symbolic {symbolic:?}, concrete {concrete:?}"
+            );
             coverage.compared += 1;
 
             // Delays at the event boundaries, half-way to them and past them.
-            let boundaries = product.next_event_delays(&state).expect("boundaries");
+            let boundaries = product
+                .next_event_delays(&state, &mut exec)
+                .expect("boundaries");
             let mut candidates = vec![rational(1, 3)];
             for boundary in &boundaries {
-                candidates.push(boundary.clone());
-                candidates.push(boundary.div(&rational(2, 1)).expect("half"));
-                candidates.push(boundary.add(&rational(1, 3)));
+                candidates.push(boundary.fixture_copy());
+                candidates.push(fixture_mul(boundary, &rational(1, 2)));
+                candidates.push(fixture_add(boundary, &rational(1, 3)));
             }
             let mut admitted = Vec::new();
             for delay in &candidates {
-                let reached = product.delay(&state, delay).expect("source delay");
+                let reached = product
+                    .delay(&state, delay, &mut exec)
+                    .expect("source delay");
                 assert_eq!(
                     reached.is_some(),
-                    info.admits_delay(&v, delay),
+                    info.admits_delay(&v, delay, &exec)
+                        .expect("delay admission"),
                     "delay {delay:?} admitted alike at {state:?}"
                 );
                 if let Some(reached) = reached {
-                    let (target, point) = automaton.abstract_state(&reached).expect("abstraction");
+                    let (target, point) = automaton
+                        .abstract_state(&reached, &mut exec)
+                        .expect("abstraction");
                     assert_eq!(target.key().expect("key"), location.key().expect("key"));
                     assert_eq!(
                         point,
-                        fsl_eval::simulation::model::delay_valuation(&info, &v, delay),
+                        fsl_eval::simulation::model::delay_valuation(&info, &v, delay, &exec)
+                            .expect("delayed valuation"),
                         "delayed valuation agrees"
                     );
                     admitted.push(reached);
@@ -452,22 +503,28 @@ fn the_lowering_refuses_successors_past_a_deadline_miss() {
          }\n\
          schedulable MFp on M2 under fixed_priority;\n",
     );
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, "MFp").expect("checked task product");
-    let automaton = TaskAutomaton::new(&product);
-    let (mut location, mut v) = automaton.initial().expect("initial").remove(0);
+    let timed = TimedSystem::new(&model, "M", &exec).expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "MFp", &exec).expect("checked task product");
+    let automaton = TaskAutomaton::new(&product, &exec).expect("bounded task automaton");
+    let (mut location, mut v) = automaton.initial(&mut exec).expect("initial").remove(0);
     let take = |location: &mut fsl_eval::simulation::model::TaskLocation,
-                v: &mut Vec<Rational>,
-                wanted: &dyn Fn(&TaskEdge) -> bool| {
+                v: &mut Vec<StorageBox<Rational>>,
+                wanted: &dyn Fn(&TaskEdge) -> bool,
+                exec: &mut EvalContext<'_>| {
         let edge = automaton
-            .successors(location)
+            .successors(location, exec)
             .expect("successors")
             .edges
             .into_iter()
-            .find(|edge| wanted(edge) && automaton.fire(edge, v).expect("fire").is_some())
+            .find(|edge| wanted(edge) && automaton.fire(edge, v, exec).expect("fire").is_some())
             .expect("the wanted edge is enabled");
-        *v = automaton.fire(&edge, v).expect("fire").expect("enabled");
+        *v = automaton
+            .fire(&edge, v, exec)
+            .expect("fire")
+            .expect("enabled");
         *location = edge.target;
     };
     let activates = |task: &'static str| {
@@ -478,42 +535,53 @@ fn the_lowering_refuses_successors_past_a_deadline_miss() {
     };
     let action = |action: TaskTransitionAction, task: &'static str| move |edge: &TaskEdge| matches!(&edge.kind, EdgeKind::Scheduler(t) if t.action == action && t.task == task);
     let delay = |location: &fsl_eval::simulation::model::TaskLocation,
-                 v: &mut Vec<Rational>,
-                 by: Rational| {
-        let info = automaton.location_info(location).expect("info");
-        assert!(info.admits_delay(v, &by), "delay {by:?} is admitted");
-        *v = fsl_eval::simulation::model::delay_valuation(&info, v, &by);
+                 v: &mut Vec<StorageBox<Rational>>,
+                 by: Rational,
+                 exec: &mut EvalContext<'_>| {
+        let info = automaton.location_info(location, exec).expect("info");
+        assert!(
+            info.admits_delay(v, &by, exec).expect("delay admission"),
+            "delay {by:?} is admitted"
+        );
+        *v = fsl_eval::simulation::model::delay_valuation(&info, v, &by, exec)
+            .expect("delayed valuation");
     };
-    take(&mut location, &mut v, &activates("y"));
+    take(&mut location, &mut v, &activates("y"), &mut exec);
     take(
         &mut location,
         &mut v,
         &action(TaskTransitionAction::Dispatch, "y"),
+        &mut exec,
     );
-    delay(&location, &mut v, rational(1, 2));
-    take(&mut location, &mut v, &activates("x"));
+    delay(&location, &mut v, rational(1, 2), &mut exec);
+    take(&mut location, &mut v, &activates("x"), &mut exec);
     take(
         &mut location,
         &mut v,
         &action(TaskTransitionAction::Preempt, "y"),
+        &mut exec,
     );
     take(
         &mut location,
         &mut v,
         &action(TaskTransitionAction::Dispatch, "x"),
+        &mut exec,
     );
-    delay(&location, &mut v, rational(2, 1));
+    delay(&location, &mut v, rational(2, 1), &mut exec);
     take(
         &mut location,
         &mut v,
         &action(TaskTransitionAction::DeadlineMiss, "x"),
+        &mut exec,
     );
     assert!(location.control().missed);
     assert!(matches!(
-        automaton.successors(&location),
+        automaton.successors(&location, &mut exec),
         Err(TaskAutomatonRefusal::PostMiss)
     ));
-    let info = automaton.location_info(&location).expect("miss info");
+    let info = automaton
+        .location_info(&location, &mut exec)
+        .expect("miss info");
     assert!(info.time_stopped, "a miss location stops time");
 }
 
@@ -530,17 +598,19 @@ fn dual_wcet_mode_switch_is_not_certified() {
          mode D hi on M::Call::fire_command;\n\
          schedulable DFp on D under fixed_priority;\n";
     let world = world_for("D", &["command", "worker"], body_tasks);
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, "DFp").expect("checked task product");
-    let automaton = TaskAutomaton::new(&product);
+    let timed = TimedSystem::new(&model, "M", &exec).expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "DFp", &exec).expect("checked task product");
+    let automaton = TaskAutomaton::new(&product, &exec).expect("bounded task automaton");
     assert_eq!(
         automaton.certification(),
         Err(CertificationRefusal::DualWcetModeSwitch)
     );
-    let (initial, _) = automaton.initial().expect("initial").remove(0);
+    let (initial, _) = automaton.initial(&mut exec).expect("initial").remove(0);
     assert!(matches!(
-        automaton.successors(&initial),
+        automaton.successors(&initial, &mut exec),
         Err(TaskAutomatonRefusal::Uncertified(
             CertificationRefusal::DualWcetModeSwitch
         ))
@@ -553,10 +623,12 @@ fn dual_wcet_mode_switch_is_not_certified() {
 #[test]
 fn the_automaton_exposes_clocks_subtractions_diagonals_and_templates() {
     let world = set_b(4);
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, "BEdf").expect("checked task product");
-    let automaton = TaskAutomaton::new(&product);
+    let timed = TimedSystem::new(&model, "M", &exec).expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "BEdf", &exec).expect("checked task product");
+    let automaton = TaskAutomaton::new(&product, &exec).expect("bounded task automaton");
     let names: Vec<&str> = automaton.clocks().iter().map(|c| c.name.as_str()).collect();
     let aux: Vec<String> = product
         .plan()
@@ -565,16 +637,16 @@ fn the_automaton_exposes_clocks_subtractions_diagonals_and_templates() {
         .map(|clock| clock.name)
         .collect();
     assert_eq!(&names[automaton.source_clocks()..], aux.as_slice());
-    assert!(!automaton.diagonals().is_empty());
-    assert!(automaton
-        .diagonals()
-        .iter()
-        .all(|d| d.left != 0 && d.right != 0));
+    let diagonals = automaton.diagonals(&exec).expect("diagonals fit");
+    assert!(!diagonals.is_empty());
+    assert!(diagonals.iter().all(|d| d.left != 0 && d.right != 0));
 
-    let (mut location, mut v) = automaton.initial().expect("initial").remove(0);
+    let (mut location, mut v) = automaton.initial(&mut exec).expect("initial").remove(0);
     // Activate t1 then t2 at time zero (one source edge each).
     for task in ["t1", "t2"] {
-        let successors = automaton.successors(&location).expect("successors");
+        let successors = automaton
+            .successors(&location, &mut exec)
+            .expect("successors");
         let edge = successors
             .edges
             .iter()
@@ -587,20 +659,23 @@ fn the_automaton_exposes_clocks_subtractions_diagonals_and_templates() {
             unreachable!()
         };
         assert_eq!((activations[0].job_rank, activations[0].slot), (0, 0));
-        v = automaton.fire(edge, &v).expect("fire").expect("enabled");
+        v = automaton
+            .fire(edge, &v, &mut exec)
+            .expect("fire")
+            .expect("enabled");
         location = edge.target.clone();
     }
     // Dispatch t1 (earliest deadline), run it to completion: a bounded
     // subtraction applies to no started job yet, so dispatch t2 afterwards.
     let dispatch = automaton
-        .successors(&location)
+        .successors(&location, &mut exec)
         .expect("successors")
         .edges
         .into_iter()
         .find(|edge| matches!(&edge.kind, EdgeKind::Scheduler(t) if t.task == "t1" && t.action == TaskTransitionAction::Dispatch))
         .expect("t1 dispatches first");
     let _ = automaton
-        .fire(&dispatch, &v)
+        .fire(&dispatch, &v, &mut exec)
         .expect("fire")
         .expect("enabled");
     assert!(dispatch
@@ -624,45 +699,61 @@ fn jitter_lowers_to_a_pending_phase_and_a_release_edge() {
          }\n\
          schedulable JFp on J under fixed_priority;\n",
     );
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, "JFp").expect("checked task product");
-    let automaton = TaskAutomaton::new_structural_jitter(&product);
+    let timed = TimedSystem::new(&model, "M", &exec).expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "JFp", &exec).expect("checked task product");
+    let automaton =
+        TaskAutomaton::new_structural_jitter(&product, &exec).expect("bounded task automaton");
     assert_eq!(
-        TaskAutomaton::new(&product).certification(),
+        TaskAutomaton::new(&product, &exec)
+            .expect("bounded task automaton")
+            .certification(),
         Err(CertificationRefusal::Jitter),
         "v1 certification is jitter-free"
     );
     assert!(matches!(
-        TaskAutomaton::new(&product).successors(&automaton.initial().expect("initial").remove(0).0),
+        TaskAutomaton::new(&product, &exec)
+            .expect("bounded task automaton")
+            .successors(
+                &automaton.initial(&mut exec).expect("initial").remove(0).0,
+                &mut exec
+            ),
         Err(TaskAutomatonRefusal::Uncertified(
             CertificationRefusal::Jitter
         ))
     ));
-    let (location, v) = automaton.initial().expect("initial").remove(0);
-    let successors = automaton.successors(&location).expect("successors");
+    let (location, v) = automaton.initial(&mut exec).expect("initial").remove(0);
+    let successors = automaton
+        .successors(&location, &mut exec)
+        .expect("successors");
     let activate = successors
         .edges
         .iter()
         .find(|edge| matches!(edge.kind, EdgeKind::Source { .. }))
         .expect("release");
     let v = automaton
-        .fire(activate, &v)
+        .fire(activate, &v, &mut exec)
         .expect("fire")
         .expect("enabled");
     let pending = &activate.target;
     assert_eq!(pending.control().jobs[0].phase, JobPhase::Pending);
     let (jitter, _, _) = automaton.slot_clocks(0, 0).expect("slot clocks");
     let jitter = jitter.expect("a jitter clock");
-    let info = automaton.location_info(pending).expect("info");
+    let info = automaton.location_info(pending, &mut exec).expect("info");
     assert!(info.live[jitter]);
-    assert!(info.admits_delay(&v, &rational(1, 1)));
+    assert!(info
+        .admits_delay(&v, &rational(1, 1), &exec)
+        .expect("delay admission"));
     assert!(
-        !info.admits_delay(&v, &rational(3, 2)),
+        !info
+            .admits_delay(&v, &rational(3, 2), &exec)
+            .expect("delay admission"),
         "jitter bounds time"
     );
     let release = automaton
-        .successors(pending)
+        .successors(pending, &mut exec)
         .expect("successors")
         .edges
         .into_iter()
