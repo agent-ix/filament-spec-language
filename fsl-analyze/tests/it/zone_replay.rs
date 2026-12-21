@@ -1446,7 +1446,7 @@ fn malformed_timed_counterexamples_are_refused() {
     let reached = TimedState::new(
         go.post().clone(),
         go.reset(delayed.clocks(), fixture_bounds(), fixture_storage())
-            .expect("the fixture reset fits"),
+            .unwrap_or_else(|stop| std::panic::panic_any(stop)),
     );
     let late = payload(
         &world,
