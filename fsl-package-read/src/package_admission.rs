@@ -8,10 +8,11 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 #[cfg(any(test, feature = "test-support"))]
-use filament_contract_model::{read_checked_package, CheckedPackageDispatchResult};
+use filament_contract_model::read_checked_package;
 use filament_contract_model::{
-    CheckedArtifactRef, CheckedPackageEvidence, CheckedPackageRefusal, CheckedPackageRefusalCause,
-    CheckedPackageRefusalCode, CheckedPackageV2,
+    CheckedArtifactRef, CheckedPackageDispatchResult, CheckedPackageEvidence,
+    CheckedPackageRefusal, CheckedPackageRefusalCause, CheckedPackageRefusalCode,
+    CheckedPackageV2,
 };
 use fsl_foundation::diagnostic::{Code, StageFailure};
 use fsl_semantics::value::{DefinitionRole, ModelRole, TemporalRole};
@@ -315,6 +316,47 @@ pub fn read_checked_package_with_extensions(
             }
         }
         outcome @ (Read::Incomplete(_) | Read::CatalogUnavailable(_) | Read::Stopped(_)) => outcome,
+    }
+}
+
+/// Strict checked-package read with a route-owned value bound and storage
+/// owner. The external Contract IR reader remains authoritative for its
+/// package result; this wrapper holds an input lease and applies FSL's
+/// candidate validation and refusal location under the same route resources.
+#[implements("FR-110-AC-16")]
+pub fn read_checked_package_with_extensions_bounded(
+    bytes: &[u8],
+    evidence: &CheckedPackageEvidence,
+    extensions: &fsl_semantics::library::bundle::DefinitionCatalog,
+    limits: V2ReadLimits,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<CheckedPackageDispatchResult, filament_exact::Stop> {
+    use filament_contract_model::CheckedPackageDispatchResult as Read;
+    bounds.poll()?;
+    let _input_lease = storage.reserve(u64::try_from(bytes.len()).unwrap_or(u64::MAX))?;
+    let catalog = checked_package_definition_catalog(extensions);
+    match filament_contract_model::read_checked_package_with_catalog(
+        bytes,
+        limits.for_ir(),
+        evidence,
+        &catalog,
+    ) {
+        Read::AdmittedV2(package) => match crate::plan_candidate::plan_candidate_refusal_bounded(
+            &package,
+            bounds,
+            storage,
+        )? {
+            Some(refusal) => Ok(Read::Refused(refusal)),
+            None => Ok(Read::AdmittedV2(package)),
+        },
+        Read::Refused(refusal) => Ok(Read::Refused(
+            crate::plan_candidate::locate_plan_candidate_refusal_bounded(
+                bytes, refusal, bounds, storage,
+            )?,
+        )),
+        Read::Stopped(stop) => Err(stop),
+        outcome => Ok(outcome),
     }
 }
 

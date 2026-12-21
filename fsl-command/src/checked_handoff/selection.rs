@@ -690,10 +690,16 @@ impl CheckedHandoffSelection {
         node_counts.insert(text("protocol/compensation"), compensations as u64);
         let mut models = Vec::with_capacity(compiled.models.len());
         for (index, model) in compiled.models.iter().enumerate() {
-            let input = fsl_model_intake::package_input([model.as_slice()]).map_err(|_| {
-                Error::Unnameable {
+            let input = fsl_model_intake::package_input(
+                [model.as_slice()],
+                exec.bounds(),
+                exec.storage().budget(),
+            )
+            .map_err(|failure| match failure {
+                fsl_model_intake::ReadFailure::Stopped(stop) => Error::Stopped(stop),
+                fsl_model_intake::ReadFailure::Refused(_) => Error::Unnameable {
                     what: format!("identity of models/{index}.json"),
-                }
+                },
             })?;
             let identity = input
                 .keys()

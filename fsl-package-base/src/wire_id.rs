@@ -1076,6 +1076,104 @@ pub fn resolve_operand_slots(
     Ok(())
 }
 
+/// Resolve local operand slots in a checked-package document under the
+/// caller's bounds and storage owner.
+///
+/// The document's already admitted operand rows are applied directly; no
+/// cumulative work or join ledger is created.
+pub fn resolve_operand_slots_bounded(
+    wire: &mut serde_json::Value,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<(), BoundedWireGraphError> {
+    bounds.poll().map_err(BoundedWireGraphError::Stop)?;
+    let graph = WireGraph::of_package_value(wire, bounds, storage)
+        .map_err(BoundedWireGraphError::Graph)?;
+    let semantic_graph = wire
+        .get_mut("semantic_graph")
+        .and_then(serde_json::Value::as_object_mut)
+        .ok_or_else(|| BoundedWireGraphError::Graph(WireGraphError::NoNodes))?;
+    let nodes = semantic_graph
+        .get_mut("nodes")
+        .and_then(serde_json::Value::as_array_mut)
+        .ok_or_else(|| BoundedWireGraphError::Graph(WireGraphError::NoNodes))?;
+    for (holder, node) in nodes.iter_mut().enumerate() {
+        bounds.poll().map_err(BoundedWireGraphError::Stop)?;
+        resolve_bounded_value(&graph, node, holder, bounds, storage)?;
+    }
+    semantic_graph.remove("operand_rows");
+    Ok(())
+}
+
+fn resolve_bounded_value(
+    graph: &WireGraph,
+    value: &mut serde_json::Value,
+    holder: usize,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<(), BoundedWireGraphError> {
+    let mut pending = vec![value];
+    while let Some(current) = pending.pop() {
+        bounds.poll().map_err(BoundedWireGraphError::Stop)?;
+        if current.as_object().is_some_and(|object| {
+            foreign_id_container(object) || certificate_identity(object)
+        }) {
+            continue;
+        }
+        let is_id = current.as_object().is_some_and(|object| {
+            object.len() == 3
+                && object.contains_key("package")
+                && object.contains_key("path")
+                && object.contains_key("ordinal")
+        });
+        if is_id {
+            let encoded = serde_json::to_vec(current)
+                .map_err(|error| BoundedWireGraphError::Graph(WireGraphError::IdWrite(error)))?;
+            let id_storage = u64::try_from(encoded.len())
+                .unwrap_or(u64::MAX)
+                .checked_mul(2)
+                .ok_or_else(|| {
+                    BoundedWireGraphError::Stop(filament_exact::Stop::Physical(
+                        filament_exact::PhysicalStop::Capacity {
+                            requested: filament_exact::Needed::Exact(u64::MAX),
+                        },
+                    ))
+                })?;
+            let _id_lease = storage
+                .reserve(id_storage)
+                .map_err(BoundedWireGraphError::Stop)?;
+            let mut id: CheckedNodeId = serde_json::from_slice(&encoded)
+                .map_err(|error| BoundedWireGraphError::Graph(WireGraphError::NodeIdRead(error)))?;
+            id = graph
+                .resolved_in_row(holder, &id)
+                .map_err(|error| BoundedWireGraphError::Graph(WireGraphError::Id(error)))?;
+            if !id
+                .path
+                .iter()
+                .any(|segment| matches!(segment, CheckedNodePathSegment::Dependency { .. }))
+            {
+                let key = graph
+                    .key(&id, bounds, storage)
+                    .map_err(|error| BoundedWireGraphError::Graph(WireGraphError::Id(error)))?;
+                id = graph
+                    .wire_id(&key)
+                    .map_err(|error| BoundedWireGraphError::Graph(WireGraphError::Id(error)))?;
+            }
+            *current = serde_json::to_value(id)
+                .map_err(|error| BoundedWireGraphError::Graph(WireGraphError::IdWrite(error)))?;
+            continue;
+        }
+        match current {
+            serde_json::Value::Object(object) => {
+                pending.extend(object.values_mut());
+            }
+            serde_json::Value::Array(items) => pending.extend(items.iter_mut()),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// Walk node-ID paths in canonical order, excluding data and foreign graph
 /// references: every document index segment `{"node": i}` is an
 /// [`CheckedOperandEntry::Node`], and every dependency position
