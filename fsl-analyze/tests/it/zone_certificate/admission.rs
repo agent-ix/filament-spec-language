@@ -249,6 +249,35 @@ fn timed_graph_completion_preserves_original_on_bounded_retention_stop() {
         max_clocks: DEFAULT_MAX_CLOCKS,
         digital: false,
     };
+
+    let successful_root = TestRoot::with_cancel(&cancel);
+    let mut successful_exec = successful_root.exec();
+    let mut successful_output = OutputAdmission::new(OutputAdmissionLimits {
+        projected_nodes: 10_000,
+    });
+    let (record, accepted) =
+        fsl_replay::settle::model_check::graph_settle::settle_timed_graph_completion(
+            completed(),
+            &method,
+            1,
+            &reading,
+            None,
+            &mut successful_exec,
+            &mut successful_output,
+        )
+        .expect("bounded retention succeeds with fixture storage");
+    assert!(matches!(
+        record
+            .expect("the actual holding result")
+            .value()
+            .native_value(),
+        fsl_replay::TerminalValue::Proved {
+            basis: fsl_replay::ProofBasis::ZoneCertified,
+            certification: fsl_replay::Certification::Certified,
+        }
+    ));
+    assert!(matches!(accepted.verdict(), ZoneCertificateVerdict::Accepted));
+
     let original = completed();
     let original_initial = original.request().subject.binding.initial.as_ptr();
     let root = TestRoot::with_cancel(&cancel);
@@ -292,6 +321,51 @@ fn timed_graph_completion_preserves_original_on_bounded_retention_stop() {
         returned.verdict(),
         ZoneCertificateVerdict::Accepted
     ));
+
+    let stop = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 0)
+        .reserve(filament_exact::length_amount(1))
+        .map(|_| ())
+        .expect_err("the prior builder storage stop");
+    let original = completed();
+    let original_initial = original.request().subject.binding.initial.as_ptr();
+    let prior_root = TestRoot::with_cancel(&cancel);
+    let mut prior_exec = prior_root.exec();
+    let mut prior_output = OutputAdmission::new(OutputAdmissionLimits {
+        projected_nodes: 10_000,
+    });
+    let Err(prior_failure) =
+        fsl_replay::settle::model_check::graph_settle::settle_timed_graph_completion(
+            original,
+            &method,
+            1,
+            &reading,
+            Some(Err(fsl_replay::ReplayRefusal::ValueMaterialization(
+                stop,
+            ))),
+            &mut prior_exec,
+            &mut prior_output,
+        )
+    else {
+        panic!("the prior replay stop must be returned");
+    };
+    let (returned, refusal) = *prior_failure;
+    assert!(matches!(
+        refusal,
+        fsl_replay::ReplayRefusal::ValueMaterialization(
+            filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::WorkspaceLimit {
+                    class: filament_exact::StorageClass::Builder,
+                    bound: 0,
+                    ..
+                }
+            )
+        )
+    ), "the original replay stop is preserved: {refusal:?}");
+    assert_eq!(
+        returned.request().subject.binding.initial.as_ptr(),
+        original_initial
+    );
+    assert!(matches!(returned.verdict(), ZoneCertificateVerdict::Accepted));
 }
 
 
