@@ -727,8 +727,10 @@ fn avoidance(
         exec,
     )?;
     let value = |state: usize| match solved.values.get(state) {
-        Some(ExtRational::Finite(value)) => Ok(value.clone()),
-        _ => Err(UnboundedError::InvalidState),
+        Some(ExtRational::Finite(value)) => {
+            super::arithmetic::copy(exec, value).map_err(Stop::from)
+        }
+        _ => Err(Stop::Solver(UnboundedError::InvalidState)),
     };
     let one = super::arithmetic::from_integer(exec, &filament_exact::Integer::from(1_i64))?;
     let past = if boundary.accepting {
