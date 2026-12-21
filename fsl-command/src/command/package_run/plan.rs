@@ -186,7 +186,7 @@ pub(super) fn execute(
         &limits,
         settle.cancel,
     )
-    .map_err(|failure| super::super::plan::plan_refusal(failure, &route_ctx))?;
+    .map_err(|failure| super::super::plan::plan_refusal(failure, &route))?;
     let inputs = PlanInputs {
         backend: work.named.backend,
         backend_options: work.named.options,

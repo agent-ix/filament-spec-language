@@ -92,7 +92,11 @@ pub(in crate::command) fn package_input_refusal(
     route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> RunCause {
     use fsl_eval::simulation::model::PendingPackageForm;
-    let message = refusal.to_string();
+    let message = if pending_has_stop(&refusal) {
+        "bounded package input stopped".to_owned()
+    } else {
+        refusal.to_string()
+    };
     match refusal {
         PendingPackageForm::PlanProjection(original) => {
             use fsl_package::{
@@ -125,6 +129,22 @@ pub(in crate::command) fn package_input_refusal(
                             location: None,
                         }
                     }
+                    fsl_foundation::budget::DiagnosticStop::Budget(
+                        fsl_foundation::budget::BudgetStop::Cancelled(cause),
+                    ) => RunCause::SpineRun(Box::new(
+                        fsl_replay::spine::RunRefusal::Cancelled(cause),
+                    )),
+                    fsl_foundation::budget::DiagnosticStop::Budget(
+                        fsl_foundation::budget::BudgetStop::Kernel(stop),
+                    ) => input_stop_cause(&stop, message),
+                    fsl_foundation::budget::DiagnosticStop::Budget(
+                        fsl_foundation::budget::BudgetStop::Limit(limit),
+                    ) => RunCause::AnalyzePackage {
+                        code: fsl_foundation::Code::StageLimitExceeded,
+                        cause: Some(limit.kind().catalog_cause().to_owned()),
+                        pointer: None,
+                        message: format!("stage_limit_exceeded: {}", limit.setting()),
+                    },
                     _ => RunCause::AnalyzePackage {
                         code: fsl_foundation::Code::RuntimeInvariant,
                         cause: Some("established-invariant-broken".to_owned()),
@@ -151,18 +171,9 @@ pub(in crate::command) fn package_input_refusal(
             fsl_package::TaskInputRefusal::Graph(failure) => preparation_cause(failure.into()),
             fsl_package::TaskInputRefusal::Codec(failure) => preparation_cause(failure.into()),
             fsl_package::TaskInputRefusal::Native(failure) => native_join_cause(failure),
-            fsl_package::TaskInputRefusal::Cancelled(cause) => RunCause::AnalyzePackage {
-                code: fsl_foundation::Code::Cancelled,
-                cause: Some(
-                    match cause {
-                        filament_exact::CancelCause::Requested => "requested",
-                        filament_exact::CancelCause::Deadline => "deadline",
-                    }
-                    .to_owned(),
-                ),
-                pointer: None,
-                message,
-            },
+            fsl_package::TaskInputRefusal::Cancelled(cause) => RunCause::SpineRun(Box::new(
+                fsl_replay::spine::RunRefusal::Cancelled(cause),
+            )),
             failure => RunCause::AnalyzePackage {
                 code: fsl_foundation::Code::InvalidRuntimeInput,
                 cause: Some("invalid-value".to_owned()),
@@ -170,6 +181,9 @@ pub(in crate::command) fn package_input_refusal(
                 message: failure.to_string(),
             },
         },
+        PendingPackageForm::Model(fsl_semantics::model::observation::AdmissionFailure::Stopped(
+            stop,
+        )) => input_stop_cause(&stop, message),
         PendingPackageForm::Model(failure) => RunCause::AnalyzeRefused(Box::new(
             fsl_analyze::analyze::AnalyzeRefusal::Binding(failure),
         )),
@@ -199,7 +213,7 @@ pub(in crate::command) fn package_input_refusal(
                     (fsl_foundation::Code::RuntimeInvariant, catalog.cause())
                 }
                 Err(fsl_package::SlotSelectionFailure::Stopped(stop)) => {
-                    return crate::command::ctx_stop(route_ctx, stop);
+                    return super::ctx_stop(route_ctx, stop);
                 }
                 Err(
                     fsl_package::SlotSelectionFailure::MissingNode(_)
@@ -257,6 +271,60 @@ pub(in crate::command) fn package_input_refusal(
     }
 }
 
+fn pending_has_stop(refusal: &fsl_eval::simulation::model::PendingPackageForm) -> bool {
+    use fsl_eval::simulation::model::PendingPackageForm;
+    use fsl_package::{BareProtocolPreparationError as Projection, PlanSynthesisReadFailure as Plan};
+    match refusal {
+        PendingPackageForm::PlanProjection(Plan::Input(original)) => original.stop().is_some(),
+        PendingPackageForm::PlanProjection(Plan::Shape(
+            fsl_semantics::check::PackagePlanAdmissionFailure::FieldProduct(
+                fsl_semantics::model::observation::AdmissionFailure::Stopped(_),
+            ),
+        )) => true,
+        PendingPackageForm::PlanProjection(Plan::Projection(Projection::Identity(
+            fsl_package_base::wire_id::WireGraphPreparationError::Stopped(_),
+        ))) => true,
+        PendingPackageForm::PlanProjection(Plan::Projection(Projection::Selection(
+            fsl_package::BareSelectionFailure::Slot(fsl_package::SlotSelectionFailure::Stopped(_)),
+        ))) => true,
+        PendingPackageForm::PlanProjection(Plan::Projection(Projection::Native(original))) => {
+            matches!(
+                original.as_ref(),
+                fsl_foundation::budget::DiagnosticStop::Budget(
+                    fsl_foundation::budget::BudgetStop::Cancelled(_)
+                        | fsl_foundation::budget::BudgetStop::Kernel(_)
+                        | fsl_foundation::budget::BudgetStop::Limit(_)
+                )
+            )
+        }
+        PendingPackageForm::Model(
+            fsl_semantics::model::observation::AdmissionFailure::Stopped(_),
+        ) => true,
+        PendingPackageForm::Preparation(original) => original.stop().is_some(),
+        PendingPackageForm::Task(original) => matches!(
+            original.as_ref(),
+            fsl_package::TaskInputRefusal::Cancelled(_)
+                | fsl_package::TaskInputRefusal::Preparation(_)
+                | fsl_package::TaskInputRefusal::Graph(
+                    fsl_package_base::wire_id::NativeWireGraphError::Funding(_)
+                        | fsl_package_base::wire_id::NativeWireGraphError::Preparation(
+                            fsl_package_base::wire_id::WireGraphPreparationError::Stopped(_),
+                        ),
+                )
+                | fsl_package::TaskInputRefusal::Codec(
+                    fsl_package_base::wire_id::WireGraphPreparationError::Stopped(_),
+                )
+        ),
+        PendingPackageForm::World(original) | PendingPackageForm::Reward(original) => matches!(
+            original.as_ref(),
+            fsl_package::BareSelectionFailure::Slot(
+                fsl_package::SlotSelectionFailure::Stopped(_)
+            )
+        ),
+        _ => false,
+    }
+}
+
 /// Enumeration and variant readers require joined rows from the handoff.
 #[implements("FR-1039-AC-23")]
 fn missing_model_identities(form: UnreadModelForm) -> Option<RunCause> {
@@ -285,28 +353,78 @@ fn missing_model_identities(form: UnreadModelForm) -> Option<RunCause> {
 pub(in crate::command) fn preparation_cause(
     failure: fsl_package::input_preparation::InputPreparationFailure,
 ) -> RunCause {
-    use fsl_package::input_preparation::InputPreparationStop;
-
     let (code, cause) = failure.catalog();
-    let message = match failure.limit() {
-        Some(limit) => format!(
-            "stage_limit_exceeded: {}: {limit:?}; {failure:?}",
-            limit.setting()
-        ),
-        None => match failure.stop() {
-            Some(InputPreparationStop::Cancelled { cause, .. }) => {
-                return RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(
-                    *cause,
-                )));
-            }
-            _ => failure.to_string(),
-        },
-    };
+    if let Some(limit) = failure.limit() {
+        return RunCause::AnalyzePackage {
+            code: fsl_foundation::Code::StageLimitExceeded,
+            cause: Some(limit.kind().catalog_cause().to_owned()),
+            pointer: None,
+            message: format!(
+                "stage_limit_exceeded: {} bound {} reached at {}",
+                limit.setting(),
+                limit.configured_bound(),
+                limit.actual(),
+            ),
+        };
+    }
+    if let Some(stop) = failure.stop() {
+        return input_stop_cause(stop, "bounded package input preparation stopped".to_owned());
+    }
+    let message = failure.to_string();
     RunCause::AnalyzePackage {
         code,
         cause: cause.map(str::to_owned),
         pointer: None,
         message,
+    }
+}
+
+/// Preserve a kernel stop as a typed command cause at an input boundary that
+/// has no evaluator context from which to build a portable stop record.
+pub(in crate::command) fn input_stop_cause(
+    stop: &filament_exact::Stop,
+    _message: String,
+) -> RunCause {
+    use filament_exact::{PhysicalStop, Stop};
+    match stop {
+        Stop::Cancelled { cause } => RunCause::SpineRun(Box::new(
+            fsl_replay::spine::RunRefusal::Cancelled(*cause),
+        )),
+        Stop::Physical(PhysicalStop::Allocation { requested_bytes }) => {
+            RunCause::NativeConstruction {
+                requested: *requested_bytes,
+                location: None,
+            }
+        }
+        Stop::ValueLimit { limit, bound, needed } => RunCause::AnalyzePackage {
+            code: fsl_foundation::Code::StageLimitExceeded,
+            cause: Some(limit.catalog_cause().to_owned()),
+            pointer: None,
+            message: format!(
+                "stage_limit_exceeded: {} bound {bound} requires {needed:?}",
+                fsl_foundation::stop_record::limit_setting(*limit),
+            ),
+        },
+        Stop::Physical(PhysicalStop::WorkspaceLimit {
+            class,
+            bound,
+            requested,
+        }) => RunCause::AnalyzePackage {
+            code: fsl_foundation::Code::StageLimitExceeded,
+            cause: Some("logical-storage-exceeded".to_owned()),
+            pointer: None,
+            message: format!(
+                "stage_limit_exceeded: {} bound {bound} requires {requested:?}",
+                fsl_eval::simulation::ExpansionLimit::Storage(*class).limit_name(),
+            ),
+        },
+        Stop::Physical(PhysicalStop::Capacity { requested }) => RunCause::AnalyzePackage {
+            code: fsl_foundation::Code::ResourceExhausted,
+            cause: Some("reservation-size-overflow".to_owned()),
+            pointer: None,
+            message: format!("bounded input reservation cannot represent {requested:?}"),
+        },
+        Stop::Semantic(_) => RunCause::AnalyzeFault,
     }
 }
 

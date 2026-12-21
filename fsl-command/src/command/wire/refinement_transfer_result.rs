@@ -47,7 +47,7 @@ impl Labelled for RefinementTransferDocument {
 fn write_node<S: Serializer>(node: &NodeKey, serializer: S) -> Result<S::Ok, S::Error> {
     let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
     node_key_to_json(node, bounds, storage)
-        .map_err(|stop| S::Error::custom(format!("{stop:?}")))?
+        .map_err(|_| S::Error::custom("bounded node projection stopped"))?
         .serialize(serializer)
 }
 
@@ -55,9 +55,8 @@ fn read_node<'de, D: Deserializer<'de>>(decoder: D) -> Result<NodeKey, D::Error>
     let value = serde_json::Value::deserialize(decoder)?;
     let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
     node_key_from_json(&value, bounds, storage)
-        .map_err(|stop| D::Error::custom(format!("{stop:?}")))
+        .map_err(|_| D::Error::custom("bounded node projection stopped"))
 }
-
 /// The refinement the transfers follow from.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -139,6 +138,65 @@ pub struct RefinementTransferRecord {
     pub refinement: RefinementFact,
     /// The transfers, in selection order.
     pub transfers: Vec<Transfer>,
+}
+
+/// A bounded wire conversion failure. Kernel Stops stay typed across the
+/// document boundary; JSON encoding failures remain distinct.
+#[derive(Debug, thiserror::Error)]
+pub enum BoundedWireError {
+    /// The bounded node projection stopped.
+    #[error("bounded wire conversion stopped")]
+    Stopped(#[source] filament_exact::Stop),
+    /// The private DTO could not be encoded as JSON.
+    #[error("wire DTO could not be encoded: {0}")]
+    Json(#[from] serde_json::Error),
+}
+
+#[derive(Serialize)]
+#[serde(deny_unknown_fields)]
+struct RefinementTransferDto<'a> {
+    format: &'a Label<RefinementTransferMarker>,
+    refinement_transfer: RefinementTransferRecordDto<'a>,
+}
+
+#[derive(Serialize)]
+#[serde(deny_unknown_fields)]
+struct RefinementTransferRecordDto<'a> {
+    refinement: RefinementFactDto<'a>,
+    transfers: &'a [Transfer],
+}
+
+#[derive(Serialize)]
+#[serde(deny_unknown_fields)]
+struct RefinementFactDto<'a> {
+    name: &'a str,
+    node: &'a serde_json::Value,
+    step_for_step: &'a StepForStep,
+}
+
+impl RefinementTransferDocument {
+    /// Build the result JSON while projecting the structural node key under
+    /// the caller's bounded context.
+    pub fn to_json_bounded(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<serde_json::Value, BoundedWireError> {
+        let node = node_key_to_json(&self.refinement_transfer.refinement.node, bounds, storage)
+            .map_err(BoundedWireError::Stopped)?;
+        serde_json::to_value(RefinementTransferDto {
+            format: &self.format,
+            refinement_transfer: RefinementTransferRecordDto {
+                refinement: RefinementFactDto {
+                    name: &self.refinement_transfer.refinement.name,
+                    node: &node,
+                    step_for_step: &self.refinement_transfer.refinement.step_for_step,
+                },
+                transfers: &self.refinement_transfer.transfers,
+            },
+        })
+        .map_err(BoundedWireError::Json)
+    }
 }
 
 /// Read the result of a refinement-transfer run: its own document, or the

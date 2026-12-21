@@ -377,14 +377,13 @@ pub fn view(domain_package: &Arc<DomainPackage>) -> EffectiveView {
     view_with_limits(domain_package, ModelNormalizationLimits::default())
 }
 
-/// FR-153 normalization for benchmark shapes whose size exceeds the
-/// production work-unit default. Other limits retain their production
+/// FR-153 normalization for benchmark shapes whose ancestor chain exceeds
+/// the production ancestor-step bound. Other limits retain their production
 /// values so the timed work still exercises the normal admission path.
 pub fn view_for_large_shape(domain_package: &Arc<DomainPackage>) -> EffectiveView {
     view_with_limits(
         domain_package,
         ModelNormalizationLimits::default()
-            .with_work_units(u64::MAX)
             .with_ancestor_steps(u64::MAX),
     )
 }

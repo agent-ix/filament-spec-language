@@ -4,7 +4,7 @@
 // Keep the owner's refusal inline; wrapping a budget denial must not allocate.
 #![allow(clippy::result_large_err)]
 
-use filament_contract_model::{NativeJoinBudget, NativeJoinLocus};
+use filament_exact::{Bounds, StorageBudget};
 use filament_observation::authority::{self, admission, bundle, query};
 use fsl_analyze::monitor_root::{
     AdmittedPlanAuthority, PlanAuthorityRefusal, PlanAuthoritySelection,
@@ -69,8 +69,8 @@ pub fn admit_plan_authority(
     checked_claim: &MonitorSubject,
     progress: ProgressInput<'_>,
     validation: PlanAuthorityValidationCaps,
-    budget: &mut NativeJoinBudget,
-    locus: NativeJoinLocus,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<AdmittedPlanAuthority, PlanAuthorityQualificationError> {
     let admitted = admission::admit_progress(progress.request, progress.events, progress.limits)?;
     let (view, observation, _) = admitted.into_parts();
@@ -84,8 +84,8 @@ pub fn admit_plan_authority(
         },
         Some(view),
         validation,
-        budget,
-        locus,
+        bounds,
+        storage,
     )
     .map_err(PlanAuthorityQualificationError::PlanAuthority)
 }
