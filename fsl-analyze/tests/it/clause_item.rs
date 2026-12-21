@@ -33,12 +33,38 @@ fn output_admission() -> fsl_foundation::budget::OutputAdmission {
     crate::analyze_cli_support::output_admission_for_limits(&limits)
 }
 
+fn copy_node_key_view(
+    node: filament_exact::NodeKeyView<'_>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> filament_exact::NodeKey {
+    let path = node
+        .path()
+        .map(|segment| match segment {
+            filament_exact::PathSegmentView::Text(text) => {
+                filament_exact::PathSegment::Text(text.to_owned())
+            }
+            filament_exact::PathSegmentView::Node(child) => {
+                filament_exact::PathSegment::Node(copy_node_key_view(child, bounds, storage))
+            }
+        })
+        .collect();
+    filament_exact::NodeKey::construct(
+        node.package().to_owned(),
+        path,
+        node.ordinal(),
+        bounds,
+        storage,
+    )
+    .expect("the fixture clause identity copies within bounds")
+}
+
 fn copy_node_key(
     node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
 ) -> filament_exact::NodeKey {
-    node.identity()
-        .checked_copy(fixture_bounds(), fixture_storage())
-        .expect("fixture clause identity copies within bounds")
+    let bounds = fixture_bounds();
+    let storage = fixture_storage();
+    copy_node_key_view(node.identity().view(), &bounds, &storage)
 }
 
 fn occurrence(
@@ -60,9 +86,7 @@ fn occurrence(
     )
     .expect("fixture claim origin copies within bounds");
     OccurrenceKey::new(
-        node.identity()
-            .checked_copy(&bounds, &storage)
-            .expect("fixture clause identity copies within bounds"),
+        copy_node_key_view(node.identity().view(), &bounds, &storage),
         origin,
     )
 }
@@ -1311,13 +1335,7 @@ fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
     let settled = run(published, false).expect("a settled run");
-    let mut settled_records = settled.document.clone();
-    for item in settled_records["items"].as_array_mut().expect("outcome items") {
-        item.as_object_mut()
-            .expect("outcome item")
-            .remove("request");
-    }
-    crate::analyze_cli_support::assert_no_nested_node_ids(&settled_records);
+    crate::analyze_cli_support::assert_no_nested_node_ids(&settled.document);
     let mut limited = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
@@ -1357,13 +1375,7 @@ fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
         limited.exit_code, 20,
         "the sibling's refusal contributes its severity"
     );
-    let mut limited_records = limited.document.clone();
-    for item in limited_records["items"].as_array_mut().expect("outcome items") {
-        item.as_object_mut()
-            .expect("outcome item")
-            .remove("request");
-    }
-    crate::analyze_cli_support::assert_no_nested_node_ids(&limited_records);
+    crate::analyze_cli_support::assert_no_nested_node_ids(&limited.document);
     let bytes = fsl_foundation::canonical_json::encode(&limited.document).expect("outcome bytes");
     fsl_replay::read_outcome_document(&bytes)
         .expect("item-local graph stops retain the strict outcome shape");

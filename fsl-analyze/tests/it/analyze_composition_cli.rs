@@ -531,14 +531,8 @@ fn an_unassumed_proof_does_not_discharge_an_assumed_guarantee() {
     // items over the request's own package carry no such member.
     assert!(items[2]["package"].is_string(), "{document}");
     assert!(items[3]["package"].is_string(), "{document}");
-    for item in [&items[2], &items[3]] {
-        let mut result_members = item.clone();
-        result_members
-            .as_object_mut()
-            .expect("an outcome item is an object")
-            .remove("request");
-        assert_no_nested_node_ids(&result_members);
-    }
+    assert_no_nested_node_ids(&items[2]);
+    assert_no_nested_node_ids(&items[3]);
     assert!(items[0].get("package").is_none(), "{document}");
     assert!(items[1].get("package").is_none(), "{document}");
     assert_eq!(run.exit, 0, "{document}");
