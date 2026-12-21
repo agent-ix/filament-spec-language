@@ -124,8 +124,8 @@ impl SourceGraph {
                 value: limits.max_clocks,
             }));
         }
+        let cancel = admission.cancel().clone();
         let admission = Rc::new(RefCell::new(AdmissionOwner::Owned(admission)));
-        let cancel = admission.borrow().cancel();
         let result = Self::source(
             system,
             timed,
@@ -137,7 +137,7 @@ impl SourceGraph {
             limits.max_clocks,
             limits.model.limits.max_states,
             limits.model.limits.max_transitions,
-            Budget::from_settings(limits, cancel),
+            Budget::from_settings(limits, &cancel),
             false,
             None,
             limits.document.storage_bytes,
@@ -459,7 +459,7 @@ impl SourceGraph {
         // kernels. Legacy mixed sources retain the original row evaluation.
         let evaluation = if source.caller_admission().is_none() {
             Some(
-                crate::exact_probabilistic::rows::Evaluation::of(&product, source.item())
+                crate::exact_probabilistic::rows::Evaluation::of(&product, &source.item())
                     .map_err(|error| super::rows_refusal(error, "elapsed-source-row-kernels"))?,
             )
         } else {

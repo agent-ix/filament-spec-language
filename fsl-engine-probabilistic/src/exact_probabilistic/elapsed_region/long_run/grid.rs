@@ -76,7 +76,7 @@ pub fn derive<'fund>(
     };
     let mut constraints = match compared {
         Ok(constraints) => constraints,
-        Err(error) => return Err(budget.refusal(error)),
+        Err(error) => return Err(Error::Document(budget.refusal(error))),
     };
     for part in predicate.clock_parts().into_iter().flatten() {
         budget.poll().map_err(|_| denied(budget))?;
@@ -171,7 +171,7 @@ pub fn derive<'fund>(
         timed.raise_clock_caps_with_budget(&mut largest, &item.ctx())
     };
     if let Err(error) = raised {
-        return Err(budget.refusal(error));
+        return Err(Error::Document(budget.refusal(error)));
     }
     budget
         .reserve_storage(super::super::storage_bytes(

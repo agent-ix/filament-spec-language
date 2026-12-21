@@ -794,7 +794,7 @@ impl<'r, 'a, 'c, 'borrow, 'ctx, N: ProbabilityOperations>
         }
         let mut moved = self.reset_source_clock(at, state, planned)?;
         moved.choice = ProductAction::PostState(Box::new(moved.target.key.clone()));
-        super::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
+        super::reserve_source_capacity(self.caller_admission(), planned, 1)?;
         planned.push(moved);
         Ok(())
     }
