@@ -28,7 +28,8 @@ impl ExternalProvider for Domain {
         let selection = request.induction_selection(item.index()).unwrap();
         let obligation = selection.obligation();
         let package: Value = serde_json::from_slice(request.package().bytes()).unwrap();
-        let graph = fsl_replay::WireGraph::of_package_value(&package).unwrap();
+        let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+        let graph = fsl_replay::WireGraph::of_package_value(&package, bounds, storage).unwrap();
         let declaration = |name: &str| {
             let node = package["semantic_graph"]["nodes"]
                 .as_array()

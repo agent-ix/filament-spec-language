@@ -7265,6 +7265,7 @@ fn write_run(
         &outcome.shared_recording_outputs,
         &outcome.item_diagnostics,
         |index| details.get(&index),
+        exec,
         &mut output_admission,
     )
     .map_err(outcome_item_document_error)?
@@ -7405,7 +7406,12 @@ fn write_run(
             };
             *record = unavailable_graph_record(index, &cause)?;
             item =
-                unavailable_graph_item(record, item["claim_name"].clone(), &mut output_admission)?;
+                unavailable_graph_item(
+                    record,
+                    item["claim_name"].clone(),
+                    exec,
+                    &mut output_admission,
+                )?;
             unavailable.insert(index);
         }
         if required
@@ -7433,6 +7439,7 @@ fn write_run(
             item = unavailable_graph_item(
                 &mut record,
                 item["claim_name"].clone(),
+                exec,
                 &mut output_admission,
             )?;
             gaps.push(json!({"request_index": index.get(), "reason": "not-proved",
@@ -7465,6 +7472,7 @@ fn write_run(
             &mut records,
             &counterexamples,
             &routes,
+            exec,
             &mut output_admission,
         )
         .map_err(outcome_item_document_error)?;
@@ -7639,12 +7647,14 @@ fn accounting_document_error(
 fn unavailable_graph_item(
     record: &mut TerminalRecord,
     claim_name: Value,
+    exec: &fsl_eval::context::EvalContext<'_>,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Value, AnalyzeDocumentError> {
     let base = super::analyze_document_routed(
         std::slice::from_mut(record),
         &[],
         &BTreeMap::new(),
+        exec,
         output_owner,
     )
     .map_err(outcome_item_document_error)?;
@@ -8556,6 +8566,10 @@ mod funded_projection_error_tests {
     #[test]
     #[trace("FR-621-AC-37")]
     fn graph_stop_projection_retains_the_original_output_owner_denial() {
+        let cancel = filament_exact::Cancel::new();
+        let limits = super::super::AnalyzeLimits::default();
+        let root = limits.route_root(&cancel);
+        let exec = root.exec();
         let mut record = unavailable_graph_record(
             RequestIndex::new(3),
             &super::super::GraphUnavailable::NotEmitted,
@@ -8567,7 +8581,12 @@ mod funded_projection_error_tests {
             output_bytes: 4096,
         });
         let item =
-            unavailable_graph_item(&mut record, Value::String("claim".into()), &mut sufficient)
+            unavailable_graph_item(
+                &mut record,
+                Value::String("claim".into()),
+                &exec,
+                &mut sufficient,
+            )
                 .expect("the native projection is admitted by its declared output owner");
         assert_eq!(item["accounting"]["request_index"], 3);
         assert_eq!(item["record"]["settled_by"], "disposition");
@@ -8587,8 +8606,13 @@ mod funded_projection_error_tests {
             work_units: 10_000,
             output_bytes: limit,
         });
-        let error = unavailable_graph_item(&mut record, Value::String("claim".into()), &mut owner)
-            .expect_err("the original request owner refuses item wire materialization");
+        let error = unavailable_graph_item(
+            &mut record,
+            Value::String("claim".into()),
+            &exec,
+            &mut owner,
+        )
+        .expect_err("the original request owner refuses item wire materialization");
         let AnalyzeDocumentError::OutputAdmission(failure) = &error else {
             panic!("the item boundary must retain its original output denial: {error:?}");
         };
@@ -8638,6 +8662,10 @@ mod funded_projection_error_tests {
     #[trace("FR-621-AC-37")]
     fn graph_stop_projection_succeeds_with_its_declared_owner_and_keeps_malformed_faults_distinct()
     {
+        let cancel = filament_exact::Cancel::new();
+        let limits = super::super::AnalyzeLimits::default();
+        let root = limits.route_root(&cancel);
+        let exec = root.exec();
         let mut record = unavailable_graph_record(
             RequestIndex::new(3),
             &super::super::GraphUnavailable::NotEmitted,
@@ -8648,8 +8676,13 @@ mod funded_projection_error_tests {
             work_units: 10_000,
             output_bytes: 4096,
         });
-        let item = unavailable_graph_item(&mut record, Value::String("claim".into()), &mut owner)
-            .expect("the declared sufficient owner admits the same native projection");
+        let item = unavailable_graph_item(
+            &mut record,
+            Value::String("claim".into()),
+            &exec,
+            &mut owner,
+        )
+        .expect("the declared sufficient owner admits the same native projection");
         assert_eq!(item["request_index"], 3);
         assert!(owner.output_bytes() > 0);
         assert_eq!(item["accounting"]["request_index"], 3);

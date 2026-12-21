@@ -58,24 +58,39 @@ fn compare_with_successors(
 ) {
     let subject = fixture.subject();
     let system = fill::concrete_sc_system(&subject);
-    let mut states = system.try_initial().unwrap();
+    let mut states = system
+        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .unwrap();
     assert_eq!(states.len(), 1);
     assert_eq!(graph.initial(), &[StateIndex(0)]);
-    let mut keys = vec![system.loop_state_key(&states[0]).unwrap()];
+    let mut keys = vec![
+        system
+            .loop_state_key(&states[0], &crate::route::TestRoot::new().exec())
+            .unwrap(),
+    ];
     let mut finals = Vec::new();
     let mut edges = graph.edges().iter();
     for from in 0..graph.states() {
-        let (expansion, cut) = system.successors_bounded(&states[from]).unwrap();
+        let (expansion, cut) = system
+            .successors_bounded(&states[from], &mut crate::route::TestRoot::new().exec())
+            .unwrap();
         if matches!(
             system
-                .terminal_class(&states[from], &expansion, cut)
+                .terminal_class(
+                    &states[from],
+                    &expansion,
+                    cut,
+                    &mut crate::route::TestRoot::new().exec(),
+                )
                 .unwrap(),
             TerminalClass::Intended
         ) {
             finals.push(StateIndex(from));
         }
         for (step, target) in expansion.successors {
-            let key = system.loop_state_key(&target).unwrap();
+            let key = system
+                .loop_state_key(&target, &crate::route::TestRoot::new().exec())
+                .unwrap();
             let to = keys.iter().position(|old| *old == key).unwrap_or_else(|| {
                 states.push(target);
                 keys.push(key);
@@ -242,14 +257,17 @@ fn a_second_hidden_round_lifts_to_fresh_concrete_occurrences() {
         assert_eq!(receive.delivery().unwrap().message(), message);
     }
     let system = fill::concrete_sc_system(&fixture.subject());
-    let mut state = system.try_initial().unwrap().remove(0);
+    let mut state = system
+        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .unwrap()
+        .remove(0);
     let mut entry = None;
     for (at, step) in run.transitions.iter().enumerate() {
         if at == run.split {
             entry = Some(state.clone());
         }
         state = system
-            .successors(&state)
+            .successors(&state, &mut crate::route::TestRoot::new().exec())
             .unwrap()
             .successors
             .into_iter()
@@ -263,8 +281,12 @@ fn a_second_hidden_round_lifts_to_fresh_concrete_occurrences() {
         system.canonical_state_key(&state).unwrap()
     );
     assert_eq!(
-        system.loop_state_key(&entry).unwrap(),
-        system.loop_state_key(&state).unwrap()
+        system
+            .loop_state_key(&entry, &crate::route::TestRoot::new().exec())
+            .unwrap(),
+        system
+            .loop_state_key(&state, &crate::route::TestRoot::new().exec())
+            .unwrap()
     );
     graph.replay(&stem, &cycle, &run, count).unwrap();
 }

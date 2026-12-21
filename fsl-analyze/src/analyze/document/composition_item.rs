@@ -491,8 +491,13 @@ impl CompositionFront for Context<'_> {
             self.limits.subject.emit,
             self.limits.read,
         ) {
-            Ok(read) => crate::analyze::DocumentGraphs::of_bytes(read.emission().package().bytes())
-                .map_err(Unavailable::Emission),
+            Ok(read) => crate::analyze::DocumentGraphs::of_bytes(
+                read.emission().package().bytes(),
+                self.limits.read,
+                super::super::reference_output::identity_limits(self.limits),
+                self.exec.bounds().cancel(),
+            )
+            .map_err(Unavailable::Emission),
             Err(crate::provider::NotAdmitted::Refused(refusal)) => {
                 Err(Unavailable::Refused(refusal))
             }
