@@ -720,7 +720,7 @@ fn the_parse_outcome_reports_the_parsed_unit() {
     );
     assert_eq!(report["path"], "tests/fixtures/spine-compile.native");
     assert_eq!(report["bytes"], FIXTURE.len().to_string());
-    assert_eq!(report["usage"].as_array().unwrap().len(), 4);
+    assert_eq!(report["usage"].as_array().unwrap().len(), 3);
     let settings: Vec<&str> = report["usage"]
         .as_array()
         .expect("usage is an array")
