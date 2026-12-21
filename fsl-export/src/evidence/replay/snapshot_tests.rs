@@ -470,9 +470,12 @@ temporal Bounded using paths over (q: Queue::Counter) clock \"model-steps\" on o
     .expect("the checked package admits");
     let obligation = ["Bounded".to_owned()];
     let protocols = [];
+    let mapping_bounds = fsl_replay_spine::route::test_bounds();
+    let mapping_ctx = test_ctx(&mapping_bounds);
     let mapped = crate::map_compiled_package(
         &checked,
         &admitted,
+        &mapping_ctx,
         (source, "test", "enum-replay"),
         &[model_bytes],
         Some(&initial_document),

@@ -197,6 +197,7 @@ pub fn compose(
             records,
             unlowered,
             projected_nodes: _,
+            regions_written: _,
         } => assembled(
             &mut export,
             metadata,
