@@ -39,23 +39,26 @@ fn universal_parity(bound: u64, expected: &str) {
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted =
         fsl_package::admit_checked_package(&bytes, &models, limits).expect("package admits");
-    let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = limits.execution_resources(witness_bounds.cancel());
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("identity rows"),
         &admitted,
-        &mut budget,
+        witness_bounds,
+        &witness_storage,
     )
     .expect("identities admit");
     let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json")))
         .ok()
-        .map(|bytes| ReadEqualityRows::read(&bytes, &admitted, budget.bounds(), budget.storage()).expect("equality admits"));
+        .map(|bytes| ReadEqualityRows::read(&bytes, &admitted, witness_bounds, &witness_storage).expect("equality admits"));
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
                 identities: &identities,
                 equality: equality.as_ref(),
             },
-            &mut budget,
+            witness_bounds,
+            &witness_storage,
         )
         .expect("supply joins");
     let selected = bare.claim_name("Equal").expect("named hyper claim");

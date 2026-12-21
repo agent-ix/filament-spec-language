@@ -762,15 +762,14 @@ impl<'p> BarePackage<'p> {
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<ReaderProtocolProjection, BareSourceOperationFailure> {
-        let stopped = |failure| {
+        let stopped = |stop| {
             BareSourceOperationFailure::NativeJoin(Box::new(
-                fsl_package_base::NativeJoinFailure::Rows(failure),
+                fsl_package_base::NativeJoinFailure::Rows(
+                    crate::row_ledger::stopped("source-operation-clause")(stop),
+                ),
             ))
         };
-        let mut ledger = crate::native_row::NativeLedger::new(bounds, storage)
-            .map_err(crate::row_ledger::stopped("source-operation-clause"))
-            .map_err(stopped)?;
-        let budget = &mut ledger;
+        bounds.poll().map_err(stopped)?;
         let package = self.package();
         let (supply, _) = self.witness()?;
         let graph = wire_graph(package, bounds, storage).map_err(BareSelectionFailure::wire(
@@ -781,36 +780,26 @@ impl<'p> BarePackage<'p> {
             .map_err(BareSelectionFailure::wire(
                 "source-operation-anchor-has-structural-key",
             ))?;
-        let locus = filament_contract_model::NativeJoinLocus {
-            source: filament_contract_model::NativeJoinLocusSource::Package,
-            form: "source-operation-clause",
+        let malformed = || {
+            BareSourceOperationFailure::Selection(
+                SlotSelectionFailure::MalformedNode(anchor_key.clone()).into(),
+            )
         };
-        // IR bounds the selected-row comparisons by this finite worst case; the
-        // caller observes cancellation before handing it over.
-        let selected_work_bound = supply
+        let selected_work_limit = supply
             .identities
-            .source_operation_validation_work_bound(package);
-        crate::native_row::work(budget, locus, selected_work_bound).map_err(stopped)?;
-        let selected_work_limit = u64::try_from(selected_work_bound)
-            .expect("a budget-admitted source-operation bound fits u64");
+            .source_operation_validation_work_limit(package)
+            .map_err(stopped)?;
+        bounds.poll().map_err(stopped)?;
         let selected = supply
             .identities
-            .selected_source_operations(package, selected_work_limit)
-            .map_err(|_| {
-                BareSourceOperationFailure::Selection(
-                    SlotSelectionFailure::MalformedNode(anchor_key.clone()).into(),
-                )
-            })?;
+            .selected_source_operations(package, selected_work_limit);
+        bounds.poll().map_err(stopped)?;
+        let selected = selected.map_err(|_| malformed())?;
         // The callable read is a finite walk of the admitted package; the caller
         // holds no work counter to cap it with (S1).
-        let read = package
-            .source_operation_callable(&selected, anchor, u64::MAX)
-            .map_err(|_| {
-                BareSourceOperationFailure::Selection(
-                    SlotSelectionFailure::MalformedNode(anchor_key.clone()).into(),
-                )
-            })?;
-        crate::native_row::work(budget, locus, u128::from(read.work())).map_err(stopped)?;
+        let read = package.source_operation_callable(&selected, anchor, u64::MAX);
+        bounds.poll().map_err(stopped)?;
+        let read = read.map_err(|_| malformed())?;
         let Some(callable) = read.callable() else {
             return Err(SlotSelectionFailure::MalformedNode(anchor_key.clone()).into());
         };
@@ -878,11 +867,11 @@ impl<'p> BarePackage<'p> {
             return Err(SlotSelectionFailure::MalformedNode(anchor_key).into());
         }
         let function_key = graph
-            .key(&function.node_id, ledger.bounds(), ledger.owner())
+            .key(&function.node_id, bounds, storage)
             .map_err(BareSelectionFailure::wire(
                 "source-operation-clause-has-structural-key",
             ))?;
-        Ok(self.project_source_clause_function(&function_key, ledger.bounds(), ledger.owner())?)
+        Ok(self.project_source_clause_function(&function_key, bounds, storage)?)
     }
 
     fn project_source_clause_function(

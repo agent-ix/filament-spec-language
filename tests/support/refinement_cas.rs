@@ -27,10 +27,9 @@ use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimulationRequest, ModelSystem, PopulationUniverse,
 };
 use fsl_foundation::SourceIdentity;
-use fsl_package_base::CheckedPackage;
+use fsl_package::{link_prepared, CheckedPackage, EmitLimits, LinkRefusal, UseEmissionBudget};
 use fsl_replay_base::test_support::prelude::fixture_integer_value;
-use fsl_semantics::check::PackageDeclarations;
-use fsl_semantics::check::SourceCheckedGraph;
+use fsl_semantics::check::{ContextSourcePreparedCheckRefusal, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef, ObservationLimits};
@@ -42,6 +41,16 @@ pub const CAS: &str = "example/counter-cas";
 /// A third model, a copy of the abstract one, which the unit selects as
 /// `Third` and no refinement names.
 pub const THIRD: &str = "example/counter-third";
+
+/// A fixture check or prepared-owner linking failure, retaining any bounded
+/// stop from the source check or package writer.
+#[derive(Debug)]
+pub enum RefinementCheckError {
+    /// The source check refused or stopped under its caller context.
+    Source(ContextSourcePreparedCheckRefusal<fsl_package::EmitRefusal>),
+    /// The prepared graph could not be linked with its original owner.
+    Link(LinkRefusal),
+}
 
 const INTEGER: &str = "ix://filament/native/Integer";
 const BOOLEAN: &str = "ix://filament/native/Boolean";
@@ -679,27 +688,30 @@ pub fn packages(variant: Variant) -> fsl_semantics::model::intake::ModelPackageI
     .unwrap()
 }
 
-/// The checked graph of the unit with `refinement`, or its refusals.
-pub fn check(variant: Variant, refinement: &str) -> Result<SourceCheckedGraph, String> {
+/// The linked package of the unit with `refinement`, or its typed refusal.
+pub fn check(
+    variant: Variant,
+    refinement: &str,
+) -> Result<CheckedPackage, RefinementCheckError> {
     check_with_internals(variant, refinement, None)
 }
 
-/// The checked graph with the compilation's protocol refinement internals.
+/// The linked package with the compilation's protocol refinement internals.
 pub fn check_with_internals(
     variant: Variant,
     refinement: &str,
     internals: Option<serde_json::Value>,
-) -> Result<SourceCheckedGraph, String> {
+) -> Result<CheckedPackage, RefinementCheckError> {
     check_with_internals_mode(variant, refinement, internals, CheckMode::Linked)
 }
 
-/// The checked graph of the unit with `refinement` under `mode`.
+/// The linked package of the unit with `refinement` under `mode`.
 pub fn check_with_internals_mode(
     variant: Variant,
     refinement: &str,
     internals: Option<serde_json::Value>,
     mode: CheckMode,
-) -> Result<SourceCheckedGraph, String> {
+) -> Result<CheckedPackage, RefinementCheckError> {
     let documents = packages(variant);
     let text = unit_text(&documents, refinement, variant);
     let parsed = fsl_cst::parse(
@@ -744,8 +756,11 @@ pub fn check_with_internals_mode(
         Some(internals) => declarations.with_refinement_internals(internals),
         None => declarations.with_unwritten_refinements(),
     };
-    declarations
-        .check(
+    let mut source_owner =
+        UseEmissionBudget::new(EmitLimits::new(u64::MAX), fixture.bounds().cancel());
+    let graph = source_owner
+        .check_source_with_execution(
+            declarations,
             if variant.kernel {
                 CheckMode::Kernel
             } else {
@@ -753,8 +768,12 @@ pub fn check_with_internals_mode(
             },
             CheckingLimits::default(),
             &fsl_eval::value::S6aRewardEvaluator,
+            fixture.bounds(),
+            fixture.storage(),
+            false,
         )
-        .map_err(|refusals| format!("{refusals:?}"))
+        .map_err(RefinementCheckError::Source)?;
+    link_prepared(graph, source_owner).map_err(RefinementCheckError::Link)
 }
 
 /// An initialization snapshot of the counters `keys` of `package`, whose
@@ -863,11 +882,12 @@ impl World {
         mode: CheckMode,
     ) -> Self {
         let keys: Vec<String> = keys.iter().map(|key| (*key).to_owned()).collect();
-        let graph = check_with_internals_mode(variant, refinement, internals, mode).unwrap_or_else(
-            |refusals| {
-                panic!("{refinement}: the unit checks: {refusals}");
-            },
-        );
+        let package =
+            check_with_internals_mode(variant, refinement, internals, mode).unwrap_or_else(
+                |refusals| {
+                    panic!("{refinement}: the unit checks: {refusals:?}");
+                },
+            );
         let mut snapshots = BTreeMap::new();
         let spec_initial_value = if variant.tick {
             json!({"value": {"integer": "0"}, "id": {"integer": "0"}})
@@ -917,7 +937,7 @@ impl World {
         );
         Self {
             keys,
-            package: CheckedPackage::link(graph),
+            package,
             packages: packages(variant),
             snapshots,
             spec_initial,
@@ -997,7 +1017,7 @@ impl World {
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
-                emit: fsl_package_base::EmitLimits::fixture(),
+                emit: EmitLimits::fixture(),
             },
         }
     }

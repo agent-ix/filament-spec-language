@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Recursive package artifacts are sufficient after every source is removed.
 
-use filament_exact::{StorageBudget, StorageClass};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -1101,7 +1100,10 @@ fn duplicate_and_unreachable_selected_identities_refuse_at_the_manifest_row() {
                 out: None,
             },
             corpus: checked_handoff::Corpus::None,
-            native_join_storage: StorageBudget::new(StorageClass::Builder, 1 << 28),
+            native_join_storage: filament_exact::StorageBudget::new(
+                filament_exact::StorageClass::Builder,
+                1 << 28,
+            ),
         },
         &unrelated,
     )
@@ -1320,7 +1322,10 @@ fn supply_under_root_name(directory: &Path) {
                 out: None,
             },
             corpus: checked_handoff::Corpus::None,
-            native_join_storage: StorageBudget::new(StorageClass::Builder, 1 << 28),
+            native_join_storage: filament_exact::StorageBudget::new(
+                filament_exact::StorageClass::Builder,
+                1 << 28,
+            ),
         },
         &other,
     )
