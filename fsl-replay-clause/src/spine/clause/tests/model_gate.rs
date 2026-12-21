@@ -469,7 +469,7 @@ fn an_e3_refusal_is_the_only_one_reported() {
             Err(failure) => std::panic::panic_any(failure),
             Ok(_) => panic!("E3 refuses"),
         };
-        match *refusal {
+        match refusal {
             CompileRefusal::Profile { refusals, .. } => {
                 let [refusal] = refusals.as_slice() else {
                     panic!("one E3 refusal, not {refusals:?}");
