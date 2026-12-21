@@ -2,12 +2,10 @@
 //! Shared original-wire package and trace replay inputs for integration fixtures.
 
 use std::borrow::Borrow;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-pub(super) type ReplayReferenceBudget = Option<(
-    Arc<Mutex<filament_contract_model::NativeJoinBudget>>,
-    filament_semantic_value::identity_limits::IdentityLimits,
-)>;
+pub(super) type ReplayReferenceBudget =
+    Option<fsl_eval::simulation::model::ReferenceBudget>;
 
 pub(crate) fn packages_for_wire(
     wire: &fsl_replay::ReplayRequestWire,

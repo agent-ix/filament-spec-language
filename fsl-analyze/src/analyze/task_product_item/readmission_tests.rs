@@ -117,12 +117,16 @@ fn public_refusal(refusal: Refusal) -> super::super::AnalyzeRefusal {
     let mut output = OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
         projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
     });
+    let cancel = Cancel::new();
+    let root = TestRoot::with_cancel(&cancel);
+    let exec = root.exec();
     let result = super::super::settle(
         RequestIndex::new(0),
         Capability::Schedulability,
         &engine,
         EngineReport::Refused(refusal),
         &mut output,
+        &exec,
     );
     assert_eq!(
         output.projected_nodes(),

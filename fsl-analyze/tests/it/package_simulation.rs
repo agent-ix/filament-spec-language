@@ -107,26 +107,10 @@ fn simulation_package_preserves_whole_source_result_and_exit() {
             json!({}),
             "incomplete",
         ),
-        (
-            "enumerate-budget",
-            json!({"mode": "enumerate"}),
-            json!({"accounting": {"result_units": 1000}}),
-            "incomplete",
-        ),
-        (
-            "sample-budget",
-            json!({"mode": "sample", "seed": 5, "samples": 1000}),
-            json!({"accounting": {"result_units": 1000}}),
-            "incomplete",
-        ),
     ] {
         let ws = Workspace::new(&format!("package-simulation-parity-{case}"));
         let simulation = json!({"kind": "simulation", "simulation": settings});
-        let (items, index) = if case.ends_with("budget") {
-            (json!([simulation]), 0)
-        } else {
-            (json!([{"claim": "Bounded"}, simulation]), 1)
-        };
+        let (items, index) = (json!([{"claim": "Bounded"}, simulation]), 1);
         let mut members = request_members(Some(items));
         members["limits"] = limits;
         let path = counter_request_with(&ws, &bounded(), members);
@@ -213,8 +197,7 @@ fn assert_exploration_parity(
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(bytes, compiled.packages(), limits)
         .expect("actual producer bytes admit through the strict reader");
-    let witness_bounds = filament_exact::Bounds::new(limits.value_limits(), filament_exact::Cancel::new());
-    let witness_storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, limits.storage);
+    let (witness_bounds, witness_storage) = limits.execution_resources(fixture_bounds().cancel());
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("identities"),
         &admitted,

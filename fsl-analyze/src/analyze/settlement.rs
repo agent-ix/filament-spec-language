@@ -425,25 +425,34 @@ mod tests {
 
 #[cfg(test)]
 mod zone_document_tests {
-    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
     use ix_trace_rs::trace;
 
     #[test]
     #[trace("FR-128-AC-20")]
     fn replay_materialization_denial_keeps_the_analyzer_document() {
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-            output_bytes: 0,
-        });
-        let original = crate::analyze::copy_replay_documents([b"x".as_slice()], &mut owner)
-            .expect_err("the request owner denies the first replay document byte");
+        let cancel = filament_exact::Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            crate::test_context::value_limits(),
+            &cancel,
+        );
+        let exec = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits {
+                pending_bytes: 0,
+                builder_bytes: 0,
+            },
+        );
+        let original = crate::analyze::copy_replay_documents([b"x".as_slice()], &exec)
+            .expect_err("the route's builder bound denies replay document storage");
         assert!(matches!(
-            original.output_admission_failure(),
-            Some(fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
-                limit: 0,
-                consumed: 0,
-                requested: 1
-            })
+            &original,
+            fsl_replay::ReplayRefusal::ValueMaterialization(stop)
+                if matches!(
+                    stop,
+                    filament_exact::Stop::Physical(
+                        filament_exact::PhysicalStop::WorkspaceLimit { .. }
+                    )
+                )
         ));
         let error = crate::analyze::AnalyzeRefusal::ReplayMaterialization(Box::new(original));
         let document: serde_json::Value = serde_json::from_slice(
@@ -454,13 +463,11 @@ mod zone_document_tests {
         )
         .expect("the replay denial serializes through the canonical analyzer writer");
         assert_eq!(document["last_stage"], "S6c");
-        assert_eq!(document["diagnostics"][0]["code"], "stage_limit_exceeded");
-        assert_eq!(document["diagnostics"][0]["cause"], "output-bytes-exceeded");
-        let details = &document["diagnostics"][0]["details"];
-        assert_eq!(details["setting"], "emit.output_bytes");
-        assert_eq!(details["kind"], "output-bytes-exceeded");
-        assert_eq!(details["bound"], "0");
-        assert_eq!(details["actual"], "1");
+        assert_eq!(document["diagnostics"][0]["code"], "resource_exhausted");
+        assert_eq!(
+            document["diagnostics"][0]["cause"],
+            "insufficient-next-charge"
+        );
     }
 
     #[test]

@@ -950,7 +950,8 @@ fn bare_with_supply(inputs: &mut GeneratePackageInputs) -> fsl_package::BarePack
                 identities: &inputs.identity_rows,
                 equality: inputs.equality_rows.as_ref(),
             },
-            &mut inputs.native_join_budget,
+            &inputs.bounds,
+            &inputs.storage,
         )
         .expect("the identity supply joins")
 }
