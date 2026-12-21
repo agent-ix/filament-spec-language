@@ -258,13 +258,16 @@ fn check_fixture(claim_name: &str, route: &str, run: Run) {
         })
     };
     let verdict_of_with_provision = |certificate: &ZoneCertificate<ItemObligation<()>>,
-                                     package_provision| {
+                                     package_provision: Result<
+        Option<fsl_package_base::PackageProvision>,
+        fsl_package::ImportViewRefusal,
+    >| {
         check_zone_certificate(
             ZoneCertificateRequest {
                 identity: world.system().identity_limits(),
                 subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                     .expect("the zone subject names its package"),
-                package_provision,
+                package_provision: package_provision.as_ref().map(Option::as_ref),
                 model: "M",
                 max_clocks: DEFAULT_MAX_CLOCKS,
                 item: CertifiedItem::StateGraph {

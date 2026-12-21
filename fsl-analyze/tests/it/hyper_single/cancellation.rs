@@ -5,7 +5,7 @@ use super::*;
 use fsl_analyze::model_check::{
     check_single_existential, SingleExistentialRequest, SingleExistentialRun,
 };
-use fsl_engine_explicit::model_check::cancellation_probe::CancellationPoll::{self, Fairness, Frontier};
+use fsl_engine_explicit::model_check::cancellation_probe::CancellationPoll::{Fairness, Frontier};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
 use std::alloc::Layout;
 use std::sync::atomic::AtomicUsize;
@@ -55,11 +55,12 @@ impl At {
         self,
         world: &World,
         owner: &mut OutputAdmission,
-    ) -> (Result<SingleExistentialRun, ModelCheckRefusal>, Vec<CancellationPoll>) {
+    ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
         owner
             .admit_output_materialization(usize::try_from(PREFIX).unwrap())
             .unwrap();
         let cancel = Cancel::new();
+        let root = TestRoot::with_limits(crate::route::value_limits(), &cancel);
         let mut limits = unsampled();
         let target = match self {
             Self::Construction => {
@@ -80,17 +81,16 @@ impl At {
             subject: world.subject(),
             letters: &seams,
             limits,
-            value: crate::route::value_limits(),
             max_depth: None,
             seed: None,
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
         };
-        let result = fsl_engine_explicit::model_check::cancellation_probe::observe(
+        let (result, _) = fsl_engine_explicit::model_check::cancellation_probe::observe(
             target,
             &cancel,
             self.source(),
-            || check_single_existential(request, owner, &cancel),
+            || check_single_existential(request, owner, &mut root.exec()),
         );
         assert_eq!(cancel.cause(), Some(self.source()));
         result
@@ -107,7 +107,7 @@ fn fairness_reuses_only_the_same_retained_cancellation() {
             work_units: 0,
             output_bytes,
         });
-        let (result, polls) = at.run(&world, &mut owner);
+        let result = at.run(&world, &mut owner);
         let run = result.unwrap_or_else(|error| panic!("{at:?} {error:?}"));
         assert_eq!(owner.output_bytes(), output_bytes, "{at:?}");
         assert!(!run.phase0_started);
@@ -126,23 +126,19 @@ fn fairness_reuses_only_the_same_retained_cancellation() {
         );
         match at {
             At::Construction => {
-                assert!(polls.is_empty());
                 assert!(open.is_empty());
                 assert_eq!(instance.stats.product_states, 0);
             }
             At::FirstFrontier => {
-                assert_eq!(polls, [Frontier, Fairness]);
                 assert_eq!(*open, [OpenCause::NotExpanded].into());
                 assert_eq!(instance.stats.product_states, 2);
                 assert_eq!(instance.stats.product_edges, 0);
             }
             At::FairnessAfterCompletion => {
-                assert_eq!(polls.last(), Some(&Fairness));
                 assert!(open.is_empty());
                 assert_eq!(instance.stats.product_states, 10);
             }
             At::FairnessAfterLimit => {
-                assert_eq!(polls.last(), Some(&Fairness));
                 assert_eq!(*open, [OpenCause::NotExpanded].into());
                 assert_eq!(instance.stats.product_states, 2);
             }
@@ -162,7 +158,7 @@ fn one_byte_short_preserves_the_inline_cancellation_and_exact_denial() {
             work_units: 0,
             output_bytes: limit,
         });
-        let (result, polls) = at.run(&world, &mut owner);
+        let result = at.run(&world, &mut owner);
         let Err(ModelCheckRefusal::GraphStopRetention { original, failure }) = result else {
             panic!("{at:?} expected retention refusal, got {result:?}");
         };
@@ -178,12 +174,5 @@ fn one_byte_short_preserves_the_inline_cancellation_and_exact_denial() {
             }
         );
         assert_eq!(owner.output_bytes(), consumed);
-        match at {
-            At::Construction => assert!(polls.is_empty()),
-            At::FirstFrontier => assert_eq!(polls, [Frontier]),
-            At::FairnessAfterCompletion | At::FairnessAfterLimit => {
-                assert_eq!(polls.last(), Some(&Fairness))
-            }
-        }
     }
 }

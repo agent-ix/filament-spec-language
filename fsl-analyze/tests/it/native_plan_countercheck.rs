@@ -22,6 +22,7 @@ use fsl_package::{
     VerificationPlanEdge, VerificationPlanMethod, VerificationPlanNodeIdentity,
     VerificationPlanRefusal,
 };
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_route::{routing::RouteDisposition, CandidateOutcome};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::intake::ModelPackageInput;
@@ -65,6 +66,7 @@ const WIDGET: &str = "ix://acme/orders/Widget";
 const WIDGETS: &str = "ix://acme/orders/widgets";
 
 fn checked(source: &str, packages: &ModelPackageInput) -> CheckedPackage {
+    let fixture = FixtureContext::new();
     let context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
         &context,
@@ -80,6 +82,8 @@ fn checked(source: &str, packages: &ModelPackageInput) -> CheckedPackage {
         &unit.selections().models,
         packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("same model selection resolves");
     let declarations = PackageDeclarations::assemble(
@@ -88,6 +92,8 @@ fn checked(source: &str, packages: &ModelPackageInput) -> CheckedPackage {
         unit,
         models,
         Vec::new(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("same unit assembles");
     CheckedPackage::link(
@@ -240,7 +246,9 @@ fn emitted_native_plan_executes_and_keeps_dispatch_and_source_order() {
         1,
     ) + "pre DisabledInspect using v on Config::Widget::inspect { false }\n";
     let package = checked(&source, &documents.packages);
-    let plans = emit_verification_plans(&package).expect("checked plan emits");
+    let fixture = FixtureContext::new();
+    let plans = emit_verification_plans(&package, fixture.bounds(), fixture.storage())
+        .expect("checked plan emits");
     let bytes = fsl_package::write_verification_plan(&plans[0]).expect("emitted plan writes");
     let plan = read_verification_plan(&package, &bytes).expect("emitted plan reads");
     let mut inputs = inputs(SubjectBinding {
@@ -349,14 +357,18 @@ fn native_read_then_execute_refuses_shallow_and_deep_unknown_claims_before_dispa
     std::thread::Builder::new()
         .stack_size(512 * 1024)
         .spawn(|| {
+            let fixture = FixtureContext::new();
             let packages =
-                fsl_model_intake::package_input([MODEL]).expect("the actual selected model admits");
+                fsl_model_intake::package_input([MODEL], fixture.bounds(), fixture.storage())
+                    .expect("the actual selected model admits");
             let package = checked(SOURCE_WITH_PLAN, &packages);
             let snapshots = DocumentProvision::new();
             let engines = Engines::fsl().expect("real engine registry admits");
             let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
             for depth in [0, 100_000] {
-                let mut plans = emit_verification_plans(&package).expect("checked plan emits");
+                let mut plans =
+                    emit_verification_plans(&package, fixture.bounds(), fixture.storage())
+                        .expect("checked plan emits");
                 let document = deep_document(&mut plans[0], depth);
                 let mut plan = read_verification_plan(&package, document.as_bytes())
                     .expect("native reader admits the unknown identity");

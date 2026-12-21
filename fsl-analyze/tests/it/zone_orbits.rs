@@ -78,16 +78,12 @@ fn scripted_orbits(
     evaluation: ClauseOutcome,
 ) -> Orbits {
     let world = orbits_world(shape, atom, keys, armed);
-    let transition = {
+    let transition = fsl_eval::simulation::test_route::with_ctx(|ctx| {
         let system = world.system();
-        let initial = system
-            .try_initial(&mut crate::route::TestRoot::new().exec())
-            .expect("an initial state");
-        let expansion = system
-            .successors(&initial[0], &mut crate::route::TestRoot::new().exec())
-            .expect("expands");
+        let initial = system.try_initial(ctx).expect("an initial state");
+        let expansion = system.successors(&initial[0], ctx).expect("expands");
         expansion.successors[0].0.clone()
-    };
+    });
     let evaluation = std::sync::Arc::new(evaluation);
     let refuses = move |clause: &str| {
         Script::Finding(ModelFinding::ContractUndetermined {

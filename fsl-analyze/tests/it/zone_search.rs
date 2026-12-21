@@ -46,12 +46,13 @@ pub(crate) use zone_search_fixtures::{
 };
 
 /// Rebuild the first authored claim from the original world, independently of the proof.
-pub(crate) fn proof_inputs(
-    world: &World,
+pub(crate) fn proof_inputs<'a>(
+    world: &'a World,
+    provision: &'a fsl_package_base::PackageProvision,
     limits: CertificateCheckLimits,
 ) -> Result<
     (
-        fsl_replay::ZoneCertificateRequest<'_>,
+        fsl_replay::ZoneCertificateRequest<'a>,
         ItemObligation<serde_json::Value>,
         CertificateCheckLimits,
     ),
@@ -61,10 +62,7 @@ pub(crate) fn proof_inputs(
     let request = fsl_replay::ZoneCertificateRequest {
         identity: world.system().identity_limits(),
         subject: fsl_replay::checked_subject(&simulation, Vec::new()).expect("zone package"),
-        package_provision: Ok(Some(crate::timed_world::package_provision(
-            &world.package,
-            simulation.limits.emit,
-        ))),
+        package_provision: Ok(Some(provision)),
         model: "M",
         max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
         item: fsl_replay::CertifiedItem::Clause {

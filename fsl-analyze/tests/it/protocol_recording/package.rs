@@ -872,7 +872,12 @@ fn sample_requirement(profile: &str, formula: &str) -> crate::protocol_system::C
 fn timed_requirement(text: &str) -> fsl_package::CheckedPackage {
     use crate::shared_world::{declarations, OperationClauses, UnitSource};
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-    let packages = fsl_model_intake::package_input([crate::fill::document().as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [crate::fill::document().as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the fixture model package admits");
     let source = UnitSource {
         authority: "test",
         identity: "flow",

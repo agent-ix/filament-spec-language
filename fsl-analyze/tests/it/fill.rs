@@ -33,6 +33,7 @@ use fsl_eval::simulation::SubjectSystem;
 use fsl_foundation::SourceIdentity;
 use fsl_package::{CheckedPackage, ClockConfiguration, TemporalClockSelection};
 use fsl_replay_base::test_support::prelude::FixtureNumberExt;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, FixtureContext};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
@@ -542,7 +543,9 @@ fn declarations_from_source(
     package_name: &str,
     text: &str,
 ) -> PackageDeclarations {
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages =
+        fsl_model_intake::package_input([document.as_slice()], fixture_bounds(), fixture_storage())
+            .unwrap();
     declarations_from_packages(packages, package_name, text)
 }
 
@@ -573,7 +576,12 @@ pub(crate) fn package_with_documents(
     body: &str,
     documents: &[Vec<u8>],
 ) -> CheckedPackage {
-    let packages = fsl_model_intake::package_input(documents.iter().map(Vec::as_slice)).unwrap();
+    let packages = fsl_model_intake::package_input(
+        documents.iter().map(Vec::as_slice),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .unwrap();
     let graph = declarations_from_packages(packages, "package", &unit_text_with(profiles, body))
         .check(
             CheckMode::Linked,
@@ -815,19 +823,28 @@ pub(crate) fn compiled_with(
     body: &str,
 ) -> Result<fsl_replay::EmittedUnit, fsl_replay::ReplayRefusal> {
     let document = document();
-    fsl_replay::compile_package(fsl_replay::CompileRequest::new(
-        fsl_replay::CompileUnit {
-            source: SourceIdentity::new("agent-ix", "counter"),
-            package_name: "package".to_owned(),
-            path: "counter.native",
-            bytes: unit_text_with(profiles, body).as_bytes(),
-        },
-        &fsl_model_intake::package_input([document.as_slice()])
-            .expect("fixture model packages admit"),
-        &fsl_replay::DependencyInput::default(),
-        fsl_replay::StageLimits::default(),
-        fsl_replay::ReplayLimits::default(),
-    ))
+    let fixture = FixtureContext::new();
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("fixture model packages admit");
+    fsl_replay::compile_package(
+        fsl_replay::CompileRequest::new(
+            fsl_replay::CompileUnit {
+                source: SourceIdentity::new("agent-ix", "counter"),
+                package_name: "package".to_owned(),
+                path: "counter.native",
+                bytes: unit_text_with(profiles, body).as_bytes(),
+            },
+            &packages,
+            &fsl_replay::DependencyInput::default(),
+            fsl_replay::StageLimits::default(),
+            fsl_replay::ReplayLimits::default(),
+        ),
+        &fixture.exec(),
+    )
 }
 
 /// One materialized reachable state for tests that inspect protocol payloads.

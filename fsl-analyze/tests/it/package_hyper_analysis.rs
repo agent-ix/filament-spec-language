@@ -34,7 +34,8 @@ fn universal_parity(bound: u64, expected: &str) {
     }
     let (members, bytes) = package_selection(&ws, &request_members(Some(items)));
     let model = std::fs::read(ws.path("model.json")).expect("domain fixture");
-    let models = fsl_model_intake::package_input([model.as_slice()]).expect("domain admits");
+    let models = fsl_model_intake::package_input([model.as_slice()], fixture_bounds(), fixture_storage())
+        .expect("domain admits");
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted =
         fsl_package::admit_checked_package(&bytes, &models, limits).expect("package admits");
