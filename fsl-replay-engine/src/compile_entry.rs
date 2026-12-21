@@ -14,11 +14,9 @@ use fsl_replay_spine::admitted::{context_of, AdmittedContext, AdmittedRefusal};
 use fsl_replay_spine::spine::compile::{CompileRequest, CompileUnit};
 use fsl_replay_spine::spine::{DependencyInput, EmittedUnit};
 
-use filament_contract_model::NativeJoinBudget;
 use fsl_foundation::exec::Exec;
 use fsl_package::UseEmissionBudget;
 use fsl_replay_certificate_check::execute::{compilation, ReplayRefusal};
-use fsl_replay_spine::route::route_exec;
 
 mod frame_selection;
 pub use frame_selection::{
@@ -55,18 +53,17 @@ pub fn acquire_checked_closure(
     dependencies: &DependencyInput,
     limits: StageLimits,
     replay_limits: ReplayLimits,
-    native: &NativeJoinBudget,
+    exec: &Exec<'_>,
 ) -> Result<CheckedClosureCompilation, AdmittedRefusal> {
-    let exec = route_exec(native.bounds());
     let compiled = recompile_request::<UseEmissionBudget>(
         CompileRequest::new(unit, packages, dependencies, limits, replay_limits),
-        &exec,
+        exec,
     )?;
     retain_compiled_closure(
         &compiled.checked,
         compiled.emitted,
         compiled.package,
-        native,
+        exec,
     )
 }
 
@@ -83,15 +80,15 @@ pub fn acquire_checked_closure(
 /// a broken FSL invariant.
 pub fn compile_admitted(
     request: CompileRequest<'_>,
-    native: &NativeJoinBudget,
+    exec: &Exec<'_>,
 ) -> Result<EmittedUnit<AdmittedContext>, AdmittedRefusal> {
-    let exec = route_exec(native.bounds());
-    let compiled = recompile_request::<UseEmissionBudget>(request, &exec)?;
+    let compiled = recompile_request::<UseEmissionBudget>(request, exec)?;
     let context = context_of(
         compiled.checked.package(),
         &compiled.package,
         compiled.emitted.package(),
-        native,
+        exec.bounds(),
+        exec.storage().budget(),
     )?;
     Ok(compiled.emitted.with_context(context))
 }
@@ -106,20 +103,19 @@ pub fn acquire_checked_closure_with_integer_division(
     integer_division: &filament_checked::integer_division::AdmittedIntegerDivision,
     limits: StageLimits,
     replay_limits: ReplayLimits,
-    native: &NativeJoinBudget,
+    exec: &Exec<'_>,
 ) -> Result<CheckedClosureCompilation, AdmittedRefusal> {
-    let exec = route_exec(native.bounds());
     let compiled = recompile_request::<UseEmissionBudget>(
         CompileRequest {
             integer_division: Some(integer_division),
             ..CompileRequest::new(unit, packages, dependencies, limits, replay_limits)
         },
-        &exec,
+        exec,
     )?;
     retain_compiled_closure(
         &compiled.checked,
         compiled.emitted,
         compiled.package,
-        native,
+        exec,
     )
 }

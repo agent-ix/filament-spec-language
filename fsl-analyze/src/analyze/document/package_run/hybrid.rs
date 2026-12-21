@@ -208,14 +208,13 @@ pub(super) fn resolve(
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "The item borrows the original package, graph, and native budget."
+    reason = "The item borrows the original package, graph, and provider routing."
 )]
 pub(super) fn item<'a>(
     selected: &'a SelectedHybrid,
     package_bytes: &'a [u8],
     wire: &'a WireGraph,
     supply: fsl_replay::HandoffSupply<'a>,
-    native_budget: &'a std::sync::Mutex<filament_contract_model::NativeJoinBudget>,
     negotiated: &'a NegotiatedItem,
     engines: &Engines,
     limits: AnalyzeLimits,
@@ -229,7 +228,6 @@ pub(super) fn item<'a>(
         package_bytes,
         wire,
         supply,
-        native_budget,
         item.request_index,
         form,
         limits,

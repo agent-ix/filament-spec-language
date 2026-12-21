@@ -245,7 +245,7 @@ impl CompositionFacts {
     ) -> Result<Self, Box<PackageCompositionRefusal>> {
         let projected = PackageComposition::from_view(root, view, budget)?;
         let declared_mismatch = if projected.cycles().is_empty() {
-            projected.interface_mismatch_with_budget(budget)?
+            projected.interface_mismatch_bounded(budget.bounds(), budget.storage())?
         } else {
             None
         };
@@ -291,7 +291,7 @@ impl CompositionFacts {
             Err(())
         };
         let mut by_name = BTreeMap::new();
-        for member in view.members_with_budget(budget) {
+        for member in view.members(budget.bounds(), budget.storage()) {
             if let CompositionMemberValue::Component(component) =
                 member.map_err(PackageCompositionRefusal::from)?.value()
             {
@@ -316,7 +316,7 @@ impl CompositionFacts {
                 // The declaration moves the admitted facts; a native denial or
                 // an authenticated refusal refuses the request as the
                 // projection's own refusal does.
-                match PlannerDeclaration::from_admitted(projected, budget) {
+                match PlannerDeclaration::from_admitted(projected, budget.bounds(), budget.storage()) {
                     Ok(declaration) => Settlement::Native(Box::new(declaration)),
                     Err(AdmittedDeclarationRefusal::Composition(refusal)) => return Err(refusal),
                     Err(_) => Settlement::Unavailable,

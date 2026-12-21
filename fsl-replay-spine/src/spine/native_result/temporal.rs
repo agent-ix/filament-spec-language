@@ -2203,7 +2203,13 @@ mod shared_family_projection_tests {
         )
         .expect("the existing owned entry emits the original family row");
         let visits = Arc::new(AtomicUsize::new(0));
-        let original = Arc::new(source(&visits, true));
+        let retain = |value| {
+            fsl_foundation::semantic_incomplete::RetainedSemanticIncomplete::admit(
+                Box::new(value), &bounds, &storage,
+            )
+            .expect("retain the fixture family cause")
+        };
+        let original = retain(source(&visits, true));
         let pointer = original.source.as_deref().unwrap() as *const dyn IncompleteCoded;
         let actual = crate::spine::temporal_disposition_json(
             Ok(TemporalOutcome::FamilyIncompleteShared(Arc::clone(
@@ -2251,7 +2257,7 @@ mod shared_family_projection_tests {
         pending.source = None;
         assert!(matches!(
             crate::spine::temporal_disposition_json(
-                Ok(TemporalOutcome::FamilyIncompleteShared(Arc::new(pending))),
+                Ok(TemporalOutcome::FamilyIncompleteShared(retain(pending))),
                 None,
                 &mut owner(1_000_000),
                 wire_limits,
@@ -2263,9 +2269,7 @@ mod shared_family_projection_tests {
         let unavailable = source(&Arc::new(AtomicUsize::new(0)), false);
         assert!(matches!(
             crate::spine::temporal_disposition_json(
-                Ok(TemporalOutcome::FamilyIncompleteShared(Arc::new(
-                    unavailable
-                ))),
+                Ok(TemporalOutcome::FamilyIncompleteShared(retain(unavailable))),
                 None,
                 &mut owner(1_000_000),
                 wire_limits,

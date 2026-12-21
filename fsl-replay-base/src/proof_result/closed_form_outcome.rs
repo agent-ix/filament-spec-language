@@ -111,7 +111,7 @@ pub enum ClosedFormOutcome {
     /// A budget or the caller stopped the analysis.
     Stopped(IncompleteCause),
     /// The same admitted native stop cause shared with its terminal value.
-    StoppedShared(std::sync::Arc<IncompleteCause>),
+    StoppedShared(super::SharedOutput<IncompleteCause>),
 }
 
 impl ClosedFormOutcome {

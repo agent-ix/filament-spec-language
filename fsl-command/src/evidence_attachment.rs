@@ -11,7 +11,6 @@ use std::collections::BTreeMap;
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::catalog::CatalogCoded;
 use fsl_foundation::{
-    budget::{OutputAdmission, OutputAdmissionFailure},
     diagnostic::{CatalogCode, JsonPointer, Locus},
     source::provenance::RawSourceRef,
     RequestIndex,
@@ -98,8 +97,6 @@ pub struct AttachmentBudget<'a> {
     pub bounds: &'a filament_exact::Bounds,
     /// Live storage owned by the graph walk.
     pub storage: &'a filament_exact::StorageBudget,
-    /// Output preparation and retention.
-    pub output: &'a mut OutputAdmission,
 }
 
 /// Attach the graph to the supplied original recording items.
@@ -272,14 +269,6 @@ pub enum EvidenceAttachmentError {
     GraphStop {
         /// The bound that stopped the walk.
         stop: filament_exact::Stop,
-        /// Attachment document locus.
-        locus: Locus,
-    },
-    /// The caller's output allowance stopped publication.
-    #[error("output admission at {locus}: {denial:?}")]
-    OutputLimit {
-        /// First unpaid charge.
-        denial: OutputAdmissionFailure,
         /// Attachment document locus.
         locus: Locus,
     },

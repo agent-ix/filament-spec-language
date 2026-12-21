@@ -529,7 +529,7 @@ pub enum ClosedVerdict {
     /// A semantic family result was incomplete independently of a kernel stop.
     FamilyIncomplete(Box<crate::semantic_incomplete::SemanticIncomplete>),
     /// The same original incomplete family cause retained by its request owner.
-    FamilyIncompleteShared(std::sync::Arc<crate::semantic_incomplete::SemanticIncomplete>),
+    FamilyIncompleteShared(fsl_foundation::semantic_incomplete::SharedSemanticIncomplete),
     /// An invariant of the evaluation broke.
     Fault(InternalFault),
 }

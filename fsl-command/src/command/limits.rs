@@ -1079,6 +1079,28 @@ mod tests {
             .any(|(setting, _)| *setting == Setting::MonitorMaxActivations));
     }
 
+    /// TC-721 step 11, for the settings exposed today: every operation takes each accounting counter, and a
+    /// counter changes only its own bound.
+    #[trace("TC-721")]
+    #[test]
+    fn every_operation_takes_each_accounting_counter() {
+        for fresh in [CommandLimits::analyze(), monitor(), CommandLimits::replay()] {
+            for counter in fsl_foundation::VALUE_SETTINGS {
+                let mut limits = fresh.clone();
+                limits.set(counter, 99).unwrap();
+                let mut accounting = AccountingLimits::default();
+                let mut stage = BTreeMap::new();
+                let mut scalar = accounting.0;
+                limits.apply_to_replay(&mut stage, &mut scalar);
+                if let Some(field) = fsl_foundation::value_limit_field(&mut accounting.0, counter) {
+                    *field = 99;
+                }
+                assert_eq!(scalar, accounting.0, "{counter}");
+                assert!(stage.is_empty());
+            }
+        }
+    }
+
     /// TC-721 step 11, for the value settings exposed today: every operation takes each value bound, and a
     /// setting changes only its own bound.
     #[trace("TC-721")]

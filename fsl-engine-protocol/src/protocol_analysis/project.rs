@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
 use filament_exact::{Cancel, CancelCause};
+use fsl_foundation::identity_text::WireLimits;
 use fsl_package::protocol_view::{
     clause_activation_trigger, protocol_view, role_replication_maximum, PortRef,
 };
@@ -165,7 +166,7 @@ pub fn project_native<'r, 'p>(
     request: &'r ProjectionRequest,
     premises: Result<ProtocolPremises, PremiseRefusal>,
     cancel: &'r Cancel,
-    output: &mut fsl_foundation::budget::OutputAdmission,
+    wire: &WireLimits<'_>,
 ) -> (
     Result<
         super::ProtocolAnalysisResult<'r, 'p, ProjectionWitness, ProjectionCounterexample>,
@@ -181,7 +182,7 @@ pub fn project_native<'r, 'p>(
         &mut |value| budget = Some(value),
         &native::NativeProjectionOperations,
         premises,
-        Some(output),
+        Some(wire),
     )
     .map(|observations| {
         super::ProtocolAnalysisResult::projection(package, request, cancel, observations)
@@ -243,10 +244,11 @@ fn project_inner<O: ProjectionOperations>(
     capture: &mut dyn FnMut(RunBudget),
     operations: &O,
     premises: Result<ProtocolPremises, PremiseRefusal>,
-    mut output: Option<&mut fsl_foundation::budget::OutputAdmission>,
+    wire: Option<&WireLimits<'_>>,
 ) -> Result<ProjectionOutcome, ProjectionRefusal> {
-    let native_replay = output.is_some();
     let premises = premises?;
+    let native_replay = wire.is_some();
+    let mut copies = wire.map(copy::Copies::new).transpose()?;
     let role_text = node_text(&request.role).map_err(|_| MissingMember::new("role"))?;
     let definition_key = match &mut request {
         std::borrow::Cow::Owned(request) => request.definition_key.take(),
@@ -254,12 +256,7 @@ fn project_inner<O: ProjectionOperations>(
             .definition_key
             .as_deref()
             .map(|text| {
-                copy::text(
-                    text,
-                    output
-                        .as_deref_mut()
-                        .expect("borrowed native request has its original output owner"),
-                )
+                copies.as_mut().expect("native request owns projection bounds").text(text)
             })
             .transpose()?,
     };
@@ -279,10 +276,9 @@ fn project_inner<O: ProjectionOperations>(
     let Some(profile) = profile else {
         return Err(ProjectionRefusal::InvalidProfile(match &mut request {
             std::borrow::Cow::Owned(request) => request.profile.take().unwrap_or_default(),
-            std::borrow::Cow::Borrowed(request) => copy::text(
-                request.profile.as_deref().unwrap_or_default(),
-                output.as_deref_mut().expect("native request owner"),
-            )?,
+            std::borrow::Cow::Borrowed(request) => copies.as_mut()
+                .expect("native request owns projection bounds")
+                .text(request.profile.as_deref().unwrap_or_default())?,
         }));
     };
     let root = match &mut request {
@@ -290,7 +286,7 @@ fn project_inner<O: ProjectionOperations>(
         std::borrow::Cow::Borrowed(request) => request
             .assessed_root
             .as_ref()
-            .map(|root| copy::root(root, output.as_deref_mut().expect("native request owner")))
+            .map(|root| copies.as_mut().expect("native request owns projection bounds").root(root))
             .transpose()?,
     };
     let root = operations.assessed_root(root)?;
@@ -301,12 +297,9 @@ fn project_inner<O: ProjectionOperations>(
             std::borrow::Cow::Borrowed(request) => {
                 fsl_replay_engine::protocol_analysis::arena::copy_observation_node_funded(
                     &request.role,
-                    output.expect("native request owner"),
+                    wire.expect("native request owns projection bounds"),
                 )
                 .map_err(|error| match error {
-                    fsl_replay_engine::protocol_analysis::arena::ArenaError::Admission(failure) => {
-                        copy::retention(failure)
-                    }
                     fsl_replay_engine::protocol_analysis::arena::ArenaError::ValueCopy(stop) => {
                         ProjectionRefusal::Retention(stop)
                     }

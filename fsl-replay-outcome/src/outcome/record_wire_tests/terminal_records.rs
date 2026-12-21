@@ -25,10 +25,8 @@ fn temporal_shared_family_cause_keeps_original_arc_through_terminal_wire() {
     use fsl_foundation::semantic_incomplete::{IncompleteFields, SemanticIncomplete};
     use std::sync::Arc;
 
-    let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 100_000,
-    });
+    let mut owner = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 100_000 });
+    let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Retained, 4096);
     let outcome = TemporalOutcome::FamilyIncomplete(Box::new(SemanticIncomplete {
         code: "semantic_incomplete".to_owned(),
         cause: "missing-value".to_owned(),
@@ -37,13 +35,13 @@ fn temporal_shared_family_cause_keeps_original_arc_through_terminal_wire() {
         value_path: None,
         source: None,
     }))
-    .try_share_family(&mut owner)
+    .try_share_family(fsl_replay_base::test_support::fixture_bounds(), &storage)
     .expect("one admitted temporal source");
     let TemporalOutcome::FamilyIncompleteShared(source) = &outcome else {
         panic!("the original temporal family cause is shared");
     };
-    let original = Arc::as_ptr(source);
-    let used = owner.output_bytes();
+    let original = std::ptr::from_ref(&***source);
+    let used = storage.live();
     let terminal = TerminalRecord::incomplete(
         RequestIndex::new(0),
         BackendId::new("temporal"),
@@ -51,7 +49,7 @@ fn temporal_shared_family_cause_keeps_original_arc_through_terminal_wire() {
     );
     assert_eq!(Arc::strong_count(source), 2);
     assert_eq!(
-        owner.output_bytes(),
+        storage.live(),
         used,
         "forwarding a handle needs no retention"
     );

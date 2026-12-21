@@ -81,7 +81,7 @@ pub enum WitnessReadStop {
     /// A semantic family stopped while reading the recomputed claim.
     FamilyIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The original shared semantic-family stop, retained without copying its cause.
-    FamilyIncompleteShared(std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
+    FamilyIncompleteShared(fsl_foundation::semantic_incomplete::SharedSemanticIncomplete),
     /// The bounded event's automaton would exceed its state limit, at the
     /// value it was set to (FR-126 `ResourceExhausted`).
     AutomatonStates {

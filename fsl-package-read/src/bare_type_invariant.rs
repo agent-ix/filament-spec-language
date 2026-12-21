@@ -16,9 +16,9 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::type_invariant::TypeSlot;
 use filament_contract_model::{
     CheckedNodeId, CheckedNodeKind, CheckedNodeOwner, CheckedReferenceTraversalError, ModelForm,
-    NativeJoinBudget, SelectedExactIdentity,
+    SelectedExactIdentity,
 };
-use filament_exact::Stop;
+use filament_exact::{Bounds, Stop, StorageBudget};
 use filament_semantic_value::location::ExpressionOwner;
 use ix_trace_rs::implements;
 
@@ -89,8 +89,8 @@ impl BarePackage<'_> {
     /// over its original receiver. `Err(Unavailable)` when the package carries
     /// no table; a complete empty table reads as no invariants.
     ///
-    /// The provider's funded accessor charges `budget` and polls `cancel`;
-    /// neither is reset or replaced.
+    /// The table reader and body projection share the caller's value bounds,
+    /// cancellation handle and live storage owner.
     ///
     /// # Errors
     ///
@@ -99,13 +99,15 @@ impl BarePackage<'_> {
     #[implements("FR-366-AC-4")]
     pub fn type_invariants(
         &self,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Vec<BareTypeInvariant>, BareTypeInvariantFailure> {
         let package = self.package();
-        let bounds = &filament_contract_model::CheckedTraversalBudget::bounds(budget).clone();
-        let storage = &filament_contract_model::CheckedTraversalBudget::storage(budget).clone();
+        let mut ledger = crate::native_row::NativeLedger::new(bounds, storage)
+            .map_err(CheckedReferenceTraversalError::Budget)
+            .map_err(BareTypeInvariantFailure::Funding)?;
         let forms = package
-            .type_invariant_forms_with_budget(budget)
+            .type_invariant_forms_with_budget(&mut ledger)
             .map_err(BareTypeInvariantFailure::Funding)?
             .ok_or(BareTypeInvariantFailure::Unavailable)?;
         if forms.is_empty() {

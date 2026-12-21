@@ -218,7 +218,7 @@ pub enum IncompleteCause {
     RetainedFamilySemanticIncomplete(RetainedClauseSemanticIncomplete),
     /// An already shared native cause moved from the producing request.
     SharedFamilySemanticIncomplete(
-        std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>,
+        fsl_foundation::semantic_incomplete::SharedSemanticIncomplete,
     ),
     /// The run exceeded its configured time budget.
     TimedOut,

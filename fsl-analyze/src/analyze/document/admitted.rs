@@ -453,6 +453,25 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         Ok((original, cancel))
     }
 
+    fn planner_resources(
+        &self,
+    ) -> Result<
+        (
+            filament_exact::Bounds,
+            filament_exact::StorageBudget,
+            filament_semantic_value::identity_limits::IdentityLimits,
+        ),
+        CompositionSettlementRefusal,
+    > {
+        let (original, cancel) = self.original_context()?;
+        let native = original.0.lock().map_err(|_| CompositionSettlementRefusal::BudgetPoisoned)?;
+        Ok((
+            filament_exact::Bounds::new(*native.bounds().limits(), cancel.clone()),
+            native.storage().clone(),
+            original.1,
+        ))
+    }
+
     /// Original source dependency graphs, bounded before rebuilding identities.
     ///
     /// # Errors
@@ -470,7 +489,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         {
             return Err(CompositionSettlementRefusal::Selection);
         }
-        let (original, cancel) = self.original_context()?;
+        let (bounds, storage, identity_limits) = self.planner_resources()?;
         self.composition_node(request_index)?;
         let mut graphs = fsl_replay::planner::DependencyGraphs::new();
         for identity in package.dependencies().keys() {
@@ -478,8 +497,9 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
                 .ok_or(CompositionSettlementRefusal::Selection)?;
             let graph = fsl_replay::planner::read_context_dependency_graph(
                 emission.package().bytes(),
-                original,
-                cancel,
+                &bounds,
+                &storage,
+                identity_limits,
             )
             .map_err(|error| self.context_refusal(error))?;
             graphs.insert(identity.as_str().to_owned(), graph);
@@ -506,12 +526,12 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         {
             return Err(CompositionSettlementRefusal::Selection);
         }
-        let (original, cancel) = self.original_context()?;
+        let (bounds, storage, identity_limits) = self.planner_resources()?;
         self.composition_node(request_index)?;
         let mut graphs = fsl_replay::planner::DependencyGraphs::new();
         graphs.insert(
             package.package().name().to_owned(),
-            fsl_replay::planner::read_context_dependency_graph(bytes, original, cancel)
+            fsl_replay::planner::read_context_dependency_graph(bytes, &bounds, &storage, identity_limits)
                 .map_err(|error| self.context_refusal(error))?,
         );
         for artifact in artifacts {
@@ -519,8 +539,9 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
                 artifact.identity.clone(),
                 fsl_replay::planner::read_context_dependency_graph(
                     &artifact.bytes,
-                    original,
-                    cancel,
+                    &bounds,
+                    &storage,
+                    identity_limits,
                 )
                 .map_err(|error| self.context_refusal(error))?,
             );
@@ -534,21 +555,9 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         &self,
         request_index: u64,
     ) -> Result<filament_exact::NodeKey, CompositionSettlementRefusal> {
-        let (original, cancel) = self.original_context()?;
+        let (bounds, _, _) = self.planner_resources()?;
         for request in self.selection.requests() {
-            let mut native = original
-                .0
-                .lock()
-                .map_err(|_| CompositionSettlementRefusal::BudgetPoisoned)?;
-            if cancel.poll() {
-                return Err(fsl_replay::planner::RequestRefusal::Cancelled(
-                    cancel
-                        .cause()
-                        .unwrap_or(filament_exact::CancelCause::Requested),
-                )
-                .into());
-            }
-            fsl_replay::planner::charge_original_json(request, &mut native, None, cancel)
+            fsl_replay::planner::charge_original_json(request, &bounds, None)
                 .map_err(|error| CompositionSettlementRefusal::Request(Box::new(error)))?;
         }
         let mut requests = self
@@ -612,7 +621,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         budget: fsl_replay::planner::Budget,
     ) -> Result<fsl_replay::planner::SettlementRequest, CompositionSettlementRefusal> {
         let declaration = self.bound_source_declaration(request_index, package, dependencies)?;
-        let (original, cancel) = self.original_context()?;
+        let (bounds, storage, identity_limits) = self.planner_resources()?;
         fsl_replay::planner::SettlementRequest::read_bound_source(
             package,
             dependencies,
@@ -620,7 +629,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
             bytes,
             limits,
             budget,
-            fsl_replay::planner::AccountingContext::new(original, cancel),
+            fsl_replay::planner::AccountingContext::new(&bounds, &storage, identity_limits),
         )
         .map_err(|error| self.context_refusal(error))
     }
@@ -641,31 +650,13 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
             return Err(CompositionSettlementRefusal::Selection);
         }
         let node = self.composition_node(request_index)?;
-        let (original, identity_limits) = self
-            .selection
-            .reference_budget
-            .as_ref()
-            .ok_or(CompositionSettlementRefusal::BudgetUnavailable)?;
-        let declaration = {
-            let mut native = original
-                .lock()
-                .map_err(|_| CompositionSettlementRefusal::BudgetPoisoned)?;
-            let mut declaration =
-                fsl_replay::planner::PlannerDeclaration::from_package(package, &node)?;
-            declaration
-                .bind_original_requests(
-                    self.selection.requests(),
-                    dependencies,
-                    &mut native,
-                    *identity_limits,
-                    self.selection
-                        .cancel
-                        .as_ref()
-                        .ok_or(CompositionSettlementRefusal::BudgetUnavailable)?,
-                )
-                .map_err(|refusal| CompositionSettlementRefusal::Request(Box::new(refusal)))?;
-            declaration
-        };
+        let (bounds, storage, identity_limits) = self.planner_resources()?;
+        let mut declaration = fsl_replay::planner::PlannerDeclaration::from_package(package, &node)?;
+        declaration
+            .bind_original_requests(
+                self.selection.requests(), dependencies, &bounds, &storage, identity_limits,
+            )
+            .map_err(|refusal| CompositionSettlementRefusal::Request(Box::new(refusal)))?;
         Ok(declaration)
     }
 
@@ -714,7 +705,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         budget: fsl_replay::planner::Budget,
     ) -> Result<fsl_replay::planner::SettlementRequest, CompositionSettlementRefusal> {
         let declaration = self.bound_admitted_declaration(request_index, package, dependencies)?;
-        let (original, cancel) = self.original_context()?;
+        let (bounds, storage, identity_limits) = self.planner_resources()?;
         fsl_replay::planner::SettlementRequest::read_bound_admitted(
             package,
             dependencies,
@@ -722,7 +713,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
             bytes,
             limits,
             budget,
-            fsl_replay::planner::AccountingContext::new(original, cancel),
+            fsl_replay::planner::AccountingContext::new(&bounds, &storage, identity_limits),
         )
         .map_err(|error| self.context_refusal(error))
     }
@@ -743,35 +734,23 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
             return Err(CompositionSettlementRefusal::Selection);
         }
         let node = self.composition_node(request_index)?;
-        let (original, identity_limits) = self
-            .selection
-            .reference_budget
-            .as_ref()
-            .ok_or(CompositionSettlementRefusal::BudgetUnavailable)?;
-        let declaration = {
-            let mut native = original
-                .lock()
+        let (bounds, storage, identity_limits) = self.planner_resources()?;
+        let (original, _) = self.original_context()?;
+        let mut declaration = {
+            let mut native = original.0.lock()
                 .map_err(|_| CompositionSettlementRefusal::BudgetPoisoned)?;
-            let mut declaration = fsl_replay::planner::PlannerDeclaration::from_admitted_node(
+            fsl_replay::planner::PlannerDeclaration::from_admitted_node(
                 package,
                 &node,
                 &mut native,
             )
-            .map_err(CompositionSettlementRefusal::AdmittedDeclaration)?;
-            declaration
-                .bind_original_requests(
-                    self.selection.requests(),
-                    dependencies,
-                    &mut native,
-                    *identity_limits,
-                    self.selection
-                        .cancel
-                        .as_ref()
-                        .ok_or(CompositionSettlementRefusal::BudgetUnavailable)?,
-                )
-                .map_err(|refusal| CompositionSettlementRefusal::Request(Box::new(refusal)))?;
-            declaration
+            .map_err(CompositionSettlementRefusal::AdmittedDeclaration)?
         };
+        declaration
+            .bind_original_requests(
+                self.selection.requests(), dependencies, &bounds, &storage, identity_limits,
+            )
+            .map_err(|refusal| CompositionSettlementRefusal::Request(Box::new(refusal)))?;
         Ok(declaration)
     }
 

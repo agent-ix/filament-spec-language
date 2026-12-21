@@ -42,6 +42,7 @@ fn only(body: &str) -> String {
 #[trace("FR-515-AC-24", "FR-516-AC-39", "FR-516-AC-46", "TC-1310", "TC-1311")]
 #[test]
 fn a_package_formula_that_differs_from_the_checked_clause_is_unreadable() {
+    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
     // The checked clause reads `eventually[0,1]`; the package is the
     // emission of a unit whose clause differs in one operation or one interval.
     for (what, source, body) in [
@@ -66,7 +67,8 @@ fn a_package_formula_that_differs_from_the_checked_clause_is_unreadable() {
         let unaltered = EvidencePackage::from_emission(
             &built.emission,
             &read,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            evidence_context.bounds(),
+            evidence_context.storage(),
         )
         .expect("the emission");
         let [clause] = clause_ids(&unaltered).try_into().expect("one clause");
@@ -85,7 +87,8 @@ fn a_package_formula_that_differs_from_the_checked_clause_is_unreadable() {
         let emitted = EvidencePackage::from_emission(
             &changed.emission,
             &read,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            evidence_context.bounds(),
+            evidence_context.storage(),
         )
         .expect("rows");
         let [clause] = clause_ids(&emitted).try_into().expect("one clause");
@@ -100,7 +103,8 @@ fn a_package_formula_that_differs_from_the_checked_clause_is_unreadable() {
         // graph, so the same bytes are refused the same way.
         let back = EvidencePackage::from_read(
             &read,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            evidence_context.bounds(),
+            evidence_context.storage(),
         )
         .expect("the read-back package");
         let refused = run(&back, &clause, &asked);
@@ -119,12 +123,14 @@ fn a_package_formula_that_differs_from_the_checked_clause_is_unreadable() {
 #[trace("FR-516-AC-45", "TC-1311")]
 #[test]
 fn a_clause_the_package_does_not_hold_is_unresolved() {
+    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
     let built = recipe("event_position");
     let read = built.read(&built.emission);
     let package = EvidencePackage::from_emission(
         &built.emission,
         &read,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        evidence_context.bounds(),
+        evidence_context.storage(),
     )
     .expect("the emission");
     let due = clause_ids(&package).remove(0);
@@ -160,6 +166,7 @@ fn a_clause_the_package_does_not_hold_is_unresolved() {
 #[trace("FR-515-AC-23", "TC-1310")]
 #[test]
 fn the_call_measures_the_package_listing() {
+    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
     let built = event_clauses(
         "temporal Due using t over (c: Config::ConfigVersion) clock \"model-steps\" on origin { \
          always[0,5] (holds(c.versionNumber >= 1) and holds(c.versionNumber >= 2) \
@@ -169,7 +176,8 @@ fn the_call_measures_the_package_listing() {
     let read = built.read(&built.emission);
     let package = EvidencePackage::from_read(
         &read,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        evidence_context.bounds(),
+        evidence_context.storage(),
     )
     .expect("the read-back package");
     let [clause] = clause_ids(&package).try_into().expect("one clause");
@@ -200,6 +208,7 @@ const FIRST_SECOND: &str = "temporal First using t over (c: Config::ConfigVersio
 #[trace("FR-515-AC-25", "TC-1310")]
 #[test]
 fn a_clause_reference_at_another_clause_is_refused_at_construction() {
+    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
     let built = event_clauses(
         FIRST_SECOND,
         &[("First", "first-authority"), ("Second", "second-authority")],
@@ -208,7 +217,8 @@ fn a_clause_reference_at_another_clause_is_refused_at_construction() {
     assert!(EvidencePackage::from_emission(
         &built.emission,
         &read,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget()
+        evidence_context.bounds(),
+        evidence_context.storage(),
     )
     .is_ok());
     let refs = built.emission.temporal_rows().clauses().to_vec();
@@ -236,7 +246,8 @@ fn a_clause_reference_at_another_clause_is_refused_at_construction() {
                 EvidencePackage::from_emission(
                     &wrong,
                     &read,
-                    &mut fsl_package::V2ReadLimits::fixture().native_join_budget()
+                    evidence_context.bounds(),
+                    evidence_context.storage(),
                 ),
                 Err(PackageMismatch::ClauseRow)
             ),
@@ -252,19 +263,22 @@ fn a_clause_reference_at_another_clause_is_refused_at_construction() {
 #[trace("FR-515-AC-26", "TC-1310")]
 #[test]
 fn an_ambiguous_name_is_refused_by_the_read_route_only() {
+    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
     let same = same_named_clauses();
     let read = same.read(&same.emission);
     assert!(matches!(
         EvidencePackage::from_read(
             &read,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget()
+            evidence_context.bounds(),
+            evidence_context.storage(),
         ),
         Err(PackageMismatch::AmbiguousName)
     ));
     assert!(EvidencePackage::from_emission(
         &same.emission,
         &read,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget()
+        evidence_context.bounds(),
+        evidence_context.storage(),
     )
     .is_ok());
 
@@ -277,7 +291,8 @@ fn an_ambiguous_name_is_refused_by_the_read_route_only() {
     assert!(matches!(
         EvidencePackage::from_read(
             &read,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget()
+            evidence_context.bounds(),
+            evidence_context.storage(),
         ),
         Err(PackageMismatch::AmbiguousName)
     ));
@@ -289,6 +304,7 @@ fn an_ambiguous_name_is_refused_by_the_read_route_only() {
 #[trace("FR-515-AC-27", "TC-1310")]
 #[test]
 fn profile_selections_that_are_not_the_packages_are_refused() {
+    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
     let built = event_clauses(ONLY, &[("Only", "only-authority")]);
     let read = built.read(&built.emission);
     let mut selections = built.emission.temporal_rows().profile_selections().to_vec();
@@ -301,7 +317,8 @@ fn profile_selections_that_are_not_the_packages_are_refused() {
         EvidencePackage::from_emission(
             &wrong,
             &read,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget()
+            evidence_context.bounds(),
+            evidence_context.storage(),
         ),
         Err(PackageMismatch::ProfileSelections)
     ));
@@ -313,6 +330,7 @@ fn profile_selections_that_are_not_the_packages_are_refused() {
 #[trace("FR-515-AC-28", "TC-1310")]
 #[test]
 fn bindings_that_are_not_the_packages_are_refused() {
+    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
     let built = event_clauses(ONLY, &[("Only", "only-authority")]);
     let read = built.read(&built.emission);
     let mut bindings = built.emission.temporal_rows().bindings().to_vec();
@@ -322,7 +340,8 @@ fn bindings_that_are_not_the_packages_are_refused() {
         EvidencePackage::from_emission(
             &wrong,
             &read,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget()
+            evidence_context.bounds(),
+            evidence_context.storage(),
         ),
         Err(PackageMismatch::Bindings)
     ));
@@ -331,7 +350,8 @@ fn bindings_that_are_not_the_packages_are_refused() {
         EvidencePackage::from_emission(
             &none,
             &read,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget()
+            evidence_context.bounds(),
+            evidence_context.storage(),
         ),
         Err(PackageMismatch::Bindings)
     ));
@@ -350,6 +370,7 @@ fn bindings_that_are_not_the_packages_are_refused() {
 #[trace("FR-516-AC-47", "FR-516-AC-49", "TC-1311")]
 #[test]
 fn a_clause_with_an_aggregate_atom_is_read_from_its_samples() {
+    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
     let clauses = "record Sample { level: Int[0, 9]; }\n\
         temporal Fed using t over (e: Sample) clock \"samples\" \
         on origin { always[0,2] (count over past[0,1] min_count 1 >= 1) }\n\
@@ -360,7 +381,8 @@ fn a_clause_with_an_aggregate_atom_is_read_from_its_samples() {
     let package = EvidencePackage::from_emission(
         &built.emission,
         &read,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        evidence_context.bounds(),
+        evidence_context.storage(),
     )
     .expect("the emission");
     let ids = clause_ids(&package);
@@ -522,8 +544,13 @@ fn supported_aggregate_samples_keep_exact_authored_use_labels() {
             fsl_package::SourceWitnessSupplier::new(&emission),
         )
         .unwrap();
-        let mut native_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-        let package = EvidencePackage::from_emission(&emission, &read, &mut native_budget).unwrap();
+        let package = EvidencePackage::from_emission(
+            &emission,
+            &read,
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .unwrap();
         let row = read
             .admitted()
             .temporal_clause_names()

@@ -119,8 +119,8 @@ pub enum HybridReplayRefusal {
     CertificateRetention {
         /// The original rejected certificate rule and pointer, moved without reconstruction.
         rejection: Rejection,
-        /// The original request's work or materialization denial.
-        failure: fsl_foundation::budget::OutputAdmissionFailure,
+        /// The original kernel stop from the route's retention owner.
+        failure: filament_exact::Stop,
     },
     /// The trace breaks FSpec FR-193 "Hybrid trace":
     /// `invalid_result`/`invalid-value` at its member.

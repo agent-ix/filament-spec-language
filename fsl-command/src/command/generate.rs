@@ -440,15 +440,16 @@ impl GeneratePackageInputs {
         let bare = fsl_package::BarePackage::new(&self.package);
         let model_input = if needs_model_input {
             Some(
-                fsl_eval::simulation::model::PackageModelInput::of(
+                fsl_eval::simulation::model::PackageModelInput::of_bounded(
                     &bare,
                     &self.package_input,
                     self.limits.subject.normalization,
-                    &mut self.native_join_budget,
+                    bounds,
+                    storage,
                 )
-                .map_err(|error| match package_model_input_stop(&error) {
-                    Some(stop) => GeneratePackageItemError::Stopped(stop),
-                    None => GeneratePackageItemError::ModelInputRefused {
+                .map_err(|error| match error.into_stop() {
+                    Ok(stop) => GeneratePackageItemError::Stopped(stop),
+                    Err(error) => GeneratePackageItemError::ModelInputRefused {
                         row_index,
                         reason: error.to_string(),
                     },
@@ -632,39 +633,6 @@ impl GeneratePackageInputs {
     /// The exact optional equality evidence bytes admitted by the strict reader.
     pub fn equality_bytes(&self) -> Option<&[u8]> {
         self.equality_bytes.as_deref()
-    }
-}
-
-fn package_model_input_stop(
-    error: &fsl_eval::simulation::model::PendingPackageForm,
-) -> Option<filament_exact::Stop> {
-    use fsl_eval::simulation::model::PendingPackageForm;
-    match error {
-        PendingPackageForm::Preparation(failure) => failure.stop().cloned(),
-        PendingPackageForm::PlanProjection(fsl_package::PlanSynthesisReadFailure::Input(
-            failure,
-        )) => failure.stop().cloned(),
-        PendingPackageForm::World(failure) | PendingPackageForm::Reward(failure) => {
-            failure.stop().cloned()
-        }
-        PendingPackageForm::Task(failure) => match failure.as_ref() {
-            fsl_package::TaskInputRefusal::Native(failure) => failure.stop().cloned(),
-            fsl_package::TaskInputRefusal::Cancelled(cause) => {
-                Some(filament_exact::Stop::Cancelled { cause: *cause })
-            }
-            fsl_package::TaskInputRefusal::Preparation(stop)
-            | fsl_package::TaskInputRefusal::Graph(
-                fsl_package_base::wire_id::NativeWireGraphError::Funding(stop),
-            ) => Some(stop.clone()),
-            fsl_package::TaskInputRefusal::Codec(
-                fsl_package_base::wire_id::WireGraphPreparationError::Stopped(stop),
-            ) => Some(stop.clone()),
-            _ => None,
-        },
-        PendingPackageForm::ProbabilisticNodes(fsl_package::ProbabilisticReadFault::Stopped(
-            stop,
-        )) => Some(stop.clone()),
-        _ => None,
     }
 }
 
@@ -2079,7 +2047,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         match kind {
             filament_checked::model::capability::Capability::Composition => {
                 let composition = package
-                    .composition_with_budget(&row.claim, budget)
+                    .composition(&row.claim, budget.bounds(), budget.storage())
                     .map_err(|failure| {
                         Self::composition_error(
                             row_index,
@@ -2088,11 +2056,9 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                             budget,
                         )
                     })?;
-                // The iterator lends the original mutable ledger. Preserve
-                // the first refusal after releasing that borrow.
-                let mut members = composition.members_with_budget(budget);
-                let failure = members.find_map(Result::err);
-                drop(members);
+                let failure = composition
+                    .members(budget.bounds(), budget.storage())
+                    .find_map(Result::err);
                 if let Some(failure) = failure {
                     return Err(Self::composition_error(
                         row_index,
@@ -2299,7 +2265,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         )?;
         let timed = profile == filament_checked::model::temporal::TemporalProfile::Timed;
         let fairness = view
-            .temporal_clause_fairness_with_budget(&row.claim, budget)
+            .temporal_clause_fairness_bounded(&row.claim, self.bounds, self.storage)
             .map_err(|failure| {
                 Self::fairness_error(
                     row_index,
@@ -4181,8 +4147,8 @@ mod tests {
             let admitted = read.admitted();
             let limits = fsl_package_base::V2ReadLimits::fixture();
             let mut budget = limits.native_join_budget().with_execution(bounds, storage);
-            let identities = fsl_package::identity_rows(&emitted, admitted, &mut budget).unwrap();
-            let equality = fsl_package::equality_witness(&emitted, admitted, &mut budget).unwrap();
+            let identities = fsl_package::identity_rows(&emitted, admitted, bounds, storage).unwrap();
+            let equality = fsl_package::equality_witness(&emitted, admitted, bounds, storage).unwrap();
             let bare = fsl_package::BarePackage::new(admitted)
                 .with_supply(
                     fsl_package::BareSupply {
@@ -4192,11 +4158,12 @@ mod tests {
                     &mut budget,
                 )
                 .unwrap();
-            let input = fsl_eval::simulation::model::PackageModelInput::of(
+            let input = fsl_eval::simulation::model::PackageModelInput::of_bounded(
                 &bare,
                 world.package_provision(),
                 fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-                &mut budget,
+                bounds,
+                storage,
             )
             .unwrap();
             let rows = GeneratePackageRequirementRows::with_supply(

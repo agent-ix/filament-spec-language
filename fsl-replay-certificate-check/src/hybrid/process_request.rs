@@ -7,16 +7,16 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use filament_canonical::Limits;
 use filament_contract_model::{
-    read_checked_package, read_checked_package_with_budget, CheckedPackageBudgetedDispatchResult,
+    read_checked_package, read_checked_package_bounded,
     CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageReadLimits,
-    CheckedPackageV2, NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource, TemporalForm,
+    CheckedPackageV2, NativeJoinLocus, NativeJoinLocusSource, TemporalForm,
 };
+use filament_exact::{Bounds, StorageBudget};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package_read::dependency_artifact::DependencyArtifact;
 use fsl_package_read::input_preparation::{
     InputPreparation, InputPreparationFailure, InputPreparationStop,
 };
-use fsl_package_read::internal::package_admission::PackageAdmissionRefusal;
 use fsl_package_read::source_read::read_hybrid_items;
 use fsl_package_read::source_read::HybridRead;
 use fsl_package_read::source_read::ReadHybridClaim;
@@ -206,9 +206,6 @@ pub enum HybridProcessRequestRefusal {
     /// as it arose.
     #[error("the process package read stopped")]
     Stopped(Box<filament_exact::Stop>),
-    /// The original caller's strict package-read budget refused a charge.
-    #[error("the original process package admission stopped: {}", .0.label())]
-    PackageBudget(Box<PackageAdmissionRefusal>),
     /// The caller's original native validation stop.
     #[error(transparent)]
     Preparation(Box<InputPreparationFailure>),
@@ -245,13 +242,15 @@ impl From<InputPreparationStop> for HybridProcessRequestRefusal {
 }
 
 struct ProcessValidation<'a> {
-    budget: &'a mut NativeJoinBudget,
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
 }
 
 impl ProcessValidation<'_> {
-    fn input(&mut self) -> InputPreparation<'_> {
-        InputPreparation::of(
-            self.budget,
+    fn input(&self) -> InputPreparation<'_> {
+        InputPreparation::new(
+            self.bounds,
+            self.storage,
             NativeJoinLocus {
                 source: NativeJoinLocusSource::Package,
                 form: "hybrid-process-validation",
@@ -260,31 +259,20 @@ impl ProcessValidation<'_> {
     }
 
     fn admit(
-        &mut self,
+        &self,
         bytes: &[u8],
         context: &HybridProcessPackageContext,
     ) -> Result<Box<CheckedPackageV2>, HybridProcessRequestRefusal> {
-        use CheckedPackageBudgetedDispatchResult as Read;
-        self.input().work(0)?;
-        // The strict IR reader has an atomic budgeted entry. Its original
-        // first unpaid charge takes precedence over a later cancellation poll.
-        let original =
-            read_checked_package_with_budget(bytes, context.limits, &context.evidence, self.budget);
-        match original {
-            Read::Stopped(stop) => Err(HybridProcessRequestRefusal::Stopped(Box::new(stop))),
-            other => {
-                self.input().work(0)?;
-                match other {
-                    Read::AdmittedV2(package) => Ok(package),
-                    _ => Err(HybridProcessRequestRefusal::PackageRefused),
-                }
-            }
+        let result = read_checked_package_bounded(
+            bytes, context.limits, &context.evidence, self.bounds, self.storage,
+        );
+        if !matches!(&result, CheckedPackageDispatchResult::Stopped(_)) {
+            self.bounds.poll().map_err(|stop| HybridProcessRequestRefusal::Stopped(Box::new(stop)))?;
         }
+        map_dispatch_result(result)
     }
 
-    fn decode(&mut self, text: &str) -> Result<Vec<u8>, HybridProcessRequestRefusal> {
-        let mut input = self.input();
-        input.work(1 + (text.len() as u128) * 2)?;
+    fn decode(text: &str, input: &mut InputPreparation<'_>) -> Result<Vec<u8>, HybridProcessRequestRefusal> {
         input.storage(text.len() as u128, text.len() as u128)?;
         decode_wire_package(text)
     }
@@ -364,9 +352,11 @@ impl HybridProcessRequest {
         manifest: &[Value],
         dependencies: &[DependencyArtifact],
         selected: &SelectedHybrid,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, HybridProcessRequestRefusal> {
-        let mut validation = ProcessValidation { budget };
+        let validation = ProcessValidation { bounds, storage };
+        let mut input = validation.input();
         for dependency in dependencies {
             let package = validation.admit(&dependency.bytes, context)?;
             context.insert_dependency_package(
@@ -376,19 +366,16 @@ impl HybridProcessRequest {
         }
         let fund_payload = |input: &mut InputPreparation<'_>, len: usize| {
             let encoded = (len as u128).div_ceil(3) * 4;
-            input.work(1 + len as u128)?;
             input.storage(encoded, encoded)
         };
-        fund_payload(&mut validation.input(), package.len())?;
+        fund_payload(&mut input, package.len())?;
         for dependency in dependencies {
-            fund_payload(&mut validation.input(), dependency.bytes.len())?;
+            fund_payload(&mut input, dependency.bytes.len())?;
         }
         let dependency_index =
             (dependencies.len() as u128) * (std::mem::size_of::<(&str, &[u8])>() as u128);
         if dependency_index != 0 {
-            validation
-                .input()
-                .storage(dependency_index, dependency_index)?;
+            input.storage(dependency_index, dependency_index)?;
         }
         let dependency_bytes = dependencies
             .iter()
@@ -401,10 +388,7 @@ impl HybridProcessRequest {
             dependency_bytes,
         )?;
         let bytes = composed.bytes();
-        validation.input().work(bytes.len() as u128)?;
-        validation
-            .input()
-            .storage(bytes.len() as u128, bytes.len() as u128)?;
+        input.storage(bytes.len() as u128, bytes.len() as u128)?;
         let (request, _) = read_frame(bytes)?;
         let mut previous: Option<&str> = None;
         for dependency in &request.dependencies {
@@ -413,11 +397,13 @@ impl HybridProcessRequest {
             {
                 return Err(HybridProcessRequestRefusal::MalformedRequest);
             }
-            let bytes = validation.decode(&dependency.package)?;
+            let mut decoding = validation.input();
+            let bytes = ProcessValidation::decode(&dependency.package, &mut decoding)?;
             validation.admit(&bytes, context)?;
             previous = Some(&dependency.identity);
         }
-        let bytes = validation.decode(&request.package)?;
+        let mut decoding = validation.input();
+        let bytes = ProcessValidation::decode(&request.package, &mut decoding)?;
         let admitted = validation.admit(&bytes, context)?;
         check_request_header(&request)?;
         let [item] = request.items.as_slice() else {
@@ -428,7 +414,6 @@ impl HybridProcessRequest {
             SolverBudget::read_hybrid(budget).map_err(HybridProcessRequestRefusal::Budget)?;
         }
         let bare = BarePackage::new(&admitted);
-        let mut input = validation.input();
         let read = bare
             .hybrid_reader()
             .select(selected.name(), &mut input)

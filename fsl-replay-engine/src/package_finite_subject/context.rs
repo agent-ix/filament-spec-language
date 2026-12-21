@@ -91,6 +91,10 @@ impl<'a, 'p> PackageSubjectContext<'a, 'p> {
         reason: impl Into<UseSourceRefusal>,
         pointer: String,
     ) -> PackageSelectionNotRead {
+        let reason = reason.into();
+        if let Some(stop) = reason.stop() {
+            return PackageSelectionNotRead::Stopped(stop.clone());
+        }
         super::package_attribution_failure(claim, atom, reason, pointer)
     }
 
@@ -111,18 +115,6 @@ impl<'a, 'p> PackageSubjectContext<'a, 'p> {
             attribution.slot = Some(filament_contract_model::CheckedUseLocationSlot::Formula);
         }
         failure
-    }
-
-    /// Borrow the original native-join ledger.
-    pub fn budget_owner(
-        &self,
-    ) -> Result<&std::sync::Mutex<fsl_package::NativeJoinBudget>, PackageSelectionNotRead> {
-        self.native_join_budget.as_deref().ok_or_else(|| {
-            PackageSelectionNotRead::selection(
-                "clause.selection.native_join_budget",
-                "the caller did not supply its original native join budget",
-            )
-        })
     }
 
     /// Retain the actual use refusal at the original occurrence.
@@ -196,26 +188,22 @@ impl<'a, 'p> PackageSubjectContext<'a, 'p> {
                 )
             });
         }
-        let mut budget = self.budget_owner()?.lock().map_err(|_| {
-            PackageSelectionNotRead::selection(
-                "clause.selection.native_join_budget",
-                "the caller's original native join budget is unavailable",
-            )
-        })?;
+        let bounds = ctx.bounds();
+        let storage = ctx.builder();
         let result = match slot {
             Slot::Holds { formula_ordinal } => {
                 let position = usize::try_from(*formula_ordinal)
                     .map_err(|_| self.use_failure_at_slot(UseSourceRefusal::SizeOverflow, slot))?;
                 self.package
-                    .project_holds_for_use(&self.claim, position, &mut budget)
+                    .project_holds_for_use(&self.claim, position, bounds, storage)
                     .map(Some)
             }
-            Slot::ActivationGuard => self.package.project_guard_for_use(&self.claim, &mut budget),
+            Slot::ActivationGuard => self.package.project_guard_for_use(&self.claim, bounds, storage),
             Slot::Capture { index } => {
                 let index = usize::try_from(*index)
                     .map_err(|_| self.use_failure_at_slot(UseSourceRefusal::SizeOverflow, slot))?;
                 self.package
-                    .project_capture_for_use(&self.claim, index, &mut budget)
+                    .project_capture_for_use(&self.claim, index, bounds, storage)
                     .map(Some)
             }
             _ => {
@@ -307,20 +295,8 @@ impl<'a, 'p> PackageSubjectContext<'a, 'p> {
             }
             return Ok(count);
         }
-        let budget = self.native_join_budget.as_ref().ok_or_else(|| {
-            PackageSelectionNotRead::selection(
-                "clause.selection.native_join_budget",
-                "the caller did not supply its original native join budget",
-            )
-        })?;
-        let mut budget = budget.lock().map_err(|_| {
-            PackageSelectionNotRead::selection(
-                "clause.selection.native_join_budget",
-                "the caller's original native join budget is unavailable",
-            )
-        })?;
         self.package
-            .visit_temporal_atom_sources_with_budget(&self.claim, atom, &mut budget, &mut visit)
+            .visit_temporal_atom_sources_bounded(&self.claim, atom, ctx.bounds(), ctx.builder(), &mut visit)
             .map_err(|reason| self.attribution(atom, reason))
     }
 

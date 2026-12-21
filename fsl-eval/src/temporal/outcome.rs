@@ -2,13 +2,12 @@
 //! What the temporal evaluator returns: an outcome that settles the clause
 //! on the trace, and the typed refusals of a trace it cannot read.
 
-use std::sync::Arc;
-
 use filament_checked::model::temporal::{FormulaNodeId, TemporalProfile};
+use filament_exact::{Bounds, Stop, StorageBudget};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::fairness::FairnessConstraint;
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
+use fsl_foundation::semantic_incomplete::{RetainedSemanticIncomplete, SharedSemanticIncomplete};
 use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::implements;
 
@@ -70,7 +69,7 @@ pub enum TemporalOutcome {
     FamilyIncomplete(Box<crate::semantic_incomplete::SemanticIncomplete>),
     /// The same original family cause retained under the request's output owner.
     /// This storage form has the native meaning of [`Self::FamilyIncomplete`].
-    FamilyIncompleteShared(Arc<crate::semantic_incomplete::SemanticIncomplete>),
+    FamilyIncompleteShared(SharedSemanticIncomplete),
     /// A window aggregate outgrew `max_window_values` (FR-194; ADR-018
     /// V-7); no truth value.
     WindowLimitReached(WindowLimitReached),
@@ -83,7 +82,7 @@ pub enum TemporalOutcomeView {
     /// An ordinary reading produced by this call.
     Owned(TemporalOutcome),
     /// The terminal semantic cause retained by the stream.
-    FamilyIncomplete(std::sync::Arc<crate::semantic_incomplete::SemanticIncomplete>),
+    FamilyIncomplete(SharedSemanticIncomplete),
 }
 
 impl TemporalOutcomeView {
@@ -109,29 +108,15 @@ impl TemporalOutcome {
     )]
     pub fn try_share_family(
         self,
-        owner: &mut OutputAdmission,
-    ) -> Result<Self, (Self, OutputAdmissionFailure)> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, (Self, Stop)> {
         let Self::FamilyIncomplete(cause) = self else {
             return Ok(self);
         };
-        if let Err(failure) = owner.admit_output_materialization(Self::shared_family_bytes()) {
-            return Err((Self::FamilyIncomplete(cause), failure));
-        }
-        Ok(Self::FamilyIncompleteShared(Arc::from(cause)))
-    }
-
-    fn shared_family_bytes() -> usize {
-        std::alloc::Layout::new::<(
-            std::sync::atomic::AtomicUsize,
-            std::sync::atomic::AtomicUsize,
-        )>()
-        .extend(std::alloc::Layout::new::<
-            crate::semantic_incomplete::SemanticIncomplete,
-        >())
-        .expect("Arc header and original semantic incomplete storage fit address space")
-        .0
-        .pad_to_align()
-        .size()
+        RetainedSemanticIncomplete::admit(cause, bounds, storage)
+            .map(Self::FamilyIncompleteShared)
+            .map_err(|(cause, stop)| (Self::FamilyIncomplete(cause), stop))
     }
 
     /// The ADR-013 O-16 category of this outcome (FR-327 "Results").
@@ -365,9 +350,10 @@ mod retained_family_tests {
     use super::*;
     use filament_semantic_value::catalog::CatalogCode;
     use filament_semantic_value::incomplete::IncompleteCoded;
-    use fsl_foundation::budget::OutputAdmissionLimits;
+    use filament_exact::{PhysicalStop, StorageClass};
     use fsl_foundation::semantic_incomplete::IncompleteFields;
     use ix_trace_rs::trace;
+    use std::sync::Arc;
 
     #[derive(Debug)]
     struct OriginalCause(u8);
@@ -389,14 +375,12 @@ mod retained_family_tests {
         let original_pointer = std::ptr::from_ref(original.as_ref());
         let cause = crate::semantic_incomplete::snapshot(original);
         let code_pointer = cause.code.as_ptr();
-        let bytes = TemporalOutcome::shared_family_bytes();
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: u64::try_from(bytes).expect("the fixed initialized allocation fits u64"),
-        });
+        let (bounds, storage) = crate::test_support::context();
         let outcome = TemporalOutcome::FamilyIncomplete(Box::new(cause))
-            .try_share_family(&mut owner)
+            .try_share_family(&bounds, &storage)
             .expect("the actual initialized allocation is funded");
+        let held_bytes = storage.live();
+        assert!(held_bytes > 0);
         assert_eq!(outcome.category(), Category::Incomplete);
         let TemporalOutcome::FamilyIncompleteShared(cause) = &outcome else {
             panic!("the admitted original cause is retained");
@@ -416,17 +400,16 @@ mod retained_family_tests {
         ));
         let held = Arc::clone(cause);
         let outcome = outcome
-            .try_share_family(&mut owner)
+            .try_share_family(&bounds, &storage)
             .expect("an existing handle needs no further admission");
         let TemporalOutcome::FamilyIncompleteShared(cause) = outcome else {
             panic!("the existing shared representation is preserved");
         };
         assert!(Arc::ptr_eq(&held, &cause));
-        assert_eq!(
-            owner.output_bytes(),
-            u64::try_from(bytes).expect("small fixed allocation")
-        );
-        assert_eq!(owner.work_units(), 0);
+        drop(cause);
+        assert_eq!(storage.live(), held_bytes);
+        drop(held);
+        assert_eq!(storage.live(), 0);
     }
 
     #[test]
@@ -436,22 +419,19 @@ mod retained_family_tests {
         let original_pointer = std::ptr::from_ref(original.as_ref());
         let cause = crate::semantic_incomplete::snapshot(original);
         let code_pointer = cause.code.as_ptr();
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
-        });
+        let (bounds, _) = crate::test_support::context();
+        let storage = StorageBudget::new(StorageClass::Retained, 0);
         let (outcome, failure) = TemporalOutcome::FamilyIncomplete(Box::new(cause))
-            .try_share_family(&mut owner)
+            .try_share_family(&bounds, &storage)
             .expect_err("no initialized allocation is admitted");
-        assert_eq!(
+        assert!(matches!(
             failure,
-            OutputAdmissionFailure::OutputBytes {
-                limit: 0,
-                consumed: 0,
-                requested: u64::try_from(TemporalOutcome::shared_family_bytes())
-                    .expect("small fixed allocation"),
-            }
-        );
+            Stop::Physical(PhysicalStop::WorkspaceLimit {
+                class: StorageClass::Retained,
+                bound: 0,
+                ..
+            })
+        ));
         let TemporalOutcome::FamilyIncomplete(cause) = outcome else {
             panic!("denial returns the original owned representation");
         };
@@ -465,26 +445,22 @@ mod retained_family_tests {
             cause.source.as_deref().expect("original source"),
             original_pointer
         ));
-        assert_eq!(owner.work_units(), 0);
-        assert_eq!(owner.output_bytes(), 0);
+        assert_eq!(storage.live(), 0);
     }
 
     #[test]
     #[trace("FSpec-FR-331-AC-87")]
     fn ordinary_outcomes_move_without_retention_admission() {
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
-        });
+        let (bounds, _) = crate::test_support::context();
+        let storage = StorageBudget::new(StorageClass::Retained, 0);
         let holds = TemporalOutcome::Holds
-            .try_share_family(&mut owner)
+            .try_share_family(&bounds, &storage)
             .expect("an ordinary value needs no shared source");
         assert!(matches!(holds, TemporalOutcome::Holds));
         let pending = TemporalOutcome::Pending
-            .try_share_family(&mut owner)
+            .try_share_family(&bounds, &storage)
             .expect("the same empty owner still admits an ordinary move");
         assert!(matches!(pending, TemporalOutcome::Pending));
-        assert_eq!(owner.work_units(), 0);
-        assert_eq!(owner.output_bytes(), 0);
+        assert_eq!(storage.live(), 0);
     }
 }

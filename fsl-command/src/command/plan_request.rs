@@ -703,7 +703,14 @@ mod tests {
                 requested_bytes: usize::MAX,
             })
         };
-        let cause = |error| cause_member(PlanStopCause::NativeFailure(Box::new(error)), None, &ctx);
+        let cause = |error| {
+            cause_member(
+                PlanStopCause::NativeFailure(Box::new(error)),
+                None,
+                fixture.bounds(),
+                fixture.storage(),
+            )
+        };
         let returned = cause(PlanSearchError::Expansion(Box::new(
             ExpansionStop::from_stop(allocation()),
         )));
@@ -865,7 +872,7 @@ mod tests {
         }
         let fixture = FixtureContext::new();
         let ctx = route(&fixture);
-        let mut owner = super::super::package_run::output_owner(4096);
+        let mut owner = super::super::package_run::output_owner();
         let value = cause_member(
             fsl_analyze::plan_search::PlanStopCause::FamilySemanticIncomplete(Box::new(
                 fsl_foundation::semantic_incomplete::SemanticIncomplete {
@@ -878,7 +885,8 @@ mod tests {
                 },
             )),
             Some(&mut owner),
-            &ctx,
+            fixture.bounds(),
+            fixture.storage(),
         )
         .unwrap();
         assert_eq!(
@@ -903,7 +911,8 @@ mod tests {
                     .to_owned(),
                 },
                 Some(&mut owner),
-                &ctx,
+                fixture.bounds(),
+                fixture.storage(),
             )
             .unwrap(),
             json!({
@@ -925,7 +934,7 @@ mod tests {
         };
         let fixture = FixtureContext::new();
         let ctx = route(&fixture);
-        let mut owner = super::super::package_run::output_owner(4096);
+        let mut owner = super::super::package_run::output_owner();
         let cause = SemanticIncomplete {
             code: "unavailable_observation".to_owned(),
             cause: "missing-required-valuation".to_owned(),
@@ -938,7 +947,8 @@ mod tests {
             cause_member(
                 fsl_analyze::plan_search::PlanStopCause::FamilySemanticIncomplete(Box::new(cause)),
                 Some(&mut owner),
-                &ctx,
+                fixture.bounds(),
+                fixture.storage(),
             ),
             Err(fsl_analyze::plan_search::PlanSearchError::Output(
                 fsl_replay::CauseCodecError::IncompleteProjection(

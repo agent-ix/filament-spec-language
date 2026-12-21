@@ -24,7 +24,7 @@ pub enum ModelTraceObservation {
     /// Replay stopped on a semantic family incomplete result.
     FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
     /// The original semantic family stop already retained by its source owner.
-    FamilyIncompleteShared(std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
+    FamilyIncompleteShared(fsl_foundation::semantic_incomplete::SharedSemanticIncomplete),
     /// A limit stopped the replay before it settled (FR-183 "WitnessExhausted"
     /// names `max_witness_set`): no result, which FR-182 settles V-7.
     Stopped {

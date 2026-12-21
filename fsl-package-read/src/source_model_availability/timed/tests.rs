@@ -122,7 +122,9 @@ fn prepare_owner<'p>(
         preparation.work(7).unwrap();
         preparation.storage(3, 0).unwrap();
     }
-    let (_, mut owner) = UnavailableSourceModels::read(bare, true, true, original, None).unwrap();
+    let (_, mut owner) = UnavailableSourceModels::read_bounded(
+        bare, true, true, original.bounds(), original.storage(), None,
+    ).unwrap();
     let mut preparation = InputPreparation::of(original, phase_locus());
     owner.prepare_timed_models(&mut preparation).unwrap();
     let graph = bare.package().resolved_graph();

@@ -3,13 +3,14 @@
 
 use filament_contract_model::{
     CheckedNodeId, CheckedNodeOwner, CheckedNodePathSegment, CheckedSourceMapEntry,
-    CheckedTraversalBudget, NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource,
+    CheckedTraversalBudget, NativeJoinLocus, NativeJoinLocusSource,
 };
 use filament_exact::{
     Bounds, EffectiveId, EnumShape, Integer, Stop, StorageBudget, StorageLease, UnitId, ValueType,
 };
 use ix_trace_rs::implements;
 
+#[cfg(any(test, feature = "test-support"))]
 use crate::SelectedSourceCollectionRow;
 
 /// Stable conditions returned by selected-row materialization.
@@ -101,16 +102,18 @@ pub struct NativeDeniedCharge {
 /// Returns the caller's original stop if cancellation was observed or any
 /// reservation for this row cannot be admitted.
 #[implements("FR-531-AC-30")]
+#[cfg(any(test, feature = "test-support"))]
 pub fn selected_source_collection_row_to_ir(
     row: &SelectedSourceCollectionRow,
-    budget: &mut NativeJoinBudget,
+    bounds: &Bounds,
+    storage: &StorageBudget,
     locus: NativeJoinLocus,
 ) -> Result<filament_contract_model::SelectedSourceCollectionRow, NativeRowError> {
     // Convert this already-selected collection row to IR's native row type.
     // Other retained collections in the emission are neither inspected nor
     // materialized. A map retains its original key before its value node.
     let mut ledger =
-        NativeLedger::of(&*budget).map_err(|stop| NativeRowError::stopped(stop, locus))?;
+        NativeLedger::new(bounds, storage).map_err(|stop| NativeRowError::stopped(stop, locus))?;
     let locus = start(&mut ledger, locus.form)?;
     work(&mut ledger, locus, 1)?;
     let (structural_node, base_node, key_node, element_node, row_value_type) =

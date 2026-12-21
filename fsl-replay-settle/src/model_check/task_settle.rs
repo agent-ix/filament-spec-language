@@ -4,7 +4,6 @@
 use std::num::NonZeroU64;
 
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_foundation::task_transition::TaskProductTransition;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay_base::certificate::subject::vocabulary::{CheckedSubject, SubjectPackage};
@@ -25,8 +24,8 @@ pub enum TaskTerminalRefusal {
     #[error(transparent)]
     Replay(#[from] TaskProductTraceReplayRefusal),
     /// The original invocation refused retaining its newly checked context.
-    #[error("task terminal retention refused: {0}")]
-    OutputAdmission(OutputAdmissionFailure),
+    #[error("task terminal retention stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
 }
 
 /// The task-product counterexample to replay and the checked subject and
@@ -52,7 +51,6 @@ pub fn settle_task_counterexample(
     backend: BackendId,
     counterexample: TaskCounterexample<'_, '_>,
     resources: &mut TaskReplayResources<'_, '_>,
-    output: &mut OutputAdmission,
 ) -> Result<Option<crate::TerminalRecord>, TaskTerminalRefusal> {
     let TaskCounterexample {
         subject,
@@ -72,8 +70,9 @@ pub fn settle_task_counterexample(
         SubjectPackage::Source { package, .. } => package.checked().package_name(),
         SubjectPackage::Package(input) => input.package().package().name(),
     };
-    crate::settling::admit_transfer_context(package, claim, &subject.binding, None, output)
-        .map_err(TaskTerminalRefusal::OutputAdmission)?;
+    let storage = crate::settling::reserve_transfer_context(
+        package, claim, &subject.binding, None, resources.exec.bounds(), resources.exec.builder(),
+    ).map_err(TaskTerminalRefusal::Stopped)?;
     let owner = match subject.package {
         SubjectPackage::Source { package, .. } => TransferOwner::Source(package.shared_graph()),
         SubjectPackage::Package(input) => TransferOwner::Admitted {
@@ -94,6 +93,7 @@ pub fn settle_task_counterexample(
         filament_checked::model::capability::Capability::Schedulability,
         None,
         None,
+        storage,
     );
     Ok(Some(crate::settling::retain_transfer_context(
         record,

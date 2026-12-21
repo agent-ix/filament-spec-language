@@ -3241,10 +3241,11 @@ fn each_call_preserves_batch_report_and_session_order() {
             index + 1
         );
         if index + 1 == levels.len() {
-            assert_eq!(category(&step, 0), Category::Violation);
-            assert_eq!(step.statuses[0].1.settlement().map(|s| s.step), Some(3));
+            assert_eq!(category(&step, 0), Category::Pending);
         }
     }
+    let outcome = session.finish(&cancel).expect("the finite session closes");
+    assert_eq!(outcome.records[0].verdict, MonitorVerdict::Violated);
 }
 
 /// FR-820 "Bytes": a state whose call reaches its per-call integer-bit

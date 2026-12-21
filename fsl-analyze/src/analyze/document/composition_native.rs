@@ -419,6 +419,7 @@ fn native_record(
     };
     let claim = plan.claim.as_ref().ok_or(AnalyzeDocumentError::Fault)?;
     if result.mismatch.is_some() {
+        let exec = exec.ok_or(AnalyzeDocumentError::Fault)?;
         use fsl_replay::settle::mismatch::{
             settle_package_declared_mismatch, settle_source_declared_mismatch,
             MismatchSettlementRefusal,
@@ -426,21 +427,16 @@ fn native_record(
         use fsl_replay_base::certificate::subject::vocabulary::SubjectPackage;
         let issued = match subject.0 {
             SubjectPackage::Source { package, .. } => {
-                settle_source_declared_mismatch(index, backend.clone(), package, claim, output)
+                settle_source_declared_mismatch(index, backend.clone(), package, claim, exec.bounds(), exec.builder())
             }
             SubjectPackage::Package(input) => {
-                let mut ledger = original
-                    .ok_or(AnalyzeDocumentError::Fault)?
-                    .0
-                    .lock()
-                    .map_err(|_| AnalyzeDocumentError::Fault)?;
                 settle_package_declared_mismatch(
                     index,
                     backend.clone(),
                     input.package(),
                     claim,
-                    &mut ledger,
-                    output,
+                    exec.bounds(),
+                    exec.builder(),
                 )
             }
         };
@@ -519,6 +515,7 @@ fn native_record(
                 .find(|premise| premise.item == selected)
                 .and_then(|premise| usize::try_from(premise.premise).ok())
                 .ok_or(AnalyzeDocumentError::Fault)?;
+            let exec = exec.ok_or(AnalyzeDocumentError::Fault)?;
             let (record, premise) = match subject.0 {
                 fsl_replay_base::certificate::subject::vocabulary::SubjectPackage::Source {
                     package,
@@ -535,11 +532,12 @@ fn native_record(
                         slot,
                         fsl_replay::settle::premise::PremiseDecision::native(row),
                         subject.1,
-                        output,
+                        exec.bounds(),
+                        exec.builder(),
                     ) {
                         Ok(issued) => issued,
-                        Err(ComponentRefutationRefusal::Output(failure)) => {
-                            return Err(AnalyzeDocumentError::OutputAdmission(failure))
+                        Err(ComponentRefutationRefusal::Stopped(stop)) => {
+                            return Err(super::stopped(exec, stop))
                         }
                         Err(original) => {
                             return Err(
@@ -568,12 +566,13 @@ fn native_record(
                         fsl_replay::settle::premise::PremiseDecision::native(row),
                         subject.1,
                         &mut ledger,
-                        output,
+                        exec.bounds(),
+                        exec.builder(),
                     );
                     match issued {
                         Ok(issued) => issued,
-                        Err(ComponentRefutationRefusal::Output(failure)) => {
-                            return Err(AnalyzeDocumentError::OutputAdmission(failure))
+                        Err(ComponentRefutationRefusal::Stopped(stop)) => {
+                            return Err(super::stopped(exec, stop))
                         }
                         Err(ComponentRefutationRefusal::Package(original)) => {
                             return Err(super::super::AnalyzeRefusal::InterfaceMismatchPackage {
@@ -601,7 +600,6 @@ fn native_record(
             else {
                 return Err(AnalyzeDocumentError::Fault);
             };
-            let exec = exec.ok_or(AnalyzeDocumentError::Fault)?;
             let copy = ItemCounterexample {
                 request_index: index,
                 backend: found.backend.clone(),

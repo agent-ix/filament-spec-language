@@ -1286,9 +1286,14 @@ mod shared_outcome_tests {
     #[test]
     #[trace("FR-330-AC-17", "FSpec-FR-331-AC-87")]
     fn trace_subject_moves_the_original_shared_incomplete_cause() {
-        let original = Arc::new(fsl_eval::semantic_incomplete::snapshot(Box::new(
-            filament_semantic_value::incomplete::UnavailableObservation::new(3),
-        )));
+        let original = fsl_foundation::semantic_incomplete::RetainedSemanticIncomplete::admit(
+            Box::new(fsl_eval::semantic_incomplete::snapshot(Box::new(
+                filament_semantic_value::incomplete::UnavailableObservation::new(3),
+            ))),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("retain the fixture family cause");
         let verdict = map_outcome(
             TemporalOutcome::FamilyIncompleteShared(Arc::clone(&original)),
             None,

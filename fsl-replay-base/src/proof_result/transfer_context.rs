@@ -97,6 +97,9 @@ impl<A> std::ops::Deref for TransferContext<A> {
 /// original storage's Authority-gated settlement writer can install it.
 #[derive(Debug)]
 pub struct TransferContextInput {
+    /// The live reservation that follows the original transfer context.
+    #[doc(hidden)]
+    pub storage: filament_exact::StorageLease,
     /// Original checker package owner.
     pub owner: TransferOwner,
     /// Original checked obligation.
@@ -231,6 +234,9 @@ mod tests {
             )
             .expect("the empty fixture graph checks");
         Arc::new(TransferContextInput {
+            storage: crate::test_support::fixture_storage().reserve(filament_exact::length_amount(
+                super::super::shared_storage_bytes::<TransferContextInput>(),
+            )).unwrap(),
             owner: TransferOwner::Source(Arc::new(graph)),
             claim: filament_semantic_value::provenance::OccurrenceKey::new(
                 node,

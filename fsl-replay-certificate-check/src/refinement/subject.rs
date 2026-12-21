@@ -92,48 +92,17 @@ pub(crate) fn with_refinement_abstract_world<R>(
                 .reference_budget()
                 .ok_or(ProtocolSystemsRefusal::BudgetUnavailable)?;
             let input = {
-                let mut budget = shared
+                let budget = shared
                     .lock()
                     .map_err(|_| ProtocolSystemsRefusal::BudgetUnavailable)?;
-                fsl_eval::simulation::model::PackageModelInput::of_cancellable(
+                fsl_eval::simulation::model::PackageModelInput::of_state_objects_bounded(
                     dependency,
                     concrete.packages,
                     concrete.limits.normalization,
-                    &mut budget,
+                    budget.bounds(),
+                    budget.storage(),
                 )
-                .map_err(|refusal| {
-                    ProtocolSystemsRefusal::Package(Box::new(match refusal {
-                        fsl_eval::simulation::model::PendingPackageForm::World(mut failure) => {
-                            *failure = match *failure {
-                                fsl_package_read::bare_slot::BareSelectionFailure::NativeJoin(
-                                    mut original,
-                                ) => {
-                                    *original = (*original).with_budget(&budget);
-                                    fsl_package_read::bare_slot::BareSelectionFailure::NativeJoin(
-                                        original,
-                                    )
-                                }
-                                original => original,
-                            };
-                            fsl_eval::simulation::model::PendingPackageForm::World(failure)
-                        }
-                        fsl_eval::simulation::model::PendingPackageForm::Reward(mut failure) => {
-                            *failure = match *failure {
-                                fsl_package_read::bare_slot::BareSelectionFailure::NativeJoin(
-                                    mut original,
-                                ) => {
-                                    *original = (*original).with_budget(&budget);
-                                    fsl_package_read::bare_slot::BareSelectionFailure::NativeJoin(
-                                        original,
-                                    )
-                                }
-                                original => original,
-                            };
-                            fsl_eval::simulation::model::PendingPackageForm::Reward(failure)
-                        }
-                        original => original,
-                    }))
-                })?
+                .map_err(|refusal| ProtocolSystemsRefusal::Package(Box::new(refusal)))?
             }
             .with_reference_budget(std::sync::Arc::clone(shared), identity);
             Ok(visit(&input))

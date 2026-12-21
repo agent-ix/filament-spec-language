@@ -530,7 +530,6 @@ impl Exploration<'_, '_, '_> {
     pub(super) fn run(
         &self,
         initial: Initial,
-        output_owner: &mut fsl_foundation::budget::OutputAdmission,
         mut accounting: Option<
             &mut Result<
                 fsl_replay_base::outcome::accounting::ItemAccounting,
@@ -608,7 +607,7 @@ impl Exploration<'_, '_, '_> {
                             let halt = expansion_stop(stop, self.budgets, ctx)?;
                             super::capture_stop(accounting.as_deref_mut(), &halt);
                             walk.halt_queued();
-                            walk.graph.end = halt.into_end(output_owner)?;
+                            walk.graph.end = halt.into_end(ctx)?;
                             return Ok(());
                         }
                     };
@@ -656,7 +655,7 @@ impl Exploration<'_, '_, '_> {
                     Err(halt) => {
                         super::capture_stop(accounting.as_deref_mut(), &halt);
                         walk.halt(at);
-                        walk.graph.end = halt.into_end(output_owner)?;
+                        walk.graph.end = halt.into_end(ctx)?;
                         Ok(false)
                     }
                 }
