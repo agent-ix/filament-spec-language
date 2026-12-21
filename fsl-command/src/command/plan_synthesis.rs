@@ -221,10 +221,8 @@ pub(super) fn run(
             })?,
         };
         let mut output_owner = super::package_run::output_owner(output_bytes);
-        let value = overrides.accounting_over(value_limits(
-            &request,
-            super::call_accounting(&super::wire::Accounting::default()),
-        ));
+        let value =
+            effective_limits(RunRoute::PlanSynthesis, RequestLimits::default(), overrides)?.value;
         return run_hybrid_plan(
             HybridPlanContext {
                 package_name,
