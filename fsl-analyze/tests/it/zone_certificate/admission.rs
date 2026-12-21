@@ -189,6 +189,111 @@ pub(crate) fn graph_world() -> World {
     )
 }
 
+/// A bounded retention stop returns the same accepted completion and request
+/// binding to its caller.
+#[trace("FR-289-AC-3", "FR-1051-AC-43", "FSpec-FR-331-AC-87")]
+#[test]
+fn timed_graph_completion_preserves_original_on_bounded_retention_stop() {
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+    use fsl_replay::{StateGraphMethod, TimedReplay};
+
+    let world = graph_world();
+    let graph_claim = world
+        .package
+        .checked()
+        .state_graph_claims()
+        .iter()
+        .find(|claim| claim.name() == "A")
+        .expect("the actual always-possible claim");
+    let mut stored = proved(claim(&world, ZoneCheckLimits::default(), &Cancel::new()));
+    stored.obligation.kind =
+        ObligationKind::StateGraphAuthored(graph_claim.occurrence().unwrap().clone());
+    stored.admitted = None;
+    stored.state_graph = Some(fsl_replay::StateGraphPart {
+        form: fsl_replay::StateGraphCertificateForm::AlwaysPossible,
+        ef_nodes: (0..stored.nodes.len()).collect(),
+    });
+    let native = fsl_replay::read_stored_certificate(&stored, &TestRoot::new().exec())
+        .expect("the original native zones");
+    let cancel = Cancel::new();
+    let completed = || {
+        fsl_replay::check_state_graph_certificate(
+            ZoneCertificateRequest {
+                identity: world.system().identity_limits(),
+                subject: fsl_replay::checked_subject(&world.request(), Vec::new())
+                    .expect("the original subject"),
+                package_provision: Ok(None),
+                model: "M",
+                max_clocks: DEFAULT_MAX_CLOCKS,
+                item: CertifiedItem::StateGraph {
+                    claim: graph_claim,
+                    over: None,
+                },
+            },
+            &native.obligation,
+            &native,
+            CertificateCheckLimits::default(),
+            &mut TestRoot::with_cancel(&cancel).exec(),
+        )
+        .expect("the real checker completes")
+    };
+    let method = StateGraphMethod {
+        limits: fsl_replay::ModelCheckLimits::default(),
+        max_depth: None,
+        seed: 0,
+        state_constraint: false,
+    };
+    let reading = TimedReplay {
+        model: "M".to_owned(),
+        exploration: fsl_eval::simulation::ExplorationLimits::default(),
+        max_clocks: DEFAULT_MAX_CLOCKS,
+        digital: false,
+    };
+    let original = completed();
+    let original_initial = original.request().subject.binding.initial.as_ptr();
+    let root = TestRoot::with_cancel(&cancel);
+    let mut storage = crate::route::storage();
+    storage.builder_bytes = 0;
+    let mut exec = fsl_replay_spine::route::route_ctx(root.bounds(), storage);
+    let mut output = OutputAdmission::new(OutputAdmissionLimits {
+        projected_nodes: 10_000,
+    });
+    let Err(failure) =
+        fsl_replay_settle::model_check::graph_settle::settle_timed_graph_completion(
+            original,
+            &method,
+            1,
+            &reading,
+            None,
+            &mut exec,
+            &mut output,
+        )
+    else {
+        panic!("the bounded transfer-context retention stops");
+    };
+    let (returned, refusal) = *failure;
+    assert!(matches!(
+        refusal,
+        fsl_replay::ReplayRefusal::ValueMaterialization(
+            filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::WorkspaceLimit {
+                    class: filament_exact::StorageClass::Builder,
+                    bound: 0,
+                    ..
+                }
+            )
+        )
+    ), "the builder storage stop is preserved: {refusal:?}");
+    assert_eq!(
+        returned.request().subject.binding.initial.as_ptr(),
+        original_initial
+    );
+    assert!(matches!(
+        returned.verdict(),
+        ZoneCertificateVerdict::Accepted
+    ));
+}
+
 
 #[trace("FR-125-AC-4", "FR-125-AC-13", "FR-125-AC-23", "FR-245-AC-18")]
 #[test]
