@@ -40,7 +40,7 @@ use ix_trace_rs::implements;
 pub fn plugin_counterexample_record(
     request_index: RequestIndex,
     plugin: BackendId,
-    job: fsl_replay_engine::execute::ReplayJob<'_>,
+    job: fsl_replay_engine::execute::ReplayJob<'_, '_>,
 ) -> TerminalRecord {
     record_plugin_replay(request_index, plugin, fsl_replay_engine::execute::replay(job))
 }

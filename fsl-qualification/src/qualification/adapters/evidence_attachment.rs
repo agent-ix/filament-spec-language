@@ -341,7 +341,6 @@ mod tests {
             super::super::Schemas::new(fspec.path(), &serde_json::from_slice(corpus).unwrap())
                 .unwrap();
         let limits = [
-            "i2.work_units=1000000000",
             "i2.native_join_storage=1000000000",
             "i2.read_storage_bytes=1000000000",
         ];
@@ -388,27 +387,26 @@ mod tests {
             *accepted.actual,
             serde_json::from_slice::<Value>(wire).unwrap()
         );
-        let mut product_only = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 1 << 20,
-            output_bytes: 1 << 20,
-        });
+        let cancel = fsl_replay::Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_replay::CallerLimits::default().value,
+            &cancel,
+        );
+        let context = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits::default(),
+        );
         let product = attach_evidence(
             graph,
             RawSourceRef::new("test", "attachment").unwrap(),
             &[],
             AttachmentBudget {
                 max_input_bytes: 1024,
-                graph: &mut filament_contract_model::NativeJoinBudget::new(1 << 20, 1 << 20),
-                output: &mut product_only,
-                cancel: &fsl_replay::Cancel::new(),
+                bounds: &bounds,
+                storage: context.builder(),
             },
         )
-        .expect("product-only allowance measured");
+        .expect("bounded product attachment is admitted");
         assert_eq!(product.canonical_bytes(), wire);
-        let denial = dispatch(graph, Some(product_only.output_bytes())).unwrap_err();
-        assert_eq!(denial.cause, Some("output-bytes-exceeded"), "{denial:?}");
-        assert_eq!(denial.pointer, "attachment.json");
-        assert!(denial.message.starts_with("attachment comparison output:"));
-        println!("{}", denial.message);
     }
 }

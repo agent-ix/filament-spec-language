@@ -102,9 +102,19 @@ impl Driver {
         let expected = item
             .claim
             .item
-            .request_item_wire(&item.claim.subject)
-            .map_err(|error| {
-                refusal(format!("cannot encode requested item identity: {error:?}"))
+            .request_item_wire(
+                &item.claim.subject,
+                &filament_exact::Bounds::new(item.limits.value, Cancel::new()),
+                &filament_exact::StorageBudget::new(
+                    filament_exact::StorageClass::Builder,
+                    item.limits.engines.storage[3],
+                ),
+            )
+            .map_err(|error| match error {
+                fsl_analyze::analyze::document::RequestItemWireError::Stopped(stop) => {
+                    Error::QualificationStopped(Box::new(stop))
+                }
+                error => refusal(format!("cannot encode requested item identity: {error:?}")),
             })?;
         let echo = record
             .get("request")
@@ -880,7 +890,13 @@ pub(super) fn execute_with_items(
                     }
                 }
             }
-            let mut settlement = super::compare(&mut candidates);
+            let bounds = filament_exact::Bounds::new(prepared.limits.value, Cancel::new());
+            let storage = filament_exact::StorageBudget::new(
+                filament_exact::StorageClass::Builder,
+                prepared.limits.engines.storage[3],
+            );
+            let mut settlement = super::compare(&mut candidates, &bounds, &storage)
+                .map_err(|stop| Error::QualificationStopped(Box::new(stop)))?;
             if failure.is_some() && settlement != Settlement::Conflict {
                 settlement = Settlement::ToolFailure;
             }
@@ -906,6 +922,19 @@ mod tests {
         OverSelection, ProtocolSelection, ReferenceSelection, RoleSelection, TemporalSelection,
     };
     use ix_trace_rs::trace;
+
+    fn compare(candidates: &mut [CandidateRecord]) -> Settlement {
+        let bounds = filament_exact::Bounds::new(
+            fsl_replay::CallerLimits::default().value,
+            Cancel::new(),
+        );
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            fsl_replay::CallerLimits::default().engines.storage[3],
+        );
+        super::super::compare(candidates, &bounds, &storage)
+            .expect("fixture comparison stays within bounded parsing limits")
+    }
 
     const REFUTED: &[u8] =
         include_bytes!("../../tests/fixtures/backend-agreement-native-refuted.json");
@@ -1384,7 +1413,7 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
                     "{wire}"
                 );
             }
-            assert_eq!(super::super::compare(&mut backends), Settlement::Agree);
+            assert_eq!(compare(&mut backends), Settlement::Agree);
         });
     }
 
@@ -1410,7 +1439,7 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
                     "{wire}"
                 );
             }
-            assert_eq!(super::super::compare(&mut honest), Settlement::Agree);
+            assert_eq!(compare(&mut honest), Settlement::Agree);
 
             let mut tampered = wire.clone();
             tampered["subject"]["capacities"]["Bound"] = json!("2");
@@ -1421,7 +1450,7 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
             assert_eq!(honest.replay, Some(Recheck::ReproducedWithEvaluatedWitness));
             assert_eq!(forged.replay, Some(Recheck::Inconclusive));
             let mut pair = [honest, forged];
-            assert_eq!(super::super::compare(&mut pair), Settlement::Conflict);
+            assert_eq!(compare(&mut pair), Settlement::Conflict);
         });
     }
 
@@ -1454,7 +1483,7 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
                 forged.replay
             );
             let mut pair = [honest, forged];
-            assert_ne!(super::super::compare(&mut pair), Settlement::Agree);
+            assert_ne!(compare(&mut pair), Settlement::Agree);
         });
     }
 
@@ -1478,7 +1507,7 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
                 );
             }
             assert_eq!(
-                super::super::compare(&mut backends),
+                compare(&mut backends),
                 Settlement::NotCompared
             );
         });
@@ -1510,7 +1539,7 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
                 Some(Recheck::ReproducedWithEvaluatedWitness)
             );
             let mut agreeing = [refutation.clone(), refutation.clone()];
-            assert_eq!(super::super::compare(&mut agreeing), Settlement::Agree);
+            assert_eq!(compare(&mut agreeing), Settlement::Agree);
 
             let mut wrong_proof = refutation.clone();
             let record = wrong_proof.record.as_mut().unwrap();
@@ -1521,7 +1550,7 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
             wrong_proof.replay = None;
             let mut conflicting = [refutation, wrong_proof];
             assert_eq!(
-                super::super::compare(&mut conflicting),
+                compare(&mut conflicting),
                 Settlement::Conflict
             );
 
@@ -1531,7 +1560,7 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
             assert_eq!(unsupported.disposition, Negotiated::Unsupported);
             let mut uncomparable = [unsupported, conflicting[1].clone()];
             assert_eq!(
-                super::super::compare(&mut uncomparable),
+                compare(&mut uncomparable),
                 Settlement::NotCompared
             );
         });

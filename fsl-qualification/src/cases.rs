@@ -782,7 +782,7 @@ mod differential_route_tests {
         AnalyzeInput, Cancellation, CaseInput, EngineItem, Input, MatrixCell, OutcomeKind, Verb,
     };
     use crate::{run_case, Report};
-    use filament_exact::{Integer, Rational};
+    use filament_exact::{Bounds, Cancel, Stop};
     use filament_semantic_value::catalog::Category;
     use fsl_analyze::analyze::DeadlineSupply;
     use ix_trace_rs::trace;
@@ -814,36 +814,68 @@ mod differential_route_tests {
         })
     }
 
-    #[derive(Clone, Debug, Eq, PartialEq)]
+    #[derive(Debug, Eq, PartialEq)]
     enum ProbabilityEvidence {
         Sampled {
             decision: bool,
-            lower: Rational,
-            upper: Rational,
+            lower: (i64, i64),
+            upper: (i64, i64),
         },
         Exact {
             decision: bool,
-            value: Rational,
+            value: (i64, i64),
         },
     }
 
-    #[derive(Clone, Debug, Eq, PartialEq)]
+    #[derive(Debug, Eq, PartialEq)]
     struct ProbabilityObservation {
         category: String,
         exit_code: u8,
         evidence: ProbabilityEvidence,
     }
 
-    fn rational(value: &serde_json::Value) -> Option<Rational> {
-        let numerator = value["numerator"].as_str()?.parse::<Integer>().ok()?;
-        let denominator = value["denominator"].as_str()?.parse::<Integer>().ok()?;
-        Rational::new(numerator, denominator).ok()
+    fn rational(
+        value: &serde_json::Value,
+        bounds: &Bounds,
+    ) -> Result<Option<(i64, i64)>, Stop> {
+        let Some(numerator) = value["numerator"].as_str().and_then(|s| s.parse::<i64>().ok())
+        else {
+            return Ok(None);
+        };
+        let Some(denominator) = value["denominator"]
+            .as_str()
+            .and_then(|s| s.parse::<i64>().ok())
+        else {
+            return Ok(None);
+        };
+        if denominator <= 0 {
+            return Ok(None);
+        }
+        bounds.poll()?;
+        let operand_bits = |value: i64| {
+            let magnitude = value.unsigned_abs();
+            if magnitude == 0 {
+                1
+            } else {
+                u64::from(magnitude.ilog2() + 1)
+            }
+        };
+        bounds.check(
+            filament_exact::LimitKind::IntegerBits,
+            operand_bits(numerator).max(operand_bits(denominator)),
+        )?;
+        Ok(Some((numerator, denominator)))
     }
 
     fn route(
         model: &GeneratedModel,
         item: EngineItem,
     ) -> RouteResult<ProbabilityObservation, String> {
+        let cancel = Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_foundation::default_value_limits(),
+            &cancel,
+        );
         let source = Box::leak(model.source.clone().into_boxed_slice());
         let mut subject = LINK_SUBJECT;
         subject.unit = Input {
@@ -895,11 +927,25 @@ mod differential_route_tests {
                 Some("rejected") => false,
                 _ => return RouteResult::NonDecision(format!("unclassified-sample:{item}")),
             };
-            let Some(lower) = rational(&item["verdict"]["interval"]["lower"]) else {
-                return RouteResult::NonDecision(format!("sample-without-lower-bound:{item}"));
+            let lower = match rational(
+                &item["verdict"]["interval"]["lower"],
+                &bounds,
+            ) {
+                Ok(Some(value)) => value,
+                Ok(None) => {
+                    return RouteResult::NonDecision(format!("sample-without-lower-bound:{item}"))
+                }
+                Err(stop) => return RouteResult::Stopped(stop),
             };
-            let Some(upper) = rational(&item["verdict"]["interval"]["upper"]) else {
-                return RouteResult::NonDecision(format!("sample-without-upper-bound:{item}"));
+            let upper = match rational(
+                &item["verdict"]["interval"]["upper"],
+                &bounds,
+            ) {
+                Ok(Some(value)) => value,
+                Ok(None) => {
+                    return RouteResult::NonDecision(format!("sample-without-upper-bound:{item}"))
+                }
+                Err(stop) => return RouteResult::Stopped(stop),
             };
             ProbabilityEvidence::Sampled {
                 decision,
@@ -912,8 +958,15 @@ mod differential_route_tests {
                 Some("disproved") => false,
                 _ => return RouteResult::NonDecision(format!("unclassified-exact:{item}")),
             };
-            let Some(value) = rational(&item["basis"]["entries"][0]["value"]["value"]) else {
-                return RouteResult::NonDecision(format!("exact-without-value:{item}"));
+            let value = match rational(
+                &item["basis"]["entries"][0]["value"]["value"],
+                &bounds,
+            ) {
+                Ok(Some(value)) => value,
+                Ok(None) => {
+                    return RouteResult::NonDecision(format!("exact-without-value:{item}"))
+                }
+                Err(stop) => return RouteResult::Stopped(stop),
             };
             ProbabilityEvidence::Exact { decision, value }
         };
@@ -961,7 +1014,13 @@ mod differential_route_tests {
                                 decision: exact_decision,
                                 value,
                             },
-                        ) => sampled_decision == exact_decision && lower <= value && value <= upper,
+                        ) => {
+                            sampled_decision == exact_decision
+                                && lower.0 as i128 * value.1 as i128
+                                    <= value.0 as i128 * lower.1 as i128
+                                && value.0 as i128 * upper.1 as i128
+                                    <= upper.0 as i128 * value.1 as i128
+                        }
                         _ => false,
                     }
             },

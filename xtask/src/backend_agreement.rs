@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::Path;
 
-use filament_exact::Integer;
+use filament_exact::{Bounds, Integer, Stop, StorageBudget};
 use fsl_analyze::analyze::document::ResolvedClaim;
 use fsl_foundation::BackendId;
 use fsl_replay::spine::CheckedUnit;
@@ -194,9 +194,24 @@ fn definite(candidate: &mut CandidateRecord) -> Option<Definite> {
     }
 }
 
-fn within_domain(proof: &CandidateRecord, refutation: &CandidateRecord) -> bool {
+fn parse_integer(
+    text: &str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Integer, Stop> {
+    match Integer::parse_canonical(text, bounds, storage) {
+        result => result,
+    }
+}
+
+fn within_domain(
+    proof: &CandidateRecord,
+    refutation: &CandidateRecord,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<bool, Stop> {
     let Some(domain) = &proof.declared_domain else {
-        return true;
+        return Ok(true);
     };
     let Some(values) = refutation
         .record
@@ -204,28 +219,33 @@ fn within_domain(proof: &CandidateRecord, refutation: &CandidateRecord) -> bool 
         .and_then(|record| record.pointer("/counterexample/values"))
         .and_then(Value::as_array)
     else {
-        return false;
+        return Ok(false);
     };
-    domain.iter().all(|bound| {
-        let integer = values
+    for bound in domain {
+        let Some(value) = values
             .iter()
             .find(|value| value.get("parameter") == Some(&bound.parameter))
             .and_then(|value| value.pointer("/value/value"))
             .and_then(Value::as_str)
-            .and_then(|value| value.parse::<Integer>().ok());
-        match (
-            integer,
-            bound.lower.parse::<Integer>(),
-            bound.upper.parse::<Integer>(),
-        ) {
-            (Some(value), Ok(lower), Ok(upper)) => lower <= value && value <= upper,
-            _ => false,
+        else {
+            return Ok(false);
+        };
+        let integer = parse_integer(value, bounds, storage)?;
+        let lower = parse_integer(&bound.lower, bounds, storage)?;
+        let upper = parse_integer(&bound.upper, bounds, storage)?;
+        if !(lower <= integer && integer <= upper) {
+            return Ok(false);
         }
-    })
+    }
+    Ok(true)
 }
 
 /// Apply ADR-013 O-16 without choosing a preferred backend or repairing a verdict.
-pub fn compare(candidates: &mut [CandidateRecord]) -> Settlement {
+pub fn compare(
+    candidates: &mut [CandidateRecord],
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Settlement, Stop> {
     let mut conflict = candidates
         .iter()
         .any(|candidate| matches!(candidate.replay, Some(Recheck::Inconclusive)));
@@ -240,8 +260,12 @@ pub fn compare(candidates: &mut [CandidateRecord]) -> Settlement {
                 continue;
             };
             let comparable = match (left_value, right_value) {
-                (Definite::Proved, Definite::Refuted) => within_domain(left, right),
-                (Definite::Refuted, Definite::Proved) => within_domain(right, left),
+                (Definite::Proved, Definite::Refuted) => {
+                    within_domain(left, right, bounds, storage)?
+                }
+                (Definite::Refuted, Definite::Proved) => {
+                    within_domain(right, left, bounds, storage)?
+                }
                 _ => true,
             };
             if comparable {
@@ -251,7 +275,7 @@ pub fn compare(candidates: &mut [CandidateRecord]) -> Settlement {
         }
     }
     if conflict {
-        return Settlement::Conflict;
+        return Ok(Settlement::Conflict);
     }
     let failed = candidates.iter().any(|candidate| {
         (candidate.disposition == Negotiated::Supported && candidate.record.is_none())
@@ -262,16 +286,16 @@ pub fn compare(candidates: &mut [CandidateRecord]) -> Settlement {
             })
     });
     if failed {
-        Settlement::ToolFailure
+        Ok(Settlement::ToolFailure)
     } else if agreed {
-        Settlement::Agree
+        Ok(Settlement::Agree)
     } else {
         for (index, candidate) in candidates.iter_mut().enumerate() {
             if definite[index].is_some() && candidate.not_compared.is_none() {
                 candidate.not_compared = Some("no comparable definite peer; a bounded proof requires a witness inside its declared domain".to_owned());
             }
         }
-        Settlement::NotCompared
+        Ok(Settlement::NotCompared)
     }
 }
 

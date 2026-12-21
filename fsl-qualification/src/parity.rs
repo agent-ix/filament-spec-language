@@ -45,7 +45,7 @@ use ix_trace_rs::implements;
 pub const DEFAULT_PARITY_SEED: u64 = 0x5153_4C2D_4A49_5431;
 
 /// The generator input and the corpus read in place by [`run_parity`].
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ParityInputs {
     /// The corpus directory containing `complete-v1.json` and vector inputs.
     pub corpus: PathBuf,
@@ -74,7 +74,7 @@ impl ParityInputs {
 
 /// One test-only, already checked state-clause parity case.
 #[cfg(feature = "test-support")]
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ParityClauseCase {
     /// Reproducibility identifier.
     pub id: String,
@@ -472,9 +472,9 @@ struct ParityFunction {
     arguments: Vec<Vec<Value>>,
 }
 
-struct ParityClause {
+struct ParityClause<'a> {
     name: String,
-    observations: AdmittedObservations,
+    observations: &'a AdmittedObservations,
 }
 
 enum UnitPackage {
@@ -493,17 +493,17 @@ impl UnitPackage {
     }
 }
 
-struct ParityUnit {
+struct ParityUnit<'a> {
     id: String,
     source: Vec<u8>,
     source_files: Vec<SourceFile>,
     package: UnitPackage,
     environment: ObjectEnvironment,
     functions: Vec<ParityFunction>,
-    clauses: Vec<ParityClause>,
+    clauses: Vec<ParityClause<'a>>,
 }
 
-impl ParityUnit {
+impl ParityUnit<'_> {
     fn finding_unit(&self) -> FindingUnit {
         FindingUnit {
             id: self.id.clone(),
@@ -555,7 +555,7 @@ fn run_with_reference(
         functions: Vec::new(),
         clauses: vec![ParityClause {
             name: clause.clause.clone(),
-            observations: clause.observations.clone(),
+            observations: &clause.observations,
         }],
     }));
     let mut reports = backends
@@ -797,7 +797,7 @@ fn record_draw_finding(
 /// for every backend, and none is compared.
 fn record_unprepared_unit(
     reports: &mut [BackendReport],
-    unit: &ParityUnit,
+    unit: &ParityUnit<'_>,
     seed: u64,
     max_reported: usize,
     kind: &FindingKind,
@@ -828,7 +828,7 @@ fn record_unprepared_unit(
         }
     }
     for clause in &unit.clauses {
-        let source_arguments = clause_arguments(&clause.observations, bounds, storage)
+        let source_arguments = clause_arguments(clause.observations, bounds, storage)
             .map_err(ParityRefusal::Stopped)?;
         for report in reports.iter_mut() {
             record_finding(
@@ -865,7 +865,7 @@ fn record_unprepared_unit(
 fn compare_unit(
     reference: &dyn SuppliedBackend,
     backends: &[BackendEntry<'_>],
-    unit: &ParityUnit,
+    unit: &ParityUnit<'_>,
     seed: u64,
     limits: &ParityLimits,
     cancel: &Cancel,
@@ -970,7 +970,7 @@ fn compare_unit(
         let expected = evaluate_clause(
             reference_prepared.as_ref(),
             &name,
-            &clause.observations,
+            clause.observations,
             limits.value_limits,
             cancel,
         );
@@ -1007,7 +1007,7 @@ fn compare_unit(
                     }
                     None => match first_clause {
                         Some(clause) => clause_arguments(
-                            &clause.observations,
+                            clause.observations,
                             coverage_ctx.bounds(),
                             coverage_ctx.builder(),
                         )
@@ -1108,7 +1108,7 @@ fn compare_unit(
                 continue;
             };
             let clause_arguments = clause_arguments(
-                &clause.observations,
+                clause.observations,
                 coverage_ctx.bounds(),
                 coverage_ctx.builder(),
             )
@@ -1143,7 +1143,7 @@ fn compare_unit(
             let expected = evaluate_clause(
                 reference_prepared.as_ref(),
                 &name,
-                &clause.observations,
+                clause.observations,
                 limits.value_limits,
                 cancel,
             );
@@ -1153,7 +1153,7 @@ fn compare_unit(
             let first = evaluate_clause(
                 prepared.as_ref(),
                 &name,
-                &clause.observations,
+                clause.observations,
                 limits.value_limits,
                 cancel,
             );
@@ -1163,7 +1163,7 @@ fn compare_unit(
             let second = evaluate_clause(
                 prepared.as_ref(),
                 &name,
-                &clause.observations,
+                clause.observations,
                 limits.value_limits,
                 cancel,
             );
@@ -1232,7 +1232,7 @@ fn qualified_name(
 }
 
 fn selected_entries(
-    unit: &ParityUnit,
+    unit: &ParityUnit<'_>,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Vec<EntrySelection>, Stop> {
@@ -1255,11 +1255,11 @@ fn selected_entries(
     Ok(selections)
 }
 
-struct FunctionComparison<'a> {
+struct FunctionComparison<'a, 'unit> {
     reference_prepared: &'a dyn PreparedEntries,
     prepared: &'a dyn PreparedEntries,
     choice: &'a ExecutionBackendChoice,
-    unit: &'a ParityUnit,
+    unit: &'a ParityUnit<'unit>,
     seed: u64,
     limits: &'a ParityLimits,
     cancel: &'a Cancel,
@@ -1281,7 +1281,7 @@ struct FunctionComparison<'a> {
     "FR-295-AC-4",
     "FR-295-AC-6"
 )]
-fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusal> {
+fn compare_functions(request: FunctionComparison<'_, '_>) -> Result<(), ParityRefusal> {
     let FunctionComparison {
         reference_prepared,
         prepared,
@@ -1681,8 +1681,8 @@ fn record_finding(report: &mut BackendReport, limit: usize, finding: Finding) {
     }
 }
 
-struct CorpusUnits {
-    units: Vec<ParityUnit>,
+struct CorpusUnits<'a> {
+    units: Vec<ParityUnit<'a>>,
     native_outcomes: Vec<native_request::NativeOutcome>,
     unbuildable: Vec<(UnbuildableCase, CaseInputs)>,
     not_selected: u64,
@@ -1737,7 +1737,7 @@ fn corpus_units(
     path: &Path,
     cancel: &Cancel,
     selection: Option<&crate::qualification::ResolvedSelection>,
-) -> Result<CorpusUnits, ParityRefusal> {
+) -> Result<CorpusUnits<'static>, ParityRefusal> {
     let corpus_path = path.join("complete-v1.json");
     let corpus_bytes = std::fs::read(&corpus_path)
         .map_err(|_| ParityRefusal::UnreadableCorpus(corpus_path.clone()))?;
@@ -2766,8 +2766,13 @@ mod generator_tests {
     #[trace("TC-1387", "FR-563-AC-5")]
     #[test]
     fn unsupported_entry_labels_keep_double_colon_spelling() {
+        let cancel = Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(PARITY_VALUES, &cancel);
+        let route_ctx =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         let selection = EntrySelection::function(
-            QualifiedName::parse("Domain::entry").expect("qualified entry name"),
+            QualifiedName::parse("Domain::entry", route_ctx.bounds(), route_ctx.builder())
+                .expect("qualified entry name"),
         );
 
         assert_eq!(unsupported_entry_label(&selection), "Domain::entry");
@@ -3110,8 +3115,14 @@ mod generator_tests {
                         else {
                             continue;
                         };
-                        assert!(matches!(first.to_string().as_str(), "-9" | "0" | "1"));
-                        assert!(matches!(last.to_string().as_str(), "1" | "9"));
+                        let first = first
+                            .to_decimal_text(route_ctx.bounds(), route_ctx.builder())
+                            .expect("generated integer renders within bounds");
+                        let last = last
+                            .to_decimal_text(route_ctx.bounds(), route_ctx.builder())
+                            .expect("generated integer renders within bounds");
+                        assert!(matches!(first.as_str(), "-9" | "0" | "1"));
+                        assert!(matches!(last.as_str(), "1" | "9"));
                     }
                 }
             }
@@ -3127,6 +3138,12 @@ mod generator_tests {
 
         let mut other_seed = ProgramGenerator::new(DEFAULT_PARITY_SEED.wrapping_add(1));
         let mut default_seed = ProgramGenerator::new(DEFAULT_PARITY_SEED);
-        assert_ne!(other_seed.unit(0).0, default_seed.unit(0).0);
+        let other = other_seed
+            .unit(0, route_ctx.bounds(), route_ctx.builder())
+            .expect("other seed generation stays within bounds");
+        let default = default_seed
+            .unit(0, route_ctx.bounds(), route_ctx.builder())
+            .expect("default seed generation stays within bounds");
+        assert_ne!(other.0, default.0);
     }
 }

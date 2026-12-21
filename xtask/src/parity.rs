@@ -84,6 +84,7 @@ fn refusal_message(refusal: ParityRefusal) -> String {
         ParityRefusal::EmptyScope => "empty-scope".to_owned(),
         ParityRefusal::UnreadableCorpus(path) => format!("unreadable-corpus: {}", path.display()),
         ParityRefusal::Cancelled => "cancelled".to_owned(),
+        ParityRefusal::Stopped(stop) => format!("bounded-stop: {stop:?}"),
     }
 }
 

@@ -250,6 +250,7 @@ pub fn operational(choice: ExecutionBackendChoice, backend: &dyn SuppliedBackend
         SessionLimits {
             live_occurrences: 0,
             held: 0,
+            held_frames: 0,
         },
     )
     .expect("live bound stop is an evaluation");
@@ -308,13 +309,6 @@ fn prepare_bounds(
     for (limits, setting) in [
         (
             PrepareLimits {
-                compile_work_units: 0,
-                ..PrepareLimits::default()
-            },
-            fsl_foundation::Setting::PrepareCompileWorkUnits,
-        ),
-        (
-            PrepareLimits {
                 code_bytes: 0,
                 ..PrepareLimits::default()
             },
@@ -348,6 +342,7 @@ fn nested_bounds(
         SessionLimits {
             live_occurrences: 3,
             held: 0,
+            held_frames: 0,
         },
     )
     .expect("nested bound gives an evaluation");
@@ -369,6 +364,7 @@ fn nested_bounds(
         SessionLimits {
             live_occurrences: 4,
             held: 0,
+            held_frames: 0,
         },
     )
     .expect("exact nested bound completes");
@@ -463,18 +459,30 @@ fn model_input(
         .checked()
         .state_clause(clause_name)
         .expect("checked clause");
-    let reference = ObjectReference::new(
-        UniverseId::new(
-            NodeKey::new(
-                "backend-contract",
+    let cancel = Cancel::new();
+    let bounds = route_bounds(PARITY_VALUES, &cancel);
+    let ctx = route_ctx(&bounds, StorageLimits::default());
+    let reference = ObjectReference::construct(
+        UniverseId::construct(
+            NodeKey::construct(
+                "backend-contract".to_owned(),
                 vec![filament_exact::PathSegment::Text("root".into())],
                 1,
+                ctx.bounds(),
+                ctx.builder(),
             )
             .expect("universe key"),
-        ),
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .expect("universe identity"),
         clause.context().clone(),
-        ObjectId::new("widget").expect("object identity"),
-    );
+        ObjectId::construct("widget".into(), ctx.bounds(), ctx.builder())
+            .expect("object identity"),
+        ctx.bounds(),
+        ctx.builder(),
+    )
+    .expect("object reference");
     let objects = ObjectClosure::new(
         package.checker_record().scope().types(),
         [(
@@ -485,6 +493,8 @@ fn model_input(
             )],
         )],
         &[],
+        ctx.bounds(),
+        ctx.builder(),
     )
     .expect("object fields admit");
     AdmittedObservations {

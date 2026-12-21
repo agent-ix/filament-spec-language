@@ -379,6 +379,13 @@ mod tests {
         candidate
     }
 
+    fn compare(item: &Item<'_>, candidates: &mut [CandidateRecord]) -> Settlement {
+        let bounds = Bounds::new(item.limits.value, Cancel::new());
+        let storage = StorageBudget::new(StorageClass::Builder, item.limits.engines.storage[3]);
+        super::super::compare(candidates, &bounds, &storage)
+            .expect("bounded hybrid fixture comparison completes")
+    }
+
     #[test]
     #[trace("TC-1193", "FR-448-AC-1", "FR-448-AC-4")]
     fn a_hybrid_item_refuted_by_two_backends_is_reproduced_and_agrees() {
@@ -396,7 +403,7 @@ mod tests {
                         Some(Recheck::ReproducedWithEvaluatedWitness)
                     );
                 }
-                assert_eq!(super::super::compare(&mut backends), Settlement::Agree);
+                assert_eq!(compare(item, &mut backends), Settlement::Agree);
             },
         );
     }
@@ -414,7 +421,7 @@ mod tests {
                 assert_eq!(honest.replay, Some(Recheck::ReproducedWithEvaluatedWitness));
                 assert_eq!(forged.replay, Some(Recheck::Inconclusive));
                 let mut pair = [honest, forged];
-                assert_eq!(super::super::compare(&mut pair), Settlement::Conflict);
+                assert_eq!(compare(item, &mut pair), Settlement::Conflict);
             },
         );
     }
@@ -432,7 +439,7 @@ mod tests {
                     Some(Recheck::ReproducedWithValidatedWitness)
                 );
             }
-            assert_eq!(super::super::compare(&mut backends), Settlement::Agree);
+            assert_eq!(compare(item, &mut backends), Settlement::Agree);
         });
     }
 
@@ -448,7 +455,7 @@ mod tests {
             assert_eq!(stripped.replay, Some(Recheck::Inconclusive));
             assert_eq!(cut.replay, Some(Recheck::Inconclusive));
             let mut pair = [honest, stripped];
-            assert_eq!(super::super::compare(&mut pair), Settlement::Conflict);
+            assert_eq!(compare(item, &mut pair), Settlement::Conflict);
         });
     }
 
@@ -469,7 +476,7 @@ mod tests {
                 );
             }
             assert_eq!(
-                super::super::compare(&mut backends),
+                compare(item, &mut backends),
                 Settlement::NotCompared
             );
         });
