@@ -150,6 +150,10 @@ fn an_infinite_trace_item_is_unbounded_and_refuses_a_bounded_request() {
             occurrence.clone(),
             requirements,
             BTreeMap::from([(formula.clone(), FiniteBound::cardinality(8))]),
+            (
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            ),
         )
         .expect_err("no finite bound stands for an infinite-trace formula");
     assert!(

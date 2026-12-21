@@ -101,6 +101,7 @@ fn json(document: &OutcomeDocument) -> Value {
 }
 
 fn compile_diagnostic(text: &str, packages: &[&[u8]]) -> OutcomeDiagnostic {
+    let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new();
     let failure = compile_package(fsl_replay::CompileRequest::new(
         CompileUnit {
             source: SourceIdentity::new("agent-ix", "test:diagnostic-golden-compile"),
@@ -117,7 +118,7 @@ fn compile_diagnostic(text: &str, packages: &[&[u8]]) -> OutcomeDiagnostic {
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
-    ))
+    ), &fixture.exec())
     .expect_err("the targeted declaration refuses emission");
     let ReplayRefusal::Recompile { refusal, .. } = failure else {
         panic!("the source reaches the compiler: {failure:?}");
@@ -197,6 +198,7 @@ fn selecting_a_clock_keeps_the_temporal_declaration_emittable() {
             sequence_authority: "example-sequence".into(),
         },
     );
+    let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new();
     compile_package(fsl_replay::CompileRequest {
         temporal_selections: &[selection],
         ..fsl_replay::CompileRequest::new(
@@ -216,7 +218,7 @@ fn selecting_a_clock_keeps_the_temporal_declaration_emittable() {
             StageLimits::default(),
             ReplayLimits::default(),
         )
-    })
+    }, &fixture.exec())
     .expect("the configured temporal declaration emits");
 }
 

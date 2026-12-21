@@ -19,7 +19,13 @@ use num_bigint::BigInt;
 use num_traits::Pow;
 
 fn dec(coefficient: i64, scale: u32) -> Decimal {
-    Decimal::new(fixture_integer_value(i128::from(coefficient)), scale)
+    Decimal::from_coefficient(
+        fixture_integer_value(i128::from(coefficient)),
+        scale,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("bounded decimal fixture")
 }
 
 fn int(value: &Integer) -> i128 {
@@ -70,14 +76,72 @@ fn completed(outcome: Outcome<DecimalResult>) -> DecimalResult {
 
 /// `Decimal[lower,upper;0,scale;mode]`.
 fn target(lower: i64, upper: i64, scale: u64, mode: RoundingMode) -> DecimalType {
-    DecimalType::new(
+    DecimalType::from_bounds(
         fixture_integer_value(i128::from(lower)),
         fixture_integer_value(i128::from(upper)),
         0,
         scale,
         mode,
+        fixture_bounds(),
+        fixture_storage(),
     )
+    .expect("bounded type fixture")
     .unwrap()
+}
+
+fn ordered(left: &Decimal, right: &Decimal, operator: OrderingOperator) -> bool {
+    match order_numbers(
+        operator,
+        OrderedOperands::Decimals(left, right),
+        fixture_bounds(),
+        fixture_storage(),
+    ) {
+        Outcome::Completed(result) => result,
+        other => panic!("bounded decimal ordering fixture: {other:?}"),
+    }
+}
+
+fn ordering(left: &Decimal, right: &Decimal) -> std::cmp::Ordering {
+    if ordered(left, right, OrderingOperator::Less) {
+        std::cmp::Ordering::Less
+    } else if ordered(left, right, OrderingOperator::Greater) {
+        std::cmp::Ordering::Greater
+    } else {
+        std::cmp::Ordering::Equal
+    }
+}
+
+fn numerically_equal(left: &Decimal, right: &Decimal) -> bool {
+    ordered(left, right, OrderingOperator::LessOrEqual)
+        && ordered(right, left, OrderingOperator::LessOrEqual)
+}
+
+fn in_domain(decimal_type: &DecimalType, value: &Decimal) -> bool {
+    in_domain_with(fixture_limits(), decimal_type, value)
+}
+
+fn in_domain_with(
+    limits: ValueLimits,
+    decimal_type: &DecimalType,
+    value: &Decimal,
+) -> bool {
+    matches!(
+        evaluate_with(limits, DecimalOperation::Round(value), decimal_type),
+        Outcome::Completed(_)
+    )
+}
+
+fn fixture_limits() -> ValueLimits {
+    ValueLimits {
+        integer_bits: 1 << 20,
+        decimal_digits: 1 << 20,
+        scale_expansion: 1 << 20,
+        text_input_bytes: 1 << 20,
+        text_scalars: 1 << 20,
+        normalized_scalars: 1 << 20,
+        unit_edges: 1 << 20,
+        value_occurrences: 1 << 20,
+    }
 }
 
 /// `Decimal[-1000,1000;0,scale;mode]`.
@@ -89,11 +153,12 @@ fn wide(scale: u64, mode: RoundingMode) -> DecimalType {
 #[test]
 fn d01_equal_values_retain_distinct_representations() {
     let (a, b) = (dec(10, 1), dec(100, 2));
-    assert!(a.numerically_equal(&b));
-    assert_eq!(a.compare(&b), std::cmp::Ordering::Equal);
+    assert!(numerically_equal(&a, &b));
+    assert!(ordered(&a, &b, OrderingOperator::LessOrEqual));
+    assert!(ordered(&a, &b, OrderingOperator::GreaterOrEqual));
     assert_eq!(pair(&a), ((10, 1), (1, 0)));
     assert_eq!(pair(&b), ((100, 2), (1, 0)));
-    assert!(!a.numerically_equal(&dec(11, 1)));
+    assert!(!numerically_equal(&a, &dec(11, 1)));
     for source in [&a, &b] {
         let result = completed(run(
             DecimalOperation::Round(source),
@@ -159,7 +224,10 @@ fn d03_every_mode_rounds_both_signed_halves_with_a_typed_loss() {
             );
             let loss = result.loss().expect("rounded result carries loss");
             assert_eq!(int(loss.exact_numerator()), exact_numerator);
-            assert_eq!(int(&loss.exact_denominator()), 2);
+            assert_eq!(
+                int(&loss.exact_denominator(fixture_bounds(), fixture_storage()).unwrap()),
+                2
+            );
             assert_eq!(int(loss.rounded_coefficient()), expected);
             assert_eq!(loss.rounded_scale(), 0);
             assert_eq!(loss.mode(), mode);
@@ -189,7 +257,7 @@ fn d05_recurring_quotient_refuses_exact_and_records_nearest_even_loss() {
     assert_eq!(
         (
             int(loss.exact_numerator()),
-            int(&loss.exact_denominator()),
+            int(&loss.exact_denominator(fixture_bounds(), fixture_storage()).unwrap()),
             int(loss.rounded_coefficient()),
             loss.rounded_scale(),
             loss.mode()
@@ -306,13 +374,16 @@ fn d09_exact_bound_succeeds_and_each_named_denial_is_incomplete() {
 
 /// Trace: FSpec-TC-185
 fn declared(lower: i64, upper: i64, min: u64, max: u64) -> Result<DecimalType, IllTyped> {
-    DecimalType::new(
+    DecimalType::from_bounds(
         fixture_integer_value(i128::from(lower)),
         fixture_integer_value(i128::from(upper)),
         min,
         max,
         RoundingMode::Exact,
+        fixture_bounds(),
+        fixture_storage(),
     )
+    .expect("bounded decimal type fixture")
 }
 
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-5")]
@@ -333,12 +404,12 @@ fn d10_malformed_decimal_types_are_ill_typed() {
 fn d11_membership_lifts_to_the_minimum_scale() {
     let wide_type = declared(0, 10_000, 2, 2).unwrap();
     for member in [dec(1, 0), dec(11, 1), dec(1000, 3), dec(9999, 2)] {
-        assert!(wide_type.contains(&member), "{member:?}");
+        assert!(in_domain(&wide_type, &member), "{member:?}");
     }
     let narrow = declared(0, 9999, 2, 2).unwrap();
-    assert!(!narrow.contains(&dec(100, 0)));
-    assert!(narrow.contains(&dec(9999, 2)));
-    assert!(!declared(-9, 9, 0, 2).unwrap().contains(&dec(1, 3)));
+    assert!(!in_domain(&narrow, &dec(100, 0)));
+    assert!(in_domain(&narrow, &dec(9999, 2)));
+    assert!(!in_domain(&declared(-9, 9, 0, 2).unwrap(), &dec(1, 3)));
     // Equal values always have equal membership.
     for (a, b) in [
         (dec(1, 0), dec(1000, 3)),
@@ -346,7 +417,7 @@ fn d11_membership_lifts_to_the_minimum_scale() {
         (dec(1, 3), dec(10, 4)),
     ] {
         for decimal_type in [&wide_type, &narrow] {
-            assert_eq!(decimal_type.contains(&a), decimal_type.contains(&b));
+            assert_eq!(in_domain(decimal_type, &a), in_domain(decimal_type, &b));
         }
     }
 }
@@ -362,7 +433,10 @@ fn d12_a_rounded_coefficient_outside_the_domain_is_never_re_rounded() {
     assert_eq!(pair(result.value()).0, (33, 2));
     let loss = result.loss().unwrap();
     assert_eq!(
-        (int(loss.exact_numerator()), int(&loss.exact_denominator())),
+        (
+            int(loss.exact_numerator()),
+            int(&loss.exact_denominator(fixture_bounds(), fixture_storage()).unwrap()),
+        ),
         (1, 3)
     );
     assert!(matches!(
@@ -533,7 +607,7 @@ fn d18_division_expands_the_divisor_side() {
     assert_eq!(
         (
             int(loss.exact_numerator()),
-            int(&loss.exact_denominator()),
+            int(&loss.exact_denominator(fixture_bounds(), fixture_storage()).unwrap()),
             int(loss.rounded_coefficient()),
             loss.rounded_scale(),
             loss.mode()
@@ -557,8 +631,20 @@ fn d18_division_expands_the_divisor_side() {
 #[test]
 fn d19_membership_at_the_largest_scale_never_materializes_the_lift() {
     let decimal_type = declared(0, 10, 4_294_967_295, 4_294_967_295).unwrap();
-    assert!(decimal_type.contains(&dec(0, 0)));
-    assert!(!decimal_type.contains(&dec(1, 0)));
+    // The zero coefficient is admitted without materializing a 2^32-sized
+    // lift, while a nonzero coefficient exceeds the bounded integer width.
+    let bounded = ValueLimits {
+        integer_bits: u64::from(u32::MAX),
+        decimal_digits: u64::from(u32::MAX),
+        scale_expansion: u64::from(u32::MAX),
+        ..fixture_limits()
+    };
+    assert!(in_domain_with(
+        bounded,
+        &decimal_type,
+        &dec(0, 0),
+    ));
+    assert!(!in_domain_with(bounded, &decimal_type, &dec(1, 0)));
 }
 
 /// Value limits of D20/D21 with the text and unit counters at zero.
@@ -643,9 +729,9 @@ fn comparison_decides_extreme_scales_by_sign_and_aligned_magnitude() {
         (dec(12_345, 4), dec(12_346, 4), Less),
     ];
     for (left, right, expected) in cases {
-        assert_eq!(left.compare(&right), expected, "{left:?} vs {right:?}");
+        assert_eq!(ordering(&left, &right), expected, "{left:?} vs {right:?}");
         assert_eq!(
-            right.compare(&left),
+            ordering(&right, &left),
             expected.reverse(),
             "{right:?} vs {left:?}"
         );
@@ -802,20 +888,33 @@ fn loss_records_strip_large_powers_of_five_exactly() {
     // `Round(v × 10^-s)` toward zero into `Decimal[-v,v;0,0]` records the
     // reduced `v / 10^s`.
     let loss_of = |coefficient: &BigInt, scale: u32| {
-        let decimal_type = DecimalType::new(
+        let decimal_type = DecimalType::from_bounds(
             big(&-coefficient),
             big(coefficient),
             0,
             0,
             RoundingMode::TowardZero,
+            fixture_bounds(),
+            fixture_storage(),
         )
+        .expect("bounded decimal type fixture")
         .unwrap();
-        let source = Decimal::new(big(coefficient), scale);
+        let source = Decimal::from_coefficient(
+            big(coefficient),
+            scale,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("bounded decimal fixture");
         let result = completed(run(DecimalOperation::Round(&source), &decimal_type));
         let loss = result
             .loss()
             .expect("a nonzero discarded digit records a loss");
-        (loss.exact_numerator().fixture_copy(), loss.exact_denominator())
+        (
+            loss.exact_numerator().fixture_copy(),
+            loss.exact_denominator(fixture_bounds(), fixture_storage())
+                .expect("bounded exact denominator"),
+        )
     };
     let pow = |base: u32, exponent: u32| BigInt::from(base).pow(exponent);
     let large = pow(5, 4096) * 7;
@@ -1021,7 +1120,10 @@ fn generated_operations_match_the_exact_rational_oracle_and_every_denial() {
                                     assert_eq!(loss.rounded_scale(), scale, "{case}");
                                     (
                                         int(loss.exact_numerator()),
-                                        int(&loss.exact_denominator()),
+                                        int(&loss.exact_denominator(
+                                            fixture_bounds(),
+                                            fixture_storage(),
+                                        ).unwrap()),
                                         int(loss.rounded_coefficient()),
                                     )
                                 });

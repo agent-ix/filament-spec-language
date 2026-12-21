@@ -277,7 +277,13 @@ fn a_source_relation_is_emitted_and_unbound_items_name_the_population() {
         })
         .map(|(key, _)| key.clone())
         .expect("the unit has a value-validity item");
-    let function_export = export_bindings(&package, std::slice::from_ref(&function_item));
+    let function_export = export_bindings(
+        &package,
+        std::slice::from_ref(&function_item),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("function item export fits route bounds");
     let [Ok(bound)] = function_export.as_slice() else {
         panic!("the object-reading item is bound");
     };
@@ -292,7 +298,13 @@ fn a_source_relation_is_emitted_and_unbound_items_name_the_population() {
         .state_clause("ParentOrder")
         .expect("the population-ranging clause");
     let population_item = OccurrenceKey::new(clause.identity().clone(), clause.claim().clone());
-    let population_export = export_bindings(&package, std::slice::from_ref(&population_item));
+    let population_export = export_bindings(
+        &package,
+        std::slice::from_ref(&population_item),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("population item export fits route bounds");
     let [Err(ExportRefusal::Unbound { elements, .. })] = population_export.as_slice() else {
         panic!("the population-reading item refuses with its unbound element");
     };

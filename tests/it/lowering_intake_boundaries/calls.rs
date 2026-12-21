@@ -56,7 +56,15 @@ fn the_named_call_binds_by_parameter_identity_instead_of_request_position() {
         let CallOutcome::Completed(value) = call("difference", arguments).unwrap() else {
             panic!("call must complete");
         };
-        assert_eq!(value.form(), json!({"integer":expected}));
+        assert_eq!(
+            value
+                .form(
+                    fsl_replay_base::test_support::fixture_bounds(),
+                    fsl_replay_base::test_support::fixture_storage(),
+                )
+                .unwrap(),
+            json!({"integer":expected})
+        );
     }
 }
 
@@ -120,5 +128,13 @@ fn a_named_boolean_call_completes_under_bounded_execution() {
     let CallOutcome::Completed(value) = call("negateFlag", arguments()).unwrap() else {
         panic!("the bounded call completes");
     };
-    assert_eq!(value.form(), json!({"boolean":true}));
+    assert_eq!(
+        value
+            .form(
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
+            .unwrap(),
+        json!({"boolean":true})
+    );
 }

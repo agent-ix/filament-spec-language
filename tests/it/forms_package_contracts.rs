@@ -140,6 +140,8 @@ fn operation_conformance_reports_each_independent_axis_and_all_three_together() 
             &key("Child/update"),
             &key("Base/update"),
             &mut meter,
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
         );
         if mask == 0 {
             assert_eq!(
@@ -277,6 +279,8 @@ fn conformance_ancestor_limit_denies_the_next_edge_then_accepts_the_exact_bound(
         &key("T0/specific"),
         &key("T0/general"),
         &mut short,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     ) else {
         panic!("three-edge conformance must not return a verdict with only two edges")
     };
@@ -289,7 +293,9 @@ fn conformance_ancestor_limit_denies_the_next_edge_then_accepts_the_exact_bound(
             &index,
             &key("T0/specific"),
             &key("T0/general"),
-            &mut exact
+            &mut exact,
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
         ),
         ConformanceCheckOutcome::Completed(ConformanceOutcome::Compatible)
     );
@@ -421,7 +427,9 @@ fn ten_thousand_conformance_edges_complete_on_a_small_stack() {
                     &index,
                     &key("T0/specific"),
                     &key("T0/general"),
-                    &mut meter
+                    &mut meter,
+                    fsl_replay_base::test_support::fixture_bounds(),
+                    fsl_replay_base::test_support::fixture_storage(),
                 ),
                 ConformanceCheckOutcome::Completed(ConformanceOutcome::Compatible)
             );

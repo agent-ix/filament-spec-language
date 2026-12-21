@@ -123,13 +123,19 @@ fn graph(compiled: &EmittedUnit<AdmittedContext>) -> UnitGraph {
                 dimension.clone(),
                 target.clone(),
                 scale.fixture_copy(),
-                offset.as_ref().map(FixtureCheckedCopy::fixture_copy),
+                Some(FixtureCheckedCopy::fixture_copy(offset)),
                 nominal.declaration.clone(),
             )
             .expect("the producer checked the unit"),
         );
     }
-    UnitGraph::from_checked_nodes(&dimensions, &units).expect("the producer's complete topology")
+    UnitGraph::from_checked_nodes(
+        &dimensions,
+        &units,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the producer's complete topology")
 }
 
 fn one() -> Rational {
@@ -170,7 +176,13 @@ fn admitted_declared_root_and_its_one_term_compound_keep_distinct_arms() {
     assert_ne!(declared.unit(), compound.unit());
     assert!(declared.unit() < compound.unit());
     let mut scope = UnitScope::new(context.unit_table());
-    scope.form(formed);
+    scope
+        .form(
+            formed,
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("form the power-one unit");
     let resolved = scope.resolve(&compound).expect("the compound arm resolves");
     assert!(matches!(resolved.unit(), QuantityUnit::Compound(_)));
     assert_eq!(compound.magnitude(), declared.magnitude());
@@ -208,19 +220,42 @@ fn conversion_handoff(compiled: &EmittedUnit<AdmittedContext>, oversized: bool) 
         .collect();
     let target = QuantityUnit::Compound(
         graph
-            .compound_unit(&terms)
+            .compound_unit(
+                &terms,
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
             .expect("the admitted roots form a target"),
     );
     assert!(
         target.dimension().is_dimensionless(),
         "opposite exponents cancel the common base map"
     );
-    let source_unit =
-        QuantityUnit::Compound(graph.compound_unit(&[]).expect("dimensionless source"));
-    let source_id = source_unit.id().expect("the empty compound identity fits");
+    let source_unit = QuantityUnit::Compound(
+        graph
+            .compound_unit(
+                &[],
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
+            .expect("dimensionless source"),
+    );
+    let source_id = source_unit
+        .id(
+            filament_semantic_value::unit::IDENTITY_LIMITS,
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("bounded source unit identity")
+        .expect("the empty compound identity fits");
     let mut table = context.unit_table().clone();
     table
-        .insert(source_unit)
+        .insert(
+            source_unit,
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("bounded source insertion")
         .expect("dimensionless source retained");
     let source = Quantity::new(one(), source_id);
     let mut scope = UnitScope::new(&table);
@@ -236,7 +271,13 @@ fn conversion_handoff(compiled: &EmittedUnit<AdmittedContext>, oversized: bool) 
     .expect("normalized dimensions agree") else {
         panic!("the exact conversion completes before handoff")
     };
-    let result = converted.identified_quantity();
+    let result = converted
+        .identified_quantity(
+            filament_semantic_value::unit::IDENTITY_LIMITS,
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("bounded quantity handoff");
     if oversized {
         let Err(HandoffRefusal::Identity(IdentityRefusal::InputBytes { bound, required })) = result
         else {
@@ -253,7 +294,16 @@ fn conversion_handoff(compiled: &EmittedUnit<AdmittedContext>, oversized: bool) 
         let (quantity, identified) = result.expect("small authentic target has an identity");
         assert_eq!(quantity.magnitude(), &one());
         assert_eq!(quantity.unit(), &identified.id());
-        assert_eq!(scope.form(identified), *quantity.unit());
+        assert_eq!(
+            scope
+                .form(
+                    identified,
+                    fsl_replay_base::test_support::fixture_bounds(),
+                    fsl_replay_base::test_support::fixture_storage(),
+                )
+                .expect("retain the identified unit"),
+            *quantity.unit()
+        );
         assert_eq!(
             scope
                 .resolve(&quantity)
@@ -290,11 +340,13 @@ fn small_admitted_root_family_completes_exact_handoff() {
         .map(|unit| unit.node().clone())
         .collect();
     let exponent = fixture_integer_value(1);
-    let Err(IdentityRefusal::InputBytes { bound, required }) =
-        filament_semantic_value::unit::compound_unit_id(
-            roots.iter().map(|root| (root, &exponent)),
-            filament_canonical::Limits::new(64),
-        )
+    let Err(IdentityRefusal::InputBytes { bound, required }) = filament_semantic_value::unit::compound_unit_id(
+        roots.iter().map(|root| (root, &exponent)),
+        filament_canonical::Limits::new(64),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("bounded compound identity")
     else {
         panic!("the native owner counter must refuse this source-backed term encoding")
     };

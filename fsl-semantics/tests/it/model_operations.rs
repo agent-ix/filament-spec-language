@@ -37,6 +37,8 @@ use serde_json::{json, Value};
 #[path = "../support/model_operations_fixtures.rs"]
 mod fixtures;
 pub(crate) use fixtures::*;
+#[path = "../support/kernel.rs"]
+mod kernel;
 
 /// FR-103-AC-1 (TC-458 step 1): the `ConfigVersion` domain package admits.
 /// `Config::ConfigVersion` has `versionNumber: Int[0, 1000]` (required) and
@@ -1282,10 +1284,22 @@ fn inherited_members_resolve_through_a_second_alias() {
         ["ClockReference", "History::ConfigVersion", "History::Sub"],
         "domain object types are declared once under the first alias, beside the native clock target"
     );
-    let native_clock = crate::kernel::effective_id(
+    let bounds = crate::kernel::bounds();
+    let storage = crate::kernel::storage();
+    let original_clock = filament_exact::OriginalDeclarationKey::construct(
+        "filament/native".to_owned(),
+        "Clock".to_owned(),
+        &bounds,
+        &storage,
+    )
+    .expect("the native clock's original identity is admitted");
+    let native_clock = filament_exact::EffectiveId::construct(
         None,
-        crate::kernel::original_key("filament/native", "Clock"),
-    );
+        original_clock,
+        &bounds,
+        &storage,
+    )
+    .expect("the native clock identity is admitted");
     let clock_type = declarations
         .types
         .object_type(native_clock.clone())

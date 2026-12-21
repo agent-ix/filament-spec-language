@@ -148,7 +148,7 @@ fn assert_expected(case: Case, report: &fsl_replay_clause::spine::clause::Clause
             );
             match disposition {
                 ClauseDisposition::Evaluate(CallOutcome::Incomplete(incomplete)) => {
-                    assert_eq!(incomplete.limits_field(), "integer_bits", "{}", case.id());
+                    assert_eq!(incomplete.setting_name(), Some("integer_bits"), "{}", case.id());
                 }
                 other => panic!(
                     "{}: expected Evaluate(Incomplete), got {other:?}",
@@ -297,7 +297,8 @@ fn parent_order_decision_path(
     let semantic = graph.semantic_graph();
     [&[][..], &[1_usize][..]].map(|path| {
         graph
-            .occurrences()
+            .occurrences(fixture.bounds(), fixture.storage())
+            .expect("the checked occurrence table is bounded")
             .find(|(key, _, location)| {
                 matches!(
                     &location.origin,
@@ -1710,14 +1711,20 @@ fn tc_469_step_4_generation_and_reports_are_deterministic() {
             case.id()
         );
         assert_eq!(
-            report_a.usage.evaluation_admissions,
-            report_b.usage.evaluation_admissions,
+            report_a.usage.temporal_visits,
+            report_b.usage.temporal_visits,
             "{}",
             case.id()
         );
         assert_eq!(
-            report_a.usage.evaluation_consumed,
-            report_b.usage.evaluation_consumed,
+            report_a.usage.trace_positions,
+            report_b.usage.trace_positions,
+            "{}",
+            case.id()
+        );
+        assert_eq!(
+            report_a.usage.ledger_positions,
+            report_b.usage.ledger_positions,
             "{}",
             case.id()
         );

@@ -100,14 +100,18 @@ fn request(package: &Value, program: &str) -> ReplayRequestWire {
         bytes: LIBRARY_HEAD.as_bytes().to_vec(),
     }])
     .unwrap();
+    let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new();
     let located = call_site(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new(AUTHORITY, PROGRAM_ID),
         fsl_replay::CallSiteUnit::new(name, "unit.native", PROGRAM.as_bytes()),
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &dependencies,
-        &fsl_replay::RequestClocks::default(),
+        fsl_replay::CallSiteInputs {
+            packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+            dependencies: &dependencies,
+            clocks: &fsl_replay::RequestClocks::default(),
+        },
         &selected,
+        &fixture.exec(),
     )
     .expect("the program's call site resolves");
     let emitted: Value =
@@ -142,7 +146,7 @@ fn request(package: &Value, program: &str) -> ReplayRequestWire {
             refinement_internals: None,
         }],
         replay_target: RequestTargetWire::function(selected, located.site.declaration.clone()),
-        source: ReplaySource::Input(Vec::new()),
+        source: std::sync::Arc::new(ReplaySource::Input(Vec::new())),
         invocation: Some(invocation.clone()),
         observation: Some(observation),
         source_invocation: Some(invocation),

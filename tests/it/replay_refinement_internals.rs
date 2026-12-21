@@ -108,23 +108,26 @@ fn request(with_dependency: bool) -> ReplayRequestWire {
     };
     let source = fsl_foundation::SourceIdentity::new("test", "root");
     let selection = QualifiedName::new(vec![fsl_replay_base::test_support::fixture_identifier("entry")]).unwrap();
+    let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let located = fsl_replay::call_site(
         &fsl_cst::ParserContext::new(),
         source.clone(),
         fsl_replay::CallSiteUnit::new(ROOT, "root.native", program.as_bytes()),
-        &fsl_model_intake::package_input(
-            documents.iter().map(Vec::as_slice),
-            fsl_replay_base::test_support::fixture_bounds(),
-            fsl_replay_base::test_support::fixture_storage(),
-        )
-        .expect("fixture model packages admit"),
-        &dependencies,
-        &fsl_replay::RequestClocks::default(),
+        fsl_replay::CallSiteInputs {
+            packages: &fsl_model_intake::package_input(
+                documents.iter().map(Vec::as_slice),
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .expect("fixture model packages admit"),
+            dependencies: &dependencies,
+            clocks: &fsl_replay::RequestClocks::default(),
+        },
         &selection,
+        &fixture.exec(),
     )
     .expect("actual source compilation issues the function site");
-    let cancel = Cancel::new();
-    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let limits = SpineLimits::default();
     let parse_request = ParseRequest {
         source: &source,
@@ -238,7 +241,7 @@ fn request(with_dependency: bool) -> ReplayRequestWire {
             })
             .collect(),
         replay_target: RequestTargetWire::function(selection, located.site.declaration.clone()),
-        source: ReplaySource::Input(Vec::new()),
+        source: std::sync::Arc::new(ReplaySource::Input(Vec::new())),
         invocation: Some(invocation.clone()),
         source_invocation: Some(invocation),
         observation: Some(observation),

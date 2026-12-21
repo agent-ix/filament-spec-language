@@ -149,14 +149,18 @@ fn positive_multi_unit_package() -> Vec<u8> {
 
 fn request(source_order: Vec<&str>, documents: Vec<Vec<u8>>) -> ReplayRequestWire {
     let first_identity = SourceIdentity::new(AUTHORITY, FIRST_ID);
+    let fixture = FixtureContext::new();
     let selection = call_site(
         &fsl_cst::ParserContext::new(),
         first_identity,
         fsl_replay::CallSiteUnit::new("fixture".to_owned(), FIRST_ID, CALL_SITE_SEED.as_bytes()),
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &DependencyInput::default(),
-        &fsl_replay::RequestClocks::default(),
+        fsl_replay::CallSiteInputs {
+            packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+            dependencies: &DependencyInput::default(),
+            clocks: &fsl_replay::RequestClocks::default(),
+        },
         &selected(),
+        &fixture.exec(),
     )
     .expect("the function site is discoverable in the first source");
     let site = selection.site;
@@ -187,7 +191,7 @@ fn request(source_order: Vec<&str>, documents: Vec<Vec<u8>>) -> ReplayRequestWir
         profile_selections: Vec::new(),
         dependencies: Vec::new(),
         replay_target: target,
-        source: ReplaySource::Input(Vec::new()),
+        source: std::sync::Arc::new(ReplaySource::Input(Vec::new())),
         observation: Some(observation),
         invocation: Some(invocation.clone()),
         source_invocation: Some(invocation),
@@ -507,7 +511,13 @@ fn d10_replay(reverse: bool) -> (fsl_replay::StateClauseReplayResult, Vec<u8>) {
             witness: None,
         }),
     };
-    let envelope = WitnessEnvelope::reconstruct(packet, ReplayLimits::default())
+    let fixture = FixtureContext::new();
+    let envelope = WitnessEnvelope::reconstruct(
+        packet,
+        ReplayLimits::default(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
         .expect("D10 replay envelope reconstructs");
     let references = units
         .iter()
@@ -535,7 +545,7 @@ fn d10_replay(reverse: bool) -> (fsl_replay::StateClauseReplayResult, Vec<u8>) {
         profile_selections: Vec::new(),
         dependencies: Vec::new(),
         replay_target: RequestTargetWire::state_clause(target),
-        source: ReplaySource::Input(Vec::new()),
+        source: std::sync::Arc::new(ReplaySource::Input(Vec::new())),
         observation: None,
         invocation: None,
         source_invocation: None,
@@ -551,7 +561,13 @@ fn d10_replay(reverse: bool) -> (fsl_replay::StateClauseReplayResult, Vec<u8>) {
         documents: vec![model, snapshot],
     };
     let packages = crate::support::replay_model_packages(&wire);
-    let replayed = replay_state_clause(wire, &packages, &envelope, ReplayLimits::default())
+    let replayed = replay_state_clause(
+        wire,
+        &packages,
+        &envelope,
+        ReplayLimits::default(),
+        &Cancel::new(),
+    )
         .expect("D10 state clause replays from either reference order");
     (replayed, package_bytes)
 }
@@ -582,14 +598,18 @@ fn multi_source_dependency_request(
         .expect("one library identity admits")
         .with_library_units("test/library", units)
         .expect("both units belong to one library");
+    let fixture = FixtureContext::new();
     let selection = call_site(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new(AUTHORITY, FIRST_ID),
         fsl_replay::CallSiteUnit::new("fixture".to_owned(), FIRST_ID, LIBRARY_CALLER.as_bytes()),
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &dependencies,
-        &fsl_replay::RequestClocks::default(),
+        fsl_replay::CallSiteInputs {
+            packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+            dependencies: &dependencies,
+            clocks: &fsl_replay::RequestClocks::default(),
+        },
         &selected(),
+        &fixture.exec(),
     )
     .expect("the call site resolves through the multi-unit dependency");
     let package = selection.package;
@@ -643,7 +663,7 @@ fn multi_source_dependency_request(
         profile_selections: Vec::new(),
         dependencies: vec![dependency],
         replay_target: target,
-        source: ReplaySource::Input(Vec::new()),
+        source: std::sync::Arc::new(ReplaySource::Input(Vec::new())),
         observation: Some(observation),
         invocation: Some(invocation.clone()),
         source_invocation: Some(invocation),

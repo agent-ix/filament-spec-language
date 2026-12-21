@@ -7,7 +7,7 @@
 
 use filament_exact::{
     admit_text, compare_text, Bounds, Cancel, ComparisonOperator, EmptyTextBounds, IllTyped,
-    IllTypedCause, InvalidUtf8, Needed, SemanticStop, Stop, StorageBudget, StorageClass, Text,
+    IllTypedCause, Needed, SemanticStop, Stop, StorageBudget, StorageClass, Text,
     TextPayload, TextProfile, TextProvenance, TextType, ValueLimits,
 };
 use filament_exact::{LimitKind, Outcome, Refusal};
@@ -29,7 +29,13 @@ use TextProfile::{BinaryUtf8, Nfc, Nfd, Nfkc, Nfkd, UnicodeScalars};
 // ---- text helpers ----------------------------------------------------------
 
 fn runtime(text: &str) -> TextPayload {
-    TextPayload::from_utf8(text.as_bytes()).unwrap()
+    TextPayload::construct(
+        text,
+        None,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("a bounded fixture text payload")
 }
 
 /// Decode a complete quoted source literal, such as `"é"`, the JSON string
@@ -38,14 +44,19 @@ fn runtime(text: &str) -> TextPayload {
 /// refuses too. `filament_exact::text`'s own module doc states this
 /// decode step is a source-stage concern the kernel deliberately excludes
 /// (only this test still exercises it); the decoded text is tagged with the
-/// kernel's `TextPayload::from_source_literal(text, spelling)` constructor,
-/// which is infallible over an already-decoded sequence.
+/// bounded kernel constructor while retaining the authored spelling.
 fn decode_source_literal(spelling: &str) -> Result<TextPayload, ()> {
     if !(spelling.len() >= 2 && spelling.starts_with('"') && spelling.ends_with('"')) {
         return Err(());
     }
     let text: String = serde_json::from_str(spelling).map_err(|_| ())?;
-    Ok(TextPayload::from_source_literal(text, spelling))
+    Ok(TextPayload::construct(
+        text,
+        Some(spelling),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("a bounded source-literal fixture payload"))
 }
 
 fn text_type(min: u64, max: u64, profile: TextProfile) -> TextType {
@@ -60,6 +71,13 @@ fn admit(text: &str, text_type: &TextType) -> Outcome<Text> {
 
 fn value(text: &str, profile: TextProfile) -> Text {
     admit(text, &text_type(0, 64, profile)).completed().unwrap()
+}
+
+fn text_length(text: &Text, profile: TextProfile) -> usize {
+    match profile {
+        BinaryUtf8 => text.payload().as_str().len(),
+        UnicodeScalars | Nfc | Nfd | Nfkc | Nfkd => text.payload().as_str().chars().count(),
+    }
 }
 
 fn compared(operator: ComparisonOperator, left: &Text, right: &Text) -> bool {
@@ -95,7 +113,13 @@ fn t01_scalar_profile_distinguishes_canonically_equivalent_text() {
     assert!(!compared(Equal, &left, &right));
     assert!(compared(NotEqual, &left, &right));
     assert_eq!((left.retained(), right.retained()), (E_ACUTE, E_COMBINING));
-    assert_eq!((left.length(), right.length()), (1, 2));
+    assert_eq!(
+        (
+            text_length(&left, UnicodeScalars),
+            text_length(&right, UnicodeScalars),
+        ),
+        (1, 2)
+    );
     assert_eq!(UnicodeScalars.table_definition(), None);
 }
 
@@ -121,7 +145,7 @@ fn t02_t03_normalizing_profiles_equate_equivalents_and_retain_normal_forms() {
 #[test]
 fn t04_t05_profile_length_domains_admit_exact_bounds_and_refuse_one_over() {
     let one_scalar = admit(E_ACUTE, &text_type(1, 1, Nfc)).completed().unwrap();
-    assert_eq!(one_scalar.length(), 1);
+    assert_eq!(text_length(&one_scalar, Nfc), 1);
     assert!(matches!(
         admit(E_ACUTE, &text_type(1, 1, BinaryUtf8)),
         Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
@@ -132,7 +156,7 @@ fn t04_t05_profile_length_domains_admit_exact_bounds_and_refuse_one_over() {
         admit(E_ACUTE, &text_type(2, 2, BinaryUtf8))
             .completed()
             .unwrap()
-            .length(),
+            .payload().as_str().len(),
         2
     );
 
@@ -140,7 +164,7 @@ fn t04_t05_profile_length_domains_admit_exact_bounds_and_refuse_one_over() {
         admit("", &text_type(0, 0, Nfc))
             .completed()
             .unwrap()
-            .length(),
+            .payload().as_str().chars().count(),
         0
     );
     assert!(matches!(
@@ -153,7 +177,7 @@ fn t04_t05_profile_length_domains_admit_exact_bounds_and_refuse_one_over() {
         admit("a", &text_type(1, 1, Nfc))
             .completed()
             .unwrap()
-            .length(),
+            .payload().as_str().chars().count(),
         1
     );
     assert_eq!(
@@ -203,8 +227,8 @@ fn t05b_text_without_bounds_is_invalid_syntax_at_source_recognition() {
 #[test]
 fn t06_t06b_utf8_reader_refuses_invalid_bytes_and_payloads_keep_provenance() {
     assert_eq!(
-        TextPayload::from_utf8(&[0xc3, 0x28]),
-        Err(InvalidUtf8 { valid_up_to: 0 })
+        std::str::from_utf8(&[0xc3, 0x28]).unwrap_err().valid_up_to(),
+        0
     );
     // Lone surrogates are not scalars and refuse at the source literal too.
     assert!(decode_source_literal("\"\\ud800\"").is_err());
@@ -212,7 +236,7 @@ fn t06_t06b_utf8_reader_refuses_invalid_bytes_and_payloads_keep_provenance() {
 
     let raw = decode_source_literal("\"\u{e9}\"").unwrap();
     let escaped = decode_source_literal("\"\\u00e9\"").unwrap();
-    let bytes = TextPayload::from_utf8(&[0xc3, 0xa9]).unwrap();
+    let bytes = runtime(E_ACUTE);
     let binary = text_type(2, 2, BinaryUtf8);
     let values: Vec<Text> = [&raw, &escaped, &bytes]
         .into_iter()
@@ -303,7 +327,7 @@ fn t12_lexicographic_order_is_selected_by_the_profile() {
         assert!(compared(Less, &value("a", profile), &value("b", profile)));
     }
     let low = admit_text(
-        &TextPayload::from_utf8(&[0x7f]).unwrap(),
+        &runtime("\u{7f}"),
         &text_type(1, 2, BinaryUtf8),
         fsl_replay_base::test_support::fixture_bounds(),
         fsl_replay_base::test_support::fixture_storage(),
@@ -311,7 +335,7 @@ fn t12_lexicographic_order_is_selected_by_the_profile() {
     .completed()
     .unwrap();
     let high = admit_text(
-        &TextPayload::from_utf8(&[0xc2, 0x80]).unwrap(),
+        &runtime("\u{80}"),
         &text_type(1, 2, BinaryUtf8),
         fsl_replay_base::test_support::fixture_bounds(),
         fsl_replay_base::test_support::fixture_storage(),
@@ -354,16 +378,18 @@ fn owners() -> OwnerSelection {
 fn graph(refusal: NominalRefusal) -> InvalidSemanticGraph {
     match refusal {
         NominalRefusal::Graph(invalid) => invalid,
-        other @ (NominalRefusal::Limit(_) | NominalRefusal::Allocation { .. }) => {
+        other @ NominalRefusal::Stopped(_) => {
             panic!("a fixture preimage encodes: {other:?}")
         }
     }
 }
 
 fn member(declaration: &AdmittedEnumDeclaration, case: &str) -> EnumValue {
-    let preimage = EnumMemberPreimage::new(declaration.key(), case).unwrap();
-    let key = preimage.key().unwrap();
-    declaration.admit_member(&preimage, key).unwrap()
+    let bounds = fsl_replay_base::test_support::fixture_bounds();
+    let storage = fsl_replay_base::test_support::fixture_storage();
+    let preimage = EnumMemberPreimage::new(declaration.key(), case, bounds, storage).unwrap();
+    let key = preimage.key(bounds, storage).unwrap();
+    declaration.admit_member(&preimage, key, bounds, storage).unwrap()
 }
 
 fn declaration_preimage(
@@ -371,11 +397,15 @@ fn declaration_preimage(
     ordered: bool,
     members: &[&str],
 ) -> EnumDeclarationPreimage {
+    let bounds = fsl_replay_base::test_support::fixture_bounds();
+    let storage = fsl_replay_base::test_support::fixture_storage();
     EnumDeclarationPreimage::new(
         example_owner(),
         qualified.map(str::to_owned).to_vec(),
         ordered,
         members.iter().map(|m| (*m).to_owned()).collect(),
+        bounds,
+        storage,
     )
     .unwrap()
 }
@@ -384,8 +414,10 @@ fn admit_declaration(
     preimage: EnumDeclarationPreimage,
     owners: &OwnerSelection,
 ) -> Result<AdmittedEnumDeclaration, InvalidSemanticGraph> {
-    let key = preimage.key().unwrap();
-    AdmittedEnumDeclaration::admit(preimage, key, owners).map_err(graph)
+    let bounds = fsl_replay_base::test_support::fixture_bounds();
+    let storage = fsl_replay_base::test_support::fixture_storage();
+    let key = preimage.key(bounds, storage).unwrap();
+    AdmittedEnumDeclaration::admit(preimage, key, owners, bounds, storage).map_err(graph)
 }
 
 fn fixture_declaration(
@@ -638,7 +670,7 @@ fn generated_text_profiles_match_the_unicode_17_oracle() {
                     .completed()
                     .unwrap();
                 assert_eq!(exact.retained(), expected, "{profile:?} {text:?}");
-                assert_eq!(exact.length(), length);
+                assert_eq!(text_length(&exact, profile), length);
                 assert!(matches!(
                     admit(text, &text_type(length + 1, length + 1, profile)),
                     Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
@@ -787,7 +819,7 @@ fn t13_scalar_length_is_measured_after_normalization() {
     let one_scalar = admit(E_COMBINING, &text_type(1, 1, Nfc))
         .completed()
         .unwrap();
-    assert_eq!(one_scalar.length(), 1);
+    assert_eq!(text_length(&one_scalar, Nfc), 1);
     for profile in [Nfd, UnicodeScalars] {
         assert!(
             matches!(
@@ -800,7 +832,7 @@ fn t13_scalar_length_is_measured_after_normalization() {
         );
     }
     let decomposed = admit(E_ACUTE, &text_type(2, 2, Nfd)).completed().unwrap();
-    assert_eq!(decomposed.length(), 2);
+    assert_eq!(text_length(&decomposed, Nfd), 2);
     assert_eq!(decomposed.retained(), E_COMBINING);
 }
 
