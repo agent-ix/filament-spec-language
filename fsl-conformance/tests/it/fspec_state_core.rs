@@ -27,8 +27,9 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::{Cancel, CancelCause, ValueLimits};
+use filament_exact::{Cancel, CancelCause, Stop, ValueLimits};
 use fsl_foundation::SourceIdentity;
+use fsl_model_intake::ReadFailure;
 use fsl_replay::spine::{
     self, CallOutcome, ClauseArgument, ClauseArgumentValue, ClauseDisposition,
     ClauseRunRequest, ClauseRunSource, DependencyInput, ParseRequest,
@@ -102,21 +103,22 @@ enum Observed {
     Completed(bool),
     Refused(String),
     Incomplete(String),
+    Stopped(Stop),
     Other(String),
 }
 
-fn code_of(failure: &AdmissionFailure) -> (bool, String) {
+fn observe_admission(failure: &AdmissionFailure) -> Observed {
     match failure {
-        AdmissionFailure::Refused(record) => (false, record.catalog.code().to_owned()),
-        AdmissionFailure::Incomplete(record) => (true, record.catalog.code().to_owned()),
-        AdmissionFailure::Fault(fault) => (
-            false,
-            format!(
-                "InternalFault stage={} invariant={}",
-                fault.stage(),
-                fault.invariant()
-            ),
-        ),
+        AdmissionFailure::Refused(record) => Observed::Refused(record.catalog.code().to_owned()),
+        AdmissionFailure::Incomplete(record) => {
+            Observed::Incomplete(record.catalog.code().to_owned())
+        }
+        AdmissionFailure::Fault(fault) => Observed::Refused(format!(
+            "InternalFault stage={} invariant={}",
+            fault.stage(),
+            fault.invariant()
+        )),
+        AdmissionFailure::Stopped(stop) => Observed::Stopped(stop.clone()),
     }
 }
 
@@ -126,22 +128,18 @@ fn observe(disposition: &ClauseDisposition) -> Observed {
             Observed::Refused(refusal.code().as_str().to_owned())
         }
         ClauseDisposition::Admit(failure)
-        | ClauseDisposition::SnapshotAdmission { failure, .. } => match code_of(failure) {
-            (true, code) => Observed::Incomplete(code),
-            (false, code) => Observed::Refused(code),
-        },
+        | ClauseDisposition::SnapshotAdmission { failure, .. } => observe_admission(failure),
         // The compiler's own outcome document (`fsl-replay` outcome.rs, the
-        // `filament-outcome/1` classification) reports every incomplete
-        // evaluation, whichever accounting limit it hit, as the code
-        // `resource_exhausted`; this is its classification, not the runner's.
+        // `filament-outcome/1` classification) reports incomplete evaluation
+        // as `resource_exhausted`.
         ClauseDisposition::Evaluate(CallOutcome::Incomplete(_)) => {
             Observed::Incomplete("resource_exhausted".to_owned())
         }
-        ClauseDisposition::ArgumentRefusal(ref refusal)
-            if matches!(refusal.as_ref(), RunRefusal::Cancelled(_)) =>
-        {
-            Observed::Incomplete("cancelled".to_owned())
-        }
+        ClauseDisposition::ArgumentRefusal(refusal) => match refusal.as_ref() {
+            RunRefusal::Cancelled(cause) => Observed::Stopped(Stop::Cancelled { cause: *cause }),
+            RunRefusal::KernelStop(stop) => Observed::Stopped(stop.clone()),
+            _ => Observed::Other(format!("{disposition:?}")),
+        },
         // A fault is pinned by its stable stage and invariant, not by Debug text.
         ClauseDisposition::EvaluateFault(fault) => Observed::Other(format!(
             "EvaluateFault/InternalFault stage={} invariant={}",
@@ -189,7 +187,15 @@ fn boundary_wanted(code: &str) -> Observed {
 }
 
 fn compare(wanted: &Observed, actual: &Observed) -> Settled {
-    if wanted == actual {
+    if wanted == actual
+        || matches!(
+            (wanted, actual),
+            (
+                Observed::Incomplete(code),
+                Observed::Stopped(Stop::Cancelled { cause: CancelCause::Requested }),
+            ) if code == "cancelled"
+        )
+    {
         Settled::Matched
     } else {
         Settled::Mismatch(format!("expected {wanted:?}, actual {actual:?}"))
@@ -480,6 +486,10 @@ struct Run {
 }
 
 fn run(run: Run) -> Result<Observed, String> {
+    run_with_cancel(run, Cancel::new())
+}
+
+fn run_with_cancel(run: Run, cancel: Cancel) -> Result<Observed, String> {
     let started = std::time::Instant::now();
     let input = run.input;
     let input_bytes = run.unit.len();
@@ -495,12 +505,15 @@ fn run(run: Run) -> Result<Observed, String> {
     };
     let fixture = FixtureContext::new().with_limits(value_limits);
     let packages = match &run.model {
-        Some(model) => fsl_model_intake::package_input_from_documents(
+        Some(model) => match fsl_model_intake::package_input_from_documents(
             [model.as_bytes()],
             fixture.bounds(),
             fixture.storage(),
-        )
-            .map_err(|refusal| format!("the model package: {refusal:?}"))?,
+        ) {
+            Ok(packages) => packages,
+            Err(ReadFailure::Stopped(stop)) => return Ok(Observed::Stopped(stop)),
+            Err(refusal) => return Err(format!("the model package: {refusal:?}")),
+        },
         None => ModelPackageInput::new(),
     };
     let request = ClauseRunRequest {
@@ -519,7 +532,7 @@ fn run(run: Run) -> Result<Observed, String> {
         limits: SpineLimits::default(),
         observation_limits: ObservationLimits::default(),
         accounting: value_limits,
-        cancel: fixture.bounds().cancel().clone(),
+        cancel,
     };
     let report = spine::run_clause(request).map_err(|error| format!("{error:?}"))?;
     let elapsed_ns = started.elapsed().as_nanos();
@@ -629,9 +642,9 @@ fn run_invocation(case: &Value, input: &str) -> Result<Settled, String> {
     let path = case["input"]["path"]
         .as_str()
         .ok_or("an invocation case names its file")?;
-    let input = serde_json::from_str::<Value>(&text(path)?).map_err(|error| error.to_string())?;
+    let document = serde_json::from_str::<Value>(&text(path)?).map_err(|error| error.to_string())?;
     let frame = serde_json::from_str::<Value>(&text(
-        input["frameBinding"]["path"]
+        document["frameBinding"]["path"]
             .as_str()
             .ok_or("an invocation names its frame")?,
     )?)
@@ -651,15 +664,16 @@ fn run_invocation(case: &Value, input: &str) -> Result<Settled, String> {
     let mut snapshots = BTreeMap::new();
     let mut foreign: Vec<String> = Vec::new();
     let mut side = |name: &str| -> Result<Option<DocumentRef>, String> {
-        let Some(file) = input[name]["path"].as_str() else {
+        let Some(file) = document[name]["path"].as_str() else {
             return Ok(None);
         };
-        let document = serde_json::from_str::<Value>(&text(file)?).map_err(|e| e.to_string())?;
-        if document["invocation"] != input["invocation"] {
+        let snapshot_document =
+            serde_json::from_str::<Value>(&text(file)?).map_err(|error| error.to_string())?;
+        if snapshot_document["invocation"] != document["invocation"] {
             foreign.push(name.to_owned());
         }
-        let identity = artifact(&input[name]["artifactRef"]);
-        snapshots.insert(identity.clone(), snapshot(&document, name, &identity));
+        let identity = artifact(&document[name]["artifactRef"]);
+        snapshots.insert(identity.clone(), snapshot(&snapshot_document, name, &identity));
         Ok(Some(identity))
     };
     let pre = side("pre")?;
@@ -670,29 +684,32 @@ fn run_invocation(case: &Value, input: &str) -> Result<Settled, String> {
             foreign.join(" and ")
         )));
     }
-    let invocation = label("agent-ix", input["invocation"].as_str().unwrap_or_default());
+    let invocation = label(
+        "agent-ix",
+        document["invocation"].as_str().unwrap_or_default(),
+    );
     let reference = |identity: &Option<DocumentRef>| match identity {
         Some(identity) => json!({"identity": {
             "authority": identity.authority, "identity": identity.identity,
         }}),
         None => json!({"identity": {"authority": "agent-ix", "identity": "unavailable"}}),
     };
-    let key = |name: &str| input[name].as_array().cloned().unwrap_or_default();
-    let document = json!({
+    let key = |name: &str| document[name].as_array().cloned().unwrap_or_default();
+    let invocation_document = json!({
         "format": "filament.state.invocation/v1",
         "identity": {"authority": invocation.authority, "identity": invocation.identity},
         "model": {"identity": PACKAGE},
         "context": CONFIG_VERSION,
         "operation": "attemptUpdate",
-        "self": {"population": POPULATION, "key": input["self"]},
+        "self": {"population": POPULATION, "key": document["self"]},
         "pre": reference(&pre),
         "post": reference(&post),
         "parameters": {},
-        "result": {"boolean": input["result"]},
+        "result": {"boolean": document["result"]},
         "created": key("created").iter().map(|k| json!({"population": POPULATION, "key": k})).collect::<Vec<_>>(),
         "deleted": key("deleted").iter().map(|k| json!({"population": POPULATION, "key": k})).collect::<Vec<_>>(),
     });
-    let clause = input["subject"]["clause"]
+    let clause = document["subject"]["clause"]
         .as_str()
         .unwrap_or("VersionUnchanged");
     let actual = run(Run {
@@ -700,7 +717,10 @@ fn run_invocation(case: &Value, input: &str) -> Result<Settled, String> {
         unit: modern(&text("version-update.native")?),
         model: Some(model(&changed, !deleted.is_empty())?),
         snapshots,
-        invocations: BTreeMap::from([(invocation.clone(), document.to_string().into_bytes())]),
+        invocations: BTreeMap::from([(
+            invocation.clone(),
+            invocation_document.to_string().into_bytes(),
+        )]),
         selection: ClauseRunSelection::Clause(ClauseSelection {
             name: clause.to_owned(),
             input: ClauseSelectionInput::Invocation { invocation },
@@ -712,12 +732,19 @@ fn run_invocation(case: &Value, input: &str) -> Result<Settled, String> {
 /// Parses and checks a unit against the model; the observation is a
 /// refusal's code or `Completed(true)` for a unit that checks.
 fn check_unit(unit: &str, model: Option<String>) -> Result<Observed, String> {
+    let fixture = FixtureContext::new();
     let packages = match &model {
-        Some(model) => fsl_model_intake::package_input([model.as_bytes()])
-            .map_err(|refusal| format!("the model package: {refusal:?}"))?,
+        Some(model) => match fsl_model_intake::package_input(
+            [model.as_bytes()],
+            fixture.bounds(),
+            fixture.storage(),
+        ) {
+            Ok(packages) => packages,
+            Err(ReadFailure::Stopped(stop)) => return Ok(Observed::Stopped(stop)),
+            Err(refusal) => return Err(format!("the model package: {refusal:?}")),
+        },
         None => ModelPackageInput::new(),
     };
-    let cancel = Cancel::new();
     let limits = SpineLimits::default();
     let identity = SourceIdentity::new("fspec", "ix://example/config/source/boundary");
     let parsed = match spine::parse(
@@ -727,12 +754,18 @@ fn check_unit(unit: &str, model: Option<String>) -> Result<Observed, String> {
             bytes: unit.as_bytes(),
         },
         limits.source,
-        &cancel,
+        fixture.bounds().cancel(),
     ) {
         Ok(parsed) => parsed.into_value(),
         Err(error) => return Ok(refusal_of(error)),
     };
-    let models = match spine::select(&parsed, &packages, limits.model, &cancel) {
+    let models = match spine::select(
+        &parsed,
+        &packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    ) {
         Ok(models) => models.into_value(),
         Err(error) => return Ok(refusal_of(error)),
     };
@@ -743,7 +776,8 @@ fn check_unit(unit: &str, model: Option<String>) -> Result<Observed, String> {
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     ) {
         Ok(_) => Ok(Observed::Completed(true)),
@@ -755,7 +789,9 @@ fn check_unit(unit: &str, model: Option<String>) -> Result<Observed, String> {
 fn refusal_of(failure: spine::FrontEndFailure) -> Observed {
     match spine::refusal_or_fault(failure) {
         Ok(refusal) => Observed::Refused(refusal.code().as_str().to_owned()),
-        Err(fault) => Observed::Other(format!(
+        Err(spine::FrontEndStop::Cancelled(cause)) => Observed::Stopped(Stop::Cancelled { cause }),
+        Err(spine::FrontEndStop::Kernel(stop)) => Observed::Stopped(stop),
+        Err(spine::FrontEndStop::Fault(fault)) => Observed::Other(format!(
             "InternalFault stage={} invariant={}",
             fault.stage(),
             fault.invariant()
@@ -763,7 +799,7 @@ fn refusal_of(failure: spine::FrontEndFailure) -> Observed {
     }
 }
 
-fn run_boundary(case: &Value, input: &str) -> Result<Settled, String> {
+fn run_boundary(case: &Value, _input: &str) -> Result<Settled, String> {
     let id = id_of(case)?;
     let wanted = boundary_wanted(
         case["expectedDiagnostic"]
@@ -820,8 +856,16 @@ fn run_boundary(case: &Value, input: &str) -> Result<Settled, String> {
                 "{id}: the fixture dereferences a removed object in the post snapshot of a future operation; a dangling parent in a current snapshot is a different input"
             )))
         }
-        "wrong-invocation" | "exhausted-evaluation" => {
-            return run_future_input(id, &wanted, input)
+        "wrong-invocation" => {
+            return Ok(Settled::Unsupported(format!(
+                "{id}: the snapshot wire carries no invocation member, so pre and post cannot name different invocations"
+            )))
+        }
+        "exhausted-evaluation" => {
+            return Ok(Settled::Unsupported(
+                "exhausted-evaluation: the fixture requires zero node fuel, a retired setting"
+                    .to_owned(),
+            ))
         }
         "unavailable-observation" => {
             return Ok(Settled::Unsupported(format!(
@@ -836,37 +880,6 @@ fn run_boundary(case: &Value, input: &str) -> Result<Settled, String> {
         }
     };
     Ok(compare(&wanted, &actual))
-}
-
-/// The boundary cases over inputs the file calls future: each is the
-/// state or invocation case that carries the same defect.
-fn run_future_input(id: &str, wanted: &Observed, input: &str) -> Result<Settled, String> {
-    let (unit, clause) = state_unit(&Value::Null)?;
-    let identity = label("agent-ix", &format!("ix://example/config/snapshot/{id}"));
-    let objects = |complete: bool, parent: Value| {
-        json!({"complete": complete, "objects": [{
-            "id": "a", "type": FIXTURE_TYPE,
-            "fields": {"versionNumber": 1, "parent": parent},
-        }]})
-    };
-    let (document, work) = match id {
-        "exhausted-evaluation" => (objects(true, Value::Null), 0),
-        _ => {
-            return Ok(Settled::Unsupported(format!(
-                "{id}: the snapshot wire carries no invocation member, so pre and post cannot name different invocations"
-            )))
-        }
-    };
-    let actual = run(Run {
-        input: input.to_owned(),
-        unit,
-        model: Some(model(&["versionNumber"], false)?),
-        snapshots: BTreeMap::from([(identity.clone(), snapshot(&document, "current", &identity))]),
-        invocations: BTreeMap::new(),
-        selection: current_selection(clause, &identity, Some("a")),
-        work,
-    })?;
-    Ok(compare(wanted, &actual))
 }
 
 /// Build one invocation snapshot from the state-core typing hypotheses.
@@ -1177,16 +1190,18 @@ fn run_cancelled_typing(_case: &Value, expression: &str, input: &str) -> Result<
             ),
         },
         supplied: Default::default(),
-        cancel,
     };
-    run(Run {
-        input: input.to_owned(),
-        unit,
-        model: Some(model(&["versionNumber"], false)?),
-        snapshots: BTreeMap::new(),
-        invocations: BTreeMap::new(),
-        selection,
-    })
+    run_with_cancel(
+        Run {
+            input: input.to_owned(),
+            unit,
+            model: Some(model(&["versionNumber"], false)?),
+            snapshots: BTreeMap::new(),
+            invocations: BTreeMap::new(),
+            selection,
+        },
+        cancel,
+    )
 }
 
 /// G14 rows that need fields beyond the ConfigVersion example's two-field

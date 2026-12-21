@@ -102,17 +102,11 @@ invariant Both using v on M::Order at current {{
         );
         let a = reference(checked, "Both", "M::Order", "a");
         let types = checked.checked().scope().types();
-        let fields = vec![("trail", FieldValue::Present(Scalar::Reference(a.clone())))];
-        let closure = ObjectClosure::new(
-            types,
-            [(a.clone(), fields)],
-            &[],
-            bounds,
-            storage,
-        )
-        .unwrap();
         let observed = |n| {
-            ObjectEnvironment::new(closure.clone()).with_population_sizes(BTreeMap::from([
+            let fields = vec![("trail", FieldValue::Present(Scalar::Reference(a.clone())))];
+            let closure = ObjectClosure::new(types, [(a.clone(), fields)], &[], bounds, storage)
+                .unwrap();
+            ObjectEnvironment::new(closure).with_population_sizes(BTreeMap::from([
                 (PopulationKey::from_declaration(&orders), n),
                 (PopulationKey::from_declaration(&people), 5),
             ]))
@@ -121,7 +115,7 @@ invariant Both using v on M::Order at current {{
         let mut post = facts.current.clone().unwrap();
         post.environment = observed(3);
         facts.post = Some(post);
-        let clause = QualifiedName::unqualified("Both").unwrap();
+        let clause = QualifiedName::unqualified("Both", bounds, storage).unwrap();
         let source = fsl_eval::simulation::test_route::with_ctx(|ctx| {
             checked.evaluate_clause(&clause, &facts, ctx).unwrap()
         });
@@ -145,10 +139,12 @@ invariant Both using v on M::Order at current {{
         for evaluation in [source.evaluation, package.evaluation, reverse.evaluation, funded] {
             assert!(
                 matches!(&evaluation.outcome,
-                    FamilyOutcome::Evaluated(Outcome::Refused(filament_exact::Refusal::CardinalityOutOfBound {
-                        violation: filament_exact::BoundViolation::AboveMaximum,
-                        kind: filament_exact::CollectionKind::Set, count: 3, bound,
-                    })) if *bound == filament_exact::CardinalityBound::new(0, 2).unwrap()
+                    FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+                        SemanticStop::Refused(filament_exact::Refusal::CardinalityOutOfBound {
+                            violation: filament_exact::BoundViolation::AboveMaximum,
+                            kind: filament_exact::CollectionKind::Set, count: 3, bound,
+                        }),
+                    ))) if *bound == filament_exact::CardinalityBound::new(0, 2).unwrap()
                 ),
                 "{:?}",
                 evaluation.outcome
