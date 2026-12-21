@@ -355,9 +355,10 @@ fn node(
     pointer: &str,
     graph: &fsl_replay::WireGraph,
 ) -> Result<fsl_replay::NodeKey, RequestDefect> {
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
     graph
-        .key_of_value(value)
-        .map_err(|message| RequestDefect::new(pointer, message.to_string()))
+        .key_of_value(value, bounds, storage)
+        .map_err(|error| RequestDefect::new(pointer, format!("{error:?}")))
 }
 
 fn source(value: &Value, pointer: &str) -> Result<(String, String), RequestDefect> {
@@ -436,11 +437,12 @@ fn sources(value: &Value, pointer: &str) -> Result<Vec<(String, String)>, Reques
 }
 
 fn name(value: &Value, pointer: &str) -> Result<fsl_replay::QualifiedName, RequestDefect> {
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
     let segments = text(value, pointer)?
         .split('.')
         .map(|segment| {
-            fsl_replay::Identifier::new(segment)
-                .map_err(|_| RequestDefect::new(pointer, "invalid qualified name"))
+            fsl_replay::Identifier::construct(segment.to_owned(), bounds, storage)
+                .map_err(|stop| RequestDefect::new(pointer, format!("{stop:?}")))
         })
         .collect::<Result<Vec<_>, _>>()?;
     fsl_replay::QualifiedName::new(segments)
@@ -760,16 +762,25 @@ fn decode_target_wire(
                             &value["object"],
                             "/replay_target/members/frame_operation/object",
                         )?,
-                        operation: fsl_replay::Identifier::new(text(
-                            &value["operation"],
-                            "/replay_target/members/frame_operation/operation",
-                        )?)
-                        .map_err(|_| {
-                            RequestDefect::new(
-                                "/replay_target/members/frame_operation/operation",
-                                "invalid identifier",
+                        operation: {
+                            let (bounds, storage) =
+                                fsl_replay_base::shared_wire::serde_context();
+                            fsl_replay::Identifier::construct(
+                                text(
+                                    &value["operation"],
+                                    "/replay_target/members/frame_operation/operation",
+                                )?
+                                .to_owned(),
+                                bounds,
+                                storage,
                             )
-                        })?,
+                            .map_err(|stop| {
+                                RequestDefect::new(
+                                    "/replay_target/members/frame_operation/operation",
+                                    format!("{stop:?}"),
+                                )
+                            })?
+                        },
                     })
                 })
                 .transpose()?,
@@ -788,13 +799,22 @@ fn decode_target_wire(
                     "/replay_target/occurrence_key/node_id",
                     graph,
                 )?,
-                fsl_replay::Origin::new(
-                    fsl_replay::Role::new(text(
-                        &value["role"],
-                        "/replay_target/occurrence_key/role",
-                    )?),
-                    unsigned(&value["ordinal"], "/replay_target/occurrence_key/ordinal")?,
-                ),
+                {
+                    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+                    let role = fsl_replay::Role::construct(
+                        text(&value["role"], "/replay_target/occurrence_key/role")?.to_owned(),
+                        bounds,
+                        storage,
+                    )
+                    .map_err(|stop| RequestDefect::new("/replay_target/occurrence_key/role", format!("{stop:?}")))?;
+                    fsl_replay::Origin::construct(
+                        role,
+                        unsigned(&value["ordinal"], "/replay_target/occurrence_key/ordinal")?,
+                        bounds,
+                        storage,
+                    )
+                    .map_err(|stop| RequestDefect::new("/replay_target/occurrence_key", format!("{stop:?}")))?
+                },
             ))
         })?,
         over: optional(&target["over"], |value| {
@@ -870,11 +890,16 @@ fn declared_domain_with(
         "cardinality" => FiniteBound::cardinality(unsigned(&bound["maximum"], pointer)?),
         "depth" => FiniteBound::depth(unsigned(&bound["maximum"], pointer)?)
             .map_err(|error| RequestDefect::new(pointer, error.to_string()))?,
-        "integer_range" => FiniteBound::integer_range(
-            integer(&bound["lower"], pointer)?,
-            integer(&bound["upper"], pointer)?,
-        )
-        .map_err(|error| RequestDefect::new(pointer, error.to_string()))?,
+        "integer_range" => {
+            let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+            FiniteBound::integer_range(
+                integer(&bound["lower"], pointer)?,
+                integer(&bound["upper"], pointer)?,
+                bounds,
+                storage,
+            )
+            .map_err(|error| RequestDefect::new(pointer, format!("{error:?}")))?
+        }
         "variants" => FiniteBound::variants(
             array(&bound["members"], pointer)?
                 .iter()
@@ -894,9 +919,9 @@ fn declared_domain_with(
 }
 
 fn integer(value: &Value, pointer: &str) -> Result<Integer, RequestDefect> {
-    text(value, pointer)?
-        .parse()
-        .map_err(|error| RequestDefect::new(pointer, format!("{error}")))
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    Integer::parse_canonical(text(value, pointer)?, bounds, storage)
+        .map_err(|stop| RequestDefect::new(pointer, format!("{stop:?}")))
 }
 
 /// Transient corpus grammar tag. It carries no semantic value or identity;
@@ -1065,8 +1090,9 @@ fn node_text(
     pointer: &str,
     graph: &fsl_replay::WireGraph,
 ) -> Result<String, RequestDefect> {
-    node_key_to_text(&node(value, pointer, graph)?)
-        .map_err(|error| RequestDefect::new(pointer, error.to_string()))
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    node_key_to_text(&node(value, pointer, graph)?, bounds, storage)
+        .map_err(|stop| RequestDefect::new(pointer, format!("{stop:?}")))
 }
 
 /// An object of `members`. Each is owned until it is inside, so a refusal
@@ -1397,8 +1423,11 @@ fn witness_leaf(
         WitnessForm::Reference => {
             let type_node = node(&value["object_type"], pointer, graph)?;
             let path = Deep::new(
-                node_key_to_json(&type_node)
-                    .map_err(|error| RequestDefect::new(pointer, error.to_string()))?,
+                {
+                    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+                    node_key_to_json(&type_node, bounds, storage)
+                        .map_err(|stop| RequestDefect::new(pointer, format!("{stop:?}")))?
+                },
             );
             let original = path["path"]
                 .as_array()

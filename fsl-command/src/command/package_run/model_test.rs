@@ -99,6 +99,8 @@ pub(super) fn execute(
     work: Work,
     cancel: &filament_exact::Cancel,
 ) -> Result<RunResult> {
+    let bounds = filament_exact::Bounds::new(*budget.bounds().limits(), cancel.clone());
+    let storage = budget.storage().clone();
     let model = PackageModelInput::of_item_inputs_cancellable(
         bare,
         None,
@@ -124,36 +126,46 @@ pub(super) fn execute(
     );
     let identity = match &work.selection.clause {
         super::super::model_based_test::ClauseSelector::Identity(identity) => identity.clone(),
-        super::super::model_based_test::ClauseSelector::Name(name) => model
-            .state_clauses()
-            .iter()
-            .find(|clause| {
-                clause.name == *name && clause.identity.package() == bare.package().name()
-            })
-            .map(|clause| clause.identity.clone())
-            .or_else(|| {
-                bare.clause_names()
-                    .iter()
-                    .find(|row| row.name.as_ref() == name)
-                    .and_then(|row| bare.node_key(&row.declaration))
-            })
-            .or_else(|| {
-                bare.value_function(name)
-                    .and_then(|function| bare.node_key(&function.node))
-            })
-            .ok_or_else(|| super::super::model_based_test::refuse("clause", "unknown-member"))?,
-    };
-    let owner_node = std::iter::once(bare)
-        .chain(bare.dependency_views())
-        .find_map(|owner| {
-            owner
-                .package()
-                .resolved_graph()
-                .nodes
+        super::super::model_based_test::ClauseSelector::Name(name) => {
+            if let Some(identity) = model
+                .state_clauses()
                 .iter()
-                .find(|node| owner.node_key(&node.node_id).as_ref() == Some(&identity))
-                .map(|node| (owner, node))
-        });
+                .find(|clause| {
+                    clause.name == *name && clause.identity.package() == bare.package().name()
+                })
+                .map(|clause| clause.identity.clone())
+            {
+                identity
+            } else if let Some(row) = bare.clause_names().iter().find(|row| row.name.as_ref() == name) {
+                bare.node_key(&row.declaration, &bounds, &storage)
+                    .map_err(super::super::bare_stop)?
+                    .ok_or_else(|| super::super::model_based_test::refuse("clause", "unknown-member"))?
+            } else if let Some(function) = bare.value_function(name) {
+                bare.node_key(&function.node, &bounds, &storage)
+                    .map_err(super::super::bare_stop)?
+                    .ok_or_else(|| super::super::model_based_test::refuse("clause", "unknown-member"))?
+            } else {
+                return Err(super::super::model_based_test::refuse("clause", "unknown-member"));
+            }
+        }
+    };
+    let mut owner_node = None;
+    for owner in std::iter::once(bare).chain(bare.dependency_views()) {
+        for node in &owner.package().resolved_graph().nodes {
+            if owner
+                .node_key(&node.node_id, &bounds, &storage)
+                .map_err(super::super::bare_stop)?
+                .as_ref()
+                == Some(&identity)
+            {
+                owner_node = Some((owner, node));
+                break;
+            }
+        }
+        if owner_node.is_some() {
+            break;
+        }
+    }
     let (owner, node) = owner_node
         .ok_or_else(|| super::super::model_based_test::refuse("clause", "invalid-value"))?;
     let is_value = matches!(

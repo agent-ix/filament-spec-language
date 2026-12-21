@@ -152,20 +152,10 @@ pub(super) fn read_file(
 }
 
 fn package_failure(file: &str, error: fsl_package::PackageAdmissionRefusal) -> RunCause {
-    if let Some(fsl_package::PackageAdmissionReaderFailure::HostAllocationFailed(failure)) =
+    if let Some(fsl_package::PackageAdmissionReaderFailure::Stopped(stop)) =
         error.reader_failure.as_deref()
     {
-        return RunCause::AnalyzePackage {
-            code: fsl_foundation::Code::RuntimeInvariant,
-            cause: None,
-            pointer: None,
-            message: format!(
-                "host allocation failed while reading the package {}: requested {} bytes after {} bytes were admitted",
-                fsl_package::refusal_text::package_read_stage_text(failure.stage),
-                failure.requested,
-                failure.consumed
-            ),
-        };
+        return super::bare_stop(stop.clone());
     }
     if let Some(fsl_package::PackageAdmissionReaderFailure::CatalogUnavailable(catalog_error)) =
         error.reader_failure.as_deref()
@@ -205,7 +195,7 @@ fn identities(
                 fsl_package_base::NativeJoinFailure::from((**native).clone()),
             ),
             fsl_package::IdentityFileRefusal::Rows(rows) => {
-                Some(fsl_package_base::NativeJoinFailure::from(*rows))
+                Some(fsl_package_base::NativeJoinFailure::from(rows.clone()))
             }
             _ => None,
         };
@@ -490,7 +480,6 @@ pub(super) fn admit(
     let mut budget = limits
         .native_join_limits()
         .budget()
-        .with_read_storage_limit(u64::MAX);
     while !pending.is_empty() {
         let Some(identity) = ready.pop_first() else {
             return Err(refusal(
@@ -521,7 +510,12 @@ pub(super) fn admit(
         let identity_bytes = read_file(intake, directory, &identity_file, true)?;
         let equality_bytes = read_file(intake, directory, &equality_file, true)?;
         let identities = identities(&identity_bytes, read.package(), &mut budget, &identity_file)?;
-        let equality = fsl_package::ReadEqualityRows::read(&equality_bytes, read.package())
+        let equality = fsl_package::ReadEqualityRows::read(
+            &equality_bytes,
+            read.package(),
+            budget.bounds(),
+            budget.storage(),
+        )
             .map_err(|error| refusal(&equality_file, "refused-file", None, error))?;
         let artifact = fsl_package::DependencyArtifact::from_admission(
             read,
@@ -616,7 +610,12 @@ pub(super) fn admit(
     let equality = equality_bytes
         .as_deref()
         .map(|bytes| {
-            fsl_package::ReadEqualityRows::read(bytes, &package)
+            fsl_package::ReadEqualityRows::read(
+                bytes,
+                &package,
+                budget.bounds(),
+                budget.storage(),
+            )
                 .map_err(|error| refusal("equality.json", "refused-file", None, error))
         })
         .transpose()?;

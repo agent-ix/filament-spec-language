@@ -1695,7 +1695,9 @@ fn read_equality_file(
                 fsl_package::EqualityFileRefusal::Malformed { .. } => "Malformed",
                 fsl_package::EqualityFileRefusal::Format(_) => "Format",
                 fsl_package::EqualityFileRefusal::Unjoined { .. } => "Unjoined",
-                fsl_package::EqualityFileRefusal::Stopped(stop) => return intake.stop(*stop),
+                fsl_package::EqualityFileRefusal::Stopped(stop) => {
+                    return intake.stop(stop.clone());
+                }
             };
             RunCause::AnalyzePackage {
                 code: fsl_foundation::Code::InvalidPackage,
