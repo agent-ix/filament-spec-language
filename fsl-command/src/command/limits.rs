@@ -635,7 +635,8 @@ impl CommandLimits {
         for (setting, bound) in &self.stage {
             caller.set_bound(*setting, *bound);
         }
-        caller.value = filament_exact::ValueLimits::with_entries(caller.value, self.value_entries());
+        caller.value =
+            filament_exact::ValueLimits::with_entries(caller.value, self.value_entries());
     }
 
     fn resolved(&self) -> CallerLimits {

@@ -843,7 +843,12 @@ fn execute_clause(
             &mut budget,
         )
     } else {
-        fsl_eval::simulation::model::PackageModelInput::of(bare, packages, model_limits, &mut budget)
+        fsl_eval::simulation::model::PackageModelInput::of(
+            bare,
+            packages,
+            model_limits,
+            &mut budget,
+        )
     }
     .map_err(|refusal| not_read(refusal.to_string()))?;
     let native_join_budget = std::sync::Arc::new(std::sync::Mutex::new(budget));
@@ -929,7 +934,13 @@ fn execute_state(
     let StateSelection::Clause(selection) = &work.selection else {
         let result = frame::execute(bare, inputs, &mut budget, &work, cancel)?;
         let mut owner = output_owner(emit_output_bytes);
-        return output::clause_report(result, &work.run_selection, &mut owner, work.accounting, cancel);
+        return output::clause_report(
+            result,
+            &work.run_selection,
+            &mut owner,
+            work.accounting,
+            cancel,
+        );
     };
     let model = fsl_eval::simulation::model::PackageModelInput::of(
         bare,
@@ -966,7 +977,13 @@ fn execute_state(
         selection_not_read(&ctx, refusal)
     })?;
     let mut owner = output_owner(emit_output_bytes);
-    output::clause_report(*report, &work.run_selection, &mut owner, work.accounting, cancel)
+    output::clause_report(
+        *report,
+        &work.run_selection,
+        &mut owner,
+        work.accounting,
+        cancel,
+    )
 }
 
 /// FR-1039, FR-267 "Run identity wire": the binding of a clause run of `name`
@@ -1095,8 +1112,7 @@ fn prepare_lowering(
         work: Work::Lowering(Box::new(LoweringWork {
             lowering,
             snapshot: admitted.snapshot,
-            accounting: overrides
-                .accounting_over(fsl_replay_base::limits::default_value_limits()),
+            accounting: overrides.accounting_over(fsl_replay_base::limits::default_value_limits()),
             observation_limits: overrides.observation_limits().unwrap_or_default(),
         })),
         item_limits: super::overrides::item_limits(overrides),
@@ -2441,8 +2457,7 @@ pub(super) fn execute_value_invariants(
 mod reader_failure_tests {
     use super::{package_refusal, RunCause};
     use filament_contract_model::{
-        CatalogReadError, CheckedPackageIncomplete, CheckedPackageLimit,
-        CheckedPackageRefusalCause,
+        CatalogReadError, CheckedPackageIncomplete, CheckedPackageLimit, CheckedPackageRefusalCause,
     };
     use filament_exact::{CancelCause, LimitKind, Needed, PhysicalStop, Stop};
     use fsl_foundation::Code;

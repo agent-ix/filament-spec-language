@@ -222,17 +222,13 @@ fn run_document(
             cancel,
         );
         let exec = fsl_replay_spine::route::route_exec(&bounds);
-        let clauses = fsl_export::package_clauses(
-            &admitted.package,
-            exec.bounds(),
-            exec.builder(),
-        )
-        .map_err(|failure| match failure {
-            fsl_export::MapFailure::Export(error) => producer_error(error, &exec),
-            fsl_export::MapFailure::Stopped(stop) => {
-                super::stop_cause(stop, |stop| exec.stop_record(stop))
-            }
-        })?;
+        let clauses = fsl_export::package_clauses(&admitted.package, exec.bounds(), exec.builder())
+            .map_err(|failure| match failure {
+                fsl_export::MapFailure::Export(error) => producer_error(error, &exec),
+                fsl_export::MapFailure::Stopped(stop) => {
+                    super::stop_cause(stop, |stop| exec.stop_record(stop))
+                }
+            })?;
         let models = admitted
             .models
             .iter()
