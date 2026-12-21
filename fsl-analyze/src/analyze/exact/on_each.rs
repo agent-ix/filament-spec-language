@@ -30,13 +30,13 @@ use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, ObjectReference, Rational, RationalArithmetic};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_engine_kernel::instance_records::InstanceFold;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{
     ModelSimState, ModelSystem, PredicateReading, ScheduledIdentity, TransitionId, Unsteppable,
     WeightedStep,
 };
 use fsl_eval::simulation::TransitionSystem;
-use fsl_eval::context::EvalContext;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
     Combined, ExactProbBuildIssue, ExactProbabilityGraphError, ExactProbabilityValue,
@@ -48,8 +48,8 @@ use fsl_replay::{
 use ix_trace_rs::implements;
 
 use super::model_graph::poll;
-use crate::exact_probabilistic::ItemExec;
 use crate::engine_kernel::on_each_instancing::{instancing, not_simulated, OnEachInstances};
+use crate::exact_probabilistic::ItemExec;
 
 const PROFILE: &str = "filament.probability-objective/on-each-reachability/v1";
 
@@ -511,7 +511,11 @@ impl Arith<'_, '_> {
         Ok(value)
     }
 
-    fn ratio(&self, numerator: &Rational, denominator: &Rational) -> Result<Rational, ProbabilityDocumentError> {
+    fn ratio(
+        &self,
+        numerator: &Rational,
+        denominator: &Rational,
+    ) -> Result<Rational, ProbabilityDocumentError> {
         let value = self
             .exec
             .div(numerator, denominator)
@@ -525,7 +529,11 @@ impl Arith<'_, '_> {
         self.owned_copy(&value)
     }
 
-    fn compare(&self, left: &Rational, right: &Rational) -> Result<Ordering, ProbabilityDocumentError> {
+    fn compare(
+        &self,
+        left: &Rational,
+        right: &Rational,
+    ) -> Result<Ordering, ProbabilityDocumentError> {
         super::arithmetic::compare(self.exec, left, right).map_err(|fail| match fail {
             crate::exact_probabilistic::Fail::Stopped(record) => {
                 ProbabilityDocumentError::Stopped(record)
@@ -535,16 +543,16 @@ impl Arith<'_, '_> {
     }
 
     fn integer(&self, value: i64) -> Result<Rational, ProbabilityDocumentError> {
-        let value = super::arithmetic::from_integer(
-            self.exec,
-            &filament_exact::Integer::from(value),
-        )
-        .map_err(|fail| match fail {
-            crate::exact_probabilistic::Fail::Stopped(record) => {
-                ProbabilityDocumentError::Stopped(record)
-            }
-            crate::exact_probabilistic::Fail::Kernel(_) => ProbabilityDocumentError::Malformed,
-        })?;
+        let value =
+            super::arithmetic::from_integer(self.exec, &filament_exact::Integer::from(value))
+                .map_err(|fail| match fail {
+                    crate::exact_probabilistic::Fail::Stopped(record) => {
+                        ProbabilityDocumentError::Stopped(record)
+                    }
+                    crate::exact_probabilistic::Fail::Kernel(_) => {
+                        ProbabilityDocumentError::Malformed
+                    }
+                })?;
         self.owned_copy(&value)
     }
 
@@ -752,7 +760,14 @@ pub fn on_each_outcome(
         let context = exec.ctx();
         admit(system, claim, &context)?
     };
-    let found = roots(system, &subject, &instances, limits, cancel, &mut exec.ctx_mut())?;
+    let found = roots(
+        system,
+        &subject,
+        &instances,
+        limits,
+        cancel,
+        &mut exec.ctx_mut(),
+    )?;
     let mut arith = Arith {
         exec,
         cancel,
@@ -876,9 +891,7 @@ fn refutes(
     let one = arith.integer(1)?;
     let rest = arith.apply(RationalArithmetic::Subtract(&one, not_activated))?;
     let share = match bound {
-        Bound::AtLeast(threshold) => {
-            arith.apply(RationalArithmetic::Subtract(&one, threshold))?
-        }
+        Bound::AtLeast(threshold) => arith.apply(RationalArithmetic::Subtract(&one, threshold))?,
         Bound::AtMost(threshold) => arith.owned_copy(threshold)?,
     };
     let goal = arith.apply(RationalArithmetic::Multiply(&share, &rest))?;

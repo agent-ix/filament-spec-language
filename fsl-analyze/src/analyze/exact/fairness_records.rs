@@ -11,6 +11,7 @@
 //! identity and encoding step, and charges its storage per retained record.
 //! It does no round-based analysis.
 
+use crate::exact_probabilistic::ItemExec;
 use filament_canonical::{Encode, Sink, Writer};
 use filament_checked::model::probabilistic::Event;
 use filament_checked::model::probabilistic::ProbForm;
@@ -21,7 +22,6 @@ use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::UnaryTemporal;
 use filament_exact::{Identifier, NodeKey, NodePathIter};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
-use crate::exact_probabilistic::ItemExec;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
 use fsl_replay::{
@@ -284,9 +284,7 @@ struct Charges<'item, 'exec> {
 
 impl Charges<'_, '_> {
     fn poll(&mut self) -> Result<(), ProbabilityDocumentError> {
-        self.exec
-            .poll()
-            .map_err(ProbabilityDocumentError::Stopped)
+        self.exec.poll().map_err(ProbabilityDocumentError::Stopped)
     }
 
     fn reserve(&mut self, bytes: usize) -> Result<(), ProbabilityDocumentError> {
@@ -351,8 +349,8 @@ impl Charges<'_, '_> {
     /// storage.
     fn encoded(&mut self, value: &impl Encode) -> Result<Vec<u8>, ProbabilityDocumentError> {
         let bytes = self.limits.bytes;
-        super::keys::encode_charged(value, bytes, &mut self.admission).map_err(|error| {
-            match error {
+        super::keys::encode_charged(value, bytes, &mut self.admission).map_err(
+            |error| match error {
                 filament_canonical::Error::ReservationDenied { .. } => self.admission.denied(),
                 filament_canonical::Error::Limit(limit) => ProbabilityDocumentError::Limit {
                     limit: ProbabilityDocumentLimit::Bytes,
@@ -360,8 +358,8 @@ impl Charges<'_, '_> {
                     actual: limit.required,
                 },
                 _ => ProbabilityDocumentError::MalformedMember("objective"),
-            }
-        })
+            },
+        )
     }
 }
 

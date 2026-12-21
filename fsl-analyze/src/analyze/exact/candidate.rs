@@ -899,13 +899,14 @@ pub(super) fn build_product<'i>(
         ) {
             Ok(built) => built,
             Err(BudgetedProductError::Product(error)) => {
-                return stop(build_refusal(error, subject))
+                return stop(build_refusal(error, subject, exec))
             }
             Err(BudgetedProductError::Key(error)) => {
                 return stop(document_failure_at_claim(
                     key_refusal(&exec.ctx(), error),
                     subject,
                     claim,
+                    exec,
                 ));
             }
             Err(BudgetedProductError::Undefined(_)) => {
@@ -929,7 +930,7 @@ pub(super) fn build_product<'i>(
                 );
                 match result {
                     Ok(built) => built,
-                    Err(error) => return stop(build_refusal(error, subject)),
+                    Err(error) => return stop(build_refusal(error, subject, exec)),
                 }
             }
         }
@@ -941,7 +942,7 @@ pub(super) fn build_product<'i>(
             candidate::NativeProbabilityOperations,
         ) {
             Ok(built) => built,
-            Err(error) => return stop(build_refusal(error, subject)),
+            Err(error) => return stop(build_refusal(error, subject, exec)),
         }
     };
     Ok(built)
