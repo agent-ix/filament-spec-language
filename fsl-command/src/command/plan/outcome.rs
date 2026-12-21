@@ -255,6 +255,7 @@ fn step_value(step: &StepDisposition) -> Value {
 pub fn dispositions(
     outcome: fsl_analyze::plan::PlanOutcome,
     package: &str,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<Vec<StepDisposition>, Box<NativeRunResultError>> {
     let mut output_owner = outcome.output_admission;
     outcome
@@ -271,7 +272,7 @@ pub fn dispositions(
                 result: disposition
                     .result
                     .as_mut()
-                    .map(|result| result_value(result, package, &mut output_owner))
+                    .map(|result| result_value(result, package, &mut output_owner, route_ctx))
                     .transpose()?,
             })
         })
@@ -308,6 +309,7 @@ fn result_value(
     result: &mut PlanResult,
     package: &str,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<Value, Box<NativeRunResultError>> {
     Ok(match result {
         PlanResult::PackageRefused {
@@ -324,7 +326,7 @@ fn result_value(
                 .map_err(NativeRunResultError::from)?;
             let mut value = super::super::RunError::new(
                 fsl_replay::Operation::Analyze,
-                super::super::analyze::package_run_cause(*failure, package),
+                super::super::analyze::package_run_cause(*failure, package, route_ctx),
                 crate::Sources::default(),
             )
             .value()

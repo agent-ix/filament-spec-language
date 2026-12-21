@@ -418,6 +418,22 @@ pub(super) trait CandidateEvaluator {
     fn objective(&mut self, candidate: &ExactValue) -> Result<ExactValue, Halt>;
 }
 
+/// The domain values in ascending order.
+fn ascending<'a>(
+    domain: &IntegerInterval,
+    ctx: &'a RefCell<EvalContext<'_>>,
+) -> CandidateOrder<'a> {
+    integer_domain_order(domain, ctx, true)
+}
+
+/// The domain values in descending order.
+fn descending<'a>(
+    domain: &IntegerInterval,
+    ctx: &'a RefCell<EvalContext<'_>>,
+) -> CandidateOrder<'a> {
+    integer_domain_order(domain, ctx, false)
+}
+
 /// Visit `order` and evaluate each value once, stopping at the first value the
 /// caller's native checked-expression path accepts. `spent` is the work already
 /// consumed before the first candidate. Limits stop before the next candidate
@@ -425,60 +441,60 @@ pub(super) trait CandidateEvaluator {
 type Candidate = Result<(ExactValue, Option<Integer>), Halt>;
 type CandidateOrder<'a> = Box<dyn Iterator<Item = Candidate> + 'a>;
 
-/// The integer domain in either direction, copying and stepping each value
-/// through the same bounded route context used by candidate evaluation.
-fn integer_order<'a, 'b>(
-    domain: &'a IntegerInterval,
-    descending: bool,
-    ctx: &'a RefCell<EvalContext<'b>>,
+fn integer_domain_order<'a>(
+    domain: &IntegerInterval,
+    ctx: &'a RefCell<EvalContext<'_>>,
+    ascending: bool,
 ) -> CandidateOrder<'a> {
-    let mut next = None;
-    let mut first = true;
-    let mut done = false;
+    let (first, end) = {
+        let context = ctx.borrow();
+        let (first, end) = if ascending {
+            (domain.lower(), domain.upper())
+        } else {
+            (domain.upper(), domain.lower())
+        };
+        (
+            first
+                .checked_copy(context.bounds(), context.builder())
+                .map_err(|stop| halt(&context, stop, None)),
+            end.checked_copy(context.bounds(), context.builder())
+                .map_err(|stop| halt(&context, stop, None)),
+        )
+    };
+    let first = match first {
+        Ok(value) => value,
+        Err(error) => return Box::new(std::iter::once(Err(error))),
+    };
+    let end = match end {
+        Ok(value) => value,
+        Err(error) => return Box::new(std::iter::once(Err(error))),
+    };
+    let step = Integer::one();
+    let mut next = Some(first);
     Box::new(std::iter::from_fn(move || {
-        if done {
+        let value = next.take()?;
+        if (ascending && value > end) || (!ascending && value < end) {
             return None;
         }
-        let borrowed = ctx.borrow();
-        let value = if first {
-            first = false;
-            let endpoint = if descending { domain.upper() } else { domain.lower() };
-            match endpoint.checked_copy(borrowed.bounds(), borrowed.builder()) {
-                Ok(value) => value,
-                Err(stop) => {
-                    done = true;
-                    return Some(Err(halt(&borrowed, stop, None)));
-                }
-            }
-        } else {
-            let Some(value) = next.take() else {
-                done = true;
-                return None;
-            };
-            value
-        };
-        let terminal = if descending { domain.lower() } else { domain.upper() };
-        if value == *terminal {
-            done = true;
-        } else {
-            let operation = if descending {
-                filament_exact::IntegerArithmetic::Subtract(&value, &Integer::one())
-            } else {
-                filament_exact::IntegerArithmetic::Add(&value, &Integer::one())
-            };
-            match filament_exact::evaluate_integer_arithmetic(
-                operation,
-                None,
-                borrowed.bounds(),
-                borrowed.builder(),
-            ) {
-                filament_exact::Outcome::Completed(value) => next = Some(value),
-                filament_exact::Outcome::Stopped(stop) => {
-                    done = true;
-                    return Some(Err(halt(&borrowed, stop, None)));
-                }
-            }
+        if value == end {
+            return Some(Ok((ExactValue::Integer(value), None)));
         }
+        let context = ctx.borrow();
+        next = match filament_exact::evaluate_integer_arithmetic(
+            if ascending {
+                filament_exact::IntegerArithmetic::Add(&value, &step)
+            } else {
+                filament_exact::IntegerArithmetic::Subtract(&value, &step)
+            },
+            None,
+            context.bounds(),
+            context.builder(),
+        ) {
+            filament_exact::Outcome::Completed(next) => Some(next),
+            filament_exact::Outcome::Stopped(stop) => {
+                return Some(Err(halt(&context, stop, None)));
+            }
+        };
         Some(Ok((ExactValue::Integer(value), None)))
     }))
 }
@@ -638,9 +654,9 @@ impl<'a> ValueRun<'a, '_> {
                 Some(objective)
                     if objective.is_candidate && objective.direction == Direction::Maximize =>
                 {
-                    Ok(integer_order(interval, true, self.ctx))
+                    Ok(descending(interval, self.ctx))
                 }
-                _ => Ok(integer_order(interval, false, self.ctx)),
+                _ => Ok(ascending(interval, self.ctx)),
             };
         }
         if !matches!(self.domain, ValueType::Composite(_)) {
@@ -879,7 +895,7 @@ fn check_candidate(
 ) -> Result<Verdict, CheckCandidateStop> {
     let defined = |evaluated: Result<filament_exact::Value, Halt>| match evaluated {
         Ok(value) => Ok(Ok(value)),
-        Err(error @ Halt::Stop(_)) => Err(error),
+        Err(Halt::Stop(cause)) => Err(cause),
         Err(Halt::Refuse(refusal)) => Ok(Err(refusal)),
     };
     let block = defined(checker.block(candidate)).map_err(CheckCandidateStop::Search)?;
@@ -1288,7 +1304,7 @@ pub(super) fn run_bytes(
             ctx.bounds(),
             ctx.builder(),
         )
-        .map_err(|error| match error {
+        .map_err(|failure| match failure {
             fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
                 super::ctx_stop(&ctx, stop)
             }
@@ -1345,8 +1361,6 @@ pub(super) fn run_bytes(
         overrides,
     )?
     .value;
-    let value_bounds = fsl_replay_spine::route::route_bounds(value, settle.cancel);
-    let ctx = route_ctx(&value_bounds);
     if checked.slot_names().len() != 1 {
         return Err(refused(
             "/request/synthesis/declaration",
@@ -1430,11 +1444,9 @@ impl SourceEvaluator<'_, '_> {
         body: &filament_checked::CheckedBody,
         candidate: &ExactValue,
     ) -> Result<ExactValue, Halt> {
-        let context = self.ctx.borrow();
         let candidate = candidate
-            .checked_copy(context.bounds(), context.builder())
-            .map_err(|stop| halt(&context, stop, None))?;
-        drop(context);
+            .checked_copy(self.ctx.borrow().bounds(), self.ctx.borrow().builder())
+            .map_err(|stop| halt(&self.ctx.borrow(), stop, None))?;
         let evaluation = fsl_eval::value::evaluate_protocol_slot(
             self.package,
             body,
@@ -1560,8 +1572,6 @@ fn run_package_synthesis(
         overrides,
     )?
     .value;
-    let value_bounds = fsl_replay_spine::route::route_bounds(value, cancel);
-    let ctx = route_ctx(&value_bounds);
     let (world, projected) = read_value_synthesis(&bare, &claim.declaration, &ctx)?;
     let (check_world, check_projected) = read_value_synthesis(&bare, &claim.declaration, &ctx)?;
     let package_name = admitted.package.name().to_owned();
@@ -1619,24 +1629,22 @@ fn read_value_synthesis(
 )> {
     let projected = bare
         .project_value_synthesis(declaration, ctx.bounds(), ctx.builder())
-        .map_err(|failure| bare_selection_failure(failure, ctx, "/request/synthesis"))?;
-    let world = bare
-        .world(ctx.bounds(), ctx.builder())
-        .map_err(|failure| bare_selection_failure(failure, ctx, "/request/synthesis"))?;
-    Ok((world, projected))
-}
-
-fn bare_selection_failure(
-    failure: fsl_package::BareSelectionFailure,
-    ctx: &EvalContext<'_>,
-    pointer: &str,
-) -> super::RunCause {
-    match failure {
-        fsl_package::BareSelectionFailure::Slot(fsl_package::SlotSelectionFailure::Stopped(stop)) => {
-            super::ctx_stop(ctx, stop)
+        .map_err(|failure| {
+            if let Some(stop) = failure.stop() {
+                return super::ctx_stop(ctx, stop.clone());
+            }
+            refused(
+                "/request/synthesis",
+                format!("checked synthesis read: {failure:?}"),
+            )
+        })?;
+    let world = bare.world(ctx.bounds(), ctx.builder()).map_err(|failure| {
+        if let Some(stop) = failure.stop() {
+            return super::ctx_stop(ctx, stop.clone());
         }
-        failure => refused(pointer, format!("checked package selection: {failure:?}")),
-    }
+        refused("/request/synthesis", format!("package world: {failure:?}"))
+    })?;
+    Ok((world, projected))
 }
 
 /// The package route's evaluations over the admitted package's world.
@@ -1653,16 +1661,14 @@ impl PackageEvaluator<'_, '_> {
         candidate: &ExactValue,
     ) -> Result<ExactValue, Halt> {
         let slot = self.projected.candidate_slot();
-        let context = self.ctx.borrow();
-        let candidate = candidate
-            .checked_copy(context.bounds(), context.builder())
-            .map_err(|stop| halt(&context, stop, None))?;
-        drop(context);
-        let frame_slots = expression.frame_slots().max(slot.saturating_add(1));
         let mut frame = std::iter::repeat_with(|| None)
-            .take(frame_slots)
+            .take(expression.frame_slots().max(slot.saturating_add(1)))
             .collect::<Vec<_>>();
-        frame[slot] = Some(candidate);
+        frame[slot] = Some(
+            candidate
+                .checked_copy(self.ctx.borrow().bounds(), self.ctx.borrow().builder())
+                .map_err(|stop| halt(&self.ctx.borrow(), stop, None))?,
+        );
         let evaluation = fsl_eval::bare::evaluate_bare_expression(
             self.world,
             expression,

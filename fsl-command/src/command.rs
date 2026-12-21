@@ -7590,7 +7590,7 @@ fn execute_lowering(
             let mut output_owner = package_run::output_owner(emit_output_bytes);
             return output::clause_report(
                 report,
-                &selection,
+                &request.selection,
                 &mut output_owner,
                 accounting,
                 cancel,
