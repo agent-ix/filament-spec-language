@@ -83,7 +83,8 @@ pub(crate) fn outcome_view<'a>(
     if occurrence_keys.len() != document.diagnostics().len() {
         return Err(StageFailure::Refused(InspectCause::IncompatibleSelection {
             selector: String::from("outcome"),
-        }));
+        })
+        .into());
     }
     let mut projected = Vec::with_capacity(occurrence_keys.len());
     for (index, (diagnostic, occurrence_key)) in document
@@ -108,6 +109,7 @@ pub(crate) fn outcome_view<'a>(
                         StageFailure::Refused(InspectCause::SourceCorrespondence {
                             selector: String::from("outcome region"),
                         })
+                        .into()
                     })?,
                 ]
             }
