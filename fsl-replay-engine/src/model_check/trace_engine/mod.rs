@@ -348,6 +348,18 @@ pub fn behaviour_valuations(
                     refusal @ fsl_eval::temporal::TemporalRefusal::PopulationRefused { .. },
                 ),
             ) => return Err(ReplayRefusal::ObservedTemporalRefusal(refusal)),
+            fsl_eval::simulation::model::BehavioursEnd::Broken(
+                fsl_eval::temporal::ValuationStop::Refused(
+                    fsl_eval::temporal::TemporalRefusal::NativeConstruction(outcome),
+                ),
+            ) => match *outcome {
+                fsl_eval::simulation::model::ClauseOutcome::KernelStopped(stop) => {
+                    return Err(fsl_replay_certificate_check::model_check::replay::stop_refusal(
+                        ctx, stop,
+                    ));
+                }
+                _ => return Err(fault("behaviour-valuation-reads-every-atom-and-activation")),
+            },
             fsl_eval::simulation::model::BehavioursEnd::Broken(_) => {
                 return Err(fault("behaviour-valuation-reads-every-atom-and-activation"))
             }
