@@ -186,12 +186,22 @@ pub fn retain_complete_plan_actions(
     let one = rational_of(ctx, &Integer::one(), &Integer::one())?;
     let mut retained = 0;
     for index in 0..actions.len() {
+        ctx.bounds().poll()?;
         let action = &mut actions[index];
         admit_occurrences(ctx.bounds(), u64::try_from(action.draws.len())?)?;
-        action.draws.retain(|draw| !draw.probability.is_zero());
+        let mut retained_draws = 0;
+        for draw_index in 0..action.draws.len() {
+            ctx.bounds().poll()?;
+            if !action.draws[draw_index].probability.is_zero() {
+                action.draws.swap(draw_index, retained_draws);
+                retained_draws += 1;
+            }
+        }
+        action.draws.truncate(retained_draws);
         let mut whole = true;
         let mut total = rational_zero(ctx)?;
         for draw in &action.draws {
+            ctx.bounds().poll()?;
             if draw.successors.is_empty() {
                 whole = false;
                 break;

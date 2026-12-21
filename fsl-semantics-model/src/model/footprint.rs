@@ -308,7 +308,10 @@ impl<'a> FootprintAdmission<'a> {
         output
             .try_reserve_exact(value.len())
             .map_err(|_| allocation(value.len()))?;
-        output.push_str(value);
+        for character in value.chars() {
+            self.work(1)?;
+            output.push(character);
+        }
         Ok(output)
     }
 

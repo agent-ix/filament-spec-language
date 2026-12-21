@@ -230,54 +230,92 @@ pub fn runtime_value_path_cmp(
         InvocationBinding, InvocationIdentity, ValuePathStep, ValuePathSubject,
     };
 
-    fn text_pair(left: &str, right: &str) -> Ordering {
-        left.cmp(right)
+    fn text_pair(
+        left: &str,
+        right: &str,
+        bounds: &Bounds,
+    ) -> Result<Ordering, RuntimeValuePathCompareFailure> {
+        for (index, (left_byte, right_byte)) in left.bytes().zip(right.bytes()).enumerate() {
+            if index % 64 == 0 {
+                bounds
+                    .poll()
+                    .map_err(RuntimeValuePathCompareFailure::Stopped)?;
+            }
+            let order = left_byte.cmp(&right_byte);
+            if order != Ordering::Equal {
+                return Ok(order);
+            }
+        }
+        Ok(left.len().cmp(&right.len()))
     }
     fn observation(
         left: &filament_semantic_value::value_path::ObservationIdentity,
         right: &filament_semantic_value::value_path::ObservationIdentity,
-    ) -> Ordering {
-        (&left.authority, &left.identity).cmp(&(&right.authority, &right.identity))
+        bounds: &Bounds,
+    ) -> Result<Ordering, RuntimeValuePathCompareFailure> {
+        let order = text_pair(&left.authority, &right.authority, bounds)?;
+        if order != Ordering::Equal {
+            return Ok(order);
+        }
+        text_pair(&left.identity, &right.identity, bounds)
     }
-    fn invocation(left: &InvocationIdentity, right: &InvocationIdentity) -> Ordering {
+    fn invocation(
+        left: &InvocationIdentity,
+        right: &InvocationIdentity,
+        bounds: &Bounds,
+    ) -> Result<Ordering, RuntimeValuePathCompareFailure> {
         match (left, right) {
             (InvocationIdentity::Observation(left), InvocationIdentity::Observation(right)) => {
-                observation(left, right)
+                observation(left, right, bounds)
             }
-            (InvocationIdentity::Document(left), InvocationIdentity::Document(right)) => (
-                &left.authority,
-                &left.identity,
-                &left.revision_namespace,
-                &left.revision,
-            )
-                .cmp(&(
-                    &right.authority,
-                    &right.identity,
-                    &right.revision_namespace,
-                    &right.revision,
-                )),
-            (InvocationIdentity::Observation(_), InvocationIdentity::Document(_)) => Ordering::Less,
+            (InvocationIdentity::Document(left), InvocationIdentity::Document(right)) => {
+                for (left, right) in [
+                    (&left.authority, &right.authority),
+                    (&left.identity, &right.identity),
+                    (&left.revision_namespace, &right.revision_namespace),
+                    (&left.revision, &right.revision),
+                ] {
+                    let order = text_pair(left, right, bounds)?;
+                    if order != Ordering::Equal {
+                        return Ok(order);
+                    }
+                }
+                Ok(Ordering::Equal)
+            }
+            (InvocationIdentity::Observation(_), InvocationIdentity::Document(_)) => {
+                Ok(Ordering::Less)
+            }
             (InvocationIdentity::Document(_), InvocationIdentity::Observation(_)) => {
-                Ordering::Greater
+                Ok(Ordering::Greater)
             }
         }
     }
-    fn binding(left: &InvocationBinding, right: &InvocationBinding) -> Ordering {
+    fn binding(
+        left: &InvocationBinding,
+        right: &InvocationBinding,
+        bounds: &Bounds,
+    ) -> Result<Ordering, RuntimeValuePathCompareFailure> {
         match (left, right) {
             (InvocationBinding::Parameter(left), InvocationBinding::Parameter(right)) => {
-                text_pair(left, right)
+                text_pair(left, right, bounds)
             }
             (InvocationBinding::Result, InvocationBinding::Result)
-            | (InvocationBinding::Receiver, InvocationBinding::Receiver) => Ordering::Equal,
-            (InvocationBinding::Parameter(_), _) => Ordering::Less,
-            (_, InvocationBinding::Parameter(_)) => Ordering::Greater,
-            (InvocationBinding::Result, InvocationBinding::Receiver) => Ordering::Less,
-            (InvocationBinding::Receiver, InvocationBinding::Result) => Ordering::Greater,
+            | (InvocationBinding::Receiver, InvocationBinding::Receiver) => Ok(Ordering::Equal),
+            (InvocationBinding::Parameter(_), _) => Ok(Ordering::Less),
+            (_, InvocationBinding::Parameter(_)) => Ok(Ordering::Greater),
+            (InvocationBinding::Result, InvocationBinding::Receiver) => Ok(Ordering::Less),
+            (InvocationBinding::Receiver, InvocationBinding::Result) => Ok(Ordering::Greater),
         }
     }
-    fn subject(left: &ValuePathSubject, right: &ValuePathSubject) -> Ordering {
+    fn subject(
+        left: &ValuePathSubject,
+        right: &ValuePathSubject,
+        bounds: &Bounds,
+    ) -> Result<Ordering, RuntimeValuePathCompareFailure> {
         match (left, right) {
-            (ValuePathSubject::Object(left), ValuePathSubject::Object(right)) => left.cmp(right),
+            (ValuePathSubject::Object(left), ValuePathSubject::Object(right)) => {
+                Ok(left.cmp(right))
+            }
             (
                 ValuePathSubject::Invocation {
                     invocation: left_invocation,
@@ -287,18 +325,24 @@ pub fn runtime_value_path_cmp(
                     invocation: right_invocation,
                     binding: right_binding,
                 },
-            ) => invocation(left_invocation, right_invocation)
-                .then_with(|| binding(left_binding, right_binding)),
-            (ValuePathSubject::Population(left), ValuePathSubject::Population(right)) => {
-                left.cmp(right)
+            ) => {
+                let order = invocation(left_invocation, right_invocation, bounds)?;
+                if order != Ordering::Equal {
+                    Ok(order)
+                } else {
+                    binding(left_binding, right_binding, bounds)
+                }
             }
-            (ValuePathSubject::Built(left), ValuePathSubject::Built(right)) => left.cmp(right),
-            (ValuePathSubject::Object(_), _) => Ordering::Less,
-            (_, ValuePathSubject::Object(_)) => Ordering::Greater,
-            (ValuePathSubject::Invocation { .. }, _) => Ordering::Less,
-            (_, ValuePathSubject::Invocation { .. }) => Ordering::Greater,
-            (ValuePathSubject::Population(_), _) => Ordering::Less,
-            (_, ValuePathSubject::Population(_)) => Ordering::Greater,
+            (ValuePathSubject::Population(left), ValuePathSubject::Population(right)) => {
+                Ok(left.cmp(right))
+            }
+            (ValuePathSubject::Built(left), ValuePathSubject::Built(right)) => Ok(left.cmp(right)),
+            (ValuePathSubject::Object(_), _) => Ok(Ordering::Less),
+            (_, ValuePathSubject::Object(_)) => Ok(Ordering::Greater),
+            (ValuePathSubject::Invocation { .. }, _) => Ok(Ordering::Less),
+            (_, ValuePathSubject::Invocation { .. }) => Ok(Ordering::Greater),
+            (ValuePathSubject::Population(_), _) => Ok(Ordering::Less),
+            (_, ValuePathSubject::Population(_)) => Ok(Ordering::Greater),
         }
     }
     fn step_rank(step: &ValuePathStep) -> u8 {
@@ -312,9 +356,12 @@ pub fn runtime_value_path_cmp(
         }
     }
 
-    let root_order = (&left.observation.authority, &left.observation.identity)
-        .cmp(&(&right.observation.authority, &right.observation.identity))
-        .then_with(|| subject(&left.subject, &right.subject));
+    let root_order = observation(&left.observation, &right.observation, bounds)?;
+    let root_order = if root_order == Ordering::Equal {
+        subject(&left.subject, &right.subject, bounds)?
+    } else {
+        root_order
+    };
     if root_order != Ordering::Equal {
         return Ok(root_order);
     }
@@ -326,7 +373,9 @@ pub fn runtime_value_path_cmp(
         }
         let order = match (left_step, right_step) {
             (ValuePathStep::Field(left), ValuePathStep::Field(right))
-            | (ValuePathStep::Member(left), ValuePathStep::Member(right)) => left.cmp(right),
+            | (ValuePathStep::Member(left), ValuePathStep::Member(right)) => {
+                text_pair(left, right, bounds)?
+            }
             (ValuePathStep::OptionValue, ValuePathStep::OptionValue) => Ordering::Equal,
             (ValuePathStep::Index(left), ValuePathStep::Index(right)) => left.cmp(right),
             (ValuePathStep::Reference(left), ValuePathStep::Reference(right)) => left.cmp(right),

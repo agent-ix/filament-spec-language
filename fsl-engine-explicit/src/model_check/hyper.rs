@@ -474,7 +474,11 @@ fn check_hyper_inner(
         used_reductions,
         request: &request,
         systems,
-        group: copy_symmetry(copy),
+        group: copy_symmetry(copy, ctx.bounds()).map_err(|stop| {
+            ModelCheckRefusal::KeyConstruction(
+                fsl_eval::simulation::model::ModelKeyError::Stopped(stop),
+            )
+        })?,
         keys,
         admitted,
         symmetric,
