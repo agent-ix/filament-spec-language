@@ -1482,17 +1482,30 @@ fn a_timed_witness_with_another_binding_is_refused() {
         source.replay_witness(&witness.item, witness, &limits, root.bounds().cancel())
     };
     let record = settle_witness_tampered(&world, "Max", |witness| {
-        let replayed = from_source(witness);
-        let Ok(ProbabilityWitnessReplay::Reproduced(token)) = replayed else {
-            panic!("the produced witness reproduces: {replayed:?}");
+        let token = match from_source(witness) {
+            Ok(ProbabilityWitnessReplay::Reproduced(token)) => token,
+            Err(fsl_replay::ProbabilityWitnessError::Stopped(stop)) => {
+                std::panic::panic_any(stop)
+            }
+            Err(fsl_replay::ProbabilityWitnessError::Kernel(stop)) => {
+                std::panic::panic_any(stop)
+            }
+            Err(error) => std::panic::panic_any(error),
+            Ok(other) => panic!("the produced witness reproduces: {other:?}"),
         };
         assert_eq!(token.mass().expect("replayed path-set mass"), &ratio(1, 1));
         let refused = |name, altered: &fsl_replay::ProbabilisticCounterexample| {
-            let replayed = from_source(altered);
-            assert!(
-                matches!(replayed, Err(ProbabilityWitnessError::Refused)),
-                "{name}: {replayed:?}"
-            );
+            match from_source(altered) {
+                Err(ProbabilityWitnessError::Refused) => {}
+                Err(ProbabilityWitnessError::Stopped(stop)) => {
+                    std::panic::panic_any(stop)
+                }
+                Err(ProbabilityWitnessError::Kernel(stop)) => {
+                    std::panic::panic_any(stop)
+                }
+                Err(error) => std::panic::panic_any(error),
+                Ok(other) => panic!("{name}: {other:?}"),
+            }
         };
         let bound = witness.binding.take().expect("the claim binds `c`");
         assert_eq!(bound.object().as_str(), "c");

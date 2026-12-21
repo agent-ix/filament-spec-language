@@ -2884,9 +2884,7 @@ fn fr852_gap_analyze(_name: &str, source: &str, items: Value) -> Fr852GapRun {
                 record
                     .outcome_item(package, &exec, &mut output_admission)
                     .expect("the analyzed claim writes an outcome")
-                    .unwrap_or_else(|error| {
-                        panic!("the outcome carries FR-286 and FR-393 evidence: {error}; {facts:?}")
-                    })
+                    .unwrap_or_else(std::panic::panic_any)
             };
             (
                 serde_json::to_value(outcome).expect("the outcome serializes"),

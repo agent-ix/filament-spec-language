@@ -63,7 +63,7 @@ fn polling(guarded: bool, invariant: bool) -> Refining {
 /// Both halves of `world`'s one refinement.
 fn check(world: &Refining) -> TimedRefinementOutcome<serde_json::Value> {
     check_timed_refinement(safety_request(world), &mut TestRoot::new().exec())
-        .expect("EN-6 takes the refinement")
+        .unwrap_or_else(std::panic::panic_any)
 }
 
 /// FR-430-AC-5: without the time invariant, the `poll` loop at
@@ -1405,7 +1405,7 @@ fn the_exact_loop_search_stops_at_its_budget_and_never_holds() {
             let mut request = safety_request(&world);
             request.limits.max_symbolic_transitions = admitted + spare;
             let outcome = check_timed_refinement(request, &mut TestRoot::new().exec())
-                .expect("EN-6 takes the refinement");
+                .unwrap_or_else(std::panic::panic_any);
             match outcome.liveness {
                 Some(TimedLivenessHalf::Checked(TimedLivenessOutcome::Stopped {
                     stats, ..

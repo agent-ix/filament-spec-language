@@ -154,9 +154,32 @@ fn build_with_limits(
     )
 }
 
+fn product_or_stop(result: Result<ProbBuild, ProductRefusal>, context: &str) -> ProbProduct {
+    match result {
+        Ok(ProbBuild::Built(product)) => product,
+        Err(ProductRefusal::Expansion(expansion)) => match expansion.kernel {
+            Some(stop) => std::panic::panic_any(*stop),
+            None => panic!("{context}: expansion stopped without a kernel stop"),
+        },
+        Err(ProductRefusal::NotMarkov(cause)) => panic!(
+            "{context}: NotMarkov at {:?} draw {:?} random {:?} yielded {} post states",
+            cause.transition, cause.drawn_transition, cause.random, cause.post_states,
+        ),
+        Err(error) => std::panic::panic_any(error),
+        Ok(other) => panic!("{context}: expected a product, got {other:?}"),
+    }
+}
+
 fn assert_construction_limit(result: Result<ProbBuild, ProductRefusal>, setting: &str, bound: u64) {
-    let Err(ProductRefusal::Stopped(ProductStop::Limit { limit, value })) = result else {
-        panic!("expected {setting}={bound}, got {result:?}");
+    let (limit, value) = match result {
+        Err(ProductRefusal::Stopped(ProductStop::Limit { limit, value })) => (limit, value),
+        Err(ProductRefusal::Stopped(stop)) => std::panic::panic_any(stop),
+        Err(ProductRefusal::Expansion(expansion)) => match expansion.kernel {
+            Some(stop) => std::panic::panic_any(*stop),
+            None => panic!("expected {setting}={bound}, got a non-kernel expansion stop"),
+        },
+        Err(error) => std::panic::panic_any(error),
+        Ok(other) => panic!("expected {setting}={bound}, got {other:?}"),
     };
     assert_eq!(limit.setting(), setting);
     assert_eq!(value, bound);
@@ -244,8 +267,10 @@ fn digital_full_state_capacity_reuses_existing_keys_before_denying_new_keys() {
     limits.model.limits.max_states = 1;
     limits.model.limits.max_transitions = 2;
     reset_product_construction_counts();
-    let built = build_with_limits(&existing, "Reach", limits);
-    assert!(matches!(built, Ok(ProbBuild::Built(_))), "{built:?}");
+    let _built = product_or_stop(
+        build_with_limits(&existing, "Reach", limits),
+        "existing keys reuse the root key",
+    );
     let observed = product_construction_counts();
     assert_eq!(observed.edges, 2, "both identities reuse the root key");
     reset_product_construction_counts();
@@ -275,10 +300,10 @@ fn digital_pending_duplicate_keys_share_one_state_slot() {
     limits.model.limits.max_states = 2;
     limits.model.limits.max_transitions = 2;
     reset_product_construction_counts();
-    let built = build_with_limits(&world, "Reach", limits);
-    let Ok(ProbBuild::Built(built)) = built else {
-        panic!("two pending edges share their new target slot: {built:?}");
-    };
+    let built = product_or_stop(
+        build_with_limits(&world, "Reach", limits),
+        "two pending edges share their new target slot",
+    );
     assert_eq!(built.states.len(), 2);
     assert_eq!(built.edges.len(), 2);
     assert_eq!(built.edges[0].to, built.edges[1].to);
@@ -329,10 +354,10 @@ fn digital_race_merges_repeated_outcomes_at_full_edge_and_state_capacity() {
     limits.model.limits.max_states = 2;
     limits.model.limits.max_transitions = 1;
     reset_product_construction_counts();
-    let built = build_with_limits(&world, "Under", limits);
-    let Ok(ProbBuild::Built(built)) = built else {
-        panic!("both random draws reuse one admitted race edge: {built:?}");
-    };
+    let built = product_or_stop(
+        build_with_limits(&world, "Under", limits),
+        "both random draws reuse one admitted race edge",
+    );
     assert_eq!(built.states.len(), 2);
     assert_eq!(built.edges.len(), 1);
     assert_eq!(built.edges[0].probability.as_ref(), &ratio(1, 1));
@@ -351,10 +376,10 @@ fn digital_boundary_equal_capacity_completes() {
     let mut limits = ExactProbLimits::default();
     limits.model.limits.max_states = baseline.states.len();
     limits.model.limits.max_transitions = baseline.edges.len();
-    let result = build_with_limits(&world, "Deadline", limits);
-    let Ok(ProbBuild::Built(built)) = result else {
-        panic!("the exact product fits its boundary: {result:?}");
-    };
+    let built = product_or_stop(
+        build_with_limits(&world, "Deadline", limits),
+        "the exact product fits its boundary",
+    );
     assert_eq!(built.states.len(), baseline.states.len());
     assert_eq!(built.edges.len(), baseline.edges.len());
     assert_eq!(
@@ -364,10 +389,7 @@ fn digital_boundary_equal_capacity_completes() {
 }
 
 fn product(world: &World, claim: &str) -> ProbProduct {
-    match build(world, claim) {
-        Ok(ProbBuild::Built(product)) => product,
-        other => panic!("{claim}: expected a product, got {other:?}"),
-    }
+    product_or_stop(build(world, claim), claim)
 }
 
 fn refusal(world: &World, claim: &str) -> ProductRefusal {
@@ -377,7 +399,7 @@ fn refusal(world: &World, claim: &str) -> ProductRefusal {
 fn initial_value(product: &ProbProduct, bound: Bound) -> Rational {
     let limits = ExactProbLimits::default();
     let result = decide_bounded_event(product, &bound, &limits, &item_exec(&limits))
-        .expect("the digital product is acyclic");
+        .unwrap_or_else(std::panic::panic_any);
     let FhResult::Exact { values, .. } = result else {
         panic!("exact values: {result:?}");
     };
@@ -479,7 +501,7 @@ fn assert_each_timed_form_settles_for_its_claim(first: &str, second: &str) {
         assert_eq!(claims.len(), 1);
         let claim = claims[0];
         let exec = item_exec(&ExactProbLimits::default());
-        let built = build_product(
+        let built = product_or_stop(build_product(
             ProductRequest {
                 subject: ModelSubject {
                     simulation: world.request(),
@@ -491,11 +513,7 @@ fn assert_each_timed_form_settles_for_its_claim(first: &str, second: &str) {
             &exec,
             exec.cancel(),
             crate::prob_world::native_operations::NativeProbabilityOperations,
-        );
-        assert!(
-            matches!(built, Ok(ProbBuild::Built(_))),
-            "the timed form builds a product: {built:?}"
-        );
+        ), "the timed form builds a product");
         let identity = claim
             .claim()
             .occurrence()
@@ -696,12 +714,12 @@ fn not_markov_evidence_uses_the_actual_filtered_digital_posts() {
     let [initial] = <[_; 1]>::try_from(
         system
             .try_initial(&mut crate::route::TestRoot::new().exec())
-            .expect("the fixture native initial domain constructs"),
+            .unwrap_or_else(std::panic::panic_any),
     )
     .expect("one initial model state");
     let actions = system
         .actions(&initial, &mut crate::route::TestRoot::new().exec())
-        .expect("expands")
+        .unwrap_or_else(std::panic::panic_any)
         .expect("decided");
     let draw = actions
         .iter()
@@ -1084,7 +1102,7 @@ fn reach_and_expected_reward_label_the_digital_product() {
                     &item_exec(&limits),
                 )
             }
-            .expect("the labelled product is solved");
+            .unwrap_or_else(std::panic::panic_any);
             let expected = if name == "Reach" {
                 ratio(1, 1)
             } else {
@@ -1143,7 +1161,7 @@ fn an_until_deadline_has_the_same_extrema() {
 #[test]
 fn a_bounded_state_where_nothing_races_is_a_time_lock() {
     let world = one_workload("delay M::Call::send ~ discrete { 5 ms: 1 };\n");
-    assert!(matches!(build(&world, "Under"), Ok(ProbBuild::Built(_))));
+    let _ = product(&world, "Under");
 }
 
 /// FR-204-AC-1 (TC-639 step 1): the clocks span the AC's ranges, `x` from 0
@@ -1472,7 +1490,8 @@ fn exact_initial(product: &ProbProduct, bound: Bound) -> Option<Rational> {
         Ok(FhResult::Exact { values, .. }) => {
             Some(values[product.initial[0].2.index()].as_ref().fixture_copy())
         }
-        _ => None,
+        Err(error) => std::panic::panic_any(error),
+        Ok(_) => None,
     }
 }
 
@@ -1646,12 +1665,12 @@ fn free_delay_refusal_names_product_key_and_transition() {
     let [initial] = <[_; 1]>::try_from(
         system
             .try_initial(&mut crate::route::TestRoot::new().exec())
-            .expect("the initial states construct"),
+            .unwrap_or_else(std::panic::panic_any),
     )
     .expect("one initial state");
     let actions = system
         .actions(&initial, &mut crate::route::TestRoot::new().exec())
-        .expect("expands")
+        .unwrap_or_else(std::panic::panic_any)
         .expect("decided");
     assert!(actions
         .iter()
@@ -2778,16 +2797,7 @@ fn no_over_population_predicate_is_admitted() {
 fn over_claim_builds_one_root_per_population_instance() {
     let claim = pair_bound_claim("OneNode", ">= 0.45");
     let world = pair_population(&claim);
-    let built = build(&world, "OneNode");
-    let Ok(ProbBuild::Built(product)) = built else {
-        if let Err(ProductRefusal::NotMarkov(cause)) = &built {
-            panic!(
-                "NotMarkov at {:?} draw {:?} random {:?} yielded {} post states",
-                cause.transition, cause.drawn_transition, cause.random, cause.post_states,
-            );
-        }
-        panic!("expected a product, got a refusal");
-    };
+    let product = product_or_stop(build(&world, "OneNode"), "one root per population instance");
     assert_eq!(product.initial.len(), 2);
     assert_ne!(product.initial[0].2, product.initial[1].2);
 }
@@ -2806,10 +2816,10 @@ fn operation_weight_is_shared_among_tied_identities() {
         .actions(
             &system
                 .initial_states(&crate::route::TestRoot::new().exec())
-                .expect("the fixture native initial domain constructs")[0],
+                .unwrap_or_else(std::panic::panic_any)[0],
             &mut TestRoot::new().exec(),
         )
-        .expect("the single-object Pair initial state expands")
+        .unwrap_or_else(std::panic::panic_any)
         .expect("the single-object Pair initial state is decided");
     assert_eq!(enabled.len(), 3);
     let built = product(&world, "AtLeast");
@@ -2868,10 +2878,10 @@ fn pair_population_weight_is_shared_across_all_binding_roots() {
         .actions(
             &system
                 .initial_states(&crate::route::TestRoot::new().exec())
-                .expect("the fixture native initial domain constructs")[0],
+                .unwrap_or_else(std::panic::panic_any)[0],
             &mut TestRoot::new().exec(),
         )
-        .expect("the Pair initial state expands")
+        .unwrap_or_else(std::panic::panic_any)
         .expect("the Pair initial state is decided");
     let mut enabled_identities: Vec<(String, String)> = enabled
         .iter()
@@ -3450,7 +3460,7 @@ fn a_deep_window_residual_is_keyed_by_the_builder_on_a_small_stack() {
                         item.cancel(),
                         crate::prob_world::native_operations::NativeProbabilityOperations,
                     )
-                    .expect("the probe builds")
+                    .unwrap_or_else(std::panic::panic_any)
                 })
                 .expect("the thread starts")
                 .join()

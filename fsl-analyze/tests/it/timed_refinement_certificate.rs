@@ -85,7 +85,7 @@ fn check(world: &Refining, certificate: &Certificate) -> Checked {
 }
 
 fn verdict(world: &Refining, certificate: &Certificate) -> ZoneCertificateVerdict {
-    check(world, certificate).expect("the check runs")
+    check(world, certificate).unwrap_or_else(std::panic::panic_any)
 }
 
 fn rejected(rule: CertificateRule, at: CertificateLocus) -> ZoneCertificateVerdict {

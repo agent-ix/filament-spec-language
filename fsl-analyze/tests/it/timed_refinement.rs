@@ -80,7 +80,7 @@ fn steps(counterexample: &TemporalCounterexample) -> Vec<(String, Rational)> {
 /// EN-6's safety half of `world`'s one refinement.
 pub(crate) fn safety(world: &Refining) -> TimedSafetyOutcome<serde_json::Value> {
     check_timed_refinement(safety_request(world), &mut TestRoot::new().exec())
-        .expect("EN-6 takes the refinement")
+        .unwrap_or_else(std::panic::panic_any)
         .safety
 }
 
@@ -423,7 +423,7 @@ fn timed_hidden_fair(guard: &str) -> Refining {
 fn the_liveness_half_of_a_timed_abstract_hidden_field_is_decided() {
     let world = timed_hidden_fair("self.x >= 1 ms");
     let outcome = check_timed_refinement(safety_request(&world), &mut TestRoot::new().exec())
-        .expect("the safety half is decided");
+        .unwrap_or_else(std::panic::panic_any);
     assert!(
         matches!(outcome.safety, TimedSafetyOutcome::Holds { .. }),
         "{:?}",
@@ -450,7 +450,7 @@ fn the_liveness_half_of_a_timed_abstract_hidden_field_is_decided() {
 fn a_violated_safety_half_is_reported_with_no_liveness_half() {
     let world = timed_hidden_fair("self.x >= 0 ms");
     let outcome = check_timed_refinement(safety_request(&world), &mut TestRoot::new().exec())
-        .expect("the safety half is decided");
+        .unwrap_or_else(std::panic::panic_any);
     let TimedSafetyOutcome::Violated { counterexample, .. } = outcome.safety else {
         panic!("the abstract clock guard refutes: {:?}", outcome.safety);
     };
@@ -574,7 +574,7 @@ fn clock_reference_selectors_use_the_timed_profile_before_refinement_gates() {
     // so a low explicit limit makes the run end at exactly that limit.
     request.limits.max_zone_bytes = ZONE_BYTES;
     let outcome = check_timed_refinement(request, &mut TestRoot::new().exec())
-        .expect("the hidden abstract field and the selector bound are both admitted");
+        .unwrap_or_else(std::panic::panic_any);
     assert!(
         matches!(
             &outcome.safety,
