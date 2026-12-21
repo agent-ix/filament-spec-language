@@ -22,11 +22,8 @@ const MEMBERS: [&str; 2] = ["fsl-semantics-library/src", "fsl-semantics/src"];
 const WIRE_CRATE: &str = "filament_contract_model";
 
 /// The items the checker may name, each ratified in ADR-011 §6.1.1.
-const ALLOWED: [&str; 6] = [
-    // The accounting vocabulary the checker and the producer share.
-    "NativeJoinBudget",
-    "NativeJoinChargeKind",
-    "NativeJoinDeniedCharge",
+const ALLOWED: [&str; 3] = [
+    // The diagnostic location the checker and the producer share.
     "NativeJoinLocus",
     "NativeJoinLocusSource",
     // FR-531: the provider's closed consuming-slot vocabulary.

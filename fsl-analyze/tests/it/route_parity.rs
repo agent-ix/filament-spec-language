@@ -30,8 +30,7 @@ fn occurrence(
 
 fn output_admission() -> fsl_foundation::budget::OutputAdmission {
     fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-        output_bytes: 16_777_216,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
     })
 }
 
@@ -99,14 +98,20 @@ fn both_builders_reach_the_same_operation_identity_and_location() {
         let package_input = owned.input();
         assert_eq!(source_input.operations, package_input.operations);
         assert_eq!(source_input.state_clauses, package_input.state_clauses);
-        let location = source_input.evaluator.state_clause_location("Inc");
+        let location = source_input
+            .evaluator
+            .state_clause_location("Inc", fixture_bounds(), fixture_storage())
+            .expect("source location fits fixture bounds");
         assert!(
             location.is_some(),
             "the source operation has a real location"
         );
         assert_eq!(
             location,
-            package_input.evaluator.state_clause_location("Inc")
+            package_input
+                .evaluator
+                .state_clause_location("Inc", fixture_bounds(), fixture_storage())
+                .expect("package location fits fixture bounds")
         );
         let mut request = subject.simulation.clone();
         request.input = package_input;
@@ -240,7 +245,7 @@ fn a_single_existential_in_two_models_uses_its_own_alias_on_both_routes() {
             .expect("admitted HP-5 clause");
         let mut witnessed = Vec::new();
         for (clause, input) in [
-            (&world.extra.clause, ModelCheckInput::source(&world.package)),
+            (&*world.extra.clause, ModelCheckInput::source(&world.package)),
             (&package_clause, owned.input()),
         ] {
             let mut simulation = subject.simulation.clone();
@@ -277,7 +282,6 @@ fn a_single_existential_in_two_models_uses_its_own_alias_on_both_routes() {
                     max_depth: None,
                     seed: Some(0),
                 },
-                &mut output,
                 &mut exec,
             )
             .expect("the real HP-5 engine admits both routes");
@@ -350,7 +354,7 @@ fn direct_hyper_engine_keeps_known_siblings_but_refuses_foreign_populations() {
             .hyper_clause(&occurrence(package, "Equal"), 100_000, fixture_bounds(), fixture_storage())
             .expect("admitted universal clause");
         for (clause, input) in [
-            (&world.extra.clause, ModelCheckInput::source(&world.package)),
+            (&*world.extra.clause, ModelCheckInput::source(&world.package)),
             (&package_clause, owned.input()),
         ] {
             let mut simulation = subject.simulation.clone();
