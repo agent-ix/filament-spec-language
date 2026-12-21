@@ -193,6 +193,8 @@ fn checked(unit: &str, document: &[u8]) -> fsl_semantics::check::SourceCheckedGr
         built,
         models,
         Vec::new(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the unit assembles")
     .check(

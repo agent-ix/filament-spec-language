@@ -56,11 +56,17 @@ schedulable SFp on S under fixed_priority;
 fn finite_product_keeps_declared_clock_order() {
     let world = preempting_release();
     let checked_claim = &world.package.checked().task_sets().claims()[0];
-    let claim = fsl_semantics::source::schedule_claim_occurrence(checked_claim).unwrap();
     let system = world.system();
     let cancel = Cancel::new();
     let root = crate::test_context::TestRoot::with_cancel(&cancel);
     let mut exec = root.exec();
+    let claim = fsl_semantics::source::schedule_claim_occurrence(
+        checked_claim,
+        exec.bounds(),
+        exec.builder(),
+    )
+    .expect("the fixture claim occurrence fits execution bounds")
+    .expect("the fixture has a checked claim occurrence");
     let product = TaskProductSystem::new(
         TimedSystem::new(&system, "M", &exec).unwrap(),
         "SFp",
@@ -126,8 +132,12 @@ fn finite_product_keeps_declared_clock_order() {
             "{path}"
         );
         arguments.swap(0, 1);
-        let read =
-            ZoneCertificate::from_wire_with_source(&grouped, claim.clone(), product.source());
+        let read = ZoneCertificate::from_wire_with_source(
+            &grouped,
+            claim.clone(),
+            product.source(),
+            &exec,
+        );
         assert!(
             matches!(&read, Err(ZoneCertificateWireError::Shape(error))
             if error.reason == TaskProductShapeReason::NotCanonical

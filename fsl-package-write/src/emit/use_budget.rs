@@ -81,6 +81,12 @@ impl UseEmissionBudget {
         Arc::clone(&self.state)
     }
 
+    /// The original source operation for an ownership check at link.
+    #[doc(hidden)]
+    pub fn owner_identity(&self) -> fsl_package_base::SourceUseOwnerIdentity {
+        fsl_package_base::SourceUseOwnerIdentity::of(&self.state)
+    }
+
     fn with_state<R>(
         &self,
         f: impl FnOnce(&fsl_package_base::UseEmissionBudgetState) -> R,

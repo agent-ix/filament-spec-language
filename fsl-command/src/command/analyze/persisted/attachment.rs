@@ -8,12 +8,21 @@ use filament_canonical::{
 };
 use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
 use filament_exact::{Bounds, LimitKind, Needed, PhysicalStop, Stop, StorageBudget, StorageLease};
+use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_eval::simulation::model::ModelKeyError;
 use fsl_foundation::RequestIndex;
+use fsl_replay_base::{
+    reference_budget::ReferenceResources,
+    reference_codec::{materialize_recording_document_with_ordinary_items, RecordingJsonBuildError},
+};
 use ix_trace_rs::implements;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use super::{AnalyzeReadContext, AnalyzeReadError, AnalyzeReadLimits, Package, RunResult};
+use super::{
+    recording_read_detail_capacity, AnalyzeReadContext, AnalyzeReadError, AnalyzeReadLimits,
+    Package, RunResult,
+};
 use crate::evidence_attachment::{RecordingAttachment, RecordingAttachmentError, RecordingNames};
 
 type Prefix = fsl_replay::NativeProtocolPrefixRefusal;
@@ -105,8 +114,11 @@ impl AnalyzeReadContext<'_> {
             items: self.selection.requests().len(),
             replay_cases: 0,
         };
-        let admitted = self.read_bound_recording_shape(&bytes, limits, funding.locus)?;
-        self.validate_bound_recording_document(&admitted, limits, funding.locus)?;
+        {
+            let ordinary_item = |position| self.selection.is_ordinary_recording_item(document, position);
+            let (admitted, _read_storage) = funding.read_back(&bytes, document, &ordinary_item)?;
+            self.validate_bound_recording_document(&admitted, limits, || funding.poll())?;
+        }
         funding.locus.form = "evidence-attachment-artifact-hash";
         let artifact = funding.digest(&bytes)?;
         drop(bytes);
@@ -266,9 +278,7 @@ impl<'a> ProjectionFunding<'a> {
     /// Keep `bytes` more of the owner's storage live for the projection.
     fn hold(&self, bytes: usize) -> Result<(), Prefix> {
         self.admit()?;
-        let capacity = || self.stopped(Stop::Physical(PhysicalStop::Capacity {
-            requested: Needed::Unrepresentable,
-        }));
+        let capacity = || self.capacity();
         let bytes = u64::try_from(bytes).map_err(|_| capacity())?;
         let mut held = self.held.borrow_mut();
         let Some(lease) = held.as_mut() else {
@@ -285,6 +295,55 @@ impl<'a> ProjectionFunding<'a> {
 
     fn reserve(&self, bytes: usize) -> Result<(), AnalyzeReadError> {
         self.hold(bytes).map_err(AnalyzeReadError::NativePrefix)
+    }
+
+    /// Admit the writer's candidate with its own value bounds and live storage.
+    fn read_back(
+        &self,
+        bytes: &[u8],
+        original: &Value,
+        ordinary_item: &dyn Fn(usize) -> bool,
+    ) -> Result<(fsl_replay::OutcomeDocumentRead, Option<StorageLease>), AnalyzeReadError> {
+        self.poll()?;
+        if filament_exact::length_amount(bytes.len()) <= self.ceiling {
+            // Pointer, outer locus and retained member value use the same
+            // capacity before the candidate exposes any typed failure.
+            let detail = recording_read_detail_capacity(bytes.len())
+                .and_then(|capacity| capacity.checked_mul(3))
+                .ok_or_else(|| self.capacity())?;
+            self.reserve(detail)?;
+        }
+        let mut reserve = ProjectionReservation(self);
+        let document = filament_canonical::read_with_reservation(bytes, self.ceiling, &mut reserve);
+        if let Some(stop) = self.stop.borrow_mut().take() {
+            return Err(stop.into());
+        }
+        let document = document.map_err(|error| match error {
+            filament_canonical::ReadError::Allocation { requested } => self.allocation(requested),
+            error => Prefix::JsonRead(error),
+        })?;
+        let resources = ReferenceResources::new(self.bounds, self.storage);
+        let identity = IdentityLimits {
+            input_bytes: self.ceiling,
+        };
+        let (value, storage) = materialize_recording_document_with_ordinary_items(
+            &document,
+            original,
+            resources,
+            identity,
+            ordinary_item,
+        )
+        .map_err(|error| match error {
+            RecordingJsonBuildError::Key(ModelKeyError::Stopped(stop)) => self.stopped(stop),
+            RecordingJsonBuildError::Key(error) => Prefix::Key(error),
+            RecordingJsonBuildError::NumberHintMismatch { pointer } => {
+                Prefix::NumberHintMismatch { pointer }
+            }
+        })?;
+        self.poll()?;
+        let admitted = fsl_replay::outcome::read_outcome_document_owned(value)?;
+        self.poll()?;
+        Ok((admitted, storage))
     }
 
     /// Keep the first stop for the canonical writer's caller.
@@ -320,8 +379,14 @@ impl<'a> ProjectionFunding<'a> {
         self.check_text(right)
     }
 
-    fn allocation(requested: usize) -> AnalyzeReadError {
-        AnalyzeReadError::Canonical(Error::Allocation { requested })
+    fn capacity(&self) -> Prefix {
+        self.stopped(Stop::Physical(PhysicalStop::Capacity {
+            requested: Needed::Unrepresentable,
+        }))
+    }
+
+    fn allocation(&self, requested_bytes: usize) -> Prefix {
+        self.stopped(Stop::Physical(PhysicalStop::Allocation { requested_bytes }))
     }
 
     fn preflight(&self, root: &Value) -> Result<(), AnalyzeReadError> {
@@ -381,14 +446,14 @@ impl<'a> ProjectionFunding<'a> {
                 .capacity()
                 .max(4)
                 .checked_mul(2)
-                .ok_or_else(|| Self::allocation(usize::MAX))?;
+                .ok_or_else(|| self.capacity())?;
             let bytes = capacity
                 .checked_mul(std::mem::size_of::<&Value>())
-                .ok_or_else(|| Self::allocation(usize::MAX))?;
+                .ok_or_else(|| self.capacity())?;
             self.reserve(bytes)?;
             pending
                 .try_reserve_exact(capacity - pending.len())
-                .map_err(|_| Self::allocation(bytes))?;
+                .map_err(|_| self.allocation(bytes))?;
         }
         pending.push(value);
         Ok(())
@@ -409,7 +474,10 @@ impl<'a> ProjectionFunding<'a> {
         if let Some(stop) = self.stop.borrow_mut().take() {
             return Err(AnalyzeReadError::NativePrefix(stop));
         }
-        encoded?;
+        encoded.map_err(|error| match error {
+            Error::Allocation { requested } => self.allocation(requested).into(),
+            error => AnalyzeReadError::Canonical(error),
+        })?;
         Ok(sink.bytes)
     }
 
@@ -432,7 +500,7 @@ impl<'a> ProjectionFunding<'a> {
         self.reserve(DIGEST_TEXT_BYTES)?;
         let mut text = String::new();
         text.try_reserve_exact(DIGEST_TEXT_BYTES)
-            .map_err(|_| Self::allocation(DIGEST_TEXT_BYTES))?;
+            .map_err(|_| self.allocation(DIGEST_TEXT_BYTES))?;
         write!(&mut text, "sha256:{:x}", digest.finalize())
             .map_err(|_| AnalyzeReadError::Context("/artifact"))?;
         Ok(text)
@@ -471,9 +539,10 @@ impl Reservation for ProjectionReservation<'_, '_> {
 
     fn request(&mut self, request: ReservationRequest) -> Result<(), ReservationDenied> {
         match request {
-            ReservationRequest::Work { .. } => self.0.canonical(self.0.admit()),
-            ReservationRequest::Initialized { bytes, .. }
-            | ReservationRequest::Capacity { bytes } => self.reserve(bytes),
+            ReservationRequest::Work { .. } | ReservationRequest::Initialized { .. } => {
+                self.0.canonical(self.0.admit())
+            }
+            ReservationRequest::Capacity { bytes } => self.reserve(bytes),
             _ => Err(ReservationDenied),
         }
     }
@@ -486,14 +555,10 @@ struct ProjectionSink<'p, 'a> {
 
 impl Sink for ProjectionSink<'_, '_> {
     fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
-        let required = self
-            .bytes
-            .len()
-            .checked_add(bytes.len())
-            .ok_or(Error::Allocation {
-                requested: usize::MAX,
-            })?;
         let denied = |requested| move |_| Error::ReservationDenied { requested };
+        let Some(required) = self.bytes.len().checked_add(bytes.len()) else {
+            return self.owner.canonical(Err(self.owner.capacity())).map_err(denied(usize::MAX));
+        };
         self.owner
             .canonical(self.owner.admit())
             .map_err(denied(bytes.len()))?;
@@ -512,11 +577,10 @@ impl Sink for ProjectionSink<'_, '_> {
                         .hold(capacity.saturating_sub(self.bytes.capacity())),
                 )
                 .map_err(denied(capacity))?;
-            self.bytes
+            let allocation = self.bytes
                 .try_reserve_exact(capacity - self.bytes.len())
-                .map_err(|_| Error::Allocation {
-                    requested: capacity,
-                })?;
+                .map_err(|_| self.owner.allocation(capacity));
+            self.owner.canonical(allocation).map_err(denied(capacity))?;
         }
         self.bytes.extend_from_slice(bytes);
         Ok(())
@@ -555,30 +619,35 @@ mod tests {
                 );
                 let item = RequestIndex::new(0);
                 let encode_locus = "evidence-attachment-outcome-encode";
+                let ceiling = context.selection().recording_read_byte_ceiling().unwrap();
+                let minimum_capacity = |admitted: &dyn Fn(u64) -> bool| {
+                    let mut low = 0_u64;
+                    let mut high = 1 << 20;
+                    assert!(admitted(high));
+                    while high - low > 1 {
+                        let middle = low + (high - low) / 2;
+                        if admitted(middle) {
+                            high = middle;
+                        } else {
+                            low = middle;
+                        }
+                    }
+                    high
+                };
                 let can_preflight = |capacity| {
                     let storage = StorageBudget::new(StorageClass::Builder, capacity);
                     let funding = ProjectionFunding::new(
                         &bounds,
                         &storage,
                         item,
-                        context.selection().recording_read_byte_ceiling().unwrap(),
+                        ceiling,
                         encode_locus,
                     );
                     funding.preflight(result.value.as_value()).is_ok()
                 };
-                let mut low = 0_u64;
-                let mut high = 1 << 20;
-                assert!(can_preflight(high));
                 // Leave just enough attachment storage for preflight so that
                 // the public binding reaches the canonical writer's reserve.
-                while high - low > 1 {
-                    let middle = low + (high - low) / 2;
-                    if can_preflight(middle) {
-                        high = middle;
-                    } else {
-                        low = middle;
-                    }
-                }
+                let high = minimum_capacity(&can_preflight);
                 let storage = StorageBudget::new(StorageClass::Builder, high);
                 let failure = context
                     .recording_attachment(&result, item, &bounds, &storage)
@@ -604,6 +673,35 @@ mod tests {
                         && *locus == Some(expected_locus)),
                     "{first:?}"
                 );
+                assert_eq!(storage.live(), 0);
+
+                let can_encode = |capacity| {
+                    let storage = StorageBudget::new(StorageClass::Builder, capacity);
+                    let funding = ProjectionFunding::new(&bounds, &storage, item, ceiling, encode_locus);
+                    let document = result.value.as_value();
+                    funding
+                        .preflight(document)
+                        .and_then(|()| funding.encode(|writer| document.encode_into(writer)))
+                        .is_ok()
+                };
+                let readback_bound = minimum_capacity(&can_encode);
+                let storage = StorageBudget::new(StorageClass::Builder, readback_bound);
+                assert!(matches!(
+                    context.recording_attachment(&result, item, &bounds, &storage),
+                    Err(RecordingAttachmentError::Admission(AnalyzeReadError::NativePrefix(
+                        Prefix::Stopped {
+                            stop: Stop::Physical(PhysicalStop::WorkspaceLimit {
+                                class: StorageClass::Builder,
+                                bound,
+                                ..
+                            }),
+                            locus: Some(NativeJoinLocus {
+                                source: NativeJoinLocusSource::AdapterRow(index),
+                                form: "evidence-attachment-outcome-read",
+                            }),
+                        }
+                    ))) if bound == readback_bound && index == item.get()
+                ));
                 assert_eq!(storage.live(), 0);
 
                 let limits = filament_exact::ValueLimits {
