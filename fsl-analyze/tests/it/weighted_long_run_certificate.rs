@@ -671,17 +671,40 @@ fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
         ExactProbabilityCertificateCheck::Accepted(_)
     ));
     exact_bits.scalar_bits = 10;
-    assert!(check(&world, "Lower", &bytes, &Cancel::new(), exact_bits).is_err());
+    assert!(matches!(
+        check(&world, "Lower", &bytes, &Cancel::new(), exact_bits),
+        Err(ProbabilityDocumentError::Limit {
+            limit: fsl_replay::ProbabilityDocumentLimit::RationalBits,
+            bound: 10,
+            actual,
+        }) if actual > 10
+    ));
     for control in 0..4 {
         let mut cap = limits();
-        match control {
-            0 => cap.storage_bytes = 0,
-            1 => cap.bytes = 1,
-            2 => cap.states = 1,
-            _ => cap.scalar_bits = 1,
+        let (expected_limit, expected_bound) = match control {
+            0 => {
+                cap.storage_bytes = 0;
+                (fsl_replay::ProbabilityDocumentLimit::StorageBytes, 0)
+            }
+            1 => {
+                cap.bytes = 1;
+                (fsl_replay::ProbabilityDocumentLimit::Bytes, 1)
+            }
+            2 => {
+                cap.states = 1;
+                (fsl_replay::ProbabilityDocumentLimit::States, 1)
+            }
+            _ => {
+                cap.scalar_bits = 1;
+                (fsl_replay::ProbabilityDocumentLimit::RationalBits, 1)
+            }
         };
         assert!(
-            check(&world, "Lower", &bytes, &Cancel::new(), cap).is_err(),
+            matches!(
+                check(&world, "Lower", &bytes, &Cancel::new(), cap),
+                Err(ProbabilityDocumentError::Limit { limit, bound, actual })
+                    if limit == expected_limit && bound == expected_bound && actual > bound
+            ),
             "control {control}"
         );
     }
