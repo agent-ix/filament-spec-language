@@ -189,8 +189,10 @@ fn authored_uses(
         }
     }
     assert_eq!(expected.len(), expected_uses, "independent authored sites");
+    let fixture = FixtureContext::new();
     let candidates = graph
-        .occurrences()
+        .occurrences(fixture.bounds(), fixture.storage())
+        .expect("bounded occurrence traversal")
         .filter(|(identity, origin, _)| identity == key && origin.role().as_str() == "expression")
         .filter_map(|(_, _, location)| graph.region(location))
         .collect::<Vec<_>>();
@@ -251,7 +253,8 @@ fn monitor_samples(
         .find(|declaration| declaration.name() == "Sample")
         .expect("the checked record type")
         .key();
-    let samples = [filament_exact::from_admitted_slots(
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let samples = [crate::expect_completed(filament_exact::from_admitted_slots(
         sample_type.clone(),
         vec![
             FieldValue::Present(Value::Integer(
@@ -262,7 +265,9 @@ fn monitor_samples(
             )),
         ]
         .into_boxed_slice(),
-    )];
+        fixture.bounds(),
+        fixture.storage(),
+    ))];
     monitor(
         package,
         &MonitorRequest {

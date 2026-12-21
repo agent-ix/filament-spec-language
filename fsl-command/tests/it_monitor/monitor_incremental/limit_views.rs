@@ -2,7 +2,7 @@
 //! The same progress allowance reaches batch and settled-session monitoring.
 
 use super::*;
-use fsl_analyze::monitor::{monitor, MonitorRequest, MonitorTrace};
+use fsl_analyze::monitor::{MonitorRequest, MonitorTrace};
 use fsl_foundation::Setting;
 
 #[test]
@@ -136,6 +136,7 @@ fn generated_replay_valuation_checks_live_counts_before_value_evaluation() {
         &bare,
         &documents.packages,
         ModelNormalizationLimits::default(),
+        &mut budget,
     )
     .unwrap();
     let fixture = FixtureContext::new();
@@ -143,26 +144,32 @@ fn generated_replay_valuation_checks_live_counts_before_value_evaluation() {
         clause.identity().clone(),
         clause.claim().clone(),
     );
+    let form = bare
+        .temporal_clause_form(&claim, fixture.bounds(), fixture.storage())
+        .unwrap();
+    let bare_world = bare.world(fixture.bounds(), fixture.storage()).unwrap();
+    let world_types = bare_world.types();
     let (package_clause, _) = fsl_semantics::source::package_clause(
-        bare.temporal_clause_form(&claim, fixture.bounds(), fixture.storage())
-            .unwrap(),
-        bare.world().unwrap().types(),
+        form,
+        world_types,
         filament_semantic_value::checking::CheckingLimits::default().nodes(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .unwrap();
     // These are possible identities. The snapshots above hold only one or
     // two live objects, and both generated behaviours retain those counts.
     let keys = ["c1", "c2", "future"];
     let run = |initial, value_limits, strict| {
-        let mut request = subject(&package, &documents, vec![initial], &keys, UNLIMITED).simulation;
+        let mut request = subject(&package, &documents, vec![initial], &keys).simulation;
         if strict {
             request.input = owned.input();
         }
-        let bounds = Bounds::new(value_limits, Cancel::new());
-        let mut context = EvalContext::route_root(
+        let bounds = filament_exact::Bounds::new(value_limits, Cancel::new());
+        let mut context = fsl_eval::context::EvalContext::route_root(
             &bounds,
             filament_eval::StorageLimits::default(),
-            StorageSettings {
+            fsl_eval::context::StorageSettings {
                 builder: "test.builder_bytes",
                 pending: "test.pending_bytes",
             },
@@ -230,7 +237,7 @@ fn the_shared_monitor_view_preserves_the_progress_position_bound() {
     limits.clause.covered_positions = 2;
     let snapshots = DocumentProvision::new();
     let trace = progressed_levels(&[1, 2, 3], 2);
-    let batch = monitor(
+    let batch = crate::monitor(
         world.unit.package(),
         &MonitorRequest {
             clauses: clauses(&["Past"]),

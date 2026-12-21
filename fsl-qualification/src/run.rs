@@ -906,14 +906,16 @@ fn run_monitor(
         clause: fsl_replay::spine::CarriedClauseLimits {
             observation: Default::default(),
             model: defaults.model,
-            accounting: parameters.accounting,
             max_window_values: parameters.max_window_values,
             covered_positions: defaults.progress.covered_positions,
         },
         retained_positions: fsl_analyze::monitor::DEFAULT_RETAINED_POSITIONS,
         retained_identities: fsl_analyze::monitor::DEFAULT_RETAINED_IDENTITIES,
     };
-    let document = match monitor(checked.package(), &request, &limits, cancel) {
+    let bounds = fsl_replay_spine::route::route_bounds(parameters.accounting, cancel);
+    let mut context =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let document = match monitor(checked.package(), &request, &limits, &mut context) {
         Ok(staged) => staged
             .value()
             .document()

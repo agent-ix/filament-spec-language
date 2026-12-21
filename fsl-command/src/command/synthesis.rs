@@ -2091,7 +2091,13 @@ mod tests {
     }
 
     fn digit_domain() -> IntegerInterval {
-        IntegerInterval::new(fixture_integer_value(0), fixture_integer_value(9))
+        let fixture = FixtureContext::new();
+        IntegerInterval::construct(
+            fixture_integer_value(0),
+            fixture_integer_value(9),
+            &fixture.bounds(),
+            &fixture.storage(),
+        )
             .expect("digit range")
     }
 
@@ -2176,6 +2182,7 @@ mod tests {
         let result = search(
             SearchLimits {
                 max_candidates: Some(3),
+                max_work: None,
                 cancel: None,
             },
             |_| Ok(false),
@@ -2255,7 +2262,7 @@ mod tests {
         let ExactValue::Integer(candidate) = candidate else {
             panic!("expected an integer candidate");
         };
-        (0..=9)
+        (0_i64..=9_i64)
             .find(|value| *candidate == fixture_integer_value(*value))
             .expect("a small integer")
     }
@@ -2303,7 +2310,7 @@ mod tests {
                 types: &Default::default(),
                 enum_members: &Default::default(),
                 record_field_orders: &Default::default,
-                ctx: &RefCell::new(route_ctx(fixture.bounds(), fixture.storage())),
+                ctx: &RefCell::new(route_ctx(fixture.bounds())),
                 limits,
                 objective: direction.map(|(direction, is_candidate)| ObjectiveSpec {
                     direction,
@@ -2521,7 +2528,7 @@ mod tests {
     #[trace("FSpec-FR-823-AC-2")]
     fn a_kernel_stop_halts_as_a_stop_never_a_refusal() {
         let fixture = FixtureContext::new();
-        let ctx = route_ctx(fixture.bounds(), fixture.storage());
+        let ctx = route_ctx(fixture.bounds());
         let bound = filament_exact::Stop::ValueLimit {
             limit: filament_exact::LimitKind::IntegerBits,
             bound: 5,
@@ -2544,7 +2551,9 @@ mod tests {
     #[trace("TC-3017", "FR-1037-AC-1")]
     #[trace("FSpec-FR-823-AC-1")]
     fn candidate_outcome_serializes_every_fr823_member() {
-        let outcome = SynthesisOutcomeDocument::new("pkg", "Pick", "candidate", 8, 10_000_000)
+        let outcome = SynthesisOutcomeDocument::new(
+            "pkg", "Pick", "candidate", 8, 12, 10_000_000, 20_000_000,
+        )
             .with_candidate(
                 serde_json::json!({"type": "integer", "value": "7"}),
                 "validated",
@@ -2580,10 +2589,13 @@ mod tests {
             ]
         );
         assert_eq!(outcome["format"], "filament.synthesis-outcome/v1");
-        assert_eq!(outcome["explored"], serde_json::json!({"visited": 8}));
+        assert_eq!(outcome["explored"], serde_json::json!({"visited": 8, "work": 12}));
         assert_eq!(
             outcome["limits"],
-            serde_json::json!({"synthesis.max_candidates": 10_000_000})
+            serde_json::json!({
+                "synthesis.max_candidates": 10_000_000,
+                "synthesis.max_work": 20_000_000
+            })
         );
         assert_eq!(outcome["lineage"]["symmetry"], "identity");
         assert_eq!(outcome["lineage"]["index"], 7);

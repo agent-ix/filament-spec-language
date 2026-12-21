@@ -20,6 +20,8 @@ use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::temporal::FormulaNode;
 use filament_semantic_value::checking::CheckMode;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Deref;
+use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::FormulaNodeId;
@@ -442,8 +444,8 @@ fn field_of(state: &ModelSimState, vault: &str, field: &str) -> i64 {
 /// What this file holds next to the shared world.
 pub(crate) struct HyperExtra {
     pub(crate) text: String,
-    pub(crate) clause: CheckedHyperClause,
-    pub(crate) evaluator_clause: filament_checked::model::hyper::CheckedHyperClause,
+    pub(crate) clause: SharedCheckedHyperClause,
+    pub(crate) evaluator_clause: SharedCheckedHyperClause,
     pub(crate) max_candidates: u64,
     /// The search horizon of an HP-2, HP-3 or HP-6 run (`max_depth`).
     pub(crate) max_depth: Option<usize>,
@@ -458,6 +460,21 @@ pub(crate) struct HyperExtra {
     /// Each alias's snapshots, reduced to its own model's populations.
     provisions:
         std::cell::OnceCell<Vec<Option<fsl_semantics::model::observation::DocumentProvision>>>,
+}
+
+/// A checked clause kept alive by its owning package, with cheap shared
+/// ownership for the two consumers that need to read it.
+pub(crate) struct SharedCheckedHyperClause {
+    package: Arc<CheckedPackage>,
+    index: usize,
+}
+
+impl Deref for SharedCheckedHyperClause {
+    type Target = CheckedHyperClause;
+
+    fn deref(&self) -> &Self::Target {
+        &self.package.checked().hyper_clauses()[self.index]
+    }
 }
 
 /// A checked vault world with one hyper clause.
@@ -797,17 +814,19 @@ impl World {
                 &fsl_eval::value::S6aRewardEvaluator,
             )
             .unwrap_or_else(|refusals| panic!("{text}: the unit checks: {refusals:?}"));
-        let package = CheckedPackage::link(graph);
+        let package = Arc::new(CheckedPackage::link(graph));
         let [clause] = package.checked().hyper_clauses() else {
             panic!("{declaration}: one checked hyper clause");
         };
-        let fixture = FixtureContext::new();
-        let clause = clause
-            .checked_copy(fixture.bounds(), fixture.storage())
-            .expect("the checked clause copies within route bounds");
-        let evaluator_clause = clause
-            .checked_copy(fixture.bounds(), fixture.storage())
-            .expect("the evaluator clause copies within route bounds");
+        let _ = clause;
+        let clause = SharedCheckedHyperClause {
+            package: Arc::clone(&package),
+            index: 0,
+        };
+        let evaluator_clause = SharedCheckedHyperClause {
+            package: Arc::clone(&package),
+            index: 0,
+        };
         let mut snapshots = BTreeMap::new();
         let initial = starts
             .iter()
@@ -826,7 +845,7 @@ impl World {
             })
             .collect();
         Self {
-            package: std::sync::Arc::new(package),
+            package,
             documents: ModelDocuments {
                 document: documents[0].to_vec(),
                 packages: {

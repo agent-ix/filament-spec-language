@@ -306,7 +306,20 @@ pub(super) fn view(inputs: &Inputs<'_>, cancel: &fsl_replay::Cancel) -> Result<E
         exec.builder(),
     ) {
         Ok(query) => query,
-        Err(error) => return document_failure(error, &request_file.path),
+        Err(fsl_inspect::InspectFailure::Stop(stop)) => {
+            return Err(super::kernel_stop_failure(&exec, stop));
+        }
+        Err(fsl_inspect::InspectFailure::Stage(
+            fsl_foundation::diagnostic::StageFailure::Refused(error),
+        )) => return document_failure(error, &request_file.path),
+        Err(fsl_inspect::InspectFailure::Stage(
+            fsl_foundation::diagnostic::StageFailure::Cancelled(cause),
+        )) => {
+            return Err(Failure::unclassified_kernel_stop(
+                filament_exact::Stop::Cancelled { cause },
+            ));
+        }
+        Err(error) => return Err(Failure::decode(&request_file.path, format!("{error:?}"))),
     };
     let result = match fsl_inspect::query::query_view(
         query.subject,
@@ -326,6 +339,13 @@ pub(super) fn view(inputs: &Inputs<'_>, cancel: &fsl_replay::Cancel) -> Result<E
                 fsl_inspect::query::QueryCause::Inspect(cause) => inspect_refusal(cause),
                 fsl_inspect::query::QueryCause::Render(cause) => render_refusal(cause),
             });
+        }
+        Err(fsl_inspect::query::QueryFailure::Stage(
+            fsl_foundation::diagnostic::StageFailure::Cancelled(cause),
+        )) => {
+            return Err(Failure::unclassified_kernel_stop(
+                filament_exact::Stop::Cancelled { cause },
+            ));
         }
         Err(fsl_inspect::query::QueryFailure::Stop(stop)) => {
             return Err(match exec.portable_stop(stop, None) {

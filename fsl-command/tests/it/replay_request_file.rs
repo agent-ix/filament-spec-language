@@ -221,8 +221,9 @@ impl Fixture {
     fn request_file(&self, package: &Value) -> PathBuf {
         let site = self.site();
         let context = FixtureContext::new();
-        let graph = fsl_replay::WireGraph::of_package_value(package, context.bounds(), context.storage())
-            .expect("the checked package wire graph admits");
+        let graph =
+            fsl_replay::WireGraph::of_package_value(package, context.bounds(), context.storage())
+                .expect("the checked package wire graph admits");
         let occurrence = &site.site.declaration;
         let obligation = site.site.obligation_identity();
         let invocation = filament_semantic_value::value_path::InvocationDocumentRef {
@@ -740,8 +741,7 @@ fn a_source_checked_frame_request_requires_the_separate_frame_replay_entry() {
     let directory = tempfile::tempdir().unwrap();
     let unit = config_version::unit_text();
     let identity = SourceIdentity::new("agent-ix", "test:frame-command-boundary");
-    let models =
-        crate::fixture_package_input([config_version::DOMAIN_PACKAGE.as_bytes()]).unwrap();
+    let models = crate::fixture_package_input([config_version::DOMAIN_PACKAGE.as_bytes()]).unwrap();
     let context = FixtureContext::new();
     let site = call_site(
         &fsl_cst::ParserContext::new(),
@@ -793,6 +793,8 @@ fn a_source_checked_frame_request_requires_the_separate_frame_replay_entry() {
     let wire = fsl_command::replay_request::read::<fsl_command::command::RunCause>(
         &serde_json::to_vec(&request).unwrap(),
         ReplayLimits::default().input_bytes,
+        context.bounds(),
+        context.storage(),
         |path, _| Ok(std::fs::read(directory.path().join(path)).unwrap()),
         Vec::new(),
     )

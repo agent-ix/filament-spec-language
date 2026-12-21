@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Public bounded corpus leaf controls at the original mapping owner.
 use super::*;
+use filament_exact::CancelCause;
 use ix_trace_rs::trace;
 
 fn graph() -> fsl_replay::WireGraph {
-    fsl_replay::WireGraph::new([]).unwrap()
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    fsl_replay::WireGraph::new([], fixture.bounds(), fixture.storage()).unwrap()
 }
 fn witness(raw: &[u8], limit: usize) -> Result<WitnessValue, ReplayLeafReadError> {
     read_corpus_witness_value(
@@ -163,14 +165,17 @@ fn corpus_native_record_field_name_keeps_original_row_and_admission_order() {
 }
 
 fn tuple_graph() -> (fsl_replay::WireGraph, Value) {
-    let key = filament_exact::NodeKey::new(
-        "fixture",
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let key = filament_exact::NodeKey::construct(
+        "fixture".to_owned(),
         vec![filament_exact::PathSegment::Text("shape".into())],
         0,
+        fixture.bounds(),
+        fixture.storage(),
     )
-    .unwrap();
+    .expect("a bounded fixture node key");
     let id = fsl_package_base::wire_id::structural_id(&key);
-    let graph = fsl_replay::WireGraph::new([&id]).unwrap();
+    let graph = fsl_replay::WireGraph::new([&id], fixture.bounds(), fixture.storage()).unwrap();
     let wire = graph.wire_value(&key).unwrap();
     (graph, wire)
 }

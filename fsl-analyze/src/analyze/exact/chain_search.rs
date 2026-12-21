@@ -1003,18 +1003,44 @@ mod tests {
     use super::*;
     use ix_trace_rs::trace;
 
+
     #[trace("FR-922-AC-6")]
     #[test]
     fn a_value_crosses_an_upper_bound_only_above_it() {
         let root = crate::test_context::TestRoot::new();
         let exec = ItemExec::new(root.exec(), u64::MAX);
-        let bound = Bound::AtMost(ratio(&exec, 39, 10).expect("bounded rational"));
-        assert!(crosses(&bound, &ratio(&exec, 98, 25).expect("bounded rational"), &exec)
-            .expect("comparison stays within bounds"));
-        assert!(!crosses(&bound, &ratio(&exec, 39, 10).expect("bounded rational"), &exec)
-            .expect("comparison stays within bounds"));
-        assert!(!crosses(&bound, &q_integer(&exec, 3).expect("bounded integer"), &exec)
-            .expect("comparison stays within bounds"));
+        let bound_value = match ratio(&exec, 39, 10) {
+            Ok(value) => match value.checked_copy(exec.bounds(), exec.storage()) {
+                Ok(value) => value,
+                Err(stop) => std::panic::panic_any(Stop::Execution(Fail::Kernel(Box::new(stop)))),
+            },
+            Err(stop) => std::panic::panic_any(stop),
+        };
+        let bound = Bound::AtMost(bound_value);
+        let above = match ratio(&exec, 98, 25) {
+            Ok(value) => value,
+            Err(stop) => std::panic::panic_any(stop),
+        };
+        let equal = match ratio(&exec, 39, 10) {
+            Ok(value) => value,
+            Err(stop) => std::panic::panic_any(stop),
+        };
+        let below = match q_integer(&exec, 3) {
+            Ok(value) => value,
+            Err(stop) => std::panic::panic_any(stop),
+        };
+        assert!(match crosses(&bound, &above, &exec) {
+            Ok(value) => value,
+            Err(stop) => std::panic::panic_any(stop),
+        });
+        assert!(!match crosses(&bound, &equal, &exec) {
+            Ok(value) => value,
+            Err(stop) => std::panic::panic_any(stop),
+        });
+        assert!(!match crosses(&bound, &below, &exec) {
+            Ok(value) => value,
+            Err(stop) => std::panic::panic_any(stop),
+        });
     }
 
     #[trace("FR-922-AC-6")]
@@ -1022,11 +1048,30 @@ mod tests {
     fn a_value_crosses_a_lower_bound_only_below_it() {
         let root = crate::test_context::TestRoot::new();
         let exec = ItemExec::new(root.exec(), u64::MAX);
-        let bound = Bound::AtLeast(q_integer(&exec, 2).expect("bounded integer"));
-        assert!(crosses(&bound, &ratio(&exec, 19, 10).expect("bounded rational"), &exec)
-            .expect("comparison stays within bounds"));
-        assert!(!crosses(&bound, &q_integer(&exec, 2).expect("bounded integer"), &exec)
-            .expect("comparison stays within bounds"));
+        let bound_value = match q_integer(&exec, 2) {
+            Ok(value) => match value.checked_copy(exec.bounds(), exec.storage()) {
+                Ok(value) => value,
+                Err(stop) => std::panic::panic_any(Stop::Execution(Fail::Kernel(Box::new(stop)))),
+            },
+            Err(stop) => std::panic::panic_any(stop),
+        };
+        let bound = Bound::AtLeast(bound_value);
+        let below = match ratio(&exec, 19, 10) {
+            Ok(value) => value,
+            Err(stop) => std::panic::panic_any(stop),
+        };
+        let equal = match q_integer(&exec, 2) {
+            Ok(value) => value,
+            Err(stop) => std::panic::panic_any(stop),
+        };
+        assert!(match crosses(&bound, &below, &exec) {
+            Ok(value) => value,
+            Err(stop) => std::panic::panic_any(stop),
+        });
+        assert!(!match crosses(&bound, &equal, &exec) {
+            Ok(value) => value,
+            Err(stop) => std::panic::panic_any(stop),
+        });
     }
 
     /// One state looping to itself with half and reaching the goal with half,
@@ -1037,11 +1082,26 @@ mod tests {
         let root = crate::test_context::TestRoot::new();
         let exec = ItemExec::new(root.exec(), u64::MAX);
         let loop_move = Move {
-            delay: q_integer(&exec, 2).expect("bounded integer"),
+            delay: match q_integer(&exec, 2) {
+                Ok(value) => value,
+                Err(stop) => std::panic::panic_any(stop),
+            },
             action: "attempt".to_owned(),
             branches: vec![
-                (0, ratio(&exec, 1, 2).expect("bounded rational")),
-                (1, ratio(&exec, 1, 2).expect("bounded rational")),
+                (
+                    0,
+                    match ratio(&exec, 1, 2) {
+                        Ok(value) => value,
+                        Err(stop) => std::panic::panic_any(stop),
+                    },
+                ),
+                (
+                    1,
+                    match ratio(&exec, 1, 2) {
+                        Ok(value) => value,
+                        Err(stop) => std::panic::panic_any(stop),
+                    },
+                ),
             ],
         };
         let grid = Grid {
@@ -1067,7 +1127,11 @@ mod tests {
             Err(Stop::Cancelled(cause)) => panic!("evaluation cancelled: {cause:?}"),
             Err(Stop::Execution(failure)) => panic!("bounded execution stopped: {failure:?}"),
         };
-        assert_eq!(values[0], Some(q_integer(&exec, 4).expect("bounded integer")));
+        let expected = match q_integer(&exec, 4) {
+            Ok(value) => value,
+            Err(stop) => std::panic::panic_any(stop),
+        };
+        assert_eq!(values[0], Some(expected));
     }
 
     /// The same loop under an iteration limit of one unit: the elimination needs two
@@ -1078,11 +1142,26 @@ mod tests {
         let root = crate::test_context::TestRoot::new();
         let exec = ItemExec::new(root.exec(), u64::MAX);
         let loop_move = Move {
-            delay: q_integer(&exec, 2).expect("bounded integer"),
+            delay: match q_integer(&exec, 2) {
+                Ok(value) => value,
+                Err(stop) => std::panic::panic_any(stop),
+            },
             action: "attempt".to_owned(),
             branches: vec![
-                (0, ratio(&exec, 1, 2).expect("bounded rational")),
-                (1, ratio(&exec, 1, 2).expect("bounded rational")),
+                (
+                    0,
+                    match ratio(&exec, 1, 2) {
+                        Ok(value) => value,
+                        Err(stop) => std::panic::panic_any(stop),
+                    },
+                ),
+                (
+                    1,
+                    match ratio(&exec, 1, 2) {
+                        Ok(value) => value,
+                        Err(stop) => std::panic::panic_any(stop),
+                    },
+                ),
             ],
         };
         let grid = Grid {
@@ -1119,9 +1198,18 @@ mod tests {
             goal: vec![false, true],
             moves: vec![
                 vec![Move {
-                    delay: q_integer(&exec, 2).expect("bounded integer"),
+                    delay: match q_integer(&exec, 2) {
+                        Ok(value) => value,
+                        Err(stop) => std::panic::panic_any(stop),
+                    },
                     action: "attempt".to_owned(),
-                    branches: vec![(1, q_integer(&exec, 1).expect("bounded integer"))],
+                    branches: vec![(
+                        1,
+                        match q_integer(&exec, 1) {
+                            Ok(value) => value,
+                            Err(stop) => std::panic::panic_any(stop),
+                        },
+                    )],
                 }],
                 Vec::new(),
             ],

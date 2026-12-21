@@ -11,7 +11,7 @@ use fsl_analyze::monitor::{
 };
 use fsl_analyze::monitor_session::{
     MonitorObservation, MonitorOpen, MonitorPosition, MonitorSession as MonitorSessionApi,
-    MonitorStamp, MonitorState,
+    MonitorStamp, MonitorState, MonitorTraceKind,
 };
 use fsl_eval::temporal::evidence::TraceBinding;
 use fsl_foundation::diagnostic::StageFailure;
@@ -36,6 +36,22 @@ use crate::counter::UNLIMITED;
 
 /// Supplies fixture-bounded contexts to each session route in this test tree.
 pub(crate) struct MonitorSession<'a>(MonitorSessionApi<'a>);
+
+pub(crate) trait AssertionArgument {
+    fn value(self) -> ProgressAssertion;
+}
+
+impl AssertionArgument for ProgressAssertion {
+    fn value(self) -> ProgressAssertion {
+        self
+    }
+}
+
+impl AssertionArgument for &ProgressAssertion {
+    fn value(self) -> ProgressAssertion {
+        *self
+    }
+}
 
 impl<'a> MonitorSession<'a> {
     pub(crate) fn open(
@@ -95,23 +111,23 @@ impl<'a> MonitorSession<'a> {
 
     pub(crate) fn assert_progress(
         &mut self,
-        progress: ProgressAssertion,
+        progress: impl AssertionArgument,
         cancel: &Cancel,
     ) -> Result<fsl_analyze::monitor_session::MonitorStep, StageFailure<MonitorRefusal>> {
         crate::with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {
-            self.0.assert_progress(progress, cancel, context)
+            self.0.assert_progress(progress.value(), cancel, context)
         })
     }
 
     pub(crate) fn assert_progress_with_checkpoint(
         &mut self,
-        progress: ProgressAssertion,
+        progress: impl AssertionArgument,
         cancel: &Cancel,
         checkpoint: &dyn Fn(),
     ) -> Result<fsl_analyze::monitor_session::MonitorStep, StageFailure<MonitorRefusal>> {
         crate::with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {
             self.0
-                .assert_progress_with_checkpoint(progress, cancel, context, checkpoint)
+                .assert_progress_with_checkpoint(progress.value(), cancel, context, checkpoint)
         })
     }
 
@@ -865,15 +881,15 @@ fn a_regressing_stamp_is_refused_and_the_ledger_equals_the_batch_run() {
         qsl_2750_report_fields(&batch)
     );
     assert!(batch.ledger.is_some());
-    let mut latest = trace.clone();
     let TraceInput::Timestamped {
-        observations,
-        progress: assertion,
-        ..
-    } = &mut latest
+        observations: prior_observations,
+        progress: prior_assertion,
+        window,
+    } = &trace
     else {
         panic!("the timestamped trace");
     };
+    let mut observations = prior_observations.clone();
     observations.push(TimestampedObservation {
         document: spine::sample_position(&text(0)),
         stamp: 7,
@@ -884,7 +900,12 @@ fn a_regressing_stamp_is_refused_and_the_ledger_equals_the_batch_run() {
         stamp: 6,
         order_key: None,
     });
-    *assertion = progress(7);
+    let assertion = progress(7);
+    let latest = TraceInput::Timestamped {
+        observations,
+        progress: assertion,
+        window: window.clone(),
+    };
     // FR-502 requires equality for the same request sequence, retaining
     // facts from the earlier G5 request that already listed stamp 7.
     let prior_partial_ledger = prior_partial_ledger.expect("the actual prior G5 ledger");
@@ -1140,7 +1161,7 @@ fn batch_and_carried_aggregates_preserve_the_callers_window_limit() {
         };
         let mut budget = limits(100);
         budget.clause.max_window_values = 2;
-        let outcome = monitor(
+        let outcome = crate::monitor(
             world.unit.package(),
             &MonitorRequest {
                 clauses: clauses(&[name]),
@@ -1180,7 +1201,7 @@ fn batch_and_carried_aggregates_preserve_the_callers_window_limit() {
             assert_eq!(decoded.category(), "incomplete");
         }
         budget.clause.max_window_values = 3;
-        let outcome = monitor(
+        let outcome = crate::monitor(
             world.unit.package(),
             &MonitorRequest {
                 clauses: clauses(&[name]),
@@ -2286,7 +2307,98 @@ fn a_finite_session_ignores_a_non_matching_selection_list() {
 
 use fsl_replay::spine::{AdmittedPosition, AdmittedValue, CarriedClauseLimits, ClauseTraceKind};
 use fsl_replay_clause::spine::clause::ClauseRunReport;
-use fsl_replay_clause::spine::clause::{ClauseOpen, ClauseState};
+use fsl_replay_clause::spine::clause::{ClauseOpen, ClauseState as ClauseStateApi};
+
+/// Keep the carried-state tests concise while each operation gets a fresh
+/// fixture-owned execution context. This wrapper exists only in this test file.
+struct ClauseState<'a>(ClauseStateApi<'a>);
+
+impl<'a> ClauseState<'a> {
+    fn open(
+        package: &'a fsl_package::CheckedPackage,
+        clause: &'a filament_checked::model::temporal::CheckedTemporalClauseNode,
+        request: &ClauseOpen<'a>,
+    ) -> Result<Self, spine::ClauseRefusal> {
+        let cancel = Cancel::new();
+        crate::with_eval_context(fsl_foundation::default_value_limits(), &cancel, |context| {
+            ClauseStateApi::open(package, clause, request, context).map(Self)
+        })
+    }
+
+    fn from_bytes(
+        package: &'a fsl_package::CheckedPackage,
+        clause: &'a filament_checked::model::temporal::CheckedTemporalClauseNode,
+        request: &ClauseOpen<'a>,
+        bytes: &[u8],
+        cancel: &Cancel,
+    ) -> Result<Self, spine::ClauseRefusal> {
+        crate::with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {
+            ClauseStateApi::from_bytes(package, clause, request, bytes, context).map(Self)
+        })
+    }
+
+    fn advance(
+        &mut self,
+        position: AdmittedPosition<'_>,
+        cancel: &Cancel,
+    ) -> Result<fsl_replay::spine::Advance, spine::ClauseRefusal> {
+        crate::with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {
+            self.0.advance(position, context)
+        })
+    }
+
+    fn advance_timed(
+        &mut self,
+        position: AdmittedPosition<'_>,
+        stamp: fsl_package::number::ExactRational,
+        cancel: &Cancel,
+    ) -> Result<fsl_replay::spine::Advance, spine::ClauseRefusal> {
+        crate::with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {
+            self.0.advance_timed(position, stamp, context)
+        })
+    }
+
+    fn assert_progress(
+        &mut self,
+        progress: &ProgressAssertion,
+        cancel: &Cancel,
+    ) -> Result<fsl_replay::spine::Advance, spine::ClauseRefusal> {
+        crate::with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {
+            self.0.assert_progress(progress, context)
+        })
+    }
+
+    fn assert_through(
+        &mut self,
+        through: fsl_package::number::ExactRational,
+        cancel: &Cancel,
+    ) -> Result<fsl_replay::spine::Advance, spine::ClauseRefusal> {
+        crate::with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {
+            self.0.assert_through(through, context)
+        })
+    }
+
+    fn mark(&self) -> Result<spine::ClauseMark, spine::ClauseRefusal> {
+        let cancel = Cancel::new();
+        crate::with_eval_context(fsl_foundation::default_value_limits(), &cancel, |context| {
+            self.0.mark(context)
+        })
+    }
+
+    fn restore(&mut self, mark: spine::ClauseMark) {
+        self.0.restore(mark);
+    }
+
+    fn to_bytes(&self) -> Result<Vec<u8>, spine::ClauseRefusal> {
+        let cancel = Cancel::new();
+        crate::with_eval_context(fsl_foundation::default_value_limits(), &cancel, |context| {
+            self.0.to_bytes(context)
+        })
+    }
+
+    fn report(&self) -> std::sync::Arc<ClauseRunReport> { self.0.report() }
+    fn retained(&self) -> u64 { self.0.retained() }
+}
 
 fn clause_node<'a>(
     world: &'a World,
@@ -2332,16 +2444,24 @@ fn open_clause_state<'a>(
     clause: &'a filament_checked::model::temporal::CheckedTemporalClauseNode,
     request: &ClauseOpen<'a>,
 ) -> Result<ClauseState<'a>, spine::ClauseRefusal> {
-    let fixture = FixtureContext::new();
-    let mut context = fsl_eval::context::EvalContext::route_root(
-        fixture.bounds(),
-        filament_eval::StorageLimits::default(),
-        fsl_eval::context::StorageSettings {
-            builder: "test.builder_bytes",
-            pending: "test.pending_bytes",
-        },
-    );
-    ClauseState::open(package, clause, request, &mut context)
+    ClauseState::open(package, clause, request)
+}
+
+fn read_clause_state<'a>(
+    package: &'a fsl_package::CheckedPackage,
+    clause: &'a filament_checked::model::temporal::CheckedTemporalClauseNode,
+    request: &ClauseOpen<'a>,
+    bytes: &[u8],
+    cancel: &Cancel,
+) -> Result<ClauseState<'a>, spine::ClauseRefusal> {
+    ClauseState::from_bytes(package, clause, request, bytes, cancel)
+}
+
+fn mark_state(
+    state: &mut ClauseState<'_>,
+    cancel: &Cancel,
+) -> Result<spine::ClauseMark, spine::ClauseRefusal> {
+    state.mark()
 }
 
 fn advance_state(
@@ -2349,9 +2469,7 @@ fn advance_state(
     position: AdmittedPosition<'_>,
     cancel: &Cancel,
 ) -> Result<fsl_replay::spine::Advance, spine::ClauseRefusal> {
-    crate::with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {
-        state.advance(position, context)
-    })
+    state.advance(position, cancel)
 }
 
 fn progress_state(
@@ -2359,18 +2477,14 @@ fn progress_state(
     progress: &ProgressAssertion,
     cancel: &Cancel,
 ) -> Result<fsl_replay::spine::Advance, spine::ClauseRefusal> {
-    crate::with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {
-        state.assert_progress(progress, context)
-    })
+    state.assert_progress(progress, cancel)
 }
 
 fn state_bytes(
     state: &ClauseState<'_>,
     cancel: &Cancel,
 ) -> Result<Vec<u8>, spine::ClauseRefusal> {
-    crate::with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {
-        state.to_bytes(context)
-    })
+    state.to_bytes()
 }
 
 fn finite_state<'a>(world: &'a World, name: &str) -> ClauseState<'a> {
@@ -2393,10 +2507,13 @@ fn admitted(world: &World, name: &str, text: &str, index: u64) -> AdmittedPositi
     else {
         panic!("a record subject");
     };
+    let fixture = FixtureContext::new();
     let value = fsl_semantics::model::observation::admit_record_sample(
         world.unit.package().checked().scope().types(),
         record,
         text.as_bytes(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the sample admits");
     AdmittedPosition {
@@ -2938,7 +3055,25 @@ fn pre_cancelled_aggregate_progress_preserves_the_checkpoint() {
     for name in ["Recent", "Counted"] {
         let mut state = aggregate_cache_state(&world, name);
         let before = state.to_bytes().unwrap();
-        let mut probe = state.clone();
+        let kind = if name == "Counted" {
+            ClauseTraceKind::Timestamped
+        } else {
+            ClauseTraceKind::Progressed
+        };
+        let request = clause_open(
+            &world,
+            kind,
+            Some(if name == "Counted" { stamped_binding() } else { events_binding() }),
+            ProgressLowerBoundary::AuthoritativeOrigin,
+        );
+        let mut probe = read_clause_state(
+            world.unit.package(),
+            clause_node(&world, name),
+            &request,
+            &before,
+            &Cancel::new(),
+        )
+        .expect("reads an independent carried state");
         let advance = probe
             .assert_progress(&progress(20), &Cancel::new())
             .unwrap();
@@ -3140,8 +3275,8 @@ fn a_value_limited_state_reads_back_from_its_bytes() {
             },
         );
         let node = clause_node(&world, name);
-        let mut state =
-            ClauseState::open(world.unit.package(), node, &open, &mut context).expect("opens");
+        let mut state = ClauseStateApi::open(world.unit.package(), node, &open, &mut context)
+            .expect("opens");
         let mut exhausted = false;
         for (index, level) in [0, 1, 1, 0].iter().enumerate() {
             let observed = text(*level);
@@ -3157,7 +3292,7 @@ fn a_value_limited_state_reads_back_from_its_bytes() {
             }
         }
         assert!(exhausted, "{name}: the value limit ends the evaluation");
-        let bytes = state.to_bytes(&context).expect("writes");
+        let bytes = state.to_bytes(&mut context).expect("writes");
         let document: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
         assert!(
             document["exhausted"]
@@ -3165,20 +3300,16 @@ fn a_value_limited_state_reads_back_from_its_bytes() {
                 .contains("value.integer_bits"),
             "{name}: the bytes carry the value limit: {document}"
         );
-        let resumed = ClauseState::from_bytes(
-            world.unit.package(),
-            node,
-            &open,
-            &bytes,
-            &mut context,
+        let resumed = ClauseStateApi::from_bytes(
+            world.unit.package(), node, &open, &bytes, &mut context,
         )
-            .expect("reads back");
+        .expect("reads back");
         assert_eq!(
             members(&resumed.report()),
             members(&state.report()),
             "{name}"
         );
-        assert_eq!(resumed.to_bytes(&context).expect("writes"), bytes, "{name}");
+        assert_eq!(resumed.to_bytes(&mut context).expect("writes"), bytes, "{name}");
     }
 }
 
@@ -3203,7 +3334,7 @@ fn a_restored_mark_undoes_one_call() {
             }
         }
         let bytes = state.to_bytes().expect("writes");
-        let mark = state.mark();
+        let mark = state.mark().expect("marks");
         let observed = text(levels[2]);
         state
             .advance(admitted(&world, name, &observed, 2), &cancel)
