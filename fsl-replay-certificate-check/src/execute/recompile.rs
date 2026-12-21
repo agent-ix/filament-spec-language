@@ -667,7 +667,7 @@ fn recompile_input<W: SourceWriter, C: ParseCallCounter>(
     let proved = if request.preparation {
         request
             .package()
-            .admit_bounded(&evidence, limits.spine.imports)
+            .admit_bounded(&evidence, limits.spine.imports, exec.bounds())
     } else {
         request
             .package()

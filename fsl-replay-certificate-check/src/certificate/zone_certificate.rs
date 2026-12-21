@@ -1578,7 +1578,11 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 &abstract_provision.artifact_identity,
             )
             .map_err(ZoneCertificateRefusal::ProvisionBinding)?;
-            let mut join_budget = simulation.limits.emit.read_limits().native_join_budget();
+            let mut join_budget = simulation
+                .limits
+                .emit
+                .read_limits()
+                .native_join_budget(exec.bounds());
             if let Err(halt) = bare_from_abstract_model_join_supply(
                 abstract_checked,
                 &abstract_provision.join_supply,

@@ -622,7 +622,7 @@ impl HeldCertificate {
         let native = limits
             .spine
             .imports
-            .native_join_budget()
+            .native_join_budget(bounds)
             .with_execution(bounds, storage);
         let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
         let graph = fsl_package_base::wire_id::WireGraph::read_package_bytes_accounted(

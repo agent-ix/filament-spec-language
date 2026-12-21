@@ -103,9 +103,10 @@ impl ReplayPackage {
         &self,
         evidence: &CheckedPackageEvidence,
         limits: fsl_package_base::V2ReadLimits,
+        bounds: &filament_exact::Bounds,
     ) -> Result<Box<CheckedPackageV2>, ReplayPackageAdmissionRefusal> {
         use filament_contract_model::CheckedPackageBudgetedDispatchResult as Read;
-        let mut budget = limits.native_join_budget();
+        let mut budget = limits.native_join_budget(bounds);
         match filament_contract_model::read_checked_package_with_budget(
             &self.bytes,
             limits.for_ir(),

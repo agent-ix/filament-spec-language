@@ -316,7 +316,10 @@ fn function_claim_join_preserves_its_storage_stop() {
             .expect("the function claim resolves before storage is exhausted");
         let subject = inputs.subject().clone();
         let read_limit = inputs.limits().read.work;
-        let owner = inputs.native_join_budget(fsl_replay_base::test_support::fixture_bounds()).storage().clone();
+        let owner = inputs
+            .native_join_budget(fsl_replay_base::test_support::fixture_bounds())
+            .storage()
+            .clone();
         let _reserved = owner
             .reserve(owner.bound() - owner.live())
             .expect("the fixture can reserve the remaining live storage");

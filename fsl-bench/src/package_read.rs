@@ -100,7 +100,9 @@ impl PackageRead {
         let evidence = fsl_package::checked_package_evidence(&seed.documents, &BTreeMap::new())
             .expect("the seed's fixed domain documents are valid");
         let limits = V2ReadLimits::bounded(16_777_216).with_artifact_bytes(1_048_576);
-        let mut budget = limits.native_join_budget();
+        let cancel = Cancel::new();
+        let bounds = filament_exact::Bounds::new(limits.value_limits(), cancel);
+        let mut budget = limits.native_join_budget(&bounds);
         let package = match fsl_package::admit_checked_package_with_catalog(
             bytes,
             &evidence,

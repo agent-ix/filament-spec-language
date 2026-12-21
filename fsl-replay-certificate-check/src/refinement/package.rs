@@ -684,7 +684,9 @@ step Impl::Counter::retryB -> stutter;
         )
         .expect("the protocol package reads");
         let admitted = read.admitted();
-        let mut budget = fsl_package_base::V2ReadLimits::fixture().native_join_budget();
+        let fixture_bounds = fsl_replay_base::test_support::fixture_bounds();
+        let mut budget =
+            fsl_package_base::V2ReadLimits::fixture().native_join_budget(&fixture_bounds);
         let identities =
             fsl_package_read::source_read::identity_rows(
                 &emitted, admitted, budget.bounds(), budget.storage(),

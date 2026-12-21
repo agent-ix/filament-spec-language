@@ -555,7 +555,8 @@ mod tests {
             .expect("the seed model is admissible evidence");
         let read_limits =
             fsl_package_base::V2ReadLimits::bounded(16_777_216).with_artifact_bytes(1_048_576);
-        let mut budget = read_limits.native_join_budget();
+        let test_bounds = crate::route::test_bounds();
+        let mut budget = read_limits.native_join_budget(&test_bounds);
         let admitted = fsl_package_read::internal::package_admission::admit_checked_package_with_catalog(
             bytes,
             &evidence,
@@ -629,7 +630,7 @@ mod tests {
         };
         assert_eq!(package_refusal.code().category().exit_code(), 21);
 
-        let mut aligned_budget = read_limits.native_join_budget();
+        let mut aligned_budget = read_limits.native_join_budget(&test_bounds);
         let equality =
             fsl_package_read::source_read::equality_witness(
                 emitted.emission(), &admitted, aligned_budget.bounds(), aligned_budget.storage(),

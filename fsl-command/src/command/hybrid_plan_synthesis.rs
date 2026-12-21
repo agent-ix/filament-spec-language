@@ -147,8 +147,13 @@ fn settle_generated_claim(
         compiled.emitted.package().bytes(),
         model_documents,
         read_limits,
+        ctx.bounds(),
     )
-    .map_err(|_| super::RunCause::AnalyzeFault)?;
+    .map_err(|failure| match failure {
+        adapter::HybridCandidateAdmissionFailure::Stopped(stop) => super::ctx_stop(ctx, stop),
+        adapter::HybridCandidateAdmissionFailure::Evidence
+        | adapter::HybridCandidateAdmissionFailure::Admission => super::RunCause::AnalyzeFault,
+    })?;
     if deadline_ms.is_some_and(|limit| deadline_reached(limit, started.elapsed())) {
         return Ok(None);
     }

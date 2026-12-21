@@ -1530,7 +1530,8 @@ fn project_place(
 fn fixture_funded<T>(
     project: impl FnOnce(&funding::Funding<'_, '_>) -> Result<T, TimedModelError>,
 ) -> Result<T, TimedModelError> {
-    let execution = fsl_package_base::V2ReadLimits::fixture().native_join_budget();
+    let bounds = fsl_replay_base::test_support::fixture_bounds();
+    let execution = fsl_package_base::V2ReadLimits::fixture().native_join_budget(bounds);
     project(&funding::Funding::unfunded(execution.bounds(), execution.storage()))
 }
 

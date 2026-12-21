@@ -144,7 +144,7 @@ fn execute_inner(
     let limits = caller.spine.imports.with_read_storage_bytes(
         fsl_package_base::internal::read_limit_storage_bytes(&caller.spine.imports),
     );
-    let mut budget = limits.native_join_budget();
+    let mut budget = limits.native_join_budget(bounds);
     let package = fsl_package::admit_checked_package_with_evidence(
         outcome.package_bytes(),
         &evidence,

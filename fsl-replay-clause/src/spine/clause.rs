@@ -2469,7 +2469,7 @@ fn run_compiled_value_invariants(
     )
     .map_err(|refusal| ValueInvariantsBatchFailure::Read(Box::new(refusal)))?;
     let bounds = fsl_replay_spine::route::route_bounds(request.accounting, &request.cancel);
-    let mut budget = compiled.read.native_join_budget();
+    let mut budget = compiled.read.native_join_budget(&bounds);
     let storage = budget.storage().clone();
     budget = budget.with_execution(&bounds, &storage);
     let supply = fsl_package::source_supply(&read, &bounds, &storage)

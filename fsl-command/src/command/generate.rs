@@ -4146,7 +4146,7 @@ mod tests {
             .unwrap();
             let admitted = read.admitted();
             let limits = fsl_package_base::V2ReadLimits::fixture();
-            let mut budget = limits.native_join_budget().with_execution(bounds, storage);
+            let mut budget = limits.native_join_budget(bounds);
             let identities = fsl_package::identity_rows(&emitted, admitted, bounds, storage).unwrap();
             let equality = fsl_package::equality_witness(&emitted, admitted, bounds, storage).unwrap();
             let bare = fsl_package::BarePackage::new(admitted)
@@ -4242,7 +4242,7 @@ mod tests {
                 // A live storage owner that holds no byte refuses the first
                 // reservation of the identity supply.
                 let empty = StorageBudget::new(StorageClass::Workspace, 0);
-                let mut denied = limits.native_join_budget().with_execution(bounds, &empty);
+                let mut denied = limits.native_join_budget(bounds).with_execution(bounds, &empty);
                 let Err(error) = rows.candidate_context(
                     row_index,
                     &subject,

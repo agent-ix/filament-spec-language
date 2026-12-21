@@ -2812,7 +2812,7 @@ pub(super) fn over_admitted_package<R>(
         Ok(bytes) => bytes,
         Err(refusal) => return AdmittedAttempt::Settled(Err(super::settle::supply_cause(refusal))),
     };
-    let mut budget = routed.limits.read.native_join_budget();
+    let mut budget = routed.limits.read.native_join_budget(&route_ctx.bounds());
     let bare = match supply.bare(&read, &mut budget) {
         Ok(bare) => bare,
         Err(refusal) => return AdmittedAttempt::Settled(Err(dependency_join_cause(refusal))),

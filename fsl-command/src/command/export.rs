@@ -622,7 +622,7 @@ fn compile_and_map<'a>(
             .map_err(admission_cause)?;
             super::handoff::supply_extension_definitions(&mut evidence, definition_catalog)
                 .map_err(super::handoff::AdmissionFailure::for_run)?;
-            let mut budget = spine_limits.imports.native_join_budget();
+            let mut budget = spine_limits.imports.native_join_budget(intake.bounds());
             let admitted = fsl_package::admit_checked_package_with_catalog(
                 emitted.package().bytes(),
                 &evidence,

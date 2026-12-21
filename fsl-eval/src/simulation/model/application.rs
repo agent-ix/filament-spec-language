@@ -1683,7 +1683,7 @@ mod tests {
                     identities: &identities,
                     equality: Some(&equality),
                 },
-                &mut V2ReadLimits::fixture().native_join_budget(),
+                &mut V2ReadLimits::fixture().native_join_budget(&bounds),
             )
             .expect("authentic strict package owner");
         let input = PackageModelInput::of_bounded(

@@ -3608,13 +3608,13 @@ mod tests {
         let rows = fsl_package_read::source_read::identity_rows(
             read.emission(),
             read.admitted(),
-            &mut fsl_package_base::V2ReadLimits::fixture().native_join_budget(),
+            &mut fsl_package_base::V2ReadLimits::fixture().native_join_budget(&fixture_bounds),
         )
         .expect("rows");
         let equality = fsl_package_read::source_read::equality_witness(
             read.emission(),
             read.admitted(),
-            &mut fsl_package_base::V2ReadLimits::fixture().native_join_budget(),
+            &mut fsl_package_base::V2ReadLimits::fixture().native_join_budget(&fixture_bounds),
         )
         .expect("the actual emitted source-unit equality witness");
         let bare = BarePackage::new(read.admitted())
@@ -3623,7 +3623,7 @@ mod tests {
                     identities: &rows,
                     equality: Some(&equality),
                 },
-                &mut fsl_package_base::V2ReadLimits::fixture().native_join_budget(),
+                &mut fsl_package_base::V2ReadLimits::fixture().native_join_budget(&fixture_bounds),
             )
             .expect("Bare");
         let slot = |index| ProtocolSlot {
@@ -3792,7 +3792,7 @@ mod tests {
                         .expect("the exact joined native identities"),
                     &[],
                     equality.source_units(),
-                    &mut fsl_package_base::V2ReadLimits::fixture().native_join_budget(),
+                    &mut fsl_package_base::V2ReadLimits::fixture().native_join_budget(&fixture_bounds),
                 )
                 .expect("the original clock field has its own selected projection");
             let identity = "ix://example/config-version/ConfigVersion";
@@ -3834,7 +3834,7 @@ mod tests {
                         .expect("the exact joined native identities"),
                     &[],
                     equality.source_units(),
-                    &mut fsl_package_base::V2ReadLimits::fixture().native_join_budget(),
+                    &mut fsl_package_base::V2ReadLimits::fixture().native_join_budget(&fixture_bounds),
                 )
                 .expect(
                     "the seeded observation requires the actual selected declaration projection",
@@ -4154,14 +4154,15 @@ mod tests {
         )
         .expect("the package emits and its bytes are admitted");
         let admitted = read.admitted();
-        let mut rows_budget = fsl_package_base::V2ReadLimits::fixture().native_join_budget();
+        let mut rows_budget =
+            fsl_package_base::V2ReadLimits::fixture().native_join_budget(&model_bounds);
         let rows = fsl_package_read::source_read::identity_rows(
             read.emission(),
             admitted,
             &mut rows_budget,
         )
         .expect("identity rows join the package");
-        let mut join_budget = fsl_package_base::V2ReadLimits::fixture().native_join_budget();
+        let mut join_budget = fsl_package_base::V2ReadLimits::fixture().native_join_budget(&model_bounds);
         let bare = BarePackage::new(admitted)
             .with_supply(
                 fsl_package_read::BareSupply {
@@ -4232,7 +4233,7 @@ mod tests {
         .expect("source package emits and is admitted");
         let mut wire = fsl_package_base::wire_id::resolved_package_value(
             original.emission().package().bytes(),
-            &limits.native_join_budget(),
+            &limits.native_join_budget(&test_bounds()),
             filament_semantic_value::identity_limits::IdentityLimits::default(),
             &filament_exact::Cancel::new(),
         )
@@ -4285,14 +4286,15 @@ mod tests {
             fsl_package_read::source_read::SourceWitnessSupplier::new(&emission),
         )
         .expect("the checked package with nested-population type nodes admits");
-        let mut rows_budget = limits.native_join_budget();
+        let bounds = test_bounds();
+        let mut rows_budget = limits.native_join_budget(&bounds);
         let rows = fsl_package_read::source_read::identity_rows(
             admitted.emission(),
             admitted.admitted(),
             &mut rows_budget,
         )
         .expect("identity rows join the admitted bytes");
-        let mut join_budget = limits.native_join_budget();
+        let mut join_budget = limits.native_join_budget(&bounds);
         let bare = BarePackage::new(admitted.admitted())
             .with_supply(
                 fsl_package_read::BareSupply {
@@ -4366,14 +4368,15 @@ mod tests {
             fsl_package_read::source_read::SourceWitnessSupplier::new(&emission),
         )
         .expect("the population-collection fixture admits");
-        let mut rows_budget = limits.native_join_budget();
+        let bounds = test_bounds();
+        let mut rows_budget = limits.native_join_budget(&bounds);
         let rows = fsl_package_read::source_read::identity_rows(
             admitted.emission(),
             admitted.admitted(),
             &mut rows_budget,
         )
         .expect("identity rows join the fixture");
-        let mut join_budget = limits.native_join_budget();
+        let mut join_budget = limits.native_join_budget(&bounds);
         let bare = BarePackage::new(admitted.admitted())
             .with_supply(
                 fsl_package_read::BareSupply {

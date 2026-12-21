@@ -367,7 +367,7 @@ fn settle_admitted_call(
     )?;
     let supply = fsl_package::source_supply(read, route_ctx.bounds(), route_ctx.builder())
         .map_err(supply_cause)?;
-    let mut budget = limits.read.native_join_budget();
+    let mut budget = limits.read.native_join_budget(route_ctx.bounds());
     let bare = supply
         .bare(read, &mut budget)
         .map_err(super::analyze::dependency_join_cause)?;

@@ -2827,10 +2827,8 @@ fn run_join_budget(
     limits: &fsl_package_base::V2ReadLimits,
     cancel: &filament_exact::Cancel,
 ) -> filament_contract_model::NativeJoinBudget {
-    let budget = limits.native_join_budget();
-    let bounds = filament_exact::Bounds::new(*budget.bounds().limits(), cancel.clone());
-    let storage = budget.storage().clone();
-    budget.with_execution(&bounds, &storage)
+    let bounds = filament_exact::Bounds::new(limits.value_limits(), cancel.clone());
+    limits.native_join_budget(&bounds)
 }
 
 #[cfg(test)]
@@ -2845,7 +2843,7 @@ mod run_join_budget_tests {
         let stage = fsl_replay::spine::SpineLimits::default();
         let cancel = filament_exact::Cancel::new();
         let budget = run_join_budget(&stage.imports, &cancel);
-        let fresh = stage.imports.native_join_budget();
+        let fresh = stage.imports.native_join_budget(budget.bounds());
         assert_eq!(budget.visit_limit(), fresh.visit_limit());
         assert_eq!(budget.storage().bound(), fresh.storage().bound());
         assert_eq!(budget.bounds().limits(), fresh.bounds().limits());

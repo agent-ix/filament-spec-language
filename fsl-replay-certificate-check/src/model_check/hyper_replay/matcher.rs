@@ -327,7 +327,7 @@ mod tests {
         let packages = packages();
         let read_limits =
             fsl_package_base::V2ReadLimits::bounded(16_777_216).with_artifact_bytes(1_048_576);
-        let mut joins = read_limits.native_join_budget();
+        let mut joins = read_limits.native_join_budget(ctx.bounds());
         let evidence = fsl_package_read::internal::package_admission::checked_package_evidence(
             &packages,
             &std::collections::BTreeMap::new(),
