@@ -632,6 +632,7 @@ impl ModelLetters for Letters {
     fn reads(
         &self,
         _atom: filament_checked::model::temporal::FormulaNodeId,
+        _ctx: &EvalContext<'_>,
     ) -> crate::units::Reads {
         crate::units::unread()
     }
@@ -664,7 +665,7 @@ impl ModelLetters for Letters {
         Ok(reading(guard(state, &instance.key)))
     }
 
-    fn activation_reads(&self) -> crate::units::Reads {
+    fn activation_reads(&self, _ctx: &EvalContext<'_>) -> crate::units::Reads {
         self.guard_reads.clone()
     }
 }
