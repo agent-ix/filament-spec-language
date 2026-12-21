@@ -59,7 +59,6 @@ struct LoweringWork {
     lowering: super::tl::TlLowering,
     /// The `cross_evaluate.initial` snapshot.
     snapshot: Option<Vec<u8>>,
-    accounting: filament_exact::ValueLimits,
     observation_limits: fsl_semantics::model::observation::ObservationLimits,
 }
 
@@ -91,7 +90,6 @@ struct ClauseWork {
     /// The snapshot documents the trace names.
     snapshots: fsl_semantics::model::observation::DocumentProvision,
     observation_limits: fsl_semantics::model::observation::ObservationLimits,
-    accounting: filament_exact::ValueLimits,
     progress_capacity: u64,
 }
 
@@ -114,7 +112,6 @@ struct StateWork {
     invocations:
         std::collections::BTreeMap<fsl_semantics::model::observation::DocumentRef, Vec<u8>>,
     observation_limits: fsl_semantics::model::observation::ObservationLimits,
-    accounting: filament_exact::ValueLimits,
 }
 
 enum StateSelection {
@@ -644,9 +641,8 @@ fn prepare_clause(
                 .map_err(|error| invalid(&error.at, error.reason))?
         }
     };
-    let accounting = overrides.accounting_over(super::call_accounting(&clause.accounting));
     let stage = overrides.spine_limits();
-    let bounds = route_bounds(accounting, cancel);
+    let bounds = route_bounds(fsl_replay_base::limits::default_value_limits(), cancel);
     let exec = fsl_replay_spine::route::route_exec(&bounds);
     // Each observation file is read once, as the source route reads it, and the
     // progress ledger file beside them.
@@ -730,7 +726,6 @@ fn prepare_clause(
                     .ok_or_else(|| invalid("snapshot", "the function claim names no snapshot"))?
                     .clone(),
                 observation_limits,
-                accounting,
                 supplied: request.limits.supplied.unwrap_or_default(),
                 population_admission: overrides.population_admission_limits(),
             },
@@ -779,7 +774,6 @@ fn prepare_clause(
             snapshots,
             invocations,
             observation_limits,
-            accounting,
         };
         return Ok(PreparedPackageRun {
             package: admitted.package,
@@ -814,7 +808,6 @@ fn prepare_clause(
         snapshots,
         observation_limits,
         selection,
-        accounting,
         progress_capacity: stage.progress.covered_positions,
     };
     Ok(PreparedPackageRun {
@@ -891,7 +884,7 @@ fn execute_clause(
         } => (name, trace, Some(over), ledger),
         _ => return Err(not_read("this clause selection is not temporal".to_owned())),
     };
-    let bounds = route_bounds(work.accounting, cancel);
+    let bounds = route_bounds(fsl_replay_base::limits::default_value_limits(), cancel);
     let mut ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let model = if matches!(trace, &fsl_replay_spine::spine::TraceInput::Timed { .. }) {
@@ -915,6 +908,9 @@ fn execute_clause(
         std::sync::Arc::clone(&native_join_budget),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
+    let bounds = route_bounds(fsl_replay_base::limits::default_value_limits(), cancel);
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let package = bare.package();
     let found = package_binding(package, name, &ctx)?
         .claim
@@ -962,7 +958,7 @@ fn execute_clause(
                 model_limits,
                 snapshots: &work.snapshots,
                 observation_limits: work.observation_limits,
-                accounting: work.accounting,
+                accounting: fsl_replay_base::limits::default_value_limits(),
                 trace,
                 over,
                 ledger: ledger.as_ref(),
@@ -973,7 +969,13 @@ fn execute_clause(
         }
     };
     let mut owner = output_owner(emit_output_bytes);
-    output::clause_report(report, &work.selection, &mut owner, work.accounting, cancel)
+    output::clause_report(
+        report,
+        &work.selection,
+        &mut owner,
+        fsl_replay_base::limits::default_value_limits(),
+        cancel,
+    )
 }
 
 /// Run the state clause of a prepared `clause` request over the package's own
@@ -983,22 +985,23 @@ fn execute_state(
     bare: &fsl_package::BarePackage<'_>,
     inputs: ClauseInputs<'_, '_>,
     mut budget: filament_contract_model::NativeJoinBudget,
+    value_limits: filament_exact::ValueLimits,
     work: StateWork,
     emit_output_bytes: u64,
     cancel: &filament_exact::Cancel,
 ) -> Result<RunResult> {
     let StateSelection::Clause(selection) = &work.selection else {
-        let result = frame::execute(bare, inputs, &mut budget, &work, cancel)?;
+        let result = frame::execute(bare, inputs, &mut budget, value_limits, &work, cancel)?;
         let mut owner = output_owner(emit_output_bytes);
         return output::clause_report(
             result,
             &work.run_selection,
             &mut owner,
-            work.accounting,
+            fsl_replay_base::limits::default_value_limits(),
             cancel,
         );
     };
-    let bounds = route_bounds(work.accounting, cancel);
+    let bounds = route_bounds(value_limits, cancel);
     let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let model = fsl_eval::simulation::model::PackageModelInput::of(
         bare,
@@ -1021,7 +1024,7 @@ fn execute_state(
             snapshots: &work.snapshots,
             invocations: &work.invocations,
             observation_limits: work.observation_limits,
-            accounting: work.accounting,
+            accounting: fsl_replay_base::limits::default_value_limits(),
             selection,
             snapshot_path: work.snapshot_path.as_deref(),
             sources: inputs.sources,
@@ -1034,7 +1037,7 @@ fn execute_state(
         *report,
         &work.run_selection,
         &mut owner,
-        work.accounting,
+        fsl_replay_base::limits::default_value_limits(),
         cancel,
     )
 }
@@ -1186,7 +1189,6 @@ fn prepare_lowering(
         work: Work::Lowering(Box::new(LoweringWork {
             lowering,
             snapshot: admitted.snapshot,
-            accounting: overrides.accounting_over(fsl_replay_base::limits::default_value_limits()),
             observation_limits: overrides.observation_limits().unwrap_or_default(),
         })),
         item_limits: super::overrides::item_limits(overrides),
@@ -1860,9 +1862,9 @@ fn execute_inner(
         models,
         sources,
     } = prepared;
-    let execution_bounds = route_bounds(*budget.bounds().limits(), execution_cancel);
-    let route = fsl_replay_spine::route::route_ctx(
-        &execution_bounds,
+    let bounds = route_bounds(fsl_replay_base::limits::default_value_limits(), execution_cancel);
+    let mut route_ctx = fsl_replay_spine::route::route_ctx(
+        &bounds,
         filament_eval::StorageLimits::default(),
     );
     let identities = selected_identities(
@@ -1897,7 +1899,7 @@ fn execute_inner(
                     fsl_package::IdentityFileRefusal::Rows(rows) => rows
                         .stop()
                         .cloned()
-                        .map(|stop| route_stop(&route, stop))
+                        .map(|stop| route_stop(&route_ctx, stop))
                         .unwrap_or_else(|| {
                             RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(
                                 filament_semantic_value::catalog::InternalFault::new(
@@ -1920,7 +1922,7 @@ fn execute_inner(
                 .map(|rows| rows.to_bytes(bare.package(), budget.bounds(), budget.storage()))
                 .transpose()
                 .map_err(|original| match original {
-                    fsl_package::EqualityFileRefusal::Stopped(stop) => route_stop(&route, stop),
+                    fsl_package::EqualityFileRefusal::Stopped(stop) => route_stop(&route_ctx, stop),
                     other => RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(
                         filament_semantic_value::catalog::InternalFault::new(
                             "package-plan",
@@ -1963,7 +1965,10 @@ fn execute_inner(
         }
         Work::Call(call, requirements) => (*call, requirements),
         Work::Claim(work) => {
-            let claim_bounds = route_bounds(work.call.accounting, execution_cancel);
+            let claim_bounds = route_bounds(
+                fsl_replay_base::limits::default_value_limits(),
+                execution_cancel,
+            );
             let claim_context = fsl_replay_spine::route::route_ctx(
                 &claim_bounds,
                 filament_eval::StorageLimits::default(),
@@ -1978,7 +1983,7 @@ fn execute_inner(
                     *report,
                     &work.selection,
                     &mut owner,
-                    work.call.accounting,
+                    fsl_replay_base::limits::default_value_limits(),
                     execution_cancel,
                 )?;
                 result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
@@ -1996,6 +2001,7 @@ fn execute_inner(
                     sources: &sources,
                 },
                 budget,
+                item_limits.value,
                 *work,
                 emit_output_bytes,
                 execution_cancel,
@@ -2023,22 +2029,25 @@ fn execute_inner(
             let LoweringWork {
                 lowering,
                 snapshot,
-                accounting,
                 observation_limits,
             } = *work;
+            let accounting = fsl_replay_base::limits::default_value_limits();
+            let mut package_run = super::tl::PackageRun {
+                context: &mut route_ctx,
+                sources: &sources,
+                packages: &packages,
+                model_limits,
+                snapshot: snapshot.as_deref(),
+                value_limits: accounting,
+                observation_limits,
+                cancel: execution_cancel,
+            };
             let lowered = super::tl::lower_over_package(
                 &bare,
                 &lowering,
-                &super::tl::PackageRun {
-                    sources: &sources,
-                    packages: &packages,
-                    model_limits,
-                    snapshot: snapshot.as_deref(),
-                    accounting,
-                    observation_limits,
-                    cancel: execution_cancel,
-                },
+                &mut package_run,
             )?;
+            drop(package_run);
             let mut result = match lowered {
                 super::tl::PackageLowered::Record(record) => RunResult {
                     exit_code: record.exit_code,
@@ -2067,7 +2076,7 @@ fn execute_inner(
                         *reported.report,
                         &reported.selection,
                         &mut owner,
-                        accounting,
+                        fsl_replay_base::limits::default_value_limits(),
                         execution_cancel,
                     )?
                 }
@@ -2111,7 +2120,7 @@ fn execute_inner(
                     *report,
                     claim,
                     &mut owner,
-                    call.accounting,
+                    fsl_replay_base::limits::default_value_limits(),
                     execution_cancel,
                 )?;
                 result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
@@ -2158,7 +2167,7 @@ fn execute_inner(
                     AdmissionFailure::Fault(fault) => {
                         RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(fault)))
                     }
-                    AdmissionFailure::Stopped(stop) => route_stop(&route, stop),
+                    AdmissionFailure::Stopped(stop) => route_stop(&route_ctx, stop),
                 }
             })?
     } else {
@@ -2260,7 +2269,7 @@ fn execute_inner(
             *report,
             &claim,
             &mut owner,
-            call.accounting,
+            fsl_replay_base::limits::default_value_limits(),
             execution_cancel,
         )?;
         result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
@@ -2276,27 +2285,24 @@ fn execute_inner(
                 "prepared requirement settlement needs the run registry",
             )
         })?;
-        Some(settle_value_call(
-            ValueCall {
-                bare: &bare,
-                bytes: &package_bytes,
-                dependencies: &dependencies,
-                identities: &identities,
-                packages: &packages,
-                function: &call.function,
-                requirements,
-                settle,
-                certification,
-                limits: item_limits,
-                budget,
-                read_limits,
-                definition_catalog: &definition_catalog,
-                bounds: route_ctx.bounds(),
-                storage: route_ctx.builder(),
-                cancel: execution_cancel,
-            },
-            &route_ctx,
-        )?)
+        Some(settle_value_call(ValueCall {
+            bare: &bare,
+            bytes: &package_bytes,
+            dependencies: &dependencies,
+            identities: &identities,
+            packages: &packages,
+            function: &call.function,
+            requirements,
+            settle,
+            certification,
+            limits: item_limits,
+            budget,
+            read_limits,
+            definition_catalog: &definition_catalog,
+            bounds: route_ctx.bounds(),
+            storage: route_ctx.builder(),
+            cancel: execution_cancel,
+        }, &route_ctx)?)
     } else {
         None
     };
@@ -2465,13 +2471,6 @@ pub(super) fn prepare_value_invariants(
     let stage = overrides.spine_limits();
     let observation_files: std::collections::BTreeMap<String, String> =
         serde_json::from_value(input.observations.clone()).map_err(RunCause::Json)?;
-    let accounting: wire::Accounting = serde_json::from_value(
-        input
-            .accounting
-            .cloned()
-            .unwrap_or_else(|| serde_json::json!({})),
-    )
-    .map_err(RunCause::Json)?;
     let requested: Option<fsl_replay::spine::ObservationLimitsWire> = input
         .observation_limits
         .cloned()
@@ -2562,7 +2561,7 @@ pub(super) fn prepare_value_invariants(
             snapshot,
             invocation,
             observation_limits,
-            accounting: overrides.accounting_over(super::call_accounting(&accounting)),
+            accounting: fsl_replay_base::limits::default_value_limits(),
             cancel: cancel.clone(),
         },
         emit_output_bytes: super::overrides::stated_emit(overrides)
@@ -2601,7 +2600,7 @@ pub(super) fn execute_value_invariants(
         request,
         emit_output_bytes,
     } = prepared;
-    let bounds = route_bounds(request.accounting, &request.cancel);
+    let bounds = route_bounds(&request.cancel);
     let route_ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let identities = selected_identities(
@@ -2771,7 +2770,6 @@ struct ClaimParts {
     arguments: Vec<(String, Box<serde_json::value::RawValue>)>,
     snapshot: fsl_replay::spine::SuppliedObservation,
     observation_limits: fsl_semantics::model::observation::ObservationLimits,
-    accounting: filament_exact::ValueLimits,
     supplied: filament_semantic_value::supplied_stop::SuppliedLimits,
     population_admission: fsl_semantics::model::population::PopulationAdmissionLimits,
 }
@@ -2790,7 +2788,6 @@ fn prepare_claim(
         arguments,
         snapshot,
         observation_limits,
-        accounting,
         supplied,
         population_admission,
     } = parts;
@@ -2802,7 +2799,12 @@ fn prepare_claim(
         snapshot: snapshot.clone(),
         supplied,
     };
-    let mut call = fsl_replay::spine::Call::new(name, Vec::new(), accounting, supplied);
+    let mut call = fsl_replay::spine::Call::new(
+        name,
+        Vec::new(),
+        fsl_replay_base::limits::default_value_limits(),
+        supplied,
+    );
     call.wire_arguments = wire_arguments;
     call.canonical_values = true;
     call.snapshot = Some(fsl_replay::spine::CallSnapshot {

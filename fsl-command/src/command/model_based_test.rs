@@ -379,6 +379,9 @@ pub(super) fn model_input_error(
                 node.package(),
                 exec,
             ),
+            PendingClauseForm::Read(fsl_package::BareClauseRefusal::Stopped(stop)) => {
+                RunCause::NativeStop(stop)
+            }
         },
         _ => RunCause::AnalyzeFault,
     }

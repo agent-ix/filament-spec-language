@@ -434,9 +434,9 @@ pub(super) fn read_refusal_cause(
                     fsl_analyze::analyze::AnalyzeRefusal::HostAllocationFailed(*failure),
                 ))
             }
-            _ => RunCause::AnalyzeRefused(Box::new(
-                fsl_analyze::analyze::AnalyzeRefusal::Package(typed),
-            )),
+            _ => RunCause::AnalyzeRefused(Box::new(fsl_analyze::analyze::AnalyzeRefusal::Package(
+                typed,
+            ))),
         },
         None => RunCause::AnalyzeFault,
     }

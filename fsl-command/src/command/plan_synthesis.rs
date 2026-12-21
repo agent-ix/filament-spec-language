@@ -284,13 +284,7 @@ pub(super) fn run(
         })?;
     let effective = effective_limits(
         RunRoute::PlanSynthesis,
-        RequestLimits {
-            accounting: value_limits(
-                &request,
-                super::call_accounting(&super::wire::Accounting::default()),
-            ),
-            observation: None,
-        },
+        RequestLimits { observation: None },
         overrides,
     )?;
     let limits = effective.value;
@@ -609,13 +603,7 @@ pub(super) fn run_package(
     };
     let effective = effective_limits(
         RunRoute::PackagePlanSynthesis,
-        RequestLimits {
-            accounting: value_limits(
-                &request,
-                super::call_accounting(&super::wire::Accounting::default()),
-            ),
-            observation: None,
-        },
+        RequestLimits { observation: None },
         overrides,
     )?;
     let limits = effective.value;
@@ -964,21 +952,6 @@ fn run_hybrid_plan(
     }
 }
 
-/// The value limits the plan evaluates under: the plan request's `accounting`
-/// over the defaults. The reader admits only value counters.
-fn value_limits(
-    request: &PlanRequest,
-    defaults: filament_exact::ValueLimits,
-) -> filament_exact::ValueLimits {
-    filament_exact::ValueLimits::with_entries(
-        defaults,
-        request
-            .accounting
-            .iter()
-            .map(|(setting, bound)| (*setting, bound.get())),
-    )
-}
-
 /// Preserve a capability refusal at the checked objective's authored source
 /// location; every other source-plan error retains its request refusal.
 #[implements("FR-262-AC-14", "FSpec-FR-806-AC-9")]
@@ -1006,6 +979,14 @@ fn source_failure(
                 None => method_failure("ordinary native reservation unexpectedly denied"),
             };
         }
+        PlanReaderError::Stopped(stop) => return RunCause::NativeStop(stop),
+        PlanReaderError::Policy(fsl_eval::automaton::PolicyStateError::Stopped(stop)) => {
+            return RunCause::NativeStop(stop);
+        }
+        PlanReaderError::Policy(fsl_eval::automaton::PolicyStateError::Cancelled(cause)) => {
+            return RunCause::NativeStop(filament_exact::Stop::Cancelled { cause });
+        }
+        PlanReaderError::Policy(error) => return method_failure(&error.to_string()),
         PlanReaderError::UnsupportedForm { location, .. } => location,
         PlanReaderError::UnsupportedResultDomain { location, .. } => location,
         PlanReaderError::NotAPlan(_)
