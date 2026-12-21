@@ -1841,31 +1841,25 @@ mod tests {
             InputPreparation, InputPreparationFailure, InputPreparationStop,
         };
         for cancelled in [false, true] {
-            let mut original = filament_contract_model::NativeJoinBudget::new(3, 100);
             let cancel = filament_exact::Cancel::new();
             let fixture =
                 fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
             let route_ctx = route(&fixture);
+            let storage =
+                filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1);
             let mut input = InputPreparation::new(
-                Some(&mut original),
-                &cancel,
+                fixture.bounds(),
+                &storage,
                 filament_contract_model::NativeJoinLocus {
                     source: filament_contract_model::NativeJoinLocusSource::Package,
                     form: "value-invariant-input",
                 },
             );
-            input.work(1).unwrap();
-            input.storage(2, 2).unwrap();
             if cancelled {
                 cancel.cancel(filament_exact::CancelCause::Deadline);
             }
-            let stop = input.work(4).unwrap_err();
-            let paid = original.consumed();
-            assert_eq!((paid.work, paid.storage), (1, 2));
-            assert_eq!(original.first_unpaid().is_none(), cancelled);
-            let failure = InputPreparationFailure::Graph(
-                fsl_package_base::wire_id::NativeWireGraphError::Funding(stop),
-            );
+            let stop = input.storage(2, 2).unwrap_err();
+            let failure = InputPreparationFailure::Stop(stop);
             let (expected_code, expected_cause) = failure.catalog();
             let error = value_invariant_items(
                 Err(fsl_replay::spine::ValueInvariantsBatchFailure::Preparation(
@@ -1876,7 +1870,6 @@ mod tests {
                 &route_ctx,
             )
             .unwrap_err();
-            assert_eq!(original.consumed(), paid);
             assert_eq!(whole_request_failure(&error), cancelled);
             assert_eq!(error.code(), expected_code);
             if cancelled {
@@ -1904,9 +1897,9 @@ mod tests {
             assert_eq!(code, fsl_foundation::Code::StageLimitExceeded);
             assert!(message.contains("bound: 3"), "{message}");
         }
-        let direct = InputPreparationFailure::Stop(InputPreparationStop::Cancelled(
-            filament_exact::CancelCause::Requested,
-        ));
+        let direct = InputPreparationFailure::Stop(InputPreparationStop::Cancelled {
+            cause: filament_exact::CancelCause::Requested,
+        });
         let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let error = value_invariant_items(
             Err(fsl_replay::spine::ValueInvariantsBatchFailure::Preparation(

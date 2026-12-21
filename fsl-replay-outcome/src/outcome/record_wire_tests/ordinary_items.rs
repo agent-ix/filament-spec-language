@@ -18,13 +18,16 @@ fn ordinary_item_fraction_and_exponent_follow_the_shared_outcome_reader(
     );
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: u64::MAX,
-            output_bytes: u64::MAX,
+            projected_nodes: u64::MAX,
         },
     );
     let item =
         crate::outcome::OutcomeItem::from_analyze_using(
             &mut terminal, Some(serde_json::json!({})), None, &mut output_owner,
+            &fsl_foundation::identity_text::WireLimits::new(
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            ),
         ).expect("the test owner admits the ordinary observed item");
     let document = crate::outcome::OutcomeDocument::settled(fsl_replay_base::outcome::label::Operation::Analyze, None, vec![item])
         .with_empty_analyze_members();

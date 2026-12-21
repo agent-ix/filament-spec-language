@@ -132,7 +132,8 @@ fn try_compile_with_mode(
     let identity = SourceIdentity::new("test", "bounded-certificate-source");
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
-    let packages = fsl_model_intake::package_input([domain]).unwrap();
+    with_route(&cancel, |ctx| {
+    let packages = fsl_model_intake::package_input([domain], ctx.bounds(), ctx.builder()).unwrap();
     let parsed = spine::parse_with_context(
         &ParseRequest {
             source: &identity,
@@ -145,7 +146,7 @@ fn try_compile_with_mode(
     )
     .unwrap()
     .into_value();
-    let models = spine::select(&parsed, &packages, limits.model, &cancel)
+    let models = spine::select(&parsed, &packages, limits.model, ctx.bounds(), ctx.builder())
         .unwrap()
         .into_value();
     let checked = spine::check(
@@ -160,12 +161,41 @@ fn try_compile_with_mode(
                 &models,
                 &DependencyInput::default(),
                 limits,
-                &cancel,
+                ctx.bounds(),
+                ctx.builder(),
             )
         },
     )?
     .into_value();
     Ok((checked, packages))
+    })
+}
+
+pub(super) fn node_id_json(key: &filament_exact::NodeKey) -> Value {
+    with_route(&Cancel::new(), |ctx| {
+        fsl_foundation::node_wire::node_key_to_json(key, ctx.bounds(), ctx.builder())
+            .expect("the fixture node key fits the bounded context")
+    })
+}
+
+pub(super) fn with_item_exec<R>(
+    cancel: &Cancel,
+    max_state_edge_visits: u64,
+    body: impl FnOnce(&fsl_engine_probabilistic::exact_probabilistic::ItemExec<'_>) -> R,
+) -> R {
+    with_route(cancel, |ctx| {
+        let execution = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(
+            fsl_replay_spine::route::route_ctx(
+                ctx.bounds(),
+                filament_eval::StorageLimits {
+                    pending_bytes: 1 << 28,
+                    builder_bytes: 1 << 28,
+                },
+            ),
+            max_state_edge_visits,
+        );
+        body(&execution)
+    })
 }
 
 pub(super) fn request(
@@ -352,7 +382,10 @@ fn requests_for(
     })
     .unwrap();
     let subject = checker(package, &simulation);
-    let binding = claim_binding(&system, claim).unwrap();
+    let binding = with_item_exec(&cancel, exact.max_state_edge_visits, |execution| {
+        claim_binding(&system, claim, execution)
+    })
+    .unwrap_or_else(|_| panic!("the fixture claim binding resolves"));
     if let Some(over) = claim.over() {
         if matches!(
             claim.form(),
@@ -379,33 +412,45 @@ fn requests_for(
     };
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: u64::MAX,
-            output_bytes: request.subject.simulation.limits.emit.output_bytes,
+            projected_nodes: request.subject.simulation.limits.emit.projected_nodes,
         },
     );
     let counterexample = matches!(offering, Offering::Counterexample(_));
     let item = match offering {
         Offering::Certificates(Some(offered)) => {
-            exact_probabilistic_item_tampered(RequestIndex::new(0), request, offered)
+            exact_probabilistic_item_tampered(
+                RequestIndex::new(0),
+                request,
+                offered,
+                fsl_replay::CallerLimits::default().value,
+            )
         }
         Offering::Counterexample(Some(offered)) => {
             fsl_analyze::analyze::exact_probabilistic_item_witness_tampered(
                 RequestIndex::new(0),
                 request,
                 offered,
+                fsl_replay::CallerLimits::default().value,
             )
         }
         Offering::Certificates(None) | Offering::Counterexample(None) => {
-            exact_probabilistic_item(RequestIndex::new(0), request)
+            exact_probabilistic_item(
+                RequestIndex::new(0),
+                request,
+                fsl_replay::CallerLimits::default().value,
+            )
         }
     };
-    let mut records = analyze_items(
-        &engines,
-        vec![item],
-        &cancel,
-        fsl_replay::CertificationPolicy::AdmitAny,
-        &mut output_owner,
-    )
+    let mut records = with_route(&cancel, |ctx| {
+        analyze_items(
+            &engines,
+            vec![item],
+            &cancel,
+            ctx,
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_owner,
+        )
+    })
     .expect("the fixture output owner admits the bounded analysis");
     let record = records.remove(0);
     let Some(terminal) = record.terminal() else {
@@ -509,7 +554,7 @@ fn requests_for(
         json!({
             "source": {"authority":identity.authority, "identity":identity.identity, "content":source},
             "package_name":"bounded-fixture",
-            "item":{"node_id":fsl_foundation::node_wire::node_key_to_json(item.node()).unwrap(), "model":item.model().map(|model|model.as_str()), "ordinal":item.ordinal()},
+            "item":{"node_id":node_id_json(item.node()), "model":item.model().map(|model|model.as_str()), "ordinal":item.ordinal()},
             "byte_provision":[["test","bounded-certificate-source",source.as_bytes()]],
             "documents":[domain,snapshot],
             "initial":[{"authority":"test","identity":"s0"}],
@@ -565,11 +610,11 @@ fn fraction_mean_documents_are_accepted_by_the_separate_checker() {
             record.value()
         );
     };
-    let expected = Rational::new(Integer::from(5_i64), Integer::from(12_i64)).unwrap();
-    assert!(lower_end.value() <= &expected && &expected <= upper_end.value());
-    assert!(
-        lower_end.value() >= &Rational::new(Integer::from(2_i64), Integer::from(5_i64)).unwrap()
-    );
+    let expected = super::fixture_rational(5, 12);
+    let two_fifths = super::fixture_rational(2, 5);
+    assert!(super::fixture_compare_rationals(lower_end.value(), &expected).is_le());
+    assert!(super::fixture_compare_rationals(&expected, upper_end.value()).is_le());
+    assert!(super::fixture_compare_rationals(lower_end.value(), &two_fifths).is_ge());
     assert_eq!(document(lower)["kind"], "lower");
     assert_eq!(document(upper)["kind"], "upper");
     for request in [lower, upper] {
@@ -621,12 +666,12 @@ fn shifted_quantile_documents_are_accepted_by_the_separate_checker() {
             record.value()
         );
     };
-    let exact = Rational::new(Integer::from(3_i64), Integer::from(80_i64)).unwrap();
-    assert!(
-        lower_end.value() >= &Rational::new(Integer::from(0_i64), Integer::from(1_i64)).unwrap()
-    );
-    assert!(lower_end.value() <= &exact && &exact <= upper_end.value());
-    assert!(lower_end.value() <= upper_end.value());
+    let exact = super::fixture_rational(3, 80);
+    let zero = super::fixture_rational(0, 1);
+    assert!(super::fixture_compare_rationals(lower_end.value(), &zero).is_ge());
+    assert!(super::fixture_compare_rationals(lower_end.value(), &exact).is_le());
+    assert!(super::fixture_compare_rationals(&exact, upper_end.value()).is_le());
+    assert!(super::fixture_compare_rationals(lower_end.value(), upper_end.value()).is_le());
     let [lower, upper] = requests.as_slice() else {
         panic!("quantile interval emits exactly two lower and upper documents");
     };
@@ -691,8 +736,8 @@ fn shifted_quantile_documents_are_accepted_by_the_separate_checker() {
                 .iter()
                 .find(|row| row["state"] == k0)
                 .map(|row| &row["value"]),
-            Some(&json!({"numerator": endpoint.numerator().to_string(),
-                "denominator": endpoint.denominator().to_string()}))
+            Some(&json!({"numerator": super::fixture_integer_text(endpoint.numerator()),
+                "denominator": super::fixture_integer_text(endpoint.denominator())}))
         );
         let (code, output) = run(request);
         assert_eq!(code, 0, "{output}");
@@ -1046,7 +1091,7 @@ fn bounded_deliver_exact_minimum_maximum_and_workload_cross_the_process_boundary
         let (checked, _) = compile_source(&source);
         let claim = claim_named(checked.package().checker_record(), "Likely");
         let item = claim_identity(claim).unwrap();
-        let identity = json!({"node_id":fsl_foundation::node_wire::node_key_to_json(item.node()).unwrap(), "model":item.model().map(|model| model.as_str()), "ordinal":item.ordinal()});
+        let identity = json!({"node_id":node_id_json(item.node()), "model":item.model().map(|model| model.as_str()), "ordinal":item.ordinal()});
         stronger["item"] = identity.clone();
         let context = fsl_eval::automaton::StateContext {
             root: fsl_eval::automaton::ContextRoot::Clause(
@@ -1690,7 +1735,7 @@ fn replace_source_and_rebind_with_mode(
     let (checked, packages) = compile_with_mode(source, &domain, check_mode);
     let claim = claim_named(checked.package().checker_record(), "Likely");
     let item = claim_identity(claim).unwrap();
-    let identity = json!({"node_id": fsl_foundation::node_wire::node_key_to_json(item.node()).unwrap(), "model": item.model().map(|model| model.as_str()), "ordinal": item.ordinal()});
+    let identity = json!({"node_id": node_id_json(item.node()), "model": item.model().map(|model| model.as_str()), "ordinal": item.ordinal()});
     let mut certified: Value =
         serde_json::from_str(request["certificate"].as_str().unwrap()).unwrap();
     if certified["objective"]["profile"] == "filament.probability-objective/on-each-reachability/v1"
@@ -1794,7 +1839,13 @@ fn replace_source_and_rebind_with_mode(
             fsl_eval::simulation::model::ModelSystem::new(simulation, ctx)
         })
         .unwrap();
-        let binding = claim_binding(&system, claim).unwrap().unwrap();
+        let binding = with_item_exec(
+            &cancel,
+            fsl_replay::ExactProbLimits::default().max_state_edge_visits,
+            |execution| claim_binding(&system, claim, execution),
+        )
+        .unwrap_or_else(|_| panic!("the fixture claim binding resolves"))
+        .unwrap();
         let previous_context = monitor_context(previous_claim, Some(&binding.reference)).unwrap();
         let context = monitor_context(claim, Some(&binding.reference)).unwrap();
         let mut previous_monitor = fsl_eval::automaton::QualifiedBoundedMonitor::new(
@@ -1874,7 +1925,7 @@ fn replace_source_and_rebind_with_mode(
     let bytes = fsl_replay::write_probability_proof_document(&proof, limits, &cancel).unwrap();
     request["source"]["content"] = json!(source);
     request["byte_provision"][0][2] = json!(source.as_bytes());
-    request["item"] = json!({"node_id": fsl_foundation::node_wire::node_key_to_json(item.node()).unwrap(), "model": item.model().map(|model| model.as_str()), "ordinal": item.ordinal()});
+    request["item"] = json!({"node_id": node_id_json(item.node()), "model": item.model().map(|model| model.as_str()), "ordinal": item.ordinal()});
     request["certificate"] = json!(String::from_utf8(bytes).unwrap());
 }
 

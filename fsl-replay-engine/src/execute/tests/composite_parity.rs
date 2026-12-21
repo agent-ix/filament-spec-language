@@ -32,7 +32,6 @@ fn replay_composite_parity_with_input(
     limits: fsl_replay_base::bounds::ReplayLimits,
 ) -> CompositeParityReport {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
-    let mut owner = super::test_output_owner(&wire);
     let fixture = FixtureContext::new();
     crate::composite::replay_composite_parity(
         wire,
@@ -41,7 +40,6 @@ fn replay_composite_parity_with_input(
         evidence,
         limits,
         fixture.bounds().cancel(),
-        &mut owner,
     )
     .expect("composite parity test request settles")
 }
@@ -53,7 +51,6 @@ fn settle_verified_shadow_with_input(
     limits: fsl_replay_base::bounds::ReplayLimits,
 ) -> VerifiedShadowReport {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
-    let mut owner = super::test_output_owner(&wire);
     let fixture = FixtureContext::new();
     crate::composite::settle_verified_shadow(
         wire,
@@ -62,7 +59,6 @@ fn settle_verified_shadow_with_input(
         evidence,
         limits,
         fixture.bounds().cancel(),
-        &mut owner,
     )
     .expect("verified shadow test request settles")
 }

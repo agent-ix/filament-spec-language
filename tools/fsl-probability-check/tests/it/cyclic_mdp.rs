@@ -61,7 +61,7 @@ fn a_partial_mdp_reward_lower_checks_every_enabled_action() {
             lower, upper: fsl_replay::ExactBound::Infinity,
             exploration: fsl_replay::BoundsExploration::Partial, ..
         }, certification: fsl_replay::Certification::Certified,
-    } if lower.value() == &filament_exact::Rational::from_integer(2_i64.into())),
+    } if super::fixture_compare_rationals(lower.value(), &super::fixture_rational(2, 1)).is_eq()),
         "{record:?}"
     );
     let [request] = requests.as_slice() else {
