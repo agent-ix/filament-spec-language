@@ -497,8 +497,11 @@ fn a_compact_mixed_elapsed_refutation_keeps_whole_public_actions() {
                 .iter()
                 .all(|row| row.given.len() == 1 && row.free.len() == 1));
             let bytes = action.to_bytes().expect("class-row action writer");
+            let fixture = FixtureContext::new();
             assert_eq!(
-                ProductAction::parse(&bytes).expect("class-row action reader"),
+                ProductAction::parse(&bytes, fixture.bounds(), fixture.storage())
+                    .expect("class-row action reader")
+                    .expect("the fixture action is valid"),
                 *action
             );
         }

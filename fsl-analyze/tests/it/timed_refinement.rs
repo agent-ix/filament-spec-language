@@ -1312,7 +1312,10 @@ fn timed_refinement_backend_output_uses_original_runtime_and_caller_policy() {
         fsl_replay::TerminalValue::Refuted
     ));
     assert_eq!(record.counterexample(), Some(&original_trace));
-    let (_, counterexamples) = fsl_analyze::analyze::split_records(vec![record], &world.package);
+    let root = TestRoot::new();
+    let exec = root.exec();
+    let (_, counterexamples) =
+        fsl_analyze::analyze::split_records(vec![record], &world.package, &exec);
     let [found] = counterexamples.as_slice() else {
         panic!("one refutation");
     };
@@ -1368,8 +1371,10 @@ fn a_timed_refinement_settles_on_en6_through_analyze() {
     );
     // The refuted item is spelled with FR-379's `refinement_failure`, its
     // timed steps carrying their delays, and `analyze` writes it.
+    let root = TestRoot::new();
+    let exec = root.exec();
     let (mut terminals, counterexamples) =
-        fsl_analyze::analyze::split_records(vec![record], &violated.package);
+        fsl_analyze::analyze::split_records(vec![record], &violated.package, &exec);
     let [item] = counterexamples.as_slice() else {
         panic!("one refuted item");
     };
@@ -1384,6 +1389,7 @@ fn a_timed_refinement_settles_on_en6_through_analyze() {
     let document = fsl_analyze::analyze::analyze_document(
         &mut terminals,
         &counterexamples,
+        &exec,
         &mut output_admission,
     )
     .expect("the refuted item carries its counterexample");

@@ -554,35 +554,35 @@ fn a_package_subject_reports_each_undefined_expression_at_its_locus() {
             panic!("undefined: {:?}", result.items[0][0].outcome);
         };
         assert_eq!(stem.steps.len(), 2, "{extra}");
-        let system = ModelSystem::new(
-            subject().simulation,
-            &mut crate::route::TestRoot::new().exec(),
-        )
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
+        let system = ModelSystem::new(subject().simulation, &mut exec)
         .expect("the package admits");
         let expected = if let Some(name) = constraint {
-            system.state_clause_locus(name)
+            system
+                .state_clause_locus(name, &exec)
+                .expect("the clause location is bounded")
         } else if extra == UNDEFINED_GUARD {
-            system.state_clause_locus("Guard")
+            system
+                .state_clause_locus("Guard", &exec)
+                .expect("the clause location is bounded")
         } else {
             let dead_end = system
                 .successors(
                     &system
-                        .try_initial(&mut crate::route::TestRoot::new().exec())
+                        .try_initial(&mut exec)
                         .expect("the fixture native initial domain constructs")[0],
-                    &mut crate::route::TestRoot::new().exec(),
+                    &mut exec,
                 )
                 .and_then(|first| {
-                    system.successors(
-                        &first.successors[0].1,
-                        &mut crate::route::TestRoot::new().exec(),
-                    )
+                    system.successors(&first.successors[0].1, &mut exec)
                 })
                 .expect("expands")
                 .successors
                 .remove(0)
                 .1;
             let TerminalClass::Undefined { model, .. } = system
-                .terminal_class(&dead_end, false, &mut crate::route::TestRoot::new().exec())
+                .terminal_class(&dead_end, false, &mut exec)
                 .expect("reads")
             else {
                 panic!("`Done` is undefined there");

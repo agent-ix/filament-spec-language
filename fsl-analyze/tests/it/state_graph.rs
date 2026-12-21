@@ -334,11 +334,9 @@ pub(crate) fn assert_graph_fields(
                             assert_eq!(actual, expected)
                         }
                         (
-                            ClauseOutcome::Incomplete(actual),
-                            ClauseOutcome::Incomplete(expected),
-                        ) => {
-                            assert_eq!(actual, expected)
-                        }
+                            ClauseOutcome::KernelStopped(actual),
+                            ClauseOutcome::KernelStopped(expected),
+                        ) => assert_eq!(actual, expected),
                         (ClauseOutcome::NotBoolean, ClauseOutcome::NotBoolean) => {}
                         (
                             ClauseOutcome::FamilyIncomplete(actual),
@@ -3659,9 +3657,13 @@ fn an_undefined_operation_guard_is_reported_at_its_contract_site() {
         assert_eq!(versions, vec![0, 1, 2], "{claim}");
         assert_eq!(undefined.state_key, stem.steps[1].post_state);
         assert_eq!(undefined.predicate, None);
+        let route = crate::route::TestRoot::new();
+        let exec = route.exec();
         assert_eq!(
             undefined.locus,
-            system(&world, &["a"]).state_clause_locus("Guard")
+            system(&world, &["a"])
+                .state_clause_locus("Guard", &exec)
+                .expect("the state clause location is bounded")
         );
         assert!(undefined.locus.is_some());
         assert_eq!(undefined.transition, Some(stem.steps[1].transition.clone()));

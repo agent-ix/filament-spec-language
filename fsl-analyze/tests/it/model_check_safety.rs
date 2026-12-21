@@ -522,7 +522,8 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
         )
         .expect("the declared analysis output allowance admits this request")
     };
-    let (mut records, found) = split_records(records, &world.package);
+    let root = crate::route::TestRoot::new();
+    let (mut records, found) = split_records(records, &world.package, &root.exec());
     assert!(found.is_empty());
     let result = records.remove(0);
     let printed = format!("{:?}", result.value());
@@ -2121,7 +2122,8 @@ fn a_partial_order_run_reads_the_guards_footprint() {
             fsl_semantics::model::footprint::FootprintRefusal::UnsupportedForm {
                 clause: "C0".to_owned(),
                 form: "when",
-            },
+            }
+            .into(),
         )
     };
     for (partial_order, reads) in [

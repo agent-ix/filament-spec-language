@@ -815,7 +815,12 @@ fn each_timed_verdict_row_settles_as_stated() {
         },
         ProofBasis::BoundedSolver {
             method: fsl_replay::SolverMethod::DeltaComplete,
-            horizon: fsl_replay::SolverHorizon::new(whole(1)).expect("a horizon"),
+            horizon: fsl_replay::SolverHorizon::new(
+                whole(1),
+                &fixture_bounds(),
+                &fixture_storage(),
+            )
+            .expect("a horizon"),
             jumps: 1,
             exhaustive: std::collections::BTreeSet::new(),
         },
@@ -1321,9 +1326,10 @@ fn a_loop_closes_with_a_free_running_clock() {
         "",
     );
     let lasso = |pings: usize, entry: usize| {
+        let moves: Vec<_> = (0..pings).map(|_| ("ping", whole(1))).collect();
         payload(
             &world,
-            walk(&world, &vec![("ping", whole(1)); pings]),
+            walk(&world, &moves),
             CounterexampleKind::Formula,
             Some(Lasso {
                 entry,

@@ -477,6 +477,7 @@ mod catalogue_verdicts {
         fn reads(
             &self,
             _atom: filament_checked::model::temporal::FormulaNodeId,
+            _ctx: &fsl_eval::context::EvalContext<'_>,
         ) -> crate::letters::Reads {
             crate::letters::unread()
         }
@@ -633,6 +634,7 @@ mod catalogue_verdicts {
             fn reads(
                 &self,
                 _atom: filament_checked::model::temporal::FormulaNodeId,
+                _ctx: &fsl_eval::context::EvalContext<'_>,
             ) -> crate::letters::Reads {
                 crate::letters::unread()
             }

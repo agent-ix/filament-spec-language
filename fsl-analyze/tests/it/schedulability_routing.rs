@@ -33,24 +33,33 @@ fn en_7_registers_and_a_schedulability_claim_routes_to_it() {
             manifest::descriptor(ProviderOrigin::Linked).expect("EN-7's manifest is admitted"),
         )
         .expect("EN-7 registers");
-    let records: RequirementMap = [
+    let fixture = FixtureContext::new();
+    let records = [
         ("CtlFp", SchedulingPolicy::FixedPriority, 1_u8),
         ("CtlEdf", SchedulingPolicy::Edf, 2),
     ]
     .into_iter()
-    .map(|(_, _, fill)| {
-        (
-            OccurrenceKey::new(
-                crate::fixture_ids::node_key([fill]),
-                fixture_origin("claim", 0),
-            ),
+        .map(|(_, _, fill)| {
             RequirementRecord::model_claim(
                 schedulability_requirements(),
                 crate::fixture_ids::node_key([99]),
-            ),
-        )
-    })
-    .collect();
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .map(|record| {
+                (
+                    OccurrenceKey::new(
+                        crate::fixture_ids::node_key([fill]),
+                        fixture_origin("claim", 0),
+                    ),
+                    record,
+                )
+            })
+        })
+    .collect::<Result<Vec<_>, _>>()
+    .expect("the source requirement records fit fixture bounds");
+    let records = RequirementMap::from_records(records, fixture.bounds(), fixture.storage())
+        .expect("the source requirement map fits fixture bounds");
     let items = items_from_requirements(&records, &registry, None);
     assert_eq!(items.len(), 2);
     for item in &items {
@@ -660,7 +669,7 @@ fn three_task_claim_records_and_package_rows_preserve_occurrence_order() {
         .expect("the admitted roots fit fixture bounds")
         .expect("the package exposes admitted claim rows");
     assert_eq!(roots.len(), 3);
-    let package_records: RequirementMap = roots
+    let package_records = roots
         .iter()
         .map(|root| {
             let occurrence = root.occurrence().clone();
@@ -675,15 +684,22 @@ fn three_task_claim_records_and_package_rows_preserve_occurrence_order() {
             {
                 requirements = requirements.for_task_product();
             }
-            (
-                occurrence,
-                RequirementRecord::model_claim(
-                    requirements,
-                    source_record.result_bound().node().clone(),
-                ),
+            RequirementRecord::model_claim(
+                requirements,
+                source_record.result_bound().node().clone(),
+                fixture.bounds(),
+                fixture.storage(),
             )
+            .map(|record| (occurrence, record))
         })
-        .collect();
+        .collect::<Result<Vec<_>, _>>()
+        .expect("the admitted package requirements fit fixture bounds");
+    let package_records = RequirementMap::from_records(
+        package_records,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the admitted package requirement map fits fixture bounds");
     let package_items = items_from_requirements(&package_records, &registry, None);
     assert_eq!(
         package_items, source_items,

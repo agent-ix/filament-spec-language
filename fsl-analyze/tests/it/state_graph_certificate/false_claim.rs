@@ -5,7 +5,7 @@
 use fsl_replay::{CertificateRule, ModelCheckLimits, StateGraphOutcome};
 use ix_trace_rs::trace;
 
-use super::{check, ranks_of, rejected, state_where, with_ranks};
+use super::{check, copy_bound_reference, ranks_of, rejected, state_where, with_ranks};
 use crate::graph_world::{game_world, CAN_STILL_WIN};
 use crate::state_graph::{no_samples, run};
 

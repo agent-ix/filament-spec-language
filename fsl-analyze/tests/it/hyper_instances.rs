@@ -1220,7 +1220,7 @@ fn a_projected_certificate_member_of_a_released_state_keeps_its_key() {
         .run(ModelCheckLimits::default(), &Cancel::new())
         .expect("the run is not refused");
     let members = accepted_members(
-        &world.extra.clause,
+        &world.extra.clauses[0],
         world.subject(),
         &held_certificate(outcome),
     );

@@ -1412,10 +1412,10 @@ fn given_minimum_source_repeats_a_while_physical_b_remains_enabled() {
                 assert_eq!(enabled[0].upper(), None, "B's physical guard never closes");
                 ("B", ratio(2, 1))
             };
-            let Some(DelayDistribution::Discrete(support)) = &window.distribution else {
+            let Some(DelayDistribution::Discrete(support)) = timed.delay_law(&window) else {
                 panic!("both original identities have a Given law");
             };
-            assert_eq!(support, &vec![(expected.fixture_copy(), ratio(1, 1))]);
+            assert_eq!(support.as_slice(), [(expected.fixture_copy(), ratio(1, 1))]);
             assert!(window.intervals.iter().any(|interval| interval
                 .contains(&expected, &exec)
                 .expect("fixture delay comparison fits")));
@@ -1703,7 +1703,7 @@ fn general_each_reset_rows_keep_both_original_roots_after_waiting_histories_conv
             &identity,
             &serde_json::to_vec(offered).unwrap(),
             document_limits,
-            &mut exec,
+            root.bounds().cancel(),
         )
     };
     assert!(matches!(
