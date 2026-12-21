@@ -14,6 +14,7 @@ use fsl_replay::{
     StepRejection, TemporalCounterexample, UndefinedLocus,
 };
 use fsl_replay_base::test_support::prelude::FixtureContext;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use ix_trace_rs::trace;
 
 use crate::refinement_fixture::{
@@ -335,12 +336,10 @@ fn an_undefined_items_row_refutes_at_the_first_non_empty_queue() {
             row: row.clone()
         })
     );
-    let root = TestRoot::new();
-    let exec = root.exec();
     let (node, origin, _) = world
         .package()
         .checker_record()
-        .occurrences(exec.bounds(), exec.storage())
+        .occurrences(fixture_bounds(), fixture_storage())
         .expect("the bounded occurrence order is available")
         .next()
         .expect("the package holds an occurrence");

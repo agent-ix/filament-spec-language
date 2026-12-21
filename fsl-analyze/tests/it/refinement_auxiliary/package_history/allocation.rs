@@ -97,7 +97,8 @@ fn assert_route(
     ));
     assert!(record.counterexample().is_none());
 
-    let mut checker_exec = crate::route::TestRoot::new().exec();
+    let checker_root = crate::route::TestRoot::new();
+    let mut checker_exec = checker_root.exec();
     let (checked, checker_denied) = fail_allocation(|| {
         check_simulation_certificate(&replay.subject, certificate, &limits, &mut checker_exec)
     });

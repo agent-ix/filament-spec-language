@@ -509,11 +509,10 @@ fn register_history_shared_expression_retains_each_operation_identity() {
                 post,
                 &mut TestRoot::new().exec(),
             );
-            let Err(fsl_replay::refinement::ExpansionStop::Mapping(
-                MappingFailure::Undefined { row, object, cause },
-            )) = result
+            let mapping = result.expect("the history step stays within its route bounds");
+            let Err(MappingFailure::Undefined { row, object, cause }) = mapping
             else {
-                panic!("the shared update is undefined for {operation}: {result:?}");
+                panic!("the shared update is undefined for {operation}");
             };
             assert_eq!(
                 row,

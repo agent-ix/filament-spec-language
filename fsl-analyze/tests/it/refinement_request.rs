@@ -242,26 +242,38 @@ fn the_abstract_initial_states_are_part_of_the_obligation() {
     let world = World::new(&source);
     let subject = subject(&world);
     let root = crate::route::TestRoot::new();
-    let mut exec = root.exec();
+    let exec = root.exec();
     let context = SubjectContext::new(&subject, &exec)
         .expect("the package emits");
+    let refinement = world.refinement();
     let (zero, one) = (world.abstract_initial(), world.abstract_initial_one());
     assert_ne!(zero, one);
 
     let mut request = ModelRequest::new();
-    let author = |request: &mut ModelRequest<_>, initial: &DocumentRef| {
-        context
-            .author_refinement(
-                request,
-                &world.refinement(),
-                fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
-                std::slice::from_ref(initial),
-            )
-            .expect("the record is written")
-    };
-    let first = author(&mut request, &zero);
-    let again = author(&mut request, &zero);
-    let second = author(&mut request, &one);
+    let first = context
+        .author_refinement(
+            &mut request,
+            &refinement,
+            fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
+            std::slice::from_ref(&zero),
+        )
+        .expect("the record is written");
+    let again = context
+        .author_refinement(
+            &mut request,
+            &refinement,
+            fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
+            std::slice::from_ref(&zero),
+        )
+        .expect("the same record is written");
+    let second = context
+        .author_refinement(
+            &mut request,
+            &refinement,
+            fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
+            std::slice::from_ref(&one),
+        )
+        .expect("the second record is written");
     assert_eq!(first, again, "one obligation has one index");
     assert_ne!(first, second);
     let [a, b] = [first, second].map(|index| request.obligation(index).expect("written").clone());
