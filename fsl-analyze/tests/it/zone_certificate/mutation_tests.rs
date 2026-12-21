@@ -301,7 +301,11 @@ fn check_fixture(claim_name: &str, route: &str, run: Run) {
         };
         match verdict_of(certificate) {
             Ok(ZoneCertificateVerdict::Accepted) => MutationCheckVerdict::Accepted,
-            _ => MutationCheckVerdict::Rejected,
+            Ok(ZoneCertificateVerdict::Rejected(_)) => MutationCheckVerdict::Rejected,
+            Ok(ZoneCertificateVerdict::Stopped(cause)) => {
+                panic!("mutation checker stopped without a verdict: {cause:?}")
+            }
+            Err(error) => panic!("mutation checker refused without a verdict: {error:?}"),
         }
     };
 
