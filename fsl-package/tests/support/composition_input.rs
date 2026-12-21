@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use filament_contract_model::NativeJoinBudget;
+use filament_exact::{Bounds, StorageBudget};
 use filament_contract_model::{CheckedOccurrenceRole, CheckedPackageV2};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_package::{
@@ -237,11 +237,12 @@ fn dependency(identity: &str, clauses: &str, documents: &ModelPackageInput) -> D
 fn witnesses(
     emission: &Emission,
     admitted: &CheckedPackageV2,
-    budget: &mut NativeJoinBudget,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> (ReadIdentityRows, ReadEqualityRows, Arc<[u8]>, Arc<[u8]>) {
-    let identities = fsl_package::identity_rows(emission, admitted, budget)
+    let identities = fsl_package::identity_rows(emission, admitted, bounds, storage)
         .expect("actual emitted identity rows");
-    let equality = fsl_package::equality_witness(emission, admitted, budget)
+    let equality = fsl_package::equality_witness(emission, admitted, bounds, storage)
         .expect("actual emitted equality rows");
     assert_eq!(
         identities.declarations().is_empty(),
@@ -263,20 +264,17 @@ fn witnesses(
         equality.source_units().is_empty(),
         emission.selected_source_unit_rows().is_empty()
     );
-    let fixture = execution();
-    let bounds = fixture.bounds();
-    let storage = fixture.storage();
     let identity_bytes: Arc<[u8]> = identities
-        .to_bytes(admitted, &bounds, &storage)
+        .to_bytes(admitted, bounds, storage)
         .unwrap()
         .into();
     let equality_bytes: Arc<[u8]> = equality
-        .to_bytes(admitted, &bounds, &storage)
+        .to_bytes(admitted, bounds, storage)
         .unwrap()
         .into();
-    let identities = ReadIdentityRows::read(&identity_bytes, admitted, budget)
+    let identities = ReadIdentityRows::read(&identity_bytes, admitted, bounds, storage)
         .expect("the genuine serialized identity evidence reads against its owner");
-    let equality = ReadEqualityRows::read(&equality_bytes, admitted, &bounds, &storage)
+    let equality = ReadEqualityRows::read(&equality_bytes, admitted, bounds, storage)
         .expect("the genuine serialized equality evidence reads against its owner");
     (identities, equality, identity_bytes, equality_bytes)
 }
@@ -463,7 +461,9 @@ compose Sys rule {rule}{profile_alias} {{
             .admitted_packages()
             .shared_package(&identity)
             .expect("the actual root Arc");
-        let mut setup = NativeJoinBudget::new(10_000_000, 10_000_000);
+        let setup = execution();
+        let setup_bounds = setup.bounds();
+        let setup_storage = setup.storage();
         let mut dependencies = Vec::new();
         let mut owner_emissions = Vec::new();
         for owner in [&producer, &consumer] {
@@ -478,7 +478,7 @@ compose Sys rule {rule}{profile_alias} {{
             );
             let bytes: Arc<[u8]> = owner.emission.package().bytes().into();
             let (identities, equality, identity_bytes, equality_bytes) =
-                witnesses(&owner.emission, &package, &mut setup);
+                witnesses(&owner.emission, &package, &setup_bounds, &setup_storage);
             dependencies.push(DependencyArtifact::from_transport(
                 owner.identity.to_string(),
                 package,
@@ -508,7 +508,7 @@ compose Sys rule {rule}{profile_alias} {{
             .expect("independent strict root admission uses only artifact inputs"),
         );
         let (identities, equality, identity_bytes, equality_bytes) =
-            witnesses(&emission, &admitted, &mut setup);
+            witnesses(&emission, &admitted, &setup_bounds, &setup_storage);
         Self {
             source,
             source_text,
@@ -529,17 +529,19 @@ compose Sys rule {rule}{profile_alias} {{
     /// Borrow only admitted artifacts and each owner's own witnesses on one ledger.
     pub fn bare(
         &self,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<BarePackage<'_>, DependencyJoinRefusal> {
         BarePackage::new(&self.admitted)
             .with_canonical_bytes(&self.bytes)
-            .with_dependency_artifacts(&self.dependencies, budget)?
+            .with_dependency_artifacts(&self.dependencies, bounds, storage)?
             .with_supply(
                 BareSupply {
                     identities: &self.identities,
                     equality: Some(&self.equality),
                 },
-                budget,
+                bounds,
+                storage,
             )
             .map_err(DependencyJoinRefusal::from)
     }
@@ -549,10 +551,6 @@ compose Sys rule {rule}{profile_alias} {{
 mod smoke_tests {
     use super::*;
     use fsl_package::{admit_checked_package, CheckedTerm};
-
-    fn ledger() -> NativeJoinBudget {
-        NativeJoinBudget::new(10_000_000, 10_000_000)
-    }
 
     fn assert_artifacts(fixture: &AdmittedCompositionFixture) {
         let context = execution();
@@ -676,9 +674,11 @@ mod smoke_tests {
             "root bytes need the actual selected libraries; source is not a fallback"
         );
 
-        let mut baseline = ledger();
+        let context = execution();
+        let bounds = context.bounds();
+        let storage = context.storage();
         let bare = fixture
-            .bare(&mut baseline)
+            .bare(&bounds, &storage)
             .expect("all real witnesses join on one ledger");
         assert_eq!(bare.package().name(), ROOT);
         assert_eq!(
@@ -688,23 +688,6 @@ mod smoke_tests {
                 .collect::<Vec<_>>(),
             [PRODUCER, CONSUMER]
         );
-    }
-
-    /// QSL-4939 section 7 removed cumulative work-accounting prefix behavior.
-    #[test]
-    #[ignore = "QSL-4939 section 7 removes cumulative accounted-work prefix behavior"]
-    fn native_join_accounting_prefix_was_cumulative() {
-        // Historical assertions retained as a record; NativeJoinBudget no
-        // longer exposes these charge-ledger operations:
-        //
-        // let paid = baseline.consumed();
-        // assert!(paid.work > 0 && paid.storage > 0);
-        // let mut prefixed = ledger();
-        // prefixed.accounted_charge(Work, 7, locus).unwrap();
-        // prefixed.accounted_charge(Storage, 11, locus).unwrap();
-        // fixture.bare(&mut prefixed).expect("prefix retained");
-        // assert_eq!(prefixed.consumed().work, paid.work + 7);
-        // assert_eq!(prefixed.consumed().storage, paid.storage + 11);
     }
 
     /// Trace: FR-530-AC-1, FR-940-AC-1

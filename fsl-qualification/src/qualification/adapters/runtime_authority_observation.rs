@@ -267,10 +267,17 @@ mod tests {
     #[test]
     #[trace("FR-1062-AC-3")]
     fn original_unit_refusal_uses_complete_comparison() {
+        let limits = fsl_replay::CallerLimits::default();
+        let cancel = fsl_replay::Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(limits.value, &cancel);
+        let exec = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits::default(),
+        );
         let native = Err(OwnerRefusal::Authority(
             PlanAuthorityQualificationError::PlanAuthority(PlanAuthorityRefusal::Claim),
         ));
-        let actual = observe(&native).unwrap_or_else(|failure| {
+        let actual = observe(&native, &bounds, exec.builder()).unwrap_or_else(|failure| {
             panic!(
                 "fixture ingress: {}",
                 serde_json::to_string(&failure).expect("serialize fixture ingress diagnostic")
@@ -291,7 +298,7 @@ mod tests {
         ));
         assert!(!super::super::super::json_equal(
             &expected,
-            &observe(&other).unwrap_or_else(|failure| panic!(
+            &observe(&other, &bounds, exec.builder()).unwrap_or_else(|failure| panic!(
                 "fixture ingress: {}",
                 serde_json::to_string(&failure).expect("serialize fixture ingress diagnostic")
             ))

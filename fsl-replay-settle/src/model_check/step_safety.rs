@@ -495,10 +495,17 @@ mod folding_tests {
     #[test]
     #[trace("FSpec-FR-331-AC-87", "FR-146-AC-8")]
     fn rejected_locus_admission_preserves_the_original_rejection_and_record() {
-        let mut owner = OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
-        });
+        let cancel = filament_exact::Cancel::new();
+        cancel.cancel(filament_exact::CancelCause::Requested);
+        let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel);
+        let mut context = fsl_eval::context::EvalContext::route_root(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
         let error = retain_rejection(
             CertificateRejection {
                 rule: CertificateRule::ProofStepInvalid,
@@ -508,7 +515,7 @@ mod folding_tests {
                 },
             },
             Some(1),
-            &mut owner,
+            &context,
         )
         .unwrap_err();
         let StepCertificationError::RejectedLocusAdmission {
@@ -517,7 +524,7 @@ mod folding_tests {
             failure,
         } = error
         else {
-            panic!("the original rejection and admission failure must be retained")
+            panic!("the original rejection and stopped retention must be retained")
         };
         assert_eq!(rejection.rule, CertificateRule::ProofStepInvalid);
         assert_eq!(record, Some(1));
@@ -528,14 +535,12 @@ mod folding_tests {
                 index: 7,
             }
         ));
-        assert_eq!(
+        assert!(matches!(
             failure,
-            OutputAdmissionFailure::OutputBytes {
-                limit: 0,
-                consumed: 0,
-                requested: u64::try_from(SharedCertificateLocus::fixture_retained_bytes()).unwrap()
+            filament_exact::Stop::Cancelled {
+                cause: filament_exact::CancelCause::Requested
             }
-        );
+        ));
     }
 
     // Conditional folding data, not a public Certified invariant issuer.
