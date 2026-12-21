@@ -3060,7 +3060,9 @@ fn each_call_preserves_batch_report_and_session_order() {
 /// reports the same `incomplete` report.
 #[test]
 #[trace("TC-2320", "FR-820-AC-3")]
-fn an_exhausted_state_reads_back_from_its_bytes_with_its_limit() {
+fn a_value_limited_state_reads_back_from_its_bytes() {
+    use filament_exact::ValueLimits;
+
     let world = world();
     let cancel = Cancel::new();
     for name in ["AtMostOne", "Bounded"] {

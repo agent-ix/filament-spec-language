@@ -199,6 +199,7 @@ pub(super) fn refute<'exec>(
             storage_bytes: request.document_limits.storage_bytes,
         },
         request.cancel,
+        exec,
     ) {
         Ok(certificate) => certificate,
         Err(error) => return Some(document_failure(error, request.subject, exec)),
@@ -272,8 +273,8 @@ pub(super) fn refute<'exec>(
                     }
                     let weight = match arithmetic::owned_copy(exec, &weight) {
                         Ok(weight) => weight,
-                        Err(stop) => {
-                            let error = match exec.fail(stop) {
+                        Err(failure) => {
+                            let error = match failure {
                                 crate::exact_probabilistic::Fail::Stopped(record) => {
                                     ProbabilityDocumentError::Stopped(record)
                                 }

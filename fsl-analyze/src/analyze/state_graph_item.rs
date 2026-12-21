@@ -1497,6 +1497,7 @@ fn graph_replay_data<'a>(
 ) -> Result<fsl_replay::GraphReplayData<'a>, Box<ReplayRefusal>> {
     let method = graph_method(read);
     let budget = super::clause_item::replay_budget(read.input);
+    let has_certificate = certificate.is_some();
     prepare_graph_replay_data(
         graph_run_request(read, &method, budget.as_ref()),
         read.source,
@@ -1505,7 +1506,7 @@ fn graph_replay_data<'a>(
         read.form.reductions.obligation_identity(),
         read.limits.replay,
         read.limits
-            .replay_stage_limits_with_zone_certificate(certificate.is_some()),
+            .replay_stage_limits_with_zone_certificate(has_certificate),
         exec,
     )
 }

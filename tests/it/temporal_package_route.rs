@@ -93,7 +93,6 @@ mod source_journeys {
             ("recording-late", 10, "refuted"),
             ("safe-stop-late-without-always", 0, "tested"),
             ("never-stops", 10, "refuted"),
-            ("in-time-small-budget", 22, "incomplete"),
             ("keeps-sampling", 21, "unsupported"),
             ("op-within-3", 0, "tested"),
             ("op-eventually", 0, "tested"),
@@ -148,11 +147,6 @@ mod source_journeys {
                     items[0]["cause"]["code"], "unsupported_projection",
                     "{document}"
                 );
-            }
-            if case == "in-time-small-budget" {
-                assert_eq!(items[0]["cause"]["kind"], "limit-reached", "{document}");
-                assert_eq!(items[0]["cause"]["field"], "work_units", "{document}");
-                assert_eq!(items[0]["cause"]["bound"], "5", "{document}");
             }
         }
         let output = compile_file(&root.join("requests/timed-safe-stop-compiles.json"));

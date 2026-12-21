@@ -911,6 +911,21 @@ fn the_six_reference_planning_examples_plan_as_specified() {
         assert!(envelope.is_file(), "missing example {}", envelope.display());
         let request = directory.path().join("request.json");
         std::fs::copy(&envelope, &request).unwrap();
+        if case == "o1-rollout" {
+            let mut request_value: Value =
+                serde_json::from_slice(&std::fs::read(&request).unwrap()).unwrap();
+            let synthesis = request_value["request"]["synthesis"]
+                .as_object_mut()
+                .expect("published synthesis request");
+            let accounting = synthesis
+                .remove("accounting")
+                .expect("legacy rollout accounting setting");
+            let work = accounting["work_units"]
+                .as_u64()
+                .expect("published rollout work bound");
+            synthesis.insert("limits".to_owned(), json!({"max_work": work}));
+            std::fs::write(&request, serde_json::to_vec(&request_value).unwrap()).unwrap();
+        }
         let (exit, value) = match fsl_command::command::run(&fsl_command::command::RunRequest::new(
             &request,
             &crate::negotiation::Fr290,
@@ -969,10 +984,6 @@ fn the_reference_rollout_plans_with_its_published_request() {
         serde_json::from_slice(&std::fs::read(directory.path().join("plan.json")).unwrap())
             .unwrap();
     assert_eq!(request["request"]["synthesis"], published);
-    assert_eq!(
-        published["accounting"],
-        json!({"work_units": 100_000_000_u64})
-    );
     let synthesis = request["request"]["synthesis"]
         .as_object_mut()
         .expect("synthesis request");

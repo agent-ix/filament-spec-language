@@ -825,7 +825,12 @@ pub(crate) fn with_analyze_bound<'a, R>(
         .map(|read| crate::provider::Shared::of(read, binding.packages, &selections));
     let mut unavailable_nodes = BTreeMap::new();
     let own = match (&read, retained) {
-        (Some(read), _) => super::DocumentGraphs::of_bytes(read.emission().package().bytes()),
+        (Some(read), _) => super::DocumentGraphs::of_bytes(
+            read.emission().package().bytes(),
+            limits.read,
+            super::reference_output::identity_limits(limits),
+            cancel,
+        ),
         (None, Some(retained)) => {
             let (graph, unavailable) = fsl_package_base::EmissionGraph::into_parts(retained);
             unavailable_nodes.insert(
@@ -855,7 +860,12 @@ pub(crate) fn with_analyze_bound<'a, R>(
             &[],
         );
         let graph = match read {
-            Ok(read) => super::DocumentGraphs::of_bytes(read.emission().package().bytes()),
+            Ok(read) => super::DocumentGraphs::of_bytes(
+                read.emission().package().bytes(),
+                limits.read,
+                super::reference_output::identity_limits(limits),
+                cancel,
+            ),
             Err(crate::provider::NotAdmitted::Refused(refusal)) => {
                 return Err(StageFailure::Refused(super::AnalyzeRefusal::Package(
                     refusal,
@@ -928,6 +938,8 @@ pub(crate) fn with_analyze_bound<'a, R>(
         .map(super::AnalyzeItem::requirement)
         .collect::<Vec<_>>();
     let execute = Box::new(|| {
+        let route_root = limits.route_root(cancel);
+        let mut exec = route_root.exec();
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
                 work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
@@ -938,6 +950,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
             engines,
             items,
             cancel,
+            &exec,
             certification,
             limits.diagnostics,
             &mut output_admission,
@@ -998,8 +1011,10 @@ pub(crate) fn with_analyze_bound<'a, R>(
             Vec::new()
         };
         let (records, counterexamples, recording_settlements, precomputed_outcomes) =
-            super::split_records_over_retaining_with_precomputed(settled, Some(package));
+            super::split_records_over_retaining_with_precomputed(settled, Some(package), &exec);
+        drop(exec);
         Ok(Staged::new(super::AnalyzeOutcome {
+            route_root: root,
             recording_settlements,
             shared_recording_outputs,
             records,
