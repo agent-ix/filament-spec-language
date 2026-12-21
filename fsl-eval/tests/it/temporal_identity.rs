@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-522 and FR-523 (TC-1317, TC-1318) over the evidence call itself: the
 //! authenticated binding a result carries, the refusal of a differing
-//! binding with an empty charge log, the `result_identity` of each clause
+//! binding, the `result_identity` of each clause
 //! kind and of each member of a request, and the retry of a stopped call.
 //!
 //! Every request goes through [`evaluate_temporal_evidence`]; the identities
@@ -121,11 +121,11 @@ fn mismatched_dimension(failure: CallFailure) -> String {
 }
 
 /// FR-522-AC-13: the refusal of AC-1 to AC-6 is `Err(CallFailure::Admission)`
-/// carrying the same `mismatched_dimension`, with an empty charge log and no
+/// carrying the same `mismatched_dimension` and no
 /// result.
 #[trace("FR-522-AC-13", "TC-1317")]
 #[test]
-fn a_differing_binding_is_an_admission_error_that_charges_nothing() {
+fn a_differing_binding_is_an_admission_error_naming_the_dimension() {
     let fixed = fixed_env("on origin", BODY);
     let fixed_edits: Vec<(&str, RequestEdit)> = vec![
         (
@@ -263,8 +263,7 @@ fn a_request_has_one_result_identity_and_the_three_clause_kinds_have_three() {
 /// ones. Varied alone: the clock row's `epoch`, `period` and `unit`, the
 /// cover, one stamp, one valuation, one order key, the watermark, `through`,
 /// the scope closure, the surrounding-execution closure, the lower boundary
-/// and each of the thirteen ceilings; the meter's work-unit ceiling is varied
-/// through the meter.
+/// and each temporal-evidence counter ceiling.
 #[trace("FR-522-AC-17", "FR-522-AC-18", "TC-1317")]
 #[test]
 fn each_member_of_a_request_changes_its_result_identity_and_leaves_the_first_result() {

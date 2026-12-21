@@ -67,18 +67,6 @@ pub(crate) fn task_document(tasks: &[&str]) -> Vec<u8> {
     crate::timed_world::document(&[], &extra)
 }
 
-fn request_for_with_task_product_work(
-    name: &str,
-    tasks: &[&str],
-    declarations: &str,
-    items: Value,
-    max_work: u64,
-) -> std::path::PathBuf {
-    let mut items = items;
-    items[0]["temporal"]["limits"]["max_task_product_work"] = json!(max_work);
-    request_for(name, tasks, declarations, items)
-}
-
 /// `Pair`: `a` periodic 4 ms, deadline 3 ms; `b` sporadic 6 ms, deadline
 /// 5 ms; both fixed-work.
 const PAIR: &str = "taskset Pair {\n\
@@ -275,12 +263,11 @@ fn whole(value: i64) -> (String, String) {
 #[test]
 fn a_two_task_set_lowers_with_its_declared_periods_and_deadlines() {
     let declarations = format!("{PAIR}{}", sources("Pair", &["a", "b"]));
-    let run = analyze(&request_for_with_task_product_work(
+    let run = analyze(&request_for(
         "task-product-timing",
         &["a", "b"],
         &declarations,
         json!([{"claim": "PairFp", "backend": "en-6"}, {"claim": "PairFp"}]),
-        1,
     ));
     assert_eq!(run.exit, 0, "{}", run.document());
     let item = run.item(0);
@@ -867,7 +854,7 @@ fn a_periodic_overrun_settles_refuted_with_its_replayed_lasso() {
 #[test]
 fn a_release_backed_claim_routes_to_en_6_only_when_named() {
     let backed = format!("{PAIR}{}", sources("Pair", &["a", "b"]));
-    let items = json!([{"claim": "PairFp"}, {"claim": "PairFp", "backend": "en-6", "temporal": {"limits": {"max_task_product_work": 1}}}]);
+    let items = json!([{"claim": "PairFp"}, {"claim": "PairFp", "backend": "en-6"}]);
     let with = run("release-backed", &["a", "b"], &backed, items.clone());
     assert_eq!(with.exit, 0, "{}", with.document());
     let unnamed = with.item(0);
@@ -996,11 +983,10 @@ fn an_en6_only_registry_keeps_unnamed_schedule_requests_bounded() {
 }
 
 /// FR-249-AC-4: a mixed-criticality product with unequal budgets is outside
-/// the exact gate, so a bounded run never settles `proved`, and when its work
-/// limit is reached it settles `incomplete` with `task_search` evidence.
+/// the exact gate, so it never settles `proved`.
 #[trace("TC-704", "FR-249-AC-4")]
 #[test]
-fn an_unequal_budget_product_never_proves_and_stops_with_task_search_evidence() {
+fn an_unequal_budget_product_never_proves() {
     let declarations = format!(
         "taskset Mixed {{ task h periodic 10 ms deadline 10 ms bcet 3 ms wcet 2 ms priority 1 hi wcet_hi 3 ms; }}\n\
          schedulable MixedFp on Mixed under fixed_priority;\n{}",
@@ -1010,27 +996,10 @@ fn an_unequal_budget_product_never_proves_and_stops_with_task_search_evidence() 
         "task-product-unequal-budgets",
         &["h"],
         &declarations,
-        json!([
-            {"claim": "MixedFp", "backend": "en-6"},
-            {
-                "claim": "MixedFp",
-                "backend": "en-6",
-                "temporal": {"limits": {"max_task_product_work": 2}}
-            }
-        ]),
+        json!([{"claim": "MixedFp", "backend": "en-6"}]),
     );
-    let unlimited = run.item(0);
-    assert_ne!(label(&unlimited), "proved", "{unlimited}");
-    let limited = run.item(1);
-    assert_eq!(label(&limited), "incomplete", "{limited}");
-    assert_eq!(
-        limited["record"]["cause"]["kind"], "limit-reached",
-        "{limited}"
-    );
-    assert_eq!(
-        limited["record"]["task_search"]["type"], "task-search-frontier",
-        "{limited}"
-    );
+    let item = run.item(0);
+    assert_ne!(label(&item), "proved", "{item}");
 }
 
 /// FR-249-AC-11's `Once` model: a `time dense` model whose one operation `go`
@@ -1100,7 +1069,6 @@ fn the_written_task_search_evidence_round_trips_through_the_planner_reader() {
         .iter()
         .any(|row| row.reason == "unresolved-choice"));
 }
-
 /// FSpec FR-331: a stop at a full job queue settles `incomplete` with
 /// `bounded-search-incomplete{reason: unresolved-dynamics}` and `task_search`
 /// evidence that carries no limit and an `unresolved-choice` frontier row.
@@ -1141,7 +1109,20 @@ fn a_queue_overflow_stop_settles_unresolved_dynamics_with_task_search_evidence()
     )
     .expect("the bounded planner entry read completes")
     .unwrap_or_else(|refusal| panic!("the planner reader refused {refusal:?}: {item}"));
-    assert!(read.task_search.is_some_and(|found| found.limit.is_none()));
+    let found = read.task_search.expect("the evidence is retained");
+    assert!(found.limit.is_none());
+    assert_eq!(
+        found.nodes.len(),
+        evidence["nodes"].as_array().map_or(0, Vec::len),
+        "the planner reader preserves every task-search node: {item}"
+    );
+    assert!(
+        found
+            .frontier
+            .iter()
+            .any(|row| row.reason == "unresolved-choice"),
+        "the planner reader preserves the unresolved frontier: {item}"
+    );
 }
 
 /// The FSpec FR-331 result entry of an analyze item `record`: its cause under
