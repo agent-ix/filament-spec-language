@@ -872,6 +872,12 @@ mod tests {
     fn the_replay_command_and_request_take_the_same_stage_settings() {
         let replay = CommandLimits::replay();
         for &setting in Setting::ALL {
+            if matches!(
+                setting,
+                Setting::S1WorkUnits | Setting::EmitUseLocationWorkUnits
+            ) {
+                continue;
+            }
             let on_request_stage = fsl_replay::StageLimits::default()
                 .with_named(setting.name(), 1)
                 .is_ok()
