@@ -349,7 +349,7 @@ impl TransitionSystem for ProjectedProduct<'_, '_> {
                     .collect()
             })
             .collect();
-        for (step, posts) in self.joint.joint_steps(&visible)? {
+        for (step, posts) in self.joint.joint_steps(&visible, ctx)? {
             let property = match self.joint.matched_universal(&step, ctx)? {
                 Matched::Fails => continue,
                 Matched::Holds => {

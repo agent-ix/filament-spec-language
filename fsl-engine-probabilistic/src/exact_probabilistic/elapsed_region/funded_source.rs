@@ -5,6 +5,24 @@ use super::*;
 use super::super::{AdmissionOwner, ItemOwner};
 use crate::exact_probabilistic::Q;
 
+impl<'r, 'a, 'c, 'setup, 'call, 'owner, 'ctx, N: ProbabilityOperations>
+    Builder<'r, 'a, 'c, 'setup, 'call, 'owner, 'ctx, N>
+where
+    'call: 'setup,
+    'owner: 'call,
+    'ctx: 'setup,
+    'ctx: 'owner,
+{
+    fn caller_admission(
+        &self,
+    ) -> Option<&Rc<RefCell<AdmissionOwner<'setup, 'call, 'owner, 'ctx, N>>>> {
+        match &self.owner {
+            ItemOwner::Funded(admission) => Some(admission),
+            ItemOwner::Plain(_) | ItemOwner::Vacant => None,
+        }
+    }
+}
+
 impl SourceGraph {
     /// Build the existing model-only private-tick source for an Every subject
     /// with no owned Given delay, sharing original work, storage and cancellation.
@@ -78,10 +96,17 @@ impl SourceGraph {
         admission
             .poll()
             .map_err(|_| super::super::source_admission_refusal(admission.denied()))?;
-        if constraints
-            .iter()
-            .any(|constraint| constraint.bound().numerator().is_negative())
-        {
+        let mut has_negative_bound = false;
+        for constraint in &constraints {
+            admission
+                .poll()
+                .map_err(|_| super::super::source_admission_refusal(admission.denied()))?;
+            if constraint.bound().numerator().is_negative() {
+                has_negative_bound = true;
+                break;
+            }
+        }
+        if has_negative_bound {
             return Err(ProductRefusal::TimedFormShape {
                 span: claim.facts().span(),
                 claim: claim.claim().occurrence().cloned(),
@@ -500,15 +525,15 @@ impl SourceGraph {
             .as_ref()
             .map_or(&product, |view| view.product.as_ref());
         let choices = if let Some(admission) = source.caller_admission() {
+            let mut poll = || source.poll();
             let mut reserve = |bytes: Option<usize>| -> super::super::Step<()> {
                 let mut admission = admission.borrow_mut();
                 let bytes = bytes
                     .and_then(|bytes| u64::try_from(bytes).ok())
                     .ok_or_else(|| {
-                        super::super::admission_error(
-                            admission
-                                .refusal(fsl_eval::simulation::model::ModelKeyError::SizeOverflow),
-                        )
+                        super::super::admission_error(admission.refusal(
+                            fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
+                        ))
                     })?;
                 admission
                     .reserve_storage(bytes)
@@ -516,6 +541,7 @@ impl SourceGraph {
             };
             choices_with(
                 evaluated,
+                &mut poll,
                 &mut |left, right| source.same_source_action(left, right),
                 &mut |action| source.copy_source_action(action),
                 &mut |probability| source.copy_rational(probability),
@@ -524,7 +550,7 @@ impl SourceGraph {
                 })),
             )?
         } else {
-            choices(evaluated)
+            choices(evaluated, &source.item())?
         };
         let mut adjacency = source.source_buffer::<Vec<usize>>(choices.len())?;
         for actions in &choices {

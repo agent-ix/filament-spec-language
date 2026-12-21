@@ -184,7 +184,7 @@ pub(super) fn document(
             for (state, value) in &pair.bias {
                 bias.push(value_row(product, *state, value, candidate)?);
             }
-            sort(&mut bias, |row| &row.state, candidate.item().cancel())?;
+            sort(&mut bias, |row| &row.state, candidate.item())?;
             let anchor = crate::analyze::exact::arithmetic::owned_copy(
                 candidate.item(),
                 &bias
@@ -218,7 +218,7 @@ pub(super) fn document(
                     )?),
                 });
             }
-            sort(&mut core, |row| &row.state, candidate.item().cancel())?;
+            sort(&mut core, |row| &row.state, candidate.item())?;
             candidate.reserve(
                 std::mem::size_of::<LongRunProbabilityComponent>()
                     .saturating_add(rational_bytes(&component.rho))
@@ -276,11 +276,11 @@ pub(super) fn document(
             });
         }
     }
-    sort(&mut values, |row| &row.state, candidate.item().cancel())?;
-    sort(&mut predicate_states, |row| row, candidate.item().cancel())?;
-    sort(&mut ranking, |row| &row.0, candidate.item().cancel())?;
-    sort(&mut policy, |row| &row.state, candidate.item().cancel())?;
-    sort(&mut components, |row| &row.bias[0].state, candidate.item().cancel())?;
+    sort(&mut values, |row| &row.state, candidate.item())?;
+    sort(&mut predicate_states, |row| row, candidate.item())?;
+    sort(&mut ranking, |row| &row.0, candidate.item())?;
+    sort(&mut policy, |row| &row.state, candidate.item())?;
+    sort(&mut components, |row| &row.bias[0].state, candidate.item())?;
     Ok(GeneralLongRunDocument {
         certificate: LongRunProbabilityDocument {
             identity,

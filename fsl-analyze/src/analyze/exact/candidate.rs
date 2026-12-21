@@ -626,9 +626,10 @@ pub(super) fn values(
             }
         }
     }
-    sort(&mut rows, |row| &row.state, budget.admission.cancel())?;
+    sort(&mut rows, |row| &row.state, budget.item())?;
     let mut unique = Vec::with_capacity(rows.len());
     for row in rows {
+        budget.poll()?;
         if let Some(previous) = unique.last() {
             let previous: &ExactProbabilityValue = previous;
             if previous.state == row.state {
@@ -701,9 +702,15 @@ pub(super) fn positive_infinity_values(
             }
         }
     }
-    sort(&mut keys, |key| key, budget.admission.cancel())?;
-    keys.dedup();
-    Ok(keys)
+    sort(&mut keys, |key| key, budget.item())?;
+    let mut unique = Vec::with_capacity(keys.len());
+    for key in keys {
+        budget.poll()?;
+        if unique.last() != Some(&key) {
+            unique.push(key);
+        }
+    }
+    Ok(unique)
 }
 
 pub(super) fn values_for_reference(
@@ -734,15 +741,17 @@ pub(super) fn values_for_reference(
 pub(super) fn sort<T>(
     rows: &mut [T],
     key: impl Fn(&T) -> &ProbabilityProductKey,
-    cancel: &Cancel,
+    item: &ItemExec<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
     let len = rows.len();
     for root in (0..len / 2).rev() {
-        sift_down(rows, root, len, &key, cancel)?;
+        item.poll().map_err(ProbabilityDocumentError::Stopped)?;
+        sift_down(rows, root, len, &key, item)?;
     }
     for end in (1..len).rev() {
+        item.poll().map_err(ProbabilityDocumentError::Stopped)?;
         rows.swap(0, end);
-        sift_down(rows, 0, end, &key, cancel)?;
+        sift_down(rows, 0, end, &key, item)?;
     }
     Ok(())
 }
@@ -753,22 +762,23 @@ fn sift_down<T>(
     mut root: usize,
     end: usize,
     key: &impl Fn(&T) -> &ProbabilityProductKey,
-    cancel: &Cancel,
+    item: &ItemExec<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
     loop {
+        item.poll().map_err(ProbabilityDocumentError::Stopped)?;
         let left = root.saturating_mul(2).saturating_add(1);
         if left >= end {
             return Ok(());
         }
         let right = left.saturating_add(1);
         let child = if right < end
-            && compare_rows(rows, left, right, key, cancel)? == std::cmp::Ordering::Less
+            && compare_rows(rows, left, right, key, item)? == std::cmp::Ordering::Less
         {
             right
         } else {
             left
         };
-        if compare_rows(rows, root, child, key, cancel)? != std::cmp::Ordering::Less {
+        if compare_rows(rows, root, child, key, item)? != std::cmp::Ordering::Less {
             return Ok(());
         }
         rows.swap(root, child);
@@ -782,11 +792,9 @@ fn compare_rows<T>(
     left: usize,
     right: usize,
     key: &impl Fn(&T) -> &ProbabilityProductKey,
-    cancel: &Cancel,
+    item: &ItemExec<'_>,
 ) -> Result<std::cmp::Ordering, ProbabilityDocumentError> {
-    if let Some(cause) = cancel.tripped() {
-        return Err(ProbabilityDocumentError::Cancelled(cause));
-    }
+    item.poll().map_err(ProbabilityDocumentError::Stopped)?;
     Ok(key(&rows[left])
         .as_bytes()
         .cmp(key(&rows[right]).as_bytes()))

@@ -1407,7 +1407,7 @@ fn refute_mean<'item>(
                 Ok(key) => key,
                 Err(error) => return document_failure_at_claim(error, subject, claim, exec),
             };
-            let action = match canonical_action(system, product, &action, &key_of) {
+            let action = match canonical_action(system, product, &action, exec, &key_of) {
                 Ok(action) => action,
                 Err(error) => return document_failure_at_claim(error, subject, claim, exec),
             };

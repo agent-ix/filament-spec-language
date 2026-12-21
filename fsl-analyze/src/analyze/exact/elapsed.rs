@@ -209,7 +209,8 @@ fn refute_symbolic(
             Ok(key) => key,
             Err(error) => return document_failure(error, request.subject, exec),
         };
-        let action = match canonical_action(request.system, request.product, action, &key_of) {
+        let action = match canonical_action(request.system, request.product, action, exec, &key_of)
+        {
             Ok(action) => action,
             Err(error) => return document_failure(error, request.subject, exec),
         };

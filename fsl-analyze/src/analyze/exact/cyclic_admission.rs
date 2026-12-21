@@ -132,7 +132,7 @@ pub fn admit_cyclic_eventual_subject_with_identity(
         identity,
         cancel,
     };
-    let graph = model_graph::build(system, question, &mut reading, &mut scope, cancel)
+    let graph = model_graph::build(system, question, &mut reading, &mut scope)
         .map_err(|stop| shape(stop, limits))?;
     for node in graph.states.values() {
         poll(cancel)?;
@@ -144,7 +144,7 @@ pub fn admit_cyclic_eventual_subject_with_identity(
             scalar(&edge.probability, limits.scalar_bits)?;
         }
     }
-    super::reward_admission::progress_ranks(&graph, limits, cancel, exec, &mut scope).map(drop)
+    super::reward_admission::progress_ranks(&graph, limits, &mut scope).map(drop)
 }
 
 /// A graph stop: the states or edges ceiling, or the refusal as it is.

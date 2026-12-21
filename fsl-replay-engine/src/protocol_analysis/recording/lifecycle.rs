@@ -375,17 +375,19 @@ fn atomic_candidate(
 fn first_duplicate_entry<E>(
     prepared: &PreparedLifecycle,
     step: usize,
-    admit_work: impl FnOnce(u128) -> Result<(), E>,
+    mut poll: impl FnMut() -> Result<(), E>,
 ) -> Result<Option<usize>, E> {
-    admit_work(prepared.by_observation.len() as u128 + 1)?;
     let mut first = None;
     let mut second = None;
-    for position in prepared
+    for (bound, entry) in prepared
         .by_observation
         .iter()
         .zip(&prepared.binding_positions)
-        .filter_map(|(bound, entry)| entry.filter(|_| *bound == Some(step)))
     {
+        poll()?;
+        let Some(position) = entry.filter(|_| *bound == Some(step)) else {
+            continue;
+        };
         if first.is_none_or(|minimum| position < minimum) {
             second = first.replace(position);
         } else if second.is_none_or(|next| position < next) {
@@ -404,13 +406,13 @@ pub(super) fn preserve_causality(
     funds: &mut dyn RecordingFunds,
 ) -> Result<(), RecordingRefusal> {
     let mut compare = |from: usize, to: usize| {
+        funds.poll()?;
         let Some(left) = document.observations.get(from) else {
             return Ok(());
         };
         let Some(right) = document.observations.get(to) else {
             return Ok(());
         };
-        funds.poll()?;
         let original_left = original_indices[from];
         let original_right = original_indices[to];
         let (Some(a), Some(b)) = (
@@ -444,7 +446,7 @@ pub(super) fn preserve_causality(
             // the first duplicate among all its entries, in supplied binding
             // order (FSpec FR-737-AC-17).
             let position = if a == b && left.kind == ObservationKind::Recommend {
-                first_duplicate_entry(prepared, a, |_| funds.poll())?.ok_or_else(|| {
+                first_duplicate_entry(prepared, a, || funds.poll())?.ok_or_else(|| {
                     RecordingRefusal::fault(
                         "recording-lifecycle-binding",
                         "a duplicate binding lost its entries",
@@ -618,23 +620,30 @@ pub(super) fn admit_carrier_with(
     };
     for (entry, binding) in selected.entries().iter().enumerate() {
         funds.poll()?;
-        if binding.observation() >= original_count
-            || selected.entries()[..entry]
-                .iter()
-                .any(|previous| previous.observation() == binding.observation())
-        {
+        let mut duplicate = false;
+        for previous in &selected.entries()[..entry] {
+            funds.poll()?;
+            if previous.observation() == binding.observation() {
+                duplicate = true;
+                break;
+            }
+        }
+        if binding.observation() >= original_count || duplicate {
             return Err(invalid(entry, &["observation"], funds)?);
         }
     }
     let mut complete = selected.entries().len() == original_count;
     for (observation, original) in document.observations.iter().zip(original_indices) {
         funds.poll()?;
-        let Some((entry, binding)) = selected
-            .entries()
-            .iter()
-            .enumerate()
-            .find(|(_, binding)| binding.observation() == *original)
-        else {
+        let mut found = None;
+        for (entry, binding) in selected.entries().iter().enumerate() {
+            funds.poll()?;
+            if binding.observation() == *original {
+                found = Some((entry, binding));
+                break;
+            }
+        }
+        let Some((entry, binding)) = found else {
             complete = false;
             continue;
         };
@@ -701,7 +710,10 @@ pub(super) fn metadata_text(
             ),
         ))
     })?;
-    result.push_str(value);
+    for character in value.chars() {
+        funds.poll()?;
+        result.push(character);
+    }
     Ok(result)
 }
 fn metadata_member(
@@ -710,10 +722,13 @@ fn metadata_member(
     funds: &mut dyn RecordingFunds,
 ) -> Result<String, RecordingRefusal> {
     funds.poll()?;
-    let escapes = member
-        .bytes()
-        .filter(|byte| matches!(byte, b'~' | b'/'))
-        .count();
+    let mut escapes = 0usize;
+    for byte in member.bytes() {
+        funds.poll()?;
+        if matches!(byte, b'~' | b'/') {
+            escapes += 1;
+        }
+    }
     let length = base
         .len()
         .checked_add(1)
@@ -736,6 +751,7 @@ fn metadata_member(
     result.push_str(base);
     result.push('/');
     for ch in member.chars() {
+        funds.poll()?;
         match ch {
             '~' => result.push_str("~0"),
             '/' => result.push_str("~1"),
@@ -1260,7 +1276,15 @@ fn prepare_with(
     }
     for (position, index) in original_indices.iter().enumerate() {
         funds.poll()?;
-        if *index >= original_count || original_indices[..position].contains(index) {
+        let mut duplicate = false;
+        for previous in &original_indices[..position] {
+            funds.poll()?;
+            if previous == index {
+                duplicate = true;
+                break;
+            }
+        }
+        if *index >= original_count || duplicate {
             return Err(RecordingRefusal::fault(
                 "recording-original-indices",
                 "prefix indices are not distinct original observations",
@@ -3740,8 +3764,10 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
             let length = document.observations.len();
             let mut indices = Vec::new();
             metadata_reserve(&mut indices, length, &mut funds)?;
-            funds.poll()?;
-            indices.extend(0..length);
+            for index in 0..length {
+                funds.poll()?;
+                indices.push(index);
+            }
             document.original_indices = Some(indices);
         }
         Ok(selected)

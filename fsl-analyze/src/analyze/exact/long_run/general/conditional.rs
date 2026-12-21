@@ -865,7 +865,11 @@ fn prepare<'item: 'exec, 'exec>(
             }
         }
     }
-    sort(&mut outer.certificate.predicate_states, |key| key, cancel)?;
+    sort(
+        &mut outer.certificate.predicate_states,
+        |key| key,
+        candidate.item(),
+    )?;
     if parts.iter().all(|part| part.solution.is_none()) {
         outer.conditional = Some(ProbabilityConditional::Vacuous);
         return Ok((parts, outer));
@@ -961,11 +965,23 @@ fn prepare<'item: 'exec, 'exec>(
     sort(
         &mut reset_document.certificate.values,
         |row| &row.state,
-        cancel,
+        candidate.item(),
     )?;
-    sort(&mut reset_document.ranking, |(key, _)| key, cancel)?;
-    sort(&mut reset_document.policy, |row| &row.state, cancel)?;
-    sort(&mut outer.certificate.values, |row| &row.state, cancel)?;
+    sort(
+        &mut reset_document.ranking,
+        |(key, _)| key,
+        candidate.item(),
+    )?;
+    sort(
+        &mut reset_document.policy,
+        |row| &row.state,
+        candidate.item(),
+    )?;
+    sort(
+        &mut outer.certificate.values,
+        |row| &row.state,
+        candidate.item(),
+    )?;
     let post_bytes =
         write_general_long_run_probability_certificate(&post, document_limits, cancel)?;
     let reset_bytes = fsl_replay::write_general_long_run_reset_probability_certificate(
