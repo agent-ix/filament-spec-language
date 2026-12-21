@@ -839,7 +839,10 @@ pub(crate) fn class_of<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     state: &ProtocolState<M>,
 ) -> TerminalClass {
-    let (expansion, cut) = system.successors_bounded(state).expect("the state expands");
+    let mut exec = crate::route::TestRoot::new().exec();
+    let (expansion, cut) = system
+        .successors_bounded(state, &mut exec)
+        .expect("the state expands");
     SubjectSystem::terminal_class(system, state, &expansion, cut).expect("a class")
 }
 

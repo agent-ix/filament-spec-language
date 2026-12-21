@@ -277,8 +277,12 @@ fn a_second_hidden_round_lifts_to_fresh_concrete_occurrences() {
     }
     let entry = entry.unwrap();
     assert_ne!(
-        system.canonical_state_key(&entry).unwrap(),
-        system.canonical_state_key(&state).unwrap()
+        system
+            .canonical_state_key(&entry, &crate::route::TestRoot::new().exec())
+            .unwrap(),
+        system
+            .canonical_state_key(&state, &crate::route::TestRoot::new().exec())
+            .unwrap()
     );
     assert_eq!(
         system
