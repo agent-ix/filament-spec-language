@@ -956,6 +956,7 @@ impl Scope<'_, '_> {
             .map_err(|_| self.allocation(additional))?;
         self.path.push('/');
         for c in name.chars() {
+            self.poll()?;
             match c {
                 '~' => self.path.push_str("~0"),
                 '/' => self.path.push_str("~1"),
@@ -994,7 +995,18 @@ impl Scope<'_, '_> {
 
     fn equal_text(&mut self, left: &str, right: &str) -> Result<bool, ReferenceCodecError> {
         self.work(left.len().max(right.len()))?;
-        Ok(left == right)
+        let (left, right) = (left.as_bytes(), right.as_bytes());
+        let shared = left.len().min(right.len());
+        let mut at = 0;
+        while at < shared {
+            self.poll()?;
+            let end = at.saturating_add(256).min(shared);
+            if left[at..end] != right[at..end] {
+                return Ok(false);
+            }
+            at = end;
+        }
+        Ok(left.len() == right.len())
     }
 
     fn closed<'v>(
