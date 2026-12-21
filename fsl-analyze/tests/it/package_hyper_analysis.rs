@@ -107,7 +107,8 @@ fn universal_parity(bound: u64, expected: &str) {
         &ws,
         &bare,
         &models,
-        &mut budget,
+        witness_bounds,
+        &witness_storage,
         (&rebuilt, &rebuilt_facts),
         expected == "proved",
         tight.as_ref().map(|(clause, _)| clause),
@@ -503,7 +504,8 @@ fn check_universal_atoms_and_certificate<'a>(
     ws: &Workspace,
     bare: &'a BarePackage<'a>,
     packages: &'a fsl_semantics::model::intake::ModelPackageInput,
-    budget: &mut filament_contract_model::NativeJoinBudget,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
     (clause, _facts): (
         &filament_checked::model::hyper::CheckedHyperClause,
         &fsl_semantics::source::HyperClauseFacts,
@@ -548,8 +550,8 @@ fn check_universal_atoms_and_certificate<'a>(
         bare,
         packages,
         ModelNormalizationLimits::default(),
-        budget.bounds(),
-        budget.storage(),
+        bounds,
+        storage,
     )
         .expect("source-free input");
     let simulation = ModelSimulationRequest {

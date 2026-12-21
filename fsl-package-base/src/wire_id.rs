@@ -30,8 +30,6 @@ use filament_contract_model::{
     resolve_held_id, CheckedDependencyOperand, CheckedNodeId, CheckedNodePathSegment,
     CheckedOperandEntry, CheckedTraversalBudget, HeldIdRefusal, HeldIn, NativeJoinLocus,
 };
-#[cfg(test)]
-use filament_contract_model::NativeJoinBudget;
 use filament_exact::{Bounds, Cancel, CancelCause, InvalidNodeKey, NodeKey, PathSegment, Stop, StorageBudget};
 
 /// Bytes charged for one retained entry or container header of a structural
@@ -3500,7 +3498,9 @@ mod accounted_graph_tests {
             .and_then(|mut provision| provision.index_insert(&mut rejected_index, &key, 11));
         assert!(matches!(
             error.map_err(bounded_graph_error),
-            Err(BoundedWireGraphError::Stop(Stop::Storage(_)))
+            Err(BoundedWireGraphError::Stop(Stop::Physical(
+                filament_exact::PhysicalStop::WorkspaceLimit { bound: 0, .. }
+            )))
         ));
         assert!(rejected_index.is_empty(), "denial precedes index insertion");
     }

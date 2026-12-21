@@ -56,14 +56,13 @@ use serde_json::Value;
 
 fn resolved_wire(bytes: &[u8]) -> Value {
     let fixture = fsl_replay_base::test_support::FixtureContext::new();
-    let native = filament_contract_model::NativeJoinBudget::new(
-        1_000_000,
-        fixture.storage().bound(),
-    )
-    .with_execution(fixture.bounds(), fixture.storage());
+    let traversal = filament_contract_model::CheckedNativeTraversalBudget::new(
+        fixture.bounds(),
+        fixture.storage(),
+    );
     fsl_package::wire_id::resolved_package_value(
         bytes,
-        &native,
+        &traversal,
         IdentityLimits {
             input_bytes: 8_000_000,
         },

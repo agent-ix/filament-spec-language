@@ -1938,24 +1938,6 @@ impl Emission {
         &self.equality_fact_witness_rows
     }
 
-    /// Validates the selected model enum rows against this admitted package.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn selected_model_enums<'a>(
-        &'a self,
-        package: &'a filament_contract_model::CheckedPackageV2,
-        budget: &mut filament_contract_model::NativeJoinBudget,
-    ) -> Result<
-        filament_contract_model::SelectedModelEnums<'a>,
-        filament_contract_model::SelectedModelEnumError,
-    > {
-        filament_contract_model::SelectedModelEnums::from_stage_rows(
-            package,
-            self.selected_model_enum_declaration_rows.clone(),
-            self.selected_model_enum_member_rows.clone(),
-            budget,
-        )
-    }
-
     /// Validates the operation-member rows against this emission's admitted IR
     /// package, returning a typed refusal for any absent or mismatched row.
     pub fn selected_operation_members<'a>(

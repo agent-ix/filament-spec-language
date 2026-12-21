@@ -773,9 +773,12 @@ fn genuine_source_and_package_unique_applicable_definition_omission_and_wrong_ef
                 legacy.obligations(), explicit.obligations(),
                 "admitted omission and actual explicit definition have identical raw results"
             );
-            let foreign_effect =
-                fsl_foundation::node_wire::node_key_to_json(definitions.get(&1).unwrap())
-                    .expect("the original checked key writer");
+            let foreign_effect = fsl_foundation::node_wire::node_key_to_json(
+                definitions.get(&1).unwrap(),
+                budget.0.bounds(),
+                budget.0.storage(),
+            )
+            .expect("the original checked key writer");
             for observation in [3, 4, 5] {
                 let mut wrong = original.clone();
                 if observation == 4 {

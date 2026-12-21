@@ -1239,10 +1239,7 @@ pub(crate) fn analyzed(world: &Refining) -> fsl_analyze::analyze::AnalyzeRecord 
 
 fn analyzed_with_reference_budget(
     world: &Refining,
-    reference_budget: Option<(
-        std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>,
-        filament_semantic_value::identity_limits::IdentityLimits,
-    )>,
+    reference_budget: Option<fsl_eval::simulation::model::ReferenceBudget>,
 ) -> (
     fsl_analyze::analyze::AnalyzeRecord,
     fsl_foundation::budget::OutputAdmission,
@@ -1260,7 +1257,7 @@ fn analyzed_with_reference_budget(
     let replay_cancel = Cancel::new();
     let mut replay = replay_request(world, vec![world.abstract_initial.clone()]);
     replay.subject.concrete = fsl_replay::checked_subject(&request.concrete, Vec::new())
-        .expect("the original timed subject and its reference ledger");
+        .expect("the original timed subject and its reference resources");
     let item = TimedRefinementItem {
         request,
         certificate: settlement_proof_data(world),
@@ -1302,8 +1299,10 @@ fn timed_refinement_backend_output_uses_original_runtime_and_caller_policy() {
         .counterexample()
         .expect("native replayed trace")
         .fixture_copy();
-    let budget = std::sync::Arc::new(std::sync::Mutex::new(
-        fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
+    let bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, storage) = fsl_package::V2ReadLimits::fixture().execution_resources(bounds.cancel());
+    let budget = std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+        bounds, &storage,
     ));
     let (record, _output_admission) =
         analyzed_with_reference_budget(&world, Some((budget, IdentityLimits::default())));
@@ -1328,8 +1327,8 @@ fn timed_refinement_backend_output_uses_original_runtime_and_caller_policy() {
             "package": "test/timed", "node": "ix://test/timed/Call"}}),
         "{wire}"
     );
-    let budget = std::sync::Arc::new(std::sync::Mutex::new(
-        fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
+    let budget = std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+        bounds, &storage,
     ));
     let (limited, _output_admission) =
         analyzed_with_reference_budget(&world, Some((budget, IdentityLimits { input_bytes: 1 })));

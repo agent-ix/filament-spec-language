@@ -14,7 +14,6 @@ const DENSE: &str = "dimension Time;\nunit ms : Time = rational(1, 1);\ntime M d
 #[trace("FR-1051-AC-43")]
 #[test]
 fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
-    use filament_contract_model::NativeJoinBudget;
     use filament_exact::Cancel;
     use filament_semantic_value::identity_limits::IdentityLimits;
     use fsl_analyze::zone_check::{
@@ -227,7 +226,7 @@ fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
 
     use fsl_analyze::analyze::document::{
         with_admitted_package_analyze, ItemKindSelection, ItemSelection, PackageRun,
-        PackageRunError, SubjectSelection, TemporalSelection,
+        SubjectSelection, TemporalSelection,
     };
     use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engines};
     use fsl_package::input_preparation::InputPreparationStop;
@@ -248,42 +247,31 @@ fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
         ..ItemSelection::default()
     }];
     let visits = Cell::new(0);
-    let run = |budget| {
-        with_admitted_package_analyze(
-            PackageRun {
-                package: &bare,
-                package_bytes: bytes,
-                supply: fsl_replay::HandoffSupply {
-                    dependencies: &[],
-                    identities: &identity_bytes,
-                    equality: Some(&equality_bytes),
-                    definition_catalog: &catalog,
-                },
-                subject: SubjectSelection::default_over(source.snapshots),
-                binding: fsl_analyze::analyze::subject_binding(&source),
-                items: Some(&items),
-                engines: &engines,
-                limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
-                budget,
-                certification: fsl_replay::CertificationPolicy::default(),
-                invocation: None,
-                source_observation: None,
+    with_admitted_package_analyze(
+        PackageRun {
+            package: &bare,
+            package_bytes: bytes,
+            supply: fsl_replay::HandoffSupply {
+                dependencies: &[],
+                identities: &identity_bytes,
+                equality: Some(&equality_bytes),
+                definition_catalog: &catalog,
             },
-            &crate::analyze_cli_support::Fr290,
-            &cancel,
-            |_| visits.set(visits.get() + 1),
-        )
-    };
-
-    run(V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds())).expect("funded package admission");
-    assert_eq!(visits.replace(0), 1);
-    let refusal = run(NativeJoinBudget::new(1_000_000_000, 0));
-    assert_eq!(
-        visits.get(),
-        0,
-        "no provider dispatch after the input owner refuses storage"
-    );
-    assert!(matches!(refusal, Err(PackageRunError::Input(_))));
+            subject: SubjectSelection::default_over(source.snapshots),
+            binding: fsl_analyze::analyze::subject_binding(&source),
+            items: Some(&items),
+            engines: &engines,
+            limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
+            certification: fsl_replay::CertificationPolicy::default(),
+            invocation: None,
+            source_observation: None,
+        },
+        &crate::analyze_cli_support::Fr290,
+        &cancel,
+        |_| visits.set(visits.get() + 1),
+    )
+    .expect("funded package admission");
+    assert_eq!(visits.get(), 1);
     let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 0);
     let Err(fsl_eval::simulation::model::PendingPackageForm::Preparation(stop)) =
         prepared.prepared_timed_source(crate::timed_world::PACKAGE, fixture_bounds(), &storage)

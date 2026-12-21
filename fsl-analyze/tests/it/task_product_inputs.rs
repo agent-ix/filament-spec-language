@@ -246,16 +246,13 @@ fn admitted_task_input_preserves_original_cancellation_and_live_storage() {
             }
             CancelCause::Deadline => FixtureContext::new().with_deadline(),
         };
-        let stopped = V2ReadLimits::fixture()
-            .native_join_budget(fixture.bounds())
-            .with_execution(fixture.bounds(), storage);
         let before = storage.live();
         let refusal = bare.task_product_input_for_claims(
             owner.refinement_model(),
             input.operations,
             &selected,
-            stopped.bounds(),
-            stopped.storage(),
+            fixture.bounds(),
+            storage,
         );
         assert!(
             matches!(refusal, Err(fsl_package::TaskInputRefusal::Preparation(Stop::Cancelled { cause: actual })) if actual == cause)

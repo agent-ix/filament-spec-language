@@ -70,6 +70,8 @@ pub(crate) fn package_of(declarations: &str) -> CheckedPackage {
         unit,
         Vec::new(),
         Vec::new(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the assembler builds the package declarations");
     CheckedPackage::link(
@@ -345,7 +347,8 @@ fn run_entries_core(
     let root = TestRoot::new();
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("scenario").expect("an identifier"),
+            &QualifiedName::unqualified("scenario", fixture_bounds(), fixture_storage())
+                .expect("an identifier"),
             Vec::new(),
             &ObjectEnvironment::default(),
             &mut root.exec(),
@@ -645,7 +648,14 @@ fn root_wire_with(
 ) -> serde_json::Value {
     let (bytes, _) = root_bytes_with(formula, target, edit, edit_spec, tweak);
     // The resolved form: a node's ids name graph positions, not operand slots.
-    fsl_package::wire_id::resolved_package_value(&bytes).unwrap()
+    let mut wire = serde_json::from_slice(&bytes).unwrap();
+    fsl_package::wire_id::resolve_operand_slots_bounded(
+        &mut wire,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .unwrap();
+    wire
 }
 
 /// The bytes of the plan-root package of [`root_wire_with`], and the evidence
@@ -1601,7 +1611,7 @@ fn two_monitors_from_one_plan_share_no_state() {
     let root = TestRoot::new();
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("scenario").unwrap(),
+            &QualifiedName::unqualified("scenario", fixture_bounds(), fixture_storage()).unwrap(),
             Vec::new(),
             &ObjectEnvironment::default(),
             &mut root.exec(),
