@@ -1452,7 +1452,6 @@ fn completed_values_equal(
         fsl_replay_spine::route::DEFAULT_BUILDER_BYTES,
     );
     let outcome = planned_equality(left, right, &bounds, &storage);
-    check_cancel(cancel)?;
     match outcome {
         Outcome::Completed(equal) => Ok(equal),
         Outcome::Stopped(stop) => Err(ParityRefusal::Stopped(stop)),
