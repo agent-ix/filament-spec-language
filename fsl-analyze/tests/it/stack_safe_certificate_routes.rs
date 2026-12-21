@@ -253,7 +253,8 @@ impl Counter {
         let package = deep_unit(&documents.document, source.clone(), DEPTH + 16);
         let site = &package.checked().temporal_clauses()[0];
         assert_deep_atom(site);
-        let clause = site.clause().clone();
+        let clause = site.clause().checked_copy(fixture_bounds(), fixture_storage())
+            .expect("the deep clause copies within fixture limits");
         let claim = fsl_replay::node_occurrence(site);
         Self {
             package,

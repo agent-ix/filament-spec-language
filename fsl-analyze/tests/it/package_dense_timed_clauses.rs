@@ -108,7 +108,7 @@ fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
                 limits: ZoneCheckLimits::default(),
                 reductions: &Reductions::default(),
             },
-            &cancel,
+            &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
         )
         .expect("EN-6 time-lock result") else {
             panic!("expected a time-lock-freedom certificate");
@@ -551,7 +551,7 @@ fn package_model_clause_retains_timed_binding_and_classification() {
                     limits: ZoneCheckLimits::default(),
                     reductions: &Reductions::default(),
                 },
-                &cancel,
+                &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
             )
             .expect("zone search");
             let ZoneCheckOutcome::Violated { counterexample, .. } = outcome else {
@@ -706,7 +706,6 @@ fn package_model_clause_retains_timed_binding_and_classification() {
                 kind: ObligationKind::Authored(claim.clone()),
                 reductions: ObligationReductions::default(),
             };
-            let cancel = filament_exact::Cancel::new();
             let outcome = check_timed_model(
                 ZoneCheckRequest {
                     subject: &timed,
@@ -718,7 +717,7 @@ fn package_model_clause_retains_timed_binding_and_classification() {
                     limits: ZoneCheckLimits::default(),
                     reductions: &fsl_route::reductions::Reductions::default(),
                 },
-                &cancel,
+                &mut crate::route::TestRoot::new().exec(),
             )
             .expect("zone search");
             let ZoneCheckOutcome::Holds { certificate, .. } = outcome else {

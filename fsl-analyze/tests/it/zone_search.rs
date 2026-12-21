@@ -116,7 +116,7 @@ pub(crate) fn time_lock_item_with(
             limits,
             reductions,
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("EN-6 takes the item")
 }
@@ -320,9 +320,12 @@ fn budgets_and_cancellation_stop_the_search() {
 
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
-    let ZoneCheckOutcome::Stopped { cause, .. } =
-        claim(&world, ZoneCheckLimits::default(), &cancel)
-    else {
+    let fixture = FixtureContext::new().with_cancel(cancel);
+    let ZoneCheckOutcome::Stopped { cause, .. } = claim(
+        &world,
+        ZoneCheckLimits::default(),
+        fixture.bounds().cancel(),
+    ) else {
         panic!("a cancelled run stops");
     };
     assert_eq!(cause, ZoneStop::Cancelled);
@@ -903,17 +906,7 @@ fn a_locked_node_is_listed_with_its_edges() {
     let root = crate::route::TestRoot::new();
     let ctx = root.exec();
     let bound = |stored: &fsl_replay::StoredZone| {
-        fsl_replay::Zone::from_stored_bounds(
-            stored.dim(),
-            stored.bounds().iter().map(|bound| {
-                bound
-                    .as_ref()
-                    .map(|(value, strict)| (value.fixture_copy(), *strict))
-            }),
-            &ctx,
-        )
-        .expect("the stored matrix fits")
-        .bound(1, 0, &ctx)
+        crate::timed_zone_checker::zone_of(stored).bound(1, 0, &ctx)
     };
     assert_eq!(bound(&certificate.nodes[*b].zone), one);
     // Everything `B` reaches.
@@ -1156,7 +1149,7 @@ fn a_request_obligation_must_be_its_items() {
             limits: ZoneCheckLimits::default(),
             reductions: &Reductions::default(),
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     );
     assert!(matches!(refused, Err(ZoneCheckRefusal::ObligationMismatch)));
     let refused = check_timed_model(
@@ -1171,7 +1164,7 @@ fn a_request_obligation_must_be_its_items() {
             limits: ZoneCheckLimits::default(),
             reductions: &Reductions::default(),
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     );
     assert!(matches!(refused, Err(ZoneCheckRefusal::ObligationMismatch)));
 }
@@ -1413,7 +1406,7 @@ pub(crate) fn short_of_data_claim(world: &World) -> Outcome {
             limits: ZoneCheckLimits::default(),
             reductions: &Reductions::default(),
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("EN-6 takes the claim")
 }
@@ -1999,7 +1992,7 @@ fn a_capture_read_is_refused_by_the_zone_route() {
             limits: ZoneCheckLimits::default(),
             reductions: &Reductions::default(),
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     );
     assert!(
         matches!(refused, Err(ZoneCheckRefusal::UnsupportedForm)),

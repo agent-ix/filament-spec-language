@@ -2943,7 +2943,7 @@ fn run_finite_window(
     trace_positions: &mut usize,
     ctx: &mut EvalContext<'_>,
 ) -> WindowRun {
-    let classes = atom_classes(run, node);
+    let classes = atom_classes(node);
     let result: Result<WindowRun, std::convert::Infallible> = run_finite_window_core(
         (node.clause(), node.identity()),
         (input, screened),
@@ -3206,7 +3206,7 @@ fn run_window(
     carried: Option<&std::cell::RefCell<fsl_eval::temporal::CarriedWindow>>,
     ctx: &mut EvalContext<'_>,
 ) -> WindowRun {
-    let classes = atom_classes(run, node);
+    let classes = atom_classes(node);
     let valuations = fsl_eval::temporal::WindowValuations {
         max_window_values,
         absent,
@@ -3781,10 +3781,7 @@ fn with_counterexample(
 
 /// Each formula node's atom class: the index of the first `holds` node whose
 /// condition reads the same in the unit, or the node's own index.
-fn atom_classes(
-    _run: &CompiledRun<'_>,
-    node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
-) -> Vec<usize> {
+fn atom_classes(node: &filament_checked::model::temporal::CheckedTemporalClauseNode) -> Vec<usize> {
     let nodes = node.clause().formula().nodes();
     (0..nodes.len())
         .map(|index| {

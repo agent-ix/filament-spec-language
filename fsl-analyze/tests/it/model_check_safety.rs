@@ -113,7 +113,7 @@ fn run_letters_with_spill(
             smt_run: Default::default(),
             reductions: Default::default(),
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
 }
 
@@ -171,7 +171,7 @@ fn clean_fingerprint_search_settles_with_seed_and_key_count() {
                 smt_encoding: Default::default(),
                 smt_run: Default::default(),
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("model check run")
     };
@@ -387,7 +387,7 @@ fn safety_atoms_are_memoized_by_model_key_and_instance() {
                 smt_run: Default::default(),
                 reductions: Default::default(),
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("the bounded model check completes");
         (outcome, letters.evaluation_counts())
@@ -509,6 +509,7 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
             &Engines::fsl().expect("the engines register"),
             vec![model_item(RequestIndex::new(0), item).expect("a clause run")],
             &Cancel::new(),
+            &TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -805,7 +806,7 @@ fn an_operation_created_key_stays_excluded_from_temporal_instances() {
             smt_encoding: Default::default(),
             smt_run: Default::default(),
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("checked");
     assert!(
@@ -1307,7 +1308,7 @@ fn the_production_letters_read_the_counter_guard_and_its_footprint() {
                 smt_run: Default::default(),
                 reductions: Default::default(),
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("checked");
         (
@@ -1382,7 +1383,7 @@ fn production_letters_decide_each_guard_row_and_include_guard_only_por_visibilit
                 smt_run: Default::default(),
                 reductions: Default::default(),
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("checked");
         (world, outcome)
@@ -1933,7 +1934,7 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
             smt_run: Default::default(),
             reductions: Default::default(),
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("checked");
     let found = violated(&outcome);
@@ -2022,7 +2023,7 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
             &envelope_at(payload, identity.clone(), occurrence.clone()),
             false,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
-            &filament_exact::Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("replays")
         .into_observations()
@@ -2099,7 +2100,7 @@ fn a_partial_order_run_reads_the_guards_footprint() {
                     ..Default::default()
                 },
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
     };
     let no_rule = || {

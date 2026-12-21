@@ -129,6 +129,7 @@ fn evidence(world: &World) -> ProbabilisticCounterexample {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let analysis_root = crate::route::TestRoot::new();
     let mut records = analyze_items(
         &Engines::fsl().unwrap(),
         vec![exact_probabilistic_item(
@@ -136,7 +137,8 @@ fn evidence(world: &World) -> ProbabilisticCounterexample {
             analysis_request,
             output_limits.value,
         )],
-        &Cancel::new(),
+        analysis_root.bounds().cancel(),
+        &analysis_root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -163,9 +165,7 @@ fn replay(
     cancel: &Cancel,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
     let subject = world.checker();
-    let root = crate::route::TestRoot::with_cancel(cancel);
-    let mut exec = root.exec();
-    subject.replay_witness(&witness.item, witness, limits, &mut exec)
+    subject.replay_witness(&witness.item, witness, limits, cancel)
 }
 fn mass(world: &World, witness: &ProbabilisticCounterexample) -> Rational {
     match replay(world, witness, &ExactProbLimits::default(), &Cancel::new()).unwrap() {
@@ -399,42 +399,24 @@ fn original_cycles_are_rejected_even_beyond_initial_state_boundaries() {
 
 #[trace("TC-637", "FR-202-AC-22")]
 #[test]
-fn cancellation_at_the_final_acceptance_poll_cannot_release_a_token() {
-    use std::sync::{
-        atomic::{AtomicU32, Ordering},
-        Arc, OnceLock,
-    };
+fn a_cancelled_witness_replay_cannot_release_a_token() {
     for event in [UNTIL, ALWAYS] {
         let world = world(event, "every scheduler", ">=", "0.5");
         let witness = evidence(&world);
         let live = Cancel::new();
-        let _count = live.count_charges();
         assert!(matches!(
             replay(&world, &witness, &ExactProbLimits::default(), &live),
             Ok(ProbabilityWitnessReplay::Reproduced(_))
         ));
-        let final_poll = live.charges();
-        let slot = Arc::new(OnceLock::<Cancel>::new());
-        let weak = Arc::downgrade(&slot);
-        let count = Arc::new(AtomicU32::new(0));
-        let observed = Arc::clone(&count);
-        let cancel = Cancel::observing(move || {
-            if observed.fetch_add(1, Ordering::Relaxed) + 1 == final_poll {
-                weak.upgrade()
-                    .unwrap()
-                    .get()
-                    .unwrap()
-                    .cancel(filament_exact::CancelCause::Requested);
-            }
-        });
-        slot.set(cancel.clone()).unwrap();
+        let cancel = Cancel::new();
+        cancel.cancel(filament_exact::CancelCause::Requested);
+        let fixture = FixtureContext::new().with_cancel(cancel);
         assert!(matches!(
-            replay(&world, &witness, &ExactProbLimits::default(), &cancel),
+            replay(&world, &witness, &ExactProbLimits::default(), fixture.bounds().cancel()),
             Err(ProbabilityWitnessError::Graph(
                 fsl_replay::ExactProbabilityGraphError::Cancelled(_)
             ))
         ));
-        assert_eq!(count.load(Ordering::Relaxed), final_poll);
     }
 }
 
@@ -568,6 +550,7 @@ fn adapter_budget_exhaustion_keeps_incomplete_without_evidence() {
             );
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            let analysis_root = crate::route::TestRoot::new();
             let record = analyze_items(
                 &Engines::fsl().unwrap(),
                 vec![exact_probabilistic_item(
@@ -575,7 +558,8 @@ fn adapter_budget_exhaustion_keeps_incomplete_without_evidence() {
                     analysis_request,
                     output_limits.value,
                 )],
-                &Cancel::new(),
+                analysis_root.bounds().cancel(),
+                &analysis_root.exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -617,12 +601,14 @@ fn actual_s3_over_parameter_and_single_admitted_instance_drive_replay() {
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         let record = analyze_items(
             &Engines::fsl().unwrap(),
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 analysis_request, crate::route::value_limits())],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )

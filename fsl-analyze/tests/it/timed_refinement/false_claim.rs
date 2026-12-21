@@ -102,12 +102,9 @@ fn r60_a_guard_failure_forged_for_a_true_free_delay_refinement_is_not_reproduced
         "the neighbour refinement holds"
     );
     let RefinementTraceSettlement::Inconclusive(cause) = replay_free_delay_refinement_trace(
-        &super::replay_request(
-            &true_world,
-            vec![true_world.abstract_initial.clone()],
-            &filament_exact::Cancel::new(),
-        ),
+        &super::replay_request(&true_world, vec![true_world.abstract_initial.clone()]),
         &forged,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the trace replays") else {
         panic!("the forged failure is not reproduced");
@@ -122,7 +119,7 @@ fn r60_a_guard_failure_forged_for_a_true_free_delay_refinement_is_not_reproduced
 fn safety_free(world: &Refining) -> TimedSafetyOutcome<serde_json::Value> {
     fsl_analyze::zone_check::check_free_delay_refinement(
         super::safety_request(world),
-        &filament_exact::Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the free-delay refinement is admitted")
     .safety

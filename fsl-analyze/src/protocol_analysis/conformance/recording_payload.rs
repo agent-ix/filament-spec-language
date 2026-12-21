@@ -17,29 +17,33 @@ use ix_trace_rs::implements;
 use serde_json::{Map, Value};
 
 /// The original native owner a payload is projected through, under the route.
-pub(super) struct PayloadOwner<'s, 'm, 'b, M: fsl_eval::simulation::protocol::MemoryModel> {
+pub(super) struct PayloadOwner<'s, 'm, M: fsl_eval::simulation::protocol::MemoryModel> {
     pub(super) system: &'s fsl_eval::simulation::protocol::ProtocolSystem<'m, M>,
     pub(super) original: &'s fsl_eval::simulation::model::ReferenceBudget,
-    pub(super) exec: &'s EvalContext<'b>,
     pub(super) locus: filament_contract_model::NativeJoinLocus,
 }
 
-impl<M: fsl_eval::simulation::protocol::MemoryModel> PayloadOwner<'_, '_, '_, M> {
+impl<M: fsl_eval::simulation::protocol::MemoryModel> PayloadOwner<'_, '_, M> {
     /// Clone an already-owned nested value through the admitted read walker.
-    pub(super) fn clone_json(&self, value: &Value) -> Result<Value, RecordingRefusal> {
-        fsl_replay::clone_recording_read_json(self.original, self.exec, value, self.locus)
+    pub(super) fn clone_json(
+        &self,
+        exec: &EvalContext<'_>,
+        value: &Value,
+    ) -> Result<Value, RecordingRefusal> {
+        fsl_replay::clone_recording_read_json(self.original, exec, value, self.locus)
             .map_err(recording_output_native)
     }
 
     /// Project a fixed-shape native value to its wire JSON.
     pub(super) fn project<T: filament_canonical::FixedShape + ?Sized>(
         &self,
+        exec: &EvalContext<'_>,
         value: &T,
     ) -> Result<Value, RecordingRefusal> {
         fsl_replay::project_native_protocol_output(
             self.system,
             self.original,
-            self.exec,
+            exec,
             value,
             self.locus,
         )
@@ -52,7 +56,8 @@ impl<M: fsl_eval::simulation::protocol::MemoryModel> PayloadOwner<'_, '_, '_, M>
 #[implements("FR-621-AC-42", "FR-895-AC-57", "FR-895-AC-58")]
 pub(super) fn raw_payload_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
     output: &RecordingConformanceOutput,
-    owner: &PayloadOwner<'_, '_, '_, M>,
+    owner: &PayloadOwner<'_, '_, M>,
+    exec: &EvalContext<'_>,
     funds: &mut dyn PublicationFunds,
 ) -> Result<Value, RecordingRefusal> {
     if output.global.is_some()
@@ -75,7 +80,7 @@ pub(super) fn raw_payload_funded<M: fsl_eval::simulation::protocol::MemoryModel>
         let mut members = recording_payload_object(funds)?;
         // All user-sized nested values are already-owned originals. This does
         // not use their JSON as provenance or bypass the numeric admission.
-        let obligation = owner.clone_json(&row.obligation)?;
+        let obligation = owner.clone_json(exec, &row.obligation)?;
         recording_payload_member(&mut members, "obligation", obligation, funds)?;
         let verdict = text(&row.verdict, funds)?;
         recording_payload_member(&mut members, "verdict", verdict, funds)?;
@@ -86,14 +91,14 @@ pub(super) fn raw_payload_funded<M: fsl_eval::simulation::protocol::MemoryModel>
             recording_payload_member(&mut members, "cause", cause, funds)?;
         }
         if let Some(witness) = &row.witness {
-            let witness = owner.clone_json(witness)?;
+            let witness = owner.clone_json(exec, witness)?;
             recording_payload_member(&mut members, "witness", witness, funds)?;
         }
         if let Some(attempts) = &row.attempt_outcomes {
             let mut array = recording_output_vec(attempts.len(), funds)?;
             for attempt in attempts {
                 let mut entry = recording_payload_object(funds)?;
-                let observation = owner.project(&attempt.observation)?;
+                let observation = owner.project(exec, &attempt.observation)?;
                 recording_payload_member(&mut entry, "observation", observation, funds)?;
                 let outcome = text(&attempt.outcome, funds)?;
                 recording_payload_member(&mut entry, "outcome", outcome, funds)?;
@@ -120,7 +125,7 @@ pub(super) fn raw_payload_funded<M: fsl_eval::simulation::protocol::MemoryModel>
     recording_payload_member(&mut closure, "producer", producer, funds)?;
     let mut premises = recording_output_vec(output.closure.premises.len(), funds)?;
     for premise in &output.closure.premises {
-        premises.push(owner.clone_json(premise)?);
+        premises.push(owner.clone_json(exec, premise)?);
     }
     recording_payload_member(&mut closure, "premises", Value::Array(premises), funds)?;
     let mut root = recording_payload_object(funds)?;
@@ -217,7 +222,8 @@ pub(super) fn complete_payload_funded<M: fsl_eval::simulation::protocol::MemoryM
     output: &mut Value,
     global: &ConformanceGlobalOutput,
     summaries: &[ConformanceInstanceRecoveryOutput],
-    owner: &PayloadOwner<'_, '_, '_, M>,
+    owner: &PayloadOwner<'_, '_, M>,
+    exec: &EvalContext<'_>,
     funds: &mut dyn PublicationFunds,
 ) -> Result<(), RecordingRefusal> {
     use fsl_replay::ConformanceRecoveryOutcome;
@@ -237,7 +243,7 @@ pub(super) fn complete_payload_funded<M: fsl_eval::simulation::protocol::MemoryM
     let mut rows = recording_output_vec(summaries.len(), funds)?;
     for summary in summaries {
         let mut members = recording_payload_object(funds)?;
-        let instance = owner.project(&summary.instance)?;
+        let instance = owner.project(exec, &summary.instance)?;
         recording_payload_member(&mut members, "instance", instance, funds)?;
         let outcome = match summary.outcome {
             ConformanceRecoveryOutcome::Untriggered => "untriggered",

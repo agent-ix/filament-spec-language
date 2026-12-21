@@ -2289,6 +2289,11 @@ impl<'a> PackageProtocolWork<'a> {
                             ),
                         ));
                     }
+                    Err(fsl_eval::simulation::protocol::PackageProgramRefusal::Stopped(stop)) => {
+                        return Ok(EngineReport::Refused(
+                            super::items::kernel_stop_refusal(stop),
+                        ));
+                    }
                     Err(_) => {
                         return Ok(EngineReport::Refused(Refusal::Declined(
                             fsl_replay::ProofRefusalCause::InvalidInput,

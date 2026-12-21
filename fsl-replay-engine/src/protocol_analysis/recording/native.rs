@@ -14,6 +14,7 @@ use fsl_eval::model_subject::CapacityBinding;
 use fsl_eval::simulation::model::ReferenceBudget;
 use fsl_eval::simulation::protocol::{ProtocolSystem, Ra, Sc, Tso};
 use fsl_foundation::{RequestIndex, WorkflowInstanceKey};
+use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal;
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
@@ -307,8 +308,11 @@ pub fn assess_recording_native<'r, 'model, 'input>(
         &mut fsl_eval::context::EvalContext<'_>,
         &mut dyn FnMut(&mut fsl_eval::context::EvalContext<'_>) -> bool,
     ) -> Result<
-        Arc<fsl_replay_base::outcome::recording_vocabulary::RecordingConformanceOutput>,
-        RecordingRefusal,
+        Result<
+            Arc<fsl_replay_base::outcome::recording_vocabulary::RecordingConformanceOutput>,
+            RecordingRefusal,
+        >,
+        filament_exact::Stop,
     >,
 ) -> Result<NativeRecordingCompletion<'r, 'model, 'input>, RecordingRefusal> {
     let (assessment, prefixes, counterexample) = match request.system {
@@ -345,8 +349,11 @@ fn execute<M: fsl_eval::simulation::protocol::MemoryModel + 'static>(
         &mut fsl_eval::context::EvalContext<'_>,
         &mut dyn FnMut(&mut fsl_eval::context::EvalContext<'_>) -> bool,
     ) -> Result<
-        Arc<fsl_replay_base::outcome::recording_vocabulary::RecordingConformanceOutput>,
-        RecordingRefusal,
+        Result<
+            Arc<fsl_replay_base::outcome::recording_vocabulary::RecordingConformanceOutput>,
+            RecordingRefusal,
+        >,
+        filament_exact::Stop,
     >,
 ) -> Result<Executed, RecordingRefusal> {
     let operations = operations::<M>();
@@ -394,7 +401,7 @@ fn execute<M: fsl_eval::simulation::protocol::MemoryModel + 'static>(
         first = false;
         let required = full && assessment.global().label == "refuted";
         let mut checked = None;
-        let mut check = |context: &mut fsl_eval::context::EvalContext<'_>| {
+        let mut check = |ctx: &mut fsl_eval::context::EvalContext<'_>| {
             if !required {
                 return true;
             }
@@ -407,7 +414,7 @@ fn execute<M: fsl_eval::simulation::protocol::MemoryModel + 'static>(
                         root,
                         selection,
                         native,
-                        context,
+                        ctx,
                     ),
                     None => Err(RecordingRefusal::fault(
                         "recording-original-root",
@@ -422,7 +429,15 @@ fn execute<M: fsl_eval::simulation::protocol::MemoryModel + 'static>(
                 false
             }
         };
-        let published = before_prefix(assessment, admitted, deciding, ctx, &mut check);
+        let published = match before_prefix(assessment, admitted, deciding, ctx, &mut check) {
+            Ok(published) => published,
+            Err(stop) => Err(RecordingRefusal::native_prefix_failure(
+                NativeProtocolPrefixRefusal::Stopped {
+                    stop,
+                    locus: Some(request.locus),
+                },
+            )),
+        };
         if published.is_ok() {
             // A hook cannot bypass the mandatory check by simply returning output.
             let _continue_publication = check(ctx);

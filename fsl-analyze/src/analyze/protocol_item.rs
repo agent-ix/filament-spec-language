@@ -276,25 +276,50 @@ pub(super) fn package_race_candidate<'a>(
     limits: &AnalyzeLimits,
     protocol: &ProtocolBinding,
     exec: &mut EvalContext<'_>,
-) -> Option<Result<bool, SelectionStop>> {
+) -> Result<Option<Result<bool, SelectionStop>>, filament_exact::Stop> {
     use fsl_eval::simulation::model::ProtocolDefinition;
     use fsl_eval::simulation::protocol::{Capacities, PackageProtocolProgram};
 
     if !protocol.effective.iter().any(|(_, model)| model.is_weak()) {
-        return Some(Ok(false));
+        return Ok(Some(Ok(false)));
     }
-    let over = over_instance(binding, protocol.over.as_ref()?);
-    let bound = selection_bound(limits);
-    let selected = subject_of(input, binding, limits, bound, protocol, &over).ok()?;
-    let model = ModelSystem::new(selected.model.simulation.clone(), exec).ok()?;
-    let input = &selected.model.simulation.input;
-    let ProtocolDefinition::Package(form) = input.protocol_definition(&selected.protocol)? else {
-        return None;
+    let Some(over) = protocol.over.as_ref() else {
+        return Ok(None);
     };
-    let program =
-        PackageProtocolProgram::with_memory(input, *form, selected.memory.clone(), exec).ok()?;
-    let capacities =
-        Capacities::admit_input(input, &selected.protocol, &selected.capacities).ok()?;
+    let over = over_instance(binding, over);
+    let bound = selection_bound(limits);
+    let Ok(selected) = subject_of(input, binding, limits, bound, protocol, &over) else {
+        return Ok(None);
+    };
+    let model = match ModelSystem::new(selected.model.simulation.clone(), exec) {
+        Ok(model) => model,
+        Err(fsl_semantics::model::observation::AdmissionFailure::Stopped(stop)) => {
+            return Err(stop);
+        }
+        Err(_) => return Ok(None),
+    };
+    let input = &selected.model.simulation.input;
+    let Some(ProtocolDefinition::Package(form)) = input.protocol_definition(&selected.protocol) else {
+        return Ok(None);
+    };
+    let program = match PackageProtocolProgram::with_memory(
+        input,
+        *form,
+        selected.memory.clone(),
+        exec,
+    ) {
+        Ok(program) => program,
+        Err(refusal) => {
+            return Ok(Some(race_candidate(
+                bound,
+                Err(refusal.into_protocol()),
+            )));
+        }
+    };
+    let capacities = match Capacities::admit_input(input, &selected.protocol, &selected.capacities) {
+        Ok(capacities) => capacities,
+        Err(refusal) => return Ok(Some(race_candidate(bound, Err(refusal.into())))),
+    };
     let candidates = fsl_eval::simulation::protocol::classify_package_accesses(
         &model,
         &program,
@@ -303,7 +328,7 @@ pub(super) fn package_race_candidate<'a>(
         &capacities,
         exec,
     );
-    Some(race_candidate(bound, candidates))
+    Ok(Some(race_candidate(bound, candidates)))
 }
 
 /// The `temporal-satisfaction` item that decides the claim at `claim` over

@@ -22,8 +22,7 @@ use crate::shared_world::ModelDocuments;
 use std::collections::{BTreeMap, VecDeque};
 
 use filament_exact::{Cancel, CancelCause, ValueLimits};
-use filament_exact::{Integer, ValueType};
-use fsl_replay_base::test_support::fixture_integer_value;
+use filament_exact::ValueType;
 use filament_semantic_value::bound::DomainKey;
 use fsl_analyze::model_check::{
     check_model as check_model_in, ModelCheckRefusal, ModelCheckRequest,
@@ -41,6 +40,7 @@ use fsl_replay::{
     UndecidedCause, UndefinedLocus, DEFAULT_MAX_AUTOMATON_STATES,
 };
 use fsl_route::reductions::Reductions;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_integer_value, fixture_storage};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -206,7 +206,7 @@ fn check_model_under(
     value: ValueLimits,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
     let root = TestRoot::with_limits(value, cancel);
-    check_model_in(request, cancel, &mut root.exec())
+    check_model_in(request, &mut root.exec())
 }
 
 fn run(
@@ -395,7 +395,9 @@ fn workers_preserve_counter_lassos_certificates_and_state_limit() {
             workers,
         )
         .expect("the worker request is admitted");
-        let counterexample = violated(&outcome).clone();
+        let counterexample = violated(&outcome)
+            .copy_within(fixture_bounds(), fixture_storage())
+            .expect("the worker's counterexample fits fixture storage");
         let values = violated_fixture.values(&counterexample, "a");
         assert_eq!(values, [0, 1, 2, 3], "workers={workers}");
         assert_eq!(
@@ -714,7 +716,11 @@ fn the_terminal_state_is_deadlocked_only_without_a_declaration_covering_it() {
         {
             let expansion = system.successors(state, &mut crate::route::TestRoot::new().exec()).expect("the state expands");
             let class = system
-                .terminal_class(state, !expansion.successors.is_empty())
+                .terminal_class(
+                    state,
+                    !expansion.successors.is_empty(),
+                    &mut TestRoot::new().exec(),
+                )
                 .expect("the state classifies");
             let expected = if index == 3 {
                 at_three.clone()
@@ -743,7 +749,8 @@ fn terminal_when_self_ranges_over_every_object_and_is_vacuous_when_empty() {
                     &system
                         .try_initial(&mut crate::route::TestRoot::new().exec())
                         .expect("the fixture native initial domain constructs")[0],
-                    false
+                    false,
+                    &mut TestRoot::new().exec(),
                 )
                 .expect("classifies"),
             expected
@@ -774,7 +781,8 @@ fn terminal_when_population_predicates_are_read_once_even_without_objects() {
                             &system
                                 .try_initial(&mut crate::route::TestRoot::new().exec())
                                 .expect("the fixture native initial domain constructs")[0],
-                            false
+                            false,
+                            &mut TestRoot::new().exec(),
                         )
                         .expect("classifies"),
                     expected,
@@ -860,7 +868,7 @@ fn terminal_when_quantifies_two_populations_at_the_reachable_terminal_state() {
                 filament_exact::Value::Boolean(true)
             ));
             assert_eq!(
-                system.terminal_class(&state, false).expect("classifies"),
+                system.terminal_class(&state, false, &mut TestRoot::new().exec()).expect("classifies"),
                 TerminalClass::Intended
             );
         }
@@ -891,6 +899,7 @@ fn terminal_when_false_outweighs_undefined_regardless_of_object_order() {
                     .try_initial(&mut crate::route::TestRoot::new().exec())
                     .expect("the fixture native initial domain constructs")[0],
                 false,
+                &mut TestRoot::new().exec(),
             )
             .expect("classifies");
         match expected {
@@ -1925,12 +1934,13 @@ fn a_proof_bound_does_not_make_an_unranged_parameter_finite() {
     assert_eq!(roots.len(), 1, "{roots:?}");
     assert_eq!(roots[0].1, DomainKind::Integer);
 
-    let range =
-        FiniteBound::integer_range(
-            fixture_integer_value(i128::from(0_i64)),
-            fixture_integer_value(i128::from(3_i64)),
-        )
-        .expect("a range");
+    let range = FiniteBound::integer_range(
+        fixture_integer_value(0),
+        fixture_integer_value(3),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("a range");
     let proof = ProofBound::new(roots[0].0.clone(), Some(DomainKind::Integer), range)
         .expect("an integer range pairs with an integer domain");
     let bounded = run_with(&world, universe(&["c"]), vec![proof], UNLIMITED)

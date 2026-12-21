@@ -14,12 +14,21 @@ fn third_clock(
     let [initial] = initial.as_slice() else {
         panic!("one genuine initial state");
     };
-    let mut values: Vec<_> = initial.clocks().values().iter()
-        .map(|value| value.checked_copy(exec.bounds(), exec.builder()).expect("the initial clock copies"))
+    let mut values: Vec<_> = initial
+        .clocks()
+        .values()
+        .iter()
+        .map(|value| {
+            value
+                .checked_copy(exec.bounds(), exec.builder())
+                .expect("the initial clock copies")
+        })
         .collect();
     let mut slots = Vec::new();
     for (index, place) in timed.places().iter().enumerate() {
-        assert!(timed.live(place, initial.discrete(), exec).expect("live-place query"));
+        assert!(timed
+            .live(place, initial.discrete(), exec)
+            .expect("live-place query"));
         let [slot] = place.slots() else {
             panic!("one original collection selector");
         };
@@ -27,7 +36,11 @@ fn third_clock(
         values[index] = fixture_rational(if *slot == 2 { 2 } else { 0 }, 1);
     }
     assert_eq!(slots, [0, 1, 2]);
-    TimedState::new(initial.discrete().clone(), ClockValuation::new(values, exec.bounds(), exec.builder()).expect("fixture clock valuation"))
+    TimedState::new(
+        initial.discrete().clone(),
+        ClockValuation::new(values, exec.bounds(), exec.builder())
+            .expect("fixture clock valuation"),
+    )
 }
 
 fn bounded_world(body: &str) -> crate::timed_world::World {
@@ -64,8 +77,9 @@ fn assert_bounded_family_keeps_held_two(body: &str) {
 
     let handoff = timed_forms::admitted(&world);
     let bare = bare(&handoff);
-    let timed_rows = fsl_package::TimedModelNodes::from_admitted(bare.package(), exec.bounds(), exec.builder())
-        .expect("the strictly admitted timed rows");
+    let timed_rows =
+        fsl_package::TimedModelNodes::from_admitted(bare.package(), exec.bounds(), exec.builder())
+            .expect("the strictly admitted timed rows");
     let binder_facts = timed_rows
         .iter()
         .flat_map(|root| &root.guards)
@@ -80,7 +94,8 @@ fn assert_bounded_family_keeps_held_two(body: &str) {
                 .map(|node| &node.body)
         })
         .collect::<Vec<_>>();
-    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget()
+    let mut budget = fsl_package::V2ReadLimits::fixture()
+        .native_join_budget()
         .with_execution(exec.bounds(), exec.builder());
     let owner = PackageModelInput::of(
             &bare,
@@ -142,7 +157,8 @@ fn bounded_clock_only_producer_retains_its_strict_admission_refusal() {
     let source = TimedSystem::new(&source_system, "M", &exec).expect("source timed model");
     let source_state = third_clock(&source, &exec);
     assert_eq!(
-        source.steps(&source_state, &mut exec)
+        source
+            .steps(&source_state, &mut exec)
             .expect("original guard")
             .len(),
         1

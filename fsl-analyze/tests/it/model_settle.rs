@@ -189,6 +189,7 @@ fn a_model_replay_acquisition_allocation_keeps_the_actual_item_resource_evidence
             &Engines::fsl().unwrap(),
             vec![crate::derived_request_support::derived_deadlock(item)],
             &Cancel::new(),
+            &TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -728,7 +729,7 @@ fn a_deadlock_violation_settles_refuted_through_its_replay() {
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let case = case(CONTRACT, &[0]);
     let record = settle_model_check(
-        check_model(case.model_item().request, &Cancel::new())
+        check_model(case.model_item().request, &mut TestRoot::new().exec())
             .expect("the original case request runs"),
         fsl_replay::ModelSettlementRequest {
             certificate: &case.request(),
@@ -1028,7 +1029,7 @@ fn an_invariant_counterexample_replays_by_the_invariant_rule() {
             smt_run: Default::default(),
             reductions: Default::default(),
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("checked");
     let ModelCheckOutcome::Violated { counterexample, .. } = outcome else {
@@ -1158,7 +1159,7 @@ fn invariant_en1_spill_preserves_fingerprinted_violation_replay() {
                 smt_run: Default::default(),
                 reductions: Default::default(),
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("the invariant is decided");
         let ModelCheckOutcome::Violated { counterexample, .. } = outcome else {
@@ -1202,6 +1203,7 @@ fn a_one_byte_retention_allowance_stops_before_the_first_stored_state() {
                 &Engines::fsl().unwrap(),
                 vec![crate::derived_request_support::derived_deadlock(item)],
                 &Cancel::new(),
+                &TestRoot::new().exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -1236,9 +1238,14 @@ fn a_one_byte_retention_allowance_stops_before_the_first_stored_state() {
 fn automatic_model_readmission_keeps_the_callers_original_cancellation() {
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let case = case(&crate::derived_request_support::counter_body(""), &[0]);
-        let cancel = Cancel::new();
         let original = counterexample(&case);
-        cancel.cancel(cause);
+        let fixture = if cause == CancelCause::Deadline {
+            FixtureContext::new().with_deadline()
+        } else {
+            let cancel = Cancel::new();
+            cancel.cancel(cause);
+            FixtureContext::new().with_cancel(cancel)
+        };
         let record = {
             let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
                 fsl_analyze::analyze::DeadlineSupply::Unbounded,
@@ -1258,11 +1265,11 @@ fn automatic_model_readmission_keeps_the_callers_original_cancellation() {
                     replay: Ok(case.replay_data()),
                 },
                 &mut output_admission,
-                &mut TestRoot::with_cancel(&cancel).exec(),
+                &mut fsl_replay_spine::route::route_ctx(fixture.bounds(), crate::route::storage()),
             )
             .expect("the declared analysis output allowance admits this request")
         };
-        assert_eq!(cancel.tripped(), Some(cause));
+        assert_eq!(fixture.bounds().cancel().cause(), Some(cause));
         assert!(
             matches!(record.value().incomplete_cause(), Some(IncompleteCause::Cancelled { source }) if *source == cause),
             "{cause:?}: {record:?}"
@@ -1298,9 +1305,14 @@ fn an_undefined_guard_wire_replays_over_the_native_subject() {
     let read = fsl_replay::read_model_counterexample_wire(&written, &operations)
         .expect("the written document reads");
     assert!(read.undefined_claim().is_some());
-    let native =
-        fsl_replay::replay_model_wire(&source, &trace_subject(&case), &read, &item, &Cancel::new())
-            .expect("the native subject replays the wire");
+    let native = fsl_replay::replay_model_wire(
+        &source,
+        &trace_subject(&case),
+        &read,
+        &item,
+        &mut TestRoot::new().exec(),
+    )
+    .expect("the native subject replays the wire");
     let replayed = replay(&case, payload, &Cancel::new()).expect("replays");
     let (
         ModelTraceObservation::Reproduced {
@@ -1323,8 +1335,13 @@ fn an_undefined_guard_wire_replays_over_the_native_subject() {
     tampered["prefix"][1]["post_state"] = first;
     let read = fsl_replay::read_model_counterexample_wire(&tampered, &operations)
         .expect("a well-shaped document reads");
-    let refusal =
-        fsl_replay::replay_model_wire(&source, &trace_subject(&case), &read, &item, &Cancel::new());
+    let refusal = fsl_replay::replay_model_wire(
+        &source,
+        &trace_subject(&case),
+        &read,
+        &item,
+        &mut TestRoot::new().exec(),
+    );
     let Err(refusal) = refusal else {
         panic!("expected the native-wire refusal");
     };
