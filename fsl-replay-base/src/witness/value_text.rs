@@ -388,7 +388,12 @@ fn sort_keyed(
         .ok_or(Stop::Physical(filament_exact::PhysicalStop::Allocation {
             requested_bytes: usize::MAX,
         }))?;
-    let _lease = w.storage.reserve(bytes)?;
+    let reserved_bytes = u64::try_from(bytes).map_err(|_| {
+        Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes: bytes,
+        })
+    })?;
+    let _lease = w.storage.reserve(reserved_bytes)?;
     let mut scratch = Vec::new();
     scratch.try_reserve_exact(keyed.len()).map_err(|_| {
         Stop::Physical(filament_exact::PhysicalStop::Allocation {
