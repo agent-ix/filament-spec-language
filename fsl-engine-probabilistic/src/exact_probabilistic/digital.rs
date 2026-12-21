@@ -9231,10 +9231,20 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
     /// cycle for a closed zero-time component.
     fn zero_delay_components(&self) -> Result<Vec<Vec<usize>>, ProductRefusal> {
         let count = self.nodes.len();
+        let mut states = Vec::with_capacity(count);
+        for node in &self.nodes {
+            self.poll_bounds()?;
+            states.push(node.key.clone());
+        }
+        let mut edges = Vec::with_capacity(self.edges.len());
+        for edge in &self.edges {
+            self.poll_bounds()?;
+            edges.push(edge.clone());
+        }
         let product = ProbProduct {
-            states: self.nodes.iter().map(|node| node.key.clone()).collect(),
+            states,
             kind: ProductKind::Mdp,
-            edges: self.edges.clone(),
+            edges,
             initial: Vec::new(),
             decided: Vec::new(),
             labels: Vec::new(),
@@ -9243,15 +9253,24 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         };
         let mut choices = Vec::with_capacity(count);
         for state in product.ids() {
+            self.poll_bounds()?;
             let mut groups: Vec<(ProductAction, Vec<&ProbEdge>, bool)> = Vec::new();
             for (edge_index, edge) in self.edges.iter().enumerate() {
+                self.poll_bounds()?;
                 if edge.from != state || edge.probability.is_zero() {
                     continue;
                 }
                 let zero = self.zero_delay.get(edge_index).copied().unwrap_or(false);
-                if let Some((_, edges, all_zero)) = groups
-                    .iter_mut()
-                    .find(|(action, _, _)| same_action(action, &edge.choice))
+                let mut matching = None;
+                for (group_index, (action, _, _)) in groups.iter().enumerate() {
+                    self.poll_bounds()?;
+                    if same_action(action, &edge.choice) {
+                        matching = Some(group_index);
+                        break;
+                    }
+                }
+                if let Some((_, edges, all_zero)) =
+                    matching.and_then(|index| groups.get_mut(index))
                 {
                     edges.push(edge);
                     *all_zero &= zero;
@@ -9259,13 +9278,14 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                     groups.push((edge.choice.clone(), vec![edge], zero));
                 }
             }
-            choices.push(
-                groups
-                    .into_iter()
-                    .filter(|(_, _, all_zero)| *all_zero)
-                    .map(|(_, edges, _)| Choice { edges })
-                    .collect(),
-            );
+            let mut state_choices = Vec::new();
+            for (_, edges, all_zero) in groups {
+                self.poll_bounds()?;
+                if all_zero {
+                    state_choices.push(Choice { edges });
+                }
+            }
+            choices.push(state_choices);
         }
         let graph = Graph {
             product: &product,
@@ -9279,6 +9299,14 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 _ => fault("zero-delay-components-are-computed"),
             }
         })
+    }
+
+    /// Poll only the item's cancellation and deadline, without taking a
+    /// state/edge visit from its finite visit allowance.
+    fn poll_bounds(&self) -> Result<(), ProductRefusal> {
+        self.item
+            .poll()
+            .map_err(|record| ProductRefusal::Stopped(ProductStop::Record(record)))
     }
 
     /// FR-196 "Idle tail of a timed window monitor", items 2 to 6: the
@@ -9512,39 +9540,73 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             self.zero_delay_components()?
         };
         for component in components {
-            let members: BTreeSet<_> = component.iter().copied().collect();
-            let has_exit = component.iter().any(|state| {
+            self.poll_bounds()?;
+            let mut members = BTreeSet::new();
+            for member in &component {
+                self.poll_bounds()?;
+                members.insert(*member);
+            }
+            let mut has_exit = false;
+            'states: for state in &component {
+                self.poll_bounds()?;
                 let mut groups: Vec<(&ProductAction, Vec<usize>)> = Vec::new();
                 for (edge_index, edge) in self.edges.iter().enumerate() {
+                    self.poll_bounds()?;
                     if edge.from.index() != *state || edge.probability.is_zero() {
                         continue;
                     }
-                    if let Some((_, indices)) = groups
-                        .iter_mut()
-                        .find(|(action, _)| same_action(action, &edge.choice))
-                    {
+                    let mut matching = None;
+                    for (group_index, (action, _)) in groups.iter().enumerate() {
+                        self.poll_bounds()?;
+                        if same_action(action, &edge.choice) {
+                            matching = Some(group_index);
+                            break;
+                        }
+                    }
+                    if let Some((_, indices)) = matching.and_then(|index| groups.get_mut(index)) {
                         indices.push(edge_index);
                     } else {
                         groups.push((&edge.choice, vec![edge_index]));
                     }
                 }
-                groups.iter().any(|(_, indices)| {
-                    !indices.iter().all(|index| {
-                        self.zero_delay.get(*index).copied().unwrap_or(false)
-                            && members.contains(&self.edges[*index].to.index())
-                    })
-                })
-            });
+                for (_, indices) in &groups {
+                    self.poll_bounds()?;
+                    let mut contained = true;
+                    for index in indices {
+                        self.poll_bounds()?;
+                        if !self.zero_delay.get(*index).copied().unwrap_or(false)
+                            || !members.contains(&self.edges[*index].to.index())
+                        {
+                            contained = false;
+                            break;
+                        }
+                    }
+                    if !contained {
+                        has_exit = true;
+                        break 'states;
+                    }
+                }
+            }
             if has_exit {
                 continue;
             }
-            self.time_locked.extend(component);
+            for state in component {
+                self.poll_bounds()?;
+                self.time_locked.push(state);
+            }
         }
         if !self.time_locked.is_empty() {
-            let locked: BTreeSet<_> = self.time_locked.iter().copied().collect();
-            let mut edges = Vec::with_capacity(self.edges.len());
-            let mut zero_delay = Vec::with_capacity(self.zero_delay.len());
-            for (edge, zero) in self.edges.drain(..).zip(self.zero_delay.drain(..)) {
+            let mut locked = BTreeSet::new();
+            for state in &self.time_locked {
+                self.poll_bounds()?;
+                locked.insert(*state);
+            }
+            let old_edges = std::mem::take(&mut self.edges);
+            let old_zero_delay = std::mem::take(&mut self.zero_delay);
+            let mut edges = Vec::with_capacity(old_edges.len());
+            let mut zero_delay = Vec::with_capacity(old_zero_delay.len());
+            for (edge, zero) in old_edges.into_iter().zip(old_zero_delay) {
+                self.poll_bounds()?;
                 if !locked.contains(&edge.from.index()) {
                     edges.push(edge);
                     zero_delay.push(zero);

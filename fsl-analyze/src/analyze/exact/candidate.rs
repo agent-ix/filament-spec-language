@@ -524,6 +524,7 @@ pub(super) fn values(
     let mut rows = Vec::with_capacity(values.len().saturating_mul(bindings.len().max(1)));
     if bindings.is_empty() {
         for (state, value) in product.states.iter().zip(values) {
+            budget.poll()?;
             let ExtRational::Finite(value) = value else {
                 continue;
             };
@@ -537,6 +538,7 @@ pub(super) fn values(
         let mut root_positions = BTreeMap::<u32, usize>::new();
         let mut roots_by_binding = vec![Vec::new(); bindings.len()];
         for (ordinal, _, initial) in &product.initial {
+            budget.poll()?;
             // `explore` emits roots in initial-state then binding order. The
             // ordinal is retained in `product.initial` independently of the
             // ModelInstance representation used by the evaluator/checker.
@@ -548,9 +550,11 @@ pub(super) fn values(
             }
         }
         for (binding_index, binding) in bindings.iter().enumerate() {
+            budget.poll()?;
             let mut reached = BTreeSet::new();
             let mut pending = VecDeque::new();
             for initial in &roots_by_binding[binding_index] {
+                budget.poll()?;
                 if reached.insert(initial.index()) {
                     pending.push_back(*initial);
                 }
@@ -565,6 +569,7 @@ pub(super) fn values(
                 }
             }
             for (index, (state, value)) in product.states.iter().zip(values).enumerate() {
+                budget.poll()?;
                 if !reached.contains(&index) {
                     continue;
                 }
@@ -611,6 +616,7 @@ pub(super) fn positive_infinity_values(
     let mut keys = Vec::new();
     if bindings.is_empty() {
         for (state, value) in product.states.iter().zip(values) {
+            budget.poll()?;
             if matches!(value, ExtRational::PlusInfinity) {
                 keys.push(budget.key(None, &state.model)?);
             }
@@ -619,6 +625,7 @@ pub(super) fn positive_infinity_values(
         let mut root_positions = BTreeMap::<u32, usize>::new();
         let mut roots_by_binding = vec![Vec::new(); bindings.len()];
         for (ordinal, _, initial) in &product.initial {
+            budget.poll()?;
             let position = root_positions.entry(*ordinal).or_default();
             let binding_index = *position;
             *position += 1;
@@ -627,9 +634,11 @@ pub(super) fn positive_infinity_values(
             }
         }
         for (binding_index, binding) in bindings.iter().enumerate() {
+            budget.poll()?;
             let mut reached = BTreeSet::new();
             let mut pending = VecDeque::new();
             for initial in &roots_by_binding[binding_index] {
+                budget.poll()?;
                 if reached.insert(initial.index()) {
                     pending.push_back(*initial);
                 }
@@ -644,6 +653,7 @@ pub(super) fn positive_infinity_values(
                 }
             }
             for (index, (state, value)) in product.states.iter().zip(values).enumerate() {
+                budget.poll()?;
                 if reached.contains(&index) && matches!(value, ExtRational::PlusInfinity) {
                     keys.push(budget.key(Some(&binding.reference), &state.model)?);
                 }
@@ -788,12 +798,17 @@ pub(super) fn ranks_where(
         if !included(state) {
             continue;
         }
-        if committed[state.index()]
-            || product
-                .decided
-                .iter()
-                .any(|(terminal, _)| *terminal == state)
-        {
+        let mut decided = committed[state.index()];
+        if !decided {
+            for (terminal, _) in &product.decided {
+                candidate.poll()?;
+                if *terminal == state {
+                    decided = true;
+                    break;
+                }
+            }
+        }
+        if decided {
             rank[state.index()] = Some(0);
             queue.push_back(state.index());
             continue;
