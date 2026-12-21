@@ -115,15 +115,13 @@ impl Geometry {
         let mut resets = Vec::new();
         for (global, place) in timed.places().iter().enumerate() {
             admission.poll().map_err(|_| admission.denied())?;
-            let is_live = {
-                let item = admission.item();
-                timed.live_with_budget(
-                    place,
-                    step.post(),
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    &item.ctx(),
-                )
-            };
+            let item = admission.item();
+            let is_live = timed.live_with_budget(
+                place,
+                step.post(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &item.ctx(),
+            );
             if !is_live.map_err(|error| admission.refusal(error))? {
                 continue;
             }
@@ -138,12 +136,8 @@ impl Geometry {
                 .map_or(global, |(_, from)| *from);
             origins.push(self.live.iter().position(|source| *source == old));
             if let Some((_, value)) = step.resets().iter().rev().find(|(at, _)| *at == global) {
-                let value = {
-                    let item = admission.item();
-                    super::super::units(item, value, scale)
-                }
-                .map_err(document_fail)?;
-                let Some(value) = value else {
+                let Some(value) = super::super::units(item, value, scale).map_err(document_fail)?
+                else {
                     return Err(ProbabilityDocumentError::ObjectiveMismatch);
                 };
                 resets.push((target, value));

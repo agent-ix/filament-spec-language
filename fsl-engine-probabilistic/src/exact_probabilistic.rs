@@ -92,11 +92,11 @@ pub struct TimedRoots {
 
 /// Original resource limits and the item's execution for exact probability
 /// work; the item carries the cancellation token, bounds and storage.
-pub struct ExactProbabilityControls<'limits, 'borrow, 'ctx> {
+pub struct ExactProbabilityControls<'limits, 'item> {
     /// The caller's original resource limits.
     pub limits: &'limits ExactProbLimits,
     /// The item-wide bounded execution.
-    pub item: &'borrow mut ItemExec<'ctx>,
+    pub item: &'item ItemExec<'item>,
 }
 
 /// Build a digital timed product from activation roots already discovered by
@@ -104,18 +104,15 @@ pub struct ExactProbabilityControls<'limits, 'borrow, 'ctx> {
 /// timed view so the activation-prefix traversal and each inner window product
 /// share the same package admission and model expansion.
 #[doc(hidden)]
-pub fn build_digital_from_timed_roots<'borrow, 'ctx, N: route::ProbabilityOperations>(
+pub fn build_digital_from_timed_roots<N: route::ProbabilityOperations>(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: fsl_eval::simulation::model::TimedSystem<'_, '_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
-    controls: ExactProbabilityControls<'_, 'borrow, 'ctx>,
+    controls: ExactProbabilityControls<'_, '_>,
     decided: Option<bool>,
     roots: TimedRoots,
     operations: N,
-) -> Result<ProbBuild, ProductRefusal>
-where
-    N: 'borrow,
-{
+) -> Result<ProbBuild, ProductRefusal> {
     digital::build_with_starts(
         system,
         timed,
@@ -134,18 +131,15 @@ where
 /// Explore a workload product only until each on-each activation, retaining
 /// the exact timed state and product key of every first activation root.
 #[doc(hidden)]
-pub fn build_activation_frontier<'borrow, 'ctx, N: route::ProbabilityOperations>(
+pub fn build_activation_frontier<N: route::ProbabilityOperations>(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: fsl_eval::simulation::model::TimedSystem<'_, '_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
-    controls: ExactProbabilityControls<'_, 'borrow, 'ctx>,
+    controls: ExactProbabilityControls<'_, '_>,
     starts: Vec<fsl_eval::simulation::model::TimedState>,
     binding: (ModelInstance, filament_exact::ObjectReference),
     operations: N,
-) -> Result<ProbBuild, ProductRefusal>
-where
-    N: 'borrow,
-{
+) -> Result<ProbBuild, ProductRefusal> {
     digital::build_with_starts(
         system,
         timed,
@@ -258,7 +252,6 @@ pub use build::BudgetedProductError;
 #[doc(hidden)]
 pub use build::{
     admit_in_scope, automaton_refusal, build_retaining_monitor_in_scope,
-    build_retaining_monitor_with_admission,
     build_retaining_monitor_routed, build_retaining_monitor_with_budget_in_scope,
 };
 #[cfg(feature = "test-support")]

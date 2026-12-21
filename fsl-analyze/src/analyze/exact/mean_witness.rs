@@ -9,16 +9,13 @@ use ix_trace_rs::implements;
 
 #[implements("FR-201-AC-81", "FR-201-AC-82", "FR-202-AC-3", "FR-204-AC-22")]
 #[implements("FR-1042-AC-11")]
-pub(super) fn refute<'borrow, 'ctx>(
+pub(super) fn refute<'exec>(
     product: &ProbProduct,
     targets: &[bool],
     request: &chain_search::Refutation<'_, '_, '_>,
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
-    exec: &'borrow mut ItemExec<'ctx>,
-) -> Option<EngineReport>
-where
-    'ctx: 'borrow,
-{
+    exec: &'exec ItemExec<'exec>,
+) -> Option<EngineReport> {
     let ProbForm::MeanTime {
         bound: Bound::AtMost(threshold),
         ..
@@ -37,10 +34,10 @@ where
             .len()
             .saturating_mul(std::mem::size_of::<Option<SchedulerChoice>>()),
     ) {
-        return Some(document_failure(error, request.subject, cx.exec));
+        return Some(document_failure(error, request.subject, exec));
     }
     let mut policy = Vec::with_capacity(product.states.len());
-    let zero = match arithmetic::from_integer(cx.exec, &0_i64.into()) {
+    let zero = match arithmetic::from_integer(exec, &0_i64.into()) {
         Ok(zero) => zero,
         Err(crate::exact_probabilistic::Fail::Stopped(record)) => return Some(stopped(&record)),
         Err(crate::exact_probabilistic::Fail::Kernel(_)) => return Some(broken()),
@@ -50,7 +47,7 @@ where
             return Some(stopped(&record));
         }
         if let Err(error) = cx.tick() {
-            return Some(document_failure(error, request.subject, cx.exec));
+            return Some(document_failure(error, request.subject, exec));
         }
         let edges = product.outgoing(state);
         let choices = match crate::exact_probabilistic::choices_at(product, state, exec) {
@@ -80,7 +77,7 @@ where
                 if !relevant_delay && !relevant_goal {
                     continue;
                 }
-                let positive = match arithmetic::compare(cx.exec, &edge.probability, &zero) {
+                let positive = match arithmetic::compare(exec, &edge.probability, &zero) {
                     Ok(ordering) => ordering == std::cmp::Ordering::Greater,
                     Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
                         return Some(stopped(&record))
@@ -93,12 +90,12 @@ where
             if self_delay && goal_observation {
                 let observe = action(&ProductAction::IdleObserve)?;
                 if let Err(error) = cx.charge(2 * std::mem::size_of::<(ActionChoice, Rational)>()) {
-                    return Some(document_failure(error, request.subject, cx.exec));
+                    return Some(document_failure(error, request.subject, exec));
                 }
                 SchedulerChoice::Randomized(vec![
                     (
                         delay,
-                        match cx.exec.small(3, 4) {
+                        match exec.small(3, 4) {
                             Ok(value) => value,
                             Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
                                 return Some(stopped(&record))
@@ -110,7 +107,7 @@ where
                     ),
                     (
                         observe,
-                        match cx.exec.small(1, 4) {
+                        match exec.small(1, 4) {
                             Ok(value) => value,
                             Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
                                 return Some(stopped(&record))
@@ -139,7 +136,7 @@ where
                 ),
             )
         }) {
-            return Some(document_failure(error, request.subject, cx.exec));
+            return Some(document_failure(error, request.subject, exec));
         }
     }
     for edge in &product.edges {
@@ -153,11 +150,11 @@ where
                 ),
             )
         }) {
-            return Some(document_failure(error, request.subject, cx.exec));
+            return Some(document_failure(error, request.subject, exec));
         }
     }
     let chain =
-        match crate::exact_probabilistic::induced_fair_randomized_chain(product, &policy, cx.exec) {
+        match crate::exact_probabilistic::induced_fair_randomized_chain(product, &policy, exec) {
             Ok(chain) => chain,
             Err(crate::exact_probabilistic::FairProductError::Product(
                 UnboundedError::Stopped(record),
@@ -170,7 +167,7 @@ where
         crate::exact_probabilistic::ELAPSED_REWARD,
         UnboundedObjective::Min,
         request.limits,
-        cx.exec,
+        exec,
     ) {
         Ok(solved) => solved,
         Err(error) => {
@@ -178,14 +175,14 @@ where
                 error,
                 request.limits,
                 request.subject,
-                cx.exec,
+                exec,
             ));
         }
     };
     let ExtRational::Finite(value) = solved.values.get(start.index())? else {
         return None;
     };
-    match arithmetic::compare(cx.exec, value, threshold) {
+    match arithmetic::compare(exec, value, threshold) {
         Ok(std::cmp::Ordering::Greater) => {}
         Ok(_) => return None,
         Err(crate::exact_probabilistic::Fail::Stopped(record)) => return Some(stopped(&record)),
@@ -193,7 +190,7 @@ where
     }
     let included = mean_time_reachable_before_target(&chain, targets)?;
     let rank_policy = vec![Some(0); chain.states.len()];
-    let mut ranking = mean_time_ranking(&chain, targets, &included, &rank_policy, cx.exec)?;
+    let mut ranking = mean_time_ranking(&chain, targets, &included, &rank_policy, exec)?;
     let mut certificate = match certificate_of(
         &chain,
         request.binding,
@@ -203,10 +200,10 @@ where
             storage_bytes: request.document_limits.storage_bytes,
         },
         request.cancel,
-        cx.exec,
+        exec,
     ) {
         Ok(certificate) => certificate,
-        Err(error) => return Some(document_failure(error, request.subject, cx.exec)),
+        Err(error) => return Some(document_failure(error, request.subject, exec)),
     };
     let named = chain
         .states
@@ -224,14 +221,14 @@ where
         *start,
         &vec![false; targets.len()],
         request.limits,
-        cx.exec,
+        exec,
     ) {
         Ok(entries) => entries,
         Err(crate::exact_probabilistic::WitnessError::Limit { limit, value }) => {
             return Some(settled(
                 ExactProbBuildIssue::Limit { limit, value },
                 request.subject,
-                cx.exec,
+                exec,
             ))
         }
         Err(crate::exact_probabilistic::WitnessError::Stopped(record)) => {
@@ -289,9 +286,9 @@ where
                         .unwrap_or(usize::MAX),
                     );
                     if let Err(error) = cx.charge(copy_bytes) {
-                        return Some(document_failure(error, request.subject, cx.exec));
+                        return Some(document_failure(error, request.subject, exec));
                     }
-                    let weight = match arithmetic::owned_copy(cx.exec, &weight) {
+                    let weight = match arithmetic::owned_copy(exec, &weight) {
                         Ok(weight) => weight,
                         Err(failure) => {
                             let error = match failure {
@@ -302,7 +299,7 @@ where
                                     ProbabilityDocumentError::Kernel(stop)
                                 }
                             };
-                            return Some(document_failure(error, request.subject, cx.exec));
+                            return Some(document_failure(error, request.subject, exec));
                         }
                     };
                     copied.push((action, weight));
@@ -322,7 +319,7 @@ where
         .collect::<Result<Vec<_>, _>>();
     let policy = match policy {
         Ok(policy) => policy,
-        Err(error) => return Some(document_failure(error, request.subject, cx.exec)),
+        Err(error) => return Some(document_failure(error, request.subject, exec)),
     };
     let document = ProbabilityCertificateDocument {
         cyclic_dtmc: false,
@@ -340,10 +337,10 @@ where
                 request.timed,
                 request.claim,
                 false,
-                cx.exec,
+                exec,
             ) {
                 Ok(scale) => scale,
-                Err(refusal) => return Some(build_refusal(refusal, request.subject, cx.exec)),
+                Err(refusal) => return Some(build_refusal(refusal, request.subject, exec)),
             },
             form: TimedProbabilityForm::ExpectedElapsed,
             chain: None,
@@ -373,9 +370,9 @@ where
     });
     let subsystem = match subsystem {
         Ok(subsystem) => subsystem,
-        Err(error) => return Some(document_failure(error, request.subject, cx.exec)),
+        Err(error) => return Some(document_failure(error, request.subject, exec)),
     };
-    let initials = match request.system.try_initial(cx.exec.ctx_mut()) {
+    let initials = match request.system.try_initial(&mut exec.ctx_mut()) {
         Ok(initials) => initials,
         Err(stop) => {
             return Some(EngineReport::Refused(
@@ -416,7 +413,7 @@ where
         request.limits,
         request.subject,
         request.cancel,
-        cx.exec,
+        exec,
     ))
 }
 

@@ -39,7 +39,7 @@ fn is_deadline(error: &ProbabilityDocumentError) -> bool {
     }
 }
 
-type ScenarioAdmission<'a, O> = <O as ProbabilityOperations>::Admission<'a, 'static>;
+type ScenarioAdmission<'a, O> = <O as ProbabilityOperations>::Admission<'a>;
 
 pub(super) fn run_scenario<'model, S: Scenario<'model>>(name: &str, scenario: &mut S) -> bool {
     match name {

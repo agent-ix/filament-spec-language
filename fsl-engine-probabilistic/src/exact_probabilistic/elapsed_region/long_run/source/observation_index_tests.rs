@@ -11,7 +11,7 @@ use crate::exact_probabilistic::route::ProbabilityOperations;
 use filament_exact::{Cancel, CancelCause};
 use ix_trace_rs::trace;
 
-type Admission<'a, O> = <O as ProbabilityOperations>::Admission<'a, 'static>;
+type Admission<'a, O> = <O as ProbabilityOperations>::Admission<'a>;
 type NativeKey<A> =
     fn(&Position, &mut A) -> Result<ProbabilityProductKey, ProbabilityDocumentError>;
 

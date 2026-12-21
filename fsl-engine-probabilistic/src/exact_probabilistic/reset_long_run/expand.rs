@@ -103,31 +103,26 @@ pub fn expanded_shape(source: &Source) -> Option<(usize, usize)> {
 /// independently derived places/control; it never reconstructs the graph.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-196-AC-25", "FR-204-AC-41", "FR-204-AC-44")]
-pub fn expand<'ctx, Funding: crate::exact_probabilistic::route::ProbabilityFundingCore<'ctx>>(
+pub fn expand<'i>(
     source: &Source,
     held: &[bool],
     binding: Option<ModelInstance>,
-    make_key: &mut dyn FnMut(
-        usize,
-        Stage<'_>,
-        &mut Funding,
-    ) -> BuildResult<ProbabilityProductKey>,
+    make_key: &mut dyn FnMut(usize, Stage<'_>) -> BuildResult<ProbabilityProductKey>,
     limits: &ExactProbLimits,
-    funding: &mut Funding,
+    item: &'i crate::exact_probabilistic::item::ItemExec<'i>,
 ) -> BuildResult<Expanded> {
     if held.len() != source.states.len() {
         // every actual position needs one held truth.
         return Err(BuildError::OutsideStage);
     }
-    let mut budget: Admission<'_, 'ctx, Funding> = Admission {
+    let mut budget = Admission {
         limits,
-        funding,
+        item,
         retained: 0,
-        context: std::marker::PhantomData,
     };
-    let zero = budget.item().zero()?;
-    let one = budget.item().one()?;
-    let no_rewards = budget.item().boxed(Vec::new())?;
+    let zero = item.zero()?;
+    let one = item.one()?;
+    let no_rewards = item.boxed(Vec::new())?;
     let mut product = ProbProduct {
         states: Vec::new(),
         kind: ProductKind::Mdp,
@@ -144,7 +139,6 @@ pub fn expand<'ctx, Funding: crate::exact_probabilistic::route::ProbabilityFundi
             Stage::Reset {
                 held: held[source_id],
             },
-            budget.funding,
         )?;
         let id = admit(
             &mut product,
@@ -199,7 +193,6 @@ pub fn expand<'ctx, Funding: crate::exact_probabilistic::route::ProbabilityFundi
                         choice,
                         side,
                     },
-                    budget.funding,
                 )?;
                 let boundary = admit(
                     &mut product,
@@ -249,7 +242,6 @@ pub fn expand<'ctx, Funding: crate::exact_probabilistic::route::ProbabilityFundi
                             side,
                             draw,
                         },
-                        budget.funding,
                     )?;
                     let pending = admit(
                         &mut product,
@@ -307,7 +299,6 @@ pub fn expand<'ctx, Funding: crate::exact_probabilistic::route::ProbabilityFundi
                     source: &root_key,
                     delay,
                 },
-                budget.funding,
             )?;
             let lock = admit(
                 &mut product,
@@ -353,16 +344,13 @@ fn wire_key(key: &ProbKey) -> BuildResult<&ProbabilityProductKey> {
 }
 
 #[implements("FR-204-AC-45")]
-fn admit<'borrow, 'ctx, Funding>(
+fn admit(
     product: &mut ProbProduct,
     key: ProbabilityProductKey,
     binding: Option<ModelInstance>,
     held: bool,
-    budget: &mut Admission<'borrow, 'ctx, Funding>,
-) -> BuildResult<ProbStateId>
-where
-    Funding: crate::exact_probabilistic::route::ProbabilityFundingCore<'ctx>,
-{
+    budget: &mut Admission<'_, '_>,
+) -> BuildResult<ProbStateId> {
     let count = u64::try_from(product.states.len())
         .unwrap_or(u64::MAX)
         .saturating_add(1);
@@ -405,16 +393,13 @@ struct EdgeLabel {
 }
 
 #[implements("FR-204-AC-45")]
-fn edge<'borrow, 'ctx, Funding>(
+fn edge(
     product: &mut ProbProduct,
     ends: EdgeEnds,
     choice: ProductAction,
     label: EdgeLabel,
-    budget: &mut Admission<'borrow, 'ctx, Funding>,
-) -> BuildResult<()>
-where
-    Funding: crate::exact_probabilistic::route::ProbabilityFundingCore<'ctx>,
-{
+    budget: &mut Admission<'_, '_>,
+) -> BuildResult<()> {
     let EdgeEnds { from, to } = ends;
     let EdgeLabel {
         probability,

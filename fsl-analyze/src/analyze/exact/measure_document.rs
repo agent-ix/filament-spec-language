@@ -27,8 +27,9 @@ use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, ObjectReference, Rational};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::probabilistic::key::{MeasureProductKey, RewardKey};
+use fsl_eval::probabilistic::ProbabilisticKeyBudget as _;
 use fsl_eval::probabilistic::{Accumulator, MeasureComparison, MeasurePayoff, MonitorState};
-use fsl_eval::simulation::model::ModelSystem;
+use fsl_eval::simulation::model::{ModelSystem, ProbabilisticKeyBudgetAdapter};
 use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
@@ -63,13 +64,13 @@ test_support_public!(pub(super),
 /// form does not have; the reward's or fairness records' refusal; the
 /// ceilings; or the cancellation cause.
 #[implements("FR-203-AC-29")]
-fn measure_objective<'borrow, 'ctx>(
+fn measure_objective<'a>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     payoff: MeasurePayoffKind,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &'borrow mut ItemExec<'ctx>,
+    exec: &'a ItemExec<'a>,
     storage: &mut u64,
 ) -> Result<MeasureSelection, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
@@ -312,7 +313,7 @@ test_support_public!(pub(super),
 /// cancellation cause.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-196-AC-6", "FR-196-AC-9")]
-fn measure_product_key<'borrow, 'ctx>(
+fn measure_product_key<'a>(
     binding: Option<&ObjectReference>,
     raw: &[u8],
     control: MonitorState,
@@ -320,11 +321,13 @@ fn measure_product_key<'borrow, 'ctx>(
     pending: Option<&[u8]>,
     reward: Option<&ProbabilityRewardObjective>,
     limits: ProbabilityDocumentLimits,
-    exec: &'borrow mut ItemExec<'ctx>,
+    exec: &'a ItemExec<'a>,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
     let cancel = exec.cancel();
     poll(cancel)?;
+    let context = exec.ctx();
     let mut admission = NativeProbabilityAdmission::new(exec);
+    let mut key_budget_adapter = ProbabilisticKeyBudgetAdapter::new(&context);
     let result = {
         let budget = RefCell::new(&mut admission);
         let identity = IdentityLimits {
@@ -338,6 +341,7 @@ fn measure_product_key<'borrow, 'ctx>(
             let pending = pending
                 .map(|bytes| parse(bytes, identity, &budget))
                 .transpose()?;
+            let key_budget = RefCell::new(&mut key_budget_adapter);
             let key = MeasureProductKey {
                 binding,
                 model: model.root(),
@@ -349,7 +353,7 @@ fn measure_product_key<'borrow, 'ctx>(
                     name: &reward.name,
                     unit: reward.unit.as_ref(),
                 }),
-                budget: &budget,
+                budget: &key_budget,
                 max_bytes: identity.input_bytes,
             };
             key.validate()
@@ -359,20 +363,18 @@ fn measure_product_key<'borrow, 'ctx>(
     };
     // An integer the key writer could not render under the route's bounds
     // reaches the encoder as a denied reservation; its stop is the refusal.
-    let key_stop = fsl_eval::probabilistic::ProbabilisticKeyBudget::take_stop(&mut admission);
+    let key_stop = key_budget_adapter.take_stop();
     result.map_err(|error| match key_stop {
-        Some(stop) => admission.stop_error(stop),
+        Some(stop) => super::candidate::stop_error(&context, stop),
         None => error,
     })
 }
 );
 
 /// A reservation charged to the item's shared admission.
-struct Charged<'a, 'b, 'c, 'd, 'e>(
-    &'a RefCell<&'b mut NativeProbabilityAdmission<'c, 'd, 'e>>,
-);
+struct Charged<'a, 'b, 'c, 'd>(&'a RefCell<&'b mut NativeProbabilityAdmission<'c, 'd>>);
 
-impl Reservation for Charged<'_, '_, '_, '_, '_> {
+impl Reservation for Charged<'_, '_, '_, '_> {
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
         self.0
             .borrow_mut()
@@ -384,7 +386,7 @@ impl Reservation for Charged<'_, '_, '_, '_, '_> {
 fn parse(
     bytes: &[u8],
     identity: IdentityLimits,
-    budget: &RefCell<&mut NativeProbabilityAdmission<'_, '_, '_>>,
+    budget: &RefCell<&mut NativeProbabilityAdmission<'_, '_>>,
 ) -> Result<filament_canonical::Document, ProbabilityDocumentError> {
     filament_canonical::read_with_reservation(bytes, identity.input_bytes, &mut Charged(budget))
         .map_err(|error| match error {
@@ -406,7 +408,7 @@ fn parse(
 fn encode(
     value: &impl filament_canonical::Encode,
     identity: IdentityLimits,
-    budget: &RefCell<&mut NativeProbabilityAdmission<'_, '_, '_>>,
+    budget: &RefCell<&mut NativeProbabilityAdmission<'_, '_>>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     super::keys::encode_charged(value, identity.input_bytes, &mut Charged(budget)).map_err(
         |error| match error {
@@ -473,7 +475,7 @@ fn ranking(
 /// key or control.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-203-AC-29")]
-pub(super) fn measure_document<'borrow, 'ctx>(
+pub(super) fn measure_document<'a>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
@@ -482,7 +484,7 @@ pub(super) fn measure_document<'borrow, 'ctx>(
     payoff: MeasurePayoffKind,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &'borrow mut ItemExec<'ctx>,
+    exec: &'a ItemExec<'a>,
 ) -> Result<MeasureProbabilityDocument, ProbabilityDocumentError> {
     let mut storage = 0;
     let selected = measure_objective(system, claim, payoff, limits, cancel, exec, &mut storage)?;
@@ -513,13 +515,13 @@ pub(super) fn measure_document<'borrow, 'ctx>(
 /// `MalformedMember("mode")` for a claim that is not a quantile, or as
 /// [`measure_objective`].
 #[implements("FR-203-AC-29")]
-pub(super) fn vacuous_measure_document<'borrow, 'ctx>(
+pub(super) fn vacuous_measure_document<'a>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &'borrow mut ItemExec<'ctx>,
+    exec: &'a ItemExec<'a>,
 ) -> Result<MeasureProbabilityDocument, ProbabilityDocumentError> {
     if !matches!(claim.form(), ProbForm::Quantile { .. }) {
         return Err(ProbabilityDocumentError::MalformedMember("mode"));
