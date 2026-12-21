@@ -1327,11 +1327,12 @@ pub enum ClauseReadError {
 /// A kernel stop met while reading `member`: a bound, the deadline, a
 /// cancellation or a storage limit stops the read and is never a refusal of
 /// the document; only a semantic refusal is the document's own.
+#[implements("FR-286-AC-5")]
 fn read_stop(exec: &Exec, member: &str, stop: Stop) -> ClauseReadError {
     match stop {
         Stop::Semantic(_) => invalid(member, "is not a value of its kind").into(),
         stop => match exec.stop_record(stop) {
-        Ok(record) => ClauseReadError::Stopped(record),
+            Ok(record) => ClauseReadError::Stopped(record),
             Err(fsl_foundation::stop_record::NotAStop(stop)) => {
                 ClauseReadError::KernelStop(stop)
             }
