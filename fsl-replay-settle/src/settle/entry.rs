@@ -2119,14 +2119,13 @@ mod byte_certification_tests {
                 Some(Certification::Certified)
             );
             let source = if shared {
-                let owner =
-                    fsl_replay_base::proof_result::read_proof_cap_fixtures::owner(65_536);
+                let owner = filament_exact::StorageBudget::new(
+                    filament_exact::StorageClass::Retained,
+                    65_536,
+                );
                 let (record, source) = entry
                     .record
-                    .try_share_value(
-                        fsl_replay_base::test_support::fixture_bounds(),
-                        &owner,
-                    )
+                    .try_share_value(fsl_replay_base::test_support::fixture_bounds(), &owner)
                     .expect("share proof");
                 entry.record = record;
                 Some(source)
@@ -2152,7 +2151,10 @@ mod byte_certification_tests {
                 let TerminalValue::ProofView(view) = read.record.value() else {
                     panic!("the shared source must remain a retained proof view");
                 };
-                assert!(std::ptr::eq(view.original_value(), source.as_ref()));
+                assert!(std::ptr::eq(
+                    view.original_value(),
+                    source.as_ref().as_ref()
+                ));
                 assert!(std::ptr::eq(
                     basis,
                     source.proof_view().expect("original proof").0

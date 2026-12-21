@@ -418,7 +418,10 @@ pub(crate) fn protocol_metadata(
     key: fsl_replay_base::proof_result::SharedOutput<
         fsl_replay_base::proof_result::protocol_key::ProtocolAnalysisKey,
     >,
-    root: Option<(filament_semantic_value::value_path::RuntimeValuePath, filament_exact::StorageLease)>,
+    root: Option<(
+        filament_semantic_value::value_path::RuntimeValuePath,
+        filament_exact::StorageLease,
+    )>,
 ) -> TerminalRecord {
     record.write_settlement(Authority(()), SettlementWrite::ProtocolMetadata(key, root));
     record
@@ -510,10 +513,8 @@ mod tests {
     #[trace("TC-773", "FR-289-AC-3")]
     #[test]
     fn settled_record_refuses_a_shared_refuted_value() {
-        let storage = filament_exact::StorageBudget::new(
-            filament_exact::StorageClass::Retained,
-            1024,
-        );
+        let storage =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Retained, 1024);
         let lease = fsl_replay_base::proof_result::RetainedOutput::<TerminalValue>::reserve(
             fsl_replay_base::test_support::fixture_bounds(),
             &storage,

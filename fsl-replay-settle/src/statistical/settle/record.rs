@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Read-only native statistical settlements and funded retention.
 
-use filament_semantic_value::catalog::{CatalogCode, Category};
 #[cfg(any(test, feature = "test-support"))]
 use filament_exact::{Bounds, Stop, StorageBudget};
+use filament_semantic_value::catalog::{CatalogCode, Category};
 use fsl_replay_base::proof_result::TerminalValue;
 use fsl_replay_base::statistical::Decision;
 use ix_trace_rs::implements;

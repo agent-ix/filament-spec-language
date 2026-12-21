@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Box and native-source custody at the hyper terminal retention boundary.
 
-use fsl_replay_base::proof_result::*;
-use crate::TerminalRecord;
-use fsl_replay_base::model_check::hyper_outcome::BoundCovers;
 use crate::model_check::hyper_settle::{LimitOrigin, UsedLimit};
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use crate::model_check::settle::{Execution, ResultLabel, Truth, EXPLICIT_STATE};
 use crate::settle::settlement::{HyperTerminalRetentionError, TerminalRecordSettlement};
+use crate::TerminalRecord;
+use filament_exact::{Stop, StorageBudget, StorageClass};
 use fsl_foundation::{BackendId, RequestIndex};
-use filament_exact::{StorageBudget, StorageClass, Stop};
+use fsl_replay_base::model_check::hyper_outcome::BoundCovers;
+use fsl_replay_base::proof_result::*;
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use ix_trace_rs::trace;
 use std::sync::Arc;
 
@@ -105,7 +105,14 @@ fn hyper_retaining_denial_restores_original_box_value_and_metadata() {
         panic!("original native value, not a substitute")
     };
     assert_eq!(predicate.as_ptr(), buffer);
-    assert!(matches!(failure, Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit { class: StorageClass::Retained, bound: 0, .. })));
+    assert!(matches!(
+        failure,
+        Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit {
+            class: StorageClass::Retained,
+            bound: 0,
+            ..
+        })
+    ));
     assert_metadata(&original);
 }
 
@@ -166,7 +173,18 @@ fn hyper_retaining_preserves_box_and_one_source_with_same_owner_reuse() {
 #[test]
 #[trace("FSpec-FR-331-AC-87")]
 fn hyper_retaining_rejects_raw_and_shared_refutation_before_retention() {
-    let shared = TerminalValue::Shared(Arc::new(TerminalValue::Refuted));
+    let source_storage = StorageBudget::new(StorageClass::Retained, 65_536);
+    let source_lease = fsl_replay_base::proof_result::RetainedOutput::<TerminalValue>::reserve(
+        fsl_replay_base::test_support::fixture_bounds(),
+        &source_storage,
+    )
+    .unwrap();
+    let shared = TerminalValue::Shared(
+        fsl_replay_base::proof_result::RetainedOutput::from_reserved(
+            TerminalValue::Refuted,
+            source_lease,
+        ),
+    );
     for value in [TerminalValue::Refuted, shared] {
         let original = report(value);
         let identity = original.as_ref() as *const crate::model_check::hyper_settle::HyperRecord;

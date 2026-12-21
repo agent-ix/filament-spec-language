@@ -11,7 +11,7 @@
 use crate::model_check::refinement_settle::undetermined_cause;
 use filament_exact::Cancel;
 use fsl_eval::context::EvalContext;
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
+use fsl_foundation::budget::OutputAdmission;
 use fsl_replay_base::limits::CertificateCheckLimits;
 use fsl_replay_base::model_check::counterexample::{CounterexampleKind, TemporalCounterexample};
 use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
@@ -1273,12 +1273,8 @@ mod tests {
     #[trace("FR-235-AC-2")]
     fn an_unsupported_certificate_refusal_is_a_failure_without_evidence() {
         let context = eval(1024);
-        let record = certified::<()>(
-            Err(ZoneCertificateRefusal::UnsupportedItem),
-            None,
-            &context,
-        )
-        .expect("the private refusal map needs no retained witness");
+        let record = certified::<()>(Err(ZoneCertificateRefusal::UnsupportedItem), None, &context)
+            .expect("the private refusal map needs no retained witness");
         assert!(matches!(
             record.value().native_value(),
             TerminalValue::Failed
@@ -1300,8 +1296,7 @@ mod tests {
                 rule: CertificateRule::BadState,
                 at,
             });
-            let record =
-                certified::<()>(Ok(verdict), None, &context).expect("retained rejection");
+            let record = certified::<()>(Ok(verdict), None, &context).expect("retained rejection");
             let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
                 record.value.native_value()
             else {
@@ -1420,6 +1415,13 @@ mod tests {
         };
         assert!(std::ptr::eq(key.as_bytes().as_ptr(), original_bytes));
         assert_eq!(key.as_bytes(), b"{\"state\":7}");
-        assert!(matches!(failure, filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit { class: filament_exact::StorageClass::Builder, bound: 0, .. })));
+        assert!(matches!(
+            failure,
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit {
+                class: filament_exact::StorageClass::Builder,
+                bound: 0,
+                ..
+            })
+        ));
     }
 }

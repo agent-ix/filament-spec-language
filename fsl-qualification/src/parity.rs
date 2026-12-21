@@ -471,7 +471,7 @@ struct ParityFunction {
     arguments: Vec<Vec<Value>>,
 }
 
-struct ParityClause<'a> {
+struct ParityClause {
     name: String,
     observations: Arc<AdmittedObservations>,
 }
@@ -492,17 +492,17 @@ impl UnitPackage {
     }
 }
 
-struct ParityUnit<'a> {
+struct ParityUnit {
     id: String,
     source: Vec<u8>,
     source_files: Vec<SourceFile>,
     package: UnitPackage,
     environment: ObjectEnvironment,
     functions: Vec<ParityFunction>,
-    clauses: Vec<ParityClause<'a>>,
+    clauses: Vec<ParityClause>,
 }
 
-impl ParityUnit<'_> {
+impl ParityUnit {
     fn finding_unit(&self) -> FindingUnit {
         FindingUnit {
             id: self.id.clone(),
@@ -796,7 +796,7 @@ fn record_draw_finding(
 /// for every backend, and none is compared.
 fn record_unprepared_unit(
     reports: &mut [BackendReport],
-    unit: &ParityUnit<'_>,
+    unit: &ParityUnit,
     seed: u64,
     max_reported: usize,
     kind: &FindingKind,
@@ -827,7 +827,7 @@ fn record_unprepared_unit(
         }
     }
     for clause in &unit.clauses {
-        let source_arguments = clause_arguments(clause.observations, bounds, storage)
+        let source_arguments = clause_arguments(&clause.observations, bounds, storage)
             .map_err(ParityRefusal::Stopped)?;
         for report in reports.iter_mut() {
             record_finding(
@@ -864,7 +864,7 @@ fn record_unprepared_unit(
 fn compare_unit(
     reference: &dyn SuppliedBackend,
     backends: &[BackendEntry<'_>],
-    unit: &ParityUnit<'_>,
+    unit: &ParityUnit,
     seed: u64,
     limits: &ParityLimits,
     cancel: &Cancel,
@@ -969,7 +969,7 @@ fn compare_unit(
         let expected = evaluate_clause(
             reference_prepared.as_ref(),
             &name,
-            clause.observations,
+            &clause.observations,
             limits.value_limits,
             cancel,
         );
@@ -1006,7 +1006,7 @@ fn compare_unit(
                     }
                     None => match first_clause {
                         Some(clause) => clause_arguments(
-                            clause.observations,
+                            &clause.observations,
                             coverage_ctx.bounds(),
                             coverage_ctx.builder(),
                         )
@@ -1107,7 +1107,7 @@ fn compare_unit(
                 continue;
             };
             let clause_arguments = clause_arguments(
-                clause.observations,
+                &clause.observations,
                 coverage_ctx.bounds(),
                 coverage_ctx.builder(),
             )
@@ -1142,7 +1142,7 @@ fn compare_unit(
             let expected = evaluate_clause(
                 reference_prepared.as_ref(),
                 &name,
-                clause.observations,
+                &clause.observations,
                 limits.value_limits,
                 cancel,
             );
@@ -1152,7 +1152,7 @@ fn compare_unit(
             let first = evaluate_clause(
                 prepared.as_ref(),
                 &name,
-                clause.observations,
+                &clause.observations,
                 limits.value_limits,
                 cancel,
             );
@@ -1162,7 +1162,7 @@ fn compare_unit(
             let second = evaluate_clause(
                 prepared.as_ref(),
                 &name,
-                clause.observations,
+                &clause.observations,
                 limits.value_limits,
                 cancel,
             );
@@ -1231,7 +1231,7 @@ fn qualified_name(
 }
 
 fn selected_entries(
-    unit: &ParityUnit<'_>,
+    unit: &ParityUnit,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Vec<EntrySelection>, Stop> {
@@ -1254,11 +1254,11 @@ fn selected_entries(
     Ok(selections)
 }
 
-struct FunctionComparison<'a, 'unit> {
+struct FunctionComparison<'a> {
     reference_prepared: &'a dyn PreparedEntries,
     prepared: &'a dyn PreparedEntries,
     choice: &'a ExecutionBackendChoice,
-    unit: &'a ParityUnit<'unit>,
+    unit: &'a ParityUnit,
     seed: u64,
     limits: &'a ParityLimits,
     cancel: &'a Cancel,
@@ -1280,7 +1280,7 @@ struct FunctionComparison<'a, 'unit> {
     "FR-295-AC-4",
     "FR-295-AC-6"
 )]
-fn compare_functions(request: FunctionComparison<'_, '_>) -> Result<(), ParityRefusal> {
+fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusal> {
     let FunctionComparison {
         reference_prepared,
         prepared,
@@ -1680,8 +1680,8 @@ fn record_finding(report: &mut BackendReport, limit: usize, finding: Finding) {
     }
 }
 
-struct CorpusUnits<'a> {
-    units: Vec<ParityUnit<'a>>,
+struct CorpusUnits {
+    units: Vec<ParityUnit>,
     native_outcomes: Vec<native_request::NativeOutcome>,
     unbuildable: Vec<(UnbuildableCase, CaseInputs)>,
     not_selected: u64,
@@ -1736,7 +1736,7 @@ fn corpus_units(
     path: &Path,
     cancel: &Cancel,
     selection: Option<&crate::qualification::ResolvedSelection>,
-) -> Result<CorpusUnits<'static>, ParityRefusal> {
+) -> Result<CorpusUnits, ParityRefusal> {
     let corpus_path = path.join("complete-v1.json");
     let corpus_bytes = std::fs::read(&corpus_path)
         .map_err(|_| ParityRefusal::UnreadableCorpus(corpus_path.clone()))?;

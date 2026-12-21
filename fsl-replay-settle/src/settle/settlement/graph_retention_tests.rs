@@ -102,7 +102,14 @@ fn graph_retaining_denial_returns_original_native_value_and_all_metadata() {
     .unwrap_err();
     assert_eq!(source_buffer(&original.value), buffer);
     assert!(matches!(original.value, TerminalValue::Unsupported(_)));
-    assert!(matches!(failure, filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit { class: filament_exact::StorageClass::Retained, bound: 0, .. })));
+    assert!(matches!(
+        failure,
+        filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit {
+            class: filament_exact::StorageClass::Retained,
+            bound: 0,
+            ..
+        })
+    ));
     assert_metadata(&original);
 }
 
