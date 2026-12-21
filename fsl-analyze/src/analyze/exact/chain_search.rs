@@ -18,8 +18,7 @@ use filament_checked::model::probabilistic::CheckedPredicate;
 use filament_exact::{CancelCause, Integer};
 use fsl_eval::simulation::model::TimedState;
 use fsl_replay::{TimedChain, TimedChainBranch, TimedChainState};
-use num_integer::Integer as _;
-use num_traits::ToPrimitive;
+use crate::exact_probabilistic::{Fail, ItemExec, Q};
 
 /// The refinements `N` the search tries, in order.
 const REFINEMENTS: [i64; 7] = [1, 2, 4, 8, 16, 32, 64];
@@ -54,17 +53,19 @@ pub(super) enum Search {
     Limit(ModelCheckLimit, u64),
     /// The cancellation tripped.
     Cancelled(CancelCause),
+    /// Bounded arithmetic stopped or refused the route operation.
+    Execution(Fail),
 }
 
 /// A state one draw reaches: its key, the state and the draw's probability.
-type Outcome = (String, TimedState, Rational);
+type Outcome = (String, TimedState, Q);
 
 /// One choice at a state: wait `delay`, then run `action`.
 struct Move {
-    delay: Rational,
+    delay: Q,
     action: String,
     /// Target node and probability, merged by target.
-    branches: Vec<(usize, Rational)>,
+    branches: Vec<(usize, Q)>,
 }
 
 /// The explored grid process.
@@ -81,6 +82,7 @@ enum Stop {
     Declined,
     Limit(ModelCheckLimit, u64),
     Cancelled(CancelCause),
+    Execution(Fail),
 }
 
 /// The step counter of the whole search, bounded by the run's `max_iterations`
@@ -119,12 +121,16 @@ impl SearchWork<'_> {
     }
 }
 
-fn integer(value: i64) -> Rational {
-    Rational::from_integer(Integer::from(value))
+fn q_integer(exec: &ItemExec<'_>, value: i64) -> Result<Q, Stop> {
+    super::arithmetic::from_integer(exec, &Integer::from(value)).map_err(Stop::Execution)
 }
 
-fn ratio(numerator: i64, denominator: i64) -> Option<Rational> {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).ok()
+fn ratio(exec: &ItemExec<'_>, numerator: i64, denominator: i64) -> Result<Q, Stop> {
+    let numerator = q_integer(exec, numerator)?;
+    let denominator = q_integer(exec, denominator)?;
+    exec.div(&numerator, &denominator)
+        .map_err(Stop::Execution)?
+        .ok_or(Stop::Declined)
 }
 
 /// What the search needs of the claim and the subject.
@@ -141,25 +147,38 @@ pub(super) struct Query<'q, 's, 'a> {
 impl Query<'_, '_, '_> {
     /// The grid's largest delay, in base units: past every constant in the
     /// model and the claim, where a wait changes no guard.
-    fn horizon(&self) -> i64 {
+    fn horizon(&self, exec: &ItemExec<'_>) -> Result<i64, Stop> {
         let mut largest = match self.bound {
-            Bound::AtLeast(value) | Bound::AtMost(value) => value.clone(),
+            Bound::AtLeast(value) | Bound::AtMost(value) => {
+                super::arithmetic::copy(exec, value).map_err(Stop::Execution)?
+            }
         };
         for constraint in
             crate::exact_probabilistic::model_constraints::model_constraints(self.timed)
         {
-            if *constraint.bound() > largest {
-                largest = constraint.bound().clone();
+            if super::arithmetic::compare(exec, constraint.bound(), &largest)
+                .map_err(Stop::Execution)?
+                == std::cmp::Ordering::Greater
+            {
+                largest = super::arithmetic::copy(exec, constraint.bound())
+                    .map_err(Stop::Execution)?;
             }
         }
-        let whole = largest
-            .numerator()
-            .as_big()
-            .div_floor(largest.denominator().as_big());
-        whole
-            .to_i64()
-            .and_then(|value| value.checked_add(2))
-            .unwrap_or(i64::MAX)
+        let mut low = 0_i64;
+        let mut high = i64::MAX;
+        while low < high {
+            let midpoint = low + (high - low) / 2 + 1;
+            let candidate = q_integer(exec, midpoint)?;
+            if super::arithmetic::compare(exec, &candidate, &largest)
+                .map_err(Stop::Execution)?
+                != std::cmp::Ordering::Greater
+            {
+                low = midpoint;
+            } else {
+                high = midpoint - 1;
+            }
+        }
+        Ok(low.checked_add(2).unwrap_or(i64::MAX))
     }
 
     fn is_goal(&self, state: &TimedState, exec: &mut EvalContext<'_>) -> Result<bool, Stop> {
@@ -196,9 +215,12 @@ impl Query<'_, '_, '_> {
         &self,
         delayed: &TimedState,
         action: &fsl_eval::simulation::model::Action,
-        exec: &mut EvalContext<'_>,
+        exec: &ItemExec<'_>,
     ) -> Result<Option<Vec<Outcome>>, Stop> {
-        let steps = self.timed.steps(delayed, exec).map_err(|_| Stop::Declined)?;
+        let steps = self
+            .timed
+            .steps(delayed, &mut exec.ctx_mut())
+            .map_err(|_| Stop::Declined)?;
         let mut merged: Vec<Outcome> = Vec::new();
         for draw in &action.draws {
             let [(transition, discrete_post)] = draw.successors.as_slice() else {
@@ -209,7 +231,7 @@ impl Query<'_, '_, '_> {
                 .state_key(
                     discrete_post,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    exec,
+                    &mut exec.ctx_mut(),
                 )
                 .map_err(|_| Stop::Declined)?;
             let mut reached = None;
@@ -222,7 +244,7 @@ impl Query<'_, '_, '_> {
                     .state_key(
                         post.discrete(),
                         filament_semantic_value::identity_limits::IdentityLimits::default(),
-                        exec,
+                        &mut exec.ctx_mut(),
                     )
                     .map_err(|_| Stop::Declined)?;
                 if key.0 == wanted.0 {
@@ -233,11 +255,16 @@ impl Query<'_, '_, '_> {
             let Some(post) = reached else {
                 return Ok(None);
             };
-            let key = self.key(post, exec)?;
+            let key = self.key(post, &exec.ctx())?;
             if let Some(edge) = merged.iter_mut().find(|edge| edge.0 == key) {
-                edge.2 = edge.2.add(&draw.probability);
+                edge.2 = super::arithmetic::add(exec, &edge.2, &draw.probability)
+                    .map_err(Stop::Execution)?;
             } else {
-                merged.push((key, post.clone(), draw.probability.clone()));
+                merged.push((
+                    key,
+                    post.clone(),
+                    super::arithmetic::copy(exec, &draw.probability).map_err(Stop::Execution)?,
+                ));
             }
         }
         Ok(Some(merged))
@@ -247,8 +274,13 @@ impl Query<'_, '_, '_> {
     /// length is charged to `work` before anything is allocated, so a horizon
     /// too large for `exact_prob.max_iterations` (or for `i64`) stops at the
     /// limit and never builds the list.
-    fn delays(&self, set: Delays, work: &mut SearchWork<'_>) -> Result<Vec<Rational>, Stop> {
-        let horizon = u64::try_from(self.horizon()).unwrap_or(u64::MAX);
+    fn delays(
+        &self,
+        set: Delays,
+        work: &mut SearchWork<'_>,
+        exec: &ItemExec<'_>,
+    ) -> Result<Vec<Q>, Stop> {
+        let horizon = u64::try_from(self.horizon(exec)?).unwrap_or(u64::MAX);
         let count = match set {
             Delays::Grid(refinement) => horizon
                 .saturating_mul(u64::try_from(refinement).unwrap_or(u64::MAX))
@@ -256,28 +288,26 @@ impl Query<'_, '_, '_> {
             Delays::Boundary(_) => horizon.saturating_mul(4).saturating_add(1),
         };
         work.charge(usize::try_from(count).unwrap_or(usize::MAX))?;
-        let horizon = self.horizon();
+        let horizon = self.horizon(exec)?;
         let overflow = Stop::Limit(ModelCheckLimit::ExactProbMaxIterations, work.limit);
         let mut delays = Vec::new();
         match set {
             Delays::Grid(refinement) => {
                 let last = horizon.checked_mul(refinement).ok_or(overflow)?;
                 for tick in 0..=last {
-                    delays.push(ratio(tick, refinement).ok_or(Stop::Declined)?);
+                    delays.push(ratio(exec, tick, refinement)?);
                 }
             }
             Delays::Boundary(offset) => {
                 let last = horizon.checked_mul(2).ok_or(overflow)?;
                 for half in 0..=last {
-                    delays.push(ratio(half, 2).ok_or(Stop::Declined)?);
+                    insert_delay(exec, &mut delays, ratio(exec, half, 2)?)?;
                 }
                 for whole in 1..=horizon {
                     let scaled = whole.checked_mul(offset).ok_or(Stop::Declined)?;
-                    delays.push(ratio(scaled - 1, offset).ok_or(Stop::Declined)?);
-                    delays.push(ratio(scaled + 1, offset).ok_or(Stop::Declined)?);
+                    insert_delay(exec, &mut delays, ratio(exec, scaled - 1, offset)?)?;
+                    insert_delay(exec, &mut delays, ratio(exec, scaled + 1, offset)?)?;
                 }
-                delays.sort();
-                delays.dedup();
             }
         }
         Ok(delays)
@@ -288,11 +318,14 @@ impl Query<'_, '_, '_> {
     #[implements("FR-922-AC-6")]
     fn explore(
         &self,
-        delays: &[Rational],
+        delays: &[Q],
         work: &mut SearchWork<'_>,
-        exec: &mut EvalContext<'_>,
+        exec: &ItemExec<'_>,
     ) -> Result<Grid, Stop> {
-        let mut starts = self.timed.initial(exec).map_err(Stop::NativeConstruction)?;
+        let mut starts = self
+            .timed
+            .initial(&mut exec.ctx_mut())
+            .map_err(Stop::NativeConstruction)?;
         let (Some(start), None) = (starts.pop(), starts.pop()) else {
             return Err(Stop::Declined);
         };
@@ -301,7 +334,7 @@ impl Query<'_, '_, '_> {
             u64::try_from(self.limits.model.limits.max_transitions).unwrap_or(u64::MAX);
         let mut grid = Grid {
             states: vec![start.clone()],
-            keys: vec![self.key(&start, exec)?],
+            keys: vec![self.key(&start, &exec.ctx())?],
             goal: Vec::new(),
             moves: Vec::new(),
         };
@@ -312,7 +345,7 @@ impl Query<'_, '_, '_> {
         while at < grid.states.len() {
             work.charge(1)?;
             let state = grid.states[at].clone();
-            let goal = self.is_goal(&state, exec)?;
+            let goal = self.is_goal(&state, &mut exec.ctx_mut())?;
             grid.goal.push(goal);
             let mut moves = Vec::new();
             if !goal {
@@ -320,14 +353,14 @@ impl Query<'_, '_, '_> {
                     work.charge(1)?;
                     let Some(delayed) = self
                         .timed
-                        .delay(&state, delay, exec)
+                        .delay(&state, delay, &mut exec.ctx_mut())
                         .map_err(|_| Stop::Declined)?
                     else {
                         break;
                     };
                     let actions = self
                         .system
-                        .actions(delayed.discrete(), exec)
+                        .actions(delayed.discrete(), &mut exec.ctx_mut())
                         .map_err(|_| Stop::Declined)?
                         .map_err(|_| Stop::Declined)?;
                     for action in &actions {
@@ -382,6 +415,21 @@ impl Query<'_, '_, '_> {
         }
         Ok(grid)
     }
+}
+
+fn insert_delay(exec: &ItemExec<'_>, delays: &mut Vec<Q>, delay: Q) -> Result<(), Stop> {
+    for at in 0..delays.len() {
+        match super::arithmetic::compare(exec, &delay, &delays[at]).map_err(Stop::Execution)? {
+            std::cmp::Ordering::Less => {
+                delays.insert(at, delay);
+                return Ok(());
+            }
+            std::cmp::Ordering::Equal => return Ok(()),
+            std::cmp::Ordering::Greater => {}
+        }
+    }
+    delays.push(delay);
+    Ok(())
 }
 
 /// The states from which some policy reaches the goal with probability 1: the
@@ -463,13 +511,14 @@ fn evaluate(
     inside: &[bool],
     policy: &[Option<usize>],
     work: &mut SearchWork<'_>,
-) -> Result<Option<Vec<Option<Rational>>>, Stop> {
+    exec: &ItemExec<'_>,
+) -> Result<Option<Vec<Option<Q>>>, Stop> {
     let unknowns: Vec<usize> = (0..grid.goal.len())
         .filter(|state| inside[*state] && !grid.goal[*state])
         .collect();
     work.charge(unknowns.len())?;
     let width = unknowns.len() + 1;
-    let Some(mut rows) = equations(grid, policy, &unknowns) else {
+    let Some(mut rows) = equations(grid, policy, &unknowns, exec)? else {
         return Ok(None);
     };
     for at in 0..unknowns.len() {
@@ -479,28 +528,31 @@ fn evaluate(
         };
         rows.swap(pivot, at);
         let lead = rows[at][at].clone();
-        let Some(normalised) = rows[at]
-            .iter()
-            .map(|cell| cell.div(&lead))
-            .collect::<Option<Vec<Rational>>>()
-        else {
-            return Ok(None);
-        };
+        let mut normalised = Vec::with_capacity(rows[at].len());
+        for cell in &rows[at] {
+            let Some(value) = exec.div(cell, &lead).map_err(Stop::Execution)? else {
+                return Ok(None);
+            };
+            normalised.push(value);
+        }
         for (row_at, row) in rows.iter_mut().enumerate() {
             if row_at == at || row[at].is_zero() {
                 continue;
             }
             let factor = row[at].clone();
             for (cell, pivot_cell) in row.iter_mut().zip(&normalised) {
-                *cell = cell.sub(&factor.mul(pivot_cell));
+                let product = super::arithmetic::mul(exec, &factor, pivot_cell)
+                    .map_err(Stop::Execution)?;
+                *cell = super::arithmetic::sub(exec, cell, &product)
+                    .map_err(Stop::Execution)?;
             }
         }
         rows[at] = normalised;
     }
-    let mut values: Vec<Option<Rational>> = vec![None; grid.goal.len()];
+    let mut values: Vec<Option<Q>> = (0..grid.goal.len()).map(|_| None).collect();
     for (state, goal) in grid.goal.iter().enumerate() {
         if *goal && inside[state] {
-            values[state] = Some(integer(0));
+            values[state] = Some(q_integer(exec, 0)?);
         }
     }
     for (at, state) in unknowns.iter().enumerate() {
@@ -515,31 +567,48 @@ fn equations(
     grid: &Grid,
     policy: &[Option<usize>],
     unknowns: &[usize],
-) -> Option<Vec<Vec<Rational>>> {
+    exec: &ItemExec<'_>,
+) -> Result<Option<Vec<Vec<Q>>>, Stop> {
     let column = |state: usize| unknowns.iter().position(|at| *at == state);
     let width = unknowns.len() + 1;
-    let mut rows: Vec<Vec<Rational>> = Vec::with_capacity(unknowns.len());
+    let mut rows: Vec<Vec<Q>> = Vec::with_capacity(unknowns.len());
     for state in unknowns {
-        let choice = &grid.moves[*state][policy[*state]?];
-        let mut row = vec![integer(0); width];
-        row[column(*state)?] = integer(1);
+        let Some(choice_id) = policy[*state] else {
+            return Ok(None);
+        };
+        let Some(choice) = grid.moves[*state].get(choice_id) else {
+            return Ok(None);
+        };
+        let Some(col) = column(*state) else {
+            return Ok(None);
+        };
+        let mut row = Vec::with_capacity(width);
+        for _ in 0..width {
+            row.push(q_integer(exec, 0)?);
+        }
+        row[col] = q_integer(exec, 1)?;
         for (target, probability) in &choice.branches {
             if let Some(at) = column(*target) {
-                row[at] = row[at].sub(probability);
+                row[at] = super::arithmetic::sub(exec, &row[at], probability)
+                    .map_err(Stop::Execution)?;
             }
         }
         row[width - 1] = choice.delay.clone();
         rows.push(row);
     }
-    Some(rows)
+    Ok(Some(rows))
 }
 
 /// Whether `value` crosses the claim's threshold: above an upper bound, below
 /// a lower one.
-fn crosses(bound: &Bound, value: &Rational) -> bool {
+fn crosses(bound: &Bound, value: &Rational, exec: &ItemExec<'_>) -> Result<bool, Stop> {
     match bound {
-        Bound::AtMost(threshold) => value > threshold,
-        Bound::AtLeast(threshold) => value < threshold,
+        Bound::AtMost(threshold) => Ok(super::arithmetic::compare(exec, value, threshold)
+            .map_err(Stop::Execution)?
+            == std::cmp::Ordering::Greater),
+        Bound::AtLeast(threshold) => Ok(super::arithmetic::compare(exec, value, threshold)
+            .map_err(Stop::Execution)?
+            == std::cmp::Ordering::Less),
     }
 }
 
@@ -550,6 +619,7 @@ fn climb(
     bound: &Bound,
     max_iterations: u64,
     work: &mut SearchWork<'_>,
+    exec: &ItemExec<'_>,
 ) -> Result<Option<Vec<Option<usize>>>, Stop> {
     let inside = almost_sure(grid, work)?;
     if !inside[0] {
@@ -558,14 +628,13 @@ fn climb(
     let maximise = matches!(bound, Bound::AtMost(_));
     let mut policy = proper_policy(grid, &inside, work)?;
     for _ in 0..=max_iterations {
-        let Some(values) = evaluate(grid, &inside, &policy, work)? else {
+        let Some(values) = evaluate(grid, &inside, &policy, work, exec)? else {
             return Ok(None);
         };
-        if values[0]
-            .as_ref()
-            .is_some_and(|value| crosses(bound, value))
-        {
-            return Ok(Some(policy));
+        if let Some(value) = values[0].as_ref() {
+            if crosses(bound, value, exec)? {
+                return Ok(Some(policy));
+            }
         }
         let mut improved = false;
         for state in 0..grid.goal.len() {
@@ -575,27 +644,35 @@ fn climb(
             let Some(current) = policy[state] else {
                 continue;
             };
-            let quality = |choice: &Move| -> Option<Rational> {
+            let quality = |choice: &Move| -> Result<Option<Q>, Stop> {
                 let mut total = choice.delay.clone();
                 for (target, probability) in &choice.branches {
-                    total = total.add(&probability.mul(values[*target].as_ref()?));
+                    let Some(value) = values[*target].as_ref() else {
+                        return Ok(None);
+                    };
+                    let product = super::arithmetic::mul(exec, probability, value)
+                        .map_err(Stop::Execution)?;
+                    total = super::arithmetic::add(exec, &total, &product)
+                        .map_err(Stop::Execution)?;
                 }
-                Some(total)
+                Ok(Some(total))
             };
-            let Some(mut best) = quality(&grid.moves[state][current]) else {
+            let Some(mut best) = quality(&grid.moves[state][current])? else {
                 continue;
             };
             for (at, choice) in grid.moves[state].iter().enumerate() {
                 if !choice.branches.iter().all(|(target, _)| inside[*target]) {
                     continue;
                 }
-                let Some(candidate) = quality(choice) else {
+                let Some(candidate) = quality(choice)? else {
                     continue;
                 };
+                let ordering = super::arithmetic::compare(exec, &candidate, &best)
+                    .map_err(Stop::Execution)?;
                 let better = if maximise {
-                    candidate > best
+                    ordering == std::cmp::Ordering::Greater
                 } else {
-                    candidate < best
+                    ordering == std::cmp::Ordering::Less
                 };
                 if better {
                     best = candidate;
@@ -674,7 +751,8 @@ fn value_of(
     grid: &Grid,
     policy: &[Option<usize>],
     work: &mut SearchWork<'_>,
-) -> Result<Option<Rational>, Stop> {
+    exec: &ItemExec<'_>,
+) -> Result<Option<Q>, Stop> {
     let mut restricted: Vec<Option<usize>> = policy.to_vec();
     // States the policy never reaches have no move; drop them from the solve.
     let mut seen = vec![false; grid.goal.len()];
@@ -697,7 +775,7 @@ fn value_of(
             restricted[state] = None;
         }
     }
-    Ok(evaluate(grid, &seen, &restricted, work)?.and_then(|values| values[0].clone()))
+    Ok(evaluate(grid, &seen, &restricted, work, exec)?.and_then(|values| values[0].clone()))
 }
 
 /// The search's result for a stopped exploration or solve.
@@ -707,11 +785,12 @@ fn stopped(stop: Stop) -> Search {
         Stop::Declined => Search::NotFound,
         Stop::Limit(limit, value) => Search::Limit(limit, value),
         Stop::Cancelled(cause) => Search::Cancelled(cause),
+        Stop::Execution(failure) => Search::Execution(failure),
     }
 }
 
 /// Search for a chain refuting the claim's bound.
-pub(super) fn search(query: &Query<'_, '_, '_>, exec: &mut EvalContext<'_>) -> Search {
+pub(super) fn search(query: &Query<'_, '_, '_>, exec: &ItemExec<'_>) -> Search {
     let mut work = SearchWork {
         spent: 0,
         limit: query.limits.max_iterations,
@@ -726,7 +805,7 @@ pub(super) fn search(query: &Query<'_, '_, '_>, exec: &mut EvalContext<'_>) -> S
                 .map(|offset| Delays::Boundary(*offset)),
         );
     for set in sets {
-        let delays = match query.delays(set, &mut work) {
+        let delays = match query.delays(set, &mut work, exec) {
             Ok(delays) => delays,
             Err(stop) => return stopped(stop),
         };
@@ -739,12 +818,13 @@ pub(super) fn search(query: &Query<'_, '_, '_>, exec: &mut EvalContext<'_>) -> S
             query.bound,
             query.limits.max_policy_iterations,
             &mut work,
+            exec,
         ) {
             Ok(Some(policy)) => policy,
             Ok(None) => continue,
             Err(stop) => return stopped(stop),
         };
-        let value = match value_of(&grid, &policy, &mut work) {
+        let value = match value_of(&grid, &policy, &mut work, exec) {
             Ok(Some(value)) => value,
             Ok(None) => continue,
             Err(stop) => return stopped(stop),
@@ -786,7 +866,7 @@ pub(super) struct Refutation<'r, 's, 'a> {
 #[implements("FR-922-AC-6")]
 pub(super) fn refute(
     request: &Refutation<'_, '_, '_>,
-    exec: &mut EvalContext<'_>,
+    exec: &ItemExec<'_>,
 ) -> Option<EngineReport> {
     let ProbForm::MeanTime { bound, until } = &request.claim.form() else {
         return None;
@@ -824,6 +904,8 @@ pub(super) fn refute(
                 request.subject,
             ));
         }
+        Search::Execution(Fail::Stopped(record)) => return Some(super::stopped(&record)),
+        Search::Execution(Fail::Kernel(_)) => return Some(broken()),
     };
     // A chain states exact delays: the plain FR-196 scale, no refinement.
     let scale = crate::exact_probabilistic::timed_certificate_scale(
@@ -831,6 +913,7 @@ pub(super) fn refute(
         request.timed,
         request.claim,
         false,
+        exec,
     )
     .ok()?;
     let document = ProbabilityCertificateDocument {

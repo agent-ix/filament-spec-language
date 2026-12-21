@@ -8,6 +8,7 @@ use fsl_eval::hyper::{
     FiniteTrace, FiniteTraceClosure, FiniteTracePopulation, FiniteTupleOutcome,
 };
 use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_eval::context::EvalContext;
 use fsl_replay::settle::TerminalRecordSettlement;
 use fsl_replay::{FiniteHyperReplayFailure, FiniteHyperReplayRequest, PopulationDocument};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -105,7 +106,7 @@ pub(super) fn item<'a>(
                 exec.builder(),
             ) {
                 Ok(expression) => expression,
-                Err(stop) => return EngineReport::Refused(Refusal::Incomplete(crate::analyze::stop_cause(&stop))),
+                Err(stop) => return stop_refusal(&exec, stop),
             };
             let Some(expression) = expression else {
                 return EngineReport::Refused(Refusal::Failed(CatalogCode::new(
@@ -117,7 +118,8 @@ pub(super) fn item<'a>(
             let enums = package.checked().scope().enums();
             let supplied_run = match filament_semantic_value::supplied_stop::SuppliedRun::new(
                 filament_semantic_value::supplied_stop::SuppliedLimits::default(),
-                filament_exact::Cancel::new(),
+                exec.bounds().clone(),
+                exec.builder().clone(),
             ) {
                 Ok(run) => std::sync::Mutex::new(run),
                 Err(_) => {
@@ -245,7 +247,7 @@ pub(super) fn item<'a>(
                                 return invalid_at(pointer, message);
                             }
                             Err(fsl_semantics::model::observation::RecordFailure::Stopped(stop)) => {
-                                return EngineReport::Refused(Refusal::Incomplete(crate::analyze::stop_cause(&stop)));
+                                return stop_refusal(&exec, stop);
                             }
                         };
                     let Value::Composite(admitted) = admitted else {
@@ -272,7 +274,7 @@ pub(super) fn item<'a>(
                         match slot {
                             FieldValue::Present(value) => match value.checked_copy(exec.bounds(), exec.builder()) {
                                 Ok(value) => values.push(value),
-                                Err(stop) => return EngineReport::Refused(Refusal::Incomplete(crate::analyze::stop_cause(&stop))),
+                                Err(stop) => return stop_refusal(&exec, stop),
                             },
                             FieldValue::Absent | FieldValue::Null => match field_type {
                                 ValueType::Option(payload) => {
@@ -283,10 +285,10 @@ pub(super) fn item<'a>(
                                             exec.bounds(),
                                             exec.builder(),
                                         ) {
-                                            filament_exact::Outcome::Completed(value) => values.push(Value::Option(value)),
-                                            filament_exact::Outcome::Stopped(stop) => return EngineReport::Refused(Refusal::Incomplete(crate::analyze::stop_cause(&stop))),
+                                            filament_exact::Outcome::Completed(value) => values.push(value),
+                                            filament_exact::Outcome::Stopped(stop) => return stop_refusal(&exec, stop),
                                         },
-                                        Err(stop) => return EngineReport::Refused(Refusal::Incomplete(crate::analyze::stop_cause(&stop))),
+                                        Err(stop) => return stop_refusal(&exec, stop),
                                     }
                                 }
                                 _ => {
@@ -372,7 +374,7 @@ pub(super) fn item<'a>(
                                 match value.checked_copy(exec.bounds(), exec.builder()) {
                                     Ok(value) => arguments.push(value),
                                     Err(stop) => {
-                                        stop_cause = Some(crate::analyze::stop_cause(&stop));
+                                        stop_cause = Some(stop_cause_from_kernel(&exec, stop));
                                         return FiniteTupleOutcome::Incomplete;
                                     }
                                 }
@@ -493,6 +495,25 @@ pub(super) fn item<'a>(
         },
     )
     .at_claim(package, fsl_route::request::ItemKind::Formula, &item.claim)
+}
+
+fn stop_refusal(exec: &EvalContext<'_>, stop: filament_exact::Stop) -> EngineReport {
+    match exec.portable_stop(stop, None) {
+        Ok(record) => EngineReport::Refused(Refusal::Incomplete(crate::analyze::stop_cause(&record))),
+        Err(_) => EngineReport::Refused(Refusal::Failed(CatalogCode::new(
+            "runtime_invariant",
+            "established-invariant-broken",
+        ))),
+    }
+}
+
+fn stop_cause_from_kernel(
+    exec: &EvalContext<'_>,
+    stop: filament_exact::Stop,
+) -> fsl_replay::IncompleteCause {
+    exec.portable_stop(stop, None)
+        .map(|record| crate::analyze::stop_cause(&record))
+        .unwrap_or(fsl_replay::IncompleteCause::ResourceExhausted)
 }
 
 fn population_header_is_valid(document: &PopulationDocument, expected_record_type: String) -> bool {
