@@ -194,9 +194,14 @@ fn definite(candidate: &mut CandidateRecord) -> Option<Definite> {
     }
 }
 
-fn within_domain(proof: &CandidateRecord, refutation: &CandidateRecord) -> bool {
+fn within_domain(
+    proof: &CandidateRecord,
+    refutation: &CandidateRecord,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> std::result::Result<bool, filament_exact::Stop> {
     let Some(domain) = &proof.declared_domain else {
-        return true;
+        return Ok(true);
     };
     let Some(values) = refutation
         .record
@@ -204,28 +209,33 @@ fn within_domain(proof: &CandidateRecord, refutation: &CandidateRecord) -> bool 
         .and_then(|record| record.pointer("/counterexample/values"))
         .and_then(Value::as_array)
     else {
-        return false;
+        return Ok(false);
     };
-    domain.iter().all(|bound| {
-        let integer = values
+    for bound in domain {
+        let Some(spelling) = values
             .iter()
             .find(|value| value.get("parameter") == Some(&bound.parameter))
             .and_then(|value| value.pointer("/value/value"))
             .and_then(Value::as_str)
-            .and_then(|value| value.parse::<Integer>().ok());
-        match (
-            integer,
-            bound.lower.parse::<Integer>(),
-            bound.upper.parse::<Integer>(),
-        ) {
-            (Some(value), Ok(lower), Ok(upper)) => lower <= value && value <= upper,
-            _ => false,
+        else {
+            return Ok(false);
+        };
+        let value = Integer::parse_canonical(spelling, bounds, storage)?;
+        let lower = Integer::parse_canonical(&bound.lower, bounds, storage)?;
+        let upper = Integer::parse_canonical(&bound.upper, bounds, storage)?;
+        if value < lower || value > upper {
+            return Ok(false);
         }
-    })
+    }
+    Ok(true)
 }
 
 /// Apply ADR-013 O-16 without choosing a preferred backend or repairing a verdict.
-pub fn compare(candidates: &mut [CandidateRecord]) -> Settlement {
+pub fn compare(
+    candidates: &mut [CandidateRecord],
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> std::result::Result<Settlement, filament_exact::Stop> {
     let mut conflict = candidates
         .iter()
         .any(|candidate| matches!(candidate.replay, Some(Recheck::Inconclusive)));
@@ -240,8 +250,12 @@ pub fn compare(candidates: &mut [CandidateRecord]) -> Settlement {
                 continue;
             };
             let comparable = match (left_value, right_value) {
-                (Definite::Proved, Definite::Refuted) => within_domain(left, right),
-                (Definite::Refuted, Definite::Proved) => within_domain(right, left),
+                (Definite::Proved, Definite::Refuted) => {
+                    within_domain(left, right, bounds, storage)?
+                }
+                (Definite::Refuted, Definite::Proved) => {
+                    within_domain(right, left, bounds, storage)?
+                }
                 _ => true,
             };
             if comparable {
@@ -251,7 +265,7 @@ pub fn compare(candidates: &mut [CandidateRecord]) -> Settlement {
         }
     }
     if conflict {
-        return Settlement::Conflict;
+        return Ok(Settlement::Conflict);
     }
     let failed = candidates.iter().any(|candidate| {
         (candidate.disposition == Negotiated::Supported && candidate.record.is_none())
@@ -262,16 +276,16 @@ pub fn compare(candidates: &mut [CandidateRecord]) -> Settlement {
             })
     });
     if failed {
-        Settlement::ToolFailure
+        Ok(Settlement::ToolFailure)
     } else if agreed {
-        Settlement::Agree
+        Ok(Settlement::Agree)
     } else {
         for (index, candidate) in candidates.iter_mut().enumerate() {
             if definite[index].is_some() && candidate.not_compared.is_none() {
                 candidate.not_compared = Some("no comparable definite peer; a bounded proof requires a witness inside its declared domain".to_owned());
             }
         }
-        Settlement::NotCompared
+        Ok(Settlement::NotCompared)
     }
 }
 

@@ -99,12 +99,19 @@ impl Driver {
         else {
             return Err(refusal("driver did not return the one requested item"));
         };
+        let bounds = filament_exact::Bounds::new(item.limits.value, Cancel::new());
+        let context = agreement_context(&bounds, item.limits);
         let expected = item
             .claim
             .item
-            .request_item_wire(&item.claim.subject)
-            .map_err(|error| {
-                refusal(format!("cannot encode requested item identity: {error:?}"))
+            .request_item_wire(&item.claim.subject, context.bounds(), context.builder())
+            .map_err(|error| match error {
+                fsl_analyze::analyze::document::RequestItemWireError::Stopped(stop) => {
+                    Error::QualificationStopped(Box::new(stop))
+                }
+                error @ fsl_analyze::analyze::document::RequestItemWireError::Json(_) => {
+                    refusal(format!("cannot encode requested item identity: {error:?}"))
+                }
             })?;
         let echo = record
             .get("request")
@@ -880,7 +887,11 @@ pub(super) fn execute_with_items(
                     }
                 }
             }
-            let mut settlement = super::compare(&mut candidates);
+            let bounds = filament_exact::Bounds::new(prepared.limits.value, Cancel::new());
+            let mut context = agreement_context(&bounds, &prepared.limits);
+            let mut settlement =
+                super::compare(&mut candidates, context.bounds(), context.builder())
+                    .map_err(|stop| Error::QualificationStopped(Box::new(stop)))?;
             if failure.is_some() && settlement != Settlement::Conflict {
                 settlement = Settlement::ToolFailure;
             }
@@ -906,6 +917,14 @@ mod tests {
         OverSelection, ProtocolSelection, ReferenceSelection, RoleSelection, TemporalSelection,
     };
     use ix_trace_rs::trace;
+
+    fn compare(candidates: &mut [CandidateRecord]) -> Settlement {
+        let limits = fsl_replay::CallerLimits::default();
+        let bounds = filament_exact::Bounds::new(limits.value, Cancel::new());
+        let mut context = agreement_context(&bounds, &limits);
+        super::super::compare(candidates, context.bounds(), context.builder())
+            .expect("test comparison stays within default bounds")
+    }
 
     const REFUTED: &[u8] =
         include_bytes!("../../tests/fixtures/backend-agreement-native-refuted.json");
@@ -1384,7 +1403,7 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
                     "{wire}"
                 );
             }
-            assert_eq!(super::super::compare(&mut backends), Settlement::Agree);
+            assert_eq!(compare(&mut backends), Settlement::Agree);
         });
     }
 
@@ -1410,7 +1429,7 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
                     "{wire}"
                 );
             }
-            assert_eq!(super::super::compare(&mut honest), Settlement::Agree);
+            assert_eq!(compare(&mut honest), Settlement::Agree);
 
             let mut tampered = wire.clone();
             tampered["subject"]["capacities"]["Bound"] = json!("2");
@@ -1421,7 +1440,7 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
             assert_eq!(honest.replay, Some(Recheck::ReproducedWithEvaluatedWitness));
             assert_eq!(forged.replay, Some(Recheck::Inconclusive));
             let mut pair = [honest, forged];
-            assert_eq!(super::super::compare(&mut pair), Settlement::Conflict);
+            assert_eq!(compare(&mut pair), Settlement::Conflict);
         });
     }
 
@@ -1454,7 +1473,7 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
                 forged.replay
             );
             let mut pair = [honest, forged];
-            assert_ne!(super::super::compare(&mut pair), Settlement::Agree);
+            assert_ne!(compare(&mut pair), Settlement::Agree);
         });
     }
 
@@ -1477,10 +1496,7 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
                     candidate.replay
                 );
             }
-            assert_eq!(
-                super::super::compare(&mut backends),
-                Settlement::NotCompared
-            );
+            assert_eq!(compare(&mut backends), Settlement::NotCompared);
         });
     }
 
@@ -1510,7 +1526,7 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
                 Some(Recheck::ReproducedWithEvaluatedWitness)
             );
             let mut agreeing = [refutation.clone(), refutation.clone()];
-            assert_eq!(super::super::compare(&mut agreeing), Settlement::Agree);
+            assert_eq!(compare(&mut agreeing), Settlement::Agree);
 
             let mut wrong_proof = refutation.clone();
             let record = wrong_proof.record.as_mut().unwrap();
@@ -1520,20 +1536,14 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
             record.as_object_mut().unwrap().remove("counterexample");
             wrong_proof.replay = None;
             let mut conflicting = [refutation, wrong_proof];
-            assert_eq!(
-                super::super::compare(&mut conflicting),
-                Settlement::Conflict
-            );
+            assert_eq!(compare(&mut conflicting), Settlement::Conflict);
 
             let unsupported = driver
                 .read_response(item, &BackendId::new("en-1"), UNSUPPORTED)
                 .unwrap();
             assert_eq!(unsupported.disposition, Negotiated::Unsupported);
             let mut uncomparable = [unsupported, conflicting[1].clone()];
-            assert_eq!(
-                super::super::compare(&mut uncomparable),
-                Settlement::NotCompared
-            );
+            assert_eq!(compare(&mut uncomparable), Settlement::NotCompared);
         });
     }
 
