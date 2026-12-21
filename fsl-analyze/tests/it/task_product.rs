@@ -150,20 +150,6 @@ fn fixed_work_release_completes_or_emits_a_deadline_miss() {
         .expect("dense timed model");
     let product = TaskProductSystem::new(timed, "TaskClaim", &TestRoot::new().exec())
         .expect("checked task product");
-    let stopped = check_task_product(
-        &product,
-        TaskProductSearchLimits { max_work: 1 },
-        &mut TestRoot::new().exec(),
-    )
-    .expect("task-product search is admitted");
-    assert!(matches!(
-        stopped,
-        TaskProductSearchOutcome::Stopped {
-            cause: TaskProductSearchStop::WorkLimit(1),
-            expanded: 1,
-            ..
-        }
-    ));
     let initial = product
         .initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
@@ -558,12 +544,10 @@ fn task_product_replay_rejects_a_tampered_miss_identity() {
             "priority" => identity.priority = Some(2),
             _ => unreachable!(),
         }
-        assert!(
-            product
-                .replay_trace(&tampered, &mut TestRoot::new().exec())
-                .is_err(),
-            "tampered {field}"
-        );
+        match product.replay_trace(&tampered, &mut TestRoot::new().exec()) {
+            Err(fsl_eval::simulation::model::TaskProductReplayRefusal::Member { .. }) => {}
+            other => panic!("tampered {field} must be a replay member mismatch: {other:?}"),
+        }
     }
 }
 

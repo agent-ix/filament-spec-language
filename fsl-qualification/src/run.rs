@@ -487,46 +487,50 @@ fn run_execute(
     };
 
     let (checked, _) = Prepared::new(&input.unit, &[], parameters)?.checked()?;
-    let bounds = fsl_replay_spine::route::route_bounds(parameters.accounting, cancel);
-    let storage = StorageBudget::new(StorageClass::Builder, u64::MAX);
-    let function = QualifiedName::unqualified(input.function, &bounds, &storage).map_err(
-        |error| match error {
-            fsl_foundation::QualifiedNameError::Stopped(stop) => CaseError::stopped(stop),
-            _ => CaseError::at(CaseStage::Execute),
-        },
-    )?;
-    let request = ExecuteRequest {
-        selection: ExecuteSelection::Function {
-            name: function,
-            arguments: input.arguments.iter().map(value).collect(),
-            environment: ObjectEnvironment::default(),
-        },
-        backend: choice,
-    };
-    let limits = ExecuteLimits {
-        prepare: PrepareLimits::default(),
-        session: Default::default(),
-    };
+    let bounds = fsl_replay_spine::route::route_bounds(accounting, cancel);
     let mut ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-    let evaluated = filament_semantic_value::supplied_stop::SuppliedRun::new(
-        Default::default(),
-        bounds.clone(),
-        storage.clone(),
-    )
-    .map_err(CallFailure::Supplied)
-    .and_then(|mut run| {
-        execute(
-            checked.package(),
-            &request,
-            &backends,
-            &limits,
-            &mut ctx,
-            &mut run,
-            cancel,
-        )
-        .map(|executed| executed.evaluation)
-    });
+    let evaluated = match QualifiedName::unqualified(input.function, ctx.bounds(), ctx.builder()) {
+        Ok(function) => {
+            let request = ExecuteRequest {
+                selection: ExecuteSelection::Function {
+                    name: function,
+                    arguments: input.arguments.iter().map(value).collect(),
+                    environment: ObjectEnvironment::default(),
+                },
+                backend: choice,
+            };
+            let limits = ExecuteLimits {
+                prepare: PrepareLimits::default(),
+                session: Default::default(),
+            };
+            filament_semantic_value::supplied_stop::SuppliedRun::new(
+                Default::default(),
+                bounds.clone(),
+                ctx.builder().clone(),
+            )
+            .map_err(CallFailure::Supplied)
+            .and_then(|mut run| {
+                execute(
+                    checked.package(),
+                    &request,
+                    &backends,
+                    &limits,
+                    &mut ctx,
+                    &mut run,
+                    cancel,
+                )
+                .map(|executed| executed.evaluation)
+            })
+        }
+        Err(fsl_foundation::QualifiedNameError::Stopped(filament_exact::Stop::Cancelled {
+            cause,
+        })) => Err(CallFailure::Cancelled(cause)),
+        Err(fsl_foundation::QualifiedNameError::Stopped(stop)) => {
+            return Err(CaseError::stopped(stop));
+        }
+        Err(_) => return Err(CaseError::at(CaseStage::Execute)),
+    };
     *typed = Some(ExecuteResult(std::sync::Arc::new(evaluated)));
 
     let call = Call {
