@@ -2,7 +2,7 @@
 //! FSpec FR-819: source-derived hybrid models for native plan proofs.
 
 use filament_checked::model::capability::Capability;
-use filament_exact::{CancelCause, Integer, Rational};
+use filament_exact::{CancelCause, Rational};
 use fsl_analyze::analyze::document::{ItemSelection, SettledRun, SubjectSelection};
 use fsl_analyze::hybrid_plan_adapter as adapter;
 use fsl_analyze::hybrid_plan_rendering::{self as rendering, ScheduledTransition};
@@ -15,6 +15,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 struct GeneratedClaimContext<'a, 'i> {
+    ctx: &'a fsl_eval::context::EvalContext<'i>,
     directory: &'a Path,
     original: &'a crate::formal_source::FormalSource,
     package_name: &'a str,
@@ -100,6 +101,7 @@ fn settle_generated_claim(
     let GeneratedClaimContext {
         directory,
         original,
+        ctx,
         package_name,
         model_documents,
         compiled_original,
@@ -109,11 +111,6 @@ fn settle_generated_claim(
         deadline_ms,
         started,
     } = context;
-    let bounds = fsl_replay_spine::route::route_bounds(
-        fsl_replay_base::limits::default_value_limits(),
-        settle.cancel,
-    );
-    let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     if deadline_ms.is_some_and(|limit| deadline_reached(limit, started.elapsed())) {
         return Ok(None);
     }
@@ -638,6 +635,7 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
             if matches!(synthesis.goal(), HybridPlanGoal::FinalMode { .. }) {
                 match provider_validates_final_mode_candidate(
                     GeneratedClaimContext {
+                        ctx: &ctx,
                         directory,
                         original: source,
                         package_name: package,
@@ -667,6 +665,7 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
             }
             let Some(settled) = settle_generated_claim(
                 GeneratedClaimContext {
+                    ctx: &ctx,
                     directory,
                     original: source,
                     package_name: package,
@@ -772,7 +771,8 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
             sources: make_sources(),
             counts,
             cause: IncompleteCause::GridExhausted(
-                grid.checked_copy(ctx.bounds(), ctx.builder())
+                (*grid)
+                    .checked_copy(ctx.bounds(), ctx.builder())
                     .map_err(|stop| super::ctx_stop(&ctx, stop))?,
             ),
             ctx: &ctx,
@@ -795,6 +795,7 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
     let claim = adapter::fresh_claim_name(source.source().text(), synthesis.name());
     if let Some(settled) = settle_generated_claim(
         GeneratedClaimContext {
+            ctx: &ctx,
             directory,
             original: source,
             package_name: package,
@@ -845,7 +846,8 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
         sources: make_sources(),
         counts,
         cause: IncompleteCause::GridExhausted(
-            grid.checked_copy(ctx.bounds(), ctx.builder())
+            (*grid)
+                .checked_copy(ctx.bounds(), ctx.builder())
                 .map_err(|stop| super::ctx_stop(&ctx, stop))?,
         ),
         ctx: &ctx,

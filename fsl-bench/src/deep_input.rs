@@ -193,8 +193,8 @@ impl DeepInput {
         }
     }
 
-    /// Stage limits raised to fit this input: every size and work limit
-    /// covers the source, so what refuses it is the stage's own outcome.
+    /// Stage limits raised to fit this input, so what refuses it is the
+    /// stage's own outcome.
     ///
     /// No stage takes a depth limit: S1, S2 and the checker each walk an
     /// input of any depth on an explicit stack (FR-258).
@@ -205,9 +205,7 @@ impl DeepInput {
         limits.source.tokens = limits.source.tokens.max(bytes);
         limits.source.nodes = limits.source.nodes.max(bytes.saturating_mul(16));
         let wide = u64::try_from(bytes).unwrap_or(u64::MAX).saturating_mul(64);
-        limits.checking = CheckingLimits::new(wide)
-            .with_input_bytes(wide)
-            .with_work_budget(wide);
+        limits.checking = CheckingLimits::new(wide).with_input_bytes(wide);
         limits
     }
 

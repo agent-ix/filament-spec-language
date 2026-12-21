@@ -17,6 +17,10 @@ pub(super) fn plan_predicate_catalog(
             |(code, cause)| CatalogCode::new(code, cause),
         ),
         ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => *code,
+        ClauseOutcome::KernelStopped(stop) => {
+            let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop);
+            filament_semantic_value::catalog::CatalogCode::new(code.as_str(), cause)
+        }
         _ => CatalogCode::new("runtime_invariant", "established-invariant-broken"),
     }
 }
@@ -40,8 +44,12 @@ impl RunCause {
         let Self::PlanTimedPredicate(original) = self else {
             return None;
         };
-        let ClauseOutcome::KernelRefused(refusal) = &**original else {
-            return None;
+        let refusal = match &**original {
+            ClauseOutcome::KernelRefused(refusal) => refusal,
+            ClauseOutcome::KernelStopped(stop) => {
+                return Some(super::kernel_stop_details(stop));
+            }
+            _ => return None,
         };
         // The details are spelled under the fixed writer context; a refusal
         // whose operands that context cannot spell is written without them.

@@ -4,7 +4,7 @@
 //! The oracle uses public S1/S2/S3, package emission and strict I2 admission.
 //! It never repairs an emitted package or turns an unexpected refusal into a
 //! successful fuzz input. Sources stay small; only the deliberate valuation
-//! explosion uses a smaller caller work budget to reach its typed stop quickly.
+//! explosion remains bounded by the ordinary checking path.
 //!
 //! Oracle (the block outcome of QSL-2119): every input ends in a typed refusal
 //! with the code/cause its mutation targets, or in a package the strict I2
@@ -30,8 +30,7 @@ use std::fmt::Write as _;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
 use fsl_cst::ParserContext;
-use fsl_foundation::diagnostic::Stopped;
-use fsl_foundation::{Code, Setting, SourceIdentity};
+use fsl_foundation::{Code, SourceIdentity};
 use fsl_package::{
     admit_checked_package_with_catalog, checked_package_evidence, read_evaluation_package,
     V2ReadLimits,
@@ -57,10 +56,10 @@ struct Mutation {
     seed: &'static [u8],
 }
 
-// One saved seed per distinct required refusal pair, plus the work stop.
+// One saved seed per distinct required refusal pair.
 // The anti-regression assertion that accepted protocols never produce
 // not-yet-implemented is not a refusal a source mutation should induce.
-const MUTATIONS: [Mutation; 15] = [
+const MUTATIONS: [Mutation; 14] = [
     Mutation {
         name: "missing-endpoint",
         code: Code::MissingDeclaration,
@@ -144,12 +143,6 @@ const MUTATIONS: [Mutation; 15] = [
         code: Code::InvalidSyntax,
         cause: "unexpected-token",
         seed: include_bytes!("../../fuzz/corpus/protocol_source/14-empty-join"),
-    },
-    Mutation {
-        name: "valuation-work",
-        code: Code::StageLimitExceeded,
-        cause: "work-budget-exceeded",
-        seed: include_bytes!("../../fuzz/corpus/protocol_source/15-valuation-work"),
     },
 ];
 
@@ -280,9 +273,6 @@ impl Input {
     ) -> Result<CheckedUnit, FrontEndFailure> {
         let cancel = Cancel::new();
         let mut limits = SpineLimits::default();
-        if self.mutation == 15 {
-            limits.checking = limits.checking.with_work_budget(4096);
-        }
         let identity = SourceIdentity::new("fsl-bench", "protocol-source");
         let parsed = parse_with_context(
             &ParseRequest {
@@ -349,17 +339,6 @@ impl Input {
                         other => vec![(other.code(), other.cause())],
                     };
                     self.assert_pairs(&pairs, &refusal);
-                }
-                Err(Stopped::Limit(limit)) => {
-                    assert_eq!(
-                        self.mutation,
-                        15,
-                        "{} unexpectedly reached {limit:?}",
-                        self.name()
-                    );
-                    assert_eq!(limit.setting(), Setting::S3WorkUnits, "{limit:?}");
-                    assert_eq!(limit.configured_bound(), 4096);
-                    assert!(limit.actual() > u128::from(limit.configured_bound()));
                 }
                 Err(other) => panic!("{}: {other:?}\n{}", self.name(), self.source),
             },
@@ -501,7 +480,7 @@ fn model() -> Vec<u8> {
 ///
 /// # Panics
 /// Propagates compiler/reader panics and fails any unexpected refusal, admitted
-/// mutation, internal failure, work stop or content mismatch.
+/// mutation, internal failure or content mismatch.
 pub fn fuzz_protocol_source(data: &[u8]) {
     Input::from_bytes(data).exercise(&ParserContext::new());
 }

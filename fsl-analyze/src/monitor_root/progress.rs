@@ -155,11 +155,12 @@ pub(super) mod charge;
 mod time_source;
 
 use filament_contract_model::{
-    read_checked_package_with_budget, AdmissionBinding, CheckedMonitorClockReadError,
-    CheckedOccurrence, CheckedOccurrenceRole, CheckedPackageBudgetedDispatchResult,
-    CheckedPackageIncomplete, CheckedPackageReadLimits, CheckedPackageRefusal, CheckedPackageV2,
-    CheckedRational, NativeJoinBudget, NativeJoinLocus,
+    read_checked_package_bounded, AdmissionBinding, CheckedMonitorClockBoundedReadError,
+    CheckedMonitorClockReadError, CheckedOccurrence, CheckedOccurrenceRole,
+    CheckedPackageDispatchResult, CheckedPackageIncomplete, CheckedPackageReadLimits,
+    CheckedPackageRefusal, CheckedPackageV2, CheckedRational,
 };
+use filament_exact::{Bounds, StorageBudget};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::MonitorSubject;
 
@@ -181,12 +182,11 @@ pub struct PlanAuthoritySelection<'a> {
     pub observation_source: &'a Identity,
 }
 
-/// Additional owner structural validation caps, passed through unchanged.
-/// These caps neither account for preparation nor replenish its native budget.
+/// Additional structural validation caps for the strict package reader and
+/// canonical model-step order encoder.
 #[derive(Clone, Copy, Debug)]
 pub struct PlanAuthorityValidationCaps {
-    /// Structural and byte bounds for the original IR reader. Read work and
-    /// read storage use the caller's native budget, not a second allowance.
+    /// Structural and byte bounds for the original IR reader.
     pub read: CheckedPackageReadLimits,
     /// Bounds for the canonical model-step order value.
     pub order: filament_canonical::Limits,
@@ -215,8 +215,8 @@ pub enum PlanAuthorityRefusalCode {
     ReadIncomplete,
     /// The original admitted monitor clock lookup refused.
     ClockRead,
-    /// The caller's shared native preparation budget stopped the selection.
-    Budget,
+    /// Caller-owned bounds or storage stopped the selection.
+    Stopped,
     /// A paid temporary container could not reserve storage.
     Allocation,
 }
@@ -235,7 +235,6 @@ impl PlanAuthorityRefusalCode {
             Self::ReadRefused,
             Self::ReadIncomplete,
             Self::ClockRead,
-            Self::Budget,
             Self::Allocation,
         ]
     }
@@ -253,7 +252,7 @@ impl PlanAuthorityRefusalCode {
             Self::ReadRefused => "read_refused",
             Self::ReadIncomplete => "read_incomplete",
             Self::ClockRead => "clock_read",
-            Self::Budget => "budget",
+            Self::Stopped => "stopped",
             Self::Allocation => "allocation",
         }
     }
@@ -300,18 +299,12 @@ pub enum PlanAuthorityRefusal {
     /// The strict reader's operation catalog is unreadable; nothing was judged.
     #[error("the strict reader's operation catalog is unavailable: {0}")]
     ReadCatalogUnavailable(filament_contract_model::CatalogReadError),
-    /// The actual owner clock lookup refused under the shared native ledger.
+    /// The actual owner clock lookup refused.
     #[error(transparent)]
     ClockRead(#[from] CheckedMonitorClockReadError),
-    /// The shared native preparation budget's route or storage owner stopped
-    /// the selection; constructing this allocates nothing.
-    #[error("shared native preparation stopped at {locus:?}: {stop:?}")]
-    Stopped {
-        /// The route's or storage owner's stop.
-        stop: filament_exact::Stop,
-        /// The selection step the stop interrupted.
-        locus: NativeJoinLocus,
-    },
+    /// Caller-owned bounds or storage stopped selection before a conclusion.
+    #[error("plan authority stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
     /// A previously paid temporary container reserve failed.
     #[error(transparent)]
     Allocation(#[from] std::collections::TryReserveError),
@@ -332,7 +325,7 @@ impl PlanAuthorityRefusal {
             Self::ReadIncomplete(_) => PlanAuthorityRefusalCode::ReadIncomplete,
             Self::ReadCatalogUnavailable(_) => PlanAuthorityRefusalCode::ReadRefused,
             Self::ClockRead(_) => PlanAuthorityRefusalCode::ClockRead,
-            Self::Stopped { .. } => PlanAuthorityRefusalCode::Budget,
+            Self::Stopped(_) => PlanAuthorityRefusalCode::Stopped,
             Self::Allocation(_) => PlanAuthorityRefusalCode::Allocation,
         }
     }
@@ -426,18 +419,17 @@ impl PlanRoot {
     /// Original source/claim selections are checked independently; node keys are
     /// compared structurally, and the original claim joins through this emission's
     /// retained rows to the strict reader's final clause. No second emission is made.
-    /// The caller binds the budget to its route's bounds and storage owner
-    /// before entry; every comparison observes that route and every retained
-    /// byte is reserved from that owner.
+    /// Every comparison observes the caller's route bounds and every retained
+    /// byte is reserved from its storage owner.
     pub fn admit_authority(
         self,
         selection: PlanAuthoritySelection<'_>,
         progress: Option<progress::View>,
         validation: PlanAuthorityValidationCaps,
-        budget: &mut NativeJoinBudget,
-        locus: NativeJoinLocus,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<AdmittedPlanAuthority, PlanAuthorityRefusal> {
-        let mut charge = charge::Charge::new(budget, locus);
+        let mut charge = charge::Charge::new(bounds, storage);
         charge.poll()?;
         let progress = progress.ok_or(PlanAuthorityRefusal::MissingProgress)?;
         let original_source = self.checked_unit().source().identity();
@@ -527,29 +519,25 @@ impl PlanRoot {
             }
         }
         let declaration = declaration.ok_or(PlanAuthorityRefusal::FinalEmission)?;
-        // The strict V2 read runs under the caller's own shared native budget,
-        // so its stop is this refusal's `Stopped`.
-        let package = match read_checked_package_with_budget(
+        let package = match read_checked_package_bounded(
             self.emission().package().bytes(),
             validation.read,
             self.emission().evidence(),
-            &mut *charge.budget,
+            bounds,
+            storage,
         ) {
-            CheckedPackageBudgetedDispatchResult::AdmittedV2(package) => package,
-            CheckedPackageBudgetedDispatchResult::Refused(error) => {
+            CheckedPackageDispatchResult::AdmittedV2(package) => package,
+            CheckedPackageDispatchResult::Refused(error) => {
                 return Err(PlanAuthorityRefusal::ReadRefused(error));
             }
-            CheckedPackageBudgetedDispatchResult::Incomplete(error) => {
+            CheckedPackageDispatchResult::Incomplete(error) => {
                 return Err(PlanAuthorityRefusal::ReadIncomplete(error));
             }
-            CheckedPackageBudgetedDispatchResult::CatalogUnavailable(error) => {
+            CheckedPackageDispatchResult::CatalogUnavailable(error) => {
                 return Err(PlanAuthorityRefusal::ReadCatalogUnavailable(error));
             }
-            CheckedPackageBudgetedDispatchResult::Stopped(stop) => {
-                return Err(PlanAuthorityRefusal::Stopped {
-                    stop,
-                    locus: charge.locus,
-                });
+            CheckedPackageDispatchResult::Stopped(stop) => {
+                return Err(PlanAuthorityRefusal::Stopped(stop));
             }
         };
         let checked_tick_period = {
@@ -583,7 +571,20 @@ impl PlanRoot {
                 role: CheckedOccurrenceRole::Claim,
                 ordinal: claim.occurrence().origin().ordinal(),
             };
-            let clock = final_plan.clock_for_claim(declaration, &occurrence, charge.budget)?;
+            let clock = match final_plan.clock_for_claim_bounded(
+                declaration,
+                &occurrence,
+                bounds,
+                storage,
+            ) {
+                Ok(clock) => clock,
+                Err(CheckedMonitorClockBoundedReadError::Refused(error)) => {
+                    return Err(PlanAuthorityRefusal::ClockRead(error));
+                }
+                Err(CheckedMonitorClockBoundedReadError::Stopped(stop)) => {
+                    return Err(PlanAuthorityRefusal::Stopped(stop));
+                }
+            };
             time_source::checked_period(&package, clock.clock(), row, &mut charge)?
         };
         progress.association_canonical_bytes()?;
@@ -604,18 +605,15 @@ impl PlanRoot {
 }
 
 /// Admit an independently validated progress view against `root` and the
-/// caller's complete authority selections.
-///
-/// This public handoff preserves the observation owner's validated view and
-/// the caller's shared native budget while delegating the same-emission
-/// checks to [`PlanRoot::admit_authority`].
+/// caller's complete authority selections under the same bounds and storage
+/// owner.
 pub fn admit_progress_view(
     root: PlanRoot,
     selection: PlanAuthoritySelection<'_>,
     progress: Option<progress::View>,
     validation: PlanAuthorityValidationCaps,
-    budget: &mut NativeJoinBudget,
-    locus: NativeJoinLocus,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<AdmittedPlanAuthority, PlanAuthorityRefusal> {
-    root.admit_authority(selection, progress, validation, budget, locus)
+    root.admit_authority(selection, progress, validation, bounds, storage)
 }

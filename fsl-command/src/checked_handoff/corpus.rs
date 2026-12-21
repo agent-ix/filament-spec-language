@@ -858,22 +858,15 @@ mod erased {
     }
 }
 
-/// The native join ledger and the caller's cancellation handle the operand
-/// slot resolution of a corpus build runs under.
-pub(super) struct SlotBudget<'a> {
-    pub(super) native: &'a filament_contract_model::NativeJoinBudget,
-    pub(super) cancel: &'a filament_exact::Cancel,
-}
-
 /// Build, verify and encode the cases that belong to `base`.
 pub(super) fn build(
     base: &[u8],
     selection: &CheckedHandoffSelection,
     evidence: &CheckedPackageEvidence,
     environment: &dyn Environment,
-    budget: &SlotBudget<'_>,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<Cases, Error> {
-    build_cases(table(), base, selection, evidence, environment, budget)
+    build_cases(table(), base, selection, evidence, environment, exec)
 }
 
 /// [`build`] over `cases`, the rows of one table.
@@ -883,7 +876,7 @@ fn build_cases(
     selection: &CheckedHandoffSelection,
     evidence: &CheckedPackageEvidence,
     environment: &dyn Environment,
-    budget: &SlotBudget<'_>,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<Cases, Error> {
     let mut value: Value = serde_json::from_slice(base).map_err(|source| Error::Encode {
         what: "checked-package.json",
@@ -908,17 +901,18 @@ fn build_cases(
     // FR-322 "Operand index segments": the cases are authored against the
     // resolved form, whose node ids name graph positions, and written back
     // with operand slots and rows.
-    fsl_package_base::wire_id::resolve_operand_slots(
+    fsl_package_base::wire_id::resolve_operand_slots_bounded(
         &mut value,
-        budget.native,
-        filament_semantic_value::identity_limits::IdentityLimits::default(),
-        budget.cancel,
+        exec.bounds(),
+        exec.storage().budget(),
     )
-    .map_err(|detail| match detail {
-        fsl_package_base::wire_id::WireGraphError::Cancelled(cause) => Error::Cancelled(cause),
-        detail => Error::ReadBackDiffers {
-            detail: detail.to_string(),
-        },
+    .map_err(|error| match error {
+        fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => Error::Stopped(stop),
+        fsl_package_base::wire_id::BoundedWireGraphError::Graph(detail) => {
+            Error::ReadBackDiffers {
+                detail: detail.to_string(),
+            }
+        }
     })?;
     let mut manifest_cases = Vec::new();
     let mut files = Vec::new();
@@ -930,7 +924,7 @@ fn build_cases(
             what: "mutations case",
             source,
         })?;
-        verify(&case, &made, &bytes, base, selection, evidence, environment)?;
+        verify(&case, &made, &bytes, base, selection, evidence, environment, exec)?;
         let file = format!("mutations/{}.json", case.identity);
         manifest_cases.push(json!({
             "identity": case.identity,
@@ -964,11 +958,16 @@ fn verify(
     selection: &CheckedHandoffSelection,
     evidence: &CheckedPackageEvidence,
     environment: &dyn Environment,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<(), Error> {
     if bytes == base {
         return Err(mismatch(case.identity));
     }
-    let result = environment.read(bytes, READ_LIMITS, evidence);
+    let limits = fsl_package_base::V2ReadLimits::bounded(1 << 24)
+        .with_artifact_bytes(usize::try_from(READ_LIMITS.bytes).unwrap_or(usize::MAX));
+    let result = environment
+        .read(bytes, limits, evidence, exec.bounds(), exec.storage().budget())
+        .map_err(Error::Stopped)?;
     match &made.expected {
         Expected::Reader(declared) => {
             if refusal_of(&result).as_ref() == Some(declared) {
@@ -1004,8 +1003,8 @@ mod tests {
     use std::path::Path;
 
     use filament_contract_model::{
-        CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageReadLimits,
-        CheckedPackageRefusal, CheckedPackageRefusalCode, CheckedPackageV2,
+        CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageRefusal,
+        CheckedPackageRefusalCode, CheckedPackageV2,
     };
     use serde_json::{json, Value};
 
@@ -1027,10 +1026,12 @@ mod tests {
         fn read(
             &self,
             _bytes: &[u8],
-            _limits: CheckedPackageReadLimits,
+            _limits: fsl_package_base::V2ReadLimits,
             _evidence: &CheckedPackageEvidence,
-        ) -> CheckedPackageDispatchResult {
-            CheckedPackageDispatchResult::Refused(CheckedPackageRefusal {
+            _bounds: &filament_exact::Bounds,
+            _storage: &filament_exact::StorageBudget,
+        ) -> Result<CheckedPackageDispatchResult, filament_exact::Stop> {
+            Ok(CheckedPackageDispatchResult::Refused(CheckedPackageRefusal {
                 code: CheckedPackageRefusalCode::InvalidPackage,
                 loci: vec![],
                 cause: None,
@@ -1042,7 +1043,7 @@ mod tests {
                 type_argument_detail: None,
                 selected_function_name: None,
                 clause_occurrence: None,
-            })
+            }))
         }
 
         fn check(

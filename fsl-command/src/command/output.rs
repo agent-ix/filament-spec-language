@@ -25,16 +25,18 @@ pub struct NativeResult(NativeResultDocument, #[serde(skip)] Option<std::rc::Rc<
 #[derive(Debug)]
 pub(in crate::command) struct PreparedAnalyzeDocument {
     document: std::rc::Rc<OriginalAnalyzeDocument>,
-    _storage: filament_exact::StorageLease,
 }
 
 /// The original produced JSON is immutable and shared only after its one move.
 /// Native evidence remains on the separate protected typed completion.
 #[derive(Debug)]
-pub(in crate::command) struct OriginalAnalyzeDocument(Value);
+pub(in crate::command) struct OriginalAnalyzeDocument {
+    value: Value,
+    _lease: filament_exact::StorageLease,
+}
 impl OriginalAnalyzeDocument {
     pub(in crate::command) fn value(&self) -> &Value {
-        &self.0
+        &self.value
     }
 }
 impl PreparedAnalyzeDocument {
@@ -43,15 +45,17 @@ impl PreparedAnalyzeDocument {
         ctx: &fsl_eval::context::EvalContext<'_>,
         locus: filament_contract_model::NativeJoinLocus,
     ) -> Result<Self, fsl_replay::NativeProtocolPrefixRefusal> {
-        let _storage = selection.reserve_recording_read(
+        let lease = selection.reserve_recording_read(
             ctx,
             std::mem::size_of::<OriginalAnalyzeDocument>() + 2 * std::mem::size_of::<usize>(),
             locus,
         )?;
         // No result, terminal or proof is present during preparation.
         Ok(Self {
-            document: std::rc::Rc::new(OriginalAnalyzeDocument(Value::Null)),
-            _storage,
+            document: std::rc::Rc::new(OriginalAnalyzeDocument {
+                value: Value::Null,
+                _lease: lease,
+            }),
         })
     }
 
@@ -62,13 +66,13 @@ impl PreparedAnalyzeDocument {
         // This preparation type exposes no handle or Clone implementation.
         std::rc::Rc::get_mut(&mut self.document)
             .expect("unshared private result preparation")
-            .0 = document;
+            .value = document;
         self.document
     }
 }
 impl Drop for OriginalAnalyzeDocument {
     fn drop(&mut self) {
-        fsl_foundation::node_wire::discard_node_json(std::mem::take(&mut self.0));
+        fsl_foundation::node_wire::discard_node_json(std::mem::take(&mut self.value));
     }
 }
 

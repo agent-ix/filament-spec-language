@@ -235,23 +235,5 @@
         }
       ]
     }
-  },
-  "budget": {
-    "work_limit": 100000000,
-    "storage_limit": 100000000,
-    "read_storage_limit": 100000000,
-    "consumed": {
-      "work": 328871,
-      "storage": 6079
-    },
-    "read_storage_consumed": 85115630,
-    "last_success_delta": {
-      "work": 7,
-      "storage": 1
-    },
-    "last_success_read_storage_delta": null,
-    "first_unpaid": null,
-    "first_unpaid_read_storage": null,
-    "first_unpaid_locus": null
   }
 }

@@ -18,13 +18,28 @@ pub fn plan_candidate_refusal(
     package: &CheckedPackageV2,
     native: &filament_contract_model::NativeJoinBudget,
 ) -> Result<Option<filament_contract_model::CheckedPackageRefusal>, filament_exact::Stop> {
+    plan_candidate_refusal_bounded(package, native.bounds(), native.storage())
+}
+
+/// The same plan-candidate rule under route-owned bounds and storage.
+pub fn plan_candidate_refusal_bounded(
+    package: &CheckedPackageV2,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<filament_contract_model::CheckedPackageRefusal>, filament_exact::Stop> {
     use filament_contract_model::{
         CheckedNodeKind as Kind, CheckedPackageRefusal, CheckedPackageRefusalCause as Cause,
         CheckedPackageRefusalCode as Code, CheckedPackageRefusalData,
         CheckedPackageRefusalLocation, ClaimForm, CompositeTypeForm, HybridForm, ModelForm,
         ValueForm,
     };
+    bounds.poll()?;
     let nodes = &package.resolved_graph().nodes;
+    let _lease = storage.reserve(
+        u64::try_from(nodes.len())
+            .unwrap_or(u64::MAX)
+            .saturating_mul((2 * std::mem::size_of::<usize>()) as u64),
+    )?;
     // Borrow the retained ids rather than cloning structural-key trees.
     let parameters: std::collections::BTreeMap<_, _> = nodes
         .iter()
@@ -32,6 +47,7 @@ pub fn plan_candidate_refusal(
         .map(|node| (&node.node_id, &node.semantic_type))
         .collect();
     for (position, node) in nodes.iter().enumerate() {
+        bounds.poll()?;
         if package.node_kind(&node.node_id) != Some(Kind::Claim(ClaimForm::SynthesisRequest)) {
             continue;
         }
@@ -82,7 +98,7 @@ pub fn plan_candidate_refusal(
             selected_function_name: None,
             clause_occurrence: None,
         };
-        return CheckedPackageRefusal::from_data(data, native.bounds(), native.storage())
+        return CheckedPackageRefusal::from_data(data, bounds, storage)
             .map(Some);
     }
     Ok(None)
@@ -99,6 +115,16 @@ pub fn locate_plan_candidate_refusal(
     bytes: &[u8],
     refusal: filament_contract_model::CheckedPackageRefusal,
     native: &NativeJoinBudget,
+) -> Result<filament_contract_model::CheckedPackageRefusal, Stop> {
+    locate_plan_candidate_refusal_bounded(bytes, refusal, native.bounds(), native.storage())
+}
+
+/// Locate a plan-candidate refusal under route-owned bounds and storage.
+pub fn locate_plan_candidate_refusal_bounded(
+    bytes: &[u8],
+    refusal: filament_contract_model::CheckedPackageRefusal,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<filament_contract_model::CheckedPackageRefusal, Stop> {
     use crate::wire_id::WireGraphError;
     use filament_contract_model::{
@@ -125,13 +151,20 @@ pub fn locate_plan_candidate_refusal(
     else {
         return Ok(refusal);
     };
+    let parse_bytes = u64::try_from(bytes.len())
+        .unwrap_or(u64::MAX)
+        .checked_mul(4)
+        .ok_or_else(|| filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
+            requested: filament_exact::Needed::Exact(u64::MAX),
+        }))?;
+    let _parse_lease = storage.reserve(parse_bytes)?;
     let Ok(mut wire) = serde_json::from_slice::<serde_json::Value>(bytes) else {
         return Ok(refusal);
     };
     let graph = match crate::wire_id::WireGraph::of_package_value(
         &wire,
-        native.bounds(),
-        native.storage(),
+        bounds,
+        storage,
     ) {
         Ok(graph) => graph,
         Err(error) => return stop_or(error, refusal),
@@ -139,20 +172,18 @@ pub fn locate_plan_candidate_refusal(
     let Some(locus) = refusal.locus.as_ref() else {
         return Ok(refusal);
     };
-    let locus = match graph.key(locus, native.bounds(), native.storage()) {
+    let locus = match graph.key(locus, bounds, storage) {
         Ok(locus) => locus,
         Err(error) => return stop_or(WireGraphError::from(error), refusal),
     };
     if graph.keys().get(position) != Some(&locus) {
         return Ok(refusal);
     }
-    if let Err(error) = crate::wire_id::resolve_operand_slots(
-        &mut wire,
-        native,
-        filament_semantic_value::identity_limits::IdentityLimits::default(),
-        native.bounds().cancel(),
-    ) {
-        return stop_or(error, refusal);
+    if let Err(error) = crate::wire_id::resolve_operand_slots_bounded(&mut wire, bounds, storage) {
+        return match error {
+            crate::wire_id::BoundedWireGraphError::Stop(stop) => Err(stop),
+            crate::wire_id::BoundedWireGraphError::Graph(error) => stop_or(error, refusal),
+        };
     }
     let Some(nodes) = wire["semantic_graph"]["nodes"].as_array() else {
         return Ok(refusal);
@@ -220,7 +251,7 @@ pub fn locate_plan_candidate_refusal(
     };
     let mut loci = refusal.loci.clone();
     loci[0].path = Some(candidate_binding_path(claim_at, at));
-    refusal.with_loci(loci, native.bounds(), native.storage())
+    refusal.with_loci(loci, bounds, storage)
 }
 
 /// The caller's stop a wire-graph failure carries, which is the location's

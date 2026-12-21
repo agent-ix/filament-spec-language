@@ -419,23 +419,19 @@ pub(super) trait CandidateEvaluator {
 }
 
 /// The domain values in ascending order.
-fn ascending(domain: &IntegerInterval) -> impl Iterator<Item = ExactValue> {
-    let upper = domain.upper().clone();
-    std::iter::successors(Some(domain.lower().clone()), |value| {
-        Some(value.add(&Integer::one()))
-    })
-    .take_while(move |value| *value <= upper)
-    .map(ExactValue::Integer)
+fn ascending<'a>(
+    domain: &IntegerInterval,
+    ctx: &'a RefCell<EvalContext<'_>>,
+) -> CandidateOrder<'a> {
+    integer_domain_order(domain, ctx, true)
 }
 
 /// The domain values in descending order.
-fn descending(domain: &IntegerInterval) -> impl Iterator<Item = ExactValue> {
-    let lower = domain.lower().clone();
-    std::iter::successors(Some(domain.upper().clone()), |value| {
-        Some(value.sub(&Integer::one()))
-    })
-    .take_while(move |value| *value >= lower)
-    .map(ExactValue::Integer)
+fn descending<'a>(
+    domain: &IntegerInterval,
+    ctx: &'a RefCell<EvalContext<'_>>,
+) -> CandidateOrder<'a> {
+    integer_domain_order(domain, ctx, false)
 }
 
 /// Visit `order` and evaluate each value once, stopping at the first value the
@@ -444,6 +440,64 @@ fn descending(domain: &IntegerInterval) -> impl Iterator<Item = ExactValue> {
 /// is evaluated.
 type Candidate = Result<(ExactValue, Option<Integer>), Halt>;
 type CandidateOrder<'a> = Box<dyn Iterator<Item = Candidate> + 'a>;
+
+fn integer_domain_order<'a>(
+    domain: &IntegerInterval,
+    ctx: &'a RefCell<EvalContext<'_>>,
+    ascending: bool,
+) -> CandidateOrder<'a> {
+    let (first, end) = {
+        let context = ctx.borrow();
+        let (first, end) = if ascending {
+            (domain.lower(), domain.upper())
+        } else {
+            (domain.upper(), domain.lower())
+        };
+        (
+            first
+                .checked_copy(context.bounds(), context.builder())
+                .map_err(|stop| halt(&context, stop, None)),
+            end.checked_copy(context.bounds(), context.builder())
+                .map_err(|stop| halt(&context, stop, None)),
+        )
+    };
+    let first = match first {
+        Ok(value) => value,
+        Err(error) => return Box::new(std::iter::once(Err(error))),
+    };
+    let end = match end {
+        Ok(value) => value,
+        Err(error) => return Box::new(std::iter::once(Err(error))),
+    };
+    let step = Integer::one();
+    let mut next = Some(first);
+    Box::new(std::iter::from_fn(move || {
+        let value = next.take()?;
+        if (ascending && value > end) || (!ascending && value < end) {
+            return None;
+        }
+        if value == end {
+            return Some(Ok((ExactValue::Integer(value), None)));
+        }
+        let context = ctx.borrow();
+        next = match filament_exact::evaluate_integer_arithmetic(
+            if ascending {
+                filament_exact::IntegerArithmetic::Add(&value, &step)
+            } else {
+                filament_exact::IntegerArithmetic::Subtract(&value, &step)
+            },
+            None,
+            context.bounds(),
+            context.builder(),
+        ) {
+            filament_exact::Outcome::Completed(next) => Some(next),
+            filament_exact::Outcome::Stopped(stop) => {
+                return Some(Err(halt(&context, stop, None)));
+            }
+        };
+        Some(Ok((ExactValue::Integer(value), None)))
+    }))
+}
 
 fn search_domain(
     mut order: impl Iterator<Item = Candidate>,
@@ -600,11 +654,9 @@ impl<'a> ValueRun<'a, '_> {
                 Some(objective)
                     if objective.is_candidate && objective.direction == Direction::Maximize =>
                 {
-                    Ok(Box::new(
-                        descending(interval).map(|value| Ok((value, None))),
-                    ))
+                    Ok(descending(interval, self.ctx))
                 }
-                _ => Ok(Box::new(ascending(interval).map(|value| Ok((value, None))))),
+                _ => Ok(ascending(interval, self.ctx)),
             };
         }
         if !matches!(self.domain, ValueType::Composite(_)) {
@@ -1249,11 +1301,13 @@ pub(super) fn run_bytes(
     if checked.plan().is_some() {
         let wire = fsl_package_base::wire_id::WireGraph::read_package_bytes_bounded(
             compiled.emitted.package().bytes(),
-            intake.bounds(),
-            intake.storage(),
+            ctx.bounds(),
+            ctx.builder(),
         )
-        .map_err(|error| match error {
-            fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => super::bare_stop(stop),
+        .map_err(|failure| match failure {
+            fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
+                super::ctx_stop(&ctx, stop)
+            }
             fsl_package_base::wire_id::BoundedWireGraphError::Graph(_) => refused(
                 "/request/synthesis",
                 "the emitted hybrid package has no wire graph",
@@ -1390,11 +1444,9 @@ impl SourceEvaluator<'_, '_> {
         body: &filament_checked::CheckedBody,
         candidate: &ExactValue,
     ) -> Result<ExactValue, Halt> {
-        let context = self.ctx.borrow();
         let candidate = candidate
-            .checked_copy(context.bounds(), context.builder())
-            .map_err(|stop| halt(&context, stop, None))?;
-        drop(context);
+            .checked_copy(self.ctx.borrow().bounds(), self.ctx.borrow().builder())
+            .map_err(|stop| halt(&self.ctx.borrow(), stop, None))?;
         let evaluation = fsl_eval::value::evaluate_protocol_slot(
             self.package,
             body,
@@ -1577,19 +1629,21 @@ fn read_value_synthesis(
 )> {
     let projected = bare
         .project_value_synthesis(declaration, ctx.bounds(), ctx.builder())
-        .map_err(|failure| match failure.stop() {
-            Some(stop) => super::ctx_stop(ctx, stop.clone()),
-            None => refused(
+        .map_err(|failure| {
+            if let Some(stop) = failure.stop() {
+                return super::ctx_stop(ctx, stop.clone());
+            }
+            refused(
                 "/request/synthesis",
                 format!("checked synthesis read: {failure:?}"),
-            ),
+            )
         })?;
-    let world =
-        bare.world(ctx.bounds(), ctx.builder())
-            .map_err(|failure| match failure.stop() {
-                Some(stop) => super::ctx_stop(ctx, stop.clone()),
-                None => refused("/request/synthesis", format!("package world: {failure:?}")),
-            })?;
+    let world = bare.world(ctx.bounds(), ctx.builder()).map_err(|failure| {
+        if let Some(stop) = failure.stop() {
+            return super::ctx_stop(ctx, stop.clone());
+        }
+        refused("/request/synthesis", format!("package world: {failure:?}"))
+    })?;
     Ok((world, projected))
 }
 
@@ -1607,16 +1661,14 @@ impl PackageEvaluator<'_, '_> {
         candidate: &ExactValue,
     ) -> Result<ExactValue, Halt> {
         let slot = self.projected.candidate_slot();
-        let context = self.ctx.borrow();
-        let candidate = candidate
-            .checked_copy(context.bounds(), context.builder())
-            .map_err(|stop| halt(&context, stop, None))?;
-        drop(context);
-        let frame_slots = expression.frame_slots().max(slot.saturating_add(1));
         let mut frame = std::iter::repeat_with(|| None)
-            .take(frame_slots)
+            .take(expression.frame_slots().max(slot.saturating_add(1)))
             .collect::<Vec<_>>();
-        frame[slot] = Some(candidate);
+        frame[slot] = Some(
+            candidate
+                .checked_copy(self.ctx.borrow().bounds(), self.ctx.borrow().builder())
+                .map_err(|stop| halt(&self.ctx.borrow(), stop, None))?,
+        );
         let evaluation = fsl_eval::bare::evaluate_bare_expression(
             self.world,
             expression,
