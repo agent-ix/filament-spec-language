@@ -7583,11 +7583,11 @@ mod tests {
         let dependencies = BTreeMap::from([("dep".to_owned(), dependency)]);
         document(json!({"request_index": 0, "package": "dep"}))
             .validate_accounting_references(&own, &dependencies, &bounds, &storage)
-            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|stop| std::panic::panic_any(stop))
             .expect("the reference resolves in the named dependency graph");
         let own_scope = document(json!({"request_index": 0}))
             .validate_accounting_references(&own, &dependencies, &bounds, &storage)
-            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|stop| std::panic::panic_any(stop))
             .expect_err("the own graph has no node at the held index");
         assert!(matches!(
             own_scope,
@@ -7595,7 +7595,7 @@ mod tests {
         ));
         let unknown = document(json!({"request_index": 0, "package": "elsewhere"}))
             .validate_accounting_references(&own, &dependencies, &bounds, &storage)
-            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|stop| std::panic::panic_any(stop))
             .expect_err("an unnamed dependency graph is refused");
         assert!(matches!(
             unknown,
