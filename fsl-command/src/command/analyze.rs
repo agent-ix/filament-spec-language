@@ -554,6 +554,9 @@ struct PackageSelection {
 /// FR-531 "Denial is its own typed refusal": a denied identity join names the
 /// `i2.*` setting, never a witness defect.
 fn native_join_cause(failure: fsl_package_base::NativeJoinFailure) -> RunCause {
+    if let Some(stop) = failure.stop().cloned() {
+        return RunCause::NativeStop(stop);
+    }
     let setting = failure
         .setting()
         .map_or_else(|| "i2.work_units".to_owned(), |setting| setting.to_string());
@@ -738,11 +741,18 @@ fn run_package_with<R>(
         invocation,
         source_observation,
     };
+    let route_bounds = fsl_replay_spine::route::route_bounds(limits.value, cancel);
+    let route_ctx = fsl_replay_spine::route::route_ctx(
+        &route_bounds,
+        filament_eval::StorageLimits::default(),
+    );
     let invoke = |execution: AdmittedAnalyze<'_, PackageRunError>| {
         visit(AnalyzeExecution {
             admitted: execution.map_settlement(|result| {
                 result
-                    .map_err(|failure| package_run_cause(failure, package.package().name()))
+                    .map_err(|failure| {
+                        package_run_cause(failure, package.package().name(), &route_ctx)
+                    })
                     .and_then(|settled| {
                         normalize_then_bind(settled, operation, &items, &documents, &request)
                             .map_err(document_cause)
@@ -779,7 +789,7 @@ fn run_package_with<R>(
         &|index| deadline.item_checkpoint(index),
         invoke,
     )
-    .map_err(|failure| package_run_cause(failure, package.package().name()))
+    .map_err(|failure| package_run_cause(failure, package.package().name(), &route_ctx))
 }
 
 /// A selected clause is distinct from an absent claim name, including when
@@ -793,7 +803,10 @@ fn package_clause_refusal(
     use fsl_semantics::source::PackageClauseRefusal;
     let message = format!("the selected package clause at {node:?} could not rebuild: {refusal:?}");
     let (code, cause) = match refusal {
-        PackageClauseRefusal::Stopped(stop) => return RunCause::NativeStop(stop),
+        PackageClauseRefusal::Stopped(stop)
+        | PackageClauseRefusal::Domains(fsl_semantics::family::ClassifyFailure::Stopped(stop)) => {
+            return RunCause::NativeStop(stop)
+        }
         PackageClauseRefusal::Profile(_) => {
             return RunCause::AnalyzeNotYetImplemented {
                 member: "package",
@@ -2708,6 +2721,11 @@ fn settle_over_admitted_package<R>(
     settle: &Settle<'_>,
     visit: &mut Option<impl FnOnce(AdmittedAnalyze<'_, RunCause>) -> R>,
 ) -> AdmittedAttempt<R> {
+    let bounds = fsl_replay_spine::route::route_bounds(routed.limits.value, settle.cancel);
+    let route_ctx = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits::default(),
+    );
     over_admitted_package(
         package,
         packages,
@@ -2732,8 +2750,8 @@ fn settle_over_admitted_package<R>(
                 |admitted| {
                     let visit = visit.take().expect("the visitor runs once");
                     visit(admitted.map_settlement(|result| {
-                        let mut settled =
-                            result.map_err(|failure| package_run_cause(failure, &name))?;
+                        let mut settled = result
+                            .map_err(|failure| package_run_cause(failure, &name, &route_ctx))?;
                         settled
                             .bind_effect_decisions(
                                 routed.items.as_deref().unwrap_or_default(),
@@ -2750,7 +2768,11 @@ fn settle_over_admitted_package<R>(
                 Err(failure) if input_refusal::admitted_forms_do_not_cover(&failure) => {
                     AdmittedAttempt::Fallback(protocol_ordinals)
                 }
-                Err(failure) => AdmittedAttempt::Settled(Err(package_run_cause(failure, &name))),
+                Err(failure) => AdmittedAttempt::Settled(Err(package_run_cause(
+                    failure,
+                    &name,
+                    &route_ctx,
+                ))),
             }
         },
     )
@@ -2777,10 +2799,7 @@ pub(super) fn over_admitted_package<R>(
     let Some(read) = read else {
         return AdmittedAttempt::Fallback(std::collections::BTreeMap::new());
     };
-    let bounds = fsl_replay_spine::route::route_bounds(
-        fsl_replay_base::limits::default_value_limits(),
-        settle.cancel,
-    );
+    let bounds = fsl_replay_spine::route::route_bounds(routed.limits.value, settle.cancel);
     let route_ctx = fsl_replay_spine::route::route_ctx(
         &bounds,
         filament_eval::StorageLimits::default(),
@@ -2957,6 +2976,11 @@ fn with_settled_items<'u, R>(
     operation: fsl_replay::Operation,
     visit: impl FnOnce(AdmittedAnalyze<'_, RunCause>) -> R,
 ) -> Result<R> {
+    let bounds = fsl_replay_spine::route::route_bounds(routed.limits.value, settle.cancel);
+    let mut route_ctx = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits::default(),
+    );
     let mut visit = Some(visit);
     let mut protocol_ordinals = std::collections::BTreeMap::new();
     let mut package_route_attempted = false;
@@ -2989,7 +3013,7 @@ fn with_settled_items<'u, R>(
             routed.limits,
             settle.cancel,
         ) {
-            protocol_ordinals = source_protocol_control_ordinals(package, &read);
+            protocol_ordinals = source_protocol_control_ordinals(package, &read, &route_ctx)?;
         }
     }
     let visit = visit.expect("the visitor is unspent until a settlement takes it");
@@ -3023,11 +3047,6 @@ fn with_settled_items<'u, R>(
             message: ambiguity.to_string(),
         })?;
     let subject = &routed.subject;
-    let bounds = fsl_replay_spine::route::route_bounds(routed.limits.value, settle.cancel);
-    let mut route_ctx = fsl_replay_spine::route::route_ctx(
-        &bounds,
-        filament_eval::StorageLimits::default(),
-    );
     let mut resolved = resolve_items_with_protocol_ordinals(
         ItemResolutionSubject { package, subject },
         routed.items.as_deref(),
@@ -3956,10 +3975,7 @@ pub(super) fn analyze_limits(
     request: &wire::AnalyzeRequestLimitOverrides,
     deadline_ms: Option<u64>,
 ) -> AnalyzeLimits {
-    use fsl_replay_base::limits::ValueLimitsExt as _;
     let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    limits.value =
-        filament_exact::ValueLimits::with_entries(limits.value, request.accounting.entries());
     limits.subject.observation = request.observation.resolve();
     limits.subject.normalization = request.normalization.resolve();
     limits.deadline =
@@ -4009,7 +4025,7 @@ pub(super) fn analyze_document_cause(error: AnalyzeDocumentError) -> RunCause {
         AnalyzeDocumentError::NativeConstructionShared(outcome) => {
             native_construction_shared_cause(outcome)
         }
-        AnalyzeDocumentError::Accounting(original) => RunCause::AnalyzeAccounting(original),
+        AnalyzeDocumentError::Accounting(_) => RunCause::AnalyzeFault,
         // A bound or an interruption of the run's own work is the run's stop.
         AnalyzeDocumentError::Stopped(record) => {
             RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Stopped(record)))
@@ -4047,7 +4063,10 @@ pub(super) fn analyze_document_cause(error: AnalyzeDocumentError) -> RunCause {
         AnalyzeDocumentError::Fault | AnalyzeDocumentError::TemporalSmtOutcome(_) => {
             RunCause::AnalyzeFault
         }
-        AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
+        AnalyzeDocumentError::Identity(error) => match super::identity_cause(error) {
+            Ok(cause) => cause,
+            Err(stop) => RunCause::NativeStop(stop),
+        },
         AnalyzeDocumentError::RecordingPreparation(failure) => {
             RunCause::RecordingResultRead(AnalyzeReadError::RecordingPreparation(failure))
         }
@@ -4168,12 +4187,6 @@ fn package_loop_proofs_unreadable(
                     route_ctx.bounds(),
                     route_ctx.builder(),
                 ) {
-                    let failure = match failure {
-                        fsl_package::BareSelectionFailure::Stopped(stop) => {
-                            return Err(super::ctx_stop(route_ctx, stop));
-                        }
-                        failure => failure,
-                    };
                     match loop_proof_projection_requires_fallback(failure) {
                         Ok(()) => unreadable = true,
                         Err(failure) => {
