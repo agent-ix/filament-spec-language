@@ -13,9 +13,9 @@ use fsl_replay::{
     ObjectEnvironment, ReplayLimits, ReplayResult, ReplayResultVerdict, TerminalRecord,
     TerminalValue, Value, WitnessValue,
 };
+use fsl_replay_base::test_support::prelude::*;
 use fsl_route::request::items_from_requirements;
 use fsl_route::Registry;
-use fsl_replay_base::test_support::prelude::*;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     BindingValue, BodyTerm, LeafTerm, LiteralValue, MemberTerm, NodeTag, PackageDeclarations,
@@ -53,12 +53,15 @@ const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
     function letargif using v(a: Int[0, 100], b: Int[1, 12]): Boolean pure { let r = if a > 0 then a mod b else 0 in accw(r) }\n";
 
 fn interval(lower: i64, upper: i64) -> ValueType {
+    let fixture = FixtureContext::new();
     ValueType::Int(
-        IntegerInterval::new(
+        IntegerInterval::construct(
             fixture_integer_value(i128::from(lower)),
             fixture_integer_value(i128::from(upper)),
+            fixture.bounds(),
+            fixture.storage(),
         )
-        .expect("valid interval"),
+        .expect("fixture integer interval admits"),
     )
 }
 
@@ -95,12 +98,18 @@ fn graph_type(graph: &SourceCheckedGraph, key: NodeKey) -> ValueType {
                     else {
                         panic!("integer endpoint")
                     };
-                    (binding.name.as_str(), value.clone())
+                    (binding.name.as_str(), value.fixture_copy())
                 })
                 .collect::<BTreeMap<_, _>>();
             assert_eq!(endpoints.len(), 2);
+            let fixture = FixtureContext::new();
             ValueType::Int(
-                IntegerInterval::new(endpoints["min"].clone(), endpoints["max"].clone())
+                IntegerInterval::construct(
+                    endpoints["min"].fixture_copy(),
+                    endpoints["max"].fixture_copy(),
+                    fixture.bounds(),
+                    fixture.storage(),
+                )
                     .expect("nonempty integer range"),
             )
         }
@@ -135,6 +144,8 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
         &unit.selections().models,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the model is admitted");
     let graph =
@@ -535,7 +546,7 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
             Some(member.occurrence())
         );
         let replayed =
-            crate::support::replay_with_model_input(wire.clone(), ReplayLimits::default());
+            crate::support::replay_with_model_input(wire.fixture_copy(), ReplayLimits::default());
         let ReplayResult::Input(result) = replayed.as_ref().expect("request replays") else {
             panic!("input replay")
         };

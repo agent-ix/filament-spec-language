@@ -207,7 +207,12 @@ fn a_model_replay_acquisition_allocation_keeps_the_actual_item_resource_evidence
 fn a_deadlock_counterexample_reproduces_and_a_truncated_one_disagrees() {
     let case = case(CONTRACT, &[0]);
     let payload = counterexample(&case);
-    let replayed = replay(&case, payload.clone(), &filament_exact::Cancel::new()).expect("replays");
+    let replayed = replay(
+        &case,
+        payload.fixture_copy(),
+        &filament_exact::Cancel::new(),
+    )
+    .expect("replays");
     assert!(matches!(
         replayed.settlement(),
         ModelTraceObservation::Reproduced {
@@ -215,7 +220,12 @@ fn a_deadlock_counterexample_reproduces_and_a_truncated_one_disagrees() {
             trace_position: None
         }
     ));
-    let repeated = replay(&case, payload.clone(), &filament_exact::Cancel::new()).expect("replays");
+    let repeated = replay(
+        &case,
+        payload.fixture_copy(),
+        &filament_exact::Cancel::new(),
+    )
+    .expect("replays");
     assert!(matches!(
         repeated.settlement(),
         ModelTraceObservation::Reproduced {
@@ -274,9 +284,12 @@ fn a_counterexample_the_model_does_not_take_refuses_with_no_result() {
     let case = case(CONTRACT, &[0]);
     let payload = counterexample(&case);
 
-    let mut altered = payload.clone();
-    let system = fsl_eval::simulation::model::ModelSystem::new(case.subject().simulation, &mut crate::route::TestRoot::new().exec())
-        .expect("the model admits");
+    let mut altered = payload.fixture_copy();
+    let system = fsl_eval::simulation::model::ModelSystem::new(
+        case.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the model admits");
     let (bytes, _) = system
         .state_key(
             &system
@@ -299,9 +312,14 @@ fn a_counterexample_the_model_does_not_take_refuses_with_no_result() {
     );
     assert_eq!((code, tag), (Code::StaleDependency, "content-mismatch"));
 
-    let mut extended = payload.clone();
-    let last = extended.prefix[2].clone();
-    extended.prefix.push(last.clone());
+    let mut extended = payload.fixture_copy();
+    let last = extended.prefix[2]
+        .copy_within(fixture_bounds(), fixture_storage())
+        .expect("fixture step fits");
+    extended.prefix.push(
+        last.copy_within(fixture_bounds(), fixture_storage())
+            .expect("fixture step fits"),
+    );
     let (cause, code, tag) = refusal(replay(&case, extended, &filament_exact::Cancel::new()));
     assert_eq!(
         cause,
@@ -312,7 +330,7 @@ fn a_counterexample_the_model_does_not_take_refuses_with_no_result() {
     );
     assert_eq!((code, tag), (Code::InvalidRuntimeInput, "invalid-value"));
 
-    let mut outside = payload.clone();
+    let mut outside = payload.fixture_copy();
     outside.initial_state = 1;
     let (cause, code, _) = refusal(replay(&case, outside, &filament_exact::Cancel::new()));
     assert_eq!(
@@ -354,7 +372,7 @@ fn a_counterexample_resolves_its_item_by_clause_node_and_occurrence_key() {
         )
     };
     assert!(matches!(
-        replay_at(payload.clone(), node.clone(), occurrence.clone())
+        replay_at(payload.fixture_copy(), node.clone(), occurrence.clone())
             .expect("replays")
             .into_observations()
             .0,
@@ -362,9 +380,12 @@ fn a_counterexample_resolves_its_item_by_clause_node_and_occurrence_key() {
     ));
 
     let authored = crate::fixture_ids::node_key([7]);
-    let authored_key = OccurrenceKey::new(authored.clone(), Origin::new(Role::new("temporal"), 0));
+    let authored_key = OccurrenceKey::new(
+        authored.clone(),
+        fsl_replay_base::test_support::fixture_origin("temporal", 0),
+    );
     let (cause, code, tag) = refusal(replay_at(
-        payload.clone(),
+        payload.fixture_copy(),
         authored.clone(),
         authored_key.clone(),
     ));
@@ -376,8 +397,11 @@ fn a_counterexample_resolves_its_item_by_clause_node_and_occurrence_key() {
     );
     assert_eq!((code, tag), (Code::StaleDependency, "content-mismatch"));
 
-    let other_key = OccurrenceKey::new(node.clone(), Origin::new(Role::new("deadlock-freedom"), 1));
-    let (cause, _, _) = refusal(replay_at(payload.clone(), node.clone(), other_key));
+    let other_key = OccurrenceKey::new(
+        node.clone(),
+        fsl_replay_base::test_support::fixture_origin("deadlock-freedom", 1),
+    );
+    let (cause, _, _) = refusal(replay_at(payload.fixture_copy(), node.clone(), other_key));
     assert!(
         matches!(cause, ModelTraceRefusal::ItemIdentity { .. }),
         "{cause:?}"
@@ -385,7 +409,7 @@ fn a_counterexample_resolves_its_item_by_clause_node_and_occurrence_key() {
 
     let mut formula = payload;
     formula.kind = CounterexampleKind::Formula;
-    let (cause, code, tag) = refusal(replay_at(formula.clone(), node.clone(), occurrence));
+    let (cause, code, tag) = refusal(replay_at(formula.fixture_copy(), node.clone(), occurrence));
     assert!(
         matches!(cause, ModelTraceRefusal::UnknownTemporalClause { .. }),
         "{cause:?}"
@@ -427,7 +451,12 @@ fn an_undefined_guard_counterexample_reproduces_only_where_it_is_undefined() {
         evaluation.cause,
         UndefinedCause::Kernel(filament_exact::Undefined::DivisionByZero)
     );
-    let replayed = replay(&case, payload.clone(), &filament_exact::Cancel::new()).expect("replays");
+    let replayed = replay(
+        &case,
+        payload.fixture_copy(),
+        &filament_exact::Cancel::new(),
+    )
+    .expect("replays");
     let ModelTraceObservation::Reproduced {
         value,
         trace_position,
@@ -435,7 +464,14 @@ fn an_undefined_guard_counterexample_reproduces_only_where_it_is_undefined() {
     else {
         panic!("the original undefined guard reproduces");
     };
-    assert_eq!(value, &ModelTraceValue::Undefined(evaluation.clone()));
+    assert_eq!(
+        value,
+        &ModelTraceValue::Undefined(
+            evaluation
+                .copy_within(fixture_bounds(), fixture_storage())
+                .expect("fixture reading fits")
+        )
+    );
     assert_eq!(*trace_position, Some(2));
     let disagrees = |payload: TemporalCounterexample| {
         matches!(
@@ -445,15 +481,15 @@ fn an_undefined_guard_counterexample_reproduces_only_where_it_is_undefined() {
             ModelTraceObservation::Inconclusive(DisagreementCause::Verdicts { .. })
         )
     };
-    let mut moved = payload.clone();
-    let mut other = payload.clone();
+    let mut moved = payload.fixture_copy();
+    let mut other = payload.fixture_copy();
     if let CounterexampleKind::UndefinedEvaluation(evaluation) = &mut moved.kind {
         evaluation.site.position = 1;
     }
     if let CounterexampleKind::UndefinedEvaluation(evaluation) = &mut other.kind {
         evaluation.site.locus = UndefinedLocus::Contract("Inc".to_owned());
     }
-    let mut truncated = payload.clone();
+    let mut truncated = payload.fixture_copy();
     truncated.prefix.pop();
     assert!(disagrees(moved), "where at position 1");
     assert!(disagrees(other), "another locus");
@@ -470,13 +506,12 @@ fn settle(
         fsl_replay::ModelSettlementRequest {
             certificate: &case.request(),
             limits: &ModelCheckLimits::default(),
-            cancel: &Cancel::new(),
-            exec: &mut TestRoot::new().exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Ok(case.replay_data()),
         },
         output_admission,
+        &mut TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds")
 }
@@ -633,15 +668,13 @@ fn a_candidate_stop_settles_naming_its_setting() {
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-    for (limit, value, name, setting, operand) in [
-        (
-            ModelCheckLimit::MaxCandidates,
-            1,
-            "max_candidates",
-            "expansion.max_candidates",
-            "expansion.max_candidates=2",
-        ),
-    ] {
+    for (limit, value, name, setting, operand) in [(
+        ModelCheckLimit::MaxCandidates,
+        1,
+        "max_candidates",
+        "expansion.max_candidates",
+        "expansion.max_candidates=2",
+    )] {
         let reached = ReachedLimit { limit, value };
         let record = settle(
             &case,
@@ -698,13 +731,12 @@ fn a_deadlock_violation_settles_refuted_through_its_replay() {
         fsl_replay::ModelSettlementRequest {
             certificate: &case.request(),
             limits: &ModelCheckLimits::default(),
-            cancel: &Cancel::new(),
-            exec: &mut TestRoot::new().exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Ok(case.replay_data()),
         },
         &mut output_admission,
+        &mut TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds");
     assert_eq!(
@@ -758,13 +790,12 @@ fn a_disagreeing_or_refused_replay_never_settles_refuted() {
         fsl_replay::ModelSettlementRequest {
             certificate: &case.request(),
             limits: &ModelCheckLimits::default(),
-            cancel: &Cancel::new(),
-            exec: &mut TestRoot::new().exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Ok(case.replay_data()),
         },
         &mut output_admission,
+        &mut TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds");
     let TerminalValue::Inconclusive(cause) = parity.value().native_value() else {
@@ -781,8 +812,11 @@ fn a_disagreeing_or_refused_replay_never_settles_refuted() {
     assert_eq!(parity.label(), ResultLabel::Inconclusive);
 
     let mut altered = counterexample(&case);
-    let system = fsl_eval::simulation::model::ModelSystem::new(case.subject().simulation, &mut crate::route::TestRoot::new().exec())
-        .expect("the model admits");
+    let system = fsl_eval::simulation::model::ModelSystem::new(
+        case.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the model admits");
     let (bytes, _) = system
         .state_key(
             &system
@@ -798,13 +832,12 @@ fn a_disagreeing_or_refused_replay_never_settles_refuted() {
         fsl_replay::ModelSettlementRequest {
             certificate: &case.request(),
             limits: &ModelCheckLimits::default(),
-            cancel: &Cancel::new(),
-            exec: &mut TestRoot::new().exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Ok(case.replay_data()),
         },
         &mut output_admission,
+        &mut TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -817,8 +850,6 @@ fn a_disagreeing_or_refused_replay_never_settles_refuted() {
         fsl_replay::ModelSettlementRequest {
             certificate: &case.request(),
             limits: &ModelCheckLimits::default(),
-            cancel: &Cancel::new(),
-            exec: &mut TestRoot::new().exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Err(ReplayRefusal::Fault(InternalFault::new(
@@ -827,6 +858,7 @@ fn a_disagreeing_or_refused_replay_never_settles_refuted() {
             ))),
         },
         &mut output_admission,
+        &mut TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -867,8 +899,17 @@ fn an_undefined_terminal_predicate_reproduces_and_a_deadlock_kind_settles_the_sa
             "M"
         ))
     );
-    let witness = ModelTraceValue::Undefined(evaluation.clone());
-    let replayed = replay(&case, payload.clone(), &filament_exact::Cancel::new()).expect("replays");
+    let witness = ModelTraceValue::Undefined(
+        evaluation
+            .copy_within(fixture_bounds(), fixture_storage())
+            .expect("fixture reading fits"),
+    );
+    let replayed = replay(
+        &case,
+        payload.fixture_copy(),
+        &filament_exact::Cancel::new(),
+    )
+    .expect("replays");
     let ModelTraceObservation::Reproduced {
         value,
         trace_position,
@@ -881,11 +922,14 @@ fn an_undefined_terminal_predicate_reproduces_and_a_deadlock_kind_settles_the_sa
 
     let mut deadlock = payload;
     deadlock.kind = CounterexampleKind::Deadlock;
-    let ModelTraceObservation::Reproduced { value, .. } =
-        replay(&case, deadlock.clone(), &filament_exact::Cancel::new())
-            .expect("replays")
-            .into_observations()
-            .0
+    let ModelTraceObservation::Reproduced { value, .. } = replay(
+        &case,
+        deadlock.fixture_copy(),
+        &filament_exact::Cancel::new(),
+    )
+    .expect("replays")
+    .into_observations()
+    .0
     else {
         panic!("the deadlock kind reproduces");
     };
@@ -898,13 +942,12 @@ fn an_undefined_terminal_predicate_reproduces_and_a_deadlock_kind_settles_the_sa
         fsl_replay::ModelSettlementRequest {
             certificate: &case.request(),
             limits: &ModelCheckLimits::default(),
-            cancel: &Cancel::new(),
-            exec: &mut TestRoot::new().exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Ok(case.replay_data()),
         },
         &mut output_admission,
+        &mut TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -973,12 +1016,7 @@ fn an_invariant_counterexample_replays_by_the_invariant_rule() {
             spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
-            subject: subject(
-                &case.checked,
-                &case.documents,
-                case.initial.clone(),
-                &["c"],
-            ),
+            subject: subject(&case.checked, &case.documents, case.initial.clone(), &["c"]),
             item: ModelCheckItem::Invariant {
                 clause: fsl_replay::InvariantClause::of(clause),
             },
@@ -1018,7 +1056,7 @@ fn an_invariant_counterexample_replays_by_the_invariant_rule() {
             &filament_exact::Cancel::new(),
         )
     };
-    let reproduced = run(payload.clone()).expect("the counterexample replays");
+    let reproduced = run(payload.fixture_copy()).expect("the counterexample replays");
     assert!(matches!(
         reproduced.settlement(),
         ModelTraceObservation::Reproduced {
@@ -1027,7 +1065,7 @@ fn an_invariant_counterexample_replays_by_the_invariant_rule() {
         }
     ));
 
-    let mut truncated = payload.clone();
+    let mut truncated = payload.fixture_copy();
     truncated.prefix.pop();
     let settlement = run(truncated).expect("replays").into_observations().0;
     assert!(
@@ -1041,7 +1079,7 @@ fn an_invariant_counterexample_replays_by_the_invariant_rule() {
     // FR-128-AC-11: the invariant alphabet has no closure step either, so a
     // listed one refuses at its `/transition/type` ahead of the shape
     // refusal a looped payload would otherwise get.
-    let mut closure = payload.clone();
+    let mut closure = payload.fixture_copy();
     closure.lasso = Some(fsl_replay::Lasso {
         entry: 0,
         terminal_stutter: false,
@@ -1063,7 +1101,7 @@ fn an_invariant_counterexample_replays_by_the_invariant_rule() {
         other => panic!("expected the alphabet refusal, got {other:?}"),
     }
 
-    let mut looped = payload.clone();
+    let mut looped = payload.fixture_copy();
     looped.lasso = Some(fsl_replay::Lasso {
         entry: 0,
         terminal_stutter: false,
@@ -1108,12 +1146,7 @@ fn invariant_en1_spill_preserves_fingerprinted_violation_replay() {
                 spill_memory_ceiling_bytes,
                 workers: 1,
                 temporal_clock_selections: &[],
-                subject: subject(
-                    &case.checked,
-                    &case.documents,
-                    case.initial.clone(),
-                    &["c"],
-                ),
+                subject: subject(&case.checked, &case.documents, case.initial.clone(), &["c"]),
                 item: ModelCheckItem::Invariant {
                     clause: fsl_replay::InvariantClause::of(clause),
                 },
@@ -1221,10 +1254,9 @@ fn automatic_model_readmission_keeps_the_callers_original_cancellation() {
                     clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                     reading: None,
                     replay: Ok(case.replay_data()),
-                    cancel: &cancel,
-                    exec: &mut TestRoot::with_cancel(&cancel).exec(),
                 },
                 &mut output_admission,
+                &mut TestRoot::with_cancel(&cancel).exec(),
             )
             .expect("the declared analysis output allowance admits this request")
         };
@@ -1321,13 +1353,12 @@ fn source_model_replay_retains_the_original_emission_output_denial() {
         fsl_replay::ModelSettlementRequest {
             certificate: &certificate,
             limits: &ModelCheckLimits::default(),
-            cancel: &Cancel::new(),
-            exec: &mut TestRoot::new().exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Ok(case.replay_data()),
         },
         &mut output,
+        &mut TestRoot::new().exec(),
     )
     .expect_err("the original source emission denial stays typed");
     let Some(ReplayRefusal::Provision(original)) = error.replay_refusal() else {
@@ -1341,3 +1372,4 @@ fn source_model_replay_retains_the_original_emission_output_denial() {
     assert_eq!(limit.configured_bound(), 10);
     assert_eq!(limit.actual(), 11);
 }
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};

@@ -139,6 +139,8 @@ fn config_graph(declaration: &str) -> SourceCheckedGraph {
         &unit.selections().models,
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the ConfigVersion model is admitted");
     PackageDeclarations::assemble(raw, "std610".to_string(), unit, models, Vec::new())

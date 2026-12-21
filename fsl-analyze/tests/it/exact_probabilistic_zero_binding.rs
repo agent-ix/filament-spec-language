@@ -4,14 +4,17 @@
 //! item, never an unsupported binding or a vacuous probability proof.
 
 use filament_exact::{Cancel, ValueType};
-use fsl_analyze::analyze::claim_binding;
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
-use fsl_eval::simulation::model::ModelSystem;
+use fsl_analyze::exact_probabilistic::ExactProbLimits;
+use fsl_eval::simulation::model::{ModelSystem, NoClaimInstances};
 use fsl_foundation::RequestIndex;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
-    ExactProbabilityCertificate, ExactProbabilityCertificateCheck, ExactProbabilityGraphError,
-    ModelCheckLimits,
+    ExactProbabilityCertificate, ExactProbabilityCertificateCheck, ModelCheckLimits,
+    ProbabilityDocumentLimits,
+};
+use fsl_replay_certificate_check::probability_certificate::{
+    ExactGraphLimits, ProbabilityBounds, ProbabilityCheck,
 };
 use ix_trace_rs::trace;
 
@@ -27,23 +30,22 @@ const CLAIM: &str =
 #[test]
 fn an_empty_over_population_is_no_instance_from_the_binding_and_the_checker() {
     let world = World::with_objects(&prob_world::link(CLAIM), &[]);
-    let system = ModelSystem::new(
-        world.subject().simulation,
-        &mut crate::route::TestRoot::new().exec(),
-    )
+    let root = crate::route::TestRoot::new();
+    let mut ctx = root.exec();
+    let system = ModelSystem::new(world.subject().simulation, &mut ctx)
     .expect("the empty bounded population must admit before checking the binding");
     let subject = world.checker();
     let claim = world.claim("Likely");
     let over = claim.over().expect("the claim has an over parameter");
     assert!(matches!(&over.1, ValueType::Reference(_)));
     assert!(system
-        .instances(over.1)
+        .instances(over.1, ctx.bounds(), ctx.builder())
         .expect("the bounded population can enumerate its instances")
         .is_empty());
-    assert_eq!(
-        claim_binding(&system, claim).expect_err("zero instances cannot bind the claim"),
-        ExactProbabilityGraphError::NoInstance,
-    );
+    assert!(matches!(
+        system.claim_instances(over.1, ctx.bounds(), ctx.builder()),
+        Err(NoClaimInstances::NoInstance)
+    ));
 
     let occurrence = claim
         .claim()
@@ -51,14 +53,23 @@ fn an_empty_over_population_is_no_instance_from_the_binding_and_the_checker() {
         .expect("the checked claim has a package identity");
     let item = ObligationIdentity::new(occurrence.node().clone(), None, 0);
     let limits = ModelCheckLimits::default();
+    let cancel = Cancel::new();
+    let check_bounds = ProbabilityBounds::new(
+        &ProbabilityDocumentLimits::for_exact(&ExactProbLimits::default()),
+        &cancel,
+    );
+    let check = ProbabilityCheck::start(&check_bounds);
     assert_eq!(
         subject.check_exact_reachability(
             world.package.checked().probabilistic_model().claims(),
             &item,
             &ExactProbabilityCertificate { values: Vec::new() },
-            limits.limits.max_states,
-            limits.limits.max_transitions,
-            &Cancel::new(),
+            ExactGraphLimits {
+                max_states: limits.limits.max_states,
+                max_edges: limits.limits.max_transitions,
+            },
+            &cancel,
+            &check,
         ),
         Ok(ExactProbabilityCertificateCheck::NoInstance),
         "the checker decides instancing before inspecting certificate values",
@@ -76,21 +87,16 @@ fn an_empty_over_population_is_no_instance_from_the_binding_and_the_checker() {
 #[test]
 fn a_subject_with_no_initial_state_is_that_outcome_on_both_sides() {
     let world = World::with_initials(&prob_world::link(CLAIM), &[]);
-    let system = ModelSystem::new(
-        world.subject().simulation,
-        &mut crate::route::TestRoot::new().exec(),
-    )
+    let root = crate::route::TestRoot::new();
+    let mut ctx = root.exec();
+    let system = ModelSystem::new(world.subject().simulation, &mut ctx)
     .expect("a bounded subject with no initial state admits before binding");
     let claim = world.claim("Likely");
     let over = claim.over().expect("the claim has an over parameter");
     assert!(matches!(
-        system.claim_instances(over.1),
-        Err(fsl_eval::simulation::model::NoClaimInstances::NoInitialState)
+        system.claim_instances(over.1, ctx.bounds(), ctx.builder()),
+        Err(NoClaimInstances::NoInitialState)
     ));
-    assert_eq!(
-        claim_binding(&system, claim).expect_err("no initial state cannot bind the claim"),
-        ExactProbabilityGraphError::NoInitialState,
-    );
 
     let occurrence = claim
         .claim()
@@ -98,14 +104,23 @@ fn a_subject_with_no_initial_state_is_that_outcome_on_both_sides() {
         .expect("the checked claim has a package identity");
     let item = ObligationIdentity::new(occurrence.node().clone(), None, 0);
     let limits = ModelCheckLimits::default();
+    let cancel = Cancel::new();
+    let check_bounds = ProbabilityBounds::new(
+        &ProbabilityDocumentLimits::for_exact(&ExactProbLimits::default()),
+        &cancel,
+    );
+    let check = ProbabilityCheck::start(&check_bounds);
     assert_eq!(
         world.checker().check_exact_reachability(
             world.package.checked().probabilistic_model().claims(),
             &item,
             &ExactProbabilityCertificate { values: Vec::new() },
-            limits.limits.max_states,
-            limits.limits.max_transitions,
-            &Cancel::new(),
+            ExactGraphLimits {
+                max_states: limits.limits.max_states,
+                max_edges: limits.limits.max_transitions,
+            },
+            &cancel,
+            &check,
         ),
         Ok(ExactProbabilityCertificateCheck::NoInitialState),
         "the checker reports the cause the producer's binding does",
@@ -118,6 +133,7 @@ fn a_subject_with_no_initial_state_is_that_outcome_on_both_sides() {
     let request = exact_probabilistic_item(
         RequestIndex::new(0),
         world.request("Likely", ModelCheckLimits::default()),
+        output_limits.value,
     );
     let records = {
         let mut output_admission =
@@ -157,6 +173,7 @@ fn an_en5_item_over_no_instances_settles_no_instance_without_proof_or_counterexa
     let item = exact_probabilistic_item(
         RequestIndex::new(0),
         world.request("Likely", ModelCheckLimits::default()),
+        output_limits.value,
     );
     let records = {
         let mut output_admission =
@@ -241,6 +258,7 @@ fn an_unadmitted_form_over_no_initial_state_settles_no_initial_state() {
         let item = exact_probabilistic_item(
             RequestIndex::new(0),
             world.request("Likely", ModelCheckLimits::default()),
+            output_limits.value,
         );
         let mut records = {
             let mut output_admission =

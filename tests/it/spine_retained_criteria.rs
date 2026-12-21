@@ -14,6 +14,7 @@ use fsl_replay::spine::{
     check, parse, refusal_or_fault, select, CheckedUnit, CompileRefusal, DependencyInput,
     ParseRequest, SpineLimits,
 };
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -24,6 +25,7 @@ fn spine_check(body: &str) -> Result<CheckedUnit, Box<CompileRefusal>> {
     let text = format!("{HEADER}{body}\n");
     let source = SourceIdentity::new("agent-ix", "test:spine-retained");
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let limits = SpineLimits::default();
     let packages = fsl_model_intake::package_input([crate::support::spine_model::DOCUMENT])
         .expect("the model fixture enters intake");
@@ -39,7 +41,7 @@ fn spine_check(body: &str) -> Result<CheckedUnit, Box<CompileRefusal>> {
     )
     .map_err(fault)?
     .into_value();
-    let models = select(&parsed, &packages, limits.model, &cancel)
+    let models = select(&parsed, &packages, limits.model, fixture.bounds(), fixture.storage())
         .map_err(fault)?
         .into_value();
     Ok(check(
@@ -49,7 +51,8 @@ fn spine_check(body: &str) -> Result<CheckedUnit, Box<CompileRefusal>> {
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .map_err(fault)?
@@ -239,6 +242,7 @@ fn spine_check_over(
 ) -> Result<CheckedUnit, Box<CompileRefusal>> {
     let source = SourceIdentity::new("agent-ix", "test:spine-edges");
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let limits = SpineLimits::default();
     let fault = |failure| refusal_or_fault(failure).unwrap_or_else(|f| panic!("fault: {f:?}"));
     let parsed = parse(
@@ -252,7 +256,7 @@ fn spine_check_over(
     )
     .map_err(fault)?
     .into_value();
-    let models = select(&parsed, packages, limits.model, &cancel)
+    let models = select(&parsed, packages, limits.model, fixture.bounds(), fixture.storage())
         .map_err(fault)?
         .into_value();
     Ok(check(
@@ -262,7 +266,8 @@ fn spine_check_over(
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .map_err(fault)?

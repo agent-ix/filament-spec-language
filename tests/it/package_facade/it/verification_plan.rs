@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! S4 verification-plan emission and strict reading (FR-753, TC-2103).
 
-
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_package::{
     emit_verification_plans, read_verification_plan, CheckedPackage, VerificationPlanRefusal,
@@ -42,6 +41,8 @@ fn checked(source_text: &str) -> CheckedPackage {
         &unit.selections().models,
         &model_packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the unit's model selection resolves");
     let declarations = PackageDeclarations::assemble(

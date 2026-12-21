@@ -9,7 +9,9 @@ use fsl_replay::{
     AppliedReduction, BoundsExploration, BoundsMethod, ExactBound, ExactEntry, ExactOrBounds,
     ExactRational, Extremum, ProofBasis, Proviso, WitnessSource,
 };
-use fsl_replay_base::test_support::prelude::fixture_rational;
+use fsl_replay_base::test_support::prelude::{
+    fixture_rational, FixtureCheckedCopy, FixtureContext,
+};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::sync::OnceLock;
@@ -252,15 +254,25 @@ fn proof_not_certified_accepts_absent_or_retained_writer_basis() {
     retained_basis["result"]["cause"]["basis"] = json!({"type": "bounded-complete", "depth": 3});
     assert!(PlannerResultPair::read(retained_basis).is_ok());
 
-    let rational = ExactRational::new(fixture_rational(1, 3));
+    let fixture = FixtureContext::new();
+    let rational = ExactRational::new(fixture_rational(1, 3), fixture.bounds(), fixture.storage())
+        .expect("the exact rational fixture is admitted");
+    let rational_copy = || {
+        ExactRational::new(
+            rational.value().fixture_copy(),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the copied exact rational fixture is admitted")
+    };
     let exact_value = ProofBasis::ExactValue {
-        value: rational.clone(),
+        value: rational_copy(),
         entries: vec![ExactEntry {
             initial: 0,
             binding: None,
             instance: None,
             value: ExactOrBounds::Exact {
-                value: rational.clone(),
+                value: rational_copy(),
             },
             extremum: Some(Extremum::Min),
         }],
@@ -272,8 +284,8 @@ fn proof_not_certified_accepts_absent_or_retained_writer_basis() {
     assert!(PlannerResultPair::read(exact_value_pair).is_ok());
 
     let value_bounds = ProofBasis::ValueBounds {
-        lower: rational.clone(),
-        upper: ExactBound::Finite(rational.clone()),
+        lower: rational_copy(),
+        upper: ExactBound::Finite(rational_copy()),
         method: BoundsMethod::BackwardInduction { precision_bits: 8 },
         exploration: BoundsExploration::Complete,
         entries: vec![ExactEntry {
@@ -281,8 +293,8 @@ fn proof_not_certified_accepts_absent_or_retained_writer_basis() {
             binding: None,
             instance: None,
             value: ExactOrBounds::Bounds {
-                lower: rational.clone(),
-                upper: ExactBound::Finite(rational.clone()),
+                lower: rational_copy(),
+                upper: ExactBound::Finite(rational_copy()),
             },
             extremum: Some(Extremum::Min),
         }],
@@ -295,13 +307,13 @@ fn proof_not_certified_accepts_absent_or_retained_writer_basis() {
 
     let mut empty_binding = emitted.clone();
     empty_binding["result"]["cause"]["basis"] = serde_json::to_value(ProofBasis::ExactValue {
-        value: rational.clone(),
+        value: rational_copy(),
         entries: vec![ExactEntry {
             initial: 0,
             binding: None,
             instance: None,
             value: ExactOrBounds::Exact {
-                value: rational.clone(),
+                value: rational_copy(),
             },
             extremum: Some(Extremum::Min),
         }],

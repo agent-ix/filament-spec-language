@@ -558,36 +558,17 @@ fn incomplete_request_obeys_exact_and_one_short_source_byte_limits() {
 
 #[test]
 #[trace("FSpec-FR-303-AC-2", "FSpec-FR-303-AC-3")]
-// QSL-4939: bounded execution has no public deterministic poll-observer fixture.
-#[ignore = "QSL-4939: deterministic cancellation-on-poll injection was removed with Meter charge observation"]
-fn cancellation_during_recovering_parse_keeps_the_owner_cause_and_late_answer_stale() {
-    use std::sync::{
-        atomic::{AtomicUsize, Ordering},
-        OnceLock,
-    };
+fn pre_cancelled_recovery_keeps_the_owner_cause_and_late_answer_stale() {
     let text = source("function f using p(): Integer pure {");
     let mut owner = open(&text);
     let catalog = complete::header_profile_catalog();
-    let polls = Arc::new(AtomicUsize::new(0));
-    let count = Arc::clone(&polls);
     let baseline = Cancel::new();
     let baseline_request = request(&owner, PROFILE, &catalog, StageLimits::default(), &baseline);
     let (_, snapshot) = current(&owner, complete::analyze_document(&baseline_request));
     assert!(!snapshot.diagnostics.is_empty());
-    let last_parse_charge = polls.load(Ordering::SeqCst);
-    assert!(
-        last_parse_charge > 2,
-        "there are parser charges after the public entry poll"
-    );
-    let slot = Arc::new(OnceLock::<Cancel>::new());
-    let held = Arc::downgrade(&slot);
-    let polls = Arc::new(AtomicUsize::new(0));
-    let count = Arc::clone(&polls);
-    let _ = (count, held, last_parse_charge);
     let cancel = Cancel::new();
-    slot.set(cancel.clone()).unwrap();
+    cancel.cancel(CancelCause::Deadline);
     let pending = request(&owner, PROFILE, &catalog, StageLimits::default(), &cancel);
-    assert_eq!(polls.load(Ordering::SeqCst), 0);
     let binding = match owner.receive(complete::analyze_document(&pending)) {
         DocumentResult::Current {
             requested,
@@ -601,7 +582,6 @@ fn cancellation_during_recovering_parse_keeps_the_owner_cause_and_late_answer_st
         }
         other => panic!("the original cancellation during recovery must win: {other:?}"),
     };
-    assert_eq!(polls.load(Ordering::SeqCst), last_parse_charge);
     let late = complete::analyze_document(&pending);
     let changed = match owner.edit(
         &pending,

@@ -84,17 +84,18 @@ fn keys(world: &World, name: &str) -> (ProbabilityProductKey, ProbabilityProduct
             .state_key(
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &crate::route::TestRoot::new().exec(),
             )
             .unwrap()
             .0;
         fsl_replay::model_state_product_key(Some(&binding.reference), &raw).unwrap()
     };
     let initial = &system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0];
     let start = key(initial);
     let other = system
-        .actions(initial)
+        .actions(initial, &mut crate::route::TestRoot::new().exec())
         .unwrap()
         .unwrap()
         .into_iter()
@@ -114,10 +115,10 @@ fn call(world: &World, ok: bool) -> ProductAction {
     )
     .unwrap();
     let initial = &system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0];
     let action = system
-        .actions(initial)
+        .actions(initial, &mut crate::route::TestRoot::new().exec())
         .unwrap()
         .unwrap()
         .into_iter()
@@ -128,6 +129,7 @@ fn call(world: &World, ok: bool) -> ProductAction {
                         .state_key(
                             post,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            &crate::route::TestRoot::new().exec(),
                         )
                         .unwrap()
                         .0
@@ -135,6 +137,7 @@ fn call(world: &World, ok: bool) -> ProductAction {
                             .state_key(
                                 initial,
                                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                                &crate::route::TestRoot::new().exec(),
                             )
                             .unwrap()
                             .0
@@ -153,11 +156,14 @@ fn call_named(world: &World, name: &str) -> ProductAction {
     )
     .unwrap();
     let mut states = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .to_vec();
     for state in states.clone() {
-        if let Ok(actions) = system.actions(&state).unwrap() {
+        if let Ok(actions) = system
+            .actions(&state, &mut crate::route::TestRoot::new().exec())
+            .unwrap()
+        {
             for action in actions {
                 for draw in action.draws {
                     states.extend(draw.successors.into_iter().map(|(_, post)| post));
@@ -170,6 +176,7 @@ fn call_named(world: &World, name: &str) -> ProductAction {
             .state_key(
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &crate::route::TestRoot::new().exec(),
             )
             .unwrap()
             .0
@@ -179,6 +186,7 @@ fn call_named(world: &World, name: &str) -> ProductAction {
             .state_key(
                 left,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &crate::route::TestRoot::new().exec(),
             )
             .unwrap()
             .0
@@ -186,12 +194,16 @@ fn call_named(world: &World, name: &str) -> ProductAction {
                 .state_key(
                     right,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &crate::route::TestRoot::new().exec(),
                 )
                 .unwrap()
                 .0
     });
     for state in states {
-        if let Ok(actions) = system.actions(&state).unwrap() {
+        if let Ok(actions) = system
+            .actions(&state, &mut crate::route::TestRoot::new().exec())
+            .unwrap()
+        {
             if let Some(action) = actions
                 .into_iter()
                 .find(|action| action.identity.operation.contains(name))
@@ -260,7 +272,7 @@ fn fast_avail2_witness(world: &World) -> ProbabilisticCounterexample {
     let subsystem =
         fsl_replay::subsystem_from_long_run(&certificate, limits(), &Cancel::new()).unwrap();
     let initial = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let mut scheduler = vec![
@@ -970,8 +982,9 @@ fn event_avoidance_derives_the_event_free_bottom_component_itself() {
     let successors = system
         .actions(
             &system
-                .try_initial()
+                .try_initial(&mut crate::route::TestRoot::new().exec())
                 .expect("the fixture native initial domain constructs")[0],
+            &mut crate::route::TestRoot::new().exec(),
         )
         .unwrap()
         .unwrap()
@@ -983,6 +996,7 @@ fn event_avoidance_derives_the_event_free_bottom_component_itself() {
                 .state_key(
                     &post,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &crate::route::TestRoot::new().exec(),
                 )
                 .unwrap()
                 .0;
@@ -1428,7 +1442,7 @@ fn scheduled_long_run(
         binding: Some(binding.reference),
         instance: None,
         initial: system
-            .try_initial()
+            .try_initial(&mut crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")[0]
             .clone(),
         initial_key: down,
@@ -1446,17 +1460,18 @@ fn call_staying_up(world: &World) -> ProductAction {
     )
     .unwrap();
     let initial = &system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0];
     let start = system
         .state_key(
             initial,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &crate::route::TestRoot::new().exec(),
         )
         .unwrap()
         .0;
     let up = system
-        .actions(initial)
+        .actions(initial, &mut crate::route::TestRoot::new().exec())
         .unwrap()
         .unwrap()
         .into_iter()
@@ -1468,6 +1483,7 @@ fn call_staying_up(world: &World) -> ProductAction {
                 .state_key(
                     post,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &crate::route::TestRoot::new().exec(),
                 )
                 .unwrap()
                 .0
@@ -1478,11 +1494,12 @@ fn call_staying_up(world: &World) -> ProductAction {
         .state_key(
             &up,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &crate::route::TestRoot::new().exec(),
         )
         .unwrap()
         .0;
     let action = system
-        .actions(&up)
+        .actions(&up, &mut crate::route::TestRoot::new().exec())
         .unwrap()
         .unwrap()
         .into_iter()
@@ -1493,6 +1510,7 @@ fn call_staying_up(world: &World) -> ProductAction {
                         .state_key(
                             post,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            &crate::route::TestRoot::new().exec(),
                         )
                         .unwrap()
                         .0
@@ -1640,7 +1658,7 @@ fn take(
     )
     .unwrap();
     let action = system
-        .actions(state)
+        .actions(state, &mut crate::route::TestRoot::new().exec())
         .unwrap()
         .unwrap()
         .into_iter()
@@ -1668,13 +1686,14 @@ fn failing_witness(world: &World, name: &str) -> ProbabilisticCounterexample {
             .state_key(
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &crate::route::TestRoot::new().exec(),
             )
             .unwrap()
             .0;
         fsl_replay::model_state_product_key(Some(&binding.reference), &raw).unwrap()
     };
     let start = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let (fail_at_start, down) = take(world, &start, "fail");
@@ -1765,9 +1784,10 @@ fn a_fairness_set_accepts_a_deterministic_witness_only_when_every_bottom_compone
         let raw = system
             .state_key(
                 &system
-                    .try_initial()
+                    .try_initial(&mut crate::route::TestRoot::new().exec())
                     .expect("the fixture native initial domain constructs")[0],
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &crate::route::TestRoot::new().exec(),
             )
             .unwrap()
             .0;
@@ -1800,13 +1820,14 @@ fn a_fairness_set_accepts_a_deterministic_witness_only_when_every_bottom_compone
             .state_key(
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &crate::route::TestRoot::new().exec(),
             )
             .unwrap()
             .0;
         fsl_replay::model_state_product_key(Some(&binding.reference), &raw).unwrap()
     };
     let start = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let (fail_at_start, down) = take(&world, &start, "fail");

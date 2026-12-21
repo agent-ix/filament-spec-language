@@ -46,11 +46,11 @@ thread_local! {
 }
 
 fn bounds() -> &'static filament_exact::Bounds {
-    ROOM.with(FixtureContext::bounds)
+    ROOM.with(|context| context.bounds())
 }
 
 fn storage() -> &'static filament_exact::StorageBudget {
-    ROOM.with(FixtureContext::storage)
+    ROOM.with(|context| context.storage())
 }
 
 /// The ring fixtures declare no reward, so the checker never asks for one.

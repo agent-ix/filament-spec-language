@@ -1255,12 +1255,12 @@ fn an_undefined_existential_match_counterexample_replays_and_needs_its_existenti
         KERNEL_MOD_FUNCTION,
     );
     let counterexample = refuted(run(&world, ModelCheckLimits::default()));
-    let HyperCounterexampleKind::Undefined(claimed) = counterexample.kind.clone() else {
+    let HyperCounterexampleKind::Undefined(claimed) = &counterexample.kind else {
         panic!("expected an undefined-evaluation counterexample");
     };
     assert!(
         matches!(world.replay(&counterexample).expect("the replay settles").into_observation(),
-        ModelTraceObservation::Reproduced { value: ModelTraceValue::HyperUndefined(value), trace_position: Some(1) } if value == claimed)
+        ModelTraceObservation::Reproduced { value: ModelTraceValue::HyperUndefined(value), trace_position: Some(1) } if &value == claimed)
     );
 
     let mut universal_only = counterexample;
@@ -1431,7 +1431,7 @@ fn the_lasso_rotates_to_entry_zero_and_goes_on_by_a_connecting_step_when_the_loo
     assert_eq!(input(&steps[0]), 0, "the stem is step(0)");
     assert!(matches!(steps[1], HyperStep::Model(_)));
     assert_eq!(steps[2], HyperStep::TerminalStutter);
-    let mut stem = fair.clone();
+    let mut stem = fair;
     stem.traces[0].steps.truncate(2);
     let reached = positions(&world, &stem, 0);
     assert_eq!(reached[0], (0, 0));
@@ -1681,7 +1681,7 @@ fn a_later_instance_violated_earlier_does_not_displace_the_first() {
     let limits = ModelCheckLimits::default();
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
+            work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             output_bytes: 16_777_216,
         },
     );
@@ -1696,6 +1696,7 @@ fn a_later_instance_violated_earlier_does_not_displace_the_first() {
             requested: &[],
         },
         &mut output_owner,
+        &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
     )
     .expect("the outcome settles");
     assert!(

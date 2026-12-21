@@ -100,6 +100,19 @@ fn analyze_relation_without_initial_state_is_inconclusive_no_initial_state() {
     );
 }
 
+/// FR-741-AC-6, FSpec FR-408-AC-8: the architecture example's sampled
+/// availability claim under `clopper-pearson` runs with sufficient resources
+/// and measures the claim.
+#[test]
+#[trace("FR-741-AC-6", "FSpec-FR-408-AC-8")]
+fn analyze_clopper_pearson_with_sufficient_resources_measures_claim() {
+    let request = fixture("architecture/requests/availability-sampled-clopper-pearson.json");
+    let outcome = analyze_with(&request, &[]);
+    assert_eq!(outcome.exit, 0, "{}", outcome.document);
+    let claim = item(&outcome, "CheckoutAvailable");
+    assert_eq!(claim["record"]["result"], "measured", "{claim}");
+}
+
 /// FSpec FR-833-AC-20, FR-621-AC-15: `fsl prove` over the architecture
 /// example's sampled availability claim (a `with` clause, so the default
 /// evidence is sampled) writes the `measured` item, whose

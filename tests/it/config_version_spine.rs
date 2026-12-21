@@ -12,6 +12,7 @@ use fsl_foundation::diagnostic::Code;
 use fsl_replay::spine::{
     run_clause, CallOutcome, ClauseDisposition, ClauseRunRequest, ClauseRunStage,
 };
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, path::Path, process::Command};
@@ -258,6 +259,7 @@ fn parent_order_decision_path(
         panic!("the ConfigVersion command selects a program source");
     };
     let cancel = filament_exact::Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let parsed = parse(
         &ParseRequest {
             source: identity,
@@ -269,7 +271,13 @@ fn parent_order_decision_path(
     )
     .expect("the selected unit parses")
     .into_value();
-    let models = select(&parsed, &request.packages, request.limits.model, &cancel)
+    let models = select(
+        &parsed,
+        &request.packages,
+        request.limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
         .expect("the selected model admits")
         .into_value();
     let checked = check(
@@ -279,7 +287,8 @@ fn parent_order_decision_path(
             &models,
             &request.dependencies,
             request.limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .expect("the selected unit checks")

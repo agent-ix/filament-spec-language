@@ -586,9 +586,7 @@ fn source_model_later_violation_keeps_taken_transitions_and_state_keys() {
 
 #[test]
 #[trace("FR-276-AC-7", "FR-330-AC-19")]
-// QSL-4939: bounded execution has no public deterministic poll-observer fixture.
-#[ignore = "QSL-4939: deterministic cancellation-on-poll injection was removed with Meter charge observation"]
-fn supplied_model_trace_inherits_deadline_during_evaluation() {
+fn pre_cancelled_supplied_model_trace_retains_its_deadline() {
     use filament_exact::{Cancel, CancelCause};
 
     let fixture = Fixture::new(
@@ -598,6 +596,7 @@ fn supplied_model_trace_inherits_deadline_during_evaluation() {
     );
     let document = fixture.result();
     let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Deadline);
     assert!(matches!(
         replay_read_witness(&fixture, &document, &cancel),
         Err(fsl_replay::ReplayRefusal::Cancelled(CancelCause::Deadline))

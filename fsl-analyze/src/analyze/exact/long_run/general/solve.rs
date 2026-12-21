@@ -8,15 +8,15 @@ use super::*;
     reason = "Borrow existing source, claim and original candidate owners."
 )]
 #[implements("FR-204-AC-44", "FR-204-AC-45", "FR-924-AC-10", "FSpec-FR-725-AC-15")]
-pub(super) fn original(
+pub(super) fn original<'item: 'exec, 'exec>(
     source: &mut kernel::Source,
     timed: &TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
     document_limits: ProbabilityDocumentLimits,
-    candidate: &mut CandidateBudget<'_, '_>,
-    exec: &ItemExec<'_>,
+    candidate: &mut CandidateBudget<'item, 'exec>,
+    exec: &'item ItemExec<'exec>,
     objective: UnboundedObjective,
     accounting: &mut accounting::Capture,
 ) -> Result<LongRunResult, Failure> {
@@ -26,18 +26,7 @@ pub(super) fn original(
         for state in &source.dead {
             needed[state.index()] = true;
         }
-        refine_source_locks(
-            source,
-            timed,
-            claim,
-            grid,
-            &needed,
-            limits,
-            document_limits.storage_bytes,
-            candidate,
-            &mut exec.ctx_mut(),
-            exec.cancel(),
-        )?;
+        refine_source_locks(source, timed, claim, grid, &needed, limits, exec)?;
         if !source.dead.is_empty() {
             return Err(Failure::Unavailable);
         }
@@ -51,16 +40,7 @@ pub(super) fn original(
             _ => Failure::Unavailable,
         })?;
     complete_source_locks(
-        source,
-        &accepting,
-        timed,
-        claim,
-        grid,
-        limits,
-        document_limits.storage_bytes,
-        candidate,
-        &mut exec.ctx_mut(),
-        exec.cancel(),
+        source, &accepting, timed, claim, grid, limits, candidate, exec,
     )?;
     candidate.reserve(source.product.states.len())?;
     let mut target = vec![false; source.product.states.len()];
@@ -77,18 +57,7 @@ pub(super) fn original(
         for covered in &mut domain {
             *covered = !*covered;
         }
-        if !refine_source_locks(
-            source,
-            timed,
-            claim,
-            grid,
-            &domain,
-            limits,
-            document_limits.storage_bytes,
-            candidate,
-            &mut exec.ctx_mut(),
-            exec.cancel(),
-        )? {
+        if !refine_source_locks(source, timed, claim, grid, &domain, limits, exec)? {
             return Err(Failure::Unavailable);
         }
         // The uncovered mask never includes a previously accepted core.

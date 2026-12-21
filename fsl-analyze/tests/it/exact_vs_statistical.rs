@@ -2,18 +2,19 @@
 //! EN-5 exact values fall inside EN-4's fixed-seed statistical intervals on
 //! the same finite Markov chains (TC-624).
 
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Cancel, Rational};
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_analyze::analyze::settle_exact_engine_report;
 use fsl_analyze::statistical::{check_statistical, StatisticalRequest, DEFAULT_MAX_WITNESSES};
 use fsl_replay::statistical::{Decision, StatisticalLimits, StatisticalMethod, StatisticalOutcome};
 use fsl_replay::{ModelCheckLimits, TerminalValue};
+use fsl_replay_base::test_support::{fixture_add, fixture_less, fixture_rational, FixtureCheckedCopy};
 use ix_trace_rs::trace;
 
 use crate::prob_world::{self, World};
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero divisor")
+    fixture_rational(numerator, denominator)
 }
 
 fn sampler() -> DefinitionRef {
@@ -46,6 +47,7 @@ fn exact_value(world: &World) -> Rational {
         world.request("Cross", ModelCheckLimits::default()),
         &mut output_owner,
         &Cancel::new(),
+        output_limits.value,
     )
     .expect("the declared exact request admits terminal settlement");
     let terminal = record.terminal().expect("EN-5 settles the exact item");
@@ -55,7 +57,7 @@ fn exact_value(world: &World) -> Rational {
         .as_ref()
         .expect("a proved EN-5 item carries its checked exact value")
         .value
-        .clone()
+        .fixture_copy()
 }
 
 fn exact_decision(world: &World) -> Decision {
@@ -67,6 +69,7 @@ fn exact_decision(world: &World) -> Decision {
         world.request("Cross", ModelCheckLimits::default()),
         &mut output_owner,
         &Cancel::new(),
+        output_limits.value,
     )
     .expect("the declared exact request admits terminal settlement");
     let terminal = record.terminal().expect("EN-5 settles the threshold claim");
@@ -91,7 +94,7 @@ fn statistical_interval(world: &World, seed: u64) -> (Rational, Rational, Decisi
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the bounded claim is admitted by EN-4");
     let StatisticalOutcome::Completed(verdict) = outcome else {
@@ -107,11 +110,11 @@ fn statistical_interval(world: &World, seed: u64) -> (Rational, Rational, Decisi
         .interval
         .as_ref()
         .expect("Clopper-Pearson reports an interval");
-    (lower.clone(), upper.clone(), test.decision)
+    (lower.fixture_copy(), upper.fixture_copy(), test.decision)
 }
 
 fn interval_contains(lower: &Rational, upper: &Rational, value: &Rational) -> bool {
-    lower <= value && value <= upper
+    !fixture_less(value, lower) && !fixture_less(upper, value)
 }
 
 struct Case {
@@ -234,7 +237,7 @@ fn a_small_exact_engine_error_fails_the_interval_containment_check() {
     let lower = ratio(999, 2000);
     let upper = ratio(1001, 2000);
     let exact = ratio(1, 2);
-    let test_engine_value = exact.add(&ratio(1, 1000));
+    let test_engine_value = fixture_add(&exact, &ratio(1, 1000));
 
     assert!(interval_contains(&lower, &upper, &exact));
     assert!(

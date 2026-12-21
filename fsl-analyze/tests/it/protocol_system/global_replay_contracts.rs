@@ -2,7 +2,6 @@
 //! The diagnostic wrapper retains the original global selection and denials.
 
 use super::*;
-use fsl_replay_base::test_support::prelude::*;
 use crate::route::TestRoot;
 use filament_checked::model::capability::Capability;
 use filament_semantic_value::catalog::CatalogCoded;
@@ -10,6 +9,7 @@ use fsl_analyze::analyze::{ClaimItem, ItemForm, TemporalItem};
 use fsl_analyze::protocol_analysis::conformance::{
     replay_counterexample, ConformanceCounterexample, ConformanceReplay, ConformanceReplaySelection,
 };
+use fsl_replay_base::test_support::prelude::*;
 use fsl_replay_certificate_check::model_check::replay::global_conformance::{
     check_global_conformance_pending, GlobalConformanceScan,
 };
@@ -64,7 +64,7 @@ fn witness(
     let root = TestRoot::with_cancel(cancel);
     let GlobalConformanceScan::Pending(witness) =
         check_global_conformance_pending(request, output, &mut root.exec())
-        .expect("the native global scan completes")
+            .expect("the native global scan completes")
     else {
         panic!("the genuine send leaves an exactly-once delivery pending at Finish");
     };
@@ -109,7 +109,8 @@ fn diagnostic_global_replay_binds_the_admitted_kind_owner_claim_and_instance_on_
                 let mut output = owner();
                 let payload = witness(&request, &mut output, &Cancel::new());
                 assert_eq!(payload.over_binding.as_ref(), Some(&route.over));
-                let evidence = ConformanceCounterexample::Protocol(Box::new(payload.fixture_copy()));
+                let evidence =
+                    ConformanceCounterexample::Protocol(Box::new(payload.fixture_copy()));
                 assert!(matches!(
                     replay_counterexample(
                         ConformanceReplaySelection::Protocol(&request),
@@ -272,11 +273,9 @@ fn diagnostic_global_replay_keeps_send_shape_and_untimed_delay_positions_on_both
                 shape.prefix[send].transition =
                     shape.prefix[send].transition.clone().carrying(None);
                 let mut delay = Box::new(original.fixture_copy());
-                delay.prefix[send].delay =
-                    Some(fixture_rational(0, 1));
+                delay.prefix[send].delay = Some(fixture_rational(0, 1));
                 let mut final_delay = original;
-                final_delay.final_delay =
-                    Some(fixture_rational(0, 1));
+                final_delay.final_delay = Some(fixture_rational(0, 1));
                 for (payload, position) in [
                     (shape, Some(send)),
                     (delay, Some(send)),
@@ -319,17 +318,17 @@ fn diagnostic_global_replay_preserves_original_cancellation_and_byte_ceiling_on_
                     None,
                 )
                 .expect("original checked subject");
-                let mut request =
-                    request(&certificate.subject, &selected, &limits);
+                let mut request = request(&certificate.subject, &selected, &limits);
                 let mut output = owner();
-                let payload = ConformanceCounterexample::Protocol(witness(&request, &mut output, &Cancel::new()));
+                let payload = ConformanceCounterexample::Protocol(witness(
+                    &request,
+                    &mut output,
+                    &Cancel::new(),
+                ));
                 request.replay_limits.input_bytes = 0;
                 let refusal =
-                    replay_counterexample(
-                        ConformanceReplaySelection::Protocol(&request),
-                        &payload,
-                    )
-                    .expect_err("the original zero byte ceiling refuses");
+                    replay_counterexample(ConformanceReplaySelection::Protocol(&request), &payload)
+                        .expect_err("the original zero byte ceiling refuses");
                 assert_eq!(refusal.code().code(), "stage_limit_exceeded");
                 let fields = refusal
                     .catalog_fields()
@@ -404,10 +403,19 @@ fn seeded_native_join(
         &mut budget,
     );
     if exhausted {
-        assert!(!matches!(read, CheckedPackageBudgetedDispatchResult::AdmittedV2(_)));
-        assert!(budget.visit_denial().is_some(), "the actual reader visit is refused");
+        assert!(!matches!(
+            read,
+            CheckedPackageBudgetedDispatchResult::AdmittedV2(_)
+        ));
+        assert!(
+            budget.visit_denial().is_some(),
+            "the actual reader visit is refused"
+        );
     } else {
-        assert!(matches!(read, CheckedPackageBudgetedDispatchResult::AdmittedV2(_)));
+        assert!(matches!(
+            read,
+            CheckedPackageBudgetedDispatchResult::AdmittedV2(_)
+        ));
         assert!(budget.visit_denial().is_none());
     }
     std::sync::Arc::new(std::sync::Mutex::new(budget))
@@ -449,19 +457,25 @@ fn original_visit_denial(
     Option<filament_contract_model::NativeJoinLocus>,
 ) {
     (
-        budget.visit_denial().expect("the original reader refused a visit"),
+        budget
+            .visit_denial()
+            .expect("the original reader refused a visit"),
         budget.denial_locus(),
     )
 }
 
 fn assert_original_visit_denial(
     refusal: &ReplayRefusal,
-    expected: (filament_contract_model::NativeJoinVisitDenial, Option<filament_contract_model::NativeJoinLocus>),
+    expected: (
+        filament_contract_model::NativeJoinVisitDenial,
+        Option<filament_contract_model::NativeJoinLocus>,
+    ),
 ) {
     let ReplayRefusal::NativeProtocolKey(original) = refusal else {
         panic!("the visit denial remains a native refusal: {refusal:?}");
     };
-    let fsl_replay::NativeProtocolPrefixRefusal::Visits { denied, locus } = original.as_ref() else {
+    let fsl_replay::NativeProtocolPrefixRefusal::Visits { denied, locus } = original.as_ref()
+    else {
         panic!("the original reader visit denial is retained: {original:?}");
     };
     assert_eq!((*denied, *locus), expected);
@@ -503,8 +517,11 @@ fn diagnostic_global_replay_retains_the_first_native_visit_denial_on_both_routes
                     if exhausted {
                         let before = budget.lock().unwrap().visits();
                         let first = original_visit_denial(&budget.lock().unwrap());
-                        let refusal = fsl_replay::replay_global_conformance(&request, &payload, &mut exec)
-                            .expect_err("native replay cannot replace the exhausted join owner");
+                        let refusal =
+                            fsl_replay::replay_global_conformance(&request, &payload, &mut exec)
+                                .expect_err(
+                                    "native replay cannot replace the exhausted join owner",
+                                );
                         assert_original_visit_denial(&refusal, first);
                         let diagnostic = replay_counterexample(
                             ConformanceReplaySelection::Protocol(&request),
@@ -512,7 +529,9 @@ fn diagnostic_global_replay_retains_the_first_native_visit_denial_on_both_routes
                         )
                         .expect_err("the wrapper preserves the same visit denial");
                         assert_eq!(diagnostic.catalog_code().code(), "stage_limit_exceeded");
-                        let fields = diagnostic.catalog_fields().expect("the visit refusal has fields");
+                        let fields = diagnostic
+                            .catalog_fields()
+                            .expect("the visit refusal has fields");
                         assert_eq!(fields["actual"], first.0.visits.to_string());
                         if let Some(locus) = first.1 {
                             assert_eq!(fields["native_form"], locus.form);
@@ -522,22 +541,32 @@ fn diagnostic_global_replay_retains_the_first_native_visit_denial_on_both_routes
                             .and_then(|error| error.downcast_ref::<ReplayRefusal>())
                             .expect("the diagnostic retains its native cause");
                         assert_original_visit_denial(original, first);
-                        let Err(scan) = check_global_conformance_pending(&request, &mut output, &mut exec) else {
+                        let Err(scan) =
+                            check_global_conformance_pending(&request, &mut output, &mut exec)
+                        else {
                             panic!("independent scan also preserves the original denial");
                         };
                         assert_original_visit_denial(&scan, first);
                         cancel.cancel(filament_exact::CancelCause::Requested);
-                        let repeated = fsl_replay::replay_global_conformance(&request, &payload, &mut exec)
-                            .expect_err("the original visit denial precedes later cancellation");
+                        let repeated =
+                            fsl_replay::replay_global_conformance(&request, &payload, &mut exec)
+                                .expect_err(
+                                    "the original visit denial precedes later cancellation",
+                                );
                         let retained = budget.lock().unwrap();
                         assert_original_visit_denial(&repeated, first);
                         assert_eq!(original_visit_denial(&retained), first);
                         assert_eq!(retained.visits(), before);
                     } else {
                         for _ in 0..2 {
-                            let replay = fsl_replay::replay_global_conformance(&request, &payload, &mut exec)
-                                .expect("the original owner reproduces the pending delivery");
-                            assert!(matches!(replay.settlement(), ModelTraceObservation::Reproduced { .. }));
+                            let replay = fsl_replay::replay_global_conformance(
+                                &request, &payload, &mut exec,
+                            )
+                            .expect("the original owner reproduces the pending delivery");
+                            assert!(matches!(
+                                replay.settlement(),
+                                ModelTraceObservation::Reproduced { .. }
+                            ));
                         }
                         assert!(matches!(
                             check_global_conformance_pending(&request, &mut output, &mut exec),
@@ -576,14 +605,17 @@ fn assert_global_storage_stop(refusal: &ReplayRefusal) {
         },
         _ => None,
     };
-    assert!(matches!(
-        stop,
-        Some(Stop::Physical(PhysicalStop::WorkspaceLimit {
-            class: StorageClass::Builder,
-            bound: 0,
-            ..
-        }))
-    ), "the route's zero builder storage bound is retained: {refusal:?}");
+    assert!(
+        matches!(
+            stop,
+            Some(Stop::Physical(PhysicalStop::WorkspaceLimit {
+                class: StorageClass::Builder,
+                bound: 0,
+                ..
+            }))
+        ),
+        "the route's zero builder storage bound is retained: {refusal:?}"
+    );
 }
 
 #[test]
@@ -626,7 +658,8 @@ fn global_replay_preserves_tso_and_ra_visit_and_storage_bounds_on_both_routes() 
                         if resource == "storage" {
                             storage.builder_bytes = 0;
                         }
-                        let mut exec = fsl_replay_spine::route::route_ctx(fixture.bounds(), storage);
+                        let mut exec =
+                            fsl_replay_spine::route::route_ctx(fixture.bounds(), storage);
                         let budget = if resource == "storage" {
                             Arc::new(Mutex::new(
                                 NativeJoinBudget::new(1_000_000_000, 0)
@@ -647,13 +680,27 @@ fn global_replay_preserves_tso_and_ra_visit_and_storage_bounds_on_both_routes() 
                         match resource {
                             "genuine" => {
                                 let replay = result.expect("the original memory owner reproduces");
-                                assert!(matches!(replay.settlement(), ModelTraceObservation::Reproduced { .. }), "{memory}: {replay:?}");
-                                let repeated = fsl_replay::replay_global_conformance(&request, &counterexample, &mut exec)
-                                    .expect("the same owner reproduces on repeated replay");
-                                assert!(matches!(repeated.settlement(), ModelTraceObservation::Reproduced { .. }));
+                                assert!(
+                                    matches!(
+                                        replay.settlement(),
+                                        ModelTraceObservation::Reproduced { .. }
+                                    ),
+                                    "{memory}: {replay:?}"
+                                );
+                                let repeated = fsl_replay::replay_global_conformance(
+                                    &request,
+                                    &counterexample,
+                                    &mut exec,
+                                )
+                                .expect("the same owner reproduces on repeated replay");
+                                assert!(matches!(
+                                    repeated.settlement(),
+                                    ModelTraceObservation::Reproduced { .. }
+                                ));
                             }
                             "visits" => {
-                                let error = result.expect_err("the original reader visit denial stops replay");
+                                let error = result
+                                    .expect_err("the original reader visit denial stops replay");
                                 let first = first.expect("the reader refused a visit");
                                 assert_original_visit_denial(&error, first);
                                 assert_eq!(original_visit_denial(&budget.lock().unwrap()), first);
@@ -704,7 +751,9 @@ fn diagnostic_global_replay_keeps_ordinary_deadlock_and_exact_blocked_comparison
                 assert!(matches!(
                     replay_counterexample(
                         ConformanceReplaySelection::Protocol(&request),
-                        &ConformanceCounterexample::Protocol(Box::new(counterexample.fixture_copy())),
+                        &ConformanceCounterexample::Protocol(Box::new(
+                            counterexample.fixture_copy()
+                        )),
                     ),
                     Ok(ConformanceReplay::Reproduced)
                 ));
@@ -755,10 +804,14 @@ fn global_settlement_retains_the_original_native_visit_denial_on_both_routes() {
                         &mut exec,
                     );
                     if exhausted {
-                        let error = settled.expect_err("settlement preserves the first visit denial");
-                        let fsl_replay::ModelCheckSettlementError::ReplayMaterialization(original) = error
+                        let error =
+                            settled.expect_err("settlement preserves the first visit denial");
+                        let fsl_replay::ModelCheckSettlementError::ReplayMaterialization(original) =
+                            error
                         else {
-                            panic!("the settlement error carries the typed replay refusal: {error:?}");
+                            panic!(
+                                "the settlement error carries the typed replay refusal: {error:?}"
+                            );
                         };
                         let retained = budget.lock().unwrap();
                         let first = first.expect("the original reader refused a visit");
@@ -766,8 +819,8 @@ fn global_settlement_retains_the_original_native_visit_denial_on_both_routes() {
                         assert_eq!(original_visit_denial(&retained), first);
                         assert_eq!(retained.visits(), before);
                     } else {
-                        let record = settled
-                            .expect("the original owner reproduces the genuine violation");
+                        let record =
+                            settled.expect("the original owner reproduces the genuine violation");
                         assert_eq!(record.label(), ResultLabel::Refuted);
                         assert!(record.counterexample().is_some());
                     }
@@ -804,7 +857,9 @@ fn independent_pending_scan_preserves_positive_state_and_output_limits_on_both_r
                 .expect("the original checked protocol");
                 let mut limits = ModelCheckLimits::default();
                 let original = request(&checked.subject, &selected, &limits);
-                assert!(!witness(&original, &mut owner(), &Cancel::new()).prefix.is_empty());
+                assert!(!witness(&original, &mut owner(), &Cancel::new())
+                    .prefix
+                    .is_empty());
 
                 let mut denied = OutputAdmission::new(OutputAdmissionLimits {
                     work_units: 1,
@@ -824,8 +879,12 @@ fn independent_pending_scan_preserves_positive_state_and_output_limits_on_both_r
                 limits.limits.max_states = 1;
                 let bounded = request(&checked.subject, &selected, &limits);
                 let mut output = owner();
-                let scan = check_global_conformance_pending(&bounded, &mut output, &mut TestRoot::new().exec())
-                    .expect("a state cut is an independent scan outcome");
+                let scan = check_global_conformance_pending(
+                    &bounded,
+                    &mut output,
+                    &mut TestRoot::new().exec(),
+                )
+                .expect("a state cut is an independent scan outcome");
                 assert!(matches!(
                     scan,
                     GlobalConformanceScan::Stopped {
@@ -877,7 +936,12 @@ fn source_protocol_emission_denial_survives_both_settlement_entries_and_the_item
         let root = TestRoot::with_cancel(&cancel);
         let mut exec = root.exec();
         let error = if before_diagnostics {
-            fsl_replay::settle_protocol_verdict_before_diagnostics(outcome, request, &mut output, &mut exec)
+            fsl_replay::settle_protocol_verdict_before_diagnostics(
+                outcome,
+                request,
+                &mut output,
+                &mut exec,
+            )
         } else {
             fsl_replay::settle_protocol_check(outcome, request, &mut output, &mut exec)
         }

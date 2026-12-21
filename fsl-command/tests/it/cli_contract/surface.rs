@@ -68,11 +68,6 @@ fn every_limit_refusal_cause_is_reached() {
         (vec!["s3.nodes"], UsageCause::NotAnAssignment, "s3.nodes"),
         (vec!["s9.nodes=1"], UsageCause::UnknownSetting, "s9.nodes=1"),
         (
-            vec!["accounting.work_units=1"],
-            UsageCause::UnknownSetting,
-            "accounting.work_units=1",
-        ),
-        (
             vec!["s3.nodes=ten"],
             UsageCause::NotAnInteger,
             "s3.nodes=ten",

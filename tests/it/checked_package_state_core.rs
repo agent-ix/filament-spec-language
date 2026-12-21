@@ -3,6 +3,7 @@
 
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::DependencyInput;
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 #[test]
@@ -54,7 +55,7 @@ fn state_core_refuses_each_division_as_one_function_declaration() {
         let evaluated = fsl_eval::simulation::test_route::with_ctx(|ctx| {
             checked.package().call(
                 &QualifiedName::unqualified("f").unwrap(),
-                vec![filament_exact::Value::Integer(8_i64.into())],
+                vec![filament_exact::Value::Integer(fixture_integer_value(8))],
                 &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
                 ctx,
             )
@@ -67,7 +68,7 @@ fn state_core_refuses_each_division_as_one_function_declaration() {
             panic!("the value function must complete: {evaluated:?}");
         };
         let expected = if body.starts_with("if") { 1_i64 } else { 2_i64 };
-        assert_eq!(value, expected.into(), "{body}");
+        assert_eq!(value.fixture_to_string(), expected.to_string(), "{body}");
     }
 }
 
@@ -210,7 +211,11 @@ fn complete_value_div17_preserves_results_and_operator_spans() {
             else {
                 panic!("{law}, {body}: the integer result must complete: {evaluation:?}");
             };
-            assert_eq!(value, expected.into(), "{law}, {body}");
+            assert_eq!(
+                value.fixture_to_string(),
+                expected.to_string(),
+                "{law}, {body}"
+            );
         }
     }
 }

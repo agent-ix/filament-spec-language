@@ -9,6 +9,7 @@ use fsl_eval::temporal::evidence::{
 };
 use fsl_eval::temporal::AggregateSample;
 use fsl_package::CheckedNodeId;
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 use serde_json::Value;
 
@@ -444,6 +445,7 @@ fn supported_aggregate_samples_keep_exact_authored_use_labels() {
         let identity = SourceIdentity::new("test", "aggregate-use-labels");
         let limits = replay::SpineLimits::default();
         let cancel = Cancel::new();
+        let fixture = FixtureContext::new().with_cancel(cancel.clone());
         let parsed = replay::parse(
             &replay::ParseRequest {
                 source: &identity,
@@ -473,7 +475,13 @@ fn supported_aggregate_samples_keep_exact_authored_use_labels() {
             clock,
         )];
         let models = fsl_semantics::model::intake::ModelPackageInput::default();
-        let selected = replay::select(&parsed, &models, limits.model, &cancel)
+        let selected = replay::select(
+            &parsed,
+            &models,
+            limits.model,
+            fixture.bounds(),
+            fixture.storage(),
+        )
             .unwrap()
             .into_value();
         let checked = replay::check(
@@ -488,7 +496,8 @@ fn supported_aggregate_samples_keep_exact_authored_use_labels() {
                     &selected,
                     &replay::DependencyInput::default(),
                     limits,
-                    &cancel,
+                    fixture.bounds(),
+                    fixture.storage(),
                 )
             },
         )

@@ -19,6 +19,7 @@ use fsl_replay::spine::{
     ClauseDisposition, DependencyInput, ParseRequest, SpineLimits, StateClauseExecutionPoints,
     TemporalVerdict,
 };
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_replay_clause::spine::clause::{
     render_clause_atom, run_package_temporal, PackageTemporalRequest, RenderedClauseAtom,
 };
@@ -71,9 +72,16 @@ fn compile(documents: &ModelDocuments, text: &str, clock: ClockConfiguration) ->
     )
     .expect("the actual source parses")
     .into_value();
-    let models = spine::select(&parsed, &documents.packages, limits.model, &cancel)
-        .expect("the model selects")
-        .into_value();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
+    let models = spine::select(
+        &parsed,
+        &documents.packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the model selects")
+    .into_value();
     let cst = fsl_cst::parse(
         &qsl3309_parser_context,
         source,
@@ -106,7 +114,8 @@ fn compile(documents: &ModelDocuments, text: &str, clock: ClockConfiguration) ->
                 &models,
                 &DependencyInput::default(),
                 limits,
-                &cancel,
+                fixture.bounds(),
+                fixture.storage(),
             )
         },
     )
@@ -244,8 +253,12 @@ fn monitor_samples(
     let samples = [filament_exact::from_admitted_slots(
         sample_type.clone(),
         vec![
-            FieldValue::Present(Value::Integer(0_i64.into())),
-            FieldValue::Present(Value::Integer(1_i64.into())),
+            FieldValue::Present(Value::Integer(
+                fsl_replay_base::test_support::fixture_integer_value(0),
+            )),
+            FieldValue::Present(Value::Integer(
+                fsl_replay_base::test_support::fixture_integer_value(1),
+            )),
         ]
         .into_boxed_slice(),
     )];

@@ -4,13 +4,14 @@
 
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::TimeSourceKind;
+use filament_checked::{model::temporal::CheckedTemporalClause, CheckedBody};
 use filament_exact::Rational;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::monitor_plan::produce;
 use fsl_foundation::{SourceIdentity, Span};
 use fsl_package::CheckedPackage;
 use fsl_replay::{MonitorPlanRefusal, MonitorTarget, TimingObligation, TimingObligationSettings};
-use fsl_replay_base::test_support::prelude::*;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;
@@ -29,6 +30,96 @@ pub(crate) const TIME_UNITS: &str = "dimension Time;\n\
 
 pub(crate) fn ratio(numerator: i64, denominator: i64) -> Rational {
     fixture_rational(numerator, denominator)
+}
+
+fn same_plan_id(left: fsl_replay::PlanId<'_>, right: fsl_replay::PlanId<'_>) -> bool {
+    left.same(&right, fixture_bounds(), fixture_storage())
+        .expect("fixture plan comparison fits")
+}
+
+fn copy_body(body: &CheckedBody) -> CheckedBody {
+    body.checked_copy(fixture_bounds(), fixture_storage())
+        .expect("fixture body fits")
+}
+
+fn copy_atoms(atoms: &[fsl_replay::MonitorAtom]) -> Vec<fsl_replay::MonitorAtom> {
+    atoms
+        .iter()
+        .map(|atom| fsl_replay::MonitorAtom::new(atom.id(), copy_body(atom.body()), atom.slots()))
+        .collect()
+}
+
+fn copy_binding(binding: &fsl_replay::ClockBindingKey) -> fsl_replay::ClockBindingKey {
+    fsl_replay::ClockBindingKey::new(
+        binding.counter(),
+        binding.unit(),
+        binding.unit_seconds().fixture_copy(),
+        binding.width_bits(),
+    )
+}
+
+fn copy_intervals(
+    intervals: &[(fsl_replay::SubformulaId, fsl_replay::TickInterval)],
+) -> Vec<(fsl_replay::SubformulaId, fsl_replay::TickInterval)> {
+    intervals
+        .iter()
+        .map(|(id, interval)| {
+            let lower = interval.lower().fixture_copy();
+            let copied = match interval.upper() {
+                Some(upper) => fsl_replay::TickInterval::new(
+                    lower,
+                    interval.lower_closed(),
+                    upper.fixture_copy(),
+                    interval.upper_closed(),
+                ),
+                None => fsl_replay::TickInterval::unbounded(lower, interval.lower_closed()),
+            };
+            (*id, copied)
+        })
+        .collect()
+}
+
+fn copy_program(
+    program: &fsl_replay::MonitorProgram,
+    clause: &CheckedTemporalClause,
+) -> fsl_replay::MonitorProgram {
+    fsl_replay::MonitorProgram::from_clause(
+        program.root(),
+        clause
+            .checked_copy(fixture_bounds(), fixture_storage())
+            .expect("fixture clause fits"),
+        program.activation(),
+        copy_atoms(program.atoms()),
+        program
+            .guard()
+            .map(|(body, slots)| (copy_body(body), slots)),
+    )
+    .with_helpers(
+        program
+            .helpers()
+            .iter()
+            .map(|(key, body)| (key.clone(), copy_body(body)))
+            .collect(),
+    )
+}
+
+fn copy_plan(
+    plan: &fsl_replay::TimedMonitorPlan,
+    clause: &CheckedTemporalClause,
+) -> fsl_replay::TimedMonitorPlan {
+    fsl_replay::TimedMonitorPlan::new(
+        plan.subject().clone(),
+        copy_binding(plan.binding()),
+        plan.uncertainty().fixture_copy(),
+        plan.max_reading_gap(),
+        copy_program(plan.program(), clause),
+        copy_intervals(plan.intervals()),
+        plan.buffers().to_vec(),
+        plan.rate_limit().fixture_copy(),
+        plan.activation_capacity(),
+    )
+    .with_exact_positions(plan.exact_positions())
+    .with_step_reads(plan.step_reads().clone())
 }
 
 /// The text of a unit holding one timed clause `C` over a `ConfigVersion`,
@@ -83,7 +174,12 @@ pub(crate) fn checked_clause_on(
     activation: &str,
 ) -> (CheckedPackage, usize) {
     let domain = Domain::config_version();
-    let packages = fsl_model_intake::package_input([domain.document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [domain.document.as_slice()],
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .unwrap();
     let source = SourceIdentity::new("agent-ix", "monitor-plan");
     let unit = unit_source(formula, extra, real_time, activation);
     let parsed = fsl_cst::parse(
@@ -100,6 +196,8 @@ pub(crate) fn checked_clause_on(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("model admission")
     .with_parsed_operation_clauses(|text| {
@@ -117,6 +215,8 @@ pub(crate) fn checked_clause_on(
         built,
         models,
         Vec::new(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("S3 assembly");
     if !real_time {
@@ -184,14 +284,15 @@ fn producer_keeps_checked_formula_atoms_and_converts_intervals_to_ticks() {
         max_reading_gap: 100,
         max_activations: 8,
     };
-    let (plan, obligations) = produce(
+    let plan = produce(
         &package,
         fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
         clause,
         &target,
-        &TimingObligationSettings::default(),
+        &filament_exact::Cancel::new(),
     )
     .expect("checked timed clause derives a plan");
+    let obligations = fsl_replay::plan_obligations(&plan, &TimingObligationSettings::default());
 
     assert_eq!(plan.program().atoms().len(), 2);
     assert_eq!(
@@ -199,11 +300,13 @@ fn producer_keeps_checked_formula_atoms_and_converts_intervals_to_ticks() {
         &fsl_eval::simulation::protocol::StepReads::Unread,
         "a clause with no identity reads has the canonical unread plan"
     );
-    assert_eq!(
-        plan.id(),
-        plan.clone()
-            .with_step_reads(fsl_eval::simulation::protocol::StepReads::Unread)
-            .id(),
+    assert!(
+        same_plan_id(
+            plan.id(),
+            copy_plan(&plan, clause)
+                .with_step_reads(fsl_eval::simulation::protocol::StepReads::Unread)
+                .id()
+        ),
         "producer and constructor agree on the no-read identity"
     );
     let reads = fsl_eval::simulation::protocol::ClauseStepReads {
@@ -218,35 +321,41 @@ fn producer_keeps_checked_formula_atoms_and_converts_intervals_to_ticks() {
         ]),
         ..Default::default()
     };
-    assert_ne!(
-        plan.clone()
-            .with_step_reads(fsl_eval::simulation::protocol::StepReads::Source(
-                reads.clone()
-            ))
-            .id(),
-        plan.clone()
-            .with_step_reads(fsl_eval::simulation::protocol::StepReads::Source(
-                other_reads
-            ))
-            .id(),
+    assert!(
+        !same_plan_id(
+            copy_plan(&plan, clause)
+                .with_step_reads(fsl_eval::simulation::protocol::StepReads::Source(
+                    reads.clone()
+                ))
+                .id(),
+            copy_plan(&plan, clause)
+                .with_step_reads(fsl_eval::simulation::protocol::StepReads::Source(
+                    other_reads
+                ))
+                .id()
+        ),
         "distinct non-empty read sets change the immutable plan identity"
     );
-    assert_eq!(
-        plan.clone()
-            .with_step_reads(fsl_eval::simulation::protocol::StepReads::Source(
-                reads.clone()
-            ))
-            .id(),
-        plan.clone()
-            .with_step_reads(fsl_eval::simulation::protocol::StepReads::Source(reads))
-            .id(),
+    assert!(
+        same_plan_id(
+            copy_plan(&plan, clause)
+                .with_step_reads(fsl_eval::simulation::protocol::StepReads::Source(
+                    reads.clone()
+                ))
+                .id(),
+            copy_plan(&plan, clause)
+                .with_step_reads(fsl_eval::simulation::protocol::StepReads::Source(reads))
+                .id()
+        ),
         "equal read sets preserve the immutable plan identity"
     );
-    assert_ne!(
-        plan.id(),
-        plan.clone()
-            .with_step_reads(fsl_eval::simulation::protocol::StepReads::Unknown)
-            .id(),
+    assert!(
+        !same_plan_id(
+            plan.id(),
+            copy_plan(&plan, clause)
+                .with_step_reads(fsl_eval::simulation::protocol::StepReads::Unknown)
+                .id()
+        ),
         "unknown reads differ from the canonical no-read identity"
     );
     assert_eq!(plan.intervals().len(), 1);
@@ -259,7 +368,7 @@ fn producer_keeps_checked_formula_atoms_and_converts_intervals_to_ticks() {
     ));
     assert!(matches!(
         &obligations[1],
-        TimingObligation::TickArithmetic { width_bits: 20, rate, .. } if rate == &ratio(2, 1)
+        TimingObligation::TickArithmetic { width_bits: 20, rate, .. } if *rate == &ratio(2, 1)
     ));
 }
 
@@ -277,12 +386,12 @@ fn producer_sizes_the_ten_millisecond_past_window_as_twenty_one_events() {
         max_reading_gap: 100,
         max_activations: 8,
     };
-    let (plan, _) = produce(
+    let plan = produce(
         &package,
         fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
         clause,
         &target,
-        &TimingObligationSettings::default(),
+        &filament_exact::Cancel::new(),
     )
     .expect("checked timed clause derives a plan");
     assert_eq!(plan.buffers().len(), 1);
@@ -303,12 +412,12 @@ fn producer_converts_the_default_one_per_microsecond_rate_to_target_units() {
         max_reading_gap: 100,
         max_activations: 8,
     };
-    let (plan, _) = produce(
+    let plan = produce(
         &package,
         fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
         clause,
         &target,
-        &TimingObligationSettings::default(),
+        &filament_exact::Cancel::new(),
     )
     .expect("checked timed clause derives a plan");
     assert_eq!(plan.rate_limit(), &ratio(1_000, 1));
@@ -335,12 +444,14 @@ fn producer_refuses_a_gap_at_least_one_full_counter_wrap() {
             fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
             clause,
             &target,
-            &TimingObligationSettings::default()
-        ),
+            &filament_exact::Cancel::new()
+        )
+        .map(|_| ()),
         Err(MonitorPlanRefusal::GapExceedsWidth {
             max_reading_gap: 65_536,
             width_bits: 16,
-        })
+        }
+        .into())
     );
 }
 
@@ -361,10 +472,9 @@ pub(crate) fn premise_plan_on(
         fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
         clause,
         target,
-        &TimingObligationSettings::default(),
+        &filament_exact::Cancel::new(),
     )
     .expect("plan")
-    .0
 }
 
 pub(crate) fn base_target() -> MonitorTarget {
@@ -386,7 +496,10 @@ pub(crate) fn base_target() -> MonitorTarget {
 fn each_premise_alone_changes_the_complete_plan_identity() {
     let formula = "always (holds(c.versionNumber = 2) implies eventually[0 ms, 3 ms] holds(c.versionNumber = 3))";
     let base = premise_plan(formula, &base_target());
-    assert_eq!(base.id(), premise_plan(formula, &base_target()).id());
+    assert!(same_plan_id(
+        base.id(),
+        premise_plan(formula, &base_target()).id()
+    ));
     let changed: Vec<MonitorTarget> = vec![
         MonitorTarget {
             counter: "counter2".to_owned(),
@@ -414,18 +527,21 @@ fn each_premise_alone_changes_the_complete_plan_identity() {
         },
     ];
     for target in changed {
-        assert_ne!(base.id(), premise_plan(formula, &target).id(), "{target:?}");
+        assert!(
+            !same_plan_id(base.id(), premise_plan(formula, &target).id()),
+            "{target:?}"
+        );
     }
     let other = premise_plan(
         "always (holds(c.versionNumber = 2) implies eventually[0 ms, 4 ms] holds(c.versionNumber = 3))",
         &base_target(),
     );
-    assert_ne!(base.id(), other.id());
+    assert!(!same_plan_id(base.id(), other.id()));
     let swapped = premise_plan(
         "always (eventually[0 ms, 3 ms] holds(c.versionNumber = 3) implies holds(c.versionNumber = 2))",
         &base_target(),
     );
-    assert_ne!(base.id(), swapped.id());
+    assert!(!same_plan_id(base.id(), swapped.id()));
 }
 
 /// FR-251-AC-2 and AC-13: on a 1 MHz counter `once[0 ms, 10 ms]` and
@@ -455,17 +571,26 @@ fn capacity_uses_the_upper_bound_plus_the_tick_cover() {
 #[trace("TC-978", "FR-487-AC-4")]
 #[test]
 fn producer_premises_meet_the_plan_root_reader_ranges() {
-    let premises = premise_plan(
+    let plan = premise_plan(
         "once[0 ms, 10 ms] holds(c.versionNumber = 2)",
         &base_target(),
-    )
-    .root_premises();
+    );
+    let premises = plan.root_premises();
     assert_eq!(premises.validate(), Ok(()));
     assert_eq!(
-        fsl_replay::canonical_rational(&premises.max_event_rate),
+        fsl_replay::canonical_rational(
+            premises.max_event_rate,
+            fixture_bounds(),
+            fixture_storage()
+        )
+        .expect("fixture rational spelling fits"),
         "2"
     );
-    assert_eq!(fsl_replay::canonical_rational(&ratio(1, 10)), "1/10");
+    assert_eq!(
+        fsl_replay::canonical_rational(&ratio(1, 10), fixture_bounds(), fixture_storage())
+            .expect("fixture rational spelling fits"),
+        "1/10"
+    );
     for (edit, defect) in [
         (
             fsl_replay::PlanRootPremises {
@@ -490,14 +615,14 @@ fn producer_premises_meet_the_plan_root_reader_ranges() {
         ),
         (
             fsl_replay::PlanRootPremises {
-                max_event_rate: ratio(0, 1),
+                max_event_rate: &ratio(0, 1),
                 ..premises.clone()
             },
             fsl_replay::PremiseDefect::MaxEventRate,
         ),
         (
             fsl_replay::PlanRootPremises {
-                max_event_rate: ratio(-1, 2),
+                max_event_rate: &ratio(-1, 2),
                 ..premises.clone()
             },
             fsl_replay::PremiseDefect::MaxEventRate,
@@ -511,7 +636,7 @@ fn producer_premises_meet_the_plan_root_reader_ranges() {
         ),
         (
             fsl_replay::PlanRootPremises {
-                uncertainty: ratio(-1, 2),
+                uncertainty: &ratio(-1, 2),
                 ..premises.clone()
             },
             fsl_replay::PremiseDefect::Uncertainty,
@@ -535,19 +660,27 @@ fn admission_refuses_a_plan_with_one_component_replaced() {
     let library = || fsl_semantics::library::LibraryName::new("fixture").expect("a library name");
     let target = base_target();
     let plan = premise_plan(formula, &target);
-    let id = admit(&package, library(), clause, &target, &plan).expect("derived plan admits");
-    assert_eq!(id, plan.id());
+    let id = admit(
+        &package,
+        library(),
+        clause,
+        &target,
+        &plan,
+        &filament_exact::Cancel::new(),
+    )
+    .expect("derived plan admits");
+    assert!(same_plan_id(id, plan.id()));
 
     let rebuild = |buffers: Option<Vec<_>>, gap: Option<u64>, unc: Option<Rational>| {
         TimedMonitorPlan::new(
             plan.subject().clone(),
-            plan.binding().clone(),
-            unc.unwrap_or_else(|| plan.uncertainty().clone()),
+            copy_binding(plan.binding()),
+            unc.unwrap_or_else(|| plan.uncertainty().fixture_copy()),
             gap.unwrap_or(plan.max_reading_gap()),
-            plan.program().clone(),
-            plan.intervals().to_vec(),
+            copy_program(plan.program(), clause),
+            copy_intervals(plan.intervals()),
             buffers.unwrap_or_else(|| plan.buffers().to_vec()),
-            plan.rate_limit().clone(),
+            plan.rate_limit().fixture_copy(),
             plan.activation_capacity(),
         )
     };
@@ -557,9 +690,17 @@ fn admission_refuses_a_plan_with_one_component_replaced() {
         rebuild(None, None, Some(ratio(3, 1))),
     ];
     for candidate in &tampered {
-        assert_ne!(candidate.id(), plan.id());
+        assert!(!same_plan_id(candidate.id(), plan.id()));
         assert_eq!(
-            admit(&package, library(), clause, &target, candidate),
+            admit(
+                &package,
+                library(),
+                clause,
+                &target,
+                candidate,
+                &filament_exact::Cancel::new()
+            )
+            .map(|_| ()),
             Err(PlanAdmissionRefusal::NotDerivedFromSelection)
         );
     }
@@ -568,8 +709,16 @@ fn admission_refuses_a_plan_with_one_component_replaced() {
         ..base_target()
     };
     let other = premise_plan(formula, &other_target);
-    assert_ne!(other.id(), plan.id());
-    assert!(admit(&package, library(), clause, &other_target, &other).is_ok());
+    assert!(!same_plan_id(other.id(), plan.id()));
+    assert!(admit(
+        &package,
+        library(),
+        clause,
+        &other_target,
+        &other,
+        &filament_exact::Cancel::new()
+    )
+    .is_ok());
 }
 
 /// FR-251-AC-5 (TC-1081 step 2), every component a plan holds: an atom, an
@@ -593,7 +742,15 @@ fn admission_refuses_each_component_replaced_alone() {
     let library = || fsl_semantics::library::LibraryName::new("fixture").expect("a library name");
     let target = base_target();
     let plan = premise_plan(formula, &target);
-    assert!(admit(&package, library(), clause, &target, &plan).is_ok());
+    assert!(admit(
+        &package,
+        library(),
+        clause,
+        &target,
+        &plan,
+        &filament_exact::Cancel::new()
+    )
+    .is_ok());
     let program = plan.program();
     let atoms = program.atoms();
     assert_eq!(atoms.len(), 2);
@@ -602,13 +759,16 @@ fn admission_refuses_each_component_replaced_alone() {
         .find(|index| *index != program.root().index() && *index != interval.index())
         .expect("another formula node");
     let with_program = |root: SubformulaId, atoms: Vec<MonitorAtom>, activation: Activation| {
-        MonitorProgram::new(
+        MonitorProgram::from_clause(
             root,
-            program.formula().clone(),
-            program.evaluator_formula().clone(),
+            clause
+                .checked_copy(fixture_bounds(), fixture_storage())
+                .expect("fixture clause fits"),
             activation,
             atoms,
-            program.guard().map(|(body, slots)| (body.clone(), slots)),
+            program
+                .guard()
+                .map(|(body, slots)| (copy_body(body), slots)),
         )
     };
     let rebuild = |program: MonitorProgram,
@@ -620,7 +780,7 @@ fn admission_refuses_each_component_replaced_alone() {
         TimedMonitorPlan::new(
             plan.subject().clone(),
             binding,
-            plan.uncertainty().clone(),
+            plan.uncertainty().fixture_copy(),
             plan.max_reading_gap(),
             program,
             intervals,
@@ -632,16 +792,16 @@ fn admission_refuses_each_component_replaced_alone() {
     let same = |program: MonitorProgram| {
         rebuild(
             program,
-            plan.binding().clone(),
-            plan.intervals().to_vec(),
+            copy_binding(plan.binding()),
+            copy_intervals(plan.intervals()),
             plan.buffers().to_vec(),
-            plan.rate_limit().clone(),
+            plan.rate_limit().fixture_copy(),
             plan.activation_capacity(),
         )
     };
     let swapped_atoms = vec![
-        MonitorAtom::new(atoms[0].id(), atoms[1].body().clone(), atoms[0].slots()),
-        atoms[1].clone(),
+        MonitorAtom::new(atoms[0].id(), copy_body(atoms[1].body()), atoms[0].slots()),
+        fsl_replay::MonitorAtom::new(atoms[1].id(), copy_body(atoms[1].body()), atoms[1].slots()),
     ];
     let binding = plan.binding();
     let candidates: Vec<(&str, TimedMonitorPlan)> = vec![
@@ -657,7 +817,7 @@ fn admission_refuses_each_component_replaced_alone() {
             "operand reference",
             same(with_program(
                 SubformulaId::new(other_node),
-                atoms.to_vec(),
+                copy_atoms(atoms),
                 program.activation(),
             )),
         ),
@@ -665,73 +825,73 @@ fn admission_refuses_each_component_replaced_alone() {
             "activation binding",
             same(with_program(
                 program.root(),
-                atoms.to_vec(),
+                copy_atoms(atoms),
                 Activation::Each { guarded: false },
             )),
         ),
         (
             "interval association",
             rebuild(
-                program.clone(),
-                binding.clone(),
+                copy_program(program, clause),
+                copy_binding(binding),
                 vec![(
                     interval,
                     TickInterval::new(ratio(0, 1), true, ratio(4, 1), true),
                 )],
                 plan.buffers().to_vec(),
-                plan.rate_limit().clone(),
+                plan.rate_limit().fixture_copy(),
                 plan.activation_capacity(),
             ),
         ),
         (
             "buffer owner",
             rebuild(
-                program.clone(),
-                binding.clone(),
-                plan.intervals().to_vec(),
+                copy_program(program, clause),
+                copy_binding(binding),
+                copy_intervals(plan.intervals()),
                 vec![(SubformulaId::new(other_node), plan.buffers()[0].1)],
-                plan.rate_limit().clone(),
+                plan.rate_limit().fixture_copy(),
                 plan.activation_capacity(),
             ),
         ),
         (
             "counter",
             rebuild(
-                program.clone(),
+                copy_program(program, clause),
                 ClockBindingKey::new(
                     "other".to_owned(),
                     binding.unit().to_owned(),
-                    binding.unit_seconds().clone(),
+                    binding.unit_seconds().fixture_copy(),
                     binding.width_bits(),
                 ),
-                plan.intervals().to_vec(),
+                copy_intervals(plan.intervals()),
                 plan.buffers().to_vec(),
-                plan.rate_limit().clone(),
+                plan.rate_limit().fixture_copy(),
                 plan.activation_capacity(),
             ),
         ),
         (
             "tick unit",
             rebuild(
-                program.clone(),
+                copy_program(program, clause),
                 ClockBindingKey::new(
                     binding.counter().to_owned(),
                     "us".to_owned(),
                     ratio(1, 1_000_000),
                     binding.width_bits(),
                 ),
-                plan.intervals().to_vec(),
+                copy_intervals(plan.intervals()),
                 plan.buffers().to_vec(),
-                plan.rate_limit().clone(),
+                plan.rate_limit().fixture_copy(),
                 plan.activation_capacity(),
             ),
         ),
         (
             "event rate",
             rebuild(
-                program.clone(),
-                binding.clone(),
-                plan.intervals().to_vec(),
+                copy_program(program, clause),
+                copy_binding(binding),
+                copy_intervals(plan.intervals()),
                 plan.buffers().to_vec(),
                 ratio(3, 1),
                 plan.activation_capacity(),
@@ -740,11 +900,11 @@ fn admission_refuses_each_component_replaced_alone() {
         (
             "activation capacity",
             rebuild(
-                program.clone(),
-                binding.clone(),
-                plan.intervals().to_vec(),
+                copy_program(program, clause),
+                copy_binding(binding),
+                copy_intervals(plan.intervals()),
                 plan.buffers().to_vec(),
-                plan.rate_limit().clone(),
+                plan.rate_limit().fixture_copy(),
                 plan.activation_capacity() + 1,
             ),
         ),
@@ -752,7 +912,15 @@ fn admission_refuses_each_component_replaced_alone() {
     for (what, candidate) in &candidates {
         assert_ne!(candidate, &plan, "{what} makes a different plan");
         assert_eq!(
-            admit(&package, library(), clause, &target, candidate),
+            admit(
+                &package,
+                library(),
+                clause,
+                &target,
+                candidate,
+                &filament_exact::Cancel::new()
+            )
+            .map(|_| ()),
             Err(PlanAdmissionRefusal::NotDerivedFromSelection),
             "{what}"
         );
@@ -777,7 +945,7 @@ fn production_and_admission_refuse_a_clause_with_no_complete_program() {
             library(),
             clause,
             &target,
-            &TimingObligationSettings::default(),
+            &filament_exact::Cancel::new(),
         )
         .map(|_| ())
         .unwrap_err();
@@ -787,14 +955,21 @@ fn production_and_admission_refuse_a_clause_with_no_complete_program() {
             clause,
             &target,
             &premise_plan("holds(c.versionNumber = 2)", &target),
-        );
+            &filament_exact::Cancel::new(),
+        )
+        .map(|_| ());
         assert_eq!(
             admitted,
             Err(PlanAdmissionRefusal::Underivable(produced.clone())),
             "{shape}"
         );
         assert!(
-            matches!(produced, MonitorPlanRefusal::UnboundedOverUnbounded { .. }),
+            matches!(
+                produced,
+                fsl_analyze::monitor_plan::MonitorPlanError::Refused(
+                    MonitorPlanRefusal::UnboundedOverUnbounded { .. }
+                )
+            ),
             "{produced:?}"
         );
     }
@@ -817,6 +992,8 @@ fn a_swapped_atom_or_guard_body_changes_the_plan_id() {
         )
     };
     let plan = premise_plan_on(&formula(2), &guarded(1), &base_target());
+    let (package, _) = checked_clause_on(&formula(2), "", false, &guarded(1));
+    let clause = package.checked().temporal_clauses()[0].clause();
     let other_atom = premise_plan_on(&formula(5), &guarded(1), &base_target());
     let other_guard = premise_plan_on(&formula(2), &guarded(7), &base_target());
     let program = plan.program();
@@ -824,54 +1001,56 @@ fn a_swapped_atom_or_guard_body_changes_the_plan_id() {
     let rebuild = |atoms: Vec<MonitorAtom>, guard: &filament_checked::CheckedBody| {
         TimedMonitorPlan::new(
             plan.subject().clone(),
-            plan.binding().clone(),
-            plan.uncertainty().clone(),
+            copy_binding(plan.binding()),
+            plan.uncertainty().fixture_copy(),
             plan.max_reading_gap(),
-            MonitorProgram::new(
+            MonitorProgram::from_clause(
                 program.root(),
-                program.formula().clone(),
-                program.evaluator_formula().clone(),
+                clause
+                    .checked_copy(fixture_bounds(), fixture_storage())
+                    .expect("fixture clause fits"),
                 program.activation(),
                 atoms,
-                Some((guard.clone(), guard_slots)),
+                Some((copy_body(guard), guard_slots)),
             ),
-            plan.intervals().to_vec(),
+            copy_intervals(plan.intervals()),
             plan.buffers().to_vec(),
-            plan.rate_limit().clone(),
+            plan.rate_limit().fixture_copy(),
             plan.activation_capacity(),
         )
     };
 
-    let equal = rebuild(program.atoms().to_vec(), guard);
-    assert_eq!(equal.id(), plan.id(), "equal bodies give an equal PlanId");
+    let equal = rebuild(copy_atoms(program.atoms()), guard);
+    assert!(
+        same_plan_id(equal.id(), plan.id()),
+        "equal bodies give an equal PlanId"
+    );
 
     let first = &program.atoms()[0];
     let swapped_body = other_atom.program().atoms()[0].body();
-    assert_ne!(
-        swapped_body,
-        first.body(),
+    assert!(
+        !MonitorAtom::new(first.id(), copy_body(swapped_body), first.slots())
+            .same(first, fixture_bounds(), fixture_storage())
+            .expect("fixture atoms compare"),
         "the fixture's atom bodies differ"
     );
-    let mut atoms = program.atoms().to_vec();
-    atoms[0] = MonitorAtom::new(first.id(), swapped_body.clone(), first.slots());
+    let mut atoms = copy_atoms(program.atoms());
+    atoms[0] = MonitorAtom::new(first.id(), copy_body(swapped_body), first.slots());
     let atom_swapped = rebuild(atoms, guard);
     assert_eq!(atom_swapped.subject(), plan.subject());
-    assert_ne!(
-        atom_swapped.id(),
-        plan.id(),
+    assert!(
+        !same_plan_id(atom_swapped.id(), plan.id()),
         "a swapped atom body changes the PlanId"
     );
 
     let (swapped_guard, slots) = other_guard.program().guard().expect("a guarded clause");
     assert_eq!(slots, guard_slots);
-    assert_ne!(swapped_guard, guard, "the fixture's guard bodies differ");
-    let guard_swapped = rebuild(program.atoms().to_vec(), swapped_guard);
-    assert_ne!(
-        guard_swapped.id(),
-        plan.id(),
+    let guard_swapped = rebuild(copy_atoms(program.atoms()), swapped_guard);
+    assert!(
+        !same_plan_id(guard_swapped.id(), plan.id()),
         "a swapped guard body changes the PlanId"
     );
-    assert_ne!(guard_swapped.id(), atom_swapped.id());
+    assert!(!same_plan_id(guard_swapped.id(), atom_swapped.id()));
 }
 
 /// The plan of clause `C` in `unit`, compiled through the spine against the
@@ -880,9 +1059,10 @@ fn spine_plan(
     document: &[u8],
     unit: &str,
     dependencies: &fsl_replay::DependencyInput,
-) -> Result<fsl_replay::TimedMonitorPlan, MonitorPlanRefusal> {
+) -> Result<fsl_replay::TimedMonitorPlan, fsl_analyze::monitor_plan::MonitorPlanError> {
     use fsl_replay::spine::{self, ParseRequest, SpineLimits};
-    let packages = fsl_model_intake::package_input([document]).unwrap();
+    let packages =
+        fsl_model_intake::package_input([document], fixture_bounds(), fixture_storage()).unwrap();
     let source = SourceIdentity::new("agent-ix", "monitor-plan");
     let cancel = filament_exact::Cancel::new();
     let limits = SpineLimits::default();
@@ -922,9 +1102,8 @@ fn spine_plan(
         fsl_semantics::library::LibraryName::new("fixture").unwrap(),
         clause,
         &base_target(),
-        &TimingObligationSettings::default(),
+        &filament_exact::Cancel::new(),
     )
-    .map(|(plan, _)| plan)
 }
 
 /// [`unit_source`] with `prelude` (profiles, imports) declared after the
@@ -966,16 +1145,25 @@ fn a_swapped_imported_callee_body_changes_the_plan_id() {
     };
     let plan = spine_plan(&domain.document, &unit, &library(1)).expect("the base plan");
     let again = spine_plan(&domain.document, &unit, &library(1)).expect("the base plan again");
-    assert_eq!(plan.id(), again.id(), "equal imported bodies, equal PlanId");
+    assert!(
+        same_plan_id(plan.id(), again.id()),
+        "equal imported bodies, equal PlanId"
+    );
     let other = spine_plan(&domain.document, &unit, &library(2)).expect("a swapped body plan");
-    assert_eq!(
-        other.program().atoms(),
-        plan.program().atoms(),
+    assert_eq!(other.program().atoms().len(), plan.program().atoms().len());
+    assert!(
+        other
+            .program()
+            .atoms()
+            .iter()
+            .zip(plan.program().atoms())
+            .all(|(left, right)| left
+                .same(right, fixture_bounds(), fixture_storage())
+                .expect("fixture atoms compare")),
         "the swapped case keeps the atom body"
     );
-    assert_ne!(
-        other.id(),
-        plan.id(),
+    assert!(
+        !same_plan_id(other.id(), plan.id()),
         "a swapped imported body changes the PlanId"
     );
 }
@@ -984,7 +1172,12 @@ fn a_swapped_imported_callee_body_changes_the_plan_id() {
 /// under `profile` and `clock "model-steps"`, activated at every position.
 fn position_counted(profile: &str, formula: &str) -> CheckedPackage {
     let domain = Domain::config_version();
-    let packages = fsl_model_intake::package_input([domain.document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [domain.document.as_slice()],
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .unwrap();
     let source = SourceIdentity::new("agent-ix", "monitor-plan-positions");
     let unit = unit_source(formula, "", false, EACH)
         .replace("filament.temporal.timed/v1", profile)
@@ -1002,6 +1195,8 @@ fn position_counted(profile: &str, formula: &str) -> CheckedPackage {
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("model admission")
     .with_parsed_operation_clauses(|text| {
@@ -1019,6 +1214,8 @@ fn position_counted(profile: &str, formula: &str) -> CheckedPackage {
         built,
         models,
         Vec::new(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("S3 assembly")
     .check(
@@ -1050,10 +1247,9 @@ fn plan_of(package: &CheckedPackage) -> fsl_replay::TimedMonitorPlan {
         fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
         clause,
         &step_target(),
-        &TimingObligationSettings::default(),
+        &filament_exact::Cancel::new(),
     )
     .unwrap_or_else(|refusal| panic!("a non-timed clause is planned: {refusal:?}"))
-    .0
 }
 
 /// FR-251-AC-52's `always (p implies eventually[0, 3] q)`, its outer `always`

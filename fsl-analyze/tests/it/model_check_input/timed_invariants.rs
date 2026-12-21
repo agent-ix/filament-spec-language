@@ -2,8 +2,8 @@
 //! Admitted universal clock bounds retain live-slot semantics and identities.
 
 use super::*;
-use filament_exact::{Integer, Rational};
 use fsl_eval::simulation::model::TimedSystem;
+use fsl_replay_base::test_support::fixture_rational;
 use serde_json::json;
 
 #[trace("FR-940-AC-6", "FR-230-AC-56")]
@@ -27,18 +27,21 @@ fn admitted_quantified_time_invariant_bounds_live_slots_and_is_vacuous_when_empt
         );
         let handoff = timed_forms::admitted(&world);
         let bare = bare(&handoff);
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
+        let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget()
+            .with_execution(exec.bounds(), exec.builder());
         let input = PackageModelInput::of(
             &bare,
             world.request().packages,
             ModelNormalizationLimits::default(),
+            &mut budget,
         )
         .expect("admitted universal invariant input");
         let mut request = world.request();
         request.input = input.input();
-        let root = crate::route::TestRoot::new();
-        let mut exec = root.exec();
         let package_system = ModelSystem::new(request, &mut exec).expect("package model system");
-        let source_system = world.system();
+        let source_system = ModelSystem::new(world.request(), &mut exec).expect("source model system");
         let source = TimedSystem::new(&source_system, "M", &exec).expect("source timed model");
         let package =
             TimedSystem::new(&package_system, "test/timed", &exec).expect("package timed model");
@@ -75,14 +78,14 @@ fn admitted_quantified_time_invariant_bounds_live_slots_and_is_vacuous_when_empt
                 timed
                     .places()
                     .iter()
-                    .filter(|place| timed.live(place, initial.discrete()))
+                    .filter(|place| timed.live(place, initial.discrete(), &exec).expect("live-place query"))
                     .count(),
                 live_count,
                 "only the snapshot's actual elements have live clocks"
             );
         }
         for delay in [9_i64, 10] {
-            let duration = Rational::from_integer(Integer::from(delay));
+            let duration = fixture_rational(delay, 1);
             let source_delayed = source
                 .delay(&source_initial[0], &duration, &mut exec)
                 .expect("source invariant delay check");
@@ -107,7 +110,7 @@ fn admitted_quantified_time_invariant_bounds_live_slots_and_is_vacuous_when_empt
                     "accepted delays preserve exact original clock valuations"
                 );
                 for (index, place) in source.places().iter().enumerate() {
-                    if source.live(place, source_state.discrete()) {
+                    if source.live(place, source_state.discrete(), &exec).expect("live-place query") {
                         assert_eq!(
                             source_state.clocks().values()[index],
                             duration,

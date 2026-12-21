@@ -10,14 +10,14 @@ use fsl_replay::{
 
 #[implements("FR-196-AC-15", "FR-204-AC-46", "FSpec-FR-725-AC-15")]
 #[implements("FR-204-AC-45")]
-fn denominator(
+fn denominator<'item: 'exec, 'exec>(
     part: &mut ConditionalPart,
     identity: fsl_package_base::ObligationIdentity,
     timed: &TimedSystem<'_, '_>,
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
-    candidate: &mut CandidateBudget<'_, '_>,
-    exec: &ItemExec<'_>,
+    candidate: &mut CandidateBudget<'item, 'exec>,
+    exec: &'item ItemExec<'exec>,
 ) -> Result<ProbabilityCertificateDocument, Failure> {
     let count = part.post.states.len();
     candidate.reserve(count.saturating_mul(std::mem::size_of::<Option<Rational>>()))?;
@@ -134,7 +134,7 @@ fn denominator(
 #[implements("FR-196-AC-15", "FR-204-AC-46", "FSpec-FR-725-AC-15")]
 #[implements("FSpec-FR-421-AC-19")]
 #[implements("FR-204-AC-45")]
-pub(super) fn prepare(
+pub(super) fn prepare<'item: 'exec, 'exec>(
     originals: Vec<(kernel::Source, Option<ObjectReference>, ObjectReference)>,
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -142,8 +142,8 @@ pub(super) fn prepare(
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
     document_limits: ProbabilityDocumentLimits,
-    candidate: &mut CandidateBudget<'_, '_>,
-    exec: &ItemExec<'_>,
+    candidate: &mut CandidateBudget<'item, 'exec>,
+    exec: &'item ItemExec<'exec>,
     accounting: &mut accounting::Capture,
 ) -> Result<(Vec<ConditionalPart>, GeneralLongRunDocument), Failure> {
     let identity = crate::engine_kernel::claim_identity::claim_identity(claim)
@@ -227,7 +227,7 @@ pub(super) fn prepare(
                 return Err(ProbabilityDocumentError::Malformed.into());
             };
             let quotient = exec
-                .div(numerator, &*probability.value)?
+                .div(numerator, &probability.value)?
                 .ok_or(ProbabilityDocumentError::Malformed)?;
             if quotient.max_part_bits() > limits.max_rational_bits {
                 return Err(UnboundedError::MaxRationalBits.into());
@@ -236,7 +236,10 @@ pub(super) fn prepare(
                 std::mem::size_of::<(ProbStateId, Rational)>()
                     + crate::analyze::exact::candidate::rational_bytes(&quotient),
             )?;
-            part.roots.push((*root, quotient));
+            part.roots.push((
+                *root,
+                crate::analyze::exact::arithmetic::owned_copy(exec, &quotient)?,
+            ));
         }
         if let Some(merged) = &mut denominator_document {
             merged.targets.append(&mut exact.targets);

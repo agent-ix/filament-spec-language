@@ -7,7 +7,7 @@
 mod completion_boundaries;
 
 use filament_checked::model::capability::Capability;
-use filament_exact::{Cancel, CancelCause, Integer, Rational};
+use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_analyze::analyze::{
     analyze, Aggregate, AnalyzeLimits, AnalyzeOutcome, AnalyzeRequest, ClaimItem, DeadlineSupply,
@@ -22,6 +22,7 @@ use fsl_replay::{
     Certification, IncompleteCause, ModelCheckLimit, ModelCheckLimits, ProofBasis,
     ProofRefusalCause, TerminalRecord, TerminalValue,
 };
+use fsl_replay_base::test_support::fixture_rational;
 use fsl_route::{
     request::ExtentClassification, routing::RouteDisposition, Candidate, EvidenceKind,
 };
@@ -118,12 +119,6 @@ fn route_comparison_owner() -> fsl_foundation::budget::OutputAdmission {
     crate::analyze_cli_support::output_admission_for_limits(&limits)
 }
 
-fn admit_comparison_work(owner: &mut fsl_foundation::budget::OutputAdmission, units: usize) {
-    owner
-        .admit_work(u64::try_from(units).unwrap_or(u64::MAX))
-        .expect("the fixture comparison owner admits the compared fields");
-}
-
 fn assert_same_record(
     actual: &TerminalRecord,
     expected: &TerminalRecord,
@@ -181,15 +176,6 @@ fn assert_same_record(
     let expected_certificate = expected.exact_certificate();
     assert_eq!(actual_certificate.is_some(), expected_certificate.is_some());
     if let (Some(actual), Some(expected)) = (actual_certificate, expected_certificate) {
-        let work = actual
-            .values
-            .iter()
-            .chain(&expected.values)
-            .fold(0usize, |work, value| {
-                work.saturating_add(1)
-                    .saturating_add(value.state.as_bytes().len())
-            });
-        admit_comparison_work(owner, work);
         assert_eq!(actual, expected);
     }
     for (actual, expected) in [
@@ -205,7 +191,6 @@ fn assert_same_record(
         assert_eq!(actual.is_some(), expected.is_some());
         if let (Some(actual), Some(expected)) = (actual, expected) {
             assert_eq!(actual.len(), expected.len());
-            admit_comparison_work(owner, actual.len());
             assert_eq!(actual, expected);
         }
     }
@@ -229,18 +214,6 @@ fn assert_same_record(
             },
         ) => {
             assert_eq!(actual_certification, expected_certification);
-            let entries = match (actual, expected) {
-                (
-                    ProofBasis::ExactValue {
-                        entries: actual, ..
-                    },
-                    ProofBasis::ExactValue {
-                        entries: expected, ..
-                    },
-                ) => actual.len().saturating_add(expected.len()),
-                _ => 1,
-            };
-            admit_comparison_work(owner, entries);
             assert_eq!(actual, expected);
         }
         (
@@ -315,7 +288,7 @@ fn exact_claim_is_certified_and_equal_through_analyze_and_provider() {
     assert_eq!(*certification, Certification::Certified);
     assert_eq!(
         value.value(),
-        &Rational::new(Integer::from(24_i64), Integer::from(25_i64)).unwrap()
+        &fixture_rational(24, 25)
     );
     assert_eq!(analyzed.aggregate, Ok(Aggregate::Attainable));
 }

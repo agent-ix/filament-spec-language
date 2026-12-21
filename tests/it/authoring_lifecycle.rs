@@ -23,6 +23,7 @@ use fsl_replay::spine::{
 use fsl_replay::{CallerLimits, CompileRequest, CompileUnit, ReplayLimits, StageLimits};
 use fsl_replay_base::limits::{default_value_limits, CallerLimitsExt};
 use fsl_replay_base::test_support::prelude::*;
+use fsl_replay_base::test_support::prelude::*;
 use fsl_semantics::check::{builtin_boolean_type_key, builtin_integer_type_key};
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::trace;
@@ -455,6 +456,7 @@ fn position_inputs_with_models<'a>(
     dependencies: &DependencyInput,
     model_packages: &ModelPackageInput,
 ) -> Positions<'a> {
+    let fixture = FixtureContext::new().with_cancel((*cancel).clone());
     let limits =
         CallerLimits::for_request(&limits, default_value_limits(), ReplayLimits::default());
     let source = fsl_cst::diagnostic::read_source(
@@ -475,7 +477,13 @@ fn position_inputs_with_models<'a>(
     )
     .and_then(|parsed| {
         let parsed = parsed.into_value();
-        let models = spine::select(&parsed, model_packages, limits.spine.model, cancel)?;
+        let models = spine::select(
+            &parsed,
+            model_packages,
+            limits.spine.model,
+            fixture.bounds(),
+            fixture.storage(),
+        )?;
         Ok((parsed, models.into_value()))
     });
     let inputs = match result {
@@ -487,7 +495,8 @@ fn position_inputs_with_models<'a>(
                 package_name: HOST_PACKAGE.into(),
                 limits: limits.spine,
                 output_work_units: limits.spine.package.projected_nodes,
-                cancel: cancel.clone(),
+                bounds: fixture.bounds().clone(),
+                storage: fixture.storage().clone(),
                 integer_division: None,
                 execution_points: None,
                 temporal_selections: Vec::new(),
@@ -1228,6 +1237,7 @@ fn hyper_behaviour_same_spelling_roles(
     let query =
         position_inputs_with_models(&owner, StageLimits::default(), cancel, dependencies, models);
     let limits = SpineLimits::default();
+    let fixture = FixtureContext::new().with_cancel((*cancel).clone());
     let parsed = spine::parse(
         &ParseRequest {
             source: &identity(),
@@ -1239,12 +1249,25 @@ fn hyper_behaviour_same_spelling_roles(
     )
     .unwrap()
     .into_value();
-    let selected = spine::select(&parsed, models, limits.model, cancel)
-        .unwrap()
-        .into_value();
+    let selected = spine::select(
+        &parsed,
+        models,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .unwrap()
+    .into_value();
     let ordinary = spine::check(
         &parsed,
-        UnitCheckOptions::new(HOST_PACKAGE.into(), &selected, dependencies, limits, cancel),
+        UnitCheckOptions::new(
+            HOST_PACKAGE.into(),
+            &selected,
+            dependencies,
+            limits,
+            fixture.bounds(),
+            fixture.storage(),
+        ),
     )
     .unwrap()
     .into_value();
@@ -1934,7 +1957,7 @@ fn record_selector_keeps_its_checked_owner(_catalog: &ProfileCatalog) {
 }
 
 fn checked_model_members_share_the_declaring_identity() {
-    use filament_exact::{Integer, IntegerInterval, ValueType};
+    use filament_exact::{IntegerInterval, ValueType};
 
     let source = text(
         "object Order identity (total) {
@@ -1949,6 +1972,7 @@ fn checked_model_members_share_the_declaring_identity() {
         }",
     );
     let owner = open(&source);
+    let fixture = FixtureContext::new();
     let cancel = Cancel::new();
     let input = position_inputs(&owner, StageLimits::default(), &cancel);
     let total_use = span_in(&source, "self.total", "total");
@@ -1996,7 +2020,13 @@ fn checked_model_members_share_the_declaring_identity() {
     assert_eq!(
         total.resolved_type,
         ResolvedDeclarationType::AdmittedValue(ValueType::Int(
-            IntegerInterval::new(fixture_integer_value(0), fixture_integer_value(9)).unwrap(),
+            IntegerInterval::construct(
+                fixture_integer_value(0),
+                fixture_integer_value(9),
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .expect("fixture integer interval admits"),
         ))
     );
     for operation in [count, size] {
@@ -2092,11 +2122,12 @@ fn imported_relationship_has_no_admitted_source_token() {
 }
 
 fn a_named_bound_retains_its_resolved_value_type() {
-    use filament_exact::{Integer, IntegerInterval, ValueType};
+    use filament_exact::{IntegerInterval, ValueType};
 
     let source =
         text("type Small = Int[0, 9]; function keepSmall using p(x: Small): Small pure { x }");
     let owner = open(&source);
+    let fixture = FixtureContext::new();
     let cancel = Cancel::new();
     let input = position_inputs(&owner, StageLimits::default(), &cancel);
     let start = span_in(&source, "x: Small", "Small").start;
@@ -2111,7 +2142,13 @@ fn a_named_bound_retains_its_resolved_value_type() {
     assert_eq!(
         small.resolved_type,
         ResolvedDeclarationType::AdmittedValue(ValueType::Int(
-            IntegerInterval::new(fixture_integer_value(0), fixture_integer_value(9)).unwrap(),
+            IntegerInterval::construct(
+                fixture_integer_value(0),
+                fixture_integer_value(9),
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .expect("fixture integer interval admits"),
         ))
     );
 }

@@ -11,6 +11,7 @@ use fsl_foundation::SourceIdentity;
 use fsl_model_intake::package_input;
 use fsl_package::ObligationIdentity;
 use fsl_replay::spine::{self, ParseRequest};
+use fsl_replay_base::test_support::prelude::*;
 use fsl_replay::{
     call_site, replay_state_clause, DependencyEntryWire, DependencyInput, DisagreementCause,
     EnvelopeSource, QualifiedName, ReplayLimits, ReplayRefusal, ReplayRequestWire, ReplayResult,
@@ -111,12 +112,15 @@ fn positive_multi_unit_package() -> Vec<u8> {
     let dependencies = DependencyInput::default();
     let admitted = spine::admit_parsed_unit_list(parsed, &dependencies).unwrap();
     let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let models = spine::select_units(
         &admitted,
         &packages,
         ModelNormalizationLimits::default(),
         SourceLimits::default(),
-        &Cancel::new(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .unwrap()
     .into_value();
@@ -127,7 +131,8 @@ fn positive_multi_unit_package() -> Vec<u8> {
             &models,
             &dependencies,
             spine::SpineLimits::default(),
-            &Cancel::new(),
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .unwrap()
@@ -320,12 +325,15 @@ fn d10_units(reverse: bool) -> D10Units {
     let admitted = spine::admit_parsed_unit_list(parsed, &dependencies).expect("units admit");
     let model = d10_model_document();
     let packages = fsl_model_intake::package_input([model.as_slice()]).expect("D10 model inputs");
+    let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let models = spine::select_units(
         &admitted,
         &packages,
         ModelNormalizationLimits::default(),
         SourceLimits::default(),
-        &Cancel::new(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("D10 model selections admit")
     .into_value();
@@ -336,7 +344,8 @@ fn d10_units(reverse: bool) -> D10Units {
             &models,
             &dependencies,
             spine::SpineLimits::default(),
-            &Cancel::new(),
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .expect("D10 links")

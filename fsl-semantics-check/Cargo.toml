@@ -55,6 +55,7 @@ unicode-normalization = "0.1.25"
 [dev-dependencies]
 fsl-semantics-model = { path = "../fsl-semantics-model", features = ["test-support"] }
 fsl-semantics-library = { path = "../fsl-semantics-library", features = ["test-support"] }
+fsl-replay-base = { workspace = true, features = ["test-support"] }
 # Tests run S1 directly (FR-091-AC-20). Shipped code reaches S1 only through
 # `fsl_forms::cst`: layer 3 has no layer-1 dependency (ADR-011 §6.1).
 fsl-cst = { path = "../fsl-cst" }

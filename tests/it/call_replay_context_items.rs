@@ -15,9 +15,9 @@ use fsl_replay::{
     DependencyInput, InconclusiveCause, Integer, InvocationDocumentRef, ObjectEnvironment,
     ReplayLimits, TerminalValue, Value, WitnessValue,
 };
+use fsl_replay_base::test_support::prelude::*;
 use fsl_route::request::items_from_requirements;
 use fsl_route::Registry;
-use fsl_replay_base::test_support::prelude::*;
 use fsl_semantics::check::PackageDeclarations;
 use ix_trace_rs::trace;
 
@@ -90,6 +90,8 @@ fn a_members_item_bounds_build_a_request_that_replays() {
         &unit.selections().models,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the model is admitted");
     let graph = PackageDeclarations::assemble(raw, "fixture".to_string(), unit, models, Vec::new())
