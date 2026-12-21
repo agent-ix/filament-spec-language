@@ -2412,6 +2412,9 @@ pub enum AnalyzeRefusal {
     /// Preparing the contract inputs stopped under the active request context.
     #[error("native contract input preparation stopped: {0:?}")]
     ContractInputStop(filament_exact::Stop),
+    /// Native value validation stopped outside portable incomplete causes.
+    #[error("native value validation stopped: {0:?}")]
+    ValueKernelStop(filament_exact::Stop),
     /// Recording settlement could not retain the native prefix stop record.
     #[error("native recording preparation stopped: {0:?}")]
     RecordingStop(filament_exact::Stop),
@@ -4326,6 +4329,8 @@ pub(crate) enum Refusal {
     /// `incomplete`: the request's subject exhausted a resource bound before
     /// the engine ran.
     Incomplete(fsl_replay::IncompleteCause),
+    /// A kernel stop from the native value checker, retained until settlement.
+    KernelStop(filament_exact::Stop),
     /// `unsupported` with the refusal's own diagnostic.
     Unsupported(CatalogCode),
     /// `invalid-request` with the engine's typed request diagnostic.
@@ -7676,6 +7681,7 @@ fn settle(
                     terminal_by(|| TerminalRecord::incomplete(index, backend, cause)),
                     None,
                 ),
+                Refusal::KernelStop(stop) => return Err(AnalyzeRefusal::ValueKernelStop(stop)),
                 Refusal::Allocation {
                     requested,
                     location,

@@ -129,6 +129,9 @@ pub(crate) fn value_item_in<'a>(
                 Err(ValueRefusal::Fault(fault)) => {
                     EngineReport::Refused(Refusal::Failed(fault.catalog_code()))
                 }
+                Err(ValueRefusal::KernelStop(stop)) => {
+                    EngineReport::Refused(Refusal::KernelStop(stop))
+                }
             };
             report.with_accounting(accounting)
         },
