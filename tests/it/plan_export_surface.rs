@@ -918,13 +918,7 @@ fn the_six_reference_planning_examples_plan_as_specified() {
             let synthesis = request_value["request"]["synthesis"]
                 .as_object_mut()
                 .expect("published synthesis request");
-            let accounting = synthesis
-                .remove("accounting")
-                .expect("legacy rollout accounting setting");
-            let work = accounting["work_units"]
-                .as_u64()
-                .expect("published rollout work bound");
-            synthesis.insert("limits".to_owned(), json!({"max_work": work}));
+            synthesis.remove("accounting");
             std::fs::write(&request, serde_json::to_vec(&request_value).unwrap()).unwrap();
         }
         let (exit, value) = match fsl_command::command::run(&fsl_command::command::RunRequest::new(
@@ -2855,18 +2849,11 @@ fn transfer_run_over(
     supply_spec: bool,
     closure_unit: bool,
 ) -> (u8, Value) {
-    let limits = std::collections::BTreeMap::from([(
-        fsl_foundation::Setting::I2WorkUnits,
-        fsl_bench::package::read_limits().work,
-    )]);
     transfer_run_declaring(
         members,
         supply_spec,
         &transfer_declarations(closure_unit),
-        &fsl_command::command::RequestOverrides {
-            limits: Some(&limits),
-            ..Default::default()
-        },
+        &Default::default(),
     )
 }
 
@@ -3127,13 +3114,14 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
     let subject_limits = limits.subject;
     let fixture = FixtureContext::new();
     let wire_exec = fixture.exec();
-    let mut exec = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
+    let bounds = fsl_replay_spine::route::route_bounds(limits.value, &filament_exact::Cancel::new());
+    let route_exec = || fsl_replay_spine::route::route_ctx(&bounds, Default::default());
     let admitted_subjects = fsl_replay::planner::admit_transfer_subjects(
         package,
         refinement.identity().unwrap(),
         [&concrete_binding, &abstract_binding],
         subject_limits,
-        &mut exec,
+        &mut route_exec(),
     )
     .unwrap();
     let units = [checked.source().reference().clone()];
@@ -3145,7 +3133,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         &units,
         &concrete_binding,
         &limits,
-        &mut exec,
+        &mut route_exec(),
     );
     let resolved_claim = resolve_items(
         package,
@@ -3155,7 +3143,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         &units,
         &abstract_binding,
         &limits,
-        &mut exec,
+        &mut route_exec(),
     );
     let wire_storage = filament_exact::StorageBudget::new(
         filament_exact::StorageClass::Builder,
@@ -3168,7 +3156,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         read_premise_item(
             &claim
                 .item
-                .request_item_wire(subject, fixture.bounds(), &wire_storage)
+                .request_item_wire(subject, &bounds, &wire_storage)
                 .unwrap_or_else(|stop| panic!("bounded request item wire: {stop:?}")),
         )
             .unwrap()
@@ -3409,7 +3397,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
                     refinement.identity().unwrap(),
                     [&wrong_concrete, &wrong_abstract],
                     subject_limits,
-                    &mut exec,
+                    &mut route_exec(),
                 )
                 .and_then(|selection| {
                     settle_transfer(
@@ -3477,7 +3465,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
                     refinement.identity().unwrap(),
                     [&wrong_concrete, &wrong_abstract],
                     subject_limits,
-                    &mut exec,
+                    &mut route_exec(),
                 )
                 .and_then(|selection| {
                     settle_transfer(
@@ -3780,7 +3768,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         &units,
         &concrete_binding,
         &limits,
-        &mut exec,
+        &mut route_exec(),
     );
     let unrelated_key = key(&unrelated_items[0], concrete);
     let mut unrelated_provision = SourceProvision::default();
@@ -3845,7 +3833,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         &units,
         &changed_binding,
         &limits,
-        &mut exec,
+        &mut route_exec(),
     );
     assert_eq!(
         key(&changed_items[0], abstract_subject),
@@ -4780,7 +4768,8 @@ fn checked_transfer_refuses_provider_records_without_original_obligation_custody
     let limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    let mut exec = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
+    let bounds = fsl_replay_spine::route::route_bounds(limits.value, &filament_exact::Cancel::new());
+    let mut exec = fsl_replay_spine::route::route_ctx(&bounds, Default::default());
     let admitted_subjects = fsl_replay::planner::admit_transfer_subjects(
         checked.package(),
         refinement,
@@ -4881,10 +4870,6 @@ fn weak_each_refinement_fairness_does_not_transfer_a_weak_whole_claim() {
         "on origin { fair weak whole Spec::Counter::inc;",
         1,
     );
-    let limits = std::collections::BTreeMap::from([(
-        fsl_foundation::Setting::I2WorkUnits,
-        fsl_bench::package::read_limits().work,
-    )]);
     let (exit, value) = transfer_run_declaring(
         &[(
             "refinement_transfer",
@@ -4892,10 +4877,7 @@ fn weak_each_refinement_fairness_does_not_transfer_a_weak_whole_claim() {
         )],
         true,
         &declarations,
-        &fsl_command::command::RequestOverrides {
-            limits: Some(&limits),
-            ..Default::default()
-        },
+        &Default::default(),
     );
     let result = transfer(&value, "EventuallyTwo");
     assert_eq!(result["slots"][0]["value"], "proved", "{value}");

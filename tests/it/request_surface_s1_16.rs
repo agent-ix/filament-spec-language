@@ -4711,7 +4711,8 @@ fn package_remainder_window_shared_atoms_match_source_and_require_caller_bytes()
                 fixture.bounds(),
                 fixture.storage(),
             )
-            .expect("the bounded temporal view does not stop");
+            .expect("the bounded temporal view does not stop")
+            .expect("the admitted temporal declaration has a view");
             let atom = view
                 .formula_graph()
                 .iter()
@@ -4872,17 +4873,23 @@ fn package_window_adapter_controls(
         fixture.bounds(),
         fixture.storage(),
     )
-    .expect("the bounded temporal view does not stop");
+    .expect("the bounded temporal view does not stop")
+    .expect("the admitted temporal declaration has a view");
     let key = view
         .declaration_key(fixture.bounds(), fixture.storage())
-        .expect("the bounded declaration key does not stop")
-        .expect("the temporal declaration has a node key");
+        .expect("the bounded temporal key lookup does not stop")
+        .expect("the admitted temporal declaration has a key");
     let claim = OccurrenceKey::new(
         key,
         fsl_replay_base::test_support::fixture_origin("claim", row.occurrence),
     );
     let (source_clause, clause) = model
-        .temporal_run_clause_with_source(&claim, limits.checking.nodes())
+        .temporal_run_clause_with_source(
+            &claim,
+            limits.checking.nodes(),
+            fixture.bounds(),
+            fixture.storage(),
+        )
         .unwrap();
     let source_identity = SourceIdentity::new("agent-ix", "test:s1-16:unit.native");
     let source = |identity: SourceIdentity, bytes: &[u8]| {
@@ -4957,12 +4964,17 @@ fn package_window_adapter_controls(
     }
     // This explicit legacy key-only control supplies no claim/use context.
     let first_atom = holds[0];
-    let projected = bare.project_holds(&key, first_atom).unwrap();
+    let projected = bare
+        .project_holds(&key, first_atom, fixture.bounds(), fixture.storage())
+        .unwrap();
     let projection = projected.projection();
     let location = projection.location(projection.root()).unwrap();
+    let refusal = projection
+        .source_at_location(&bare, location, fixture.bounds(), fixture.storage())
+        .expect_err("the legacy structural selector does not identify an authored claim/use");
     assert!(
-        projection.source_at_location(&bare, location).is_err(),
-        "the legacy structural selector does not identify an authored claim/use"
+        !matches!(refusal, fsl_package::OccurrenceSourceRefusal::Stopped(_)),
+        "the bounded source location lookup does not stop: {refusal}"
     );
     let positions = [true, false, true]
         .map(|ok| replay::sample_position(&json!({"ok":{"boolean":ok}}).to_string()));
