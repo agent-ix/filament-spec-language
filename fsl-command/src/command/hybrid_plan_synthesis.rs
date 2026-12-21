@@ -45,8 +45,16 @@ pub(super) struct HybridPlanRun<'a, 'i> {
 }
 
 #[implements("FSpec-FR-819-AC-3")]
-fn plan_request(member: &Value) -> super::Result<super::plan_request::PlanRequest> {
-    super::plan_request::PlanRequest::read(member, "/request/synthesis").map_err(plan_refusal)
+fn plan_request(
+    member: &Value,
+    ctx: &fsl_eval::context::EvalContext<'_>,
+) -> super::Result<super::plan_request::PlanRequest> {
+    super::plan_request::PlanRequest::read(member, "/request/synthesis", ctx).map_err(|error| {
+        match error {
+            super::plan_request::PlanRequestError::Refusal(refusal) => plan_refusal(refusal),
+            super::plan_request::PlanRequestError::Stopped(stop) => super::ctx_stop(ctx, stop),
+        }
+    })
 }
 
 #[implements("FSpec-FR-819-AC-3")]
@@ -528,7 +536,15 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
         started,
         deadline_ms,
     } = context;
-    let mut request = plan_request(member).map_err(super::synthesis::after_package_read)?;
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        settle.cancel,
+    );
+    let ctx = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits::default(),
+    );
+    let mut request = plan_request(member, &ctx).map_err(super::synthesis::after_package_read)?;
     request.deadline_ms = Some(deadline_ms);
     request
         .check_grammar(true, "/request/synthesis")
@@ -798,13 +814,26 @@ pub(super) fn run_unsupported_if_missing_provider(
     member: &Value,
     settle: &super::settle::Settle<'_>,
 ) -> super::Result<super::RunResult> {
-    let request = super::plan_request::PlanRequest::read(member, "/request/synthesis")
-        .map_err(|refusal| super::RunCause::SynthesisRequest {
-            last_stage: None,
-            reason: refusal.to_string(),
-            path: refusal.pointer,
-            code: fsl_foundation::Code::InvalidRuntimeInput,
-            cause: refusal.cause.name(),
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        settle.cancel,
+    );
+    let ctx = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits::default(),
+    );
+    let request = super::plan_request::PlanRequest::read(member, "/request/synthesis", &ctx)
+        .map_err(|error| match error {
+            super::plan_request::PlanRequestError::Refusal(refusal) => {
+                super::RunCause::SynthesisRequest {
+                    last_stage: None,
+                    reason: refusal.to_string(),
+                    path: refusal.pointer,
+                    code: fsl_foundation::Code::InvalidRuntimeInput,
+                    cause: refusal.cause.name(),
+                }
+            }
+            super::plan_request::PlanRequestError::Stopped(stop) => super::ctx_stop(&ctx, stop),
         })
         .map_err(super::synthesis::after_package_read)?;
     request
