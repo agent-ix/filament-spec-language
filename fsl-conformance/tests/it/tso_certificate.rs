@@ -30,7 +30,7 @@ use fsl_replay::{
 };
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::footprint::{FootprintRefusal, SymbolicLocation};
+use fsl_semantics::model::footprint::{FootprintDerivationError, SymbolicLocation};
 use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
 use fsl_semantics::model::reward::{RewardEvaluationFailure, RewardEvaluator};
@@ -356,14 +356,20 @@ impl ModelLetters for ReadOne {
         Ok(AtomReading::True)
     }
 
-    fn activation_reads(&self) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
+    fn activation_reads(
+        &self,
+        ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
+        ctx.bounds().poll()?;
         Ok(BTreeSet::new())
     }
 
     fn reads(
         &self,
         _atom: filament_checked::model::temporal::FormulaNodeId,
-    ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
+        ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
+        ctx.bounds().poll()?;
         Ok(BTreeSet::new())
     }
 }

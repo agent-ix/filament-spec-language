@@ -2382,21 +2382,14 @@ fn resolve_held_slots(
 #[cfg(test)]
 mod original_context_tests {
     use super::super::admitted_fixture::{AdmittedCompositionFixture, CompositionCase};
+    use super::super::test_values::execution;
     use super::super::tests::proved_entry;
     use super::super::PlannerValue;
     use super::*;
-    use filament_exact::{Cancel, StorageClass};
     use filament_semantic_value::identity_limits::IdentityLimits;
-    use fsl_eval::simulation::model::ReferenceExecution;
     use fsl_replay_base::proof_result::CertificationPolicy;
     use ix_trace_rs::trace;
     use serde_json::json;
-
-    pub(super) fn execution(storage_bytes: u64) -> ReferenceExecution {
-        let bounds = Bounds::new(fsl_replay_base::test_support::scalar_limits(), Cancel::new());
-        let storage = StorageBudget::new(StorageClass::Builder, storage_bytes);
-        ReferenceExecution::new(&bounds, &storage)
-    }
 
     /// The fixture package's dependency graphs, read under a test root
     /// reference context.
@@ -2837,8 +2830,8 @@ mod held_slot_tests {
     use serde_json::{json, Value};
 
     use super::super::key::{ClaimKind, ExtentClass, TemporalItemKind, TemporalKey};
+    use super::super::test_values::execution;
     use super::super::tests::{item_json, proved_entry, slot as derived_slot, PACKAGE};
-    use super::original_context_tests::execution;
     use super::*;
 
     const PRODUCER: &str = "producer@1";

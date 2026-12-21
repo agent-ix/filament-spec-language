@@ -119,7 +119,7 @@ fn the_private_fold_keeps_row_certification_and_query_rejection_mapping() {
                         at: CertificateLocus::ProofStep { part, index: 3 },
                     },
                     rejected,
-                    &mut checked.output_owner,
+                    &eval,
                 )
                 .unwrap(),
             );
@@ -190,7 +190,7 @@ fn the_private_fold_selects_original_other_rows_after_counterexamples_and_reject
                             },
                         },
                         Some(5),
-                        &mut checked.output_owner,
+                        &eval,
                     )
                     .unwrap(),
                 );

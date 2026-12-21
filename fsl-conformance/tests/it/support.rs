@@ -2,17 +2,18 @@
 //! Helpers the row tests share.
 
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+use fsl_foundation::identity_text::WireLimits;
 use fsl_qualification::{
     lifecycle_matrix, run_case, CaseOutcome, MatrixCase, MatrixCell, OutcomeKind, Report, Verb,
 };
 use fsl_replay::OutcomeDocument;
+use fsl_replay_base::test_support::FixtureContext;
 use ix_trace_rs::implements;
 
 /// The explicit allowance for this fixture's additional read-only checks.
 pub fn output_owner() -> OutputAdmission {
     OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 10_000_000,
-        output_bytes: 10_000_000,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
     })
 }
 
@@ -92,8 +93,10 @@ pub fn assert_one_formula_counterexample(outcome: &CaseOutcome) {
         "the violation is reached by steps"
     );
     // A refuted record without its counterexample is no item.
+    let fixture = FixtureContext::new();
+    let limits = WireLimits::new(fixture.bounds(), fixture.storage());
     assert!(matches!(
-        OutcomeItem::wire_from_analyze_using(record, None, None, &mut output_owner()),
+        OutcomeItem::wire_from_analyze_using(record, None, None, &mut output_owner(), &limits),
         Err(OutcomeItemError::MissingCounterexample)
     ));
     // The item written carries the counterexample in FR-364's wire form.
@@ -134,7 +137,8 @@ pub fn assert_no_counterexample(outcome: &CaseOutcome) {
 /// Two outcomes agree: the same report, records and counterexamples.
 #[implements("FR-565-AC-2", "FR-565-AC-3")]
 pub fn assert_same_outcome(left: &CaseOutcome, right: &CaseOutcome, label: &str) {
-    let mut owner = output_owner();
+    let fixture = FixtureContext::new();
+    let limits = WireLimits::new(fixture.bounds(), fixture.storage());
     match (left.report(), right.report()) {
         (Report::Document(left), Report::Document(right)) => {
             let left_bytes = fsl_command::outcome_format::outcome_document_bytes(left)
@@ -148,7 +152,7 @@ pub fn assert_same_outcome(left: &CaseOutcome, right: &CaseOutcome, label: &str)
             assert_text(
                 left_json["format"].as_str().expect("format is text"),
                 right_json["format"].as_str().expect("format is text"),
-                &mut owner,
+                &limits,
                 label,
             );
             assert_eq!(left.operation(), right.operation(), "{label}");
@@ -185,14 +189,14 @@ pub fn assert_same_outcome(left: &CaseOutcome, right: &CaseOutcome, label: &str)
                 left.filament_fences().is_none() && right.filament_fences().is_none(),
                 "{label}: source lifecycle rows have no Filament fences"
             );
-            assert_diagnostics(left.diagnostics(), right.diagnostics(), &mut owner, label);
+            assert_diagnostics(left.diagnostics(), right.diagnostics(), &limits, label);
             assert_eq!(left.items().len(), right.items().len(), "{label}");
             for (left, right) in left.items().iter().zip(right.items()) {
-                assert_same_item(left, right, &mut owner, label);
+                assert_same_item(left, right, &limits, label);
             }
         }
         (Report::Item(left), Report::Item(right)) => {
-            assert_same_item(left, right, &mut owner, label)
+            assert_same_item(left, right, &limits, label)
         }
         _ => panic!("{label}: document/item variants differ"),
     }
@@ -207,9 +211,7 @@ pub fn assert_same_outcome(left: &CaseOutcome, right: &CaseOutcome, label: &str)
     );
     assert_eq!(left.records().len(), right.records().len(), "{label}");
     for (left, right) in left.records().iter().zip(right.records()) {
-        owner
-            .admit_work(1)
-            .expect("fixture terminal comparison is funded");
+        limits.bounds.poll().expect("fixture terminal comparison runs");
         assert_eq!(left.request_index(), right.request_index(), "{label}");
         assert_eq!(left.backend(), right.backend(), "{label}");
         assert_eq!(left.diagnostic(), right.diagnostic(), "{label}");
@@ -233,7 +235,7 @@ pub fn assert_same_outcome(left: &CaseOutcome, right: &CaseOutcome, label: &str)
             right.verdict_cancellation().map(|value| value.cause()),
             "{label}"
         );
-        assert_value(left.value(), right.value(), &mut owner, label);
+        assert_value(left.value(), right.value(), &limits, label);
         assert_eq!(left.cross_check(), right.cross_check(), "{label}");
         assert!(
             left.protocol_analysis_key().is_none() && right.protocol_analysis_key().is_none(),
@@ -248,23 +250,17 @@ pub fn assert_same_outcome(left: &CaseOutcome, right: &CaseOutcome, label: &str)
                 assert_eq!(left.values.len(), right.values.len(), "{label}");
                 for (left, right) in left.values.iter().zip(&right.values) {
                     assert_eq!(
-                        filament_exact::compare_bytes_with_funding(
+                        filament_exact::compare_bytes(
                             left.state.as_bytes(),
                             right.state.as_bytes(),
-                            &mut |request| owner.admit_value_funding(request)
+                            limits.bounds,
+                            limits.storage,
                         )
                         .expect("fixture certificate state comparison is funded"),
                         std::cmp::Ordering::Equal,
                         "{label}"
                     );
-                    assert_eq!(
-                        left.value
-                            .compare_with_funding(&right.value, &mut |request| owner
-                                .admit_value_funding(request))
-                            .expect("fixture certificate value comparison is funded"),
-                        std::cmp::Ordering::Equal,
-                        "{label}"
-                    );
+                    assert_eq!(left.value, right.value, "{label}");
                 }
             }
             _ => assert_eq!(
@@ -307,8 +303,7 @@ pub fn assert_same_outcome(left: &CaseOutcome, right: &CaseOutcome, label: &str)
                 assert_eq!(left.undefined_locus(), right.undefined_locus(), "{label}");
                 assert_eq!(left.parity(), right.parity(), "{label}");
                 assert_eq!(left.settlement(), right.settlement(), "{label}");
-                assert_eq!(left.charges(), right.charges(), "{label}");
-                assert_eq!(left.limit(), right.limit(), "{label}");
+                assert_eq!(left.stop(), right.stop(), "{label}");
             }
             (None, None) => {}
             _ => panic!("{label}: lifecycle counterexamples replay through the temporal engine"),
@@ -325,8 +320,7 @@ pub fn assert_same_outcome(left: &CaseOutcome, right: &CaseOutcome, label: &str)
         ] {
             match (left, right) {
                 (Some(left), Some(right)) => assert_eq!(
-                    filament_exact::compare_bytes_with_funding(left, right, &mut |request| owner
-                        .admit_value_funding(request))
+                    filament_exact::compare_bytes(left, right, limits.bounds, limits.storage)
                     .expect("fixture certificate comparison is funded"),
                     std::cmp::Ordering::Equal,
                     "{label}"
@@ -339,7 +333,7 @@ pub fn assert_same_outcome(left: &CaseOutcome, right: &CaseOutcome, label: &str)
         loop {
             match (left_warnings.next(), right_warnings.next()) {
                 (Some(left), Some(right)) => assert!(
-                    left.equal_using(&right, &mut owner)
+                    left.equal_using(&right, limits.bounds)
                         .expect("fixture warning comparison is funded"),
                     "{label}"
                 ),
@@ -367,12 +361,13 @@ fn assert_no_diagnostic_stream(stream: Option<&fsl_replay::RecordedDiagnosticStr
     );
 }
 
-fn assert_text(left: &str, right: &str, owner: &mut OutputAdmission, label: &str) {
+fn assert_text(left: &str, right: &str, limits: &WireLimits<'_>, label: &str) {
     assert_eq!(
-        filament_exact::compare_bytes_with_funding(
+        filament_exact::compare_bytes(
             left.as_bytes(),
             right.as_bytes(),
-            &mut |request| owner.admit_value_funding(request)
+            limits.bounds,
+            limits.storage,
         )
         .expect("fixture text comparison is funded"),
         std::cmp::Ordering::Equal,
@@ -383,11 +378,11 @@ fn assert_text(left: &str, right: &str, owner: &mut OutputAdmission, label: &str
 fn assert_optional_text(
     left: Option<&str>,
     right: Option<&str>,
-    owner: &mut OutputAdmission,
+    limits: &WireLimits<'_>,
     label: &str,
 ) {
     match (left, right) {
-        (Some(left), Some(right)) => assert_text(left, right, owner, label),
+        (Some(left), Some(right)) => assert_text(left, right, limits, label),
         _ => assert_eq!(left.is_some(), right.is_some(), "{label}"),
     }
 }
@@ -395,19 +390,19 @@ fn assert_optional_text(
 fn assert_diagnostics(
     left: &[fsl_replay::OutcomeDiagnostic],
     right: &[fsl_replay::OutcomeDiagnostic],
-    owner: &mut OutputAdmission,
+    limits: &WireLimits<'_>,
     label: &str,
 ) {
     assert_eq!(left.len(), right.len(), "{label}");
     for (left, right) in left.iter().zip(right) {
-        assert_text(left.code(), right.code(), owner, label);
-        assert_optional_text(left.cause(), right.cause(), owner, label);
-        assert_text(left.message(), right.message(), owner, label);
-        assert_optional_text(left.construct(), right.construct(), owner, label);
-        assert_optional_text(left.declaration(), right.declaration(), owner, label);
-        assert_optional_text(left.profile(), right.profile(), owner, label);
-        assert_optional_text(left.text(), right.text(), owner, label);
-        assert_optional_text(left.hint(), right.hint(), owner, label);
+        assert_text(left.code(), right.code(), limits, label);
+        assert_optional_text(left.cause(), right.cause(), limits, label);
+        assert_text(left.message(), right.message(), limits, label);
+        assert_optional_text(left.construct(), right.construct(), limits, label);
+        assert_optional_text(left.declaration(), right.declaration(), limits, label);
+        assert_optional_text(left.profile(), right.profile(), limits, label);
+        assert_optional_text(left.text(), right.text(), limits, label);
+        assert_optional_text(left.hint(), right.hint(), limits, label);
         assert_eq!(left.locus(), right.locus(), "{label}");
         assert_eq!(left.source_label(), right.source_label(), "{label}");
         assert_eq!(left.selection(), right.selection(), "{label}");
@@ -419,12 +414,10 @@ fn assert_diagnostics(
 pub fn assert_same_item(
     left: &fsl_replay::OutcomeItem,
     right: &fsl_replay::OutcomeItem,
-    owner: &mut OutputAdmission,
+    limits: &WireLimits<'_>,
     label: &str,
 ) {
-    owner
-        .admit_work(1)
-        .expect("fixture row comparison is funded");
+    limits.bounds.poll().expect("fixture row comparison runs");
     assert_eq!(left.request_index(), right.request_index(), "{label}");
     assert_eq!(left.category(), right.category(), "{label}");
     assert_eq!(left.result(), right.result(), "{label}");
@@ -453,7 +446,7 @@ pub fn assert_same_item(
                 (left.required(), right.required()),
                 (left.text_position(), right.text_position()),
             ] {
-                assert_optional_text(left, right, owner, label);
+                assert_optional_text(left, right, limits, label);
             }
             assert_eq!(left.limit_bytes(), right.limit_bytes(), "{label}");
             assert_eq!(left.value(), right.value(), "{label}");
@@ -477,7 +470,7 @@ pub fn assert_same_item(
             assert_eq!(left.outcome_locus(), right.outcome_locus(), "{label}");
             for (left, right) in [(left.lower(), right.lower()), (left.upper(), right.upper())] {
                 match (left, right) {
-                    (Some(left), Some(right)) => assert_rational(left, right, owner, label),
+                    (Some(left), Some(right)) => assert_rational(left, right, label),
                     _ => assert_eq!(left.is_some(), right.is_some(), "{label}"),
                 }
             }
@@ -486,8 +479,8 @@ pub fn assert_same_item(
     }
     match (left.diagnostic(), right.diagnostic()) {
         (Some(left), Some(right)) => {
-            assert_text(left.code(), right.code(), owner, label);
-            assert_text(left.cause(), right.cause(), owner, label);
+            assert_text(left.code(), right.code(), limits, label);
+            assert_text(left.cause(), right.cause(), limits, label);
             assert_eq!(left.detail(), right.detail(), "{label}");
         }
         _ => assert_eq!(
@@ -496,7 +489,7 @@ pub fn assert_same_item(
             "{label}"
         ),
     }
-    assert_diagnostics(left.diagnostics(), right.diagnostics(), owner, label);
+    assert_diagnostics(left.diagnostics(), right.diagnostics(), limits, label);
     assert_eq!(left.has_basis(), right.has_basis(), "{label}");
     assert_eq!(
         left.backend_basis().map(|basis| basis.form()),
@@ -504,7 +497,7 @@ pub fn assert_same_item(
         "{label}"
     );
     match (left.native_basis(), right.native_basis()) {
-        (Some(left), Some(right)) => assert_basis(left, right, owner, label),
+        (Some(left), Some(right)) => assert_basis(left, right, limits, label),
         _ => {
             assert!(
                 (!left.has_basis() || left.backend_basis().is_some())
@@ -540,7 +533,7 @@ pub fn assert_same_item(
                     assert_eq!(left.len(), right.len(), "{label}");
                     for (left, right) in left.iter().zip(right) {
                         assert!(
-                            left.equal_using(right, owner)
+                            left.equal_using(right, limits.bounds)
                                 .expect("fixture accounting warning comparison is funded"),
                             "{label}"
                         );
@@ -560,9 +553,9 @@ pub fn assert_same_item(
         ),
     }
     assert_eq!(left.position(), right.position(), "{label}");
-    assert_optional_text(left.clause(), right.clause(), owner, label);
+    assert_optional_text(left.clause(), right.clause(), limits, label);
     assert_eq!(left.axes(), right.axes(), "{label}");
-    assert_optional_text(left.measured(), right.measured(), owner, label);
+    assert_optional_text(left.measured(), right.measured(), limits, label);
     assert!(
         !left.has_verdict() && !right.has_verdict(),
         "{label}: lifecycle rows do not use sampled verdicts"
@@ -610,62 +603,33 @@ pub fn assert_same_item(
     assert_no_diagnostic_stream(right.load_buffering_diagnostics(), label);
 }
 
-fn assert_rational(
-    left: &fsl_replay::ExactRational,
-    right: &fsl_replay::ExactRational,
-    owner: &mut OutputAdmission,
-    label: &str,
-) {
-    assert_eq!(
-        left.value()
-            .compare_with_funding(right.value(), &mut |request| owner
-                .admit_value_funding(request))
-            .expect("fixture rational comparison is funded"),
-        std::cmp::Ordering::Equal,
-        "{label}"
-    );
-}
-
-fn assert_reference(
-    left: Option<&filament_exact::ObjectReference>,
-    right: Option<&filament_exact::ObjectReference>,
-    owner: &mut OutputAdmission,
-    label: &str,
-) {
-    match (left, right) {
-        (Some(left), Some(right)) => assert_eq!(
-            left.compare_with_funding(right, &mut |request| owner.admit_value_funding(request))
-                .expect("fixture reference comparison is funded"),
-            std::cmp::Ordering::Equal,
-            "{label}"
-        ),
-        _ => assert_eq!(left.is_some(), right.is_some(), "{label}"),
-    }
+fn assert_rational(left: &fsl_replay::ExactRational, right: &fsl_replay::ExactRational, label: &str) {
+    assert_eq!(left.value(), right.value(), "{label}");
 }
 
 fn assert_basis(
     left: &fsl_replay::ProofBasis,
     right: &fsl_replay::ProofBasis,
-    owner: &mut OutputAdmission,
+    limits: &WireLimits<'_>,
     label: &str,
 ) {
     use fsl_replay::ProofBasis;
-    owner.admit_work(1).expect("fixture basis visit is funded");
+    limits.bounds.poll().expect("fixture basis comparison runs");
     match (left, right) {
         (ProofBasis::Checks { success_checks: left }, ProofBasis::Checks { success_checks: right }) => assert_eq!(left, right, "{label}"),
         (ProofBasis::Exhaustive, ProofBasis::Exhaustive) | (ProofBasis::ZoneCertified, ProofBasis::ZoneCertified) => {},
         (ProofBasis::Inductive { depth: left }, ProofBasis::Inductive { depth: right }) | (ProofBasis::BoundedComplete { depth: left }, ProofBasis::BoundedComplete { depth: right }) => assert_eq!(left, right, "{label}"),
         (ProofBasis::ClosedForm { analysis: left }, ProofBasis::ClosedForm { analysis: right }) => assert_eq!(left, right, "{label}"),
         (ProofBasis::ExactValue { value: left, entries: left_entries, reductions: left_reductions }, ProofBasis::ExactValue { value: right, entries: right_entries, reductions: right_reductions }) => {
-            assert_rational(left, right, owner, label);
+            assert_rational(left, right, label);
             assert_eq!(left_entries.len(), right_entries.len(), "{label}");
             for (left, right) in left_entries.iter().zip(right_entries) {
                 assert_eq!(left.initial, right.initial, "{label}");
-                assert_reference(left.binding.as_ref(), right.binding.as_ref(), owner, label);
-                assert_reference(left.instance.as_ref(), right.instance.as_ref(), owner, label);
+                assert_eq!(left.binding, right.binding, "{label}");
+                assert_eq!(left.instance, right.instance, "{label}");
                 assert_eq!(left.extremum, right.extremum, "{label}");
                 match (&left.value, &right.value) {
-                    (fsl_replay::ExactOrBounds::Exact { value: left }, fsl_replay::ExactOrBounds::Exact { value: right }) => assert_rational(left, right, owner, label),
+                    (fsl_replay::ExactOrBounds::Exact { value: left }, fsl_replay::ExactOrBounds::Exact { value: right }) => assert_rational(left, right, label),
                     _ => panic!("{label}: exact fixture entries must stay exact"),
                 }
             }
@@ -678,23 +642,24 @@ fn assert_basis(
 fn assert_value(
     left: &fsl_replay::TerminalValue,
     right: &fsl_replay::TerminalValue,
-    owner: &mut OutputAdmission,
+    limits: &WireLimits<'_>,
     label: &str,
 ) {
     use fsl_replay::{IncompleteCause, TerminalValue};
     assert_eq!(left.category(), right.category(), "{label}");
     assert_eq!(left.certification(), right.certification(), "{label}");
     if let (Some((left, _)), Some((right, _))) = (left.proof_view(), right.proof_view()) {
-        assert_basis(left, right, owner, label);
+        assert_basis(left, right, limits, label);
         return;
     }
     if let (Some(left), Some(right)) = (left.incomplete_cause(), right.incomplete_cause()) {
         match (left, right) {
             (IncompleteCause::TimedOut, IncompleteCause::TimedOut) | (IncompleteCause::ResourceExhausted, IncompleteCause::ResourceExhausted) => {},
             (IncompleteCause::Cancelled { source: left }, IncompleteCause::Cancelled { source: right }) => assert_eq!(left, right, "{label}"),
+            (IncompleteCause::Stopped { stop: left }, IncompleteCause::Stopped { stop: right }) => assert_eq!(left, right, "{label}"),
             (IncompleteCause::LimitReached { limit: left, value: lv, required: lr }, IncompleteCause::LimitReached { limit: right, value: rv, required: rr }) => {
                 assert_eq!(left, right, "{label}"); assert_eq!(lv, rv, "{label}");
-                match (lr, rr) { (Some(left), Some(right)) => assert_eq!(left.compare_with_funding(right, &mut |request| owner.admit_value_funding(request)).expect("fixture count comparison is funded"), std::cmp::Ordering::Equal, "{label}"), _ => assert_eq!(lr.is_some(), rr.is_some(), "{label}") }
+                assert_eq!(lr, rr, "{label}");
             }
             _ => panic!("{label}: fixture incomplete cause needs explicit field assertions: {left:?}/{right:?}"),
         }

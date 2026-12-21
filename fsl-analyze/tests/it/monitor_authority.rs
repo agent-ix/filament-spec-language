@@ -22,11 +22,6 @@ use fsl_replay_base::test_support::{
 
 use crate::monitor_root::{authored, root_of, target, LIMITS};
 
-/// A route with the fixture's finite reader and live storage bounds.
-fn native_budget() -> filament_contract_model::NativeJoinBudget {
-    fsl_package_base::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds())
-}
-
 fn bounded_model_step_order(
     root: &PlanRoot,
     limits: filament_canonical::Limits,
@@ -244,7 +239,9 @@ fn retained_tick_plan_context_drives_native_join_and_type_closure() {
     let expected_plan = format!("{:?}", root.plan().id());
     let expected_atoms = root.plan().program().atoms().as_ptr();
     let expected_obligations = format!("{:?}", root.obligations());
-    let mut budget = native_budget();
+    let bounds = fixture_bounds();
+    let (_, storage) =
+        fsl_package_base::V2ReadLimits::fixture().execution_resources(bounds.cancel());
     let context = root
         .admit_authority(
             PlanAuthoritySelection {
@@ -256,19 +253,19 @@ fn retained_tick_plan_context_drives_native_join_and_type_closure() {
             },
             Some(view),
             limits(),
-            budget.bounds(),
-            budget.storage(),
+            bounds,
+            &storage,
         )
         .expect("the same-emission plan, order, and owner association admit");
     assert_eq!(format!("{:?}", context.root().plan().id()), expected_plan);
     assert_eq!(context.root().plan().program().atoms().as_ptr(), expected_atoms);
     assert_eq!(format!("{:?}", context.root().obligations()), expected_obligations);
     assert_original_obligation_plan(context.root());
-    let before_borrows = budget.storage().live();
+    let before_borrows = storage.live();
     assert!(!context.admitted_order().is_empty());
     assert!(!context.progress_context().is_empty());
     assert_eq!(
-        budget.storage().live(),
+        storage.live(),
         before_borrows,
         "borrowing admitted context does not charge native storage"
     );
@@ -283,7 +280,7 @@ fn retained_tick_plan_context_drives_native_join_and_type_closure() {
 
     let emission = context.root().emission();
     let package = context.admitted_package();
-    let identity_rows = fsl_package::identity_rows(&emission, package, budget.bounds(), budget.storage())
+    let identity_rows = fsl_package::identity_rows(&emission, package, bounds, &storage)
         .expect("the final emission supplies its original identity rows");
     assert_eq!(
         identity_rows.declarations(),
@@ -299,7 +296,7 @@ fn retained_tick_plan_context_drives_native_join_and_type_closure() {
         emission.selected_source_union_rows()
     );
     let joined = identity_rows
-        .selected(package, &mut budget)
+        .selected(package, bounds, &storage)
         .expect("the native identity join accepts the same final emission");
     assert_eq!(
         joined.declaration_rows().count(),
@@ -308,7 +305,7 @@ fn retained_tick_plan_context_drives_native_join_and_type_closure() {
     assert_eq!(joined.field_rows(), identity_rows.fields());
     for row in identity_rows.source_records() {
         let projection = package
-            .project_exact_type(&row.structural_node, &joined, &mut budget)
+            .project_exact_type_bounded(&row.structural_node, &joined, bounds, &storage)
             .expect("the same-emission source record projects through IR");
         assert_eq!(projection.source_record_view(), Some(row));
         assert!(matches!(
@@ -317,19 +314,18 @@ fn retained_tick_plan_context_drives_native_join_and_type_closure() {
         ));
     }
 
-    let mut type_budget = budget;
     let equality = fsl_package::equality_witness(
         &emission,
         package,
-        type_budget.bounds(),
-        type_budget.storage(),
+        bounds,
+        &storage,
     )
         .expect("the same emission supplies its equality rows");
     let source_enums =
-        fsl_package::test_support::selected_source_enum_rows(&emission, &mut type_budget)
+        fsl_package::test_support::selected_source_enum_rows(&emission, bounds, &storage)
             .expect("the same emission supplies source enum rows");
     let model_shapes =
-        fsl_package::test_support::selected_ir_model_enum_shape_rows(&emission, &mut type_budget)
+        fsl_package::test_support::selected_ir_model_enum_shape_rows(&emission, bounds, &storage)
             .expect("the same emission supplies model enum shapes");
     let collections = emission
         .selected_source_collection_rows()
@@ -338,8 +334,8 @@ fn retained_tick_plan_context_drives_native_join_and_type_closure() {
         .map(|(index, row)| {
             fsl_package::test_support::selected_source_collection_row_to_ir(
                 row,
-                type_budget.bounds(),
-                type_budget.storage(),
+                bounds,
+                &storage,
                 filament_contract_model::NativeJoinLocus {
                     source: filament_contract_model::NativeJoinLocusSource::AdapterRow(index),
                     form: "monitor_source_collection_row",
@@ -375,7 +371,7 @@ fn retained_tick_plan_context_drives_native_join_and_type_closure() {
     )
     .expect("the retained order and owner association authorize this plan");
     let closure = plan
-        .project_selected_type_closure(
+        .project_selected_type_closure_bounded(
             SelectedMonitorClosureRows {
                 declarations: identity_rows.declarations(),
                 fields: identity_rows.fields(),
@@ -394,7 +390,8 @@ fn retained_tick_plan_context_drives_native_join_and_type_closure() {
                 equality_facts: equality.facts(),
                 authority: &authority,
             },
-            &mut type_budget,
+            bounds,
+            &storage,
         )
         .expect("the native selected closure accepts the retained context and rows");
     // The closure keeps only the declarations and fields the monitor's seeds
@@ -420,7 +417,7 @@ fn retained_tick_plan_context_drives_native_join_and_type_closure() {
             "a reached source record is one of the emission's source record rows"
         );
         let projected = package
-            .project_exact_type(&row.structural_node, closure.identities(), &mut type_budget)
+            .project_exact_type_bounded(&row.structural_node, closure.identities(), bounds, &storage)
             .expect("the selected closure retains the projected Exact record type");
         assert_eq!(projected.source_record_view(), Some(row));
     }

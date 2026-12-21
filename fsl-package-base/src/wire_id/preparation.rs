@@ -800,8 +800,8 @@ impl WireGraph {
     ///
     /// # Errors
     /// The original row-count/slot/cycle/key refusal, caller denial, allocator
-    /// refusal or unrepresentable reservation. A denial's cause stays with the
-    /// same caller adapter, never a fresh NativeJoinBudget.
+    /// refusal or unrepresentable reservation. The caller's adapter preserves
+    /// the original stop.
     #[implements("FR-226-AC-13")]
     pub fn try_with_operand_rows<'a>(
         ids: impl IntoIterator<Item = &'a CheckedNodeId>,

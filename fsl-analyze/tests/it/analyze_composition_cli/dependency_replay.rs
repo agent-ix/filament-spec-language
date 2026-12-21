@@ -35,19 +35,18 @@ fn dependency(
     let file = |name| std::fs::read(path.join(name)).expect("dependency file");
     let limits = V2ReadLimits::fixture();
     let fixture = FixtureContext::new();
-    let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds())
-        .with_execution(fixture.bounds(), fixture.storage());
     let package = AdmittedDependencyPackage::read(
         file("checked-package.json"),
         evidence,
         catalog,
         limits,
-        &mut budget,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the component admits");
     let identity_bytes = file("identities.json");
     let equality_bytes = file("equality.json");
-    let identities = ReadIdentityRows::read(&identity_bytes, package.package(), &mut budget)
+    let identities = ReadIdentityRows::read(&identity_bytes, package.package(), fixture.bounds(), fixture.storage())
         .expect("the component identities");
     let equality = ReadEqualityRows::read(
         &equality_bytes,
@@ -165,8 +164,6 @@ fn package_item(
     let equality_bytes = read("equality");
     let limits = V2ReadLimits::fixture();
     let fixture = FixtureContext::new();
-    let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds())
-        .with_execution(fixture.bounds(), fixture.storage());
     let dependencies = owners
         .iter()
         .map(|owner| (owner.identity.clone(), Arc::clone(&owner.package)))
@@ -178,11 +175,12 @@ fn package_item(
         &evidence,
         catalog,
         limits,
-        &mut budget,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the root admits against these component admissions");
     let identities =
-        ReadIdentityRows::read(&identity_bytes, &package, &mut budget).expect("root identities");
+        ReadIdentityRows::read(&identity_bytes, &package, fixture.bounds(), fixture.storage()).expect("root identities");
     let equality = ReadEqualityRows::read(
         &equality_bytes,
         &package,
@@ -191,14 +189,15 @@ fn package_item(
     ).expect("root equalities");
     let bare = BarePackage::new(&package)
         .with_canonical_bytes(&bytes)
-        .with_dependency_artifacts(owners, &mut budget)
+        .with_dependency_artifacts(owners, fixture.bounds(), fixture.storage())
         .expect("the dependencies join")
         .with_supply(
             BareSupply {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("the root joins");
     let original = bare.dependency_views()[1].canonical_bytes();
@@ -229,7 +228,6 @@ fn package_item(
             items: input.items.as_deref(),
             engines: &Engines::fsl().expect("an engine registry"),
             limits: input.limits,
-            budget,
             certification: Default::default(),
             invocation: input.invocation,
             source_observation: input.source_observation,

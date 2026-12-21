@@ -269,7 +269,7 @@ fn admitted_task_input_preserves_original_cancellation_and_live_storage() {
             input.operations,
             &selected,
             original_bounds,
-            &original_storage,
+            storage,
         )
         .expect("same retained task input under the original allowance");
     for collection in &tasks {
@@ -290,7 +290,7 @@ fn admitted_task_input_preserves_original_cancellation_and_live_storage() {
         input.operations,
         &selected,
         original_bounds,
-        &original_storage,
+        storage,
     );
     assert!(
         matches!(refusal, Err(fsl_package::TaskInputRefusal::Preparation(
@@ -305,7 +305,7 @@ fn admitted_task_input_preserves_original_cancellation_and_live_storage() {
             input.operations,
             &selected,
             original_bounds,
-            &original_storage,
+            storage,
         )
         .expect("released storage admits the same original tasks");
     assert_eq!(retried, tasks);

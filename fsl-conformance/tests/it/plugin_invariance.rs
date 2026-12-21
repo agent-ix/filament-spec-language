@@ -3,7 +3,7 @@
 //! the candidate sets it advertises (FR-566).
 
 use filament_checked::model::capability::Capability;
-use filament_exact::Cancel;
+use filament_exact::{Bounds, Cancel};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_analyze::analyze::{analyze_items, AnalyzeRefusal, Engine, Engines};
@@ -256,10 +256,18 @@ fn run_plugin_item(
     package: &CheckedPackage,
     key: &filament_semantic_value::provenance::OccurrenceKey,
 ) -> (Option<String>, bool) {
-    let target = ValueTarget::select(package, "q", key);
+    let value = fsl_replay::CallerLimits::default().value;
+    let bounds = Bounds::new(value, Cancel::new());
+    let context = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits {
+            builder_bytes: 4_194_304,
+            ..filament_eval::StorageLimits::default()
+        },
+    );
+    let target = ValueTarget::select(package, "q", key, context.bounds(), context.builder());
     let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 1_000_000,
-        output_bytes: 4_194_304,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
     });
     let records = analyze_items(
         engines,
@@ -276,13 +284,18 @@ fn run_plugin_item(
                     RequestIndex::new(0),
                     key,
                     Some(&BackendId::new(PLUGIN)),
-                ),
+                    context.bounds(),
+                    context.builder(),
+                )
+                .expect("the plugin fixture routes within its bounds"),
                 emit: fsl_package::EmitLimits::new(u64::MAX),
                 read: fsl_package::V2ReadLimits::bounded(0),
                 selection: target,
+                value,
             },
         )],
-        &Cancel::new(),
+        bounds.cancel(),
+        &context,
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
