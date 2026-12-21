@@ -708,7 +708,10 @@ pub(super) fn metadata_text(
             ),
         ))
     })?;
-    result.push_str(value);
+    for character in value.chars() {
+        funds.poll()?;
+        result.push(character);
+    }
     Ok(result)
 }
 fn metadata_member(
@@ -717,10 +720,13 @@ fn metadata_member(
     funds: &mut dyn RecordingFunds,
 ) -> Result<String, RecordingRefusal> {
     funds.poll()?;
-    let escapes = member
-        .bytes()
-        .filter(|byte| matches!(byte, b'~' | b'/'))
-        .count();
+    let mut escapes = 0usize;
+    for byte in member.bytes() {
+        funds.poll()?;
+        if matches!(byte, b'~' | b'/') {
+            escapes += 1;
+        }
+    }
     let length = base
         .len()
         .checked_add(1)
@@ -743,6 +749,7 @@ fn metadata_member(
     result.push_str(base);
     result.push('/');
     for ch in member.chars() {
+        funds.poll()?;
         match ch {
             '~' => result.push_str("~0"),
             '/' => result.push_str("~1"),
@@ -1267,7 +1274,15 @@ fn prepare_with(
     }
     for (position, index) in original_indices.iter().enumerate() {
         funds.poll()?;
-        if *index >= original_count || original_indices[..position].contains(index) {
+        let mut duplicate = false;
+        for previous in &original_indices[..position] {
+            funds.poll()?;
+            if previous == index {
+                duplicate = true;
+                break;
+            }
+        }
+        if *index >= original_count || duplicate {
             return Err(RecordingRefusal::fault(
                 "recording-original-indices",
                 "prefix indices are not distinct original observations",
@@ -3747,8 +3762,10 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
             let length = document.observations.len();
             let mut indices = Vec::new();
             metadata_reserve(&mut indices, length, &mut funds)?;
-            funds.poll()?;
-            indices.extend(0..length);
+            for index in 0..length {
+                funds.poll()?;
+                indices.push(index);
+            }
             document.original_indices = Some(indices);
         }
         Ok(selected)
