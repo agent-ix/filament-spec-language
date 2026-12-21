@@ -328,6 +328,9 @@ pub(super) fn model_input_error(
                     node.package(),
                 )
             }
+            PendingClauseForm::Read(fsl_package::BareClauseRefusal::Stopped(stop)) => {
+                RunCause::AnalyzeOutcomeRead(super::analyze::AnalyzeReadError::Stopped(stop))
+            }
             PendingClauseForm::Read(fsl_package::BareClauseRefusal::Pending {
                 fact,
                 node: selected,

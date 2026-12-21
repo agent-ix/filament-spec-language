@@ -793,6 +793,9 @@ fn package_clause_refusal(
     use fsl_semantics::source::PackageClauseRefusal;
     let message = format!("the selected package clause at {node:?} could not rebuild: {refusal:?}");
     let (code, cause) = match refusal {
+        PackageClauseRefusal::Stopped(stop) => {
+            return RunCause::AnalyzeOutcomeRead(analyze::AnalyzeReadError::Stopped(stop));
+        }
         PackageClauseRefusal::Profile(_) => {
             return RunCause::AnalyzeNotYetImplemented {
                 member: "package",
