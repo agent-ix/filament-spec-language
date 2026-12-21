@@ -2091,7 +2091,13 @@ mod tests {
     }
 
     fn digit_domain() -> IntegerInterval {
-        IntegerInterval::new(fixture_integer_value(0), fixture_integer_value(9))
+        let fixture = FixtureContext::new();
+        IntegerInterval::construct(
+            fixture_integer_value(0),
+            fixture_integer_value(9),
+            fixture.bounds(),
+            fixture.storage(),
+        )
             .expect("digit range")
     }
 
@@ -2177,6 +2183,7 @@ mod tests {
             SearchLimits {
                 max_candidates: Some(3),
                 cancel: None,
+                ..SearchLimits::default()
             },
             |_| Ok(false),
         );
@@ -2256,7 +2263,7 @@ mod tests {
             panic!("expected an integer candidate");
         };
         (0..=9)
-            .find(|value| *candidate == fixture_integer_value(*value))
+            .find(|value| *candidate == fixture_integer_value(i128::from(*value)))
             .expect("a small integer")
     }
 
@@ -2303,7 +2310,7 @@ mod tests {
                 types: &Default::default(),
                 enum_members: &Default::default(),
                 record_field_orders: &Default::default,
-                ctx: &RefCell::new(route_ctx(fixture.bounds(), fixture.storage())),
+                ctx: &RefCell::new(route_ctx(fixture.bounds())),
                 limits,
                 objective: direction.map(|(direction, is_candidate)| ObjectiveSpec {
                     direction,
@@ -2521,7 +2528,7 @@ mod tests {
     #[trace("FSpec-FR-823-AC-2")]
     fn a_kernel_stop_halts_as_a_stop_never_a_refusal() {
         let fixture = FixtureContext::new();
-        let ctx = route_ctx(fixture.bounds(), fixture.storage());
+        let ctx = route_ctx(fixture.bounds());
         let bound = filament_exact::Stop::ValueLimit {
             limit: filament_exact::LimitKind::IntegerBits,
             bound: 5,
@@ -2544,7 +2551,15 @@ mod tests {
     #[trace("TC-3017", "FR-1037-AC-1")]
     #[trace("FSpec-FR-823-AC-1")]
     fn candidate_outcome_serializes_every_fr823_member() {
-        let outcome = SynthesisOutcomeDocument::new("pkg", "Pick", "candidate", 8, 10_000_000)
+        let outcome = SynthesisOutcomeDocument::new(
+            "pkg",
+            "Pick",
+            "candidate",
+            8,
+            10_000_000,
+            10_000_000,
+            100_000_000,
+        )
             .with_candidate(
                 serde_json::json!({"type": "integer", "value": "7"}),
                 "validated",

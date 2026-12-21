@@ -1669,14 +1669,17 @@ mod tests {
         use serde_json::json;
         // A structural codec fixture, not a claim about a checked declaration.
         // The executor still owns declaration-kind and value-type admission.
-        let key = filament_exact::NodeKey::new(
-            "fixture",
+        let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+        let key = filament_exact::NodeKey::construct(
+            "fixture".to_owned(),
             vec![filament_exact::PathSegment::Text("shape".into())],
             0,
+            bounds,
+            storage,
         )
         .unwrap();
         let id = fsl_package_base::wire_id::structural_id(&key);
-        let graph = fsl_replay::WireGraph::new([&id]).unwrap();
+        let graph = fsl_replay::WireGraph::new([&id], bounds, storage).unwrap();
         let declaration = graph.wire_value(&key).unwrap();
         let record = json!({"kind":"record", "declaration":declaration, "fields":[
             {"name":"held", "slot":{"kind":"present", "value":{"kind":"boolean", "value":true}}},
@@ -1794,7 +1797,9 @@ mod tests {
                 bytes.extend_from_slice(&b"]}".repeat(depth));
                 let value = fsl_foundation::unique_json::read(&bytes)
                     .expect("the byte-bounded witness reads past 128 levels");
-                let graph = fsl_replay::WireGraph::new([]).expect("an unused, empty key lookup");
+                let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+                let graph = fsl_replay::WireGraph::new([], bounds, storage)
+                    .expect("an unused, empty key lookup");
                 let witness = super::witness(&value, "/source/assignments/0/value", &graph)
                     .unwrap_or_else(|_| panic!("the owner admits the complete typed witness"));
                 let mut current = &witness;

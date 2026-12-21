@@ -1687,11 +1687,19 @@ mod tests {
         use fsl_eval::simulation::model::{ClauseOutcome, SharedClauseOutcome, TimedStop};
         use std::sync::Arc;
 
-        let key =
-            |name: &str| NodeKey::new("plan", vec![PathSegment::Text(name.to_owned())], 0).unwrap();
+        let fixture = FixtureContext::new();
+        let key = |name: &str| {
+            NodeKey::construct(
+                "plan".to_owned(),
+                vec![PathSegment::Text(name.to_owned())],
+                0,
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .unwrap()
+        };
         let required = key("required");
         let supplied = key("supplied");
-        let fixture = FixtureContext::new();
         let required_text = fsl_foundation::node_wire::node_key_to_text(
             &required,
             fixture.bounds(),
@@ -1705,8 +1713,10 @@ mod tests {
         )
         .expect("supplied node key renders within fixture bounds");
         let refusal = Arc::new(ClauseOutcome::KernelRefused(Refusal::ForeignReference {
-            required: UniverseId::new(required.clone()),
-            supplied: UniverseId::new(supplied.clone()),
+            required: UniverseId::construct(required, fixture.bounds(), fixture.storage())
+                .unwrap(),
+            supplied: UniverseId::construct(supplied, fixture.bounds(), fixture.storage())
+                .unwrap(),
         }));
         let stopped = [
             PlanSearchError::RetainedNativeEvaluation(SharedClauseOutcome::from_shared(
@@ -1731,8 +1741,8 @@ mod tests {
             let legacy = error.value().unwrap();
             assert_eq!(legacy["code"], "foreign_reference", "{legacy}");
             assert_eq!(legacy["cause"], "foreign-universe", "{legacy}");
-            assert_eq!(legacy["details"]["required"], required_text);
-            assert_eq!(legacy["details"]["supplied"], supplied_text);
+            assert_eq!(legacy["details"]["required"].as_str(), Some(required_text.as_str()));
+            assert_eq!(legacy["details"]["supplied"].as_str(), Some(supplied_text.as_str()));
             let document =
                 crate::outcome_format::outcome_document_value(&error.outcome_document()).unwrap();
             let diagnostic = &document["diagnostics"][0];
@@ -1787,12 +1797,12 @@ mod tests {
                 .expect_err("a reported argument must retain its typed value");
             assert!(matches!(
                 failure,
-                RunCause::SynthesisRequest {
+                PlanRenderError::Run(RunCause::SynthesisRequest {
                     last_stage: None,
                     code: Code::RuntimeInvariant,
                     cause: "evaluation-fault",
                     ..
-                }
+                })
             ));
         }
         assert_eq!(
