@@ -1004,7 +1004,7 @@ fn population_universe_for_agrees_with_normalize_s_own_universe_assignment() {
     let records = fsl_semantics::model::intake::read_records(
         &package_ref.identity, &package_document, fixture.bounds(), fixture.storage(),
     )
-    .unwrap_or_else(std::panic::panic_any)
+    .unwrap_or_else(|stop| std::panic::panic_any(stop))
     .unwrap_or_else(|refusals| panic!("the fixture package reads cleanly: {refusals:?}"));
     let domain_package =
         fsl_semantics::model::domain_package::DomainPackage::new(package_ref, records);
@@ -1031,7 +1031,7 @@ fn population_universe_for_agrees_with_normalize_s_own_universe_assignment() {
         .object_universe_of(&node_key)
         .expect("Node has a universe")
         .identity(fixture.bounds(), fixture.storage())
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
 
     let admitted_universe = fsl_semantics::model::observation::population_universe_for(
         std::slice::from_ref(&model_selection),

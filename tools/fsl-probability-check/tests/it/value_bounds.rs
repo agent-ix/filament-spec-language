@@ -264,7 +264,7 @@ fn hint(state: &Value, action: &Value) -> Value {
     let parsed = super::bounded::with_route(&filament_exact::Cancel::new(), |ctx| {
         fsl_replay::ProductAction::parse(&body, ctx.bounds(), ctx.builder())
     })
-    .unwrap_or_else(std::panic::panic_any)
+    .unwrap_or_else(|stop| std::panic::panic_any(stop))
     .expect("the fixture action is canonical");
     let fsl_replay::ProductAction::Identity(schedule) = parsed else {
         panic!("an identity action: {action}");
