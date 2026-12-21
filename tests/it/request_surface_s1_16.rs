@@ -5115,7 +5115,10 @@ fn package_window_adapter_controls(
     // package bind it, and the claim they drove.
     let bound = full.binding.as_deref().expect("the sampled run binds");
     assert_eq!(&bound.package_id.name[..], "test:s1-16:unit.native");
-    assert_eq!(bound.claim.as_ref().map(|claim| claim.node()), Some(&key));
+    assert_eq!(
+        bound.claim.as_ref().map(|claim| claim.node()),
+        Some(&sampled_key)
+    );
     let input = fsl_replay::PackageModelCheckInput::from(model.input());
     let snapshots = fsl_semantics::model::observation::DocumentProvision::new();
     let over = replay::OverObject {
@@ -5123,7 +5126,7 @@ fn package_window_adapter_controls(
         key: "k".to_owned(),
     };
     for (name, driven) in [
-        ("StampedPulse", Some((&source_clause, &key))),
+        ("StampedPulse", Some((&source_clause, &sampled_key))),
         ("NoSuchClause", None),
     ] {
         let cancel = filament_exact::Cancel::new();
