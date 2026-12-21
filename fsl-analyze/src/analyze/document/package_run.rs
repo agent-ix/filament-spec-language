@@ -4341,6 +4341,37 @@ struct WorkInputs<'w, 'a> {
 }
 
 impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
+    fn checked_temporal(
+        &self,
+        form: &super::super::TemporalItem,
+    ) -> Result<super::super::TemporalItem, filament_exact::Stop> {
+        form.checked_copy(self.exec.bounds(), self.exec.builder())
+    }
+
+    fn temporal_copy_stop(
+        &self,
+        item: &ClaimItem,
+        negotiated: &NegotiatedItem,
+        family: Option<DeclarationFamily>,
+        stop: filament_exact::Stop,
+    ) -> AnalyzeItem<'w> {
+        let backend = negotiated
+            .disposition
+            .target()
+            .map(|backend| backend.id().as_str())
+            .unwrap_or(crate::model_check::manifest::BACKEND_ID);
+        AnalyzeItem::new(
+            item.request_index,
+            item.kind,
+            family,
+            fsl_route::Mode::Bounded,
+            backend,
+            move |_| {
+                super::super::EngineReport::Refused(super::super::items::kernel_stop_refusal(stop))
+            },
+        )
+    }
+
     fn model_item_inputs(&self) -> PackageItemInputs<'a> {
         PackageItemInputs {
             input: self.input,
@@ -4519,11 +4550,9 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                 if item.kind == Capability::TemporalSatisfaction
                     && matches!(form.item_kind, ItemKind::Formula | ItemKind::Refinement) =>
             {
-                let form = match form.checked_copy(self.exec.bounds(), self.exec.builder()) {
+                let form = match self.checked_temporal(form) {
                     Ok(form) => form,
-                    Err(stop) => {
-                        return stopped_item(crate::model_check::manifest::BACKEND_ID, stop)
-                    }
+                    Err(stop) => return self.temporal_copy_stop(item, negotiated, family, stop),
                 };
                 subject.configured(form).item(item.request_index)
             }
@@ -4638,22 +4667,14 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                         self.binding.clone(),
                         self.limits,
                         protocol,
-                        match item.form.as_ref().and_then(|form| match form {
-                            ItemForm::Temporal(form) => Some(form),
-                            _ => None,
-                        }) {
-                            Some(form) => {
-                                match form.checked_copy(self.exec.bounds(), self.exec.builder()) {
-                                    Ok(form) => form,
-                                    Err(stop) => {
-                                        return stopped_item(
-                                            crate::protocol_analysis::manifest::BACKEND_ID,
-                                            stop,
-                                        )
-                                    }
+                        match item.form.as_ref() {
+                            Some(ItemForm::Temporal(form)) => match self.checked_temporal(form) {
+                                Ok(form) => form,
+                                Err(stop) => {
+                                    return self.temporal_copy_stop(item, negotiated, family, stop)
                                 }
-                            }
-                            None => TemporalItem::default(),
+                            },
+                            _ => super::super::TemporalItem::default(),
                         },
                     ),
                 }
@@ -4665,11 +4686,9 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     protocol: Some(protocol),
                 }),
             ) if item.kind == Capability::TemporalSatisfaction => {
-                let form = match form.checked_copy(self.exec.bounds(), self.exec.builder()) {
+                let form = match self.checked_temporal(form) {
                     Ok(form) => form,
-                    Err(stop) => {
-                        return stopped_item(crate::model_check::manifest::BACKEND_ID, stop)
-                    }
+                    Err(stop) => return self.temporal_copy_stop(item, negotiated, family, stop),
                 };
                 subject
                     .configured(form)
@@ -4683,18 +4702,18 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                 }),
             ) if item.kind == Capability::TemporalSatisfaction => {
                 if subject.facts().time_binding().is_some() {
-                    let form = match form.checked_copy(self.exec.bounds(), self.exec.builder()) {
+                    let form = match self.checked_temporal(form) {
                         Ok(form) => form,
                         Err(stop) => {
-                            return stopped_item(crate::zone_check::manifest::BACKEND_ID, stop)
+                            return self.temporal_copy_stop(item, negotiated, family, stop)
                         }
                     };
                     subject.configured(form).zone_item(item.request_index)
                 } else {
-                    let form = match form.checked_copy(self.exec.bounds(), self.exec.builder()) {
+                    let form = match self.checked_temporal(form) {
                         Ok(form) => form,
                         Err(stop) => {
-                            return stopped_item(crate::model_check::manifest::BACKEND_ID, stop)
+                            return self.temporal_copy_stop(item, negotiated, family, stop)
                         }
                     };
                     subject.configured(form).item(item.request_index)
@@ -4703,22 +4722,18 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
             (Some(ItemForm::Temporal(form)), Some(Route::Hyper(subject)))
                 if item.kind == Capability::TemporalSatisfaction =>
             {
-                let form = match form.checked_copy(self.exec.bounds(), self.exec.builder()) {
+                let form = match self.checked_temporal(form) {
                     Ok(form) => form,
-                    Err(stop) => {
-                        return stopped_item(crate::model_check::manifest::BACKEND_ID, stop)
-                    }
+                    Err(stop) => return self.temporal_copy_stop(item, negotiated, family, stop),
                 };
                 subject.configured(form).item(item.request_index)
             }
             (Some(ItemForm::Temporal(form)), Some(Route::Relation(subject)))
                 if item.kind == Capability::TemporalSatisfaction =>
             {
-                let form = match form.checked_copy(self.exec.bounds(), self.exec.builder()) {
+                let form = match self.checked_temporal(form) {
                     Ok(form) => form,
-                    Err(stop) => {
-                        return stopped_item(crate::model_check::manifest::BACKEND_ID, stop)
-                    }
+                    Err(stop) => return self.temporal_copy_stop(item, negotiated, family, stop),
                 };
                 subject.configured(form).item(item.request_index)
             }
@@ -4744,6 +4759,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                         invocation: self.invocation.cloned(),
                         source_observation: self.source_observation.cloned(),
                     },
+                    self.exec,
                 )
             }
             (Some(ItemForm::Temporal(form)), Some(Route::TimeLock(source)))
@@ -4772,11 +4788,9 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
             (Some(ItemForm::Temporal(form)), Some(Route::StateGraph(subject)))
                 if item.kind == Capability::TemporalSatisfaction =>
             {
-                let form = match form.checked_copy(self.exec.bounds(), self.exec.builder()) {
+                let form = match self.checked_temporal(form) {
                     Ok(form) => form,
-                    Err(stop) => {
-                        return stopped_item(crate::model_check::manifest::BACKEND_ID, stop)
-                    }
+                    Err(stop) => return self.temporal_copy_stop(item, negotiated, family, stop),
                 };
                 subject.configured(form).item(item.request_index)
             }
@@ -4823,14 +4837,12 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     }) =>
             {
                 let form = match &item.form {
-                    Some(ItemForm::Temporal(form)) => {
-                        match form.checked_copy(self.exec.bounds(), self.exec.builder()) {
-                            Ok(form) => form,
-                            Err(stop) => {
-                                return stopped_item(crate::model_check::manifest::BACKEND_ID, stop)
-                            }
+                    Some(ItemForm::Temporal(form)) => match self.checked_temporal(form) {
+                        Ok(form) => form,
+                        Err(stop) => {
+                            return self.temporal_copy_stop(item, negotiated, family, stop)
                         }
-                    }
+                    },
                     Some(
                         ItemForm::FiniteHyper(_)
                         | ItemForm::Probabilistic(_)

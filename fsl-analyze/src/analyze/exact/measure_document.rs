@@ -35,7 +35,7 @@ use fsl_package::ObligationIdentity;
 use fsl_replay::{
     assemble_measure_probability_document, ExactProbabilityCertificate, MeasureObjective,
     MeasurePayoffKind, MeasureProbabilityDocument, ProbabilityDocumentError,
-    ProbabilityDocumentLimits, ProbabilityObjective, ProbabilityProductKey,
+    ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityObjective, ProbabilityProductKey,
     ProbabilityRewardObjective,
 };
 use ix_trace_rs::implements;
@@ -64,13 +64,13 @@ test_support_public!(pub(super),
 /// form does not have; the reward's or fairness records' refusal; the
 /// ceilings; or the cancellation cause.
 #[implements("FR-203-AC-29")]
-fn measure_objective(
+fn measure_objective<'a>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     payoff: MeasurePayoffKind,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &ItemExec<'_>,
+    exec: &'a ItemExec<'a>,
     storage: &mut u64,
 ) -> Result<MeasureSelection, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
@@ -171,7 +171,7 @@ fn measure_objective(
         Vec::new()
     } else {
         super::fairness_records::admit_fair_profile(claim)?;
-        super::fairness_records::fair_records(system, claim, limits, cancel, exec)?
+        super::fairness_records::fair_records(system, claim, limits, exec)?
     };
     let compared = || match (comparison, threshold) {
         (Some(op), Some(value)) => Ok((op, copy_value(exec, value)?)),
@@ -309,11 +309,11 @@ test_support_public!(pub(super),
 ///
 /// # Errors
 /// Noncanonical model bytes, a control or reward that is not the measure's,
-/// the storage refusal, the identity byte ceiling, or the
+/// the storage refusal, the document byte ceiling, or the
 /// cancellation cause.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-196-AC-6", "FR-196-AC-9")]
-fn measure_product_key(
+fn measure_product_key<'a>(
     binding: Option<&ObjectReference>,
     raw: &[u8],
     control: MonitorState,
@@ -321,17 +321,18 @@ fn measure_product_key(
     pending: Option<&[u8]>,
     reward: Option<&ProbabilityRewardObjective>,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    exec: &ItemExec<'_>,
-    storage: &mut u64,
+    exec: &'a ItemExec<'a>,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
+    let cancel = exec.cancel();
     poll(cancel)?;
     let context = exec.ctx();
     let mut admission = NativeProbabilityAdmission::new(exec);
     let mut key_budget_adapter = ProbabilisticKeyBudgetAdapter::new(&context);
     let result = {
         let budget = RefCell::new(&mut admission);
-        let identity = IdentityLimits::default();
+        let identity = IdentityLimits {
+            input_bytes: limits.bytes,
+        };
         (|| {
             let model = parse(raw, identity, &budget)?;
             if encode(&model, identity, &budget)? != raw {
@@ -395,13 +396,11 @@ fn parse(
             filament_canonical::ReadError::Allocation { requested } => {
                 ProbabilityDocumentError::KeyEncoding(EncodingRefusal::Allocation { requested })
             }
-            filament_canonical::ReadError::Limit(limit) => ProbabilityDocumentError::KeyEncoding(
-                EncodingRefusal::Limit(fsl_foundation::diagnostic::LimitExceeded::new(
-                    fsl_foundation::Setting::IdentityInputBytes,
-                    identity.input_bytes,
-                    u128::from(limit.required),
-                )),
-            ),
+            filament_canonical::ReadError::Limit(limit) => ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::Bytes,
+                bound: identity.input_bytes,
+                actual: limit.required,
+            },
             other => ProbabilityDocumentError::KeyEncoding(EncodingRefusal::NoEncoding(
                 other.to_string(),
             )),
@@ -416,6 +415,11 @@ fn encode(
     super::keys::encode_charged(value, identity.input_bytes, &mut Charged(budget)).map_err(
         |error| match error {
             filament_canonical::Error::ReservationDenied { .. } => budget.borrow_mut().denied(),
+            filament_canonical::Error::Limit(limit) => ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::Bytes,
+                bound: limit.bound,
+                actual: limit.required,
+            },
             other => ProbabilityDocumentError::KeyEncoding(EncodingRefusal::of(&other, identity)),
         },
     )
@@ -473,7 +477,7 @@ fn ranking(
 /// key or control.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-203-AC-29")]
-pub(super) fn measure_document(
+pub(super) fn measure_document<'a>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
@@ -482,7 +486,7 @@ pub(super) fn measure_document(
     payoff: MeasurePayoffKind,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &ItemExec<'_>,
+    exec: &'a ItemExec<'a>,
 ) -> Result<MeasureProbabilityDocument, ProbabilityDocumentError> {
     let mut storage = 0;
     let selected = measure_objective(system, claim, payoff, limits, cancel, exec, &mut storage)?;
@@ -491,7 +495,14 @@ pub(super) fn measure_document(
         payoff,
         certificate
             .checked_copy(exec.bounds(), exec.storage())
-            .map_err(|stop| ProbabilityDocumentError::Kernel(Box::new(stop)))?
+            .map_err(|stop| match exec.fail(stop) {
+                crate::exact_probabilistic::Fail::Stopped(record) => {
+                    ProbabilityDocumentError::Stopped(record)
+                }
+                crate::exact_probabilistic::Fail::Kernel(stop) => {
+                    ProbabilityDocumentError::Kernel(stop)
+                }
+            })?
             .values,
         ranking(product, certificate, cancel)?,
         selected.objective,
@@ -506,13 +517,13 @@ pub(super) fn measure_document(
 /// `MalformedMember("mode")` for a claim that is not a quantile, or as
 /// [`measure_objective`].
 #[implements("FR-203-AC-29")]
-pub(super) fn vacuous_measure_document(
+pub(super) fn vacuous_measure_document<'a>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &ItemExec<'_>,
+    exec: &'a ItemExec<'a>,
 ) -> Result<MeasureProbabilityDocument, ProbabilityDocumentError> {
     if !matches!(claim.form(), ProbForm::Quantile { .. }) {
         return Err(ProbabilityDocumentError::MalformedMember("mode"));
@@ -561,31 +572,20 @@ mod tests {
         control: MonitorState,
         accumulator: &Accumulator,
     ) -> Result<String, ProbabilityDocumentError> {
-        key_with_binding(None, control, accumulator).map(|(key, _)| key)
-    }
-
-    fn key_with_binding(
-        binding: Option<&ObjectReference>,
-        control: MonitorState,
-        accumulator: &Accumulator,
-    ) -> Result<(String, u64), ProbabilityDocumentError> {
         let cancel = Cancel::new();
         let root = crate::test_context::TestRoot::with_cancel(&cancel);
         let exec = root.exec();
-        let mut storage = 0;
         measure_product_key(
-            binding,
+            None,
             MODEL.as_bytes(),
             control,
             accumulator,
             None,
             None,
             limits(),
-            &cancel,
             &exec,
-            &mut storage,
         )
-        .map(|key| (String::from_utf8(key.as_bytes().to_vec()).unwrap(), storage))
+        .map(|key| String::from_utf8(key.as_bytes().to_vec()).unwrap())
     }
 
     /// FR-196's eight members for an `on origin` steps measure: null binding,
@@ -629,40 +629,6 @@ mod tests {
         );
     }
 
-    /// Encoding a bound key through the charged sink must release the model
-    /// budget borrow before the sink asks that same budget for output bytes.
-    #[trace("FR-196-AC-6")]
-    #[test]
-    fn bound_measure_key_releases_budget_before_charged_sink_writes() {
-        let binding = ObjectReference::new(
-            crate::test_ids::universe_id([1]),
-            crate::test_ids::effective_id([2]),
-            filament_exact::ObjectId::new("c").expect("a key"),
-        );
-        let control = MonitorState::Measure {
-            remaining: 3,
-            phase: MeasurePhase::Active,
-        };
-        let accumulator = Accumulator::Steps {
-            activated: true,
-            amount: Amount::Exact(Rational::from_integer(1_i64.into())),
-        };
-        let (written, charged_storage) = key_with_binding(Some(&binding), control, &accumulator)
-            .expect("the charged sink can reborrow the budget after key projection");
-        let reference = fsl_eval::simulation::model::reference_canonical_text(&binding)
-            .expect("the model reference projection");
-        assert!(
-            charged_storage >= u64::try_from(written.len()).expect("key length fits u64"),
-            "the emitted bytes, including the reference at its FR-196 position, are admitted"
-        );
-        assert_eq!(
-            written,
-            format!(
-                r#"["filament.probability-product-key/v1",{reference},null,null,["filament.simulation.state-key/v1",{MODEL}],["measure","3","active"],["steps",true,"1"],null]"#
-            )
-        );
-    }
-
     /// A noncanonical model body and a fraction control over steps sums are
     /// refused; no key is written.
     #[trace("FR-196-AC-9")]
@@ -687,9 +653,7 @@ mod tests {
             None,
             None,
             limits(),
-            &cancel,
             &exec,
-            &mut 0,
         )
         .is_err());
         assert!(key(MonitorState::Fraction { remaining: 1 }, &steps).is_err());

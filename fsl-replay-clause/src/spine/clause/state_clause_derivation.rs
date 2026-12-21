@@ -253,7 +253,12 @@ mod tests {
     #[test]
     fn range_violation_precedes_an_in_crate_fault() {
         let fault = InternalFault::new("S6a", "checked-program-invariant");
-        let observed = filament_exact::Integer::from(-1_i64);
+        let observed = filament_exact::StorageBox::admitted(
+            filament_exact::Integer::from(-1_i64),
+            &fsl_replay_spine::route::test_bounds(),
+            &filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 24),
+        )
+        .expect("the fixture observation fits storage");
         let object_type = fsl_replay_base::test_support::fixture_effective(31);
         let bounds = fsl_replay_spine::route::test_bounds();
         let storage = filament_exact::StorageBudget::new(
@@ -271,13 +276,18 @@ mod tests {
                 "versionNumber",
             ),
             index: None,
-            range: filament_exact::IntegerInterval::construct(
+            range: filament_exact::StorageBox::admitted(
+                filament_exact::IntegerInterval::construct(
                 filament_exact::Integer::from(0_i64),
                 filament_exact::Integer::from(1000_i64),
                 &bounds,
                 &storage,
             )
-            .unwrap(),
+                .unwrap(),
+                &bounds,
+                &storage,
+            )
+            .expect("the fixture interval fits storage"),
             observed,
             steps: Vec::new(),
         };

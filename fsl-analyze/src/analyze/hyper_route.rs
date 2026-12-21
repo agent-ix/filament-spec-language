@@ -820,13 +820,13 @@ pub(super) fn relation_item<'a>(
 #[implements("FR-126-AC-33", "FR-126-AC-34")]
 #[implements("FR-255-AC-1")]
 #[implements("FR-255-AC-49")]
-fn run_relation(
+fn run_relation<'a>(
     index: RequestIndex,
     input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
     binding: &SubjectBinding<'_>,
     limits: AnalyzeLimits,
     relation: &fsl_eval::simulation::model::ModelRelationDescriptor,
-    form: &TemporalItem,
+    form: &'a TemporalItem,
     control: super::ItemControl<'_>,
 ) -> Result<EngineReport, super::AnalyzeRefusal> {
     let super::ItemControl {
