@@ -22,22 +22,13 @@ pub(super) struct Subject<'a> {
     pub(super) residual_choice: bool,
 }
 
-fn bounded_rational_copy(
-    value: &Rational,
-    exec: &ItemExec<'_>,
-) -> Result<Rational, ProbabilityDocumentError> {
-    Rational::from_parts(
-        value.numerator(),
-        value.denominator(),
-        exec.bounds(),
-        exec.storage(),
-    )
-    .map_err(|stop| match exec.fail(stop) {
+fn arithmetic_error(failure: crate::exact_probabilistic::Fail) -> ProbabilityDocumentError {
+    match failure {
         crate::exact_probabilistic::Fail::Stopped(record) => {
             ProbabilityDocumentError::Stopped(record)
         }
         crate::exact_probabilistic::Fail::Kernel(stop) => ProbabilityDocumentError::Kernel(stop),
-    })
+    }
 }
 
 fn bounded_subtract(
@@ -118,7 +109,8 @@ pub(super) fn value_row(
     )?;
     Ok(ExactProbabilityValue {
         state: key.clone(),
-        value: bounded_rational_copy(value, exec)?,
+        value: crate::analyze::exact::arithmetic::owned_copy(exec, value)
+            .map_err(arithmetic_error)?,
     })
 }
 
@@ -210,14 +202,15 @@ pub(super) fn document(
             for (state, value) in &pair.bias {
                 bias.push(value_row(product, *state, value, candidate, exec)?);
             }
-            sort(&mut bias, |row| &row.state, candidate.cancel)?;
-            let anchor = bounded_rational_copy(
+            sort(&mut bias, |row| &row.state, exec.cancel())?;
+            let anchor = crate::analyze::exact::arithmetic::owned_copy(
+                exec,
                 &bias
                     .first()
                     .ok_or(ProbabilityDocumentError::Malformed)?
                     .value,
-                exec,
-            )?;
+            )
+            .map_err(arithmetic_error)?;
             for row in &mut bias {
                 candidate.reserve(
                     rational_bytes(&row.value).saturating_add(rational_bytes(&anchor)),
@@ -245,7 +238,7 @@ pub(super) fn document(
                     )?),
                 });
             }
-            sort(&mut core, |row| &row.state, candidate.cancel)?;
+            sort(&mut core, |row| &row.state, exec.cancel())?;
             candidate.reserve(
                 std::mem::size_of::<LongRunProbabilityComponent>()
                     .saturating_add(rational_bytes(&component.rho))
@@ -255,8 +248,10 @@ pub(super) fn document(
             )?;
             components.push(LongRunProbabilityComponent {
                 zero_weight: None,
-                value: bounded_rational_copy(&component.rho, exec)?,
-                gain: bounded_rational_copy(&pair.gain, exec)?,
+                value: crate::analyze::exact::arithmetic::owned_copy(exec, &component.rho)
+                    .map_err(arithmetic_error)?,
+                gain: crate::analyze::exact::arithmetic::owned_copy(exec, &pair.gain)
+                    .map_err(arithmetic_error)?,
                 bias,
                 policy: Some(core),
             });
@@ -296,11 +291,11 @@ pub(super) fn document(
             });
         }
     }
-    sort(&mut values, |row| &row.state, candidate.cancel)?;
-    sort(&mut predicate_states, |row| row, candidate.cancel)?;
-    sort(&mut ranking, |row| &row.0, candidate.cancel)?;
-    sort(&mut policy, |row| &row.state, candidate.cancel)?;
-    sort(&mut components, |row| &row.bias[0].state, candidate.cancel)?;
+    sort(&mut values, |row| &row.state, exec.cancel())?;
+    sort(&mut predicate_states, |row| row, exec.cancel())?;
+    sort(&mut ranking, |row| &row.0, exec.cancel())?;
+    sort(&mut policy, |row| &row.state, exec.cancel())?;
+    sort(&mut components, |row| &row.bias[0].state, exec.cancel())?;
     Ok(GeneralLongRunDocument {
         certificate: LongRunProbabilityDocument {
             identity,
