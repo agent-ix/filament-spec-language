@@ -288,10 +288,20 @@ mod threshold_tests {
             subject,
             &exec,
         );
-        assert!(
-            matches!(&stopped, EngineReport::Exact(report) if matches!(**report, ExactReport::Settled(_))),
-            "a stopped expansion keeps its budget"
-        );
+        let EngineReport::Exact(report) = stopped else {
+            panic!("a stopped expansion settles as an exact incomplete result");
+        };
+        let ExactReport::Settled(record) = *report else {
+            panic!("a stopped expansion settles as an exact incomplete result");
+        };
+        assert!(matches!(
+            record.value(),
+            TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::MaxCandidates,
+                value: 1,
+                ..
+            })
+        ), "the stopped expansion keeps its candidate bound: {:?}", record.value());
         for unwritable in [
             fsl_replay::ProductActionError::Schedule,
             fsl_replay::ProductActionError::Canonical,

@@ -492,7 +492,22 @@ fn statistical_refusals_follow_the_table() {
             },
         ))
     });
-    assert!(matches!(exhausted.value(), TerminalValue::Incomplete(_)));
+    let TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) = exhausted.value() else {
+        panic!("the predicate's value limit remains an incomplete StopRecord");
+    };
+    assert_eq!(
+        stop.cause,
+        fsl_foundation::stop_record::StopCause::ValueLimit
+    );
+    assert_eq!(stop.setting, Some("value.integer_bits"));
+    assert_eq!(stop.bound, Some(9));
+    assert_eq!(
+        stop.needed,
+        Some(fsl_foundation::stop_record::StopNeeded {
+            amount: filament_exact::Needed::Exact(10),
+            unit: fsl_foundation::stop_record::StopUnit::Bits,
+        })
+    );
 
     let broken = settled(&|| StatisticalRefusal::PredicateRefused(ClauseOutcome::NotBoolean));
     assert!(matches!(

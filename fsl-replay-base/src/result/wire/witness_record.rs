@@ -220,8 +220,8 @@ impl RecordWire<Box<RawValue>> {
                 let value =
                     filament_canonical::read(self.deciding_element.get().as_bytes(), u64::MAX)
                         .map_err(|_| CauseCodecError::Shape("deciding_element"))?;
-                validate_boolean_element_shape(value.root())
-                    .map_err(|_| CauseCodecError::Shape("deciding_element"))?;
+                validate_boolean_element_shape(value.root(), w)
+                    .map_err(|error| shape_or_stop(error, "deciding_element"))?;
                 for operand in operands {
                     let value = filament_canonical::read(operand.get().as_bytes(), u64::MAX)
                         .map_err(|_| CauseCodecError::Shape("operands"))?;
@@ -472,7 +472,9 @@ impl ProtocolWitnessWire {
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<bool, CauseCodecError> {
-        use crate::result::identity_admission::{effective_matches_node, identity_document};
+        use crate::result::identity_admission::{
+            effective_matches_node, identity_document, text_equal,
+        };
         bounds.poll()?;
         owner
             .admit_projected_nodes(1)
@@ -495,31 +497,36 @@ impl ProtocolWitnessWire {
         if path.object_identity.is_empty() {
             return Err(CauseCodecError::Empty("object_identity"));
         }
-        let left_node = read_protocol_node(&self.deciding_element, bounds, storage)?;
-        let right_node = read_protocol_node(node, bounds, storage)?;
-        bounds.poll()?;
-        let node_equal = left_node == right_node;
+        read_protocol_node(&self.deciding_element, bounds, storage)?;
+        read_protocol_node(node, bounds, storage)?;
+        let node_equal = text_equal(&self.deciding_element, node, bounds)?;
         let position_equal = match (&self.trace_position, &record.trace_position) {
             (Some(wire), Some(native)) => {
                 if canonical_decimal(wire).is_none() {
                     return Err(CauseCodecError::Shape("trace_position"));
                 }
-                wire == native.as_str()
+                text_equal(wire, native.as_str(), bounds)?
             }
             (None, None) => true,
             _ => false,
         };
         let universe = read_protocol_universe(path.universe, bounds, storage)?;
         bounds.poll().map_err(CauseCodecError::IdentityComparison)?;
-        let universe_equal = universe == *object.universe().root_type();
+        let root_type = object.universe().root_type();
+        let universe_equal = text_equal(universe.package(), root_type.package(), bounds)?
+            && text_equal(universe.node(), root_type.node(), bounds)?;
         let effective = identity_document(path.object_type, false, bounds, storage)?;
         let effective_equal =
             effective_matches_node(effective.root(), object.object_type(), owner, bounds)?;
         let observation = &record.value_path.observation;
         bounds.poll()?;
-        let authority_equal = path.authority == observation.authority;
-        let observation_equal = path.identity == observation.identity;
-        let object_equal = path.object_identity == object.object().as_str();
+        let authority_equal = text_equal(path.authority, &observation.authority, bounds)?;
+        let observation_equal = text_equal(path.identity, &observation.identity, bounds)?;
+        let object_equal = text_equal(
+            path.object_identity,
+            object.object().as_str(),
+            bounds,
+        )?;
         Ok(node_equal
             && position_equal
             && universe_equal

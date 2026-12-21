@@ -239,18 +239,32 @@ pub(super) fn transitions_equal(
     right: &ModelTransition,
     bounds: &Bounds,
 ) -> Result<bool, Stop> {
-    bounds.poll()?;
-    if left.operation() != right.operation()
-        || left.receiver() != right.receiver()
-        || left.arguments().len() != right.arguments().len()
-    {
+    if !text_equal(left.operation(), right.operation(), bounds)? {
+        return Ok(false);
+    }
+    match (left.receiver(), right.receiver()) {
+        (Some(left), Some(right)) if !text_equal(left, right, bounds)? => return Ok(false),
+        (Some(_), None) | (None, Some(_)) => return Ok(false),
+        _ => {}
+    }
+    if left.arguments().len() != right.arguments().len() {
         return Ok(false);
     }
     for (left, right) in left.arguments().iter().zip(right.arguments()) {
+        if !text_equal(left, right, bounds)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn text_equal(left: &str, right: &str, bounds: &Bounds) -> Result<bool, Stop> {
+    for (left, right) in left.bytes().zip(right.bytes()) {
         bounds.poll()?;
         if left != right {
             return Ok(false);
         }
     }
-    Ok(true)
+    bounds.poll()?;
+    Ok(left.len() == right.len())
 }

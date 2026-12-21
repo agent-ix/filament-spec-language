@@ -431,8 +431,8 @@ pub(super) fn new_bounded<'a>(
     storage: &filament_exact::StorageBudget,
 ) -> Result<WireGraph, WireIdError> {
     let mut index_free = HashSet::new();
-    build_with_indices(ids, &mut BoundedKey { bounds, storage }, |id, _| {
-        Ok(indices_with_empty_memo(id, &mut index_free))
+    build_with_indices(ids, &mut BoundedKey { bounds, storage }, |id, provision| {
+        indices_with_empty_memo(id, &mut index_free, provision)
     })
 }
 
@@ -440,16 +440,18 @@ pub(super) fn new_bounded<'a>(
 /// Borrowed roots and their immutable Arc operands keep these addresses live
 /// throughout one constructor call. This proves absence, not ID validity.
 #[implements("FR-356-AC-5")]
-fn indices_with_empty_memo(
+fn indices_with_empty_memo<P: KeyWork>(
     id: &CheckedNodeId,
     index_free: &mut HashSet<*const CheckedNodeId>,
-) -> Vec<u64> {
+    provision: &mut P,
+) -> Result<Vec<u64>, P::Error> {
     let mut found = Vec::new();
     if index_free.contains(&std::ptr::from_ref(id)) {
-        return found;
+        return Ok(found);
     }
     let mut pending = vec![(id, id.path.iter(), 0)];
     while let Some((current, segments, entered)) = pending.last_mut() {
+        provision.work()?;
         match segments.next() {
             Some(CheckedNodePathSegment::Index(index)) => found.push(*index),
             Some(CheckedNodePathSegment::Node(nested)) => {
@@ -470,7 +472,7 @@ fn indices_with_empty_memo(
             }
         }
     }
-    found
+    Ok(found)
 }
 
 #[implements("FR-226-AC-13")]

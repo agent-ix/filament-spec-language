@@ -127,9 +127,16 @@ pub(super) fn unfair_constraint(
     }
     for state in states {
         super::checkpoint(ctx)?;
-        let enabled: Vec<Identity> = state.enabled.iter().map(&mut number).collect();
+        let mut enabled = Vec::with_capacity(state.enabled.len());
+        for transition in &state.enabled {
+            super::checkpoint(ctx)?;
+            enabled.push(number(transition));
+        }
         let label = match &state.taken {
-            Some(taken) => EdgeLabel::Transition(number(taken)),
+            Some(taken) => {
+                super::checkpoint(ctx)?;
+                EdgeLabel::Transition(number(taken))
+            }
             None => EdgeLabel::Stutter,
         };
         steps.push(LoopStep::new(enabled, label));
@@ -144,11 +151,13 @@ pub(super) fn unfair_constraint(
         let text = system
             .operation_text(operation.declaring_type(), operation.name())
             .ok_or_else(|| fault("a-recompiled-fairness-names-a-declared-operation"))?;
-        let covered: Vec<Identity> = numbered
-            .iter()
-            .filter(|(transition, _)| transition.operation() == text)
-            .map(|(_, identity)| *identity)
-            .collect();
+        let mut covered = Vec::new();
+        for (transition, identity) in &numbered {
+            super::checkpoint(ctx)?;
+            if transition.operation() == text {
+                covered.push(*identity);
+            }
+        }
         match constraint.granularity() {
             FairnessGranularity::Whole => {
                 constraints.push(Constraint::new(strength, covered));
@@ -156,6 +165,7 @@ pub(super) fn unfair_constraint(
             }
             FairnessGranularity::Each => {
                 for identity in covered {
+                    super::checkpoint(ctx)?;
                     constraints.push(Constraint::new(strength, [identity]));
                     authored.push(constraint);
                 }

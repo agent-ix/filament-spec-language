@@ -39,9 +39,9 @@ fn original_native_terminal_moves_inline_without_losing_analysis_or_projection_f
         wire_exec.builder(),
     );
     let expected_wire = OutcomeItem::wire_from_terminal_using(&terminal, &mut output_owner, &wire_limits)
-        .expect("the declared output owner admits the original wire schema");
+        .unwrap_or_else(std::panic::panic_any);
     let outcome = OutcomeItem::from_terminal_using(&mut terminal, &mut output_owner, &wire_limits)
-        .expect("prepare the original outcome before diagnostic production");
+        .unwrap_or_else(std::panic::panic_any);
     let expected_label = outcome.result();
     let expected_category = outcome.category();
     let expected_index = outcome.request_index();
@@ -250,7 +250,7 @@ fn certification_refreshes_the_precomputed_item_and_moves_its_stream_once() {
     let exec = root.exec();
     let record = record
         .require_certified(&exec)
-        .expect("the caller's proof-retention allowance admits the policy settlement");
+        .unwrap_or_else(std::panic::panic_any);
     let terminal = record.terminal_holder().expect("same terminal owner");
     assert!(terminal.load_buffering_diagnostics().is_none());
     let item = record
@@ -326,7 +326,7 @@ fn direct_outcome_item_consumption_keeps_complete_and_incomplete_streams() {
     let budget = DiagnosticBudget::new(0, limits, &cancel);
     let stop = budget.retain(1).expect_err("the exact zero-byte refusal");
     let incomplete_cause = DiagnosticCause::from_budget_preserving(stop, None, &grant)
-        .expect("the typed retained-byte stop is wire representable");
+        .unwrap_or_else(std::panic::panic_any);
 
     let streams = [
         fsl_replay::RecordedDiagnosticStream::from_inline(DiagnosticWarningStream::Complete {
@@ -339,7 +339,7 @@ fn direct_outcome_item_consumption_keeps_complete_and_incomplete_streams() {
             cause: incomplete_cause,
             usage: DiagnosticUsage { retained_bytes: 0 },
         })
-        .expect("the fixed typed stop is inline-safe"),
+        .unwrap_or_else(std::panic::panic_any),
     ];
     let verdicts = [
         TerminalValue::Proved {
@@ -373,7 +373,7 @@ fn direct_outcome_item_consumption_keeps_complete_and_incomplete_streams() {
         let returned = record
             .outcome_item(&package, &exec, &mut output_owner)
             .expect("the direct consuming API returns the admitted item")
-            .expect("the original admitted item remains valid");
+            .unwrap_or_else(std::panic::panic_any);
         assert_eq!(returned.result(), expected_result);
         assert_eq!(
             serde_json::to_value(returned.load_buffering_diagnostics().unwrap())

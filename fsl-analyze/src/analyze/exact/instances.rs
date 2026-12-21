@@ -655,7 +655,7 @@ fn reset_certificate(
         let (action, _) = groups
             .get(selected)
             .ok_or(fsl_replay::ProbabilityDocumentError::Malformed)?;
-        let canonical = super::canonical_action(system, &product, action, &|state| {
+        let canonical = super::canonical_action(system, &product, action, exec, &|state| {
             state
                 .certificate_state
                 .clone()
@@ -1038,7 +1038,7 @@ mod tests {
             .map(|index| (index < 5).then_some(0))
             .collect::<Vec<_>>();
         let ranks = super::reset_ranks(&product, &terminal, &choices, &cancel)
-            .expect("the chain is ranked");
+            .unwrap_or_else(std::panic::panic_any);
         assert_eq!(
             ranks,
             vec![Some(5), Some(4), Some(3), Some(2), Some(1), Some(0)]
