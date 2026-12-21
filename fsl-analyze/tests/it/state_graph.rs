@@ -821,7 +821,7 @@ pub(crate) fn reachable(
     let mut edges = 0;
     let mut queue: VecDeque<ModelSimState> = system
         .try_initial(&mut crate::route::TestRoot::new().exec())
-        .expect("the fixture native initial domain constructs")
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
         .into();
     while let Some(state) = queue.pop_front() {
         let (bytes, _) = system
@@ -830,14 +830,14 @@ pub(crate) fn reachable(
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &crate::route::TestRoot::new().exec(),
             )
-            .expect("encodes");
+            .unwrap_or_else(|stop| std::panic::panic_any(stop));
         let state_key = StateKey::from_canonical_bytes(bytes);
         if seen.contains_key(&state_key) {
             continue;
         }
         let expansion = system
             .successors(&state, &mut crate::route::TestRoot::new().exec())
-            .expect("expands");
+            .unwrap_or_else(|stop| std::panic::panic_any(stop));
         edges += expansion.successors.len();
         queue.extend(expansion.successors.into_iter().map(|(_, next)| next));
         seen.insert(state_key, state);
@@ -1051,10 +1051,10 @@ fn possible_under_por_returns_holds_reduced_with_witnesses() {
             .successors(
                 &system
                     .try_initial(&mut crate::route::TestRoot::new().exec())
-                    .expect("the fixture native initial domain constructs")[0],
+                    .unwrap_or_else(|stop| std::panic::panic_any(stop))[0],
                 &mut crate::route::TestRoot::new().exec(),
             )
-            .unwrap()
+            .unwrap_or_else(|stop| std::panic::panic_any(stop))
             .successors
             .len(),
         3
@@ -1119,10 +1119,10 @@ fn possible_reachestwo_for_one_binding_uses_the_por_ample_set() {
             .successors(
                 &subject_system
                     .try_initial(&mut crate::route::TestRoot::new().exec())
-                    .expect("the fixture native initial domain constructs")[0],
+                    .unwrap_or_else(|stop| std::panic::panic_any(stop))[0],
                 &mut crate::route::TestRoot::new().exec(),
             )
-            .unwrap()
+            .unwrap_or_else(|stop| std::panic::panic_any(stop))
             .successors
             .len(),
         3,
@@ -1503,13 +1503,13 @@ fn positions(world: &World, keys: &[&str], path: &ModelPath) -> Vec<ModelSimStat
     let index = usize::try_from(path.initial).expect("fits");
     let mut current = system
         .try_initial(&mut crate::route::TestRoot::new().exec())
-        .expect("the fixture native initial domain constructs")[index]
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))[index]
         .clone();
     let mut states = vec![current.clone()];
     for step in &path.steps {
         current = system
             .successors(&current, &mut crate::route::TestRoot::new().exec())
-            .expect("expands")
+            .unwrap_or_else(|stop| std::panic::panic_any(stop))
             .successors
             .into_iter()
             .find(|(transition, state)| {
@@ -1520,7 +1520,7 @@ fn positions(world: &World, keys: &[&str], path: &ModelPath) -> Vec<ModelSimStat
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
                             &crate::route::TestRoot::new().exec(),
                         )
-                        .expect("encodes")
+                        .unwrap_or_else(|stop| std::panic::panic_any(stop))
                         .0
                         .as_slice()
                         == step.post_state.as_bytes()
@@ -1694,13 +1694,13 @@ fn expected_steps(
     let system = system(world, keys);
     let mut current = system
         .try_initial(&mut crate::route::TestRoot::new().exec())
-        .expect("the fixture native initial domain constructs")[start]
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))[start]
         .clone();
     let mut steps = Vec::new();
     for (name, key) in ops {
         let (transition, next) = system
             .successors(&current, &mut crate::route::TestRoot::new().exec())
-            .expect("expands")
+            .unwrap_or_else(|stop| std::panic::panic_any(stop))
             .successors
             .into_iter()
             .find(|(transition, _)| {
@@ -1712,7 +1712,7 @@ fn expected_steps(
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
                             &crate::route::TestRoot::new().exec(),
                         )
-                        .expect("encodes")
+                        .unwrap_or_else(|stop| std::panic::panic_any(stop))
                         .0
                         .into(),
                     delay: None,
@@ -1728,7 +1728,7 @@ fn expected_steps(
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
                     &crate::route::TestRoot::new().exec(),
                 )
-                .expect("encodes")
+                .unwrap_or_else(|stop| std::panic::panic_any(stop))
                 .0
                 .into(),
             delay: None,
