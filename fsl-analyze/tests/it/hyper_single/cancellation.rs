@@ -6,20 +6,6 @@ use fsl_analyze::model_check::{
     check_single_existential, SingleExistentialRequest, SingleExistentialRun,
 };
 use fsl_engine_explicit::model_check::cancellation_probe::CancellationPoll::{Fairness, Frontier};
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
-use std::alloc::Layout;
-use std::sync::atomic::AtomicUsize;
-
-// The caller already retained unrelated output before entering HP-5.
-const PREFIX: u64 = 17;
-
-fn stop_bytes() -> u64 {
-    // Strong and weak counters followed by the aligned cause.
-    let (layout, _) = Layout::new::<[AtomicUsize; 2]>()
-        .extend(Layout::new::<IncompleteCause>())
-        .unwrap();
-    u64::try_from(layout.pad_to_align().size()).unwrap()
-}
 
 #[derive(Clone, Copy, Debug)]
 enum At {
@@ -44,21 +30,7 @@ impl At {
         }
     }
 
-    fn consumed_before_cancellation(self) -> u64 {
-        match self {
-            Self::FairnessAfterLimit => PREFIX + stop_bytes(),
-            _ => PREFIX,
-        }
-    }
-
-    fn run(
-        self,
-        world: &World,
-        owner: &mut OutputAdmission,
-    ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
-        owner
-            .admit_output_materialization(usize::try_from(PREFIX).unwrap())
-            .unwrap();
+    fn run(self, world: &World) -> Result<SingleExistentialRun, ModelCheckRefusal> {
         let cancel = Cancel::new();
         let root = TestRoot::with_limits(crate::route::value_limits(), &cancel);
         let mut limits = unsampled();
@@ -90,7 +62,7 @@ impl At {
             target,
             &cancel,
             self.source(),
-            || check_single_existential(request, owner, &mut root.exec()),
+            || check_single_existential(request, &mut root.exec()),
         );
         assert_eq!(cancel.cause(), Some(self.source()));
         result
@@ -102,14 +74,8 @@ impl At {
 fn fairness_reuses_only_the_same_retained_cancellation() {
     let world = World::new(Vault::Secure, false, &STARTS, &clause("", SETTLES));
     for at in CASES {
-        let output_bytes = at.consumed_before_cancellation() + stop_bytes();
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes,
-        });
-        let result = at.run(&world, &mut owner);
+        let result = at.run(&world);
         let run = result.unwrap_or_else(|error| panic!("{at:?} {error:?}"));
-        assert_eq!(owner.output_bytes(), output_bytes, "{at:?}");
         assert!(!run.phase0_started);
         let [instance] = run.instances.as_slice() else {
             panic!("expected one vault, got {run:?}");
@@ -122,7 +88,7 @@ fn fairness_reuses_only_the_same_retained_cancellation() {
             panic!("{at:?} expected shared cancellation, got {instance:?}");
         };
         assert!(
-            matches!(cause.as_ref(), IncompleteCause::Cancelled { source } if *source == at.source())
+            matches!(&**cause.as_ref(), IncompleteCause::Cancelled { source } if *source == at.source())
         );
         match at {
             At::Construction => {
@@ -146,33 +112,3 @@ fn fairness_reuses_only_the_same_retained_cancellation() {
     }
 }
 
-#[trace("TC-616", "FR-181-AC-16")]
-#[test]
-fn one_byte_short_preserves_the_inline_cancellation_and_exact_denial() {
-    let world = World::new(Vault::Secure, false, &STARTS, &clause("", SETTLES));
-    for at in CASES {
-        let consumed = at.consumed_before_cancellation();
-        let requested = stop_bytes();
-        let limit = consumed + requested - 1;
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: limit,
-        });
-        let result = at.run(&world, &mut owner);
-        let Err(ModelCheckRefusal::GraphStopRetention { original, failure }) = result else {
-            panic!("{at:?} expected retention refusal, got {result:?}");
-        };
-        assert!(matches!(*original, RunEnd::Stopped {
-            cause: IncompleteCause::Cancelled { source }, limit: None
-        } if source == at.source()));
-        assert_eq!(
-            failure,
-            OutputAdmissionFailure::OutputBytes {
-                limit,
-                consumed,
-                requested
-            }
-        );
-        assert_eq!(owner.output_bytes(), consumed);
-    }
-}

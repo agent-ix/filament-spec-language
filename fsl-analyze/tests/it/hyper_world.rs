@@ -1027,11 +1027,6 @@ impl World {
         value: ValueLimits,
         cancel: &Cancel,
     ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
-        let parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_owner =
-            crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
         let seams = self.seams();
         let evaluator_clause = self.clause();
         check_single_existential(
@@ -1046,7 +1041,6 @@ impl World {
                 max_depth: self.extra.max_depth,
                 seed,
             },
-            &mut output_owner,
             &mut TestRoot::with_limits(value, cancel).exec(),
         )
     }
@@ -1069,11 +1063,6 @@ impl World {
         spill_memory_ceiling_bytes: Option<u64>,
         seed: Option<u64>,
     ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
-        let parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_owner =
-            crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
         let seams = self.seams();
         let evaluator_clause = self.clause();
         check_single_existential(
@@ -1088,7 +1077,6 @@ impl World {
                 max_depth: self.extra.max_depth,
                 seed,
             },
-            &mut output_owner,
             &mut TestRoot::with_limits(UNLIMITED, &Cancel::new()).exec(),
         )
     }

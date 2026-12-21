@@ -492,9 +492,6 @@ fn certificate_rejected(
     let CertificateLocus::ProbabilityProductState(actual) = actual_at.as_locus() else {
         panic!("the rejection must identify a probability product state");
     };
-    output_owner
-        .admit_work(u64::try_from(actual.as_bytes().len()).expect("key length fits u64"))
-        .expect("the request output allowance funds the key comparison");
     assert_eq!(actual.as_bytes(), at.as_bytes());
     assert!(record.probabilistic_counterexample.is_none());
 }
