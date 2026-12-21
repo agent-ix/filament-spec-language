@@ -725,7 +725,6 @@ pub(super) fn run_bytes(
                                 execution.backend,
                                 settled,
                                 Some(call_output.output_admission),
-                                &route_ctx,
                             )
                         },
                     )))
