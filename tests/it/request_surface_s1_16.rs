@@ -5033,6 +5033,10 @@ fn package_window_adapter_controls(
         }
     };
     let accounting = fsl_replay_base::limits::default_value_limits();
+    let sampled_key = view
+        .declaration_key(fixture.bounds(), fixture.storage())
+        .expect("the bounded temporal key lookup does not stop")
+        .expect("the admitted temporal declaration has a key");
     let run = |sources: &[Source], ledger, capacity, accounting| {
         let fixture = fsl_replay_base::test_support::FixtureContext::new().with_limits(accounting);
         let mut exec = fsl_replay_spine::route::route_ctx(
@@ -5047,7 +5051,7 @@ fn package_window_adapter_controls(
                 progress_capacity: capacity,
                 evaluator: (&bare).into(),
                 name: "StampedPulse",
-                clause: Some((&source_clause, &key)),
+                clause: Some((&source_clause, &sampled_key)),
                 types: model.input().types,
                 trace: &trace,
                 authenticated: Some(package),
@@ -5082,7 +5086,7 @@ fn package_window_adapter_controls(
             progress_capacity: limits.progress.covered_positions,
             evaluator: (&bare).into(),
             name: "StampedPulse",
-            clause: Some((&source_clause, &key)),
+            clause: Some((&source_clause, &sampled_key)),
             types: model.input().types,
             trace: &trace,
             authenticated: Some(package),
