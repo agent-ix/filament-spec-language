@@ -264,8 +264,10 @@ fn join_catalog_rows<'a>(
             }
         }
         if matched {
+            let bytes = u64::try_from(std::mem::size_of::<SelectedExactDeclarationRow>())
+                .map_err(|_| ReferenceCatalogError::Allocation)?;
             let lease = storage
-                .reserve(std::mem::size_of::<&SelectedExactDeclarationRow>())
+                .reserve(bytes)
                 .map_err(ReferenceCatalogError::Denied)?;
             declaration_rows
                 .try_reserve_exact(1)
@@ -273,7 +275,7 @@ fn join_catalog_rows<'a>(
             leases
                 .try_reserve_exact(1)
                 .map_err(|_| ReferenceCatalogError::Allocation)?;
-            declaration_rows.push(row);
+            declaration_rows.push(row.clone());
             leases.push(lease);
         }
     }
@@ -288,8 +290,10 @@ fn join_catalog_rows<'a>(
             }
         }
         if matched {
+            let bytes = u64::try_from(std::mem::size_of::<SelectedExactFieldRow>())
+                .map_err(|_| ReferenceCatalogError::Allocation)?;
             let lease = storage
-                .reserve(std::mem::size_of::<&SelectedExactFieldRow>())
+                .reserve(bytes)
                 .map_err(ReferenceCatalogError::Denied)?;
             field_rows
                 .try_reserve_exact(1)
@@ -297,14 +301,14 @@ fn join_catalog_rows<'a>(
             leases
                 .try_reserve_exact(1)
                 .map_err(|_| ReferenceCatalogError::Allocation)?;
-            field_rows.push(row);
+            field_rows.push(row.clone());
             leases.push(lease);
         }
     }
     let projected = SelectedExactIdentities::from_stage_rows_bounded(
         package,
-        declaration_rows.iter().copied(),
-        field_rows.iter().copied(),
+        declaration_rows.iter().cloned(),
+        field_rows.iter().cloned(),
         bounds,
         storage,
     );
