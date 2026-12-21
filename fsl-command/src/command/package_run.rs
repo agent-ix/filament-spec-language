@@ -203,7 +203,7 @@ fn package_model_failure(
             fsl_package_read::BareSelectionFailure::Slot(
                 fsl_package_read::SlotSelectionFailure::Stopped(stop),
             ) => route_stop(ctx, stop),
-            failure => invalid(pointer, failure.to_string()),
+            failure => invalid(pointer, format!("{failure:?}")),
         },
         failure => invalid(pointer, failure.to_string()),
     }
