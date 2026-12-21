@@ -194,9 +194,9 @@ fn package_model_failure(
                 fsl_package_read::input_preparation::InputPreparationFailure::Stop(stop),
             ),
         ) => route_stop(ctx, stop),
-        PendingPackageForm::Model(fsl_semantics::model::observation::AdmissionFailure::Stopped(
-            stop,
-        )) => route_stop(ctx, stop),
+        PendingPackageForm::Model(
+            fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
+        ) => route_stop(ctx, stop),
         PendingPackageForm::World(failure) => match *failure {
             fsl_package_read::BareSelectionFailure::Slot(
                 fsl_package_read::SlotSelectionFailure::Stopped(stop),

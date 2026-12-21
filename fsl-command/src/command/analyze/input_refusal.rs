@@ -152,7 +152,7 @@ pub(in crate::command) fn package_input_refusal(
                     )),
                     fsl_foundation::budget::DiagnosticStop::Budget(
                         fsl_foundation::budget::BudgetStop::Kernel(stop),
-                    ) => input_stop_cause(&stop, message),
+                    ) => input_stop_cause(stop, message),
                     fsl_foundation::budget::DiagnosticStop::Budget(
                         fsl_foundation::budget::BudgetStop::Limit(limit),
                     ) => RunCause::AnalyzePackage {
@@ -199,7 +199,7 @@ pub(in crate::command) fn package_input_refusal(
         },
         PendingPackageForm::Model(fsl_semantics::model::observation::AdmissionFailure::Stopped(
             stop,
-        )) => input_stop_cause(&stop, message),
+        )) => input_stop_cause(stop, message),
         PendingPackageForm::Model(failure) => RunCause::AnalyzeRefused(Box::new(
             fsl_analyze::analyze::AnalyzeRefusal::Binding(failure),
         )),
@@ -384,7 +384,10 @@ pub(in crate::command) fn preparation_cause(
         };
     }
     if let Some(stop) = failure.stop() {
-        return input_stop_cause(stop, "bounded package input preparation stopped".to_owned());
+        return input_stop_cause(
+            stop.clone(),
+            "bounded package input preparation stopped".to_owned(),
+        );
     }
     let message = failure.to_string();
     RunCause::AnalyzePackage {
@@ -398,23 +401,21 @@ pub(in crate::command) fn preparation_cause(
 /// Preserve a kernel stop as a typed command cause at an input boundary that
 /// has no evaluator context from which to build a portable stop record.
 pub(in crate::command) fn input_stop_cause(
-    stop: &filament_exact::Stop,
+    stop: filament_exact::Stop,
     _message: String,
 ) -> RunCause {
     use filament_exact::{PhysicalStop, Stop};
     match stop {
         Stop::Cancelled { cause } => RunCause::SpineRun(Box::new(
-            fsl_replay::spine::RunRefusal::Cancelled(*cause),
+            fsl_replay::spine::RunRefusal::Cancelled(cause),
         )),
         Stop::Physical(PhysicalStop::Allocation { requested_bytes }) => {
             RunCause::NativeConstruction {
-                requested: *requested_bytes,
+                requested: requested_bytes,
                 location: None,
             }
         }
-        Stop::ValueLimit { .. } => {
-            RunCause::AnalyzeOutcomeRead(AnalyzeReadError::Stopped(stop.clone()))
-        }
+        value_limit @ Stop::ValueLimit { .. } => crate::command::bare_stop(value_limit),
         Stop::Physical(PhysicalStop::WorkspaceLimit {
             class,
             bound,
@@ -425,7 +426,7 @@ pub(in crate::command) fn input_stop_cause(
             pointer: None,
             message: format!(
                 "stage_limit_exceeded: {} bound {bound} requires {requested:?}",
-                fsl_eval::simulation::ExpansionLimit::Storage(*class).limit_name(),
+                fsl_eval::simulation::ExpansionLimit::Storage(class).limit_name(),
             ),
         },
         Stop::Physical(PhysicalStop::Capacity { requested }) => RunCause::AnalyzePackage {
@@ -444,9 +445,15 @@ mod tests {
     use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
     use fsl_eval::simulation::model::PendingPackageForm;
     use fsl_package::input_preparation::InputPreparation;
+    use fsl_replay_base::test_support::prelude::FixtureContext;
     use ix_trace_rs::trace;
 
     fn codec_resource_failures_are_terminal_but_missing_forms_allow_source() {
+        let fixture = FixtureContext::new();
+        let route_ctx = fsl_replay_spine::route::route_ctx(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+        );
         use fsl_package::input_preparation::InputPreparationFailure;
         use fsl_package_base::wire_id::WireGraphPreparationError as Codec;
         let cancel = filament_exact::Cancel::new();
