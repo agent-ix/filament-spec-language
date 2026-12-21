@@ -958,8 +958,7 @@ fn source_failure(
         | PlanReaderError::UnknownOperation(_)
         | PlanReaderError::PackageInput(_)
         | PlanReaderError::PackageUnsupported(_)
-        | PlanReaderError::Policy(_)
-        | PlanReaderError::Stopped(_) => {
+        | PlanReaderError::Policy(_) => {
             return method_failure(&error.to_string());
         }
         PlanReaderError::ConflictingIdentity(conflict) => {

@@ -24,17 +24,5 @@
         }
       }
     }
-  },
-  "budget": {
-    "work_limit": 100000000,
-    "storage_limit": 100000000,
-    "read_storage_limit": 100000000,
-    "consumed": {"work":0,"storage":0},
-    "read_storage_consumed": 0,
-    "last_success_delta": null,
-    "last_success_read_storage_delta": null,
-    "first_unpaid": null,
-    "first_unpaid_read_storage": null,
-    "first_unpaid_locus": null
   }
 }

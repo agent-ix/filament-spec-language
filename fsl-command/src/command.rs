@@ -7553,6 +7553,8 @@ fn execute_lowering(
         emit_output_bytes,
     } = prepared;
     let accounting = request.accounting;
+    let bounds = fsl_replay_spine::route::route_bounds(accounting, cancel);
+    let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let report = match &behaviours {
         Some((initial, max_steps)) => fsl_replay::spine::run_temporal_behaviours_with_cancel(
             &request, initial, *max_steps, cancel,
@@ -7595,12 +7597,7 @@ fn execute_lowering(
             );
         }
     };
-    let bounds = fsl_replay_spine::route::route_bounds(accounting, cancel);
-    let route_ctx = fsl_replay_spine::route::route_ctx(
-        &bounds,
-        filament_eval::StorageLimits::default(),
-    );
-    let record = tl::lower(valuation, &source, &lowering, &route_ctx)?;
+    let record = tl::lower(valuation, &source, &lowering, &exec)?;
     poll_cancel(cancel)?;
     Ok(RunResult {
         exit_code: record.exit_code,
