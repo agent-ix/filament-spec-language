@@ -10,8 +10,8 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::operation_identity_text;
 use fsl_eval::simulation::ExplorationLimits;
 use fsl_replay::{
-    CounterexampleKind, IncompleteCause, LivenessHalf, ModelCheckLimit, ModelCheckLimits,
-    ModelCheckOutcome, ReachedLimit, RefinementFailure, RefinementOutcome,
+    CounterexampleKind, DisagreementCause, IncompleteCause, LivenessHalf, ModelCheckLimit,
+    ModelCheckLimits, ModelCheckOutcome, ReachedLimit, RefinementFailure, RefinementOutcome,
     RefinementTraceSettlement, SafetyOutcome, Taken, TemporalCounterexample, UndecidedCause,
 };
 use fsl_replay_base::refinement::vocabulary::AbstractClass;
@@ -459,9 +459,9 @@ fn cx2_requires_one_candidate_run_to_satisfy_all_fairness_constraints() {
     let mut renamed = counterexample.fixture_copy();
     renamed.refinement = Some(RefinementFailure::HiddenUnfair { constraint: fire1 });
     assert!(
-        !matches!(
+        matches!(
             replayed(&world, &renamed),
-            RefinementTraceSettlement::Reproduced { .. }
+            RefinementTraceSettlement::Inconclusive(DisagreementCause::Verdicts { .. })
         ),
         "the first constraint is satisfiable alone, so it is not the one named"
     );
@@ -504,9 +504,9 @@ fn cx3_holds_when_one_candidate_never_enables_fire() {
     let world = unit.world(&refinement);
     holds(&check_aux(&world));
     assert!(
-        !matches!(
+        matches!(
             replayed(&world, &refuted),
-            RefinementTraceSettlement::Reproduced { .. }
+            RefinementTraceSettlement::Inconclusive(DisagreementCause::Verdicts { .. })
         ),
         "a loop with a fair candidate run is not hidden-unfair"
     );

@@ -718,7 +718,9 @@ fn drifting_lasso(world: &AuxWorld<'_>) -> TemporalCounterexample<ConcreteTransi
                         filament_semantic_value::identity_limits::IdentityLimits::default(),
                         &exec,
                     )
-                    .is_ok_and(|(key, _)| key == one)
+                    .expect("a key")
+                    .0
+                    == one
             })
             .expect("write(r, 1)");
         prefix.push(ModelStep {
