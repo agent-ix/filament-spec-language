@@ -159,6 +159,7 @@ fn objective_failure(
     stop: impl FnOnce(Stop) -> RunCause,
 ) -> RunCause {
     match error {
+        fsl_analyze::plan_adapter::PlanObjectiveError::Stopped(original) => stop(original),
         fsl_analyze::plan_adapter::PlanObjectiveError::MissingTimeSource => refusal(
             "/request/synthesis/declaration/objective",
             "invalid-value",
@@ -282,7 +283,7 @@ pub(super) fn run(
         })?;
     let effective = effective_limits(
         RunRoute::PlanSynthesis,
-        RequestLimits { observation: None },
+        RequestLimits::default(),
         overrides,
     )?;
     let limits = effective.value;
@@ -315,7 +316,6 @@ pub(super) fn run(
     let bounds = fsl_replay_spine::route::route_bounds(limits, cancel);
     let mut ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-    let render_storage = ctx.builder().clone();
     let (mut result, rendered) = fsl_analyze::plan_adapter::execute_plan_with(
         fsl_analyze::plan_adapter::PlanExecutionInput::new(
             package,
@@ -386,13 +386,10 @@ pub(super) fn run(
                 },
                 fsl_analyze::plan_adapter::PlanModelError::Admission(
                     fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
-                ) => intake.stop(stop),
+                ) => RunCause::NativeStop(stop),
                 fsl_analyze::plan_adapter::PlanModelError::Admission(
                     fsl_semantics::model::observation::AdmissionFailure::Fault(_),
                 ) => method_failure("initial snapshot admission violated its invariant"),
-                fsl_analyze::plan_adapter::PlanModelError::Admission(
-                    fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
-                ) => super::ctx_stop(&ctx, stop),
             },
             fsl_analyze::plan_adapter::PlanExecutionError::Policy {
                 position,
@@ -601,7 +598,7 @@ pub(super) fn run_package(
     };
     let effective = effective_limits(
         RunRoute::PackagePlanSynthesis,
-        RequestLimits { observation: None },
+        RequestLimits::default(),
         overrides,
     )?;
     let limits = effective.value;
@@ -626,7 +623,6 @@ pub(super) fn run_package(
     let bounds = fsl_replay_spine::route::route_bounds(limits, cancel);
     let mut ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-    let render_storage = ctx.builder().clone();
     let (mut result, rendered, objective) = {
         let owner = PackageModelInput::of_with_native_budget(
             bare,
@@ -634,11 +630,19 @@ pub(super) fn run_package(
             effective.spine.model,
             &mut budget,
         )
-        .map_err(|original| super::analyze::package_input_refusal(original, package, ctx))?
+        .map_err(|original| {
+            super::analyze::package_input_refusal(original, package, |stop| {
+                super::ctx_stop(&ctx, stop)
+            })
+        })?
         .with_reference_budget(std::sync::Arc::new(std::sync::Mutex::new(budget)), identity);
         let projected = owner
-            .project_plan(bare, &claim.declaration, ctx)
-            .map_err(|original| super::analyze::package_input_refusal(original, package, ctx))?;
+            .project_plan(bare, &claim.declaration, &mut ctx)
+            .map_err(|original| {
+                super::analyze::package_input_refusal(original, package, |stop| {
+                    super::ctx_stop(&ctx, stop)
+                })
+            })?;
         let objective = package_objective(
             bare,
             owner.refinement_world(),
@@ -690,7 +694,7 @@ pub(super) fn run_package(
                 #[cfg(not(feature = "test-support"))]
                 fault: None,
             },
-            ctx,
+            &mut ctx,
             |system, rules, result, render_ctx| {
                 render(
                     None,
@@ -731,7 +735,7 @@ pub(super) fn run_package(
                     super::analyze::package_input_refusal(
                         fsl_eval::simulation::model::PendingPackageForm::Model(original),
                         package,
-                        ctx,
+                        |stop| super::ctx_stop(&ctx, stop),
                     )
                 }
                 PlanExecutionError::Model(PlanModelError::PopulationOutOfBound {
@@ -747,10 +751,12 @@ pub(super) fn run_package(
                 ))
                 | PlanExecutionError::Search(PlanAdapterError::Search(
                     PlanSearchError::PackageInput(original),
-                )) => super::analyze::package_input_refusal(*original, package, ctx),
+                )) => super::analyze::package_input_refusal(*original, package, |stop| {
+                    super::ctx_stop(&ctx, stop)
+                }),
                 PlanExecutionError::Search(PlanAdapterError::Search(
                     PlanSearchError::PackagePolicy(original),
-                )) => super::package_run::clause_form_not_read(ctx, *original),
+                )) => super::package_run::clause_form_not_read(&ctx, *original),
                 PlanExecutionError::Search(PlanAdapterError::Source(
                     PlanReaderError::PackageUnsupported(reason),
                 )) => RunCause::SynthesisRequest {
@@ -762,7 +768,7 @@ pub(super) fn run_package(
                 },
                 PlanExecutionError::Search(PlanAdapterError::Source(PlanReaderError::Stopped(
                     stop,
-                ))) => super::ctx_stop(ctx, stop),
+                ))) => RunCause::NativeStop(stop),
                 PlanExecutionError::Search(PlanAdapterError::Search(original)) => {
                     plan_failure(original)
                 }
@@ -875,6 +881,9 @@ fn run_hybrid_plan(
     .map_err(|failure| match failure {
         fsl_analyze::hybrid_plan_adapter::HybridPlanExecutionFailure::Invariant(message) => {
             method_failure(message)
+        }
+        fsl_analyze::hybrid_plan_adapter::HybridPlanExecutionFailure::Stopped(stop) => {
+            RunCause::NativeStop(stop)
         }
         fsl_analyze::hybrid_plan_adapter::HybridPlanExecutionFailure::InvalidTrace {
             code,

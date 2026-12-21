@@ -692,7 +692,7 @@ fn prepare_clause(
         observations.insert(key.clone(), observation);
     }
     let bounds = route_bounds(
-        overrides.accounting_over(super::call_accounting(&clause.accounting)),
+        fsl_replay_base::limits::default_value_limits(),
         cancel,
     );
     let exec = fsl_replay_spine::route::route_exec(&bounds);
@@ -2598,7 +2598,7 @@ pub(super) fn execute_value_invariants(
         request,
         emit_output_bytes,
     } = prepared;
-    let bounds = route_bounds(&request.cancel);
+    let bounds = route_bounds(request.accounting, &request.cancel);
     let route_ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let identities = selected_identities(

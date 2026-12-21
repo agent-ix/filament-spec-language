@@ -226,8 +226,8 @@ fn fast_avail2_witness(world: &World) -> ProbabilisticCounterexample {
     )
     .unwrap();
     let item = claim_identity(world.claim("AtLeast")).unwrap();
-    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("AtLeast"))
-        .unwrap();
+    let binding =
+        crate::prob_world::fixture_claim_binding(&system, world.claim("AtLeast")).unwrap();
     let (up, down) = keys(world, "AtLeast");
     let rational = |n: i64, d: i64| fixture_rational(n, d);
     let row = |state: &ProbabilityProductKey, value: Rational| fsl_replay::ExactProbabilityValue {
@@ -255,23 +255,26 @@ fn fast_avail2_witness(world: &World) -> ProbabilisticCounterexample {
         },
     ];
     policy.sort_by(|a, b| a.state.cmp(&b.state));
-    let certificate = fsl_analyze::analyze::long_run_document(
-        &system,
-        world.claim("AtLeast"),
-        &item,
-        values,
-        vec![fsl_replay::LongRunProbabilityComponent {
-            zero_weight: None,
-            value: rational(1800, 1801),
-            gain: rational(1800, 1801),
-            bias,
-            policy: Some(policy),
-        }],
-        limits(),
-        &Cancel::new(),
-        &crate::prob_world::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
-    )
-    .unwrap();
+    let certificate =
+        fsl_analyze::analyze::long_run_document(
+            &system,
+            world.claim("AtLeast"),
+            &item,
+            values,
+            vec![fsl_replay::LongRunProbabilityComponent {
+                zero_weight: None,
+                value: rational(1800, 1801),
+                gain: rational(1800, 1801),
+                bias,
+                policy: Some(policy),
+            }],
+            limits(),
+            &Cancel::new(),
+            &crate::prob_world::item_exec(
+                &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+            ),
+        )
+        .unwrap();
     let subsystem =
         fsl_replay::subsystem_from_long_run(&certificate, limits(), &Cancel::new()).unwrap();
     let initial = system
@@ -993,8 +996,7 @@ fn event_avoidance_derives_the_event_free_bottom_component_itself() {
         &mut crate::route::TestRoot::new().exec(),
     )
     .unwrap();
-    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("Event"))
-        .unwrap();
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("Event")).unwrap();
     let successors = system
         .actions(
             &system
@@ -1423,17 +1425,20 @@ fn scheduled_long_run(
             },
         )
     };
-    let document = fsl_analyze::analyze::long_run_document(
-        &system,
-        world.claim(name),
-        &item,
-        values,
-        vec![component],
-        limits(),
-        &Cancel::new(),
-        &crate::prob_world::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
-    )
-    .unwrap();
+    let document =
+        fsl_analyze::analyze::long_run_document(
+            &system,
+            world.claim(name),
+            &item,
+            values,
+            vec![component],
+            limits(),
+            &Cancel::new(),
+            &crate::prob_world::item_exec(
+                &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+            ),
+        )
+        .unwrap();
     assert_eq!(
         document.optimization,
         fsl_replay::LongRunOptimization::Minimum
@@ -1719,26 +1724,29 @@ fn failing_witness(world: &World, name: &str) -> ProbabilisticCounterexample {
     };
     let mut values = vec![row(&up_key), row(&down_key)];
     values.sort_by(|a, b| a.state.cmp(&b.state));
-    let document = fsl_analyze::analyze::long_run_document(
-        &system,
-        world.claim(name),
-        &item,
-        values,
-        vec![fsl_replay::LongRunProbabilityComponent {
-            zero_weight: None,
-            value: zero.fixture_copy(),
-            gain: zero.fixture_copy(),
-            bias: vec![row(&down_key)],
-            policy: Some(vec![fsl_replay::LongRunPolicyRow {
-                state: down_key.clone(),
-                choice: fsl_replay::LongRunPolicyChoice::Deterministic(fail_at_down.clone()),
-            }]),
-        }],
-        limits(),
-        &Cancel::new(),
-        &crate::prob_world::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
-    )
-    .unwrap();
+    let document =
+        fsl_analyze::analyze::long_run_document(
+            &system,
+            world.claim(name),
+            &item,
+            values,
+            vec![fsl_replay::LongRunProbabilityComponent {
+                zero_weight: None,
+                value: zero.fixture_copy(),
+                gain: zero.fixture_copy(),
+                bias: vec![row(&down_key)],
+                policy: Some(vec![fsl_replay::LongRunPolicyRow {
+                    state: down_key.clone(),
+                    choice: fsl_replay::LongRunPolicyChoice::Deterministic(fail_at_down.clone()),
+                }]),
+            }],
+            limits(),
+            &Cancel::new(),
+            &crate::prob_world::item_exec(
+                &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+            ),
+        )
+        .unwrap();
     let subsystem =
         fsl_replay::subsystem_from_long_run(&document, limits(), &Cancel::new()).unwrap();
     let mut scheduler = vec![
@@ -1791,8 +1799,8 @@ fn a_fairness_set_accepts_a_deterministic_witness_only_when_every_bottom_compone
             &mut crate::route::TestRoot::new().exec(),
         )
         .unwrap();
-        let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("Weak"))
-            .unwrap();
+        let binding =
+            crate::prob_world::fixture_claim_binding(&system, world.claim("Weak")).unwrap();
         let raw = system
             .state_key(
                 &system
@@ -1824,8 +1832,7 @@ fn a_fairness_set_accepts_a_deterministic_witness_only_when_every_bottom_compone
         &mut crate::route::TestRoot::new().exec(),
     )
     .unwrap();
-    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("Weak"))
-        .unwrap();
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("Weak")).unwrap();
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
         let raw = system
             .state_key(

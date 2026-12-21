@@ -101,14 +101,9 @@ impl GenerateExecutor for Recorder {
                         .expect("fixture claim resolution completes"),
                 ),
                 Ok(route) => {
-                    let (_, _, parts) = match package.route_context_for(
-                        &route,
-                        index,
-                        &subject,
-                        read_limit,
-                        bounds,
-                        storage,
-                    ) {
+                    let (_, _, parts) = match package
+                        .route_context_for(&route, index, &subject, read_limit, bounds, storage)
+                    {
                         Ok(context) => context,
                         Err(error) => {
                             return Err(error
@@ -151,15 +146,13 @@ impl GenerateExecutor for Recorder {
                 kind: "proof-harness".to_owned(),
                 identity: "sq/harness".to_owned(),
                 bytes: b"harness".to_vec(),
-                source_map: vec![
-                    GenerateSourceMapEntry::whole_artifact(
-                        claim.occurrence(),
-                        b"harness".len(),
-                        context.bounds(),
-                        context.storage(),
-                    )
-                    .expect("the generated artifact records its exact occurrence"),
-                ],
+                source_map: vec![GenerateSourceMapEntry::whole_artifact(
+                    claim.occurrence(),
+                    b"harness".len(),
+                    context.bounds(),
+                    context.storage(),
+                )
+                .expect("the generated artifact records its exact occurrence")],
             }],
         }
     }
@@ -1114,11 +1107,9 @@ fn a_temporal_clause_name_and_a_claim_name_are_claims_and_select_no_function() {
         // `temporal_clause_names` row: a claim, no function.
         assert!(view.claim_name("Unused").is_some());
         assert!(view.value_function("Unused").is_none());
-        assert!(
-            package_value_claim(&view, "Unused", None, bounds, storage)
-                .expect("the temporal name lookup completes")
-                .is_none()
-        );
+        assert!(package_value_claim(&view, "Unused", None, bounds, storage)
+            .expect("the temporal name lookup completes")
+            .is_none());
         // A function is a function and no claim.
         assert!(view.claim_name("Small").is_none());
         assert!(view.value_function("Small").is_some());
@@ -1131,11 +1122,9 @@ fn a_temporal_clause_name_and_a_claim_name_are_claims_and_select_no_function() {
         let view = fsl_package::BarePackage::new(inputs.package());
         assert!(view.claim_name("Q1").is_some());
         assert!(view.value_function("Q1").is_none());
-        assert!(
-            package_value_claim(&view, "Q1", None, bounds, storage)
-                .expect("the postcondition name lookup completes")
-                .is_none()
-        );
+        assert!(package_value_claim(&view, "Q1", None, bounds, storage)
+            .expect("the postcondition name lookup completes")
+            .is_none());
     });
 }
 

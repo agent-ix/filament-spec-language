@@ -81,16 +81,19 @@ fn build_document(world: &World, edges: usize) -> Result<(), fsl_replay::Probabi
             .max_state_edge_visits,
     };
     let cancel = Cancel::new();
-    let objective = fsl_analyze::analyze::measure_objective(
-        &system,
-        claim,
-        fsl_replay::MeasurePayoffKind::Fraction,
-        wide,
-        &cancel,
-        &crate::prob_world::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
-        &mut 0,
-    )?
-    .objective;
+    let objective =
+        fsl_analyze::analyze::measure_objective(
+            &system,
+            claim,
+            fsl_replay::MeasurePayoffKind::Fraction,
+            wide,
+            &cancel,
+            &crate::prob_world::item_exec(
+                &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+            ),
+            &mut 0,
+        )?
+        .objective;
     let document = fsl_replay::assemble_measure_probability_document(
         item.clone(),
         fsl_replay::MeasurePayoffKind::Fraction,

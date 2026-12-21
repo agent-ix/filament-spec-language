@@ -7,7 +7,7 @@ use filament_exact::{Cancel, FieldValue, Value, ValueType};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::monitor::{
-    monitor, MonitorClause, MonitorLimits, MonitorOutcome, MonitorRefusal, MonitorRequest,
+    MonitorClause, MonitorLimits, MonitorOutcome, MonitorRefusal, MonitorRequest,
     MonitorTrace, MonitorVerdict,
 };
 use fsl_foundation::diagnostic::StageFailure;
@@ -21,13 +21,14 @@ use fsl_replay::spine::{
 };
 use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_replay_clause::spine::clause::{
-    render_clause_atom, run_package_temporal, PackageTemporalRequest, RenderedClauseAtom,
+    render_clause_atom, PackageTemporalRequest, RenderedClauseAtom,
 };
 use fsl_replay_spine::spine::{self, TimestampedWindow, TraceInput};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::ObservationLimits;
 use ix_trace_rs::trace;
 use serde_json::json;
+use crate::{monitor, run_package_temporal};
 
 use crate::counter::document;
 
@@ -587,7 +588,6 @@ fn timestamped_duration_aggregate_retains_its_actual_shortage_and_locus() {
         ledger: None,
         sources: &compiled.sources,
         authentication: None,
-        cancel: &Cancel::new(),
     });
     let ClauseDisposition::Temporal(TemporalVerdict::Undefined {
         at,

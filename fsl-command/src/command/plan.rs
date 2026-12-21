@@ -674,7 +674,9 @@ pub(super) fn plan_refusal(
             format!("domain {package}::{name} has no retained declaration: domain-declaration-not-retained"),
         ),
         PlanRefusal::PackageInput { package, failure } => {
-            super::analyze::package_input_refusal(*failure, &package, route_ctx)
+            super::analyze::package_input_refusal(*failure, &package, |stop| {
+                super::ctx_stop(route_ctx, stop)
+            })
         }
         PlanRefusal::InvalidMember { pointer, reason } => refuse(
             Code::InvalidRuntimeInput, &format!("/document{pointer}"), "invalid-value", reason,

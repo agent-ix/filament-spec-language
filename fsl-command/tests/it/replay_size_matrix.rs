@@ -119,7 +119,6 @@ fn package_bytes(
         source_bytes: 1 << 28,
         tokens: 2_000_000,
         nodes: 2_000_000,
-        work_units: 1 << 42,
         diagnostics: 100,
     };
     let limits = SpineLimits {
@@ -145,9 +144,15 @@ fn package_bytes(
     let parse_forms_ms = parse_started.elapsed().as_millis();
     let source_tokens = parsed.syntax().cst().tokens().len();
     let select_started = Instant::now();
-    let models = spine::select(&parsed, packages, limits.model, context.bounds(), context.storage())
-        .expect("the model inputs admit")
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        packages,
+        limits.model,
+        context.bounds(),
+        context.storage(),
+    )
+    .expect("the model inputs admit")
+    .into_value();
     let model_select_ms = select_started.elapsed().as_millis();
     let check_started = Instant::now();
     let checked = spine::check(
@@ -164,8 +169,8 @@ fn package_bytes(
     .expect("the replay source checks")
     .into_value();
     let check_ms = check_started.elapsed().as_millis();
-    let name = QualifiedName::new(vec![fixture_identifier("ready")])
-        .expect("qualified function name");
+    let name =
+        QualifiedName::new(vec![fixture_identifier("ready")]).expect("qualified function name");
     let site = fsl_replay::locate_in_checked(&checked, "qsl-3570", &name, &context.exec())
         .expect("the function site is located");
     let mut probe_stats = EmitterProbeStats::default();
@@ -205,8 +210,8 @@ fn request_wire(
     source_text: &str,
     site: &fsl_replay::FunctionSite,
 ) -> ReplayRequestWire {
-    let name = QualifiedName::new(vec![fixture_identifier("ready")])
-        .expect("qualified function name");
+    let name =
+        QualifiedName::new(vec![fixture_identifier("ready")]).expect("qualified function name");
     let documents = source_documents();
     let invocation = filament_semantic_value::value_path::InvocationDocumentRef {
         authority: "test".to_owned(),
@@ -246,7 +251,6 @@ fn request_wire(
             Setting::S1InputBytes,
             Setting::S1Tokens,
             Setting::S1Nodes,
-            Setting::S1WorkUnits,
             Setting::S3InputBytes,
             Setting::S3Nodes,
         ]
@@ -395,17 +399,12 @@ fn assert_command_replay(wire: ReplayRequestWire) {
         context.storage(),
     )
     .expect("the replay fixture's model documents admit");
+    let mut emission_limits = spine::PackageEmissionLimits::default();
+    if let Some(output_bytes) = wire.stage_limits.get(Setting::EmitOutputBytes.name()) {
+        emission_limits = emission_limits.with_output_bytes(*output_bytes);
+    }
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-            output_bytes: wire
-                .stage_limits
-                .get(Setting::EmitOutputBytes.name())
-                .copied()
-                .unwrap_or_else(|| {
-                    fsl_replay::spine::PackageEmissionLimits::default().output_bytes
-                }),
-        },
+        fsl_package_base::internal::output_admission_limits(&emission_limits.emit()),
     );
     let in_process = fsl_replay::replay(fsl_replay::ReplayJob::new(
         fsl_replay::decode_replay_request(

@@ -407,7 +407,6 @@ pub(super) fn refuse_request_clocks(route: RunRoute, clocks: &RequestClocks) -> 
 pub(super) fn admit(route: RunRoute, overrides: &RequestOverrides<'_>) -> Result<()> {
     // Every override member is named, so a new one is decided here.
     let RequestOverrides {
-        value_limits,
         clocks,
         output,
         limits,
@@ -419,16 +418,7 @@ pub(super) fn admit(route: RunRoute, overrides: &RequestOverrides<'_>) -> Result
     if clocks.is_some() && !reads.clocks {
         return Err(unapplied(route, "clocks"));
     }
-    let named = value_limits
-        .into_iter()
-        .flatten()
-        .map(|(name, _)| *name)
-        .chain(
-            limits
-                .into_iter()
-                .flatten()
-                .map(|(name, _)| *name),
-        );
+    let named = limits.into_iter().flatten().map(|(name, _)| *name);
     for name in named {
         if !reads.accepts(name) {
             return Err(unapplied(route, name.name()));
@@ -470,7 +460,6 @@ pub(super) fn analyze_limits(
     mut base: AnalyzeLimits,
     overrides: &RequestOverrides<'_>,
 ) -> AnalyzeLimits {
-    base.value = overrides.value_limits_over(base.value);
     for (setting, bound) in overrides.limits.into_iter().flatten() {
         base.subject.observation.set_bound(*setting, *bound);
         base.subject.normalization.set_bound(*setting, *bound);
@@ -512,7 +501,7 @@ pub(super) fn effective_limits(
     Ok(CallerLimits {
         spine: overrides.spine_limits(),
         observation: observation.or(request.observation).unwrap_or_default(),
-        value: overrides.value_limits_over(request.value_limits),
+        value: request.value_limits,
         ..CallerLimits::default()
     })
 }
@@ -531,10 +520,6 @@ pub(super) fn command_limits(
 ) -> Result<CommandLimits> {
     admit(route, overrides)?;
     for (setting, bound) in overrides.limits.into_iter().flatten() {
-        base.set(*setting, *bound)
-            .map_err(|_| unapplied(route, setting.name()))?;
-    }
-    for (setting, bound) in overrides.accounting.into_iter().flatten() {
         base.set(*setting, *bound)
             .map_err(|_| unapplied(route, setting.name()))?;
     }

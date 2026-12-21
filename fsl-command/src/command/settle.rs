@@ -427,11 +427,6 @@ pub(super) fn read_refusal_cause(
             Some(fsl_package::PackageAdmissionReaderFailure::Stopped(stop)) => {
                 super::ctx_stop(context, stop.clone())
             }
-            Some(fsl_package::PackageAdmissionReaderFailure::HostAllocationFailed(failure)) => {
-                RunCause::AnalyzeRefused(Box::new(
-                    fsl_analyze::analyze::AnalyzeRefusal::HostAllocationFailed(*failure),
-                ))
-            }
             _ => RunCause::AnalyzeRefused(Box::new(fsl_analyze::analyze::AnalyzeRefusal::Package(
                 typed,
             ))),

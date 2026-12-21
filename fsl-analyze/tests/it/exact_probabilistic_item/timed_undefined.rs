@@ -123,7 +123,9 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
                     claim,
                     limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
                 },
-                &crate::prob_world::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
+                &crate::prob_world::item_exec(
+                    &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+                ),
                 &Cancel::new(),
                 crate::prob_world::native_operations::NativeProbabilityOperations,
             );
@@ -148,7 +150,9 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
                     claim,
                     limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
                 },
-                &crate::prob_world::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
+                &crate::prob_world::item_exec(
+                    &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+                ),
                 &Cancel::new(),
                 crate::prob_world::native_operations::NativeProbabilityOperations,
             );
@@ -170,7 +174,9 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
                     claim,
                     limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
                 },
-                &crate::prob_world::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
+                &crate::prob_world::item_exec(
+                    &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+                ),
                 &Cancel::new(),
                 crate::prob_world::native_operations::NativeProbabilityOperations,
             );
@@ -818,20 +824,23 @@ fn timed_undefined_tied_chain_stops_at_its_first_undefined_hop() {
         "aa_drop deletes c, so the already-tied zz_keep hop is unavailable"
     );
     let limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
-    let product = fsl_analyze::exact_probabilistic::build_product(
-        fsl_analyze::exact_probabilistic::ProductRequest {
-            subject: fsl_eval::model_subject::ModelSubject {
-                simulation: world.request(),
-                proof_bounds: Vec::new(),
+    let product =
+        fsl_analyze::exact_probabilistic::build_product(
+            fsl_analyze::exact_probabilistic::ProductRequest {
+                subject: fsl_eval::model_subject::ModelSubject {
+                    simulation: world.request(),
+                    proof_bounds: Vec::new(),
+                },
+                claim,
+                limits,
             },
-            claim,
-            limits,
-        },
-        &crate::prob_world::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
-        &Cancel::new(),
-        crate::prob_world::native_operations::NativeProbabilityOperations,
-    )
-    .expect("the first undefined timed read is a product outcome");
+            &crate::prob_world::item_exec(
+                &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+            ),
+            &Cancel::new(),
+            crate::prob_world::native_operations::NativeProbabilityOperations,
+        )
+        .expect("the first undefined timed read is a product outcome");
     let fsl_analyze::exact_probabilistic::ProbBuild::Undefined(path) = product else {
         panic!("expected the undefined read at the first tied hop: {product:#?}");
     };
