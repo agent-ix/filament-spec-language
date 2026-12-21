@@ -116,8 +116,12 @@ fn evaluate_source(
         package_name: "fixture".to_owned(),
         path: "unit.native".to_owned(),
         bytes: source.into_bytes(),
-        packages: fsl_model_intake::package_input([MODEL.as_bytes()])
-            .expect("the fixture model package admits"),
+        packages: fsl_model_intake::package_input(
+            [MODEL.as_bytes()],
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("the fixture model package admits"),
         dependencies: DependencyInput::default(),
         clause: clause.to_owned(),
         observation,
@@ -132,15 +136,19 @@ fn evaluate_source(
 /// another integration test needs the `ParentOrder` violation document.
 pub(super) fn parent_order_violation_document(child_version: i64) -> fsl_replay::OutcomeDocument {
     use fsl_replay::spine::{run_clause, ClauseRunRequest, ClauseRunSource};
-    use fsl_replay_spine::spine::ClauseRunSelection;
     use fsl_replay::{OutcomeDocument, OutcomeStage};
+    use fsl_replay_spine::spine::ClauseRunSelection;
     use fsl_semantics::model::observation::{
         document_reference, ClauseSelection, ClauseSelectionInput, DocumentRef,
     };
 
     let source = unit();
-    let packages = fsl_model_intake::package_input([MODEL.as_bytes()])
-        .expect("the checked-in config-version model is valid");
+    let packages = fsl_model_intake::package_input(
+        [MODEL.as_bytes()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the checked-in config-version model is valid");
     let label = DocumentRef {
         authority: "t".to_owned(),
         identity: "ix://t/current".to_owned(),
@@ -302,8 +310,12 @@ fn a_snapshot_over_the_observation_byte_limit_is_incomplete() {
         package_name: "fixture".to_owned(),
         path: "unit.native".to_owned(),
         bytes: unit().into_bytes(),
-        packages: fsl_model_intake::package_input([MODEL.as_bytes()])
-            .expect("the fixture model package admits"),
+        packages: fsl_model_intake::package_input(
+            [MODEL.as_bytes()],
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("the fixture model package admits"),
         dependencies: DependencyInput::default(),
         clause: "ParentOrder".to_owned(),
         observation: current(&rows, "child"),

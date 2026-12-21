@@ -4,7 +4,8 @@ pub(crate) use fsl_replay_spine::spine::call_site::*;
 
 #[cfg(test)]
 mod tests {
-    use crate::test_support::fixture_identifier;
+    use crate::test_support::{fixture_bounds, fixture_identifier};
+    use super::CallSiteInputs;
     use filament_exact::ValueLimits;
     use fsl_foundation::SourceIdentity;
     use ix_trace_rs::trace;
@@ -45,10 +46,13 @@ mod tests {
             &fsl_cst::ParserContext::new(),
             SourceIdentity::new("a", "u"),
             crate::CallSiteUnit::new("fixture", "unit.native", bytes),
-            &fsl_semantics::model::intake::ModelPackageInput::new(),
-            &DependencyInput::default(),
-            &crate::RequestClocks::default(),
+            CallSiteInputs {
+                packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+                dependencies: &DependencyInput::default(),
+                clocks: &crate::RequestClocks::default(),
+            },
             &name(function),
+            &fsl_replay_spine::route::route_exec(fixture_bounds()),
         )
     }
 
@@ -62,20 +66,26 @@ mod tests {
             .call_site::<fsl_package::UseEmissionBudget, _>(
                 SourceIdentity::new("a", "u"),
                 crate::CallSiteUnit::new("fixture", "unit.native", bytes),
-                &fsl_semantics::model::intake::ModelPackageInput::new(),
-                &DependencyInput::default(),
-                &crate::RequestClocks::default(),
+                CallSiteInputs {
+                    packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+                    dependencies: &DependencyInput::default(),
+                    clocks: &crate::RequestClocks::default(),
+                },
                 &name("f"),
+                &fsl_replay_spine::route::route_exec(fixture_bounds()),
             )
             .expect("call-site context succeeds");
         let repeated = context
             .call_site::<fsl_package::UseEmissionBudget, _>(
                 SourceIdentity::new("a", "u"),
                 crate::CallSiteUnit::new("fixture", "unit.native", bytes),
-                &fsl_semantics::model::intake::ModelPackageInput::new(),
-                &DependencyInput::default(),
-                &crate::RequestClocks::default(),
+                CallSiteInputs {
+                    packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+                    dependencies: &DependencyInput::default(),
+                    clocks: &crate::RequestClocks::default(),
+                },
                 &name("f"),
+                &fsl_replay_spine::route::route_exec(fixture_bounds()),
             )
             .expect("reused call-site context succeeds");
 
@@ -125,7 +135,7 @@ mod tests {
             &DependencyInput::default(),
             crate::StageLimits::default(),
             crate::ReplayLimits::default(),
-        ))
+        ), &fsl_replay_spine::route::route_exec(fixture_bounds()))
         .expect("actual source package");
         ReplayRequestWire {
             certificate: None,
@@ -205,10 +215,13 @@ mod tests {
                 &fsl_cst::ParserContext::new(),
                 SourceIdentity::new("a", "u"),
                 crate::CallSiteUnit::new("fixture", "unit.native", UNIT.as_bytes()),
-                &fsl_semantics::model::intake::ModelPackageInput::new(),
-                &DependencyInput::default(),
-                &crate::RequestClocks::default(),
+                CallSiteInputs {
+                    packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+                    dependencies: &DependencyInput::default(),
+                    clocks: &crate::RequestClocks::default(),
+                },
                 &selection,
+                &fsl_replay_spine::route::route_exec(fixture_bounds()),
             )
             .expect_err("the selection names no function of the compiled package");
             assert_eq!(

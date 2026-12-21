@@ -64,10 +64,7 @@ fn hyper_settlement_refuses_conflicting_caps_before_identity_or_metadata() {
             _ => unreachable!(),
         }
         let mut owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: 0,
-                output_bytes: 0,
-            },
+            fsl_foundation::budget::OutputAdmissionLimits { projected_nodes: 0 },
         );
         let outcome = HyperSmtOutcome {
             product: Err(InternalFault::new("test", "identity-must-not-be-read")),
@@ -96,7 +93,7 @@ fn hyper_settlement_refuses_conflicting_caps_before_identity_or_metadata() {
 
 #[test]
 #[trace("FR-1051-AC-43", "FSpec-FR-331-AC-87")]
-fn hyper_smt_binding_keeps_the_outer_owners_prior_work_denial() {
+fn hyper_smt_binding_keeps_the_outer_owners_prior_node_denial() {
     let world = World::new(&["v"], false, &non_interference("", ""));
     let subjects = [world.subject()];
     let key = instance("v");
@@ -114,35 +111,32 @@ fn hyper_smt_binding_keeps_the_outer_owners_prior_work_denial() {
     let cancel = filament_exact::Cancel::new();
     let request = settlement_request(&world, "v", &[], &cancel);
     let mut owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 3,
-            output_bytes: 4096,
-        },
+        fsl_foundation::budget::OutputAdmissionLimits { projected_nodes: 3 },
     );
-    owner.admit_work(3).unwrap();
+    owner.admit_projected_nodes(3).unwrap();
     let outcome = HyperSmtOutcome {
         product: Ok(product),
         result: HyperSmtResult::Inductive { depth: 1 },
     };
-    let Err(HyperSettleRefusal::Settlement(error)) =
-        settle_hyper_smt(
-            &request,
-            &outcome,
-            None,
-            Default::default(),
-            &mut owner,
-            &mut ctx(),
-        )
-    else {
+    let Err(HyperSettleRefusal::Settlement(error)) = settle_hyper_smt(
+        &request,
+        &outcome,
+        None,
+        Default::default(),
+        &mut owner,
+        &mut ctx(),
+    ) else {
         panic!("the original output owner must refuse before a terminal record");
     };
     assert!(matches!(
         error.admission_failure(),
-        Some(fsl_foundation::budget::OutputAdmissionFailure::Work {
-            limit: 3,
-            consumed: 3,
-            requested: 1,
-        })
+        Some(
+            fsl_foundation::budget::OutputAdmissionFailure::ProjectedNodes {
+                limit: 3,
+                consumed: 3,
+                requested: 1,
+            }
+        )
     ));
 }
 
@@ -286,15 +280,15 @@ fn an_inductive_outcome_with_a_match_and_no_witness_is_vacuous() {
 #[test]
 fn an_outcome_for_another_product_is_refused() {
     let world = World::new(&["v", "w"], false, &non_interference("", ""));
-    let result = HyperSmtResult::Inductive { depth: 1 };
+    let result = || HyperSmtResult::Inductive { depth: 1 };
     assert!(matches!(
-        settle(&world, "v", "w", result.clone()).unwrap_err(),
+        settle(&world, "v", "w", result()).unwrap_err(),
         HyperSettleRefusal::ProductMismatch {
             member: ProductMember::Instance
         }
     ));
     assert!(matches!(
-        settle_with(&world, "v", None, result).unwrap_err(),
+        settle_with(&world, "v", None, result()).unwrap_err(),
         HyperSettleRefusal::ProductMismatch {
             member: ProductMember::Clause
         }
@@ -754,8 +748,11 @@ fn rejected_and_over_limit_match_witnesses_remain_vacuous() {
         traces: vec![reset_loop(&world, "a", 0), reset_loop(&world, "b", 0)],
         loop_entry: 0,
     };
-    let mut other_instance = witness.clone();
-    other_instance.instance = instance("w");
+    let other_instance = fsl_replay::MatchWitness {
+        instance: instance("w"),
+        traces: vec![reset_loop(&world, "a", 0), reset_loop(&world, "b", 0)],
+        loop_entry: 0,
+    };
     assert!(matches!(
         (settle_with_witness(&world, &other_instance).value()).native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::VacuousMatch)
@@ -767,7 +764,7 @@ fn rejected_and_over_limit_match_witnesses_remain_vacuous() {
             fsl_replay::ReplayLimits::default().with_input_bytes(0),
         )
         .value())
-            .native_value(),
+        .native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::VacuousMatch)
     ));
 }
