@@ -10,7 +10,6 @@ use fsl_replay_base::test_support::prelude::{fixture_integer_value, FixtureConte
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::sync::Arc;
 
 pub(super) fn call(
     checked: &fsl_replay::spine::CheckedUnit,
@@ -19,7 +18,7 @@ pub(super) fn call(
 ) -> Value {
     let evaluation = fsl_eval::simulation::test_route::with_ctx(|ctx| {
         checked.package().call(
-            &QualifiedName::unqualified(function).unwrap(),
+            &QualifiedName::unqualified(function, ctx.bounds(), ctx.builder()).unwrap(),
             arguments,
             &ObjectEnvironment::default(),
             ctx,
@@ -86,9 +85,11 @@ const COUNTER: &str = "function unpack using v(n: Int[0,100001]): Integer pure d
 fn recursive_evaluation_completes_with_the_expected_value() {
     std::thread::Builder::new().stack_size(512 * 1024).spawn(|| {
         let checked = check(COUNTER, &DependencyInput::default()).expect("decreasing recursion checks");
-        let function = QualifiedName::unqualified("unpack").unwrap();
         let objects = ObjectEnvironment::default();
-        let evaluation = fsl_eval::simulation::test_route::with_ctx(|ctx| checked.package().call(&function, vec![Value::Integer(fixture_integer_value(100_000))], &objects, ctx)).expect("public invocation admits");
+        let evaluation = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            let function = QualifiedName::unqualified("unpack", ctx.bounds(), ctx.builder()).unwrap();
+            checked.package().call(&function, vec![Value::Integer(fixture_integer_value(100_000))], &objects, ctx)
+        }).expect("public invocation admits");
         assert!(matches!(evaluation.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(ref n))) if *n == fixture_integer_value(100_007)), "{evaluation:?}");
     }).unwrap().join().unwrap();
 }
@@ -98,9 +99,11 @@ fn nested_value_type_copy_compare_hash_debug_and_drop_use_bounded_stack() {
     std::thread::Builder::new()
         .stack_size(512 * 1024)
         .spawn(|| {
+            let fixture = FixtureContext::new();
             let mut value_type = ValueType::Integer;
             for _ in 0..100_000 {
-                value_type = ValueType::Option(Arc::new(value_type));
+                value_type = ValueType::option(value_type, fixture.bounds(), fixture.storage())
+                    .expect("one more option type fits the fixture limits");
             }
             let mut depth = 0;
             let mut cursor = &value_type;
@@ -109,10 +112,10 @@ fn nested_value_type_copy_compare_hash_debug_and_drop_use_bounded_stack() {
                 cursor = inner;
             }
             assert!(matches!(cursor, ValueType::Integer));
-            let mut copied = ValueType::Integer;
-            for _ in 0..depth {
-                copied = ValueType::Option(Arc::new(copied));
-            }
+            assert_eq!(depth, 100_000);
+            let copied = value_type
+                .checked_copy(fixture.bounds(), fixture.storage())
+                .expect("the bounded copy preserves the option type");
             assert_eq!(value_type, copied);
             let mut left = DefaultHasher::new();
             let mut right = DefaultHasher::new();
@@ -137,7 +140,10 @@ fn recursively_built_record_values_compare_clone_and_drop_at_real_depth() {
         let source = "record Link { head: Int[0,9]; tail: Option<Link>; } function chain using v(n: Int[0,100000]): Option<Link> pure decreases(n) { if n = 0 then none else Some(Link { head: 7, tail: chain(n - 1) }) }";
         let checked = check(source,&DependencyInput::default()).expect("guarded recursive record type checks");
         let depth = 100_000_u64;
-        let evaluation = fsl_eval::simulation::test_route::with_ctx(|ctx| checked.package().call(&QualifiedName::unqualified("chain").unwrap(),vec![Value::Integer(fixture_integer_value(i128::from(depth)))],&ObjectEnvironment::default(),ctx)).expect("call admits");
+        let evaluation = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            let function = QualifiedName::unqualified("chain", ctx.bounds(), ctx.builder()).unwrap();
+            checked.package().call(&function, vec![Value::Integer(fixture_integer_value(i128::from(depth)))], &ObjectEnvironment::default(), ctx)
+        }).expect("call admits");
         let FamilyOutcome::Evaluated(Outcome::Completed(value)) = evaluation.outcome else {panic!("recursive construction must complete: {evaluation:?}")};
         let mut cursor = &value;
         let mut length = 0;
@@ -175,7 +181,7 @@ fn duration_wire_payloads_keep_exact_magnitudes_and_require_the_declared_unit() 
         let mut call = Call::new(
             "offset".into(),
             vec![],
-            limits(100_000),
+            fsl_replay_base::limits::default_value_limits(),
             SuppliedLimits::default(),
         );
         call.wire_arguments.push(WireArgument {parameter:"d".into(),selected_object:None,value:json!({

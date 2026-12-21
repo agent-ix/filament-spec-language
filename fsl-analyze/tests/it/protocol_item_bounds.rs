@@ -26,7 +26,7 @@ fn root() -> Value {
             .collect(),
     );
     json!({"observation": {"authority": "test", "identity": "protocol-claim"},
-        "subject": {"tag": "object", "universe": universe, "type": effective.to_string(), "object_identity": "flow-1"}})
+        "subject": {"tag": "object", "universe": universe.to_string(), "type": effective.to_string(), "object_identity": "flow-1"}})
 }
 
 fn subject() -> Value {

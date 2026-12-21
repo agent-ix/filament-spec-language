@@ -235,16 +235,17 @@ fn read_back(
         library.clone(),
         domain_packages,
         &mut admitted,
-        // The root lookup reads nodes and joins no native identity, so it asks
-        // for no native storage; every other I2 bound is the caller's.
-        read_limits.with_storage(0),
+        read_limits,
         &provision.closure,
+        exec.bounds(),
+        exec.builder(),
     )
     .map_err(|refusal| match refusal {
         fsl_package_read::ImportViewRefusal::Read { refusal, .. } => match *refusal {
             StageFailure::Limit(limit) | StageFailure::LimitWithPayload(limit, _) => {
                 ClauseRootRefusal::Limit(limit)
             }
+            StageFailure::Cancelled(cause) => ClauseRootRefusal::Cancelled(cause),
             StageFailure::Stopped(stop) => ClauseRootRefusal::Stopped(stop),
             other => ClauseRootRefusal::Package(format!("{other:?}")),
         },

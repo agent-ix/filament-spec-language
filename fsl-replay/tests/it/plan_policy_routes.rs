@@ -257,41 +257,40 @@ fn check_event_window_routes(
         .expect("the emitted Reach row")
         .declaration;
 
-    let mut certificate = two_entry_transport(system, initial);
-    certificate.config.min_length = 1;
-    assert_eq!(
-        certificate.entries.len(),
-        2,
-        "the real first inc has one native post"
-    );
-    let last = &certificate.entries[1].state;
-    assert_eq!(
-        system
-            .actions(last, &mut ctx)
-            .unwrap()
-            .unwrap()
-            .is_empty(),
-        terminal,
-        "the last state is terminal only in the first case",
-    );
-    let mut prefix = Vec::new();
-    let mut traces = Vec::new();
-    let mut trace_ids = Vec::new();
-    for entry in &mut certificate.entries {
-        prefix.push(entry.state.clone());
-        let monitor = fsl_eval::automaton::retain_policy_trace(
-            system,
-            0,
-            prefix.clone(),
-            Vec::new(),
-            &mut traces,
-            &mut trace_ids,
-            &ctx,
-        )
-        .expect("retain the native prefix state keys used by the monitor transport");
-        entry.monitors = vec![monitor.clone()];
-        entry.key.monitors = vec![monitor];
-    }
+    let certificate = |ctx: &mut fsl_eval::context::EvalContext<'_>| {
+        let mut certificate = two_entry_transport(system, initial.clone());
+        certificate.config.min_length = 1;
+        assert_eq!(
+            certificate.entries.len(),
+            2,
+            "the real first inc has one native post"
+        );
+        let last = &certificate.entries[1].state;
+        assert_eq!(
+            system.actions(last, ctx).unwrap().unwrap().is_empty(),
+            terminal,
+            "the last state is terminal only in the first case",
+        );
+        let mut prefix = Vec::new();
+        let mut traces = Vec::new();
+        let mut trace_ids = Vec::new();
+        for entry in &mut certificate.entries {
+            prefix.push(entry.state.clone());
+            let monitor = fsl_eval::automaton::retain_policy_trace(
+                system,
+                0,
+                prefix.clone(),
+                Vec::new(),
+                &mut traces,
+                &mut trace_ids,
+                ctx,
+            )
+            .expect("retain the native prefix state keys used by the monitor transport");
+            entry.monitors = vec![monitor.clone()];
+            entry.key.monitors = vec![monitor];
+        }
+        certificate
+    };
 
     for &(name, ref expected) in cases {
         let policy = policy_nodes
@@ -313,7 +312,11 @@ fn check_event_window_routes(
         let key = package_owner
             .prepare_node_key(&bare, &row.declaration, &bounds, &storage)
             .expect("the exact emitted policy declaration");
-        let occurrence = OccurrenceKey::new(key, Origin::new(Role::new("claim"), row.occurrence));
+        let role = Role::construct("claim".to_owned(), &bounds, &storage)
+            .expect("the claim role admits");
+        let origin = Origin::construct(role, row.occurrence, &bounds, &storage)
+            .expect("the original claim occurrence admits");
+        let occurrence = OccurrenceKey::new(key, origin);
         let package_policies = [(&row.declaration, occurrence)];
         let package_selection = PlanCertificateSelection::Package {
             package: &bare,
@@ -328,7 +331,7 @@ fn check_event_window_routes(
                 PlanCertificateCheckRequest {
                     subject,
                     selection,
-                    transport: certificate.clone(),
+                    transport: certificate(&mut ctx),
                     budget: Budget::from_settings(&IntakeLimits::default(), &cancel),
                     plan_value: None,
                 },
