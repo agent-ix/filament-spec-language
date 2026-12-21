@@ -1091,7 +1091,9 @@ pub(crate) fn collection_value(
     values: Vec<Value>,
 ) -> Value {
     let fixture = FixtureContext::new();
-    fsl_eval::value::stop::into_stop(filament_exact::form_collection(
+    // The fixture members already have their declared model types, including
+    // nominal subtypes of the collection's reference type.
+    fsl_eval::value::stop::into_stop(filament_exact::form(
         declared,
         values,
         fixture.bounds(),
