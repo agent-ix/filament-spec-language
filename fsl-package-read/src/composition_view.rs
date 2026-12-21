@@ -512,7 +512,7 @@ impl<'p> CompositionView<'p> {
         if !authentic {
             return Err(CompositionViewRefusal::UnknownTarget);
         }
-        let reference = self.resolve_reference(&supply.context, &mut work)?;
+        let reference = self.resolve_reference(&supply.context, work)?;
         let mut owners = Vec::new();
         for dependency in self.package.direct_dependencies() {
             work.visit()?;
