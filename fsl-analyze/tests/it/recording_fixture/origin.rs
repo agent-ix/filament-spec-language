@@ -305,7 +305,7 @@ pub(crate) fn with_fixture_routes_and_unbound_subject_for(
     let source_root = crate::route::TestRoot::with_cancel(&source_cancel);
     let mut source_exec = source_root.exec();
     let source_model = ModelSystem::new(source.model.simulation.clone(), &mut source_exec)
-    .expect("source model");
+        .expect("source model");
     let source_system = ProtocolSystem::new(source_model, &source, Sc, &mut source_exec)
         .expect("source protocol")
         .with_identity_limits(source_budget.1);
@@ -378,7 +378,7 @@ pub(crate) fn with_fixture_routes_and_unbound_subject_for(
     let package_root = crate::route::TestRoot::with_cancel(&package_cancel);
     let mut package_exec = package_root.exec();
     let package_model = ModelSystem::new(package.model.simulation.clone(), &mut package_exec)
-    .expect("package model");
+        .expect("package model");
     let package_system = ProtocolSystem::new_package(package_model, &package, Sc, &mut package_exec)
         .expect("package protocol")
         .with_identity_limits(package_budget.1);

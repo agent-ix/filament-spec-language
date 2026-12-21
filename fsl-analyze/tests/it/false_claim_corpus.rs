@@ -8,7 +8,8 @@
 
 use fsl_analyze::analyze::claim_identity;
 use fsl_replay_base::test_support::{
-    fixture_bounds, fixture_key, fixture_object_reference, fixture_rational, fixture_storage,
+    fixture_bounds, fixture_integer_value, fixture_key, fixture_object_reference, fixture_rational,
+    fixture_storage,
 };
 use ix_trace_rs::trace;
 
@@ -45,13 +46,13 @@ fn reference_interprets_a_checked_postcondition_over_pre_and_current_states() {
     let before = fsl_definitional_reference::ReferenceFiniteState::new([(
         "c".to_owned(),
         "v".to_owned(),
-        Value::Integer(Integer::from(0_i64)),
+        Value::Integer(fixture_integer_value(i128::from(0_i64))),
     )])
     .expect("the pre-state has one value per field");
     let after = fsl_definitional_reference::ReferenceFiniteState::new([(
         "c".to_owned(),
         "v".to_owned(),
-        Value::Integer(Integer::from(1_i64)),
+        Value::Integer(fixture_integer_value(i128::from(1_i64))),
     )])
     .expect("the current state has one value per field");
 

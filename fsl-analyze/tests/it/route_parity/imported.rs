@@ -121,10 +121,17 @@ fn check_system(
     receiver: &ObjectReference,
     expected: Expected,
 ) {
-    let initial = system.try_initial().expect("initial domain");
+    let mut exec = crate::route::TestRoot::new().exec();
+    let initial = system
+        .try_initial(&mut exec)
+        .expect("initial domain");
     assert_eq!(initial.len(), 1);
     let start = &initial[0];
-    let (expansion, failures) = observe(|| system.successors(start).expect("engine expands"));
+    let (expansion, failures) = observe(|| {
+        system
+            .successors(start, &mut exec)
+            .expect("engine expands")
+    });
     check_member(route, &failures, expected);
     if matches!(expected, Expected::Advances) {
         assert_eq!(expansion.successors.len(), 1, "{route}");
@@ -153,7 +160,11 @@ fn check_system(
         post: &post,
         result: None,
     };
-    let (judged, failures) = observe(|| system.judge_application(&application).expect("judge inc"));
+    let (judged, failures) = observe(|| {
+        system
+            .judge_application(&application, &mut exec)
+            .expect("judge inc")
+    });
     check_member(route, &failures, expected);
     assert_eq!(judged.len(), 1, "{route}");
     match (&judged[0].judgement, expected) {

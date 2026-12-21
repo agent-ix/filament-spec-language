@@ -2026,9 +2026,9 @@ mod tests {
         let root = crate::exec_fixture::Root::new();
         let ctx = root.ctx();
         let mut zone = Zone::universe(2, &ctx).expect("fixture zone fits its context");
-        zone.constrain(0, 1, &Integer::from(-low), false, &ctx)
+        zone.constrain(0, 1, &fixture_integer_value(i128::from(-low)), false, &ctx)
             .expect("lower");
-        zone.constrain(1, 0, &Integer::from(high), false, &ctx)
+        zone.constrain(1, 0, &fixture_integer_value(i128::from(high)), false, &ctx)
             .expect("upper");
         zone
     }
@@ -2078,7 +2078,7 @@ mod tests {
     fn a_zone_outside_the_subtraction_range_is_not_within_it() {
         let root = crate::exec_fixture::Root::new();
         let ctx = root.ctx();
-        let (amount, ceiling) = (Integer::from(2_i64), Integer::from(5_i64));
+        let (amount, ceiling) = (fixture_integer_value(2), fixture_integer_value(5));
         assert!(within_range(&between(2, 5), 1, &amount, &ceiling, &ctx).unwrap());
         assert!(within_range(&between(3, 4), 1, &amount, &ceiling, &ctx).unwrap());
         assert!(!within_range(&between(1, 4), 1, &amount, &ceiling, &ctx).unwrap());

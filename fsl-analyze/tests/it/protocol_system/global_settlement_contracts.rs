@@ -99,6 +99,7 @@ fn pending_finish_is_checked_for_all_four_holding_candidates_on_source_and_packa
                 };
                 let certificate = fsl_analyze::model_check::protocol_certificate_request(
                     crate::package_protocol_forms::copied_subject(route),
+                    &crate::route::TestRoot::with_cancel(&cancel).exec(),
                     &[],
                     ModelCheckItem::DeadlockFreedom,
                     None,
@@ -106,6 +107,7 @@ fn pending_finish_is_checked_for_all_four_holding_candidates_on_source_and_packa
                     None,
                     None,
                 )
+                .expect("certificate request stays within route bounds")
                 .expect("the same checked protocol owner");
                 let (_, claim) = protocol_anchor(&case.checked, "P");
                 let limits = ModelCheckLimits::default();
@@ -180,6 +182,7 @@ fn global_pending_join_keeps_original_stops_and_first_native_denials() {
     let case = pending_case();
     let certificate = fsl_analyze::model_check::protocol_certificate_request(
         case.subject("P"),
+        &crate::route::TestRoot::new().exec(),
         &[],
         ModelCheckItem::DeadlockFreedom,
         None,
@@ -187,6 +190,7 @@ fn global_pending_join_keeps_original_stops_and_first_native_denials() {
         None,
         None,
     )
+    .expect("certificate request stays within route bounds")
     .expect("the original checked protocol");
     let (_, claim) = protocol_anchor(&case.checked, "P");
     let cancel = Cancel::new();
@@ -308,6 +312,7 @@ fn global_pending_join_keeps_original_stops_and_first_native_denials() {
     assert_eq!(denied_owner.output_bytes(), 0);
     let mut expansion_certificate = fsl_analyze::model_check::protocol_certificate_request(
         case.subject("P"),
+        &crate::route::TestRoot::with_cancel(&cancel).exec(),
         &[],
         ModelCheckItem::DeadlockFreedom,
         None,
@@ -315,6 +320,7 @@ fn global_pending_join_keeps_original_stops_and_first_native_denials() {
         None,
         None,
     )
+    .expect("certificate request stays within route bounds")
     .expect("the same protocol with its native candidate ceiling");
     expansion_certificate
         .subject
@@ -402,6 +408,7 @@ fn complete_absence_keeps_each_holding_candidates_ordinary_policy_on_both_routes
                 };
                 let certificate = fsl_analyze::model_check::protocol_certificate_request(
                     crate::package_protocol_forms::copied_subject(route),
+                    &crate::route::TestRoot::with_cancel(&cancel).exec(),
                     &[],
                     ModelCheckItem::DeadlockFreedom,
                     None,
@@ -409,6 +416,7 @@ fn complete_absence_keeps_each_holding_candidates_ordinary_policy_on_both_routes
                     None,
                     None,
                 )
+                .expect("certificate request stays within route bounds")
                 .expect("the same checked protocol owner");
                 let (_, claim) = protocol_anchor(&case.checked, "P");
                 let limits = ModelCheckLimits::default();

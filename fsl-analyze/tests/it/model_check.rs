@@ -1939,7 +1939,8 @@ fn a_proof_bound_does_not_make_an_unranged_parameter_finite() {
         fixture_integer_value(3),
         fixture_bounds(),
         fixture_storage(),
-    ).expect("a range");
+    )
+    .expect("a range");
     let proof = ProofBound::new(roots[0].0.clone(), Some(DomainKind::Integer), range)
         .expect("an integer range pairs with an integer domain");
     let bounded = run_with(&world, universe(&["c"]), vec![proof], UNLIMITED)

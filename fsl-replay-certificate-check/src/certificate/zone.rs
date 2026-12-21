@@ -2246,6 +2246,7 @@ mod funded_bound_tests {
     use fsl_eval::simulation::model::ModelKeyError;
     use fsl_foundation::stop_record::StopCause;
     use fsl_replay_base::test_support::prelude::*;
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
 
     fn stopped_by(error: &ModelKeyError, cause: StopCause) -> bool {
@@ -2279,7 +2280,7 @@ mod funded_bound_tests {
         assert_eq!(signed.bound(0, 2, &exec).unwrap(), None);
         assert_eq!(
             signed.bound(0, 3, &exec).unwrap(),
-            Some((Integer::from(0_u64), false))
+            Some((fixture_integer_value(0), false))
         );
         signed
             .constrain(1, 0, &fixture_integer_value(-1000), false, &exec)

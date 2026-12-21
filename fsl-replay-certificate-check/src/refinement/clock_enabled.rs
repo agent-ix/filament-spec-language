@@ -645,24 +645,20 @@ fn read_loop(
 mod tests {
     use super::*;
     use crate::certificate::exact_ops::RouteParts;
-    use filament_exact::{Bounds, Cancel, IntegerArithmetic, StorageBudget, StorageClass};
+    use fsl_replay_base::test_support::prelude::FixtureContext;
+    use filament_exact::IntegerArithmetic;
     use ix_trace_rs::trace;
 
-    /// Test bounds with the crate's fixture limits.
-    fn bounds() -> Bounds {
-        Bounds::new(crate::exec_fixture::LIMITS, Cancel::new())
-    }
-
-    fn route(bounds: &Bounds) -> RouteParts<'_> {
+    fn route(fixture: &FixtureContext) -> RouteParts<'_> {
         RouteParts {
-            bounds,
-            storage: StorageBudget::new(StorageClass::Builder, crate::exec_fixture::RETAINED_BYTES),
+            bounds: fixture.bounds(),
+            storage: fixture.storage(),
         }
     }
 
     fn rational(numerator: i64, denominator: i64) -> Rational {
-        let bounds = bounds();
-        let route = route(&bounds);
+        let fixture = FixtureContext::new();
+        let route = route(&fixture);
         let count = |value: i64| {
             (0..value.unsigned_abs()).fold(Integer::zero(), |sum, _| {
                 let step = if value >= 0 {
@@ -694,8 +690,8 @@ mod tests {
         values: &[Value],
         span: Option<&Rational>,
     ) -> Vec<Rational> {
-        let bounds = bounds();
-        let route = route(&bounds);
+        let fixture = FixtureContext::new();
+        let route = route(&fixture);
         match instants_of(parts.iter().flatten(), values, span, &route) {
             Ok(instants) => instants,
             Err(_) => panic!("the instants of a small delay"),
@@ -707,8 +703,8 @@ mod tests {
         values: &[Value],
         instants: &'i [Rational],
     ) -> Vec<&'i Rational> {
-        let bounds = bounds();
-        let route = route(&bounds);
+        let fixture = FixtureContext::new();
+        let route = route(&fixture);
         instants
             .iter()
             .filter(|instant| part_holds(parts, values, instant, &route).expect("holds"))
@@ -721,8 +717,8 @@ mod tests {
     #[trace("TC-2536")]
     #[test]
     fn an_unreset_clock_holds_each_lower_bound_and_fails_each_upper_bound() {
-        let bounds = bounds();
-        let route = route(&bounds);
+        let fixture = FixtureContext::new();
+        let route = route(&fixture);
         let after = whole(5);
         let bound = whole(2);
         for (op, expected) in [
@@ -744,8 +740,8 @@ mod tests {
     #[trace("TC-2536")]
     #[test]
     fn a_finite_clock_compares_by_its_value_after_the_delay() {
-        let bounds = bounds();
-        let route = route(&bounds);
+        let fixture = FixtureContext::new();
+        let route = route(&fixture);
         let value = whole(1);
         let at = |op, after, bound| {
             holds(op, Some(&value), &whole(after), &whole(bound), &route).expect("holds")
@@ -804,8 +800,8 @@ mod tests {
     #[trace("TC-2536")]
     #[test]
     fn a_carry_from_an_unreset_clock_stays_past_every_constant() {
-        let bounds = bounds();
-        let route = route(&bounds);
+        let fixture = FixtureContext::new();
+        let route = route(&fixture);
         let moved = ClockMove {
             carries: vec![(1, 0)],
             resets: Vec::new(),
@@ -828,8 +824,8 @@ mod tests {
     #[trace("TC-2536")]
     #[test]
     fn a_valuation_that_does_not_settle_in_the_passes_is_none() {
-        let bounds = bounds();
-        let route = route(&bounds);
+        let fixture = FixtureContext::new();
+        let route = route(&fixture);
         let reset = ClockMove {
             carries: Vec::new(),
             resets: vec![(0, whole(0))],

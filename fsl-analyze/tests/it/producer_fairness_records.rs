@@ -204,7 +204,12 @@ fn elapsed_document(
     claim: fsl_replay::ClaimRef<'_>,
     form: fsl_replay::TimedProbabilityForm,
 ) -> fsl_replay::ProbabilityCertificateDocument {
-    let timed = fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject().alias)
+    let exec = crate::route::TestRoot::new().exec();
+    let timed = fsl_eval::simulation::model::TimedSystem::new(
+        system,
+        &claim.subject().alias,
+        &exec,
+    )
         .unwrap_or_else(|_| panic!("a timed subject"));
     fsl_replay::ProbabilityCertificateDocument {
         cyclic_dtmc: false,

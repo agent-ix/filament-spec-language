@@ -872,24 +872,24 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
     let owner = PayloadOwner {
         system,
         original,
-        exec: &*exec,
         locus,
     };
     let mut before_prefix = |assessment: &super::recording::RecordingAssessment,
                              admitted: &super::recording::AdmittedRecording,
                              _deciding: Option<&filament_exact::NodeKey>,
-                             check: &mut dyn FnMut() -> bool| {
+                             context: &mut EvalContext<'_>,
+                             check: &mut dyn FnMut(&mut EvalContext<'_>) -> bool| {
         let funds: &mut dyn PublicationFunds = &mut funds;
         let raw = recording_output_funded(
-            assessment, identity, system, original, owner.exec, funds, locus,
+            assessment, identity, system, original, context, funds, locus,
         )?;
-        if prepared.is_none() && assessment.global().label == "refuted" && !check() {
+        if prepared.is_none() && assessment.global().label == "refuted" && !check(context) {
             return Ok(raw);
         }
         let prepare_publication = (|| {
             if prepared.is_none() && assessment.global().label == "refuted" {
                 prepared_counterexample =
-                    Some(prepare_recording_counterexample(assessment, &owner, funds)?);
+                    Some(prepare_recording_counterexample(assessment, &owner, context, funds)?);
             }
 
             let global = fsl_replay::ConformanceGlobalOutput {
@@ -923,7 +923,7 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
                     (None, None)
                 };
 
-            let payload = recording_payload::raw_payload_funded(&raw, &owner, funds)?;
+            let payload = recording_payload::raw_payload_funded(&raw, &owner, context, funds)?;
             let publication = fsl_replay::outcome::SharedRecordingOutput::try_new(raw.clone())
                 .ok_or_else(|| {
                     super::recording::RecordingRefusal::fault(
@@ -943,7 +943,7 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
                     )?;
                     let key = recording_output_text("prefixes", funds)?;
                     funds.reserve(4 * std::mem::size_of::<(String, serde_json::Value)>())?;
-                    let last_payload = recording_payload::raw_payload_funded(&raw, &owner, funds)?;
+                    let last_payload = recording_payload::raw_payload_funded(&raw, &owner, context, funds)?;
                     let last_metadata = fsl_replay::outcome::RecordingDiagnosticStorage::prepare(
                         system,
                         original,
@@ -1088,6 +1088,7 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
             &global,
             summaries,
             &owner,
+            exec,
             &mut funds,
         ) {
             // Keep the actual Complete engine assessment/terminal. This is a
@@ -1146,6 +1147,7 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
             counterexample_wire,
             counterexample,
             &owner,
+            exec,
             funds.into_lease(),
         );
     }
@@ -1252,7 +1254,8 @@ fn recording_incremental_native_report<M: fsl_eval::simulation::protocol::Memory
     counterexample_owner: Option<RecordingCounterexampleOwner>,
     counterexample_wire: Option<(serde_json::Value, fsl_foundation::BackendId)>,
     counterexample: Option<Box<serde_json::Value>>,
-    owner: &PayloadOwner<'_, '_, '_, M>,
+    owner: &PayloadOwner<'_, '_, M>,
+    exec: &EvalContext<'_>,
     storage: Option<filament_exact::StorageLease>,
 ) -> crate::analyze::EngineReport {
     // None is the original controller's actual retained preparation refusal.
@@ -1318,7 +1321,7 @@ fn recording_incremental_native_report<M: fsl_eval::simulation::protocol::Memory
                             owned_raw,
                             owner.system,
                             owner.original,
-                            owner.exec,
+                            exec,
                             owner.locus,
                         )
                         .map_err(super::recording::RecordingRefusal::native_prefix_failure)?;
@@ -1357,7 +1360,7 @@ fn recording_incremental_native_report<M: fsl_eval::simulation::protocol::Memory
                             last_payload,
                             owner.system,
                             owner.original,
-                            owner.exec,
+                            exec,
                             owner.locus,
                         )
                         .map_err(super::recording::RecordingRefusal::native_prefix_failure)?;
@@ -1421,7 +1424,8 @@ type PreparedRecordingCounterexample = (
 )]
 fn prepare_recording_counterexample<M: fsl_eval::simulation::protocol::MemoryModel>(
     assessment: &super::recording::RecordingAssessment,
-    owner: &PayloadOwner<'_, '_, '_, M>,
+    owner: &PayloadOwner<'_, '_, M>,
+    exec: &EvalContext<'_>,
     funds: &mut dyn PublicationFunds,
 ) -> Result<PreparedRecordingCounterexample, super::recording::RecordingRefusal> {
     use base64::Engine as _;
@@ -1437,7 +1441,7 @@ fn prepare_recording_counterexample<M: fsl_eval::simulation::protocol::MemoryMod
     let position = counterexample_owner.1;
     let record = &counterexample_owner.3;
     let witness = record
-        .recording_wire_funded(owner.system, owner.original, owner.exec, owner.locus)
+        .recording_wire_funded(owner.system, owner.original, exec, owner.locus)
         .map_err(super::recording::RecordingRefusal::native_prefix_failure)?;
     let encoded_length = base64::encoded_len(bytes.len(), true).ok_or_else(|| {
         super::recording::RecordingRefusal::native_prefix_failure(
@@ -1464,14 +1468,14 @@ fn prepare_recording_counterexample<M: fsl_eval::simulation::protocol::MemoryMod
     member("kind", kind, funds)?;
     member("recording", Value::String(encoded), funds)?;
     if let Some(position) = position {
-        let position = owner.project(&position)?;
+        let position = owner.project(exec, &position)?;
         member("trace_position", position, funds)?;
     }
     member("separating_witness", witness, funds)?;
     let wire = Value::Object(body);
     // Existing AnalyzeRecord stores the native counterexample and its wire in
     // distinct owners. Pay the actual second owned copy before any prefix read.
-    let second_wire = owner.clone_json(&wire)?;
+    let second_wire = owner.clone_json(exec, &wire)?;
     funds.reserve(std::mem::size_of::<serde_json::Value>())?;
     let backend =
         fsl_foundation::BackendId::new(recording_output_text(super::manifest::BACKEND_ID, funds)?);
@@ -2956,16 +2960,23 @@ fn every_behavior_result(
         max_live_instances: form.max_live_instances,
         limits: form.limits,
     };
-    let Some(certificate) = crate::model_check::protocol_certificate_request(
+    let certificate = match crate::model_check::protocol_certificate_request(
         certificate_subject,
+        exec,
         &[],
         item,
         form.max_store_buffer,
         form.max_messages,
         form.max_live_instances,
         None,
-    ) else {
-        return Ok(internal_fault());
+    ) {
+        Ok(Some(certificate)) => certificate,
+        Ok(None) => return Ok(internal_fault()),
+        Err(stop) => {
+            return Ok(crate::analyze::EngineReport::Refused(
+                crate::analyze::items::kernel_stop_refusal(stop),
+            ));
+        }
     };
     crate::analyze::accounting::update(accounting, |record| {
         record.set_limit(
@@ -3419,13 +3430,14 @@ impl CatalogCoded for ConformanceReplayRefusal {
 pub fn replay_counterexample(
     selection: ConformanceReplaySelection<'_, '_, '_, '_>,
     counterexample: &ConformanceCounterexample,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ConformanceReplay, ConformanceReplayRefusal> {
     match (selection, counterexample) {
         (
             ConformanceReplaySelection::Protocol(request),
             ConformanceCounterexample::Protocol(payload),
         ) => {
-            let result = fsl_replay::replay_global_conformance(request, payload)
+            let result = fsl_replay::replay_global_conformance(request, payload, ctx)
                 .map_err(ConformanceReplayRefusal::checker)?;
             match result.settlement() {
                 fsl_replay::ModelTraceObservation::Reproduced { .. } => {

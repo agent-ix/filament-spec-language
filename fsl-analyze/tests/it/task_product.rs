@@ -137,7 +137,8 @@ fn world_with_hi_mode_switch_order(
 fn fixed_work_release_completes_or_emits_a_deadline_miss() {
     let world = world_with_task(1, 2);
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
     let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
     let stopped = check_task_product(&product, TaskProductSearchLimits { max_work: 1 })
         .expect("task-product search is admitted");
@@ -198,7 +199,8 @@ fn fixed_work_release_completes_or_emits_a_deadline_miss() {
 
     let world = world_with_task(2, 1);
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
     let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
     let searched = check_task_product(&product, TaskProductSearchLimits { max_work: 4096 })
         .expect("bounded task-product exploration is admitted");
@@ -313,7 +315,8 @@ fn fixed_work_release_completes_or_emits_a_deadline_miss() {
 fn task_product_search_preserves_cancellation() {
     let world = world_with_task(1, 2);
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
     let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
     let cancel = filament_exact::Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Deadline);
@@ -352,7 +355,8 @@ fn coincident_deadline_misses_are_chosen_by_task_name_not_release_order() {
     );
     let world = world(&document, crate::zone_search::TIMED, &body);
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
     let product = TaskProductSystem::new(timed, "OnceClaim").expect("checked task product");
     let initial = product
         .initial()
@@ -415,7 +419,8 @@ fn coincident_deadline_misses_are_chosen_by_task_name_not_release_order() {
 fn task_product_replay_rejects_a_tampered_miss_identity() {
     let world = world_with_task(2, 1);
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
     let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
     let initial = product
         .initial()
@@ -505,7 +510,8 @@ fn task_product_replay_rejects_a_tampered_miss_identity() {
 fn one_source_step_can_activate_multiple_bound_tasks() {
     let world = world_with_two_releases();
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
     let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
     let initial = product
         .initial()
@@ -590,7 +596,8 @@ fn periodic_overload_keeps_queue_overflow_as_an_open_frontier() {
         );
         let world = world(&model_document, crate::zone_search::TIMED, &declarations);
         let model = world.system();
-        let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+        let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+            .expect("dense timed model");
         let product = TaskProductSystem::new(timed, "OverloadFp").expect("checked task product");
         let outcome = check_task_product(&product, TaskProductSearchLimits { max_work: 10_000 })
             .expect("bounded task search is admitted");
@@ -645,7 +652,8 @@ fn periodic_overload_keeps_queue_overflow_as_an_open_frontier() {
 fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
     let world = world_with_task(2, 1);
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
     let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
     let outcome = check_task_product(&product, TaskProductSearchLimits { max_work: 4096 })
         .expect("task-product search is admitted");
@@ -858,7 +866,8 @@ fn terminal_stutter_replay_advances_once_from_a_quiescent_product_terminal() {
     );
     let world = world(&document, crate::zone_search::TIMED, &body);
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
     let product = TaskProductSystem::new(timed, "OnceClaim").expect("checked task product");
     let initial = product
         .initial()
@@ -941,7 +950,8 @@ fn terminal_stutter_replay_advances_once_from_a_quiescent_product_terminal() {
 fn mode_switch_emits_and_replays_the_live_hi_budget_change() {
     let world = world_with_hi_mode_switch("reply");
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
     let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
     let initial = product
         .initial()
@@ -1085,7 +1095,8 @@ fn mode_switch_emits_and_replays_the_live_hi_budget_change() {
 fn budget_changes_keep_task_order_when_release_declarations_reverse() {
     let world = world_with_hi_mode_switch_order(Some("reply"), true);
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
     let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
     let initial = product
         .initial()
@@ -1145,7 +1156,8 @@ fn budget_changes_keep_task_order_when_release_declarations_reverse() {
 fn hi_activation_on_mode_entry_starts_in_hi_phase() {
     let world = world_with_hi_mode_switch("send");
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
     let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
     let initial = product
         .initial()
@@ -1189,7 +1201,8 @@ fn hi_activation_on_mode_entry_starts_in_hi_phase() {
 fn no_mode_declaration_never_emits_budget_changes() {
     let world = world_with_hi_mode_switch_order(None, false);
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
     let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
     assert!(product.plan().mode_switches.is_empty());
     let initial = product
@@ -1236,7 +1249,8 @@ fn no_mode_declaration_never_emits_budget_changes() {
 fn task_product_lowering_preserves_each_period_and_deadline() {
     let world = world_with_two_releases();
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
     let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
 
     let rows = fsl_replay::task_queue_bounds_from_evaluator_task_set(product.plan().task_set)
@@ -1260,7 +1274,8 @@ fn task_product_lowering_preserves_each_period_and_deadline() {
 fn task_product_key_quotients_source_clocks_above_checked_bounds() {
     let world = world_with_task(1, 2);
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
     let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
     let initial = product
         .initial()
@@ -1361,7 +1376,8 @@ fn task_product_key_quotients_source_clocks_above_checked_bounds() {
 fn interval_work_is_replayed_as_a_concrete_choice_and_stays_incomplete() {
     let world = world_with_task_bounds(1, 2, 4);
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
     let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
     let initial = product
         .initial()
@@ -1516,7 +1532,8 @@ fn a_coincident_miss_refutation_replays_independently() {
     );
     let world = world(&document, crate::zone_search::TIMED, &body);
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
     let product = TaskProductSystem::new(timed, "OnceClaim").expect("checked task product");
     let counterexample = refutation_of(&product);
     let (subject, claim) = replay_inputs(&world);
@@ -1584,7 +1601,8 @@ fn reversed_release_declarations_write_the_same_synchronized_steps() {
     let steps_for = |order: &[&str]| {
         let world = tick_world(order);
         let model = world.system();
-        let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+        let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+            .expect("dense timed model");
         let product = TaskProductSystem::new(timed, "TwoFp").expect("checked task product");
         refutation_of(&product)
     };
@@ -1642,7 +1660,8 @@ fn reversed_release_declarations_write_the_same_synchronized_steps() {
 fn tampered_task_steps_refuse_at_their_member() {
     let world = tick_world(&["b", "a"]);
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
     let product = TaskProductSystem::new(timed, "TwoFp").expect("checked task product");
     let original = refutation_of(&product);
     assert!(original
@@ -1774,7 +1793,8 @@ fn tampered_task_steps_refuse_at_their_member() {
 fn a_model_alphabet_payload_for_a_task_item_refuses_trace_alphabet() {
     let world = world_with_task(2, 1);
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
     let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
     let initial = product
         .initial()
@@ -1864,7 +1884,8 @@ fn a_model_alphabet_payload_for_a_task_item_refuses_trace_alphabet() {
 fn a_model_alphabet_payload_for_a_task_item_refuses_trace_alphabet_on_both_routes() {
     let world = world_with_task(2, 1);
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
     let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
     let initial = product
         .initial()

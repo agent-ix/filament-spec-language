@@ -147,12 +147,15 @@ fn mixed_elapsed_quantile_keeps_distinct_roots_and_refutes_from_the_nonzero_root
     )
     .with_initial_states(&[(2, false, false, false), (0, false, false, false)]);
     let system = world.system();
-    let initials = system.try_initial().expect("the initial states construct");
+    let mut exec = crate::route::TestRoot::new().exec();
+    let initials = system
+        .try_initial(&mut exec)
+        .expect("the initial states construct");
     let model_keys = initials
         .iter()
         .map(|state| {
             system
-                .state_key(state, Default::default())
+                .state_key(state, Default::default(), &exec)
                 .expect("initial key")
                 .0
         })
@@ -227,7 +230,7 @@ fn mixed_elapsed_quantile_keeps_distinct_roots_and_refutes_from_the_nonzero_root
         assert_eq!(witness.paths.is_empty(), compact);
         assert_eq!(
             system
-                .state_key(&witness.initial, Default::default())
+                .state_key(&witness.initial, Default::default(), &exec)
                 .expect("witness initial key")
                 .0,
             model_keys[1],

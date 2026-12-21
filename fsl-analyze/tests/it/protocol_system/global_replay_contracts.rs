@@ -97,6 +97,7 @@ fn diagnostic_global_replay_binds_the_admitted_kind_owner_claim_and_instance_on_
                 let limits = ModelCheckLimits::default();
                 let certificate = fsl_analyze::model_check::protocol_certificate_request(
                     crate::package_protocol_forms::copied_subject(route),
+                    &TestRoot::new().exec(),
                     &[],
                     ModelCheckItem::DeadlockFreedom,
                     None,
@@ -104,6 +105,7 @@ fn diagnostic_global_replay_binds_the_admitted_kind_owner_claim_and_instance_on_
                     None,
                     None,
                 )
+                .expect("certificate request stays within route bounds")
                 .expect("the original subordinate checker subject");
                 let mut request = request(&certificate.subject, &selected, &limits);
                 let mut output = owner();
@@ -160,6 +162,7 @@ fn diagnostic_global_replay_binds_the_admitted_kind_owner_claim_and_instance_on_
 
                 let foreign_certificate = fsl_analyze::model_check::protocol_certificate_request(
                     foreign.subject("Other"),
+                    &TestRoot::new().exec(),
                     &[],
                     ModelCheckItem::DeadlockFreedom,
                     None,
@@ -167,6 +170,7 @@ fn diagnostic_global_replay_binds_the_admitted_kind_owner_claim_and_instance_on_
                     None,
                     None,
                 )
+                .expect("certificate request stays within route bounds")
                 .expect("a real foreign checked owner");
                 request.subject = &foreign_certificate.subject;
                 assert!(replay_counterexample(
@@ -186,6 +190,7 @@ fn diagnostic_global_replay_binds_the_admitted_kind_owner_claim_and_instance_on_
                     .clone();
                 let other_instance = fsl_analyze::model_check::protocol_certificate_request(
                     other_native,
+                    &TestRoot::new().exec(),
                     &[],
                     ModelCheckItem::DeadlockFreedom,
                     None,
@@ -193,6 +198,7 @@ fn diagnostic_global_replay_binds_the_admitted_kind_owner_claim_and_instance_on_
                     None,
                     None,
                 )
+                .expect("certificate request stays within route bounds")
                 .expect("the other instance is admitted");
                 request.subject = &other_instance.subject;
                 assert!(replay_counterexample(
@@ -253,6 +259,7 @@ fn diagnostic_global_replay_keeps_send_shape_and_untimed_delay_positions_on_both
                 let limits = ModelCheckLimits::default();
                 let certificate = fsl_analyze::model_check::protocol_certificate_request(
                     crate::package_protocol_forms::copied_subject(route),
+                    &TestRoot::new().exec(),
                     &[],
                     ModelCheckItem::DeadlockFreedom,
                     None,
@@ -260,6 +267,7 @@ fn diagnostic_global_replay_keeps_send_shape_and_untimed_delay_positions_on_both
                     None,
                     None,
                 )
+                .expect("certificate request stays within route bounds")
                 .expect("original checked subject");
                 let request = request(&certificate.subject, &selected, &limits);
                 let mut output = owner();
@@ -309,6 +317,7 @@ fn diagnostic_global_replay_preserves_original_cancellation_and_byte_ceiling_on_
                 let limits = ModelCheckLimits::default();
                 let certificate = fsl_analyze::model_check::protocol_certificate_request(
                     crate::package_protocol_forms::copied_subject(route),
+                    &TestRoot::new().exec(),
                     &[],
                     ModelCheckItem::DeadlockFreedom,
                     None,
@@ -316,6 +325,7 @@ fn diagnostic_global_replay_preserves_original_cancellation_and_byte_ceiling_on_
                     None,
                     None,
                 )
+                .expect("certificate request stays within route bounds")
                 .expect("original checked subject");
                 let mut request = request(&certificate.subject, &selected, &limits);
                 let mut output = owner();
@@ -451,6 +461,7 @@ fn certificate_with_native_join<'a>(
         .with_reference_budget(std::sync::Arc::clone(budget), limits.identity);
     let checked = fsl_analyze::model_check::protocol_certificate_request(
         native,
+        &TestRoot::new().exec(),
         &[],
         ModelCheckItem::DeadlockFreedom,
         None,
@@ -458,6 +469,7 @@ fn certificate_with_native_join<'a>(
         None,
         None,
     )
+    .expect("certificate request stays within route bounds")
     .expect("the original native selection retains its join owner");
     assert!(std::sync::Arc::ptr_eq(
         &checked.subject.model.reference_budget.as_ref().unwrap().0,
@@ -512,6 +524,7 @@ fn diagnostic_global_replay_retains_the_first_native_visit_denial_on_both_routes
                 let limits = ModelCheckLimits::default();
                 let original = fsl_analyze::model_check::protocol_certificate_request(
                     crate::package_protocol_forms::copied_subject(route),
+                    &TestRoot::new().exec(),
                     &[],
                     ModelCheckItem::DeadlockFreedom,
                     None,
@@ -519,6 +532,7 @@ fn diagnostic_global_replay_retains_the_first_native_visit_denial_on_both_routes
                     None,
                     None,
                 )
+                .expect("certificate request stays within route bounds")
                 .expect("the original checked protocol");
                 let original_request = request(&original.subject, &selected, &limits);
                 let mut output = owner();
@@ -749,6 +763,7 @@ fn diagnostic_global_replay_keeps_ordinary_deadlock_and_exact_blocked_comparison
                 let limits = ModelCheckLimits::default();
                 let checked = fsl_analyze::model_check::protocol_certificate_request(
                     crate::package_protocol_forms::copied_subject(route),
+                    &TestRoot::new().exec(),
                     &[],
                     ModelCheckItem::DeadlockFreedom,
                     None,
@@ -756,6 +771,7 @@ fn diagnostic_global_replay_keeps_ordinary_deadlock_and_exact_blocked_comparison
                     None,
                     None,
                 )
+                .expect("certificate request stays within route bounds")
                 .expect("the actual ordinary deadlock subject");
                 let request = request(&checked.subject, &selected, &limits);
                 let ModelCheckOutcome::Violated { counterexample, .. } =
@@ -863,6 +879,7 @@ fn independent_pending_scan_preserves_positive_state_and_output_limits_on_both_r
             for route in [source, package] {
                 let checked = fsl_analyze::model_check::protocol_certificate_request(
                     crate::package_protocol_forms::copied_subject(route),
+                    &TestRoot::new().exec(),
                     &[],
                     ModelCheckItem::DeadlockFreedom,
                     None,
@@ -870,6 +887,7 @@ fn independent_pending_scan_preserves_positive_state_and_output_limits_on_both_r
                     None,
                     None,
                 )
+                .expect("certificate request stays within route bounds")
                 .expect("the original checked protocol");
                 let mut limits = ModelCheckLimits::default();
                 let original = request(&checked.subject, &selected, &limits);
@@ -932,6 +950,7 @@ fn source_protocol_emission_denial_survives_both_settlement_entries_and_the_item
     let mut output = owner();
     let certificate = fsl_analyze::model_check::protocol_certificate_request(
         crate::package_protocol_forms::copied_subject(&native),
+        &TestRoot::new().exec(),
         &[],
         ModelCheckItem::DeadlockFreedom,
         None,
@@ -939,6 +958,7 @@ fn source_protocol_emission_denial_survives_both_settlement_entries_and_the_item
         None,
         None,
     )
+    .expect("certificate request stays within route bounds")
     .expect("the actual original source protocol");
     for before_diagnostics in [false, true] {
         let outcome = native_outcome(&native, &cancel);

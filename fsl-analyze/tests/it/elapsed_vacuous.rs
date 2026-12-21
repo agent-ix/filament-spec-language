@@ -3,6 +3,7 @@
 //! value-free vacuity evidence.
 
 use filament_exact::{Integer, Rational};
+use fsl_replay_base::test_support::fixture_integer_value;
 use fsl_analyze::analyze::{claim_identity, AnalyzeRecord};
 use fsl_replay::{
     ExactProbabilityCertificateCheck, ProbabilityCertificateLocus, ProbabilityCertificateRule,
@@ -130,7 +131,7 @@ fn forged_numeric_document(source_world: &World, target_world: &World) -> Value 
         crate::claims::claim_ref(target_world.package.checker_record(), "NoActivation");
     proof.document_mut().identity = claim_identity(target_claim).expect("identity");
     for row in &mut proof.document_mut().values {
-        row.value = Rational::from_integer(Integer::from(0_i64));
+        row.value = Rational::from_integer(fixture_integer_value(i128::from(0_i64)));
     }
     let numeric = fsl_replay::write_probability_proof_document(
         &proof,

@@ -8,6 +8,7 @@
 
 use filament_checked::model::capability::Capability;
 use filament_exact::{Cancel, Integer, Origin, Role};
+use fsl_replay_base::test_support::fixture_integer_value;
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -271,7 +272,10 @@ fn an_unbounded_integer_field_uses_its_proof_bound_only_when_supplied() {
     let proof_bound = ProofBound::new(
         DomainKey::Node { node, path },
         Some(DomainKind::Integer),
-        FiniteBound::integer_range(Integer::from(0_i64), Integer::from(3_i64))
+        FiniteBound::integer_range(
+            fixture_integer_value(i128::from(0_i64)),
+            fixture_integer_value(i128::from(3_i64)),
+        )
             .expect("the proof range is nonempty"),
     )
     .expect("integer fields take integer-range proof bounds");
