@@ -1278,7 +1278,7 @@ mod mask_retention_tests {
         let grid =
             kernel::derive_grid(&timed, claim, &limits, candidate.admission()).unwrap();
         let instance = system
-            .claim_bindings(&claim.over().unwrap().1)
+            .claim_bindings(&claim.over().unwrap().1, item.bounds(), item.storage())
             .unwrap()
             .into_instances()
             .pop()
@@ -1295,7 +1295,7 @@ mod mask_retention_tests {
             },
             document,
             &cancel,
-            candidate.admission(),
+            candidate::NativeProbabilityAdmission::new(&item),
         )
         .unwrap();
         check(&source, &mut candidate, &item);
