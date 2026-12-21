@@ -6,8 +6,8 @@
 use std::collections::BTreeMap;
 
 use filament_exact::{
-    admit_text, Cancel, FieldValue, NodeKey, ObjectId, ObjectReference, Outcome,
-    PathSegment, TextPayload, TextProfile, TextType, UniverseId, Value,
+    admit_text, Cancel, FieldValue, NodeKey, ObjectId, ObjectReference, Outcome, PathSegment,
+    TextPayload, TextProfile, TextType, UniverseId, Value,
 };
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::value::CheckedPackageEvaluation;
@@ -58,8 +58,12 @@ fn checked() -> CheckedUnit {
         bytes: library,
     }])
     .expect("the library is supplied once");
-    let packages =
-        fsl_model_intake::package_input([model.as_slice()]).expect("the model is admitted");
+    let packages = fsl_model_intake::package_input(
+        [model.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the model is admitted");
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
     let fixture = FixtureContext::new().with_cancel(cancel.clone());

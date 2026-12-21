@@ -714,7 +714,22 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
             predicate: package_predicate,
             types: bare.world(fixture_bounds(), fixture_storage()).expect("the package world").types(),
             objects: &objects,
-            over: Some(over.checked_copy(fixture_bounds(), fixture_storage()).expect("bounded reference")),
+            over: Some(
+                filament_exact::ObjectReference::construct(
+                    over.universe()
+                        .checked_copy(fixture_bounds(), fixture_storage())
+                        .expect("bounded universe"),
+                    over.object_type()
+                        .checked_copy(fixture_bounds(), fixture_storage())
+                        .expect("bounded object type"),
+                    over.object()
+                        .checked_copy(fixture_bounds(), fixture_storage())
+                        .expect("bounded object id"),
+                    fixture_bounds(),
+                    fixture_storage(),
+                )
+                .expect("bounded reference"),
+            ),
             further: Vec::new(),
             ctx: &mut package_exec,
         })

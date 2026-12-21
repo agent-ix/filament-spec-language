@@ -1586,7 +1586,12 @@ fn stage_parameter_models(
             }
         }
         let bytes = serde_json::to_vec(&model).map_err(|error| error.to_string())?;
-        fsl_model_intake::package_input([bytes.as_slice()]).map_err(|error| {
+        fsl_model_intake::package_input(
+            [bytes.as_slice()],
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .map_err(|error| {
             format!("parameter fixture must pass actual outer admission: {error:?}")
         })?;
         std::fs::write(directory.join(output), bytes).map_err(|error| error.to_string())?;

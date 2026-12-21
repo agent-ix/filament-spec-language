@@ -7,6 +7,8 @@ use crate::negotiation::Fr290;
 use filament_exact::{Cancel, CancelCause};
 use fsl_analyze::provider::ProviderOptions;
 use fsl_command::command::{self, CommandLimits, RunLimits, RunRoute};
+use fsl_foundation::Setting;
+use fsl_replay_base::test_support::{fixture_identifier, FixtureContext};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -349,24 +351,31 @@ function entry using v(): Boolean pure { true }
         "source-pre.json",
         include_bytes!("../../fixtures/cli-contract/source-pre.json"),
     );
+    let context = FixtureContext::new();
     let site = fsl_replay::call_site(
         &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("example", "entry"),
         fsl_replay::CallSiteUnit::new("entry".to_owned(), "entry.fsl", source),
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &fsl_replay::DependencyInput::default(),
-        &fsl_replay::RequestClocks::default(),
-        &fsl_replay::QualifiedName::new(vec![filament_exact::Identifier::new("entry").unwrap()])
-            .unwrap(),
+        fsl_replay::CallSiteInputs {
+            packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+            dependencies: &fsl_replay::DependencyInput::default(),
+            clocks: &fsl_replay::RequestClocks::default(),
+        },
+        &fsl_replay::QualifiedName::new(vec![fixture_identifier("entry")])
+            .expect("the fixture function name is qualified"),
+        &context.exec(),
     )
     .expect("the replay control checks");
     let mut body: Value =
         serde_json::from_str(&command::request_example("native-replay/1", None).unwrap()).unwrap();
     let request = &mut body["request"];
     request["package"] = serde_json::from_slice(&site.package).unwrap();
-    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
-    let graph =
-        fsl_replay::WireGraph::of_package_value(&request["package"], bounds, storage).unwrap();
+    let graph = fsl_replay::WireGraph::of_package_value(
+        &request["package"],
+        context.bounds(),
+        context.storage(),
+    )
+    .expect("the fixture package graph reads");
     let occurrence = &site.site.declaration;
     let obligation = site.site.obligation_identity();
     request["replay_target"]["occurrence_key"] = json!({

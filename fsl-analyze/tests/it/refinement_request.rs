@@ -23,6 +23,7 @@ use ix_trace_rs::trace;
 use crate::derived_request_support::{derived_items_borrowed, model_obligation};
 use crate::refinement_fixture::{cas_refines_counter, mutated, World};
 use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
+use fsl_replay_base::test_support::prelude::FixtureContext;
 
 const ENSURE: &str = "ensure fair weak each Spec::Counter::inc;\n";
 
@@ -237,27 +238,42 @@ fn a_temporal_and_a_refinement_item_share_the_concrete_deadlock_item() {
 #[trace("FSpec-TC-431", "FSpec-FR-377-AC-17")]
 #[test]
 fn the_abstract_initial_states_are_part_of_the_obligation() {
-    let world = World::new(&cas_refines_counter());
+    let source = cas_refines_counter();
+    let world = World::new(&source);
     let subject = subject(&world);
-    let context = SubjectContext::new(&subject, &crate::route::TestRoot::new().exec())
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
+    let context = SubjectContext::new(&subject, &exec)
         .expect("the package emits");
+    let refinement = world.refinement();
     let (zero, one) = (world.abstract_initial(), world.abstract_initial_one());
     assert_ne!(zero, one);
 
     let mut request = ModelRequest::new();
-    let author = |request: &mut ModelRequest<_>, initial: &DocumentRef| {
-        context
-            .author_refinement(
-                request,
-                &world.refinement(),
-                fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
-                std::slice::from_ref(initial),
-            )
-            .expect("the record is written")
-    };
-    let first = author(&mut request, &zero);
-    let again = author(&mut request, &zero);
-    let second = author(&mut request, &one);
+    let first = context
+        .author_refinement(
+            &mut request,
+            &refinement,
+            fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
+            std::slice::from_ref(&zero),
+        )
+        .expect("the record is written");
+    let again = context
+        .author_refinement(
+            &mut request,
+            &refinement,
+            fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
+            std::slice::from_ref(&zero),
+        )
+        .expect("the same record is written");
+    let second = context
+        .author_refinement(
+            &mut request,
+            &refinement,
+            fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
+            std::slice::from_ref(&one),
+        )
+        .expect("the second record is written");
     assert_eq!(first, again, "one obligation has one index");
     assert_ne!(first, second);
     let [a, b] = [first, second].map(|index| request.obligation(index).expect("written").clone());
@@ -544,14 +560,20 @@ fn per_step_records_exclude_en1_and_an_invariant_keeps_it() {
         .expect("the invariant is checked");
     let claim = OccurrenceKey::new(clause.identity().clone(), clause.claim().clone());
     let matched = |model_subject: bool| {
-        candidate_ids(&fsl_analyze::tie_rule::resolve_tie(
-            &package,
-            &claim,
-            Capability::OperationContract,
-            None,
-            model_subject,
-            registry.candidates(Capability::OperationContract, None),
-        ))
+        let fixture = FixtureContext::new();
+        let exec = fixture.exec();
+        candidate_ids(
+            &fsl_analyze::tie_rule::resolve_tie(
+                &package,
+                &claim,
+                Capability::OperationContract,
+                None,
+                model_subject,
+                registry.candidates(Capability::OperationContract, None),
+                &exec,
+            )
+            .expect("the bounded tie selection completes"),
+        )
     };
     assert!(
         matched(true).contains(&"en-1".to_owned()),

@@ -175,7 +175,9 @@ fn compile_seed(
     documents: &[&[u8]],
     function: &'static str,
 ) -> Result<Seed, String> {
-    let documents = fsl_model_intake::package_input(documents.iter().copied())
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let storage = crate::route::builder();
+    let documents = fsl_model_intake::package_input(documents.iter().copied(), &bounds, &storage)
         .map_err(|error| format!("{name}: {error:?}"))?;
     let source_identity = SourceIdentity::new("fsl-bench", name);
     let cancel = Cancel::new();
@@ -191,7 +193,7 @@ fn compile_seed(
     )
     .map_err(|error| format!("{name}: parse {error:?}"))?
     .into_value();
-    let models = spine::select(&parsed, &documents, limits.model, &cancel)
+    let models = spine::select(&parsed, &documents, limits.model, &bounds, &storage)
         .map_err(|error| format!("{name}: select {error:?}"))?
         .into_value();
     let checked = spine::check(
@@ -201,7 +203,8 @@ fn compile_seed(
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            &bounds,
+            &storage,
         ),
     )
     .map_err(|error| format!("{name}: check {error:?}"))?

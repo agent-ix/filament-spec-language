@@ -904,21 +904,27 @@ fn source_failure(
     intake: &Intake<'_>,
     ctx: &EvalContext<'_>,
 ) -> RunCause {
-    let (location, feature, declaration, profile) = match error {
-        PlanReaderError::Stopped(stop) => return super::ctx_stop(ctx, stop),
-        PlanReaderError::Policy(PolicyStateError::Stopped(stop)) => {
+    let error = match error {
+        PlanReaderError::Policy(fsl_eval::automaton::PolicyStateError::Stopped(stop)) => {
             return super::ctx_stop(ctx, stop);
         }
-        PlanReaderError::Policy(PolicyStateError::Cancelled(cause)) => {
+        PlanReaderError::Policy(fsl_eval::automaton::PolicyStateError::Cancelled(cause)) => {
             return super::ctx_stop(ctx, Stop::Cancelled { cause });
         }
+        PlanReaderError::Stopped(stop) => return super::ctx_stop(ctx, stop),
         PlanReaderError::Policy(policy) => {
             return plan_rule_failure(Box::new(RuleStop::NativePolicy(policy)));
         }
-        PlanReaderError::Native(stop) => {
-            if let Some(original) = stop.kernel {
+        PlanReaderError::Native(mut stop) => {
+            if let Some(original) = stop.kernel.take() {
                 return super::ctx_stop(ctx, *original);
             }
+            PlanReaderError::Native(stop)
+        }
+        error => error,
+    };
+    let location = match &error {
+        PlanReaderError::Native(stop) => {
             return match stop.allocation_requested {
                 Some(requested) => RunCause::NativeConstruction {
                     requested,
@@ -927,25 +933,15 @@ fn source_failure(
                 None => method_failure("ordinary native reservation unexpectedly denied"),
             };
         }
-        PlanReaderError::UnsupportedForm { ref location, .. } => (location, None, None, None),
-        PlanReaderError::UnsupportedResultDomain {
-            ref location,
-            ref declaration,
-            ref profile,
-            ..
-        } => (
-            location.as_ref(),
-            Some(
-                "finite native plan result-set generation for non-enumerable result types"
-                    .to_owned(),
-            ),
-            Some(declaration.to_owned()),
-            Some(profile.to_owned()),
-        ),
-        error @ (PlanReaderError::NotAPlan(_)
+        PlanReaderError::Policy(_) | PlanReaderError::Stopped(_) => {
+            unreachable!("stops and policy errors are returned before source lookup")
+        }
+        PlanReaderError::UnsupportedForm { location, .. } => location,
+        PlanReaderError::UnsupportedResultDomain { location, .. } => location,
+        PlanReaderError::NotAPlan(_)
         | PlanReaderError::UnknownOperation(_)
         | PlanReaderError::PackageInput(_)
-        | PlanReaderError::PackageUnsupported(_)) => {
+        | PlanReaderError::PackageUnsupported(_) => {
             return method_failure(&error.to_string());
         }
         PlanReaderError::ConflictingIdentity(conflict) => {
@@ -962,6 +958,21 @@ fn source_failure(
                 _ => method_failure("a conflicting identity was not an admission refusal"),
             };
         }
+    };
+    let (feature, declaration, profile) = match &error {
+        PlanReaderError::UnsupportedResultDomain {
+            declaration,
+            profile,
+            ..
+        } => (
+            Some(
+                "finite native plan result-set generation for non-enumerable result types"
+                    .to_owned(),
+            ),
+            Some(declaration.clone()),
+            Some(profile.clone()),
+        ),
+        _ => (None, None, None),
     };
     let broken = || RunCause::SynthesisRequest {
         last_stage: None,

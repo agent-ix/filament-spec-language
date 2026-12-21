@@ -524,8 +524,12 @@ pub(super) fn recipe_naming(kind: &str, clock_unit: Option<&str>) -> Built {
             bytes: read(path),
         })
         .collect();
-    let packages = fsl_model_intake::package_input(models.iter().map(Vec::as_slice))
-        .expect("the recipe's model");
+    let packages = fsl_model_intake::package_input(
+        models.iter().map(Vec::as_slice),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the recipe's model");
     let unit = crate::support::front_end::checked(
         SourceIdentity::new("local", format!("source:{}", emit_request.source.display())),
         &emit_request.source.display().to_string(),
@@ -805,9 +809,11 @@ fn boundary_clause(
     clause: &str,
     ordinal: usize,
 ) -> Result<Built, Box<fsl_replay::spine::CompileRefusal>> {
-    let packages = fsl_model_intake::package_input([
-        crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes(),
-    ])
+    let packages = fsl_model_intake::package_input(
+        [crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
     .expect("the ConfigVersion model");
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -1322,9 +1328,11 @@ pub(super) fn event_clauses_over(
     clauses: &str,
     authorities: &[(&str, &str)],
 ) -> Built {
-    let packages = fsl_model_intake::package_input([
-        crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes(),
-    ])
+    let packages = fsl_model_intake::package_input(
+        [crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
     .expect("the ConfigVersion model");
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -1623,9 +1631,11 @@ pub(super) fn edited(built: Built, edit: impl FnOnce(&mut Value)) -> Built {
 /// Two clauses of one name, `Same`, with their own formulas and clocks. The
 /// checker admits them, so the clock selections are joined by position.
 pub(super) fn same_named_clauses() -> Built {
-    let packages = fsl_model_intake::package_input([
-        crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes(),
-    ])
+    let packages = fsl_model_intake::package_input(
+        [crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
     .expect("the ConfigVersion model");
     let clause = |bound: u8| {
         format!(

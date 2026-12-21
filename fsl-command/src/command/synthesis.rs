@@ -1170,7 +1170,14 @@ pub(super) fn run_bytes(
         return Ok(None);
     };
     let request_bounds = fsl_replay_spine::route::route_bounds(
-        overrides.value_limits_over(fsl_replay_base::limits::default_value_limits()),
+        <filament_exact::ValueLimits as fsl_replay_base::limits::ValueLimitsExt>::with_entries(
+            fsl_replay_base::limits::default_value_limits(),
+            overrides
+                .limits
+                .into_iter()
+                .flatten()
+                .map(|(setting, bound)| (*setting, *bound)),
+        ),
         settle.cancel,
     );
     let request_context = route_ctx(&request_bounds);
@@ -1633,6 +1640,18 @@ fn run_package_synthesis(
         .map_err(super::analyze::dependency_join_cause)?;
     let claim = select_claim(&admitted.package, requested.declaration.as_deref())?;
     if fsl_package::is_plan_synthesis(&admitted.package, &claim.declaration) {
+        let synthesis_bounds = fsl_replay_spine::route::route_bounds(
+            <filament_exact::ValueLimits as fsl_replay_base::limits::ValueLimitsExt>::with_entries(
+                fsl_replay_base::limits::default_value_limits(),
+                overrides
+                    .limits
+                    .into_iter()
+                    .flatten()
+                    .map(|(setting, bound)| (*setting, *bound)),
+            ),
+            cancel,
+        );
+        let mut synthesis_ctx = route_ctx(&synthesis_bounds);
         let (exit_code, document) = super::plan_synthesis::run_package(
             &bare,
             claim,
@@ -1642,7 +1661,7 @@ fn run_package_synthesis(
             &mut intake,
             overrides,
             cancel,
-            &mut ctx,
+            &mut synthesis_ctx,
             #[cfg(feature = "test-support")]
             plan_fault,
         )?;

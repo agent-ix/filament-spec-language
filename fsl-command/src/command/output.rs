@@ -407,15 +407,14 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         | RunCause::PlanTransition(_)
         | RunCause::PlanTransitionIdentity(_)
         | RunCause::PlanStorageCapacity { .. } => {
-            let wire = wire_limits();
-            let details = plan::details(&error.cause, wire.bounds, wire.storage).map_err(
-                |error| match error {
-                    plan::PlanDetailsError::Serialization(error) => error,
-                    plan::PlanDetailsError::Stopped(stop) => serde_json::Error::io(
-                        std::io::Error::other(NativeRunResultError::Stopped(stop)),
-                    ),
-                },
-            )?;
+            let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+            let details = match plan::details(&error.cause, bounds, storage) {
+                Ok(details) => details,
+                Err(plan::PlanDetailsError::Serialization(error)) => return Err(error),
+                Err(plan::PlanDetailsError::Stopped(stop)) => {
+                    types::Details::Object(super::kernel_stop_details(&stop))
+                }
+            };
             (
                 types::Stage::Native(fsl_foundation::Phase::Evaluate),
                 details,

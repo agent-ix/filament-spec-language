@@ -1341,10 +1341,11 @@ fn hyper_behaviour_same_spelling_roles(
 }
 
 fn hyper_behaviour_and_execution_binders() {
-    let models = fsl_model_intake::package_input([include_bytes!(
-        "../../examples/config-version/model.semantic-ir.json"
+    let models = fsl_model_intake::package_input(
+        [include_bytes!("../../examples/config-version/model.semantic-ir.json").as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
-    .as_slice()])
     .unwrap();
     let cancel = Cancel::new();
     let dependencies = DependencyInput::default();
@@ -2075,10 +2076,11 @@ fn imported_relationship_has_no_admitted_source_token() {
     );
     let owner = open(&source);
     let cancel = Cancel::new();
-    let models = fsl_model_intake::package_input([include_bytes!(
-        "../fixtures/spine-model-relationship.semantic-ir.json"
+    let models = fsl_model_intake::package_input(
+        [include_bytes!("../fixtures/spine-model-relationship.semantic-ir.json").as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
-    .as_slice()])
     .expect("admit the authored model package");
     let input = position_inputs_with_models(
         &owner,

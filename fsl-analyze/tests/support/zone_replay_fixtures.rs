@@ -26,8 +26,8 @@ pub(crate) fn settlement_request<'a>(
 ) -> fsl_replay::settle::zone_check::ZoneSettlementRequest<'a> {
     use fsl_route::deadlock::{ItemObligation, ObligationKind};
     let simulation = world.request();
-    let subject =
-        fsl_replay::checked_subject(&simulation, Vec::new()).expect("the original zone subject");
+    let subject = fsl_replay::checked_subject(&simulation, Vec::new())
+        .expect("the original zone subject");
     let clause = &world.package.checked().temporal_clauses()[0];
     let derived = matches!(
         &item,
@@ -70,7 +70,11 @@ pub(crate) fn settlement_request<'a>(
                 Default::default()
             } else {
                 fsl_replay::ReplayTargetMembers::state_clause(
-                    fsl_foundation::QualifiedName::unqualified(clause.clause().name())
+                    fsl_foundation::QualifiedName::unqualified(
+                        clause.clause().name(),
+                        fixture_bounds(),
+                        fixture_storage(),
+                    )
                         .expect("the checked clause has a simple name"),
                 )
             },
@@ -93,7 +97,11 @@ pub(crate) fn settlement_request<'a>(
             Default::default()
         } else {
             fsl_replay::RequestTargetWire::state_clause(
-                fsl_foundation::QualifiedName::unqualified(clause.clause().name())
+                fsl_foundation::QualifiedName::unqualified(
+                    clause.clause().name(),
+                    fixture_bounds(),
+                    fixture_storage(),
+                )
                     .expect("the checked clause has a simple name"),
             )
         },

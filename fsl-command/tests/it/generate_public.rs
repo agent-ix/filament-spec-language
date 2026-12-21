@@ -17,10 +17,14 @@ fn prepared(record: GenerateRegistryEntry) -> GeneratePreparation<()> {
 fn generate_executor_support_types_have_public_construction_paths() {
     let subject = fsl_analyze::analyze::document::SubjectSelection::default();
     let fixture = FixtureContext::new();
+    let read = fsl_package::V2ReadLimits::fixture();
+    let mut native = read.native_join_budget().with_execution(fixture.bounds(), fixture.storage());
     let _context = GenerateRouteInputs {
         subject: &subject,
         model_input: None,
         hybrid_read: None,
+        native_join_budget: &mut native,
+        hybrid_work_limit: read.work,
         bounds: fixture.bounds(),
         storage: fixture.storage(),
     };

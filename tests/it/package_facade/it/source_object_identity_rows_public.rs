@@ -38,8 +38,12 @@ fn checked_source_object(
     .expect("the source parses");
     assert_eq!(parsed.diagnostics(), []);
     let unit = fsl_forms::build_unit(&parsed).expect("the forms build");
-    let inputs: ModelPackageInput =
-        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let inputs: ModelPackageInput = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     let selected = admit_unit(
         &unit.selections().models,
         &inputs,
@@ -54,6 +58,8 @@ fn checked_source_object(
         unit,
         selected,
         Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the package assembles");
     let pending = declarations
