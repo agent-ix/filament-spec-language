@@ -326,11 +326,16 @@ impl<'a> ClauseSubject<'a> {
                         )));
                     }
                 };
-                let mut certificate_subject = match super::checked_model_subject(&model_subject, &exec) {
-                    Ok(Some(subject)) => subject,
-                    Ok(None) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
-                    Err(stop) => return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop))),
-                };
+                let mut certificate_subject =
+                    match super::checked_model_subject(&model_subject, &exec) {
+                        Ok(Some(subject)) => subject,
+                        Ok(None) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+                        Err(stop) => {
+                            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                                stop,
+                            )))
+                        }
+                    };
                 certificate_subject.binding.universe_selectors =
                     subject.binding.universe_selectors.clone();
                 let certificate_claim = fsl_replay::node_occurrence(subject.node);
@@ -1769,11 +1774,16 @@ impl<'a> PackageClauseSubject<'a> {
                         )));
                     }
                 };
-                let mut certificate_subject = match super::checked_model_subject(&model_subject, &exec) {
-                    Ok(Some(subject)) => subject,
-                    Ok(None) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
-                    Err(stop) => return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop))),
-                };
+                let mut certificate_subject =
+                    match super::checked_model_subject(&model_subject, &exec) {
+                        Ok(Some(subject)) => subject,
+                        Ok(None) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+                        Err(stop) => {
+                            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                                stop,
+                            )))
+                        }
+                    };
                 certificate_subject.binding.universe_selectors =
                     subject.binding.universe_selectors.clone();
                 let search = subject.limits.effective_model_check_search();

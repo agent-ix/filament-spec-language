@@ -28,17 +28,23 @@ pub struct ProtocolCertificateBounds {
 /// their already resolved occurrence in `claim`.
 #[implements("FR-1051-AC-4")]
 pub fn protocol_certificate_request<'a>(
-    subject_builder: for<'s> fn(
+    subject_builder: for<'s, 'c> fn(
         &ModelSubject<'s>,
-        &EvalContext<'_>,
-    ) -> Result<Option<fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'s>>, Stop>,
-    exec: &EvalContext<'_>,
+        &EvalContext<'c>,
+    ) -> Result<
+        Option<fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'s>>,
+        Stop,
+    >,
     subject: ProtocolSubject<'a>,
+    exec: &EvalContext<'_>,
     temporal_clock_selections: &'a [TemporalClockSelection],
     item: ModelCheckItem<'_>,
     bounds: ProtocolCertificateBounds,
     claim: Option<&OccurrenceKey>,
-) -> Result<Option<fsl_replay_base::certificate::closure::vocabulary::ProtocolCertificateRequest<'a>>, Stop> {
+) -> Result<
+    Option<fsl_replay_base::certificate::closure::vocabulary::ProtocolCertificateRequest<'a>>,
+    Stop,
+> {
     let ProtocolCertificateBounds {
         max_store_buffer,
         max_messages,

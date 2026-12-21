@@ -168,7 +168,6 @@ pub(super) fn prepare<'item: 'exec, 'exec>(
             claim,
             grid,
             limits,
-            document_limits,
             candidate,
             exec,
             objective,
