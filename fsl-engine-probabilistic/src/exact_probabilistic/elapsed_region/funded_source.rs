@@ -419,8 +419,8 @@ impl SourceGraph {
     }
 
     #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-877-AC-21", "FR-204-AC-45")]
-    pub(super) fn finish_source<N: ProbabilityOperations>(
-        mut source: Builder<'_, '_, '_, '_, '_, '_, '_, N>,
+    pub(super) fn finish_source<'owner, N: ProbabilityOperations + 'owner>(
+        mut source: Builder<'_, '_, '_, '_, '_, 'owner, '_, N>,
     ) -> super::super::Step<Self> {
         let lattice_elapsed = source.lattice_elapsed;
         source.explore()?;

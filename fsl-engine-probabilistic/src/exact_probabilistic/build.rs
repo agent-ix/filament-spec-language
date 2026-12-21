@@ -124,6 +124,7 @@ pub fn build_retaining_monitor_with_admission<'call, 'owner, 'ctx, N: Probabilit
 where
     'ctx: 'owner,
     'owner: 'call,
+    N: 'owner,
 {
     let ProductRequest {
         subject,

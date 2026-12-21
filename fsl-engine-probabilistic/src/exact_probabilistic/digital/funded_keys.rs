@@ -11,6 +11,7 @@ where
     'ctx: 'owner,
     'call: 'setup,
     'owner: 'call,
+    N: 'owner,
 {
     /// The source walk has no objective binding, monitor or tied lattice
     /// control. Only its private progress clock extends the ordinary region.
