@@ -28,16 +28,24 @@ pub(crate) mod mutation;
 const SNAPSHOT: &[u8] = include_bytes!("../fixtures/link.snapshot.json");
 const VALUE_BOUNDS: &str = "filament.probability-objective/value-bounds/v1";
 
-fn fixture_completed_rational_order(
+fn fixture_rational_order(
     left: &Rational,
     right: &Rational,
-) -> std::cmp::Ordering {
-    match super::fixture_compare_rationals(left, right) {
-        filament_exact::Outcome::Completed(order) => order,
-        filament_exact::Outcome::Stopped(stop) => {
-            panic!("fixture rational comparison stopped: {stop:?}")
-        }
-    }
+) -> filament_exact::Outcome<std::cmp::Ordering> {
+    super::fixture_compare_rationals(left, right)
+}
+
+macro_rules! assert_fixture_rational_order {
+    ($left:expr, $right:expr, $predicate:ident) => {{
+        let outcome = fixture_rational_order($left, $right);
+        assert!(
+            matches!(
+                &outcome,
+                filament_exact::Outcome::Completed(order) if order.$predicate()
+            ),
+            "rational comparison outcome: {outcome:?}"
+        );
+    }};
 }
 
 fn domain() -> String {
@@ -629,7 +637,8 @@ fn a_partial_lower_checked_over_its_named_states_refuses_a_false_document() {
 fn partial_chain(value: Rational) -> (Vec<Value>, AnalysisSettlement) {
     let mut limits = ExactProbLimits::default();
     limits.model.limits.max_states = 2;
-    requests_offering(
+    let mut comparison_stop = None;
+    let result = requests_offering(
         &link_under_even(">=", "rational(2,5)"),
         SNAPSHOT,
         limits,
@@ -640,16 +649,27 @@ fn partial_chain(value: Rational) -> (Vec<Value>, AnalysisSettlement) {
                 .values
                 .iter_mut()
                 .find(|entry| {
-                    fixture_completed_rational_order(
+                    let outcome = fixture_rational_order(
                         &entry.value,
                         &super::fixture_rational(1, 1),
-                    )
-                    .is_ne()
+                    );
+                    match &outcome {
+                        filament_exact::Outcome::Completed(order) => order.is_ne(),
+                        filament_exact::Outcome::Stopped(_) => {
+                            comparison_stop = Some(outcome);
+                            false
+                        }
+                    }
                 })
                 .expect("the undecided initial state");
             s.value = super::fixture_copy_rational(&value);
         },
-    )
+    );
+    assert!(
+        comparison_stop.is_none(),
+        "rational comparison outcome: {comparison_stop:?}"
+    );
+    result
 }
 
 /// `request` checked under `max_states`.
@@ -1345,6 +1365,7 @@ fn state_predicate_and_bounded_fair_bounds_keep_their_ranking_rules() {
 fn a_partial_lower_the_analyzer_writes_over_a_whole_graph_ranks_its_named_states() {
     let mut limits = ExactProbLimits::default();
     limits.model.limits.max_states = 3;
+    let mut comparison_stop = None;
     let (requests, settlement) = requests_offering(
         &acyclic("rational(2,5)", true),
         SNAPSHOT,
@@ -1355,13 +1376,23 @@ fn a_partial_lower_the_analyzer_writes_over_a_whole_graph_ranks_its_named_states
                 .values
                 .iter()
                 .position(|row| {
-                    fixture_completed_rational_order(
+                    let outcome = fixture_rational_order(
                         &row.value,
                         &super::fixture_rational(0, 1),
-                    )
-                    .is_eq()
+                    );
+                    match &outcome {
+                        filament_exact::Outcome::Completed(order) => order.is_eq(),
+                        filament_exact::Outcome::Stopped(_) => {
+                            comparison_stop = Some(outcome);
+                            false
+                        }
+                    }
                 })
                 .expect("a state of value 0");
+            assert!(
+                comparison_stop.is_none(),
+                "rational comparison outcome: {comparison_stop:?}"
+            );
             certificate.values.remove(unnamed);
         },
     );
@@ -2169,9 +2200,9 @@ fn an_at_least_quantile_certified_by_bounds_takes_the_upper_document_as_the_clai
     };
     let exact = super::fixture_rational(-17, 30);
     let zero = super::fixture_rational(0, 1);
-    assert!(fixture_completed_rational_order(lower.value(), &exact).is_le());
-    assert!(fixture_completed_rational_order(&exact, upper.value()).is_le());
-    assert!(fixture_completed_rational_order(upper.value(), &zero).is_lt(), "{upper:?}");
+    assert_fixture_rational_order!(lower.value(), &exact, is_le);
+    assert_fixture_rational_order!(&exact, upper.value(), is_le);
+    assert_fixture_rational_order!(upper.value(), &zero, is_lt);
     assert_eq!(requests.len(), 2);
     for request in &requests {
         let kind = if request["claim_side"] == true {
