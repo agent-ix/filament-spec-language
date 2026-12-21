@@ -459,18 +459,14 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         &self,
     ) -> Result<
         (
-            filament_exact::Bounds,
-            filament_exact::StorageBudget,
+            &filament_exact::Bounds,
+            &filament_exact::StorageBudget,
             filament_semantic_value::identity_limits::IdentityLimits,
         ),
         CompositionSettlementRefusal,
     > {
-        let (original, cancel) = self.original_context()?;
-        Ok((
-            filament_exact::Bounds::new(*original.0.bounds().limits(), cancel.clone()),
-            original.0.storage().clone(),
-            original.1,
-        ))
+        let (original, _) = self.original_context()?;
+        Ok((original.0.bounds(), original.0.storage(), original.1))
     }
 
     /// Original source dependency graphs, bounded before rebuilding identities.
@@ -498,8 +494,8 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
                 .ok_or(CompositionSettlementRefusal::Selection)?;
             let graph = fsl_replay::planner::read_context_dependency_graph(
                 emission.package().bytes(),
-                &bounds,
-                &storage,
+                bounds,
+                storage,
                 identity_limits,
             )
             .map_err(|error| self.context_refusal(error))?;
@@ -534,8 +530,8 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
             package.package().name().to_owned(),
             fsl_replay::planner::read_context_dependency_graph(
                 bytes,
-                &bounds,
-                &storage,
+                bounds,
+                storage,
                 identity_limits,
             )
             .map_err(|error| self.context_refusal(error))?,
@@ -545,8 +541,8 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
                 artifact.identity.clone(),
                 fsl_replay::planner::read_context_dependency_graph(
                     &artifact.bytes,
-                    &bounds,
-                    &storage,
+                    bounds,
+                    storage,
                     identity_limits,
                 )
                 .map_err(|error| self.context_refusal(error))?,
@@ -563,7 +559,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
     ) -> Result<filament_exact::NodeKey, CompositionSettlementRefusal> {
         let (bounds, _, _) = self.planner_resources()?;
         for request in self.selection.requests() {
-            fsl_replay::planner::charge_original_json(request, &bounds, None)
+            fsl_replay::planner::charge_original_json(request, bounds, None)
                 .map_err(|error| CompositionSettlementRefusal::Request(Box::new(error)))?;
         }
         let mut requests = self
@@ -635,7 +631,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
             bytes,
             limits,
             budget,
-            fsl_replay::planner::AccountingContext::new(&bounds, &storage, identity_limits),
+            fsl_replay::planner::AccountingContext::new(bounds, storage, identity_limits),
         )
         .map_err(|error| self.context_refusal(error))
     }
@@ -663,8 +659,8 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
             .bind_original_requests(
                 self.selection.requests(),
                 dependencies,
-                &bounds,
-                &storage,
+                bounds,
+                storage,
                 identity_limits,
             )
             .map_err(|refusal| CompositionSettlementRefusal::Request(Box::new(refusal)))?;

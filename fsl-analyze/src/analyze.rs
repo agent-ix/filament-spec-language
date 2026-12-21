@@ -2374,6 +2374,9 @@ pub enum AnalyzeRefusal {
     /// Preparing the contract inputs stopped under the active request context.
     #[error("native contract input preparation stopped: {0:?}")]
     ContractInputStop(filament_exact::Stop),
+    /// Recording settlement could not retain the native prefix stop record.
+    #[error("native recording preparation stopped: {0:?}")]
+    RecordingStop(filament_exact::Stop),
     /// Preserve the native completion when its terminal context cannot be retained.
     #[error("native contract terminal retention refused: {failure:?}")]
     ContractTerminalRetention {
@@ -2996,6 +2999,7 @@ impl AnalyzeRefusal {
                     )])
             }
             Self::ContractInputStop(failure)
+            | Self::RecordingStop(failure)
             | Self::ClosedFormRetention { failure, .. }
             | Self::HybridCertificateRetention { failure, .. }
             | Self::HybridTerminalRetention { failure, .. }
@@ -7507,13 +7511,30 @@ fn settle(
                     record.item_diagnostics.push(*diagnostic);
                     record
                 }
-                Refusal::Recording(error) => *boxed_arm(|| {
+                Refusal::Recording(error) => *fallible_arm(|| {
                     use filament_semantic_value::catalog::CatalogCoded;
-                    let terminal_record = match error
-                        .native_join()
-                        .and_then(|failure| failure.limit())
-                    {
-                        Some(limit) => {
+                    let prefix_stop = match error.native_prefix() {
+                        Some(fsl_replay::NativeProtocolPrefixRefusal::Stopped { stop, .. }) => {
+                            Some(
+                                exec.portable_stop(stop.clone(), None)
+                                    .map_err(|failure| AnalyzeRefusal::RecordingStop(failure.0))?,
+                            )
+                        }
+                        Some(fsl_replay::NativeProtocolPrefixRefusal::RecordedStop(stop)) => {
+                            Some(stop.clone())
+                        }
+                        _ => None,
+                    };
+                    let terminal_record = match (
+                        prefix_stop,
+                        error.native_join().and_then(|failure| failure.limit()),
+                    ) {
+                        (Some(stop), _) => TerminalRecord::incomplete(
+                            index,
+                            backend,
+                            IncompleteCause::Stopped { stop },
+                        ),
+                        (None, Some(limit)) => {
                             let detail = limit
                                 .catalog_fields()
                                 .unwrap_or_default()
@@ -7529,7 +7550,7 @@ fn settle(
                             )
                             .with_diagnostic_detail(detail)
                         }
-                        None => TerminalRecord::failed_with(
+                        (None, None) => TerminalRecord::failed_with(
                             index,
                             backend,
                             CatalogCode::new("runtime_invariant", "established-invariant-broken"),
@@ -7537,8 +7558,8 @@ fn settle(
                     };
                     let mut settled = record(terminal(terminal_record), None);
                     settled.recording_refusal = Some(error);
-                    settled
-                }),
+                    Ok(settled)
+                })?,
                 Refusal::ReferenceOutput(error) => {
                     settle_reference_output_error(index, backend, error)
                 }
