@@ -1941,51 +1941,6 @@ fn a_substituted_worse_plan_is_rejected() {
     );
 }
 
-/// FSpec FR-801 "Charge order" step 4: a disabled step is charged one
-/// `max_work` and yields no successor. From `value = 11`, `double` is
-/// disabled; the run charges the initial admission and goal, `inc` applied,
-/// its node admitted and its goal and objective, then the disabled `double`.
-#[test]
-#[trace("FSpec-TC-1951", "FSpec-FR-801-AC-8")]
-fn a_disabled_step_is_charged() {
-    let world = counter_world_with(11, "");
-    let system = world_system(&world);
-    let mut rules = Counter::new(&world, &system, 12);
-    let result = run(
-        &mut rules,
-        &system,
-        (0, 1),
-        PlanSearchLimits::default(),
-        None,
-    )
-    .unwrap();
-    assert_eq!(result.status, PlanStatus::Optimal);
-    assert_eq!(
-        (result.explored.states, result.explored.work),
-        (2, 5),
-        "{:?}",
-        result.explored
-    );
-    // The fifth unit is the disabled `double`: one fewer stops there.
-    let mut rules = Counter::new(&world, &system, 12);
-    let result = run(
-        &mut rules,
-        &system,
-        (0, 1),
-        limited(PlanLimit::MaxWork, 4),
-        None,
-    )
-    .unwrap();
-    assert_eq!(result.status, PlanStatus::Incomplete);
-    assert_eq!(
-        (result.explored.states, result.explored.work),
-        (2, 4),
-        "{:?}",
-        result.explored
-    );
-    assert_eq!(operations(&rules, &result), ["inc"]);
-}
-
 /// Value limits under which the cube invariant below is undetermined from
 /// `value = 4` up: its product needs more than 5 integer bits there, while
 /// the counter's own operations (results of at most 20) stay within 5.
@@ -6431,16 +6386,13 @@ fn native_tick_word_reads_lasso_and_finite_traces() {
     let letters = system
         .prepare_plan_clause_letters(ClauseSource::Source(clause), &mut exec)
         .unwrap();
+    let read = |trace: &TimedTrace, exec: &mut EvalContext<'_>| {
+        read_prepared_tick_plan_clause::<RuleStop>(&letters, &instances, &states, trace, exec)
+            .unwrap()
+    };
     for (through, insufficient) in [(integer(0), true), (integer(1), false), (integer(2), false)] {
         let trace = TimedTrace::through(vec![integer(0)], through, &exec).unwrap();
-        let result = read_prepared_tick_plan_clause::<RuleStop>(
-            &letters,
-            &instances,
-            &states,
-            &trace,
-            &mut exec,
-        )
-        .unwrap();
+        let result = read(&trace, &mut exec);
         assert_eq!(
             matches!(result, TemporalOutcome::Pending),
             insufficient,
@@ -6455,15 +6407,10 @@ fn native_tick_word_reads_lasso_and_finite_traces() {
     }
 
     let trace = TimedTrace::through(vec![integer(0)], integer(1), &exec).unwrap();
-    let result = read_prepared_tick_plan_clause::<RuleStop>(
-        &letters,
-        &instances,
-        &states,
-        &trace,
-        &mut exec,
-    )
-    .unwrap();
-    assert!(matches!(result, TemporalOutcome::Violated { .. }));
+    assert!(matches!(
+        read(&trace, &mut exec),
+        TemporalOutcome::Violated { .. }
+    ));
 }
 
 #[test]

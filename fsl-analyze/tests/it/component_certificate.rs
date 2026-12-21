@@ -920,7 +920,7 @@ fn component_check_respects_closure_search_bounds_and_cancellation() {
     let stopped = alone(ZERO);
     assert!(
         matches!(
-            stopped,
+            &stopped,
             TemporalCertificateCheck::Stopped(IncompleteCause::Stopped { stop })
                 if stop.cause == fsl_foundation::stop_record::StopCause::ValueLimit
                     && stop.bound == Some(0)

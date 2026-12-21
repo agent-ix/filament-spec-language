@@ -35,6 +35,10 @@ fn compile(source: &str) -> Result<ComposedUnit, ComposeFailure> {
         &DependencyInput::default(),
         SpineLimits::default(),
     )
+    .map_err(|failure| match failure {
+        ComposeFailure::Compile(refusal) => refusal,
+        other => panic!("composition stopped before an integer compile refusal: {other:?}"),
+    })
 }
 
 fn int(lower: impl Into<Integer>, upper: impl Into<Integer>) -> ValueType {
