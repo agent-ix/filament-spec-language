@@ -13,7 +13,7 @@ use super::bounded::{
 };
 use super::certificate_kinds::likely;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use filament_exact::Rational;
+use filament_exact::{Integer, Rational};
 use fsl_analyze::analyze::AnalysisSettlement;
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
 use fsl_replay::{
