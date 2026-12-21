@@ -29,8 +29,7 @@ pub(crate) fn caller_root(
         .expect("the original model admits the selected object");
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-            output_bytes: 16_777_216,
+            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
     );
     let mut path = fsl_replay::runtime_value_path_json(

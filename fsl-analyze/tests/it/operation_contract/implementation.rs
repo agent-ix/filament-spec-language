@@ -329,8 +329,20 @@ fn on_both_routes(
     )
     .unwrap();
     let mut preparation = limits.native_join_budget();
-    let identities = fsl_package::identity_rows(&emission, &admitted, &mut preparation).unwrap();
-    let equality = fsl_package::equality_witness(&emission, &admitted, &mut preparation).unwrap();
+    let identities = fsl_package::identity_rows(
+        &emission,
+        &admitted,
+        preparation.bounds(),
+        preparation.storage(),
+    )
+    .unwrap();
+    let equality = fsl_package::equality_witness(
+        &emission,
+        &admitted,
+        preparation.bounds(),
+        preparation.storage(),
+    )
+    .unwrap();
     let bare = fsl_package::BarePackage::new(&admitted)
         .with_supply(
             fsl_package::BareSupply {

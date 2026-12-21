@@ -640,21 +640,26 @@ mod tests {
             amount: Amount::Exact(Rational::from_integer(0_i64.into())),
         };
         let spaced = br#"{ "bounds":[]}"#;
-        assert!(measure_product_key(
-            None,
-            spaced,
-            MonitorState::Measure {
-                remaining: 1,
-                phase: MeasurePhase::Inactive
-            },
-            &steps,
-            None,
-            None,
-            limits(),
-            &exec,
-        )
-        .is_err());
-        assert!(key(MonitorState::Fraction { remaining: 1 }, &steps).is_err());
+        assert!(matches!(
+            measure_product_key(
+                None,
+                spaced,
+                MonitorState::Measure {
+                    remaining: 1,
+                    phase: MeasurePhase::Inactive
+                },
+                &steps,
+                None,
+                None,
+                limits(),
+                &exec,
+            ),
+            Err(ProbabilityDocumentError::Unsupported)
+        ));
+        assert!(matches!(
+            key(MonitorState::Fraction { remaining: 1 }, &steps),
+            Err(ProbabilityDocumentError::Unsupported)
+        ));
     }
 
     /// FR-1043 "Product and payoff": an undecided control ranks by its
