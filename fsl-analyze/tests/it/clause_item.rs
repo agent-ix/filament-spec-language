@@ -21,6 +21,7 @@ use fsl_replay::{
     CounterexampleKind, IncompleteCause, InconclusiveCause, ModelCheckLimit, ModelTraceObservation,
     ModelTraceValue, TerminalValue,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::FixtureCheckedCopy};
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -60,7 +61,9 @@ fn clock_preflight_binds_the_complete_selected_declarations_rows() {
         },
     );
     let native = world.subject(&["c"]);
-    let selected = fsl_analyze::analyze::checked_model_subject(&native).unwrap();
+    let selected = fsl_analyze::analyze::checked_model_subject(&native, &TestRoot::new().exec())
+        .expect("the fixture proof bounds copy")
+        .expect("the fixture's checked subject");
     let item = fsl_replay::CheckItem::Clause { claim: &claim };
     let check = |rows: Vec<fsl_package_base::TemporalClockSelection>| {
         fsl_replay_certificate_check::certificate::clock_selection::validate_settlement_clocks(
@@ -189,6 +192,7 @@ fn run(world: &World, limits: ClauseExplorationLimits) -> fsl_analyze::analyze::
             &engines,
             vec![subject.item(RequestIndex::new(0))],
             &Cancel::new(),
+            &TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -240,6 +244,7 @@ fn run_with_native_budget(
             &engines,
             vec![subject.item(RequestIndex::new(0))],
             &Cancel::new(),
+            &TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -265,7 +270,7 @@ fn a_clause_a_transition_breaks_settles_refuted_with_a_replayed_counterexample()
     let counterexample = record
         .model_check
         .as_ref()
-        .and_then(|model| model.counterexample().cloned())
+        .and_then(|model| model.counterexample().map(FixtureCheckedCopy::fixture_copy))
         .map(Box::new)
         .expect("the record carries the counterexample");
     assert_eq!(counterexample.kind, CounterexampleKind::Formula);
@@ -284,12 +289,13 @@ fn a_clause_a_transition_breaks_settles_refuted_with_a_replayed_counterexample()
                 &engines,
                 vec![subject(&world, ClauseExplorationLimits::default()).item(RequestIndex::new(0))],
                 &Cancel::new(),
+                &TestRoot::new().exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
             .expect("the declared analysis output allowance admits this request")
         };
-        fsl_analyze::analyze::split_records(records, &world.package).1
+        fsl_analyze::analyze::split_records(records, &world.package, &TestRoot::new().exec()).1
     };
     let [found] = found.as_slice() else {
         panic!("one counterexample")
@@ -340,7 +346,7 @@ fn a_claim_that_takes_a_modulus_by_zero_settles_refuted_with_a_replayed_undefine
     let counterexample = record
         .model_check
         .as_ref()
-        .and_then(|model| model.counterexample().cloned())
+        .and_then(|model| model.counterexample().map(FixtureCheckedCopy::fixture_copy))
         .map(Box::new)
         .expect("the record carries the counterexample");
     let CounterexampleKind::UndefinedEvaluation(evaluation) = &counterexample.kind else {
@@ -377,12 +383,13 @@ fn a_claim_that_takes_a_modulus_by_zero_settles_refuted_with_a_replayed_undefine
                 &engines,
                 vec![subject.item(RequestIndex::new(0))],
                 &Cancel::new(),
+                &TestRoot::new().exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
             .expect("the declared analysis output allowance admits this request")
         };
-        fsl_analyze::analyze::split_records(records, &world.package)
+        fsl_analyze::analyze::split_records(records, &world.package, &TestRoot::new().exec())
     };
     let [found_one] = found.as_slice() else {
         panic!("one counterexample")
@@ -401,8 +408,13 @@ fn a_claim_that_takes_a_modulus_by_zero_settles_refuted_with_a_replayed_undefine
     // The item the document writes keeps the cause beside the counterexample:
     // `refuted`, never `undefined`, and FR-285 maps it to exit 10.
     let mut item_output = output_admission();
-    let item = fsl_analyze::analyze::analyze_item(&mut terminals[0], &found, &mut item_output)
-        .expect("an item");
+    let item = fsl_analyze::analyze::analyze_item(
+        &mut terminals[0],
+        &found,
+        &TestRoot::new().exec(),
+        &mut item_output,
+    )
+    .expect("an item");
     assert_eq!(item.category(), Category::Violation);
     assert_eq!(item.category().exit_code(), 10);
     let written = serde_json::to_value(&item).expect("an item is JSON");
@@ -451,6 +463,7 @@ fn an_unspelled_counterexample_fails_its_item_and_not_the_document() {
                 &engines,
                 vec![subject(world, ClauseExplorationLimits::default()).item(RequestIndex::new(0))],
                 &Cancel::new(),
+                &TestRoot::new().exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -463,24 +476,39 @@ fn an_unspelled_counterexample_fails_its_item_and_not_the_document() {
     assert!(matches!(terminals[0].value(), TerminalValue::Refuted));
     let mut item_output = output_admission();
     assert!(matches!(
-        fsl_analyze::analyze::analyze_item(&mut terminals[0], &[], &mut item_output),
+        fsl_analyze::analyze::analyze_item(
+            &mut terminals[0],
+            &[],
+            &TestRoot::new().exec(),
+            &mut item_output,
+        ),
         Err(fsl_replay::OutcomeItemError::MissingCounterexample)
     ));
     let mut document_output = output_admission();
     assert!(matches!(
-        fsl_analyze::analyze::analyze_document(&mut terminals, &[], &mut document_output),
+        fsl_analyze::analyze::analyze_document(
+            &mut terminals,
+            &[],
+            &TestRoot::new().exec(),
+            &mut document_output,
+        ),
         Err(fsl_replay::OutcomeItemError::MissingCounterexample)
     ));
     // The same record with no claim to locate its undefined evaluation.
     let mut records = item(&world);
     records[0].claim = None;
-    let (mut terminals, found) = fsl_analyze::analyze::split_records(records, &world.package);
+    let (mut terminals, found) =
+        fsl_analyze::analyze::split_records(records, &world.package, &TestRoot::new().exec());
     assert!(found.is_empty());
     assert!(matches!(terminals[0].value(), TerminalValue::Failed));
     let mut document_output = output_admission();
-    let document =
-        fsl_analyze::analyze::analyze_document(&mut terminals, &found, &mut document_output)
-            .expect("a failed item is an item");
+    let document = fsl_analyze::analyze::analyze_document(
+        &mut terminals,
+        &found,
+        &TestRoot::new().exec(),
+        &mut document_output,
+    )
+    .expect("a failed item is an item");
     let written: serde_json::Value = serde_json::from_slice(
         &fsl_command::outcome_format::outcome_document_bytes(&document).expect("a document writes"),
     )
@@ -576,14 +604,20 @@ fn a_package_of_two_source_units_replays_from_its_complete_provision() {
     let dependencies = DependencyInput::default();
     let units =
         admit_parsed_unit_list(units, &dependencies).expect("both headers and source labels admit");
-    let packages =
-        fsl_model_intake::package_input([world.extra.domain.document.as_slice()]).expect("admits");
+    let packages = fsl_model_intake::package_input(
+        [world.extra.domain.document.as_slice()],
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("admits");
     let selected = select_units(
         &units,
         &packages,
         ModelNormalizationLimits::default(),
         fsl_cst::SyntaxLimits::default(),
-        TestRoot::new().bounds(), TestRoot::new().exec().builder())
+        fixture_bounds(),
+        fixture_storage(),
+    )
     .expect("the model selection admits")
     .into_value();
     let checked = check_units(
@@ -593,7 +627,8 @@ fn a_package_of_two_source_units_replays_from_its_complete_provision() {
             &selected,
             &dependencies,
             SpineLimits::default(),
-            &Cancel::new(),
+            fixture_bounds(),
+            fixture_storage(),
         ),
     )
     .expect("the qualified frontend checks both source units")
@@ -646,7 +681,7 @@ fn a_package_of_two_source_units_replays_from_its_complete_provision() {
             smt_run: Default::default(),
             reductions: Default::default(),
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the model checker produces a real candidate");
     let fsl_replay::ModelCheckOutcome::Violated { counterexample, .. } = raw else {
@@ -665,6 +700,7 @@ fn a_package_of_two_source_units_replays_from_its_complete_provision() {
             &Engines::fsl().expect("the engines register"),
             vec![subject.item(RequestIndex::new(0))],
             &Cancel::new(),
+            &TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -706,11 +742,11 @@ fn a_tampered_counterexample_or_another_unit_is_refused_by_the_replay() {
     let counterexample = record
         .model_check
         .as_ref()
-        .and_then(|model| model.counterexample().cloned())
+        .and_then(|model| model.counterexample().map(FixtureCheckedCopy::fixture_copy))
         .map(Box::new)
         .expect("the record carries the counterexample");
 
-    let mut outside = counterexample.clone();
+    let mut outside = counterexample.fixture_copy();
     outside.initial_state = 1;
     assert!(subject(&world, ClauseExplorationLimits::default())
         .replay_with_fixture_output(&outside, &filament_exact::Cancel::new())
@@ -791,6 +827,7 @@ fn a_package_route_refutation_replays_from_the_handoff_as_the_source_refutation(
         &bare,
         binding.packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &mut budget,
     )
     .expect("the package route reads every form")
     .with_reference_budget(
@@ -816,6 +853,8 @@ fn a_package_route_refutation_replays_from_the_handoff_as_the_source_refutation(
         AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &key,
         ClauseExplorationLimits::default(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the package holds the clause");
     let mut engines = Engines::default();
@@ -832,6 +871,7 @@ fn a_package_route_refutation_replays_from_the_handoff_as_the_source_refutation(
             &engines,
             vec![subject.item(RequestIndex::new(0))],
             &Cancel::new(),
+            &TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -883,6 +923,7 @@ fn over_package_route(
         &bare,
         binding.packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &mut budget,
     )
     .expect("the package route reads every form")
     .with_reference_budget(
@@ -932,6 +973,8 @@ fn package_fairness_and_capture_items_match_source_with_the_original_budget() {
             AnalyzeLimits::published(DeadlineSupply::Unbounded),
             &key,
             ClauseExplorationLimits::default(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("fairness is an admitted package fact");
         let mut engines = Engines::default();
@@ -948,6 +991,7 @@ fn package_fairness_and_capture_items_match_source_with_the_original_budget() {
                 &engines,
                 vec![subject.item(RequestIndex::new(0))],
                 &Cancel::new(),
+                &TestRoot::new().exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -1012,6 +1056,8 @@ fn package_fairness_and_capture_items_match_source_with_the_original_budget() {
                 AnalyzeLimits::published(DeadlineSupply::Unbounded),
                 &key,
                 ClauseExplorationLimits::default(),
+                fixture_bounds(),
+                fixture_storage(),
             )
             .expect("captures are admitted package facts");
             let mut engines = Engines::default();
@@ -1028,6 +1074,7 @@ fn package_fairness_and_capture_items_match_source_with_the_original_budget() {
                     &engines,
                     vec![subject.item(RequestIndex::new(0))],
                     &Cancel::new(),
+                    &TestRoot::new().exec(),
                     fsl_replay::CertificationPolicy::AdmitAny,
                     &mut output_admission,
                 )
@@ -1085,6 +1132,7 @@ fn a_failed_replay_emission_settles_failed_with_the_package_emission_fault() {
             &engines,
             vec![subject.item(RequestIndex::new(0))],
             &Cancel::new(),
+            &TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1461,6 +1509,8 @@ fn a_closure_lasso_replays_alike_on_the_source_and_the_package_routes() {
                     AnalyzeLimits::published(DeadlineSupply::Unbounded),
                     &key,
                     ClauseExplorationLimits::default(),
+                    fixture_bounds(),
+                    fixture_storage(),
                 )
                 .expect("the package holds the clause")
                 .configured(temporal(selected))
@@ -1541,6 +1591,7 @@ fn closure_round_trip(formula: &str, stem: usize) {
                 &engines,
                 vec![item],
                 &Cancel::new(),
+                &TestRoot::new().exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -1572,7 +1623,7 @@ fn closure_round_trip(formula: &str, stem: usize) {
     // with a null `over_binding` (the item fixes the instance, never the
     // document), so the lasso is written unbound and the item's own instance
     // is restored on the read-back object before it replays.
-    let mut unbound = found.clone();
+    let mut unbound = found.fixture_copy();
     unbound.over_binding = None;
     let wire = fsl_replay::temporal_wire(&unbound, None, None).expect("the lasso is spelled");
     assert_eq!(wire["loop"][0]["transition"]["type"], "closure-stutter");
@@ -1617,6 +1668,8 @@ fn closure_round_trip(formula: &str, stem: usize) {
             AnalyzeLimits::published(DeadlineSupply::Unbounded),
             &key,
             ClauseExplorationLimits::default(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the package holds the clause")
         .configured(temporal());
@@ -1678,7 +1731,7 @@ fn the_replay_stage_limits_are_the_runs_i2_bounds_and_nothing_else() {
     let carried = limits.replay_stage_limits();
     assert_eq!(carried, expected);
     assert!(carried.keys().all(|name| name.starts_with("i2.")));
-    assert_eq!(carried.len(), 7);
+    assert_eq!(carried.len(), 8);
     // The request decodes every entry: none is refused as unknown.
     let _decoded = carried
         .iter()
@@ -1810,6 +1863,8 @@ fn source_and_package_model_replay_preserve_the_original_cancellation() {
             AnalyzeLimits::published(DeadlineSupply::Unbounded),
             &key,
             ClauseExplorationLimits::default(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the admitted package owns the actual clause");
         assert!(matches!(
@@ -1886,6 +1941,8 @@ fn pre_cancelled_model_factories_refuse_before_zero_byte_denials() {
             limits,
             &key,
             ClauseExplorationLimits::default(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the native package owns the clause before replay byte admission");
         assert!(matches!(

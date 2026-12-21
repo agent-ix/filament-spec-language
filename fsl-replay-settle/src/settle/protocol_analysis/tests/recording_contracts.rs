@@ -153,7 +153,7 @@ fn check_publication(mode: Publication) {
                 let calls = Cell::new(0);
                 let checked = Cell::new(0);
                 let result =
-                    assess_recording_native(request, &mut eval, |assessment, _, _, check| {
+                    assess_recording_native(request, &mut eval, |assessment, _, _, ctx, check| {
                         calls.set(calls.get() + 1);
                         let output = raw(matches!(mode, Publication::Contradicts));
                         if calls.get() != 1 {
@@ -168,11 +168,11 @@ fn check_publication(mode: Publication) {
                             Publication::Skips | Publication::Contradicts => Ok(output),
                             Publication::Repeats => {
                                 let before = original.0.lock().unwrap().visits();
-                                assert!(check(), "the actual cut reproduces: {route}");
+                                assert!(check(ctx), "the actual cut reproduces: {route}");
                                 checked.set(checked.get() + 1);
                                 let once = original.0.lock().unwrap().visits();
                                 assert!(once > before, "the original ledger funds real cut work");
-                                assert!(check(), "the same original successful check is reused");
+                                assert!(check(ctx), "the same original successful check is reused");
                                 assert_eq!(
                                     original.0.lock().unwrap().visits(),
                                     once,

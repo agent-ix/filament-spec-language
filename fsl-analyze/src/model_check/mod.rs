@@ -70,16 +70,18 @@ pub(crate) use graph_settlement::{GraphRunSettlementRequest, StateGraphPipelineR
 #[implements("FR-1051-AC-4")]
 pub fn protocol_certificate_request<'a>(
     subject: fsl_eval::model_subject::ProtocolSubject<'a>,
+    exec: &fsl_eval::context::EvalContext<'_>,
     temporal_clock_selections: &'a [fsl_package_base::TemporalClockSelection],
     item: fsl_replay::ModelCheckItem<'_>,
     max_store_buffer: Option<u64>,
     max_messages: Option<u64>,
     max_live_instances: Option<u64>,
     claim: Option<&filament_semantic_value::provenance::OccurrenceKey>,
-) -> Option<fsl_replay::ProtocolCertificateRequest<'a>> {
+) -> Result<Option<fsl_replay::ProtocolCertificateRequest<'a>>, filament_exact::Stop> {
     fsl_engine_kernel::model_check::protocol_certificate::protocol_certificate_request(
         crate::analyze::checked_model_subject,
         subject,
+        exec,
         temporal_clock_selections,
         item,
         fsl_engine_kernel::model_check::protocol_certificate::ProtocolCertificateBounds {
