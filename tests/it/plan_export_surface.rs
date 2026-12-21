@@ -918,13 +918,7 @@ fn the_six_reference_planning_examples_plan_as_specified() {
             let synthesis = request_value["request"]["synthesis"]
                 .as_object_mut()
                 .expect("published synthesis request");
-            let accounting = synthesis
-                .remove("accounting")
-                .expect("legacy rollout accounting setting");
-            let work = accounting["work_units"]
-                .as_u64()
-                .expect("published rollout work bound");
-            synthesis.insert("limits".to_owned(), json!({"max_work": work}));
+            synthesis.remove("accounting");
             std::fs::write(&request, serde_json::to_vec(&request_value).unwrap()).unwrap();
         }
         let (exit, value) = match fsl_command::command::run(&fsl_command::command::RunRequest::new(
@@ -2855,18 +2849,11 @@ fn transfer_run_over(
     supply_spec: bool,
     closure_unit: bool,
 ) -> (u8, Value) {
-    let limits = std::collections::BTreeMap::from([(
-        fsl_foundation::Setting::I2WorkUnits,
-        fsl_bench::package::read_limits().work,
-    )]);
     transfer_run_declaring(
         members,
         supply_spec,
         &transfer_declarations(closure_unit),
-        &fsl_command::command::RequestOverrides {
-            limits: Some(&limits),
-            ..Default::default()
-        },
+        &Default::default(),
     )
 }
 
@@ -4883,10 +4870,6 @@ fn weak_each_refinement_fairness_does_not_transfer_a_weak_whole_claim() {
         "on origin { fair weak whole Spec::Counter::inc;",
         1,
     );
-    let limits = std::collections::BTreeMap::from([(
-        fsl_foundation::Setting::I2WorkUnits,
-        fsl_bench::package::read_limits().work,
-    )]);
     let (exit, value) = transfer_run_declaring(
         &[(
             "refinement_transfer",
@@ -4894,10 +4877,7 @@ fn weak_each_refinement_fairness_does_not_transfer_a_weak_whole_claim() {
         )],
         true,
         &declarations,
-        &fsl_command::command::RequestOverrides {
-            limits: Some(&limits),
-            ..Default::default()
-        },
+        &Default::default(),
     );
     let result = transfer(&value, "EventuallyTwo");
     assert_eq!(result["slots"][0]["value"], "proved", "{value}");
