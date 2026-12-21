@@ -48,7 +48,12 @@ fn compile(text: &str) -> Result<Value, ReplayRefusal> {
                 path: "unit.native",
                 bytes: text.as_bytes(),
             },
-            &fsl_model_intake::package_input([MODEL], fsl_replay_base::test_support::fixture_bounds(), fsl_replay_base::test_support::fixture_storage()).expect("fixture model packages admit"),
+            &fsl_model_intake::package_input(
+                [MODEL],
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
+            .expect("fixture model packages admit"),
             &DependencyInput::default(),
             stages,
             ReplayLimits::default(),

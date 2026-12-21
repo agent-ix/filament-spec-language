@@ -4,13 +4,13 @@
 
 use filament_semantic_value::catalog::{Category, InternalFault};
 use fsl_foundation::BackendId;
-use fsl_replay_base::test_support::FixtureContext;
 use fsl_replay::{
     read_backend_provider_envelope, BackendProviderSource, CallSiteRefusal, DeclineCode,
     EvaluatedValue, InconclusiveCause, InputArmResult, ProofRefusalCause, ReplayRefusal,
     ReplayResult, ReplayResultVerdict, ReportedInconclusiveCause, RequestIndex, TerminalRecord,
     TerminalValue, WitnessArmResult, WitnessCheck,
 };
+use fsl_replay_base::test_support::FixtureContext;
 use ix_trace_rs::trace;
 
 #[test]
@@ -22,7 +22,8 @@ fn facade_caps_byte_read_proof_without_copying_its_source() {
         projected_nodes: 100_000,
     });
     let fixture = FixtureContext::new();
-    let limits = fsl_foundation::identity_text::WireLimits::new(fixture.bounds(), fixture.storage());
+    let limits =
+        fsl_foundation::identity_text::WireLimits::new(fixture.bounds(), fixture.storage());
     let record = TerminalRecord::proved(RequestIndex::new(23), BackendId::new("core"), 4);
     let capped = record.cap_certification_from_bytes();
     assert_eq!(capped.value().category(), Category::Success);

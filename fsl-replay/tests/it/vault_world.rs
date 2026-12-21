@@ -1797,20 +1797,21 @@ mod tp4 {
                 )
                 .expect("the fixture native construction succeeds")
             };
-            let expected = settlement();
+            let original = settlement();
             let TerminalValue::Proved {
                 basis,
                 certification,
-            } = expected.value()
+            } = original.value()
             else {
                 panic!("the fixture proof must be certified before cross-check settlement");
             };
-            let expected_basis = basis;
+            let expected_basis = fsl_replay::ProofBasis::BoundedComplete { depth: 3 };
+            assert_eq!(basis, &expected_basis);
             let expected_certification = *certification;
             let refused = TerminalRecord::from_smt_settlement(
                 RequestIndex::new(0),
                 BackendId::new("cvc5"),
-                settlement(),
+                original,
             )
             .expect_err("an unnamed tool is refused, not dropped");
             assert_eq!(refused.refusal, CrossCheckRefusal::EmptyTool);
@@ -1821,7 +1822,7 @@ mod tp4 {
             else {
                 panic!("the refusal must retain the original proof settlement");
             };
-            assert_eq!(basis, expected_basis);
+            assert_eq!(basis, &expected_basis);
             assert_eq!(*certification, expected_certification);
             assert!(
                 <fsl_replay::TerminalRecord as TerminalRecordCrossCheck>::proved_by_smt_proof(

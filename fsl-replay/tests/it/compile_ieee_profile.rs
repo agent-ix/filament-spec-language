@@ -44,8 +44,12 @@ fn fixture_exec() -> fsl_foundation::exec::Exec<'static> {
 fn wire(text: &str) -> Value {
     let compiled = compile(text).unwrap_or_else(|error| panic!("{text}\n{error:?}"));
     let mut wire = serde_json::from_slice(compiled.package().bytes()).expect("emitted JSON");
-    fsl_package::wire_id::resolve_operand_slots_bounded(&mut wire, fsl_replay_base::test_support::fixture_bounds(), fsl_replay_base::test_support::fixture_storage())
-        .expect("every operand slot names a row entry");
+    fsl_package::wire_id::resolve_operand_slots_bounded(
+        &mut wire,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("every operand slot names a row entry");
     wire
 }
 

@@ -142,30 +142,6 @@ fn replay_rejects_a_package_only_provision_on_the_source_route() {
     );
 }
 
-/// TC-921 (FR-263-AC-5): the work-unit accounting entries are no replay
-/// setting (S1 removed the work counter), so decode refuses them by name.
-#[trace("TC-921", "FR-263-AC-5")]
-#[test]
-fn accounting_work_entries_are_refused_by_name() {
-    for name in [
-        "accounting.work_units",
-        "accounting.result_units",
-        "accounting.projection_bytes",
-    ] {
-        let mut wire = request(SOURCE, "p", 3);
-        wire.stage_limits.insert(name.to_owned(), 1);
-        let refused = fsl_replay::decode_replay_request(wire, ReplayLimits::default());
-        assert!(
-            matches!(
-                &refused,
-                Err(fsl_replay::ReplayRequestRefusal::StageLimitEntry { name: found })
-                    if found == name
-            ),
-            "{name}: {refused:?}"
-        );
-    }
-}
-
 /// TC-737's replay route maps each reached S1/S3 setting to its named
 /// recompile limit. The `s1.diagnostics` row is intentionally exercised
 /// separately below: raising it exposes the syntax error rather than

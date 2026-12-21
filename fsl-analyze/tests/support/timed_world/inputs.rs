@@ -20,10 +20,10 @@ use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimulationRequest, ModelSystem, PopulationUniverse,
 };
+use fsl_replay_base::test_support::fixture_bounds;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
-use fsl_replay_base::test_support::fixture_bounds;
 use serde_json::{json, Value as Json};
 
 pub(crate) const PACKAGE: &str = "test/timed";
@@ -659,18 +659,20 @@ fn world_built_in_with_protocol_selection_and_source(
         source_identity,
         checked_package,
     );
-    let prepared = Prepared::check(declarations, mode, &mut fixture_context())
-    .unwrap_or_else(|failure| match failure {
-        fsl_semantics::check::ContextSourcePreparedCheckRefusal::Check(refusals) => {
-            panic!("the unit checks: {refusals:?}")
-        }
-        fsl_semantics::check::ContextSourcePreparedCheckRefusal::Source(refusal) => {
-            panic!("the explicit fixture capture allowance admits source: {refusal:?}")
-        }
-        fsl_semantics::check::ContextSourcePreparedCheckRefusal::Stopped(stop) => {
-            panic!("the timed-world source check stopped: {stop:?}")
-        }
-    });
+    let prepared =
+        Prepared::check(declarations, mode, &mut fixture_context()).unwrap_or_else(|failure| {
+            match failure {
+                fsl_semantics::check::ContextSourcePreparedCheckRefusal::Check(refusals) => {
+                    panic!("the unit checks: {refusals:?}")
+                }
+                fsl_semantics::check::ContextSourcePreparedCheckRefusal::Source(refusal) => {
+                    panic!("the explicit fixture capture allowance admits source: {refusal:?}")
+                }
+                fsl_semantics::check::ContextSourcePreparedCheckRefusal::Stopped(stop) => {
+                    panic!("the timed-world source check stopped: {stop:?}")
+                }
+            }
+        });
     let mut fields = json!({"phase": {"integer": "0"}, "inflight": {"boolean": false},
         "late": {"boolean": false}, "retried": {"boolean": false}});
     for (name, value) in extra.as_object().expect("extra fields") {
@@ -756,29 +758,28 @@ impl World {
     /// The reference of the object `key` of the world's `Call` type.
     pub(crate) fn reference(&self, key: &str) -> filament_exact::ObjectReference {
         let ctx = fixture_context();
-            let (effective, universe) =
-                fsl_semantics::model::observation::declared_type_universe_for(
-                    self.package.checked().model_selections(),
-                    &self.documents.packages,
-                    ModelNormalizationLimits::default(),
-                    &DeclarationKey {
-                        package: self.extra.identity.clone(),
-                        node: format!("ix://{}/Call", self.extra.identity),
-                    },
-                    ctx.bounds(),
-                    ctx.builder(),
-                )
-                .expect("the universe derives")
-                .expect("Call is declared");
-            filament_exact::ObjectReference::construct(
-                universe,
-                effective,
-                filament_exact::ObjectId::construct(key.to_owned(), ctx.bounds(), ctx.builder())
-                    .expect("an id"),
-                ctx.bounds(),
-                ctx.builder(),
-            )
-            .expect("the reference fits")
+        let (effective, universe) = fsl_semantics::model::observation::declared_type_universe_for(
+            self.package.checked().model_selections(),
+            &self.documents.packages,
+            ModelNormalizationLimits::default(),
+            &DeclarationKey {
+                package: self.extra.identity.clone(),
+                node: format!("ix://{}/Call", self.extra.identity),
+            },
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .expect("the universe derives")
+        .expect("Call is declared");
+        filament_exact::ObjectReference::construct(
+            universe,
+            effective,
+            filament_exact::ObjectId::construct(key.to_owned(), ctx.bounds(), ctx.builder())
+                .expect("an id"),
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .expect("the reference fits")
     }
 
     /// The model system over the world's universe.

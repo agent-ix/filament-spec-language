@@ -361,11 +361,7 @@ fn public_handoff_preserves_selected_rows_and_delegates_the_native_checker() {
             .expect("base only");
         assert!(certificate.steps.is_empty());
         assert!(matches!(
-            request.check_smt_proof(
-                &certificate,
-                &CertificateCheckLimits::default(),
-                &mut ctx
-            ),
+            request.check_smt_proof(&certificate, &CertificateCheckLimits::default(), &mut ctx),
             Ok(SmtProofCheck::Verified)
         ));
     });
@@ -596,11 +592,7 @@ fn public_handoff_stops_at_its_own_exact_stage_limits_and_cancellation() {
             Ok(SmtProofCheck::Stopped(IncompleteCause::LimitReached { .. }))
         ));
         assert!(matches!(
-            request.check_smt_proof(
-                &certificate,
-                &CertificateCheckLimits::default(),
-                &mut ctx
-            ),
+            request.check_smt_proof(&certificate, &CertificateCheckLimits::default(), &mut ctx),
             Ok(SmtProofCheck::Verified)
         ));
         let cancel = Cancel::new();

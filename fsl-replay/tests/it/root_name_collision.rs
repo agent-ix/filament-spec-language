@@ -14,8 +14,8 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::ExpansionLimits;
 use fsl_foundation::{BackendId, Code};
 use fsl_package::{
-    BarePackage, DependencyArtifact, DependencyJoinRefusal, EmitLimits,
-    ObligationIdentity, V2ReadLimits,
+    BarePackage, DependencyArtifact, DependencyJoinRefusal, EmitLimits, ObligationIdentity,
+    V2ReadLimits,
 };
 use fsl_replay::spine::{ImportRefusal, SpineStage};
 use fsl_replay::{
@@ -105,18 +105,25 @@ fn artifact_of(name: &str, source: &str) -> DependencyArtifact {
     )
     .expect("the emission admits");
     let mut budget = join_budget();
-    let identity_bytes = fsl_package::identity_rows(&emission, &admitted, fixture.bounds(), fixture.storage())
-        .expect("identity rows")
-        .to_bytes(&admitted, fixture.bounds(), fixture.storage())
-        .expect("identity bytes");
-    let equality_bytes = fsl_package::equality_witness(&emission, &admitted, fixture.bounds(), fixture.storage())
-        .expect("equality rows")
-        .to_bytes(&admitted, fixture.bounds(), fixture.storage())
-        .expect("equality bytes");
+    let identity_bytes =
+        fsl_package::identity_rows(&emission, &admitted, fixture.bounds(), fixture.storage())
+            .expect("identity rows")
+            .to_bytes(&admitted, fixture.bounds(), fixture.storage())
+            .expect("identity bytes");
+    let equality_bytes =
+        fsl_package::equality_witness(&emission, &admitted, fixture.bounds(), fixture.storage())
+            .expect("equality rows")
+            .to_bytes(&admitted, fixture.bounds(), fixture.storage())
+            .expect("equality bytes");
     let identities = fsl_package::ReadIdentityRows::read(&identity_bytes, &admitted, &mut budget)
         .expect("the identity file reads");
-    let equality = fsl_package::ReadEqualityRows::read(&equality_bytes, &admitted, fixture.bounds(), fixture.storage())
-        .expect("the equality file reads");
+    let equality = fsl_package::ReadEqualityRows::read(
+        &equality_bytes,
+        &admitted,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the equality file reads");
     DependencyArtifact::from_transport(
         admitted.name().to_owned(),
         Arc::new(admitted),

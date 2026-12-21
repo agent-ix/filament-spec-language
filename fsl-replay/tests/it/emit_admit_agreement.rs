@@ -33,7 +33,8 @@ use filament_exact::Cancel;
 use fsl_bench::prop::{self, near_miss, unit};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
-    self, DependencyInput, EmittedUnit, FrontEndFailure, PackageEmissionLimits, ParseRequest, SpineLimits,
+    self, DependencyInput, EmittedUnit, FrontEndFailure, PackageEmissionLimits, ParseRequest,
+    SpineLimits,
 };
 use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use ix_trace_rs::trace;
@@ -57,8 +58,12 @@ fn emit_with_model_documents(
     let cancel = Cancel::new();
     let identity = SourceIdentity::new("agent-ix", "emit-admit");
     let limits = SpineLimits::default();
-    let packages = fsl_model_intake::package_input(model_documents.iter().copied(), fsl_replay_base::test_support::fixture_bounds(), fsl_replay_base::test_support::fixture_storage())
-        .expect("the supplied model documents admit");
+    let packages = fsl_model_intake::package_input(
+        model_documents.iter().copied(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the supplied model documents admit");
     let parsed = spine::parse(
         &ParseRequest {
             source: &identity,
