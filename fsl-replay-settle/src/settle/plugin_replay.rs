@@ -207,6 +207,10 @@ impl PluginReplayContext {
                 source.text().as_bytes().to_vec(),
             );
         }
+        let byte_provision = byte_provision
+            .into_iter()
+            .map(|((authority, identity), bytes)| (authority, identity, bytes))
+            .collect();
         let mut documents = Vec::new();
         for document in models.packages().values() {
             exec.bounds().poll()?;
