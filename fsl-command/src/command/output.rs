@@ -227,8 +227,15 @@ impl NativeResult {
     /// The FR-1030 `native-refinement-transfer-result/1` document.
     pub(super) fn transfer_document(
         document: &super::wire::RefinementTransferDocument,
-    ) -> Result<Self, serde_json::Error> {
-        serde_json::to_value(document).map(Self::ordinary)
+        ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> super::Result<Self> {
+        document
+            .to_json_bounded(ctx.bounds(), ctx.builder())
+            .map(Self::ordinary)
+            .map_err(|error| match error {
+                super::wire::BoundedWireError::Stopped(stop) => super::ctx_stop(ctx, stop),
+                super::wire::BoundedWireError::Json(error) => RunCause::Output(error),
+            })
     }
 
     /// FR-1037's bounded synthesis outcome.
@@ -240,8 +247,17 @@ impl NativeResult {
     /// model-based test request.
     pub(super) fn model_based_test_document(
         document: &super::wire::ModelBasedTestDocument,
-    ) -> Result<Self, serde_json::Error> {
-        serde_json::to_value(document).map(Self::ordinary)
+        ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> super::Result<Self> {
+        document
+            .to_json_bounded(ctx.bounds(), ctx.builder())
+            .map(Self::ordinary)
+            .map_err(|error| match error {
+                super::wire::BoundedModelResultWriteError::Stopped(stop) => {
+                    super::ctx_stop(ctx, stop)
+                }
+                super::wire::BoundedModelResultWriteError::Json(error) => RunCause::Output(error),
+            })
     }
 
     /// The FR-862 replay result: FR-323's `results` disposition.
@@ -757,23 +773,23 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             types::Stage::Request,
             types::Details::Object(super::package_read_limit_details(limit, None)),
         ),
-        RunCause::AnalyzeComposition(refusal) => match refusal.native_limit() {
-            Some(limit) => (
-                types::Stage::PackageRead,
-                types::Details::Object(super::package_read_limit_details(limit, None)),
-            ),
-            None => (
-                types::Stage::Request,
-                match refusal.as_ref() {
-                    fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(
-                        refusal,
-                    ) => types::Details::Object(serde_json::Map::from_iter([(
-                        "path".to_owned(),
-                        Value::String(refusal.pointer()),
-                    )])),
-                    _ => types::Details::Empty {},
-                },
-            ),
+        RunCause::AnalyzeComposition(refusal) => match refusal.as_ref() {
+            fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(request) => {
+                match request.as_ref() {
+                    fsl_replay::planner::RequestRefusal::Stopped { stop, .. } => (
+                        types::Stage::PackageRead,
+                        types::Details::Object(super::kernel_stop_details(stop)),
+                    ),
+                    _ => (
+                        types::Stage::Request,
+                        types::Details::Object(serde_json::Map::from_iter([(
+                            "path".to_owned(),
+                            Value::String(request.pointer()),
+                        )])),
+                    ),
+                }
+            }
+            _ => (types::Stage::Request, types::Details::Empty {}),
         },
         RunCause::PackageReadLimit { limit, pointer, .. } => (
             types::Stage::PackageRead,
@@ -848,10 +864,6 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             RunCause::RecordingResultRead(error) => super::recording_read_cause(error),
             RunCause::AnalyzeOutcomeRead(error) => super::recording_read_cause(error),
             RunCause::AnalyzeComposition(refusal) => match refusal.as_ref() {
-                fsl_analyze::analyze::document::CompositionSettlementRefusal::NativeLimit {
-                    limit,
-                    ..
-                } => Some(limit.kind().catalog_cause()),
                 fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(refusal) => {
                     Some(refusal.cause())
                 }
@@ -1453,6 +1465,7 @@ pub(super) fn spine_run_result(
     backend: Option<filament_eval::ExecutionBackendChoice>,
     settled: Option<fsl_analyze::analyze::document::SettledRun>,
     output_admission: Option<fsl_foundation::budget::OutputAdmission>,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> super::Result<RunResult> {
     spine_run_result_for_source(
         source.source(),
@@ -1461,6 +1474,7 @@ pub(super) fn spine_run_result(
         backend,
         settled,
         output_admission,
+        ctx,
     )
 }
 
@@ -1518,6 +1532,7 @@ pub(super) fn spine_run_result_for_source(
     backend: Option<filament_eval::ExecutionBackendChoice>,
     settled: Option<fsl_analyze::analyze::document::SettledRun>,
     mut output_admission: Option<fsl_foundation::budget::OutputAdmission>,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> super::Result<RunResult> {
     let mut result = run_report::spine_run_document(
         RunEcho::Source(types::RunSource {
@@ -1529,6 +1544,7 @@ pub(super) fn spine_run_result_for_source(
         backend,
         settled,
         output_admission.as_mut(),
+        ctx,
     )?;
     result.sources = crate::Sources::from_sources([source.clone()]);
     Ok(result)
@@ -1543,6 +1559,7 @@ pub(super) fn spine_run_result_for_package(
     function: &str,
     outcome: fsl_replay::spine::CallOutcome,
     mut output_admission: Option<fsl_foundation::budget::OutputAdmission>,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> super::Result<RunResult> {
     run_report::spine_run_document(
         RunEcho::Package(package),
@@ -1551,6 +1568,7 @@ pub(super) fn spine_run_result_for_package(
         None,
         None,
         output_admission.as_mut(),
+        ctx,
     )
 }
 
@@ -1561,6 +1579,7 @@ pub(super) fn spine_run_result_for_package_with_items(
     outcome: fsl_replay::spine::CallOutcome,
     settled: Option<fsl_analyze::analyze::document::SettledRun>,
     mut output_admission: Option<fsl_foundation::budget::OutputAdmission>,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> super::Result<RunResult> {
     run_report::spine_run_document(
         RunEcho::Package(package),
@@ -1569,6 +1588,7 @@ pub(super) fn spine_run_result_for_package_with_items(
         Some(filament_eval::ExecutionBackendChoice::Interpreter),
         settled,
         output_admission.as_mut(),
+        ctx,
     )
 }
 

@@ -52,7 +52,7 @@ pub struct ModelBasedTestDocument {
 pub enum BoundedModelResultWriteError {
     /// A node-key projection stopped under the supplied execution context.
     #[error("bounded result projection stopped")]
-    Stopped(#[source] filament_exact::Stop),
+    Stopped(filament_exact::Stop),
     /// A plain JSON member could not be encoded.
     #[error("result member could not be encoded: {0}")]
     Json(#[from] serde_json::Error),
@@ -61,6 +61,7 @@ pub enum BoundedModelResultWriteError {
 impl ModelBasedTestDocument {
     /// Build the result JSON while projecting every structural node key under
     /// the caller's bounds and storage owner.
+    #[implements("FR-752-AC-21", "FSpec-FR-190-AC-24", "FSpec-FR-190-AC-36")]
     pub fn to_json_bounded(
         &self,
         bounds: &filament_exact::Bounds,
@@ -208,7 +209,7 @@ fn contract_counterexample_json(
             value.insert(
                 "operation".to_owned(),
                 match &execution.operation {
-                    Some(node) => node_key_to_json(node, bounds, storage)
+                    Some(node) => node_key_to_json(&node.0, bounds, storage)
                         .map_err(BoundedModelResultWriteError::Stopped)?,
                     None => serde_json::Value::Null,
                 },
