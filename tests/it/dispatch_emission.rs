@@ -12,6 +12,7 @@ use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
     self, CheckedUnit, DependencyInput, PackageEmissionLimits, ParseRequest, SpineLimits,
 };
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -132,6 +133,7 @@ fn compile_with_model(document: Vec<u8>, declarations: &str) -> CheckedUnit {
     let source_text = source_text(declarations);
     let source = SourceIdentity::new("test", "dispatch");
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let limits = SpineLimits::default();
     let failure = |failure| spine::refusal_or_fault(failure).expect("no internal front-end fault");
     let parsed = spine::parse(
@@ -146,7 +148,13 @@ fn compile_with_model(document: Vec<u8>, declarations: &str) -> CheckedUnit {
     .map_err(failure)
     .expect("source parses")
     .into_value();
-    let models = spine::select(&parsed, &packages, limits.model, &cancel)
+    let models = spine::select(
+        &parsed,
+        &packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
         .map_err(failure)
         .expect("model selected")
         .into_value();
@@ -157,7 +165,8 @@ fn compile_with_model(document: Vec<u8>, declarations: &str) -> CheckedUnit {
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .map_err(failure)

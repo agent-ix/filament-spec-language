@@ -11,6 +11,7 @@ use fsl_cst::{
 use fsl_foundation::selection::ProfileCatalog;
 use fsl_foundation::source::SourceLabel;
 use fsl_foundation::{Phase, SourceIdentity, Span};
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 const DOCUMENTATION: &str = include_str!("../../docs/native-error-codes.md");
@@ -955,11 +956,11 @@ fn real_population_inputs_reach_foreign_incomplete_and_cardinality_codes() {
     }
 }
 
-/// NFR-012-M-8/-9: a concrete admitted member cannot pass either population
-/// extent or admission-work ceiling when the configured bound is zero.
+/// NFR-012-M-8: a concrete admitted member cannot pass the population extent
+/// ceiling when the configured bound is zero.
 #[test]
-#[trace("NFR-012-M-8", "NFR-012-M-9")]
-fn population_member_and_admission_work_ceilings_return_typed_denials() {
+#[trace("NFR-012-M-8")]
+fn population_member_ceiling_returns_a_typed_denial() {
     use fsl_semantics::model::dispatch::GeneralizationClosure;
     use fsl_semantics::model::population::{
         admit_binding, AdmissionLimitKind, AdmissionMeter, AdmissionOutcome,
@@ -977,34 +978,25 @@ fn population_member_and_admission_work_ceilings_return_typed_denials() {
         }],
     };
 
-    for (kind, limits, expected_setting) in [
-        (
-            AdmissionLimitKind::PopulationMembers,
-            PopulationAdmissionLimits::default().with_population_members(0),
-            "admission.population_members",
-        ),
-        (
-            AdmissionLimitKind::WorkUnits,
-            PopulationAdmissionLimits::default().with_work_units(0),
-            "admission.work_units",
-        ),
-    ] {
-        let mut meter = AdmissionMeter::new(limits);
-        let AdmissionOutcome::Incomplete(stop) = admit_binding(
-            &view,
-            &document,
-            &population_fixture::key("counters"),
-            GeneralizationClosure::Closed,
-            Some(1),
-            &mut meter,
-        ) else {
-            panic!("{expected_setting} must refuse the concrete member")
-        };
-        assert_eq!(stop.limit_kind, kind);
-        assert_eq!((stop.limit, stop.consumed, stop.next_charge), (0, 0, 1));
-        assert_eq!(stop.denial().setting().name(), expected_setting);
-        assert_eq!(stop.charge_point.as_str(), "binding.member");
-    }
+    let mut meter =
+        AdmissionMeter::new(PopulationAdmissionLimits::default().with_population_members(0));
+    let AdmissionOutcome::Incomplete(stop) = admit_binding(
+        &view,
+        &document,
+        &population_fixture::key("counters"),
+        GeneralizationClosure::Closed,
+        Some(1),
+        &mut meter,
+    ) else {
+        panic!("population member ceiling must refuse the concrete member")
+    };
+    assert_eq!(stop.limit_kind, AdmissionLimitKind::PopulationMembers);
+    assert_eq!((stop.limit, stop.consumed, stop.next_charge), (0, 0, 1));
+    assert_eq!(
+        stop.denial().setting().name(),
+        "admission.population_members"
+    );
+    assert_eq!(stop.charge_point.as_str(), "binding.member");
 }
 
 #[test]
@@ -1460,6 +1452,7 @@ fn an_admitted_complete_population_distinguishes_dangling_protocol_seeds() {
     let text =
         source("profile m = \"filament.model.complete/v1\"; object Parcel { population parcels; }");
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let source_identity = identity();
     let parsed = fsl_replay::spine::parse(
         &fsl_replay::spine::ParseRequest {
@@ -1477,7 +1470,8 @@ fn an_admitted_complete_population_distinguishes_dangling_protocol_seeds() {
         &parsed,
         &packages,
         ModelNormalizationLimits::default(),
-        &cancel,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("source model selection")
     .into_value();
@@ -1488,7 +1482,8 @@ fn an_admitted_complete_population_distinguishes_dangling_protocol_seeds() {
             &models,
             &fsl_replay::spine::DependencyInput::default(),
             fsl_replay::spine::SpineLimits::default(),
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .expect("original source checks")
@@ -1835,6 +1830,7 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
     let packages =
         fsl_model_intake::package_input([document.as_slice()]).expect("real selected domain");
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let source_identity = identity();
     let parsed = fsl_replay::spine::parse(
         &fsl_replay::spine::ParseRequest {
@@ -1851,7 +1847,8 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
         &parsed,
         &packages,
         ModelNormalizationLimits::default(),
-        &cancel,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("real model selection")
     .into_value();
@@ -1862,7 +1859,8 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
             &models,
             &fsl_replay::spine::DependencyInput::default(),
             fsl_replay::spine::SpineLimits::default(),
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .expect("both original invariant declarations check")

@@ -45,7 +45,7 @@ fn analyze(path: &Path, phase: Phase) -> Outcome {
 #[trace("FR-285-AC-3")]
 #[trace("TC-721", "FR-255-AC-71")]
 fn analyze_protocol_limits() {
-    use fsl_foundation::{Setting, SettingName};
+    use fsl_foundation::Setting;
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../examples/protocol-recommendation/analyze.json");
     guard(RunRoute::Analyze, 10, |phase| {
@@ -60,7 +60,7 @@ fn analyze_protocol_limits() {
             assert_eq!(item["replay"]["reproduced"], true, "{item}");
         }
         let spill = Setting::ModelCheckSpillMemoryCeilingBytes;
-        if phase == Phase::Limit(SettingName::Stage(spill), 1) {
+        if phase == Phase::Limit(spill, 1) {
             assert_eq!(outcome.exit, 22, "{}", outcome.value);
             let item = &outcome.value["items"][0];
             assert_eq!(
@@ -88,7 +88,7 @@ fn analyze_protocol_limits() {
 #[trace("FR-255-AC-1", "FR-255-AC-50", "FR-255-AC-71")]
 fn monitor_limits() {
     use fsl_analyze::analyze::ENGINE_SETTINGS;
-    use fsl_foundation::{Setting, SettingName};
+    use fsl_foundation::Setting;
 
     let case = Case::new();
     case.write(
@@ -129,7 +129,7 @@ function Even using v(n: Integer): Boolean pure { n * 2 - n = n }
         let mut limits = CommandLimits::monitor(defaults);
         phase.apply(&mut limits);
         let routed_limit = match phase {
-            Phase::Limit(SettingName::Stage(key), bound)
+            Phase::Limit(key, bound)
                 if ENGINE_SETTINGS.contains(&key) || key.is_emission_limit() =>
             {
                 Some((key, bound))
@@ -154,11 +154,9 @@ function Even using v(n: Integer): Boolean pure { n * 2 - n = n }
             options: &ProviderOptions::default(),
         };
         let result = if let Phase::Limit(
-            SettingName::Stage(
-                key @ (Setting::MonitorMaxActivations
-                | Setting::MonitorPreparationWorkUnits
-                | Setting::MonitorPreparationStorage),
-            ),
+            key @ (Setting::MonitorMaxActivations
+            | Setting::MonitorPreparationWorkUnits
+            | Setting::MonitorPreparationStorage),
             bound,
         ) = phase
         {
@@ -167,9 +165,7 @@ function Even using v(n: Integer): Boolean pure { n * 2 - n = n }
             let capacity = if key == Setting::MonitorMaxActivations {
                 bound
             } else {
-                limits
-                    .set(SettingName::Stage(Setting::MonitorMaxActivations), 8)
-                    .unwrap();
+                limits.set(Setting::MonitorMaxActivations, 8).unwrap();
                 if key == Setting::MonitorPreparationWorkUnits {
                     expected.work = bound;
                 } else {
@@ -494,8 +490,7 @@ fn recording_requirement_limits() {
 
 #[test]
 #[trace("FR-285-AC-1")]
-fn simulation_plan_projection_limits() {
-    use fsl_foundation::{AccountingSetting, SettingName};
+fn simulation_plan_output_byte_limits_preserve_incomplete_results() {
     let case = Case::new();
     case.write(
         "counter.json",
@@ -529,13 +524,7 @@ verify Release using v {
             "verification_plan":{"plan":"Release","execute":true,"initial":"initial.json"}
         }}),
     );
-    for phase in [
-        Phase::Control,
-        Phase::Limit(
-            SettingName::Accounting(AccountingSetting::ProjectionBytes),
-            0,
-        ),
-    ] {
+    for phase in [Phase::Control, Phase::Limit(Setting::EmitOutputBytes, 0)] {
         let outcome = phase.with_overrides(|overrides| {
             Outcome::run(command::run(&command::RunRequest {
                 overrides,

@@ -2444,6 +2444,7 @@ fn the_package_and_node_views_keep_the_selected_model_and_claim_records() {
 #[trace("FR-255-AC-1")]
 fn analyze_identity_input_bytes_below_the_need_settles_incomplete_not_internal_failure() {
     use fsl_command::command::{self, CommandLimits};
+    use fsl_foundation::Setting;
 
     let request = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../tests/corpus/refinement/hyper-single-reaches-three.analyze.json");
@@ -2451,7 +2452,7 @@ fn analyze_identity_input_bytes_below_the_need_settles_incomplete_not_internal_f
         let mut caller = CommandLimits::analyze();
         caller
             .set(
-                SettingName::from_name("identity.input_bytes").expect("a published setting"),
+                Setting::from_name("identity.input_bytes").expect("a published setting"),
                 bound,
             )
             .expect("analyze exposes identity.input_bytes");

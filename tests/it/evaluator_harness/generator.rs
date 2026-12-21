@@ -5,8 +5,6 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::LimitKind;
-
 use super::admission::{boolean_argument, integer_argument};
 use super::fixed::{HEADER, TRUNCATING};
 use super::CaseSpec;
@@ -251,11 +249,6 @@ pub(crate) fn case(i: u64) -> CaseSpec {
             Kind::Bool => boolean_argument(rng.below(2) == 0),
         })
         .collect();
-    let limits = if i.is_multiple_of(2) {
-        BTreeMap::new()
-    } else {
-        BTreeMap::from([(LimitKind::WorkUnits, rng.below(2001))])
-    };
     let header = if declarations.contains(" div ") || declarations.contains(" rem ") {
         format!("{HEADER}{TRUNCATING}")
     } else {
@@ -266,7 +259,7 @@ pub(crate) fn case(i: u64) -> CaseSpec {
         text: format!("{header}{declarations}"),
         function: "f0".to_owned(),
         arguments,
-        limits,
+        limits: BTreeMap::new(),
     }
 }
 

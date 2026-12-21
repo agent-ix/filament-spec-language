@@ -17,6 +17,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use crate::exact_probabilistic::ItemExec;
 use filament_checked::model::probabilistic::Bound;
 use filament_checked::model::probabilistic::CheckedPredicate;
 use filament_checked::model::probabilistic::ProbForm;
@@ -27,16 +28,14 @@ use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, ObjectReference, Rational};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::context::EvalContext;
-use crate::exact_probabilistic::ItemExec;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, PredicateReading};
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
     assemble_probability_proof_document, ExactProbBuildIssue, ExactProbabilityCertificate,
     ExactProbabilityGraphError, ExactProbabilityValue, FairnessRecord,
     ProbabilityCertificateDocument, ProbabilityDocumentError, ProbabilityDocumentLimit,
-    ProbabilityDocumentLimits, ProbabilityObjective,
-    ProbabilityProductKey, ProbabilityProofDocument, ProbabilityRewardObjective,
-    ProbabilityStateEvent, ProofProfile,
+    ProbabilityDocumentLimits, ProbabilityObjective, ProbabilityProductKey,
+    ProbabilityProofDocument, ProbabilityRewardObjective, ProbabilityStateEvent, ProofProfile,
 };
 use ix_trace_rs::implements;
 
@@ -60,10 +59,7 @@ pub(super) struct Cx<'a> {
 impl<'a> Cx<'a> {
     /// Spend the item's execution context (FR-203-AC-29).
     #[implements("FR-203-AC-29")]
-    pub(super) fn new(
-        limits: ProbabilityDocumentLimits,
-        exec: &'a ItemExec<'a>,
-    ) -> Self {
+    pub(super) fn new(limits: ProbabilityDocumentLimits, exec: &'a ItemExec<'a>) -> Self {
         Self {
             limits,
             identity: IdentityLimits::default(),
@@ -275,12 +271,7 @@ pub(super) fn records(
     claim: fsl_replay::ClaimRef<'_>,
     cx: &mut Cx<'_>,
 ) -> Result<Vec<FairnessRecord>, ProbabilityDocumentError> {
-    super::fairness_records::fair_records(
-        system,
-        claim,
-        cx.limits,
-        cx.exec,
-    )
+    super::fairness_records::fair_records(system, claim, cx.limits, cx.exec)
 }
 
 /// Whether the next profile is tried after `error`.
@@ -347,20 +338,16 @@ pub(super) fn claim_optimization(scheduler: &ProbScheduler, bound: &Bound) -> Pr
     }
 }
 
-pub(super) fn rational(
-    value: i64,
-    cx: &mut Cx<'_>,
-) -> Result<Rational, ProbabilityDocumentError> {
-    let retained = super::arithmetic::from_integer(
-        cx.exec,
-        &filament_exact::Integer::from(value),
-    )
-    .map_err(|fail| match fail {
-        crate::exact_probabilistic::Fail::Stopped(record) => {
-            ProbabilityDocumentError::Stopped(record)
-        }
-        crate::exact_probabilistic::Fail::Kernel(stop) => ProbabilityDocumentError::Kernel(stop),
-    })?;
+pub(super) fn rational(value: i64, cx: &mut Cx<'_>) -> Result<Rational, ProbabilityDocumentError> {
+    let retained = super::arithmetic::from_integer(cx.exec, &filament_exact::Integer::from(value))
+        .map_err(|fail| match fail {
+            crate::exact_probabilistic::Fail::Stopped(record) => {
+                ProbabilityDocumentError::Stopped(record)
+            }
+            crate::exact_probabilistic::Fail::Kernel(stop) => {
+                ProbabilityDocumentError::Kernel(stop)
+            }
+        })?;
     super::arithmetic::owned_copy(cx.exec, &retained).map_err(|fail| match fail {
         crate::exact_probabilistic::Fail::Stopped(record) => {
             ProbabilityDocumentError::Stopped(record)
@@ -382,10 +369,7 @@ pub(super) fn compare(
     })
 }
 
-fn copy_rational(
-    value: &Rational,
-    cx: &Cx<'_>,
-) -> Result<Rational, ProbabilityDocumentError> {
+fn copy_rational(value: &Rational, cx: &Cx<'_>) -> Result<Rational, ProbabilityDocumentError> {
     super::arithmetic::owned_copy(cx.exec, value).map_err(|fail| match fail {
         crate::exact_probabilistic::Fail::Stopped(record) => {
             ProbabilityDocumentError::Stopped(record)
@@ -859,8 +843,8 @@ pub(super) fn subject(
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    let bindings = super::claim_subject::claim_bindings(system, claim, cx.exec).map_err(|error| {
-        match error {
+    let bindings = super::claim_subject::claim_bindings(system, claim, cx.exec).map_err(
+        |error| match error {
             super::claim_subject::ClaimSubjectError::Graph(error) => {
                 ProbabilityDocumentError::Graph(error)
             }
@@ -870,8 +854,8 @@ pub(super) fn subject(
             super::claim_subject::ClaimSubjectError::Kernel(stop) => {
                 ProbabilityDocumentError::Kernel(stop)
             }
-        }
-    })?;
+        },
+    )?;
     if chain
         && matches!(
             claim.form(),
@@ -914,7 +898,11 @@ pub(super) fn subject(
                 reward_admission::reward_subject(
                     system,
                     claim,
-                    if chain { Profile::CyclicDtmc } else { Profile::Acyclic },
+                    if chain {
+                        Profile::CyclicDtmc
+                    } else {
+                        Profile::Acyclic
+                    },
                     limits,
                     cancel,
                     item,
@@ -1094,11 +1082,8 @@ pub(super) fn outcome(
 ) -> Result<(Option<bool>, bool), ProbabilityDocumentError> {
     let cancel = cx.exec.cancel();
     let mut read = |predicate| -> Result<bool, ProbabilityDocumentError> {
-        let readings = system.state_predicates(
-            model,
-            &[(predicate, binding)],
-            &mut *cx.exec.ctx_mut(),
-        );
+        let readings =
+            system.state_predicates(model, &[(predicate, binding)], &mut *cx.exec.ctx_mut());
         poll(cancel)?;
         let readings = readings.map_err(|stop| {
             ProbabilityDocumentError::Build(Box::new(ExactProbBuildIssue::Expansion(stop)))
@@ -1664,13 +1649,8 @@ pub(super) mod pass_fixtures {
         let exec = ItemExec::new(root.exec(), u64::MAX);
         let numerator = filament_exact::Integer::from(value);
         let denominator = filament_exact::Integer::from(1_i64);
-        Rational::from_parts(
-            &numerator,
-            &denominator,
-            exec.bounds(),
-            exec.storage(),
-        )
-        .expect("small test rational is admissible")
+        Rational::from_parts(&numerator, &denominator, exec.bounds(), exec.storage())
+            .expect("small test rational is admissible")
     }
 
     fn edge(target: &str) -> Edge {

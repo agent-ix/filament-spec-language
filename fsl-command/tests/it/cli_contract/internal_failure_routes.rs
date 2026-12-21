@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use filament_exact::Cancel;
 use fsl_analyze::provider::ProviderOptions;
 use fsl_command::command::{self, CommandLimits, RunLimits};
+use fsl_foundation::Setting;
 use ix_trace_rs::trace;
 use serde_json::Value;
 
@@ -29,7 +30,7 @@ fn fixture(relative: &str) -> PathBuf {
 fn analyze_with(path: &Path, settings: &[(&str, u64)]) -> Outcome {
     let mut caller = CommandLimits::analyze();
     for (name, value) in settings {
-        let name = SettingName::from_name(name).expect("a published setting name");
+        let name = Setting::from_name(name).expect("a published setting name");
         caller
             .set(name, *value)
             .expect("analyze exposes the setting");

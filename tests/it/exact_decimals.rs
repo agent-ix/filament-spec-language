@@ -442,7 +442,7 @@ fn d14_strict_exact_refuses_before_rounding() {
 
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-5", "FSpec-FR-140-AC-6")]
 #[test]
-fn d15_zero_divisor_is_undefined_after_the_operands_charge() {
+fn d15_zero_divisor_is_undefined_after_the_operands_are_checked() {
     let bounds = Bounds::new(D09, Cancel::new());
     let storage = StorageBudget::new(StorageClass::Workspace, 1 << 28);
     let outcome = evaluate_decimal(
@@ -589,7 +589,7 @@ fn order_less(left: &Decimal, right: &Decimal, limits: ValueLimits) -> Outcome<b
 
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-1", "FSpec-FR-140-AC-6")]
 #[test]
-fn d20_decimal_ordering_charges_the_aligned_coefficients() {
+fn d20_decimal_ordering_stops_when_aligned_coefficients_exceed_value_bounds() {
     let (left, right) = (dec(15, 1), dec(2, 0));
     assert_eq!(
         order_less(&left, &right, ordering_limits(6, 2, 1)),
@@ -745,7 +745,7 @@ fn unit_product(scale: u64, limits: ValueLimits) -> Outcome<DecimalResult> {
 
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-6")]
 #[test]
-fn d22_result_retention_charges_the_target_scale_upscale_analytically() {
+fn d22_result_retention_stops_at_the_target_scale_value_bound() {
     let result = completed(unit_product(1000, retain_limits(3323, 1001, 1000)));
     let representation = result.value().representation();
     assert_eq!(representation.scale(), 1000);

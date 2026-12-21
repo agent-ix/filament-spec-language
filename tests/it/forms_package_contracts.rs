@@ -287,11 +287,11 @@ fn conformance_ancestor_limit_denies_the_next_edge_then_accepts_the_exact_bound(
     );
 }
 
-/// NFR-012-M-1/-2/-3/-5: each normalization ceiling denies its own first
+/// NFR-012-M-1/-2/-3: each normalization ceiling denies its own first
 /// charge on a concrete declaration, without producing an effective view.
-#[trace("NFR-012-M-1", "NFR-012-M-2", "NFR-012-M-3", "NFR-012-M-5")]
+#[trace("NFR-012-M-1", "NFR-012-M-2", "NFR-012-M-3")]
 #[test]
-fn normalization_size_and_work_ceilings_refuse_at_their_typed_charge_points() {
+fn normalization_size_ceilings_refuse_at_their_typed_charge_points() {
     let input = package(vec![object("Bounded", &[])]);
     let cases = [
         (
@@ -309,11 +309,6 @@ fn normalization_size_and_work_ceilings_refuse_at_their_typed_charge_points() {
             "model.effective_declarations",
             "normalize.declaration",
         ),
-        (
-            NormalizationLimitKind::WorkUnits,
-            "model.work_units",
-            "normalize.record",
-        ),
     ];
 
     for (expected_kind, expected_setting, expected_charge_point) in cases {
@@ -322,7 +317,6 @@ fn normalization_size_and_work_ceilings_refuse_at_their_typed_charge_points() {
             NormalizationLimitKind::DeclarationRecords => limits.declaration_records = 0,
             NormalizationLimitKind::DerivationFacts => limits.derivation_facts = 0,
             NormalizationLimitKind::EffectiveDeclarations => limits.effective_declarations = 0,
-            NormalizationLimitKind::WorkUnits => limits.work_units = 0,
             other => panic!("unexpected normalization ceiling: {other:?}"),
         }
         let NormalizeOutcome::Incomplete(stop) = normalize::normalize(&input, limits) else {

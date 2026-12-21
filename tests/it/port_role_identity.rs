@@ -14,6 +14,7 @@ use filament_exact::Cancel;
 use fsl_foundation::SourceIdentity;
 use fsl_model_intake::package_input;
 use fsl_replay::DependencyInput;
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 const PACKAGE: &str = "agent-ix/architecture";
@@ -108,6 +109,7 @@ fn a_port_role_keeps_its_port_identity_through_emission_and_read_back() {
     );
     let source = SourceIdentity::new("agent-ix", "test:tc-1062-port-role");
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let limits = fsl_replay::spine::SpineLimits::default();
     let failure = |failure| {
         fsl_replay::spine::refusal_or_fault(failure).expect("no internal front-end fault")
@@ -124,7 +126,13 @@ fn a_port_role_keeps_its_port_identity_through_emission_and_read_back() {
     .map_err(failure)
     .expect("the native unit parses")
     .into_value();
-    let models = fsl_replay::spine::select(&parsed, &packages, limits.model, &cancel)
+    let models = fsl_replay::spine::select(
+        &parsed,
+        &packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
         .map_err(failure)
         .expect("model M is selected")
         .into_value();
@@ -135,7 +143,8 @@ fn a_port_role_keeps_its_port_identity_through_emission_and_read_back() {
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .map_err(failure)

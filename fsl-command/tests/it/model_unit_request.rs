@@ -241,8 +241,7 @@ fn result_view_hint_is_accepted_by_the_public_check_command() {
     let diagnostic = &refusal["diagnostics"][0];
     assert_eq!(diagnostic["code"], "invalid_model_binding", "{refusal}");
     assert_eq!(
-        diagnostic["cause"],
-        "unpreserved-model-meaning",
+        diagnostic["cause"], "unpreserved-model-meaning",
         "{refusal}"
     );
     let hint = diagnostic["message"]
@@ -805,7 +804,7 @@ fn run_request(
     let request = json!({"format": "native-run/1", "request": {
         "models": models,
         "program": {"source": source(program_file)},
-        "call": {"function": "one", "arguments": [], "accounting": {"work_units": 1000}}
+        "call": {"function": "one", "arguments": []}
     }});
     let path = directory.join("run.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
@@ -1773,7 +1772,7 @@ fn package_run_request_honors_model_format_without_content_sniffing() {
         let request = json!({
             "models": [{"format": format, "source": source(&file)}],
             "package": {"file": "package.json"},
-            "call": {"function": "one", "arguments": [], "accounting": {"work_units": 1000}}
+            "call": {"function": "one", "arguments": []}
         });
         let path = write_route_request(
             directory.path(),

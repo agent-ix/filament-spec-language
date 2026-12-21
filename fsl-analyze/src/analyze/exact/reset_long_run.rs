@@ -64,11 +64,11 @@ pub(super) fn run<'i>(
     }
     let system = match admit_in_scope(simulation.clone(), exec, cancel) {
         Ok(system) => system,
-        Err(error) => return build_refusal(error, subject),
+        Err(error) => return build_refusal(error, subject, exec),
     };
     let timed = match TimedSystem::for_subject(&system, claim.subject(), &exec.ctx()) {
         Ok(timed) => timed,
-        Err(_) => return unavailable(subject),
+        Err(_) => return unavailable(subject, exec),
     };
     let document_limits = ProbabilityDocumentLimits {
         bytes: limits.document.bytes,
@@ -104,16 +104,16 @@ pub(super) fn run<'i>(
                 accounting,
             )
         }
-        Err(error) => return build_error(error, subject),
+        Err(error) => return build_error(error, subject, exec),
     };
     let bindings = match bindings(&system, claim, exec) {
         Ok(bindings) => bindings,
-        Err(error) => return build_refusal(error, subject),
+        Err(error) => return build_refusal(error, subject, exec),
     };
     if let Err(error) =
         candidate.reserve(usize::try_from(source.retained_bytes).unwrap_or(usize::MAX))
     {
-        return document_failure(error, subject);
+        return document_failure(error, subject, exec);
     }
     let Some((states_per_binding, edges_per_binding)) = kernel::expanded_shape(&source) else {
         return settled(
@@ -122,6 +122,7 @@ pub(super) fn run<'i>(
                 value: u64::try_from(limits.model.limits.max_states).unwrap_or(u64::MAX),
             },
             subject,
+            exec,
         );
     };
     for (count, bound, name) in [
@@ -143,12 +144,13 @@ pub(super) fn run<'i>(
                     value: u64::try_from(bound).unwrap_or(u64::MAX),
                 },
                 subject,
+                exec,
             );
         }
     }
     let item = match crate::engine_kernel::claim_identity::claim_identity(claim) {
         Ok(item) => item,
-        Err(error) => return graph_failure(error, &limits, subject),
+        Err(error) => return graph_failure(error, &limits, subject, exec),
     };
     let objective = match bound {
         Bound::AtLeast(_) => UnboundedObjective::Min,
@@ -171,6 +173,7 @@ pub(super) fn run<'i>(
                         return build_refusal(
                             ProductRefusal::PredicateShared(outcome.clone()),
                             subject,
+                            exec,
                         )
                     }
                     Some(PredicateReading::Undefined { .. }) => {
@@ -187,7 +190,9 @@ pub(super) fn run<'i>(
                     }
                     None => return broken(),
                 },
-                Err(error) => return build_refusal(ProductRefusal::Expansion(error), subject),
+                Err(error) => {
+                    return build_refusal(ProductRefusal::Expansion(error), subject, exec)
+                }
             }
         }
         // The key closure and the expansion share the route context.
@@ -212,7 +217,7 @@ pub(super) fn run<'i>(
         );
         let expanded = match expanded {
             Ok(expanded) => expanded,
-            Err(error) => return build_error(error, subject),
+            Err(error) => return build_error(error, subject, exec),
         };
         let predicate = expanded
             .product
@@ -228,7 +233,7 @@ pub(super) fn run<'i>(
             exec,
         ) {
             Ok(solution) => solution,
-            Err(error) => return unbounded_failure(error, &limits, subject),
+            Err(error) => return unbounded_failure(error, &limits, subject, exec),
         };
         parts.push(Part {
             expanded,
@@ -247,7 +252,7 @@ pub(super) fn run<'i>(
         exec,
     ) {
         Ok(document) => document,
-        Err(error) => return build_error(error, subject),
+        Err(error) => return build_error(error, subject, exec),
     };
     let mut failing = None;
     for (part, data) in parts.iter().enumerate() {
@@ -266,7 +271,7 @@ pub(super) fn run<'i>(
                             ProbabilityDocumentError::Kernel(stop)
                         }
                     };
-                    return document_failure(error, subject);
+                    return document_failure(error, subject, exec);
                 }
             };
             if !holds {
@@ -287,7 +292,7 @@ pub(super) fn run<'i>(
         let subsystem =
             match fsl_replay::subsystem_from_reset_long_run(&document, document_limits, cancel) {
                 Ok(subsystem) => subsystem,
-                Err(error) => return document_failure(error, subject),
+                Err(error) => return document_failure(error, subject, exec),
             };
         let data = &parts[part];
         let Some(model) = source
@@ -346,7 +351,7 @@ pub(super) fn run<'i>(
         .collect::<Result<Vec<_>, ProbabilityDocumentError>>()
     {
         Ok(values) => values,
-        Err(error) => return document_failure(error, subject),
+        Err(error) => return document_failure(error, subject, exec),
     };
     let mut certificate = ExactProbabilityCertificate { values };
     if let Some(tamper) = tamper {
@@ -364,7 +369,7 @@ pub(super) fn run<'i>(
             .collect::<Result<Vec<_>, ProbabilityDocumentError>>()
         {
             Ok(values) => values,
-            Err(error) => return document_failure(error, subject),
+            Err(error) => return document_failure(error, subject, exec),
         };
     }
     let bytes = match fsl_replay::write_reset_long_run_probability_certificate(
@@ -373,7 +378,7 @@ pub(super) fn run<'i>(
         cancel,
     ) {
         Ok(bytes) => bytes,
-        Err(error) => return document_failure(error, subject),
+        Err(error) => return document_failure(error, subject, exec),
     };
     let claims = match simulation.input.source_probabilistic {
         Some(probabilistic) => probabilistic.claims(),
@@ -387,7 +392,7 @@ pub(super) fn run<'i>(
         accounting::document(accounting, document_limits),
         cancel,
     );
-    checked_report(checked, certificate, None, None, subject)
+    checked_report(checked, certificate, None, None, subject, exec)
 }
 
 struct Part {
@@ -493,7 +498,11 @@ pub(super) fn outside_stage<'i>(
             {
                 Ok(proof_bounds) => proof_bounds,
                 Err(stop) => {
-                    return document_failure(candidate::stop_error(&exec.ctx(), stop), subject)
+                    return document_failure(
+                        candidate::stop_error(&exec.ctx(), stop),
+                        subject,
+                        exec,
+                    )
                 }
             },
         },
@@ -518,7 +527,7 @@ pub(super) fn outside_stage<'i>(
             exec,
             accounting,
         ),
-        Ok((ProbBuild::Partial { .. }, _)) => max_states_limit(&limits, subject),
+        Ok((ProbBuild::Partial { .. }, _)) => max_states_limit(&limits, subject, exec),
         // The digital product's form and timing refusals are the subject being
         // outside R, which needs the general route rather than Unsupported.
         Ok((ProbBuild::Built(_) | ProbBuild::ActivationFrontier { .. }, _))
@@ -538,23 +547,28 @@ pub(super) fn outside_stage<'i>(
             tamper_witness,
             accounting,
         ),
-        Err(error) => build_refusal(error, subject),
+        Err(error) => build_refusal(error, subject, exec),
     }
 }
 
 #[implements("FR-204-AC-45", "FR-204-AC-46")]
-pub(super) fn unavailable(subject: SubjectLimits<'_>) -> EngineReport {
+pub(super) fn unavailable(subject: SubjectLimits<'_>, exec: &ItemExec<'_>) -> EngineReport {
     settled(
         ExactProbBuildIssue::RegionNotBuilt(RegionCause::DelayWeightedFraction),
         subject,
+        exec,
     )
 }
-pub(super) fn build_error(error: BuildError, subject: SubjectLimits<'_>) -> EngineReport {
+pub(super) fn build_error(
+    error: BuildError,
+    subject: SubjectLimits<'_>,
+    exec: &ItemExec<'_>,
+) -> EngineReport {
     match error {
-        BuildError::OutsideStage => unavailable(subject),
+        BuildError::OutsideStage => unavailable(subject, exec),
         BuildError::UndefinedReplay => broken(),
-        BuildError::Refused(error) => build_refusal(error, subject),
-        BuildError::Document(error) => document_failure(error, subject),
+        BuildError::Refused(error) => build_refusal(error, subject, exec),
+        BuildError::Document(error) => document_failure(error, subject, exec),
     }
 }
 fn bound_holds(

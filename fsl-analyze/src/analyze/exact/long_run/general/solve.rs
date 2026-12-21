@@ -21,7 +21,7 @@ pub(super) fn original(
     accounting: &mut accounting::Capture,
 ) -> Result<LongRunResult, Failure> {
     if !source.dead.is_empty() {
-        candidate.reserve( source.product.states.len())?;
+        candidate.reserve(source.product.states.len())?;
         let mut needed = vec![false; source.product.states.len()];
         for state in &source.dead {
             needed[state.index()] = true;
@@ -62,7 +62,7 @@ pub(super) fn original(
         &mut exec.ctx_mut(),
         exec.cancel(),
     )?;
-    candidate.reserve( source.product.states.len())?;
+    candidate.reserve(source.product.states.len())?;
     let mut target = vec![false; source.product.states.len()];
     for component in &accepting {
         for state in component {
