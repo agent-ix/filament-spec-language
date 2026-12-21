@@ -28,7 +28,8 @@ unit s : Time = rational(1, 1);\n\
 unit sec : Period = rational(1, 1);\n";
 
 fn compile(source: &str) -> fsl_replay::EmittedUnit<fsl_replay::AdmittedContext> {
-    compile_admitted(fsl_replay::CompileRequest::new(
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let request = fsl_replay::CompileRequest::new(
         CompileUnit {
             source: SourceIdentity::new("agent-ix", "qsl-2094-fr398-equivalence"),
             package_name: "qsl-2094-fr398".to_owned(),
@@ -39,7 +40,8 @@ fn compile(source: &str) -> fsl_replay::EmittedUnit<fsl_replay::AdmittedContext>
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
-    ))
+    );
+    compile_admitted(request, &fixture.exec())
     .expect("the dimension-equivalence unit is admitted")
 }
 
@@ -89,14 +91,23 @@ fn admitted_dimension_equivalence_preserves_exact_root_ratio_and_wrong_kind() {
         .iter()
         .find(|node| node["semantic_form"] == "dimension_equivalence")
         .unwrap_or_else(|| panic!("emitted equivalence node is absent: {package}"));
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
     let emitted_node_key = context
         .wire_graph()
-        .key_of_value(&equivalence_node["node_id"])
+        .key_of_value(
+            &equivalence_node["node_id"],
+            fixture.bounds(),
+            fixture.storage(),
+        )
         .expect("the emitted equivalence id resolves structurally");
     assert_eq!(&emitted_node_key, equivalence.node());
     let emitted_type_key = context
         .wire_graph()
-        .key_of_value(&equivalence_node["semantic_type"])
+        .key_of_value(
+            &equivalence_node["semantic_type"],
+            fixture.bounds(),
+            fixture.storage(),
+        )
         .expect("the self type resolves structurally");
     assert_eq!(&emitted_type_key, equivalence.node());
 

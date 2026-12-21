@@ -4,7 +4,6 @@
 use std::collections::BTreeMap;
 
 use filament_checked::model::temporal::CheckedInterval;
-use filament_exact::Cancel;
 use fsl_replay_base::test_support::FixtureContext;
 use fsl_forms::{
     build_unit, DeclarationForm, ExactValueKind, OperatorInterval, TemporalNodeForm,
