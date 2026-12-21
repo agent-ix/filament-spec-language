@@ -2578,10 +2578,10 @@ struct ProgramGenerator {
 pub(super) fn generated_sources(seed: u64, count: u64) -> impl Iterator<Item = (u64, Vec<u8>)> {
     let mut generator = ProgramGenerator::new(seed);
     let cancel = Cancel::new();
-    let bounds = fsl_replay_spine::route::route_bounds(PARITY_VALUES, &cancel);
-    let route_ctx =
-        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     (0..count).map(move |index| {
+        let bounds = fsl_replay_spine::route::route_bounds(PARITY_VALUES, &cancel);
+        let route_ctx =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         let (source, _) = generator
             .unit(index, route_ctx.bounds(), route_ctx.builder())
             .expect("generated values fit parity bounds");
@@ -2860,21 +2860,35 @@ mod generator_tests {
     #[test]
     fn kernel_undefined_differences_are_compared_against_the_interpreter() {
         let source = b"language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction missing using v(a: Rational[-9, 9; 1, 9], b: Rational[-9, 9; 1, 9]): Rational[-10, 10; 1, 10] pure { a / b }\n";
+        let cancel = Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(PARITY_VALUES, &cancel);
+        let route_ctx =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         let compiled = compile_sources_with_mode(
             &[("undefined.native".to_owned(), source.to_vec())],
             &[],
             Some(CheckMode::Kernel),
-            &Cancel::new(),
+            &cancel,
         )
         .expect("Kernel-mode Rational divisor source checks");
         let arguments = vec![
             Value::Rational(
-                filament_exact::Rational::new(Integer::one(), Integer::one())
-                    .expect("one is a rational"),
+                filament_exact::Rational::from_parts(
+                    &Integer::one(),
+                    &Integer::one(),
+                    route_ctx.bounds(),
+                    route_ctx.builder(),
+                )
+                .expect("one is a rational"),
             ),
             Value::Rational(
-                filament_exact::Rational::new(Integer::zero(), Integer::one())
-                    .expect("zero is a rational"),
+                filament_exact::Rational::from_parts(
+                    &Integer::zero(),
+                    &Integer::one(),
+                    route_ctx.bounds(),
+                    route_ctx.builder(),
+                )
+                .expect("zero is a rational"),
             ),
         ];
         let unit = ParityUnit {
@@ -2888,7 +2902,7 @@ mod generator_tests {
             environment: ObjectEnvironment::default(),
             functions: vec![ParityFunction {
                 name: "missing".to_owned(),
-                arguments: vec![arguments.clone()],
+                arguments: vec![arguments],
             }],
             clauses: Vec::new(),
         };

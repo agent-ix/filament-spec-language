@@ -11,6 +11,7 @@ use fsl_replay::spine::{
     check, package_with_temporal_selections, parse, select, CheckedUnit, CompileRefusal,
     DependencyInput, EmittedUnit, ParseRequest, SpineLimits, SuppliedLibrary,
 };
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use serde::de::{DeserializeSeed, Error, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::Deserializer;
 
@@ -412,7 +413,7 @@ fn checked_once(
     dependencies: &DependencyInput,
     limits: SpineLimits,
 ) -> Result<CheckedUnit, Box<CompileRefusal>> {
-    let cancel = Cancel::new();
+    let fixture = FixtureContext::new();
     let parsed = parse(
         &ParseRequest {
             source,
@@ -420,13 +421,19 @@ fn checked_once(
             bytes,
         },
         limits.source,
-        &cancel,
+        fixture.bounds().cancel(),
     )
     .map_err(refusal)?
     .into_value();
-    let models = select(&parsed, packages, limits.model, &cancel)
-        .map_err(refusal)?
-        .into_value();
+    let models = select(
+        &parsed,
+        packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .map_err(refusal)?
+    .into_value();
     Ok(check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -436,7 +443,8 @@ fn checked_once(
             &models,
             dependencies,
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .map_err(refusal)?
