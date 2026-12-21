@@ -659,9 +659,9 @@ fn world_built_in_with_protocol_selection_and_source(
         source_identity,
         checked_package,
     );
-    let execution = fixture_context();
-    let prepared = Prepared::check(declarations, mode, &execution).unwrap_or_else(|failure| {
-        match failure {
+    let context = fixture_context();
+    let prepared = Prepared::check(declarations, mode, &context)
+        .unwrap_or_else(|failure| match failure {
             fsl_semantics::check::ContextSourcePreparedCheckRefusal::Check(refusals) => {
                 panic!("the unit checks: {refusals:?}")
             }
@@ -669,10 +669,9 @@ fn world_built_in_with_protocol_selection_and_source(
                 panic!("the explicit fixture capture allowance admits source: {refusal:?}")
             }
             fsl_semantics::check::ContextSourcePreparedCheckRefusal::Stopped(stop) => {
-                panic!("the bounded fixture source check stopped: {stop:?}")
+                std::panic::panic_any(stop)
             }
-        }
-    });
+        });
     let mut fields = json!({"phase": {"integer": "0"}, "inflight": {"boolean": false},
         "late": {"boolean": false}, "retried": {"boolean": false}});
     for (name, value) in extra.as_object().expect("extra fields") {
