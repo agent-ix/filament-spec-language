@@ -33,6 +33,7 @@ use filament_checked::model::task::ClockOp;
 use filament_checked::model::task::Workload;
 use filament_checked::model::temporal::BinaryTemporal;
 use filament_checked::model::temporal::CheckedInterval;
+use filament_canonical::Encode;
 use filament_exact::{
     Cancel, Identifier, Integer, IntegerArithmetic, ObjectReference, Quantity, Rational, Value,
     ValueType,
@@ -41,7 +42,8 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_walk::drop_children;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{
-    same_rewards, Action, ClockValuation, GuardedStep, ModelKeyError, ModelSimState, ModelSystem,
+    same_rewards, Action, ClockValuation, GuardedStep, ModelKeyError, ModelKeyExpansionError,
+    ModelSimState, ModelSystem,
     NotMarkov, PlaceConstraint, PredicateReading, ScheduledIdentity, TimedState, TimedStop,
     TimedSystem, UndecidedSuccessor, LOCKED_RUN_TERMINAL,
 };

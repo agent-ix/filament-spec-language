@@ -1093,8 +1093,11 @@ fn scale_and_caps(
             budget.limits.max_clocks,
         ));
     }
-    let raised = timed.raise_clock_caps_with_budget(&mut largest, &item.ctx());
-    raised.map_err(|error| key_error(item, error))?;
+    let raised = {
+        let item = budget.item();
+        timed.raise_clock_caps_with_budget(&mut largest, &item.ctx())
+    };
+    raised.map_err(|error| key_error(budget.item(), error))?;
     let caps = timed
         .places()
         .iter()
