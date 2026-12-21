@@ -1329,7 +1329,7 @@ fn admit_core_cached<'d>(
             )?
             .with_cancel(cancel);
             intake.remaining = core.remaining;
-            let budget = run_join_budget(&stage.imports, cancel);
+            let budget = run_join_budget(intake.bounds(), intake.storage());
             (core, budget, intake)
         }
         None => {
@@ -1572,7 +1572,7 @@ fn admit_core<'d>(
             .map_err(package_refusal)?;
             super::handoff::supply_extension_definitions(&mut evidence, &definition_catalog)
                 .map_err(super::handoff::AdmissionFailure::for_run)?;
-            let mut budget = run_join_budget(&limits, cancel);
+            let budget = run_join_budget(intake.bounds(), intake.storage());
             let admitted = fsl_package::admit_checked_package_with_catalog(
                 &bytes,
                 &evidence,
@@ -2811,11 +2811,10 @@ fn prepare_claim(
 /// (R8). Every selection of an items request starts from the same limits a
 /// standalone run's read holds; the read keeps no storage live after it.
 fn run_join_budget(
-    limits: &fsl_package_base::V2ReadLimits,
-    cancel: &filament_exact::Cancel,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> fsl_eval::simulation::model::ReferenceExecution {
-    let (bounds, storage) = limits.execution_resources(cancel);
-    fsl_eval::simulation::model::ReferenceExecution::new(&bounds, &storage)
+    fsl_eval::simulation::model::ReferenceExecution::new(bounds, storage)
 }
 
 #[cfg(test)]
@@ -2829,8 +2828,8 @@ mod run_join_budget_tests {
     fn a_selection_budget_holds_the_read_limits_and_the_run_cancel() {
         let stage = fsl_replay::spine::SpineLimits::default();
         let cancel = filament_exact::Cancel::new();
-        let budget = run_join_budget(&stage.imports, &cancel);
         let (bounds, storage) = stage.imports.execution_resources(&cancel);
+        let budget = run_join_budget(&bounds, &storage);
         assert_eq!(budget.storage().bound(), storage.bound());
         assert_eq!(budget.bounds().limits(), bounds.limits());
         assert!(budget.bounds().poll().is_ok());

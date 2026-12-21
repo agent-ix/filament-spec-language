@@ -978,7 +978,7 @@ fn bare_terminal_keys(
         fixture_storage(),
     )
         .expect("the equality rows");
-    let mut budget = V2ReadLimits::fixture().native_join_budget();
+    let mut budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
