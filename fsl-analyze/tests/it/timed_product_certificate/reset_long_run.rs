@@ -327,15 +327,18 @@ fn fractional_residence_keeps_physical_bias_units_and_clock_limits() {
         let key: Value = serde_json::from_slice(row.state.as_bytes()).expect("canonical key");
         if key[5][1] == "reset" {
             if key[5][2].as_bool().expect("held bit") {
-                assert!(true_bias.replace(row.value.clone()).is_none());
+                assert!(true_bias.replace(row.value.fixture_copy()).is_none());
             } else {
-                assert!(false_bias.replace(row.value.clone()).is_none());
+                assert!(false_bias.replace(row.value.fixture_copy()).is_none());
             }
         }
     }
     // h(true)-h(false) = (1-rho)*1.5 = 3/8 ms. Counting scaled
     // integer ticks instead of physical residence would incorrectly give 3/4.
-    assert_eq!(true_bias.unwrap().sub(&false_bias.unwrap()), ratio(3, 8));
+    assert_eq!(
+        fixture_sub(&true_bias.unwrap(), &false_bias.unwrap()),
+        ratio(3, 8)
+    );
     let mut wrong_scale = proof;
     wrong_scale["objective"]["timed"]["scale"] = json!("1");
     assert!(matches!(
@@ -1311,8 +1314,7 @@ fn a_newly_present_reset_clock_uses_authenticated_timed_action_context() {
     let system = world.system();
     let root = TestRoot::new();
     let mut exec = root.exec();
-    let timed =
-        fsl_eval::simulation::model::TimedSystem::new(&system, "M", &exec).expect("timed");
+    let timed = fsl_eval::simulation::model::TimedSystem::new(&system, "M", &exec).expect("timed");
     let initial = timed
         .initial(&exec)
         .expect("the fixture native initial domain constructs");
@@ -1352,7 +1354,9 @@ fn a_newly_present_reset_clock_uses_authenticated_timed_action_context() {
         assert_eq!(actions.len(), 1);
         let posts = &actions[0].draws[0].successors;
         assert!(!posts.is_empty());
-        assert!(posts.iter().all(|(_, post)| timed.live(v, post, &exec).expect("liveness is decided")));
+        assert!(posts
+            .iter()
+            .all(|(_, post)| timed.live(v, post, &exec).expect("liveness is decided")));
     }
     assert!(saw_absent, "the source really creates a newly live clock");
     let record = settle(&world, "Upper");

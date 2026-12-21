@@ -17,8 +17,10 @@ const CLAIM: &str = "MeanTime";
 fn offer_infinity(world: &World) -> Value {
     let cancel = Cancel::new();
     let input = request(world, CLAIM);
+    let item = super::bounded_monitor_profile::fixture_item(&input.limits);
     let ProbBuild::Built(product) = build_product(
         input,
+        &item,
         &cancel,
         crate::prob_world::native_operations::NativeProbabilityOperations,
     )
@@ -48,7 +50,8 @@ fn value_free(world: &World, targets: Vec<fsl_replay::ProbabilityProductKey>) ->
     let cancel = Cancel::new();
     let identity = claim_identity(request(world, CLAIM).claim).expect("original claim");
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("timed race");
+    let timed =
+        TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("timed race");
     let document = ProbabilityCertificateDocument {
         cyclic_dtmc: false,
         identity,

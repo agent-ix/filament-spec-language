@@ -2,12 +2,12 @@
 //! FR-356-AC-9 (TC-902): the exact probabilistic route decides a
 //! 100,000-deep input on a 512 KiB stack.
 
-use filament_exact::{Cancel, Rational};
+use filament_exact::{Rational, StorageBox};
 use fsl_analyze::exact_probabilistic::{
     decide_bounded_event, ExactProbLimits, FhResult, MonitorVerdict, ProbEdge, ProbKey,
     ProbProduct, ProductAction, ProductKind,
 };
-use fsl_replay_base::test_support::{fixture_boxed_rational, prelude::*};
+use fsl_replay_base::test_support::{fixture_boxed_rational, fixture_bounds, fixture_storage, prelude::*};
 use ix_trace_rs::trace;
 
 const CHAIN: usize = 100_000;
@@ -49,6 +49,8 @@ fn deep_zero_time_chain() -> ProbProduct {
     let ids = product.ids().collect::<Vec<_>>();
     let probability = fixture_boxed_rational(1, 1);
     let elapsed = fixture_boxed_rational(0, 1);
+    let rewards = StorageBox::admitted(Vec::new(), fixture_bounds(), fixture_storage())
+        .expect("the fixture empty reward list fits bounds");
     let edge = |from: usize, action: usize, to: usize| ProbEdge {
         from: ids[from],
         choice: ProductAction::PostState(Box::new(key(action))),
@@ -57,7 +59,7 @@ fn deep_zero_time_chain() -> ProbProduct {
         to: ids[to],
         probability: probability.clone(),
         elapsed: elapsed.clone(),
-        rewards: Vec::new(),
+        rewards: rewards.clone(),
     };
     let mut edges: Vec<ProbEdge> = (0..CHAIN)
         .map(|state| edge(state, state, state + 1))
@@ -84,7 +86,7 @@ fn a_deep_zero_time_chain_is_decided_on_a_small_stack() {
                 &product,
                 &filament_checked::model::probabilistic::Bound::AtLeast(ratio(1, 2)),
                 &ExactProbLimits::default(),
-                &Cancel::new(),
+                &crate::exact_probabilistic::item_exec(&ExactProbLimits::default()),
             )
             .expect("the chain is decided");
             let FhResult::Exact { values, .. } = result else {

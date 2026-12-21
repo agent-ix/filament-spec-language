@@ -76,6 +76,7 @@ fn keys(world: &World, claim: &str) -> Option<Vec<String>> {
             claim,
             limits: ExactProbLimits::default(),
         },
+        &super::bounded_monitor_profile::fixture_item(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     ) {

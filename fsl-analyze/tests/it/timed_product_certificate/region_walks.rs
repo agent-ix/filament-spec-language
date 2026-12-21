@@ -3,6 +3,7 @@
 
 use fsl_analyze::analyze::AnalyzeRecord;
 use fsl_replay::{ProofBasis, TerminalValue};
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 use super::{settle, PROFILES};
@@ -13,11 +14,7 @@ fn outcome(record: &AnalyzeRecord) -> String {
         Some(TerminalValue::Proved {
             basis: ProofBasis::ExactValue { value, .. },
             ..
-        }) => format!(
-            "proved {}/{}",
-            value.value().numerator().as_big(),
-            value.value().denominator().as_big()
-        ),
+        }) => format!("proved {}", value.value().fixture_to_string()),
         Some(TerminalValue::Proved { .. }) => "proved".to_owned(),
         Some(TerminalValue::Refuted) => "refuted".to_owned(),
         Some(TerminalValue::Failed) => format!("failed: {:?}", record.settlement),

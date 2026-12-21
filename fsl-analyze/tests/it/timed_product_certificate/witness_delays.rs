@@ -9,6 +9,7 @@
 use filament_exact::Rational;
 use fsl_analyze::analyze::AnalyzeRecord;
 use fsl_replay::ProbabilisticCounterexample;
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 use super::{is_refuted, ratio, settle, settle_witness_tampered, PROFILES};
@@ -68,7 +69,7 @@ fn delays(record: &AnalyzeRecord) -> Vec<Rational> {
         .evidence()
         .paths
         .iter()
-        .flat_map(|path| path.steps.iter().map(|step| step.elapsed.clone()))
+        .flat_map(|path| path.steps.iter().map(|step| step.elapsed.fixture_copy()))
         .filter(|elapsed| *elapsed != ratio(0, 1))
         .collect()
 }
@@ -115,7 +116,7 @@ fn a_realised_delay_that_leaves_its_region_fails_replay() {
     let world = strict();
     for stated in [ratio(3, 2), ratio(0, 1), ratio(-1, 2)] {
         let record = settle_witness_tampered(&world, "Claim", move |witness| {
-            first_delay(witness, &|_| stated.clone());
+            first_delay(witness, &|_| stated.fixture_copy());
         });
         assert_no_evidence(&record);
     }
@@ -131,7 +132,7 @@ fn a_tampered_stated_delay_is_refused_on_digital_clocks() {
     assert!(is_refuted(&honest), "{honest:#?}");
     for added in [ratio(1, 1_000_000), ratio(1, 1)] {
         let record = settle_witness_tampered(&world, "Claim", move |witness| {
-            first_delay(witness, &|delay| delay.add(&added));
+            first_delay(witness, &|delay| fixture_add(delay, &added));
         });
         assert_no_evidence(&record);
     }
