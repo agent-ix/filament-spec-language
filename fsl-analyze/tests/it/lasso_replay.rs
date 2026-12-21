@@ -143,11 +143,11 @@ fn native_join_limits_bound_model_trace_replay_from_package() {
     };
     let (node, occurrence) = clause_identity(&fixture);
     let envelope = envelope_at(&payload, node, occurrence);
-    crate::model_intake_support::assert_native_join_limits(&wire, supply, |request| {
+    crate::model_intake_support::assert_native_join_limits(&wire, supply, |request, ctx| {
         // Keep subsequent clause-reference lookups funded separately, as
         // for a package run retaining its original reference ledger.
         let references = fsl_package::V2ReadLimits::fixture().native_join_budget();
-        let result = crate::model_intake_support::replay_model_trace_from_package(
+        let result = crate::model_intake_support::replay_model_trace_from_package_with_context(
             request,
             supply,
             &subject_of(&fixture),
@@ -157,7 +157,7 @@ fn native_join_limits_bound_model_trace_replay_from_package() {
                 Default::default(),
             )),
             ReplayLimits::default(),
-            &Cancel::new(),
+            ctx,
         )?;
         assert_eq!(reproduced(Ok(result)), Some(0));
         Ok(())

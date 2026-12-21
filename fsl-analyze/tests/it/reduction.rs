@@ -15,7 +15,6 @@ mod completion_boundaries;
 use crate::route::TestRoot;
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::fairness::PropertyForm;
@@ -552,7 +551,7 @@ fn a_full_class_admits_with_its_generators_and_one_instance() {
     );
     let bindings = system
         .instances(
-            &world.extra.clauses[0].over().1,
+            &world.clause(0).over().1,
             fixture_bounds(),
             fixture_storage(),
         )
@@ -589,7 +588,7 @@ fn an_orbit_is_bound_to_its_first_member_in_instance_order() {
     let group = admit(&system, &declared.symmetry).expect("the declaration admits");
     let mut bindings = system
         .instances(
-            &world.extra.clauses[0].over().1,
+            &world.clause(0).over().1,
             fixture_bounds(),
             fixture_storage(),
         )
@@ -723,7 +722,7 @@ fn an_unclosed_initial_state_breaks_symmetry_and_a_finer_class_admits() {
     assert_eq!(group.classes, [class(&counters(), &["b", "c"])]);
     let bindings = system
         .instances(
-            &world.extra.clauses[0].over().1,
+            &world.clause(0).over().1,
             fixture_bounds(),
             fixture_storage(),
         )
@@ -1733,7 +1732,13 @@ fn settle(world: &World, outcome: ModelCheckOutcome) -> fsl_replay::ModelCheckRe
         fsl_replay::ModelSettlementRequest {
             limits: &ModelCheckLimits::default(),
             certificate: &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-                fsl_analyze::analyze::checked_model_subject,
+                |subject| {
+                    fsl_analyze::analyze::checked_model_subject(
+                        subject,
+                        &crate::route::TestRoot::new().exec(),
+                    )
+                    .expect("the fixture proof bounds fit")
+                },
                 &world.subject(),
                 &[],
                 &ModelCheckItem::DeadlockFreedom,
@@ -2059,7 +2064,7 @@ fn an_excluded_key_is_in_no_orbit() {
     let system = world.system();
     let declared = symmetry(&[&["a", "b"], &["c", "d"]]);
     let group = admit(&system, &declared.symmetry).expect("the declaration admits");
-    let over = &world.extra.clauses[0].over().1;
+    let over = &world.clause(0).over().1;
     let bindings = system
         .instances(over, fixture_bounds(), fixture_storage())
         .expect("the clause has instances");
