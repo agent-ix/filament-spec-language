@@ -92,8 +92,6 @@ pub(super) fn value_call_items(
     original: &Requirements,
     route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<ValueCallItems> {
-    let bounds = context.bounds();
-    let storage = context.builder();
     let owner = view
         .value_function(function)
         .ok_or(RunCause::AnalyzeFault)?
@@ -628,7 +626,12 @@ fn resolve_held_claims<'a>(
         route_ctx.bounds().cancel(),
         selections,
     )
-    .map_err(|refusal| RunCause::AnalyzeRefused(Box::new(refusal)))?;
+    .map_err(|refusal| match refusal {
+        fsl_analyze::analyze::AnalyzeRefusal::Document(
+            fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
+        ) => super::ctx_stop(route_ctx, stop),
+        refusal => RunCause::AnalyzeRefused(Box::new(refusal)),
+    })?;
     resolve_held_claims_in(&graph, selection, route_ctx)
 }
 
