@@ -383,19 +383,14 @@ pub fn request(directory: &Path, case: Case) -> io::Result<ClauseRunRequest> {
         selection: written.selection,
         limits: SpineLimits::default(),
         observation_limits: ObservationLimits::default(),
-        // `value-limit-stop` uses a zero value-occurrence ceiling: the unit
-        // compiles under normal value limits, then its first evaluated
-        // expression is stopped. Every other case uses the published limits.
-        accounting: {
-            let defaults = fsl_replay_base::limits::default_value_limits();
-            filament_exact::ValueLimits {
-                integer_bits: case.spec().integer_bits.unwrap_or(defaults.integer_bits),
-                value_occurrences: case
-                    .spec()
-                    .value_occurrences
-                    .unwrap_or(defaults.value_occurrences),
-                ..defaults
-            }
+        // `value-limit-stop` evaluates the generic integer `advance` function
+        // with a one-bit limit; its `1 + 1` result stops during evaluation.
+        accounting: filament_exact::ValueLimits {
+            integer_bits: case
+                .spec()
+                .integer_bits
+                .unwrap_or_else(|| fsl_replay_base::limits::default_value_limits().integer_bits),
+            ..fsl_replay_base::limits::default_value_limits()
         },
         cancel: filament_exact::Cancel::new(),
     })

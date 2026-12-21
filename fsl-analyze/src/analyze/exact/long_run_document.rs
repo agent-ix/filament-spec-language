@@ -188,7 +188,7 @@ fn predicate_states(
         storage_bytes: question.storage_bytes,
         cancel,
     };
-    let graph = model_graph::build(system, question, &mut reading, scope, cancel).map_err(
+    let graph = model_graph::build(system, question, &mut reading, scope).map_err(
         |stop| match stop {
             Built::Refused(error) => error,
             Built::Graph(error) => graph_stop(error, &question),

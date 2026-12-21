@@ -277,6 +277,7 @@ impl Provision for Legacy<'_> {
     ) -> Result<(), Self::Error> {
         let mut unbounded = Vec::new();
         for key in keys {
+            self.poll()?;
             let node =
                 fsl_semantics::model::key::population_node_key(key, self.bounds, self.storage)?;
             unbounded.push((node, ValueType::Population(None)));
@@ -597,10 +598,12 @@ fn instances_using<'model, P: Provision, S: SelectedKeys<'model, Stop = P::Error
     }
     let mut found = Vec::new();
     for (_, population) in admitting {
+        provision.poll()?;
         let Some(keys) = universe(system, population, provision)? else {
             continue;
         };
         for key in keys {
+            provision.poll()?;
             if system.selects_instance(population, key, selected)? {
                 let population = provision.declaration(population)?;
                 let key = provision.text(key)?;
@@ -669,6 +672,7 @@ fn excluded_using<P: Provision>(
     // Extent/conflict were already checked by the original instances query.
     let mut populations = Vec::new();
     for population in &system.populations {
+        provision.poll()?;
         if overlaps(system, population, parameter, provision)? {
             let text = provision.declaration_text(&population.key)?;
             provision.push(&mut populations, (text, &population.key))?;
@@ -678,6 +682,7 @@ fn excluded_using<P: Provision>(
     let mut seen = provision.new_keys();
     let mut excluded = Vec::new();
     for (_, population) in populations {
+        provision.poll()?;
         let Some(keys) = universe(system, population, provision)? else {
             continue;
         };
@@ -914,6 +919,11 @@ fn identity_lookup<'index, T>(
     values: &RefCell<&mut Values<'_>>,
 ) -> Result<Option<&'index T>, ModelKeyExpansionError> {
     for ((candidate, candidate_key), value) in index {
+        {
+            let mut values = values.borrow_mut();
+            let polled = values.poll();
+            values.required(polled)?;
+        }
         let universe_order = {
             let mut values = values.borrow_mut();
             let order = values.node_order(candidate.root_type(), universe.root_type());
