@@ -1444,10 +1444,7 @@ impl Found {
 /// The failure of a stop met while checking a clause: the kernel's stop, as
 /// it is, with no source span of its own.
 fn stopped(stop: Stop) -> StageFailure<SemanticCheckRefusal> {
-    StageFailure::Refused(SemanticCheckRefusal {
-        location: Location::root(Origin::Expression),
-        cause: Box::new(CheckCause::Stopped(stop)),
-    })
+    StageFailure::Stopped(stop)
 }
 
 /// The earliest refusal of `found`, as a failure; `Ok` when there is none.
