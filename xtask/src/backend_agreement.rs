@@ -198,7 +198,7 @@ fn parse_integer(
     text: &str,
     bounds: &Bounds,
     storage: &StorageBudget,
-) -> Result<Integer, Stop> {
+) -> std::result::Result<Integer, Stop> {
     match Integer::parse_canonical(text, bounds, storage) {
         result => result,
     }
@@ -209,7 +209,7 @@ fn within_domain(
     refutation: &CandidateRecord,
     bounds: &Bounds,
     storage: &StorageBudget,
-) -> Result<bool, Stop> {
+) -> std::result::Result<bool, Stop> {
     let Some(domain) = &proof.declared_domain else {
         return Ok(true);
     };
@@ -245,7 +245,7 @@ pub fn compare(
     candidates: &mut [CandidateRecord],
     bounds: &Bounds,
     storage: &StorageBudget,
-) -> Result<Settlement, Stop> {
+) -> std::result::Result<Settlement, Stop> {
     let mut conflict = candidates
         .iter()
         .any(|candidate| matches!(candidate.replay, Some(Recheck::Inconclusive)));

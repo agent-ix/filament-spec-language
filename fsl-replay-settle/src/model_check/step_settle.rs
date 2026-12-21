@@ -288,15 +288,9 @@ mod tests {
         let locus = CertificateLocus::Query {
             part: fsl_replay_base::proof_result::certificate_locus::QueryPart::Step { row: None },
         };
-        let mut owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: 1,
-                output_bytes: u64::try_from(SharedCertificateLocus::fixture_retained_bytes())
-                    .expect("the shared locus layout fits the test owner"),
-            },
-        );
-        let at = SharedCertificateLocus::try_new(locus, &mut owner)
-            .expect("the test owner admits the shared locus");
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let at = SharedCertificateLocus::try_new(locus, fixture.bounds(), fixture.builder())
+            .expect("the fixture admits the shared locus");
         let settled = settle_step_simulation(StepBackendOutcome::Holds {
             certificate: BackendCertificate::Rejected {
                 rule: CertificateRule::QueryMismatch,

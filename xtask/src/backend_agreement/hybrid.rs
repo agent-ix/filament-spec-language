@@ -285,6 +285,11 @@ mod tests {
         test: impl FnOnce(&Item<'_>),
     ) {
         let cancel = Cancel::new();
+        let bounds = Bounds::new(limits.value, cancel.clone());
+        let mut exec = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            fsl_eval::StorageLimits::default(),
+        );
         let text = format!("{HEADER}{source}");
         let identity = SourceIdentity::new("agent-ix", "hybrid.native");
         let parsed = spine::parse(
@@ -299,7 +304,7 @@ mod tests {
         .unwrap()
         .into_value();
         let packages = ModelPackageInput::default();
-        let models = spine::select(&parsed, &packages, limits.spine.model, &cancel)
+        let models = spine::select(&parsed, &packages, limits.spine.model, &bounds, exec.builder())
             .unwrap()
             .into_value();
         let checked = spine::check(
@@ -309,7 +314,8 @@ mod tests {
                 &models,
                 &DependencyInput::default(),
                 limits.spine,
-                &cancel,
+                &bounds,
+                exec.builder(),
             ),
         )
         .unwrap()
@@ -331,6 +337,7 @@ mod tests {
             &[checked.source().reference().clone()],
             &binding,
             &AnalyzeLimits::published(DeadlineSupply::Unbounded),
+            &mut exec,
         );
         assert_eq!(resolved.len(), 1, "the request names one hybrid claim");
         let Some(ResolvedItem::Claim(resolved)) = resolved.pop() else {
