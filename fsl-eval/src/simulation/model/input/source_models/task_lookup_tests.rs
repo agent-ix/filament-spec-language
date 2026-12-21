@@ -71,7 +71,7 @@ fn fixture(
         .unwrap();
     let mut original = limits.native_join_budget();
     let (_, unavailable) =
-        UnavailableSourceModels::read(&bare, true, true, &mut original, None)
+        UnavailableSourceModels::read_bounded(&bare, true, true, original.bounds(), original.storage(), None)
             .unwrap();
     let mut found = Vec::new();
     for claim in bare.package().schedulability_claims() {

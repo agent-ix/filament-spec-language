@@ -1895,6 +1895,32 @@ impl<'p> PackageModelInput<'p> {
         )
     }
 
+    /// Build probabilistic input from source-object rows under explicit route
+    /// bounds and storage ownership.
+    pub fn of_source_objects_bounded(
+        package: &'p BarePackage<'p>,
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
+        normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, PendingPackageForm> {
+        Self::of_trace_input_for_refinements(TraceInputRequest {
+            #[cfg(test)]
+            dense_observer: None,
+            package,
+            packages,
+            normalization,
+            timed_trace: false,
+            source_objects: true,
+            retain_unavailable_sources: false,
+            owner: InputBudget::Bounded(bounds, storage),
+            refinements: None,
+            selected_tasks: None,
+            held_keys: None,
+            ordinary_item_scope: false,
+        })
+    }
+
     /// [`Self::of_source_objects`] using the invocation's cumulative native
     /// ledger for the package world's actual type-environment work.
     #[implements("FR-1044-AC-16")]

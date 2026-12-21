@@ -180,7 +180,8 @@ fn unavailable_timed_source_keeps_full_cache_and_distinct_available_model() {
         );
         assert_eq!(owner.timed_models.len(), 1);
         assert_eq!(owner.timed_models[0].model(), "example/config-version");
-        let (_, unprepared) = UnavailableSourceModels::read(bare, true, true, &mut budget, Some(&owner.timed_keys),
+        let (_, unprepared) = UnavailableSourceModels::read_bounded(
+            bare, true, true, budget.bounds(), budget.storage(), Some(&owner.timed_keys),
         )
         .unwrap();
         assert!(
@@ -324,7 +325,7 @@ fn complete_timed_source_retains_ordinary_refusal_without_unavailability() {
     fixture(false, |bare, packages| {
         let mut budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
         let (_, mut available) =
-            UnavailableSourceModels::read(bare, true, true, &mut budget, None)
+            UnavailableSourceModels::read_bounded(bare, true, true, budget.bounds(), budget.storage(), None)
                 .unwrap();
         let original_node = {
             let mut preparation = InputPreparation::of(&budget, locus());
@@ -442,7 +443,7 @@ fn unavailable_timed_source_does_not_suppress_unrelated_unsupported_root() {
         let mut budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
         let claim = bare.package().schedulability_claims().next().unwrap();
         let (_, unavailable) =
-            UnavailableSourceModels::read(bare, true, true, &mut budget, None)
+            UnavailableSourceModels::read_bounded(bare, true, true, budget.bounds(), budget.storage(), None)
                 .unwrap();
         let mut preparation = InputPreparation::of(&budget, locus());
         let fault = unavailable
