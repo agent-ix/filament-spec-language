@@ -2,7 +2,8 @@
 //! Typed projections of producer results that are not package or node views.
 
 use alloc::{string::String, vec::Vec};
-use filament_exact::Cancel;
+use core::fmt::Write as _;
+use filament_exact::{Bounds, Cancel, Stop, StorageBudget};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{diagnostic::StageFailure, source::provenance::SourceRegion};
@@ -24,6 +25,26 @@ pub(crate) struct OutcomeView<'a> {
     pub loci: Vec<(Option<fsl_replay::OutcomeLocus>, Vec<SourceRegion>)>,
 }
 
+/// A bounded identity read can stop independently of an inspection refusal.
+pub(crate) enum OutcomeViewFailure {
+    /// The input or configured view bound was refused.
+    Stage(StageFailure<InspectCause>),
+    /// Bounded identity rendering stopped.
+    Stop(Stop),
+}
+
+impl From<StageFailure<InspectCause>> for OutcomeViewFailure {
+    fn from(value: StageFailure<InspectCause>) -> Self {
+        Self::Stage(value)
+    }
+}
+
+impl From<Stop> for OutcomeViewFailure {
+    fn from(value: Stop) -> Self {
+        Self::Stop(value)
+    }
+}
+
 /// Inspect an outcome while retaining loci from its typed document.
 #[cfg(test)]
 pub(crate) fn inspect_outcome<'a>(
@@ -32,10 +53,19 @@ pub(crate) fn inspect_outcome<'a>(
     emission: Option<&'a fsl_package_base::Emission>,
     limits: InspectLimits,
     cancel: &Cancel,
-) -> Result<Staged<View<'a>>, StageFailure<InspectCause>> {
+) -> Result<Staged<View<'a>>, OutcomeViewFailure> {
     let mut budget = EntryBudget::new(limits);
-    outcome_view(document, occurrence_keys, emission, &mut budget, cancel)
-        .map(|view| Staged::new(View::Outcome(view)))
+    let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
+    outcome_view(
+        document,
+        occurrence_keys,
+        emission,
+        &mut budget,
+        cancel,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .map(|view| Staged::new(View::Outcome(view)))
 }
 
 /// The outcome view; a locus past the bound of `budget` keeps its encoded
@@ -46,7 +76,9 @@ pub(crate) fn outcome_view<'a>(
     emission: Option<&'a fsl_package_base::Emission>,
     budget: &mut EntryBudget,
     cancel: &Cancel,
-) -> Result<OutcomeView<'a>, StageFailure<InspectCause>> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<OutcomeView<'a>, OutcomeViewFailure> {
     check_cancel(cancel)?;
     if occurrence_keys.len() != document.diagnostics().len() {
         return Err(StageFailure::Refused(InspectCause::IncompatibleSelection {
@@ -80,22 +112,27 @@ pub(crate) fn outcome_view<'a>(
                 ]
             }
             (Some(fsl_replay::OutcomeLocus::Occurrence { occurrence }), Some(key)) => {
-                if occurrence != &key.to_string() {
+                let node_text =
+                    fsl_foundation::node_wire::node_key_to_text(key.node(), bounds, storage)?;
+                if !occurrence_text_matches(occurrence, node_text.as_str(), key) {
                     return Err(StageFailure::Refused(InspectCause::IncompatibleSelection {
                         selector: String::from("outcome occurrence identity mismatch"),
-                    }));
+                    })
+                    .into());
                 }
                 let Some(emission) = emission else {
                     return Err(StageFailure::Refused(InspectCause::SourceCorrespondence {
-                        selector: alloc::format!("{}", key),
-                    }));
+                        selector: String::from("outcome occurrence"),
+                    })
+                    .into());
                 };
                 match Emission::source_map(emission).regions(key) {
                     Some(regions) => regions.to_vec(),
                     None => {
                         return Err(StageFailure::Refused(InspectCause::SourceCorrespondence {
-                            selector: alloc::format!("{}", key),
-                        }));
+                            selector: String::from("outcome occurrence"),
+                        })
+                        .into());
                     }
                 }
             }
@@ -119,7 +156,8 @@ pub(crate) fn outcome_view<'a>(
             | (None, Some(_)) => {
                 return Err(StageFailure::Refused(InspectCause::IncompatibleSelection {
                     selector: String::from("outcome occurrence key does not match its typed locus"),
-                }));
+                })
+                .into());
             }
         };
         for _ in &regions {
@@ -131,6 +169,48 @@ pub(crate) fn outcome_view<'a>(
         document,
         loci: projected,
     })
+}
+
+/// Compare the legacy occurrence spelling without allocating an unbounded
+/// formatted copy of its structural key.
+fn occurrence_text_matches(actual: &str, node: &str, key: &OccurrenceKey) -> bool {
+    struct Matcher<'a> {
+        actual: &'a str,
+        offset: usize,
+        matches: bool,
+    }
+
+    impl core::fmt::Write for Matcher<'_> {
+        fn write_str(&mut self, part: &str) -> core::fmt::Result {
+            if !self.matches {
+                return Ok(());
+            }
+            let Some(end) = self.offset.checked_add(part.len()) else {
+                self.matches = false;
+                return Ok(());
+            };
+            if self.actual.get(self.offset..end) != Some(part) {
+                self.matches = false;
+            } else {
+                self.offset = end;
+            }
+            Ok(())
+        }
+    }
+
+    let mut matcher = Matcher {
+        actual,
+        offset: 0,
+        matches: true,
+    };
+    let _ = write!(
+        matcher,
+        "({}, {}, {})",
+        node,
+        key.origin().role().as_str(),
+        key.origin().ordinal()
+    );
+    matcher.matches && matcher.offset == actual.len()
 }
 
 /// One named assignment in a scalar counterexample.
@@ -192,11 +272,6 @@ pub(crate) fn counterexample_view<'a>(
     check_cancel(cancel)?;
     let mut named = Vec::with_capacity(assignments.len());
     for assignment in assignments {
-        if !budget.admit(cancel, || {
-            OmittedEntry::named("assignment", assignment.parameter.to_string())
-        })? {
-            continue;
-        }
         let Some((declaration_order, (name, _))) = site
             .parameters
             .iter()
@@ -207,6 +282,9 @@ pub(crate) fn counterexample_view<'a>(
                 selector: String::from("counterexample"),
             }));
         };
+        if !budget.admit(cancel, || OmittedEntry::named("assignment", name.as_str()))? {
+            continue;
+        }
         named.push(AssignmentView {
             parameter: name.as_str(),
             declaration_order,
