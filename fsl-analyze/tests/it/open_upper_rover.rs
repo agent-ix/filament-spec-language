@@ -207,6 +207,7 @@ fn an_expired_request_deadline_stops_open_upper_rover_analysis() {
 #[test]
 fn the_checker_validates_the_observer_bound() {
     use filament_exact::Integer;
+    use fsl_replay_base::test_support::fixture_integer_value;
     use fsl_replay::{
         CertificateCheckLimits, CertificateLocus, CertificateMember, CertificateRejection,
         CertificateRule, ZoneCertificateVerdict,
@@ -226,7 +227,11 @@ fn the_checker_validates_the_observer_bound() {
         check(&certificate),
         ZoneCertificateVerdict::Accepted
     ));
-    for bound in [None, Some(Integer::zero()), Some(Integer::from(-1_i64))] {
+    for bound in [
+        None,
+        Some(Integer::zero()),
+        Some(fixture_integer_value(i128::from(-1_i64))),
+    ] {
         let mut bad = certificate.clone();
         *bad.lu_bounds.lower.last_mut().expect("the observer") = bound;
         assert!(matches!(

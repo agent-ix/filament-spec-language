@@ -17,7 +17,7 @@ fn universe(dim: usize) -> Zone {
 }
 
 fn int(value: i64) -> Integer {
-    Integer::from(value)
+    fixture_integer_value(i128::from(value))
 }
 
 /// The universe over `dim - 1` clocks cut by `(i, j, c, strict)` bounds.
@@ -146,7 +146,7 @@ fn bound(zone: &Zone, i: usize, j: usize) -> Option<(i64, bool)> {
         .expect("in range")
         .map(|(c, strict)| {
             let value = (-128..=128)
-                .find(|candidate| c == Integer::from(*candidate))
+                .find(|candidate| c == fixture_integer_value(i128::from(*candidate)))
                 .expect("the fixture bound is small");
             (value, strict)
         })
@@ -335,7 +335,7 @@ fn subtract_bounded_is_exact_beyond_machine_integers() {
     assert_eq!(z.bound(1, 0, &ctx).expect("in range"), Some((big, false)));
     assert_eq!(
         z.bound(0, 1, &ctx).expect("in range"),
-        Some((Integer::from(0_i64), false))
+        Some((fixture_integer_value(0), false))
     );
 }
 

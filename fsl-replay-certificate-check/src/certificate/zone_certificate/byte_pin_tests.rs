@@ -2,6 +2,7 @@
 //! The bytes a zone certificate is written as and measured at.
 
 use filament_exact::Integer;
+use fsl_replay_base::test_support::prelude::*;
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::ObligationReductions;
 use ix_trace_rs::trace;
@@ -23,7 +24,7 @@ fn certificate<O: Clone + ZoneObligation>(obligation: O) -> ZoneCertificate<O> {
 
 /// The same certificate as an engine stores it.
 fn stored<O>(obligation: O) -> StoredZoneCertificate<O> {
-    let bound = |value: i64, strict: bool| Some((Integer::from(value), strict));
+    let bound = |value: i64, strict: bool| Some((fixture_integer_value(i128::from(value)), strict));
     let node = |key: &[u8], cells: Vec<Option<(Integer, bool)>>| StoredCertNode {
         state_key: fsl_eval::simulation::StateKey::from_canonical_bytes(key.to_vec()),
         automaton_state: 0,
@@ -33,7 +34,7 @@ fn stored<O>(obligation: O) -> StoredZoneCertificate<O> {
     };
     StoredZoneCertificate {
         obligation,
-        scale: Integer::from(3_i64),
+        scale: fixture_integer_value(3),
         lu_bounds: LuBounds {
             lower: Vec::new(),
             upper: Vec::new(),

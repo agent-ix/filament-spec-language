@@ -9,6 +9,7 @@
 
 use crate::route::TestRoot;
 use filament_exact::{Cancel, CancelCause};
+use fsl_replay_base::test_support::fixture_integer_value;
 use fsl_analyze::zone_check::{
     check_free_delay_refinement, TimedRefinementUndecided, TimedSafetyOutcome,
 };

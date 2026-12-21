@@ -372,21 +372,25 @@ type Reach<M> = (ProtocolState<M>, Vec<(ProtocolTransition, usize)>);
 
 /// The reachable states of `system` with each state's steps, breadth-first.
 fn reached<M: MemoryModel>(system: &ProtocolSystem<'_, M>) -> Vec<Reach<M>> {
+    let mut exec = TestRoot::new().exec();
     let mut known: BTreeMap<Vec<u8>, usize> = BTreeMap::new();
     let mut states: Vec<Reach<M>> = Vec::new();
-    for state in system.try_initial().expect("initial states settle") {
-        let key = system.state_key(&state).expect("a key").0;
+    for state in system
+        .try_initial(&mut exec)
+        .expect("initial states settle")
+    {
+        let key = system.state_key(&state, &exec).expect("a key").0;
         known.insert(key, states.len());
         states.push((state, Vec::new()));
     }
     let mut at = 0;
     while at < states.len() {
         let successors = system
-            .successors(&states[at].0)
+            .successors(&states[at].0, &mut exec)
             .expect("expands")
             .successors;
         for (transition, next) in successors {
-            let key = system.state_key(&next).expect("a key").0;
+            let key = system.state_key(&next, &exec).expect("a key").0;
             let index = *known.entry(key).or_insert_with(|| {
                 states.push((next, Vec::new()));
                 states.len() - 1

@@ -8,12 +8,13 @@
 use fsl_semantics::check::capability_wire;
 use std::sync::{Arc, Mutex};
 
-use filament_exact::{Integer, Value};
+use filament_exact::Value;
 use fsl_analyze::analyze::{BackendTool, Engine};
 use fsl_analyze::provider::{
     ExternalProvider, ProviderPluginInput, ProviderRequest, ProviderVerdict,
 };
 use fsl_route::Mode;
+use fsl_replay_base::test_support::fixture_integer_value;
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
@@ -197,7 +198,7 @@ fn assert_parity(name: &str, declarations: &str, items: &Json, verdict: &Provide
 }
 
 fn integer(n: i128) -> Value {
-    Value::Integer(Integer::from(n))
+    Value::Integer(fixture_integer_value(n))
 }
 
 fn item(claim: &str) -> Json {

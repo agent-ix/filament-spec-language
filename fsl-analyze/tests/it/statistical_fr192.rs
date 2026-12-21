@@ -3,7 +3,7 @@
 //! claim-bound validation at the serialized result boundary.
 
 use crate::route::TestRoot;
-use filament_exact::{Integer, Rational};
+use filament_exact::Rational;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_analyze::statistical::{
     check_sampled, BehaviourSampler, ClaimBound, Comparison, Drawn, RegenerationWalk, Sample,
@@ -194,7 +194,7 @@ fn fr192_ac9_fixed_n_preflight_settles_required_count_without_partial_basis() {
         else {
             panic!("fixed-N preflight stops exactly: {outcome:?}");
         };
-        assert_eq!(*required, Integer::from(expected_count));
+        assert_eq!(*required, fixture_integer_value(i128::from(expected_count)));
         assert_eq!((partial.samples, partial.draws), (0, 0));
         assert_eq!(probe.calls, 0);
         let root = TestRoot::new();
@@ -220,7 +220,10 @@ fn fr192_ac9_fixed_n_preflight_settles_required_count_without_partial_basis() {
         else {
             panic!("preflight settlement keeps limit, value and required count");
         };
-        assert_eq!(*settled_required, Integer::from(expected_count));
+        assert_eq!(
+            *settled_required,
+            fixture_integer_value(i128::from(expected_count))
+        );
         let terminal = fsl_replay::settle::statistical_terminal_record(
             record,
             RequestIndex::new(0),

@@ -8,6 +8,7 @@ use fsl_analyze::model_check::{
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, PopulationUniverse};
 use fsl_replay::ModelCheckLimits;
+use fsl_replay_base::test_support::fixture_integer_value;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::trace;
@@ -97,7 +98,7 @@ fn explicit_relation_refutation_matches_the_smt_query_for_its_tuple() {
             .expect("integer wire value is a decimal string")
             .parse::<i64>()
             .expect("fixture integer fits i64");
-        let argument = Value::Integer(filament_exact::Integer::from(integer));
+        let argument = Value::Integer(fixture_integer_value(i128::from(integer)));
         assert!(argument_type.admits(&argument));
         arguments.push(argument);
         assert!(trace.variable == *variable);

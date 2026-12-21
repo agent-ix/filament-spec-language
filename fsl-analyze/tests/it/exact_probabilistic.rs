@@ -324,7 +324,12 @@ fn a_timed_undefined_read_keeps_its_complete_pre_read_product_key() {
     let input = fsl_replay::DigitalProductKeyInput::read(timed_key)
         .expect("the pre-read key is a digital product key");
     let system = world.system();
-    let timed = fsl_eval::simulation::model::TimedSystem::new(&system, &claim.subject().alias, &TestRoot::new().exec())
+    let exec = TestRoot::new().exec();
+    let timed = fsl_eval::simulation::model::TimedSystem::new(
+        &system,
+        &claim.subject().alias,
+        &exec,
+    )
         .expect("a timed subject");
     assert!(
         !input.clocks.is_empty() && input.clocks.len() == timed.places().len(),

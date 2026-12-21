@@ -215,19 +215,24 @@ fn removing_engine_buffer_forwarding_fails_the_oracle_comparison() {
 // built-in memory models. This small bounded traversal uses the public system
 // API for the mutant; all transitions and observations still come from that API.
 fn mutant_outcomes(system: &ProtocolSystem<'_, NoForwarding>) -> BTreeSet<Vec<i64>> {
-    let mut pending = VecDeque::from(system.try_initial().expect("initial states"));
+    let mut exec = crate::route::TestRoot::new().exec();
+    let mut pending = VecDeque::from(
+        system
+            .try_initial(&mut exec)
+            .expect("initial states"),
+    );
     let mut seen = BTreeSet::new();
     let mut outcomes = BTreeSet::new();
     while let Some(state) = pending.pop_front() {
         let key = system
-            .canonical_state_key(&state)
+            .canonical_state_key(&state, &exec)
             .expect("canonical state key");
         if !seen.insert(key.as_bytes().to_vec()) {
             continue;
         }
         assert!(seen.len() < 1_000, "finite forwarding fixture stays small");
         let next = system
-            .successors(&state)
+            .successors(&state, &mut exec)
             .expect("mutant expands")
             .successors;
         if next.is_empty() {
