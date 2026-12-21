@@ -70,12 +70,17 @@ fn power_of_ten_bits(scale: Option<u64>) -> u64 {
 /// The bit length of `|literal|`. A literal of `d` digits is at least
 /// `10^(d-1)` when nonzero. Measure exactly under the caller's bounds
 /// whenever the integer can fit them, even after the stage ceiling is
-/// exceeded. A digit count already exceeding both limits proves the stage
-/// refusal without building the integer.
+/// exceeded. A digit count above the stricter stage ceiling proves the stage
+/// refusal without building the integer; otherwise the caller's bounds must
+/// get the opportunity to return their original stop.
 fn literal_bits(literal: &IntegerLiteral, ceiling: u64, exact: Exact<'_>) -> Result<u64, Stop> {
     let digits = literal.as_str().trim_start_matches('-').len();
     let at_least = power_of_ten_bits(u64::try_from(digits.saturating_sub(1)).ok());
-    if digits > 1 && at_least > ceiling && at_least > exact.bounds().limits().integer_bits {
+    if digits > 1
+        && at_least > ceiling
+        && ceiling < exact.bounds().limits().integer_bits
+    {
+        exact.bounds().poll()?;
         return Ok(at_least);
     }
     Ok(literal

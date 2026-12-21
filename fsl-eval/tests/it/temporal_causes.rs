@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-516 (TC-1311 rows 36 to 41) and FR-515 (TC-1310 row 23): the refusal
-//! causes of the evidence call, each with an empty charge log, and the
-//! clause-unreadable causes read from the formula graph a checked package
-//! lists. Each refusal is paired with the request that differs from it only in
-//! not meeting the condition.
+//! causes of the evidence call and the clause-unreadable causes read from the
+//! formula graph a checked package lists. Each refusal is paired with the
+//! request that differs from it only in not meeting the condition.
 
 use filament_eval::CallFailure;
 use fsl_eval::temporal::evidence::{
@@ -85,7 +84,7 @@ fn names_member(result: &Result<EvaluatedEvidence, CallFailure>, name: &str) -> 
 /// FR-516-AC-36 (TC-1311 row 36): a clause `on each` with a non-empty
 /// `origins` and a clause `on origin` with a non-empty `deliveries` each
 /// refuse `activation-list-mismatch` naming `origins` and `deliveries`, with
-/// an empty charge log; the requests with the matching list are evaluated.
+/// an admission refusal; the requests with the matching list are evaluated.
 #[trace("FR-516-AC-36", "TC-1311")]
 #[test]
 fn an_activation_list_of_the_other_kind_is_refused() {
@@ -145,8 +144,7 @@ fn completeness(through: u64) -> Option<CompletenessRecord> {
 /// clause a `Complete { through }` one below the last position's coordinate
 /// is `progress-inconsistent`, and over the fixed-sample clause so is a
 /// watermark one below it; the requests with the watermark and `through`
-/// equal to that coordinate are evaluated, each refusal with an empty charge
-/// log.
+/// equal to that coordinate are evaluated, and each refusal has no result.
 #[trace("FR-516-AC-37", "TC-1311")]
 #[test]
 fn a_progress_assertion_below_the_last_position_is_inconsistent() {
@@ -196,12 +194,12 @@ fn a_progress_assertion_below_the_last_position_is_inconsistent() {
 /// FR-516-AC-39, FR-515-AC-23 (TC-1311 row 39, TC-1310 row 23): a clause whose
 /// formula graph holds an operator without a finite upper bound, a timed
 /// interval, a cycle or an operand position that names no entry is
-/// `clause-unreadable` with an empty charge log; the readable graph of the
+/// `clause-unreadable`; the readable graph of the
 /// same shape returns a result; a tick sum that overflows `u64` is the
 /// `history_span` `Incomplete` and not this cause.
 #[trace("FR-516-AC-39", "FR-515-AC-23", "TC-1311", "TC-1310")]
 #[test]
-fn an_unreadable_formula_graph_is_refused_before_anything_is_charged() {
+fn an_unreadable_formula_graph_is_refused_without_a_result() {
     let env = env("on origin", "eventually[0, 2] holds(p)");
     let p = env.atom("p");
     let asked = origin_request(&env, p);
@@ -373,11 +371,11 @@ fn a_leaf_count_that_differs_from_the_holds_count_maps_no_atoms() {
 
 /// FR-516-AC-40, FR-516-AC-41 (TC-1311 rows 40 and 41): each cause of the
 /// table that this call can meet is `Err(CallFailure::Admission)` with that
-/// cause and an empty charge log, and the
+/// cause and no result, and the
 /// request that differs from it only in not meeting the condition is `Ok`.
 #[trace("FR-516-AC-40", "FR-516-AC-41", "TC-1311")]
 #[test]
-fn each_cause_refuses_with_nothing_charged_and_its_unmet_twin_is_evaluated() {
+fn each_cause_refuses_and_its_unmet_twin_is_evaluated() {
     let (each, p) = {
         let env = env(EACH, ONE_CAPTURE);
         let p = env.atom("p");
@@ -394,10 +392,9 @@ fn each_cause_refuses_with_nothing_charged_and_its_unmet_twin_is_evaluated() {
         asked.trigger = Some(id(trigger));
         asked
     };
-    // Each refusal charges nothing. A refusal returns no result and no
-    // ledger, and the call takes the request by shared reference, so the
-    // caller's ledgers cannot change; the ledgers of an `Ok` stop are
-    // asserted by FR-516-AC-31's tests.
+    // A refusal returns no result and no ledger, and the call takes the
+    // request by shared reference, so the caller's ledgers cannot change;
+    // the ledgers of an `Ok` stop are asserted by FR-516-AC-31's tests.
     let check_between = |env: &Env,
                          refused_subject: &fsl_eval::temporal::evidence::EvidenceSubject<'_>,
                          met_subject: &fsl_eval::temporal::evidence::EvidenceSubject<'_>,

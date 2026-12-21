@@ -265,7 +265,10 @@ fn warm_declaring_boundaries_refuse_rebinding_before_touching_the_caller() {
             let replacement = if change_identity_policy {
                 Arc::clone(&original)
             } else {
-                Arc::new(Mutex::new(NativeJoinBudget::new(0, 0)))
+                Arc::new(ReferenceExecution::new(
+                    &route::bounds(),
+                    &route::builder(0),
+                ))
             };
             let policy = if change_identity_policy {
                 IdentityLimits::default().with_input_bytes(1_048_576)

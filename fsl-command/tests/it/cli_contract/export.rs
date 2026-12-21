@@ -72,7 +72,7 @@ fn has_read_storage_refusal(outcome: &super::Outcome) -> bool {
         .as_array()
         .into_iter()
         .flatten()
-        .any(|diagnostic| diagnostic["details"]["setting"] == "i2.read_storage_bytes")
+        .any(|diagnostic| diagnostic["details"]["stop"]["setting"] == "i2.read_storage_bytes")
 }
 
 fn minimum_read_storage_bound(mut is_refused: impl FnMut(u64) -> bool) -> u64 {
@@ -319,17 +319,34 @@ fn source_export_honors_exact_strict_read_storage_bounds() {
     for bound in [0, minimum - 1] {
         let outcome = export_with_read_storage_limit(&path, bound);
         let refusal = outcome.refused("export", 22, "stage_limit_exceeded");
+        let details = &refusal["details"];
+        let stop = &details["stop"];
         assert_eq!(
-            refusal["details"]["setting"], "i2.read_storage_bytes",
+            stop["setting"], "i2.read_storage_bytes",
             "{}",
             outcome.document
         );
-        assert_eq!(refusal["details"]["bound"], bound.to_string());
-        assert!(refusal["details"]["actual"].as_str().is_some());
-        assert_eq!(refusal["details"]["kind"], "input-bytes-exceeded");
-        if let Some(path) = refusal["details"].get("path") {
+        assert_eq!(stop["bound"], bound.to_string());
+        assert_eq!(stop["cause"], "storage-limit");
+        assert_eq!(stop["needed"]["kind"], "exact");
+        assert_eq!(stop["needed"]["unit"], "bytes");
+        let needed = stop["needed"]["amount"]
+            .as_str()
+            .unwrap()
+            .parse::<u64>()
+            .unwrap();
+        assert!(needed > bound);
+        if bound == minimum - 1 {
+            assert_eq!(needed, minimum);
+        }
+        for key in ["kind", "bound", "actual", "setting"] {
+            assert!(details.get(key).is_none(), "{details}");
+        }
+        if !stop["location"].is_null() {
             assert!(
-                path.as_str().is_some_and(|path| path.starts_with('/')),
+                stop["location"]
+                    .as_str()
+                    .is_some_and(|path| path.starts_with('/')),
                 "package pointer must remain an RFC 6901 path: {}",
                 outcome.document
             );

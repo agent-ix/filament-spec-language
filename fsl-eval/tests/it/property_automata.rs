@@ -1727,8 +1727,8 @@ fn loose(subject: &Subject, longest: usize) {
 
 /// QSL-4271 FND-007 control: a translation whose caller's handle is already
 /// cancelled stops at the translation as `Cancelled`, not after it. No
-/// criterion states cancellation or work accounting for the property
-/// automaton, so no criterion tag is claimed.
+/// criterion covers this cancellation behavior, so no criterion tag is
+/// claimed.
 #[test]
 fn translate_under_a_fired_cancel_is_cancelled() {
     let fixture = fixture(INFINITE, "c: Counter", ORIGIN, "always holds(a0)");

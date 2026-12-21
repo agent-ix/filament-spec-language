@@ -83,8 +83,8 @@ fn stack_safe_recording_deep() {
         let mut exec = fsl_replay_spine::route::route_ctx(
             &bounds,
             StorageLimits {
-                pending_bytes: 512 << 20,
-                builder_bytes: 512 << 20,
+                pending_bytes: 257 << 20,
+                builder_bytes: 257 << 20,
             },
         );
         assess_recording(&package, &run, Some(&workflow_key()), None, &mut exec)
