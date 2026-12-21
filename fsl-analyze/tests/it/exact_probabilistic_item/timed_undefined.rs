@@ -123,7 +123,9 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
                     claim,
                     limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
                 },
-                &crate::prob_world::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
+                &crate::prob_world::item_exec(
+                    &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+                ),
                 &Cancel::new(),
                 crate::prob_world::native_operations::NativeProbabilityOperations,
             );
@@ -148,7 +150,9 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
                     claim,
                     limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
                 },
-                &crate::prob_world::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
+                &crate::prob_world::item_exec(
+                    &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+                ),
                 &Cancel::new(),
                 crate::prob_world::native_operations::NativeProbabilityOperations,
             );
@@ -170,7 +174,9 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
                     claim,
                     limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
                 },
-                &crate::prob_world::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
+                &crate::prob_world::item_exec(
+                    &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+                ),
                 &Cancel::new(),
                 crate::prob_world::native_operations::NativeProbabilityOperations,
             );
@@ -185,7 +191,8 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
         );
-        let item = exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits());
+        let item =
+            exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits());
         records.extend({
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
@@ -504,7 +511,11 @@ fn timed_undefined_unique_winner_differs_from_the_race_representative() {
         let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &Engines::fsl().unwrap(),
-            vec![exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits())],
+            vec![exact_probabilistic_item(
+                RequestIndex::new(0),
+                request,
+                crate::route::value_limits(),
+            )],
             analysis_root.bounds().cancel(),
             &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -632,7 +643,11 @@ fn assert_first_tied_undefined_hop(world: &crate::timed_world::World) {
         let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &engines,
-            vec![exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits())],
+            vec![exact_probabilistic_item(
+                RequestIndex::new(0),
+                request,
+                crate::route::value_limits(),
+            )],
             analysis_root.bounds().cancel(),
             &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -809,20 +824,23 @@ fn timed_undefined_tied_chain_stops_at_its_first_undefined_hop() {
         "aa_drop deletes c, so the already-tied zz_keep hop is unavailable"
     );
     let limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
-    let product = fsl_analyze::exact_probabilistic::build_product(
-        fsl_analyze::exact_probabilistic::ProductRequest {
-            subject: fsl_eval::model_subject::ModelSubject {
-                simulation: world.request(),
-                proof_bounds: Vec::new(),
+    let product =
+        fsl_analyze::exact_probabilistic::build_product(
+            fsl_analyze::exact_probabilistic::ProductRequest {
+                subject: fsl_eval::model_subject::ModelSubject {
+                    simulation: world.request(),
+                    proof_bounds: Vec::new(),
+                },
+                claim,
+                limits,
             },
-            claim,
-            limits,
-        },
-        &crate::prob_world::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
-        &Cancel::new(),
-        crate::prob_world::native_operations::NativeProbabilityOperations,
-    )
-    .expect("the first undefined timed read is a product outcome");
+            &crate::prob_world::item_exec(
+                &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+            ),
+            &Cancel::new(),
+            crate::prob_world::native_operations::NativeProbabilityOperations,
+        )
+        .expect("the first undefined timed read is a product outcome");
     let fsl_analyze::exact_probabilistic::ProbBuild::Undefined(path) = product else {
         panic!("expected the undefined read at the first tied hop: {product:#?}");
     };
@@ -1158,10 +1176,21 @@ fn timed_bounded_undefined_replay_checks_repeated_product_keys() {
     let identity_limits = filament_semantic_value::identity_limits::IdentityLimits::default();
     assert_eq!(
         system
-            .state_key(&returning.post, identity_limits, &crate::route::TestRoot::new().exec())
+            .state_key(
+                &returning.post,
+                identity_limits,
+                &crate::route::TestRoot::new().exec()
+            )
             .unwrap()
             .0,
-        system.state_key(&initial, identity_limits, &crate::route::TestRoot::new().exec()).unwrap().0,
+        system
+            .state_key(
+                &initial,
+                identity_limits,
+                &crate::route::TestRoot::new().exec()
+            )
+            .unwrap()
+            .0,
         "the step repeats the model state"
     );
     let transition = match returning.transition {

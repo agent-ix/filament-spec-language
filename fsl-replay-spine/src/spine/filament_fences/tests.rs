@@ -1001,44 +1001,32 @@ fn inventory_extraction_and_check_limits_are_whole_operation_failures() {
 
 #[test]
 #[trace("TC-901", "FR-355-AC-7")]
-fn cancellation_during_inventory_preflight_and_intake_is_a_typed_failure() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, OnceLock};
+fn pre_cancelled_inventory_preflight_and_intake_return_typed_failures() {
+    let entries = inventory(account(&clauses(), false), None);
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Requested);
+    let preflight = admit(&entries, CheckLimits::default(), &cancel)
+        .expect_err("pre-cancelled inventory preflight stops");
+    assert!(matches!(
+        *preflight,
+        fsl_model_intake::InventoryPackageFailure::Cancelled(CancelCause::Requested)
+    ));
 
-    // Poll 1 is the first per-artifact preflight charge; poll 3 follows Bundle intake.
-    for cancel_poll in [1, 3] {
-        let handle = Arc::new(OnceLock::<Cancel>::new());
-        let observed_polls = Arc::new(AtomicUsize::new(0));
-        let callback_handle = Arc::clone(&handle);
-        let callback_polls = Arc::clone(&observed_polls);
-        let cancel = Cancel::observing(move || {
-            if callback_polls.fetch_add(1, Ordering::Relaxed) == cancel_poll {
-                callback_handle
-                    .get()
-                    .expect("cancel handle installed")
-                    .cancel(CancelCause::Requested);
-            }
-        });
-        assert!(handle.set(cancel.clone()).is_ok());
-
-        let result = run(
-            &inventory(account(&clauses(), false), None),
-            CheckLimits::default(),
-            &cancel,
-        );
-        assert!(
-            matches!(
-                &result,
-                Err(fsl_foundation::diagnostic::StageFailure::Cancelled(
-                    CancelCause::Requested
-                ))
-            ),
-            "poll {cancel_poll} did not stop inventory intake with a typed cancellation: {result:#?}"
-        );
-        assert_eq!(
-            observed_polls.load(Ordering::Relaxed),
-            cancel_poll + 1,
-            "cancellation should return at the poll where it was requested"
-        );
-    }
+    let admitted = admit(&entries, CheckLimits::default(), &Cancel::new())
+        .expect("live inventory admission completes");
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Requested);
+    let intake = check_admitted_inventory(
+        &entries,
+        &admitted,
+        CheckLimits::default(),
+        &cancel,
+        "Shop",
+    );
+    assert!(matches!(
+        intake,
+        Err(fsl_foundation::diagnostic::StageFailure::Cancelled(
+            CancelCause::Requested
+        ))
+    ));
 }

@@ -31,10 +31,7 @@ pub(super) fn prepare(
         plan_refusal,
         request::{read, Route},
     };
-    let route_bounds = super::route_bounds(
-        overrides.value_limits_over(fsl_replay_base::limits::default_value_limits()),
-        cancel,
-    );
+    let route_bounds = super::route_bounds(fsl_replay_base::limits::default_value_limits(), cancel);
     let route_ctx =
         fsl_replay_spine::route::route_ctx(&route_bounds, filament_eval::StorageLimits::default());
     let selected = read(

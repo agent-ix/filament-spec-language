@@ -789,10 +789,17 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         ),
         RunCause::AnalyzeComposition(refusal) => match refusal.as_ref() {
             fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(request) => {
+                use fsl_replay::planner::RequestRefusal;
                 match request.as_ref() {
-                    fsl_replay::planner::RequestRefusal::Stopped { stop, .. } => (
+                    RequestRefusal::Stopped { stop, .. } => (
                         types::Stage::PackageRead,
                         types::Details::Object(super::kernel_stop_details(stop)),
+                    ),
+                    RequestRefusal::Cancelled(cause) => (
+                        types::Stage::Request,
+                        types::Details::Object(super::kernel_stop_details(
+                            &filament_exact::Stop::Cancelled { cause: *cause },
+                        )),
                     ),
                     _ if !request.pointer().is_empty() => (
                         types::Stage::Request,

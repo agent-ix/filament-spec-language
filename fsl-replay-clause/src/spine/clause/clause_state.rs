@@ -37,7 +37,7 @@ use filament_checked::model::temporal::AggregateWindow;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::{Cancel, Value, ValueType};
+use filament_exact::{Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::context::EvalContext;
 use fsl_eval::temporal::{
@@ -117,8 +117,6 @@ pub struct CarriedClauseLimits {
     pub model: fsl_semantics::model::accounting::ModelNormalizationLimits,
     /// FR-106's observation limits.
     pub observation: ObservationLimits,
-    /// The value limits each call runs under, with the call's cancel.
-    pub accounting: filament_exact::ValueLimits,
     /// FR-194's window limit.
     pub max_window_values: u64,
     /// FR-255 `progress.covered_positions`: the most positions the ledger
@@ -567,14 +565,9 @@ impl<'a> ClauseState<'a> {
         package: &'a fsl_package::CheckedPackage,
         clause: &'a CheckedTemporalClauseNode,
         request: &ClauseOpen<'a>,
-        cancel: &Cancel,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Self, ClauseRefusal> {
-        // The opening is its own route root: the state's value limits under
-        // the caller's cancel.
-        let bounds = fsl_replay_spine::route::route_bounds(request.limits.accounting, cancel);
-        let mut ctx =
-            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-        Self::open_in(package, clause, request, &mut ctx)
+        Self::open_in(package, clause, request, ctx)
     }
 
     /// [`Self::open`] under the caller's route context.
@@ -725,11 +718,8 @@ impl<'a> ClauseState<'a> {
     ///
     /// The stop of a copy; the state is unchanged.
     #[implements("FR-820-AC-3")]
-    pub fn mark(&self, cancel: &Cancel) -> Result<ClauseMark, ClauseRefusal> {
-        let bounds = fsl_replay_spine::route::route_bounds(self.open.limits.accounting, cancel);
-        let ctx =
-            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-        self.mark_in(&ctx)
+    pub fn mark(&self, ctx: &EvalContext<'_>) -> Result<ClauseMark, ClauseRefusal> {
+        self.mark_in(ctx)
     }
 
     /// [`Self::mark`] under the call's route context.
@@ -869,14 +859,9 @@ impl<'a> ClauseState<'a> {
     pub fn advance(
         &mut self,
         position: AdmittedPosition<'_>,
-        cancel: &Cancel,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Advance, ClauseRefusal> {
-        // Each call is its own route root: the state's value limits under
-        // the caller's cancel.
-        let bounds = fsl_replay_spine::route::route_bounds(self.open.limits.accounting, cancel);
-        let mut ctx =
-            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-        self.advance_in(position, &mut ctx)
+        self.advance_in(position, ctx)
     }
 
     /// [`Self::advance`] under the call's route context.
@@ -964,20 +949,17 @@ impl<'a> ClauseState<'a> {
         &mut self,
         position: AdmittedPosition<'_>,
         stamp: ExactRational,
-        cancel: &Cancel,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Advance, ClauseRefusal> {
         if self.open.kind != ClauseTraceKind::Timed {
             return Err(refusal::fault("timed-stamp-needs-timed-state"));
         }
-        let bounds = fsl_replay_spine::route::route_bounds(self.open.limits.accounting, cancel);
-        let mut ctx =
-            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-        let mark = self.mark_in(&ctx)?;
+        let mark = self.mark_in(ctx)?;
         self.timed_stamps.push(stamp);
         // A newer observation covers the old boundary strictly, without
         // claiming that all observations at the new stamp are recorded.
         self.through = None;
-        match self.advance_in(position, &mut ctx) {
+        match self.advance_in(position, ctx) {
             Ok(advance) => Ok(advance),
             Err(refusal) => {
                 self.restore(mark);
@@ -994,18 +976,15 @@ impl<'a> ClauseState<'a> {
     pub fn assert_through(
         &mut self,
         through: ExactRational,
-        cancel: &Cancel,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Advance, ClauseRefusal> {
         if self.open.kind != ClauseTraceKind::Timed {
             return Err(refusal::fault("through-needs-timed-state"));
         }
-        let bounds = fsl_replay_spine::route::route_bounds(self.open.limits.accounting, cancel);
-        let mut ctx =
-            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-        cancelled(&ctx)?;
-        let mark = self.mark_in(&ctx)?;
+        cancelled(ctx)?;
+        let mark = self.mark_in(ctx)?;
         self.through = Some(through);
-        match self.evaluate(None, false, &mut ctx) {
+        match self.evaluate(None, false, ctx) {
             Ok(advance) => Ok(advance),
             Err(refusal) => {
                 self.restore(mark);
@@ -1432,14 +1411,11 @@ impl<'a> ClauseState<'a> {
     pub fn assert_progress(
         &mut self,
         progress: &ProgressAssertion,
-        cancel: &Cancel,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Advance, ClauseRefusal> {
-        let bounds = fsl_replay_spine::route::route_bounds(self.open.limits.accounting, cancel);
-        let mut ctx =
-            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-        cancelled(&ctx)?;
-        let mark = self.mark_in(&ctx)?;
-        let advance = match self.evaluate(Some(*progress), true, &mut ctx) {
+        cancelled(ctx)?;
+        let mark = self.mark_in(ctx)?;
+        let advance = match self.evaluate(Some(*progress), true, ctx) {
             Ok(advance) => advance,
             Err(refusal) => {
                 self.restore(mark);
@@ -1649,14 +1625,12 @@ impl<'a> ClauseState<'a> {
         open: bool,
         ctx: &mut EvalContext<'_>,
     ) -> ClauseRunReport {
-        let cancel = ctx.bounds().cancel();
         let request = PackageTemporalRequest {
             package: self.package,
             packages: self.open.packages,
             model_limits: self.open.limits.model,
             snapshots: &self.snapshots,
             observation_limits: self.open.limits.observation,
-            accounting: self.open.limits.accounting,
             name: self.node.clause().name(),
             trace,
             over: self.open.over.as_ref(),
@@ -1671,7 +1645,6 @@ impl<'a> ClauseState<'a> {
                 covered_positions: self.open.limits.covered_positions,
                 max_window_values: self.open.limits.max_window_values,
             },
-            cancel,
         };
         let window = if open {
             &self.open_window
@@ -2378,7 +2351,7 @@ impl<'a> ClauseState<'a> {
     ///
     /// A fault when a capture's value has no state form.
     #[implements("FR-643-AC-4")]
-    pub fn to_bytes(&self) -> Result<Vec<u8>, ClauseRefusal> {
+    pub fn to_bytes(&self, ctx: &EvalContext<'_>) -> Result<Vec<u8>, ClauseRefusal> {
         let positions: Vec<Json> = self
             .seen
             .iter()
@@ -2416,16 +2389,11 @@ impl<'a> ClauseState<'a> {
                 })
             })
             .collect();
-        // The writer has no caller route: captures are spelled under the
-        // fixed serde wire limits, and a stop there is carried.
-        let (bounds, _) = fsl_replay_base::shared_wire::serde_context();
-        let ctx =
-            fsl_replay_spine::route::route_ctx(bounds, filament_eval::StorageLimits::default());
         let captures = self
             .captures
             .iter()
             .map(|value| {
-                capture_json(value, &ctx)?.ok_or_else(|| refusal::fault("capture-has-a-state-form"))
+                capture_json(value, ctx)?.ok_or_else(|| refusal::fault("capture-has-a-state-form"))
             })
             .collect::<Result<Vec<_>, _>>()?;
         let stream = match &self.stream {
@@ -2484,15 +2452,9 @@ impl<'a> ClauseState<'a> {
         clause: &'a CheckedTemporalClauseNode,
         request: &ClauseOpen<'a>,
         bytes: &[u8],
-        cancel: &Cancel,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Self, ClauseRefusal> {
         let mismatch = || ClauseRefusal::StateMismatch;
-        // The read-back is its own route root: the state's value limits
-        // under the caller's cancel.
-        let bounds = fsl_replay_spine::route::route_bounds(request.limits.accounting, cancel);
-        let mut ctx =
-            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-        let ctx = &mut ctx;
         let mut state = Self::open_in(package, clause, request, ctx)?;
         let (object, stream_member) = split_document(bytes).ok_or_else(mismatch)?;
         let stream_text = stream_member.get();

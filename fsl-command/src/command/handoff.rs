@@ -481,9 +481,7 @@ pub(super) fn admit(
             ready.insert(identity.clone());
         }
     }
-    let mut budget = limits
-        .native_join_limits()
-        .budget();
+    let mut budget = limits.native_join_limits().budget();
     while !pending.is_empty() {
         let Some(identity) = ready.pop_first() else {
             return Err(refusal(
@@ -556,7 +554,7 @@ pub(super) fn admit(
         limits,
         &mut budget,
     )
-        .map_err(|error| package_failure(intake, "checked-package.json", error))?;
+    .map_err(|error| package_failure(intake, "checked-package.json", error))?;
     let mut reachable = BTreeSet::new();
     let mut selected: Vec<_> = package.direct_dependencies().collect();
     while let Some(dependency) = selected.pop() {
@@ -617,16 +615,11 @@ pub(super) fn admit(
     let equality = equality_bytes
         .as_deref()
         .map(|bytes| {
-            fsl_package::ReadEqualityRows::read(
-                bytes,
-                &package,
-                intake.bounds(),
-                intake.storage(),
-            )
-            .map_err(|error| match error {
-                fsl_package::EqualityFileRefusal::Stopped(stop) => intake.stop(stop),
-                error => refusal("equality.json", "refused-file", None, error),
-            })
+            fsl_package::ReadEqualityRows::read(bytes, &package, intake.bounds(), intake.storage())
+                .map_err(|error| match error {
+                    fsl_package::EqualityFileRefusal::Stopped(stop) => intake.stop(stop),
+                    error => refusal("equality.json", "refused-file", None, error),
+                })
         })
         .transpose()?;
     Ok(Admitted {

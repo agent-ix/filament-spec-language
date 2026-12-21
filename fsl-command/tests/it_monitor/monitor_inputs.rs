@@ -10,7 +10,7 @@ use filament_exact::{Cancel, CancelCause, FieldValue, Value, ValueType};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::monitor::{
-    monitor, MonitorClause, MonitorLimits, MonitorOutcome, MonitorRecord, MonitorRefusal,
+    MonitorClause, MonitorLimits, MonitorOutcome, MonitorRecord, MonitorRefusal,
     MonitorRequest, MonitorTrace, MonitorVerdict, TRACE_FORMAT,
 };
 use fsl_eval::temporal::evidence::TraceBinding;
@@ -19,7 +19,7 @@ use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompl
 use fsl_foundation::{Source, SourceIdentity};
 use fsl_package::{ClockConfiguration, TemporalClockSelection};
 use fsl_replay::spine::{
-    self, run_package_temporal, CallOutcome, CallRefusal, ClauseDisposition, DependencyInput,
+    self, CallOutcome, CallRefusal, ClauseDisposition, DependencyInput,
     OverObject, ParseRequest, SpineLimits, StateClauseExecutionPoints, TemporalIndeterminateReason,
     TemporalVerdict, TimestampedMissingValuation, TimestampedObservation,
 };
@@ -31,6 +31,8 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef, ObservationLimits};
 use ix_trace_rs::trace;
 use serde_json::json;
+use crate::{monitor, run_package_temporal, run_package_temporal_with_cancel};
+use crate::run_package_temporal_with_cancel;
 
 use crate::counter::document;
 
@@ -632,7 +634,7 @@ fn a_handle_cancelled_before_the_call_returns_cancelled() {
     let name = "Small";
     let object = over("c1");
     let run = |cancel: &Cancel| {
-        run_package_temporal(&PackageTemporalRequest {
+        run_package_temporal_with_cancel(&PackageTemporalRequest {
             bounds: Default::default(),
             package: world.event.unit.package(),
             packages: &world.documents.packages,
@@ -645,8 +647,7 @@ fn a_handle_cancelled_before_the_call_returns_cancelled() {
             ledger: None,
             sources: &world.event.sources,
             authentication: None,
-            cancel,
-        })
+        }, cancel)
     };
     let live = run(&Cancel::new());
     assert!(matches!(

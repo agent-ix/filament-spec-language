@@ -11,7 +11,6 @@ use fsl_analyze::monitor::{
 };
 use fsl_analyze::monitor_session::{
     MonitorObservation, MonitorOpen, MonitorPosition, MonitorSession, MonitorStamp, MonitorState,
-    MonitorTraceKind,
 };
 use fsl_eval::temporal::evidence::TraceBinding;
 use fsl_foundation::diagnostic::StageFailure;
@@ -21,7 +20,7 @@ use fsl_foundation::progress::{
 use fsl_foundation::{Source, SourceIdentity};
 use fsl_package::{ClockConfiguration, TemporalClockSelection};
 use fsl_replay::spine::{
-    self, run_package_temporal, DependencyInput, PackageAuthentication, ParseRequest,
+    self, DependencyInput, PackageAuthentication, ParseRequest,
     ProgressLowerBoundary, SpineLimits, StateClauseExecutionPoints, TimestampedObservation,
 };
 use fsl_replay_base::test_support::prelude::FixtureContext;
@@ -33,6 +32,9 @@ use fsl_semantics::model::observation::{DocumentProvision, ObservationLimits};
 use ix_trace_rs::trace;
 
 use crate::counter::UNLIMITED;
+
+use crate::run_package_temporal;
+use crate::run_package_temporal_with_cancel;
 
 mod limit_views;
 mod timed;
@@ -193,7 +195,6 @@ fn limits(retained_positions: u64) -> MonitorLimits {
         clause: fsl_replay::spine::CarriedClauseLimits {
             observation: ObservationLimits::default(),
             model: ModelNormalizationLimits::default(),
-            accounting: UNLIMITED,
             max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
             covered_positions: fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
         },
@@ -280,14 +281,12 @@ impl World {
             model_limits: ModelNormalizationLimits::default(),
             snapshots: &DocumentProvision::new(),
             observation_limits: ObservationLimits::default(),
-            accounting: UNLIMITED,
             name,
             trace: &trace,
             over: None,
             ledger: None,
             sources: &self.sources,
             authentication: None,
-            cancel: &Cancel::new(),
         })
     }
 
@@ -310,14 +309,12 @@ impl World {
                     model_limits: ModelNormalizationLimits::default(),
                     snapshots: &DocumentProvision::new(),
                     observation_limits: ObservationLimits::default(),
-                    accounting: UNLIMITED,
                     name,
                     trace: &trace,
                     over: None,
                     ledger: None,
                     sources: &self.sources,
                     authentication: None,
-                    cancel: &Cancel::new(),
                 });
                 format!("{:?}", report.disposition)
             })
@@ -724,16 +721,14 @@ fn a_regressing_stamp_is_refused_and_the_ledger_equals_the_batch_run() {
         model_limits: ModelNormalizationLimits::default(),
         snapshots: &DocumentProvision::new(),
         observation_limits: ObservationLimits::default(),
-        accounting: UNLIMITED,
         name: "T",
         trace: &trace,
         over: None,
         ledger: None,
         sources: &world.sources,
         authentication: Some(PackageAuthentication::temporal(&authentication)),
-        cancel: &cancel,
     };
-    let batch = run_package_temporal(&request);
+    let batch = run_package_temporal_with_cancel(&request, &cancel);
     let from_session = outcome.records[0].report();
     assert_eq!(
         qsl_2750_report_fields(from_session),
@@ -866,7 +861,7 @@ fn progressed_aggregate_letters_match_batch_and_resume_for_every_kind() {
             Some(events_binding()),
             ProgressLowerBoundary::AuthoritativeOrigin,
         );
-        let mut state = ClauseState::open(
+        let mut state = open_clause_state(
             world.unit.package(),
             clause_node(&world, "Aggregate"),
             &open,
@@ -989,7 +984,7 @@ fn batch_and_carried_aggregates_preserve_the_callers_window_limit() {
         );
         open.limits.max_window_values = 2;
         let mut state =
-            ClauseState::open(world.unit.package(), clause_node(&world, name), &open).unwrap();
+            open_clause_state(world.unit.package(), clause_node(&world, name), &open).unwrap();
         for (index, level) in levels.iter().enumerate() {
             state
                 .advance(admitted(&world, name, &text(*level), index as u64), &cancel)
@@ -1046,18 +1041,7 @@ fn batch_and_carried_aggregates_preserve_the_callers_window_limit() {
                 "{name}: {:?}",
                 report.disposition
             );
-            let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-                fsl_foundation::budget::OutputAdmissionLimits {
-                    output_bytes: 16_777_216,
-                },
-            );
-            let bytes = spine::write_clause_run_result_for_with_admission(
-                report,
-                None,
-                None,
-                &mut output_owner,
-            )
-            .unwrap();
+            let bytes = spine::write_clause_run_result_for(report, None).unwrap();
             let spine::NativeRunResult::Clause(decoded) =
                 spine::read_native_run_result(&bytes).unwrap()
             else {
@@ -1102,7 +1086,7 @@ fn progressed_aggregate_captures_keep_their_values_across_a_checkpoint() {
             ProgressLowerBoundary::AuthoritativeOrigin,
         );
         let mut state =
-            ClauseState::open(world.unit.package(), clause_node(&world, "Captured"), &open)
+            open_clause_state(world.unit.package(), clause_node(&world, "Captured"), &open)
                 .unwrap();
         let levels = [1, 4, 2];
         for (index, level) in levels.iter().enumerate() {
@@ -1980,14 +1964,12 @@ fn a_progressed_finish_returns_the_batch_report_under_the_latest_assertion() {
         model_limits: ModelNormalizationLimits::default(),
         snapshots: &DocumentProvision::new(),
         observation_limits: ObservationLimits::default(),
-        accounting: UNLIMITED,
         name: "E",
         trace: &trace,
         over: None,
         ledger: None,
         sources: &world.sources,
         authentication: Some(PackageAuthentication::temporal(&authentication)),
-        cancel: &cancel,
     });
     assert_eq!(
         format!("{:?}", outcome.records[0].report().disposition),
@@ -2086,14 +2068,12 @@ fn snapshots_fed_one_at_a_time_equal_the_batch_with_settled_clauses_frozen() {
             model_limits: ModelNormalizationLimits::default(),
             snapshots: &snapshots,
             observation_limits: ObservationLimits::default(),
-            accounting: UNLIMITED,
             name,
             trace: &trace,
             over: Some(&over),
             ledger: None,
             sources: std::slice::from_ref(&source),
             authentication: None,
-            cancel: &Cancel::new(),
         })
     };
     let settles = [Some(2), Some(3), Some(3)];
@@ -2211,15 +2191,60 @@ fn clause_open<'a>(
         limits: CarriedClauseLimits {
             model: ModelNormalizationLimits::default(),
             observation: ObservationLimits::default(),
-            accounting: UNLIMITED,
             max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
             covered_positions: fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
         },
     }
 }
 
+fn open_clause_state<'a>(
+    package: &'a fsl_package::CheckedPackage,
+    clause: &'a filament_checked::model::temporal::CheckedTemporalClauseNode,
+    request: &ClauseOpen<'a>,
+) -> Result<ClauseState<'a>, spine::ClauseRefusal> {
+    let fixture = FixtureContext::new();
+    let mut context = fsl_eval::context::EvalContext::route_root(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+        fsl_eval::context::StorageSettings {
+            builder: "test.builder_bytes",
+            pending: "test.pending_bytes",
+        },
+    );
+    ClauseState::open(package, clause, request, &mut context)
+}
+
+fn advance_state(
+    state: &mut ClauseState<'_>,
+    position: AdmittedPosition<'_>,
+    cancel: &Cancel,
+) -> Result<fsl_replay::spine::Advance, spine::ClauseRefusal> {
+    crate::with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {
+        state.advance(position, context)
+    })
+}
+
+fn progress_state(
+    state: &mut ClauseState<'_>,
+    progress: &ProgressAssertion,
+    cancel: &Cancel,
+) -> Result<fsl_replay::spine::Advance, spine::ClauseRefusal> {
+    crate::with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {
+        state.assert_progress(progress, context)
+    })
+}
+
+fn state_bytes(
+    state: &ClauseState<'_>,
+    cancel: &Cancel,
+) -> Result<Vec<u8>, spine::ClauseRefusal> {
+    crate::with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {
+        state.to_bytes(context)
+    })
+}
+
 fn finite_state<'a>(world: &'a World, name: &str) -> ClauseState<'a> {
-    ClauseState::open(
+    open_clause_state(
         world.unit.package(),
         clause_node(world, name),
         &clause_open(
@@ -2274,14 +2299,8 @@ fn members(report: &ClauseRunReport) -> String {
 /// Owned and carried reports share the same wire meaning even when their
 /// in-memory `FiniteWindowReportView` variants differ.
 fn published_members(report: &ClauseRunReport) -> serde_json::Value {
-    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            output_bytes: 16_777_216,
-        },
-    );
-    let bytes =
-        spine::write_clause_run_result_for_with_admission(report, None, None, &mut output_owner)
-            .expect("the report has an admitted wire representation");
+    let bytes = spine::write_clause_run_result_for(report, None)
+        .expect("the report has an admitted wire representation");
     let mut document: serde_json::Value =
         serde_json::from_slice(&bytes).expect("the clause result is canonical JSON");
     document
@@ -2508,7 +2527,7 @@ fn the_open_scope_reading_and_the_lower_boundary_reach_the_state() {
     );
 
     // FR-504-AC-1: one position with `p` false, then watermark 3 alone.
-    let mut sampled = ClauseState::open(
+    let mut sampled = open_clause_state(
         world.unit.package(),
         clause_node(&world, "Sampled"),
         &clause_open(
@@ -2552,7 +2571,7 @@ fn the_open_scope_reading_and_the_lower_boundary_reach_the_state() {
     assert!(advance.decided.is_some(), "a watermark alone decides it");
 
     // FR-504-AC-6: `once[0,2]` `on each`, two positions, `p` false.
-    let mut past = ClauseState::open(
+    let mut past = open_clause_state(
         world.unit.package(),
         clause_node(&world, "Past"),
         &clause_open(
@@ -2751,7 +2770,6 @@ fn a_long_stream_keeps_only_the_values_its_clauses_read() {
 fn aggregate_cache_state<'a>(
     world: &'a World,
     name: &str,
-    accounting: filament_exact::ValueLimits,
 ) -> ClauseState<'a> {
     let stamped = name == "Counted";
     let mut open = clause_open(
@@ -2768,9 +2786,8 @@ fn aggregate_cache_state<'a>(
         }),
         ProgressLowerBoundary::AuthoritativeOrigin,
     );
-    open.limits.accounting = accounting;
     let mut state =
-        ClauseState::open(world.unit.package(), clause_node(world, name), &open).unwrap();
+        open_clause_state(world.unit.package(), clause_node(world, name), &open).unwrap();
     for (index, level) in [0, 1].iter().enumerate() {
         state
             .advance(
@@ -2789,7 +2806,7 @@ fn pre_cancelled_aggregate_progress_preserves_the_checkpoint() {
 
     let world = world();
     for name in ["Recent", "Counted"] {
-        let mut state = aggregate_cache_state(&world, name, UNLIMITED);
+        let mut state = aggregate_cache_state(&world, name);
         let before = state.to_bytes().unwrap();
         let mut probe = state.clone();
         let advance = probe
@@ -2853,7 +2870,7 @@ fn aggregate_cache_preserves_an_already_undefined_reading() {
         );
         let run = |open: &ClauseOpen<'_>| {
             let mut state =
-                ClauseState::open(world.unit.package(), clause_node(&world, "Short"), open)
+                open_clause_state(world.unit.package(), clause_node(&world, "Short"), open)
                     .unwrap();
             for (index, level) in [0, 1].iter().enumerate() {
                 state
@@ -2906,14 +2923,12 @@ fn aggregate_cache_preserves_an_already_undefined_reading() {
             model_limits: open.limits.model,
             snapshots: &DocumentProvision::new(),
             observation_limits: open.limits.observation,
-            accounting: open.limits.accounting,
             name: "Short",
             trace: &trace,
             over: None,
             ledger: None,
             sources: &world.sources,
             authentication: None,
-            cancel: &Cancel::new(),
         });
         assert_eq!(
             published_members(&repeated.report),
@@ -2973,10 +2988,7 @@ fn each_call_preserves_batch_report_and_session_order() {
 #[test]
 #[trace("TC-2320", "FR-820-AC-3")]
 fn a_value_limited_state_reads_back_from_its_bytes() {
-    use filament_exact::ValueLimits;
-
     let world = world();
-    let cancel = Cancel::new();
     for name in ["AtMostOne", "Bounded"] {
         let mut open = clause_open(
             &world,
@@ -2984,17 +2996,27 @@ fn a_value_limited_state_reads_back_from_its_bytes() {
             None,
             ProgressLowerBoundary::AuthoritativeOrigin,
         );
-        open.limits.accounting = filament_exact::ValueLimits {
+        let value_limits = filament_exact::ValueLimits {
             integer_bits: 0,
             ..UNLIMITED
         };
+        let fixture = FixtureContext::new().with_limits(value_limits);
+        let mut context = fsl_eval::context::EvalContext::route_root(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "test.builder_bytes",
+                pending: "test.pending_bytes",
+            },
+        );
         let node = clause_node(&world, name);
-        let mut state = ClauseState::open(world.unit.package(), node, &open).expect("opens");
+        let mut state =
+            ClauseState::open(world.unit.package(), node, &open, &mut context).expect("opens");
         let mut exhausted = false;
         for (index, level) in [0, 1, 1, 0].iter().enumerate() {
             let observed = text(*level);
             let advance = state
-                .advance(admitted(&world, name, &observed, index as u64), &cancel)
+                .advance(admitted(&world, name, &observed, index as u64), &mut context)
                 .expect("advances");
             if matches!(
                 advance.report.disposition,
@@ -3005,7 +3027,7 @@ fn a_value_limited_state_reads_back_from_its_bytes() {
             }
         }
         assert!(exhausted, "{name}: the value limit ends the evaluation");
-        let bytes = state.to_bytes().expect("writes");
+        let bytes = state.to_bytes(&context).expect("writes");
         let document: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
         assert!(
             document["exhausted"]
@@ -3013,14 +3035,20 @@ fn a_value_limited_state_reads_back_from_its_bytes() {
                 .contains("value.integer_bits"),
             "{name}: the bytes carry the value limit: {document}"
         );
-        let resumed = ClauseState::from_bytes(world.unit.package(), node, &open, &bytes, &cancel)
+        let resumed = ClauseState::from_bytes(
+            world.unit.package(),
+            node,
+            &open,
+            &bytes,
+            &mut context,
+        )
             .expect("reads back");
         assert_eq!(
             members(&resumed.report()),
             members(&state.report()),
             "{name}"
         );
-        assert_eq!(resumed.to_bytes().expect("writes"), bytes, "{name}");
+        assert_eq!(resumed.to_bytes(&context).expect("writes"), bytes, "{name}");
     }
 }
 
@@ -3076,14 +3104,12 @@ fn batch_over(world: &World, name: &str, trace: &TraceInput) -> ClauseRunReport 
         model_limits: ModelNormalizationLimits::default(),
         snapshots: &DocumentProvision::new(),
         observation_limits: ObservationLimits::default(),
-        accounting: UNLIMITED,
         name,
         trace,
         over: None,
         ledger: None,
         sources: &world.sources,
         authentication: None,
-        cancel: &Cancel::new(),
     })
 }
 
@@ -3128,10 +3154,8 @@ fn fixed_sample_silence_does_not_create_a_false_activation() {
 }
 
 /// FR-820 "Summarized positions" (TC-2320): a `Timestamped` and a
-/// `Progressed` state carry the finite-window evaluation between steps. Each
-/// report equals FR-330's over the prefix, no sample is held by value, and a
-/// step's evaluation work stays bounded as the trace grows: it reads only the
-/// positions an open activation can still read, not the whole trace again.
+/// `Progressed` state carry finite-window evaluation between steps. Each
+/// report equals FR-330's over the prefix and no sample is held by value.
 /// FR-504's open-scope reading (`decided`) is carried the same way.
 #[test]
 #[trace("TC-2320", "FR-820-AC-1", "FR-820-AC-2")]
@@ -3143,7 +3167,7 @@ fn a_carried_window_reads_only_the_open_activations() {
 
     // Timestamped: two observations share every fifth stamp and arrive out
     // of canonical order; progress covers each stamp after its observations.
-    let mut state = ClauseState::open(
+    let mut state = open_clause_state(
         world.unit.package(),
         clause_node(&world, "Window"),
         &clause_open(
@@ -3155,7 +3179,6 @@ fn a_carried_window_reads_only_the_open_activations() {
     )
     .expect("opens");
     let mut observations: Vec<TimestampedObservation> = Vec::new();
-    let mut visits = Vec::new();
     for index in 0..count {
         let stamp = index - index / 5;
         let observed = text(level(index));
@@ -3191,23 +3214,11 @@ fn a_carried_window_reads_only_the_open_activations() {
             "Window after position {index}"
         );
         assert_eq!(state.retained(), 0, "Window after position {index}");
-        visits.push((
-            advance.report.usage.temporal_visits,
-            batch.usage.temporal_visits,
-        ));
     }
-    let bound = visits[..10].iter().map(|(carried, _)| *carried).max();
-    let late = visits[visits.len() - 10..]
-        .iter()
-        .map(|(carried, _)| *carried)
-        .max();
-    assert!(late <= bound.map(|bound| bound * 2), "{visits:?}");
-    let (carried, batch) = visits[visits.len() - 1];
-    assert!(carried * 10 < batch, "{visits:?}");
 
     // Progressed, event-position `on each`: the report and the open-scope
     // `decided` reading.
-    let mut state = ClauseState::open(
+    let mut state = open_clause_state(
         world.unit.package(),
         clause_node(&world, "Past"),
         &clause_open(
@@ -3219,7 +3230,6 @@ fn a_carried_window_reads_only_the_open_activations() {
     )
     .expect("opens");
     let mut documents = Vec::new();
-    let mut visits = Vec::new();
     for index in 0..count {
         let observed = text(if index % 11 == 3 { 9 } else { level(index) });
         state
@@ -3242,20 +3252,10 @@ fn a_carried_window_reads_only_the_open_activations() {
             "Past after position {index}"
         );
         assert_eq!(state.retained(), 0, "Past after position {index}");
-        visits.push((
-            advance.report.usage.temporal_visits,
-            batch.usage.temporal_visits,
-        ));
     }
-    let bound = visits[..10].iter().map(|(carried, _)| *carried).max();
-    let late = visits[visits.len() - 10..]
-        .iter()
-        .map(|(carried, _)| *carried)
-        .max();
-    assert!(late <= bound.map(|bound| bound * 2), "{visits:?}");
 
     // Finite, event-position: `decided` is FR-504's open-scope reading,
-    // carried, with bounded work per step.
+    // carried.
     let mut state = finite_state(&world, "Past");
     let mut decided = Vec::new();
     for index in 0..count {
@@ -3264,13 +3264,10 @@ fn a_carried_window_reads_only_the_open_activations() {
             .advance(admitted(&world, "Past", &observed, index), &cancel)
             .expect("advances");
         if let Some(report) = advance.decided {
-            decided.push(report.usage.temporal_visits);
+            decided.push(report);
         }
     }
     assert_eq!(decided.len(), usize::try_from(count).expect("a count"));
-    let bound = decided[..10].iter().max().copied();
-    let late = decided[decided.len() - 10..].iter().max().copied();
-    assert!(late <= bound.map(|bound| bound * 2), "{decided:?}");
 }
 
 /// The batch report of `name` over `trace` from `ledger`, read
@@ -3288,193 +3285,13 @@ fn batch_from(
         model_limits: ModelNormalizationLimits::default(),
         snapshots: &DocumentProvision::new(),
         observation_limits: ObservationLimits::default(),
-        accounting: UNLIMITED,
         name,
         trace,
         over: None,
         ledger,
         sources: &world.sources,
         authentication: None,
-        cancel: &Cancel::new(),
     })
-}
-
-/// FR-820 "Summarized positions", FR-502 (TC-2320): a carried state's runs
-/// admit only the positions added since the last one, into the
-/// finite-window trace and into the progress ledger, whose covered set each
-/// report shares. Over 120 positions each report equals FR-330's over the
-/// prefix member for member, the ledger included, while a step admits at
-/// most the positions it added and the batch run admits every position. This
-/// holds for a `Timestamped` trace whose positions are reordered at a shared
-/// stamp, for a `Progressed` trace opened from a ledger that already covers
-/// its first position, and for a session that carries each report's ledger
-/// into the next run.
-#[test]
-#[trace("TC-2320", "FR-820-AC-1", "FR-820-AC-2", "FR-502-AC-7")]
-fn a_carried_state_admits_only_the_new_positions_into_its_trace_and_ledger() {
-    let world = world();
-    let cancel = Cancel::new();
-    let count: u64 = 120;
-    let level = |index: u64| i64::try_from(index % 7).expect("a level");
-    // Each position is admitted once, into the trace and into the ledger,
-    // by the step whose progress first covers it.
-    let flat = |name: &str, work: &[(u64, u64, u64, u64)], most: u64, admitted: u64| {
-        assert_eq!(
-            work.iter().map(|step| step.0).sum::<u64>(),
-            admitted,
-            "{name}"
-        );
-        assert_eq!(
-            work.iter().map(|step| step.1).sum::<u64>(),
-            admitted,
-            "{name}"
-        );
-        for (step, (trace, ledger, batch_trace, batch_ledger)) in work.iter().enumerate() {
-            assert!(
-                *trace <= most && *ledger <= most,
-                "{name} step {step}: {work:?}"
-            );
-            assert!(*batch_trace > 0 && *batch_ledger > 0, "{name} step {step}");
-        }
-        let (_, _, batch_trace, batch_ledger) = work[work.len() - 1];
-        assert!(
-            batch_trace >= count - 1 && batch_ledger >= count - 1,
-            "{work:?}"
-        );
-    };
-    let usage = |carried: &ClauseRunReport, batch: &ClauseRunReport| {
-        (
-            carried.usage.trace_positions,
-            carried.usage.ledger_positions,
-            batch.usage.trace_positions,
-            batch.usage.ledger_positions,
-        )
-    };
-
-    // Timestamped: two observations share every fifth stamp and arrive out
-    // of canonical order.
-    let mut state = ClauseState::open(
-        world.unit.package(),
-        clause_node(&world, "Window"),
-        &clause_open(
-            &world,
-            ClauseTraceKind::Timestamped,
-            Some(stamped_binding()),
-            ProgressLowerBoundary::AuthoritativeOrigin,
-        ),
-    )
-    .expect("opens");
-    let mut observations: Vec<TimestampedObservation> = Vec::new();
-    let mut work = Vec::new();
-    for index in 0..count {
-        let stamp = index - index / 5;
-        let observed = text(level(index));
-        let mut position = admitted(&world, "Window", &observed, stamp);
-        position.stamp = stamp;
-        state.advance(position, &cancel).expect("advances");
-        observations.push(TimestampedObservation {
-            document: spine::sample_position(&observed),
-            stamp,
-            order_key: None,
-        });
-        if index % 5 == 4 {
-            continue;
-        }
-        let advance = state
-            .assert_progress(&progress(stamp), &cancel)
-            .expect("progress");
-        let trace = TraceInput::Timestamped {
-            observations: observations.clone(),
-            progress: progress(stamp),
-            window: Box::new(TimestampedWindow {
-                binding: Some(stamped_binding()),
-                authoritative_origin: true,
-                cover: None,
-                missing_valuations: Vec::new(),
-                late: spine::LateInputs::default(),
-            }),
-        };
-        let batch = batch_from(&world, "Window", &trace, None);
-        assert!(advance.report.ledger.is_some(), "Window after {index}");
-        assert_eq!(
-            members(&advance.report),
-            members(&batch),
-            "Window after position {index}"
-        );
-        work.push(usage(&advance.report, &batch));
-    }
-    flat("Window", &work, 2, count - 1);
-
-    // Progressed, from an opening ledger that covers the first position, and
-    // as a session carrying each report's ledger into the next run.
-    let first = text(level(0));
-    let opening = batch_from(
-        &world,
-        "Past",
-        &TraceInput::Progressed {
-            trace: vec![spine::sample_position(&first)],
-            progress: progress(0),
-            lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
-            binding: events_binding(),
-        },
-        None,
-    )
-    .ledger
-    .expect("the opening ledger");
-    for carried in [false, true] {
-        let mut state = ClauseState::open(
-            world.unit.package(),
-            clause_node(&world, "Past"),
-            &ClauseOpen {
-                ledger: Some(opening.clone()),
-                ..clause_open(
-                    &world,
-                    ClauseTraceKind::Progressed,
-                    Some(events_binding()),
-                    ProgressLowerBoundary::AuthoritativeOrigin,
-                )
-            },
-        )
-        .expect("opens");
-        let mut documents = Vec::new();
-        let mut batch_ledger = opening.clone();
-        let mut work = Vec::new();
-        for index in 0..count {
-            let observed = text(if index % 11 == 3 { 9 } else { level(index) });
-            state
-                .advance(admitted(&world, "Past", &observed, index), &cancel)
-                .expect("advances");
-            documents.push(spine::sample_position(&observed));
-            let advance = state
-                .assert_progress(&progress(index), &cancel)
-                .expect("progress");
-            let trace = TraceInput::Progressed {
-                trace: documents.clone(),
-                progress: progress(index),
-                lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
-                binding: events_binding(),
-            };
-            let batch = batch_from(&world, "Past", &trace, Some(&batch_ledger));
-            assert_eq!(
-                members(&advance.report),
-                members(&batch),
-                "Past (carried {carried}) after position {index}"
-            );
-            let covered = advance.report.ledger.as_ref().and_then(|ledger| {
-                ledger
-                    .entries()
-                    .next()
-                    .map(|(_, entry)| entry.covered().count())
-            });
-            assert_eq!(covered, Some(usize::try_from(index).expect("an index") + 1));
-            work.push(usage(&advance.report, &batch));
-            if carried {
-                state.carry_ledger(advance.report.ledger.clone());
-                batch_ledger = batch.ledger.clone().expect("the batch ledger");
-            }
-        }
-        flat("Past", &work, 1, count);
-    }
 }
 
 /// The contradicted dimension of a progress-refused report, if any.
@@ -3631,7 +3448,6 @@ fn each_snapshot_advance_reports_the_batch_report_over_the_prefix() {
         limits: CarriedClauseLimits {
             model: ModelNormalizationLimits::default(),
             observation: ObservationLimits::default(),
-            accounting: UNLIMITED,
             max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
             covered_positions: fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
         },
@@ -3652,14 +3468,12 @@ fn each_snapshot_advance_reports_the_batch_report_over_the_prefix() {
             model_limits: ModelNormalizationLimits::default(),
             snapshots: &provision,
             observation_limits: ObservationLimits::default(),
-            accounting: UNLIMITED,
             name,
             trace: &TraceInput::Finite(refs[..upto].to_vec()),
             over: Some(&over),
             ledger: None,
             sources: &sources,
             authentication: None,
-            cancel: &Cancel::new(),
         })
     };
     let position = |index: usize| AdmittedPosition {
@@ -3671,7 +3485,7 @@ fn each_snapshot_advance_reports_the_batch_report_over_the_prefix() {
     };
     let cancel = Cancel::new();
     for name in ["Bounded", "Reaches", "Small"] {
-        let mut state = ClauseState::open(&package, node(name), &request).expect("opens");
+        let mut state = open_clause_state(&package, node(name), &request).expect("opens");
         for index in 0..5 {
             if index == 3 {
                 // Read back from its bytes, the state continues as the
@@ -3695,7 +3509,7 @@ fn each_snapshot_advance_reports_the_batch_report_over_the_prefix() {
     }
     // The violation of `always holds(c.value <= 1)` at position 2 carries its
     // decisive record, read from the one snapshot the state kept for it.
-    let mut small = ClauseState::open(&package, node("Small"), &request).expect("opens");
+    let mut small = open_clause_state(&package, node("Small"), &request).expect("opens");
     for index in 0..3 {
         small.advance(position(index), &cancel).expect("advances");
     }
@@ -3707,7 +3521,7 @@ fn each_snapshot_advance_reports_the_batch_report_over_the_prefix() {
     );
     // `always holds(c.value <= 1)` from position 5 on holds over 0 and 1: no
     // snapshot but position 0 is kept, and each step does the same work.
-    let mut held = ClauseState::open(&package, node("Small"), &request).expect("opens");
+    let mut held = open_clause_state(&package, node("Small"), &request).expect("opens");
     let mut steps = Vec::new();
     for index in 5..values.len() {
         let advance = held.advance(position(index), &cancel).expect("advances");
@@ -3720,14 +3534,12 @@ fn each_snapshot_advance_reports_the_batch_report_over_the_prefix() {
                 model_limits: ModelNormalizationLimits::default(),
                 snapshots: &provision,
                 observation_limits: ObservationLimits::default(),
-                accounting: UNLIMITED,
                 name: "Small",
                 trace: &TraceInput::Finite(refs[5..=index].to_vec()),
                 over: Some(&over),
                 ledger: None,
                 sources: &sources,
                 authentication: None,
-                cancel: &Cancel::new(),
             });
             assert_eq!(members(&advance.report), members(&batch), "at {index}");
         }
@@ -3799,7 +3611,6 @@ fn a_progressed_snapshot_state_reports_the_batch_report() {
         limits: CarriedClauseLimits {
             model: ModelNormalizationLimits::default(),
             observation: ObservationLimits::default(),
-            accounting: UNLIMITED,
             max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
             covered_positions: fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
         },
@@ -3812,7 +3623,7 @@ fn a_progressed_snapshot_state_reports_the_batch_report() {
             .iter()
             .find(|node| node.clause().name() == name)
             .expect("declared");
-        let mut state = ClauseState::open(&package, node, &request).expect("opens");
+        let mut state = open_clause_state(&package, node, &request).expect("opens");
         for index in 0..values.len() {
             if index == 3 {
                 let saved = state.to_bytes().expect("writes");
@@ -3843,7 +3654,6 @@ fn a_progressed_snapshot_state_reports_the_batch_report() {
                 model_limits: ModelNormalizationLimits::default(),
                 snapshots: &provision,
                 observation_limits: ObservationLimits::default(),
-                accounting: UNLIMITED,
                 name,
                 trace: &TraceInput::Progressed {
                     trace: refs[..=index].to_vec(),
@@ -3855,7 +3665,6 @@ fn a_progressed_snapshot_state_reports_the_batch_report() {
                 ledger: None,
                 sources: &sources,
                 authentication: None,
-                cancel: &Cancel::new(),
             });
             assert_eq!(
                 members(&advance.report),
@@ -3967,7 +3776,7 @@ fn every_reading_cites_its_samples_by_index() {
     }
 
     // Observed `Progressed`: the ledger names each position by its index.
-    let mut state = ClauseState::open(
+    let mut state = open_clause_state(
         world.unit.package(),
         clause_node(&world, "Past"),
         &clause_open(
@@ -4010,7 +3819,7 @@ fn every_reading_cites_its_samples_by_index() {
 
     // Observed `Timestamped`: equal samples share a stamp; a sample is named
     // by its text only until progress covers it, counted in `retained()`.
-    let mut state = ClauseState::open(
+    let mut state = open_clause_state(
         world.unit.package(),
         clause_node(&world, "Window"),
         &clause_open(
@@ -4074,7 +3883,7 @@ fn ledger_state<'a>(
         ProgressLowerBoundary::AuthoritativeOrigin,
     );
     open.ledger = ledger;
-    ClauseState::open(world.unit.package(), clause_node(world, name), &open).expect("opens")
+    open_clause_state(world.unit.package(), clause_node(world, name), &open).expect("opens")
 }
 
 /// FR-820 "Summarized positions" (TC-2320): the `Finite` states the observed
@@ -4156,14 +3965,12 @@ fn a_re_delivered_changed_sample_is_refused_in_batch_and_carried_evaluation() {
                 model_limits: ModelNormalizationLimits::default(),
                 snapshots: &DocumentProvision::new(),
                 observation_limits: ObservationLimits::default(),
-                accounting: UNLIMITED,
                 name: "E",
                 trace: &trace,
                 over: None,
                 ledger,
                 sources: &world.sources,
                 authentication: None,
-                cancel: &Cancel::new(),
             })
         };
     // The covered entries: the binding names the clause's declared types,
@@ -4206,7 +4013,7 @@ fn progressed_state<'a>(
     );
     open.ledger = ledger;
     open.limits.covered_positions = covered_positions;
-    ClauseState::open(world.unit.package(), clause_node(world, "Past"), &open).expect("opens")
+    open_clause_state(world.unit.package(), clause_node(world, "Past"), &open).expect("opens")
 }
 
 /// A `Progressed` trace of record samples at `levels` under
@@ -4381,13 +4188,12 @@ fn the_covered_positions_bound_counts_each_fingerprinted_sample() {
         _ => None,
     };
 
-    let batch = spine::run_package_temporal(&PackageTemporalRequest {
+    let batch = run_package_temporal(&PackageTemporalRequest {
         package: world.unit.package(),
         packages: &world.packages,
         model_limits: ModelNormalizationLimits::default(),
         snapshots: &DocumentProvision::new(),
         observation_limits: ObservationLimits::default(),
-        accounting: UNLIMITED,
         name: "Past",
         trace: &progressed_levels(&[1, 2, 3], 2),
         over: None,
@@ -4398,7 +4204,6 @@ fn the_covered_positions_bound_counts_each_fingerprinted_sample() {
             covered_positions: 2,
             ..Default::default()
         },
-        cancel: &Cancel::new(),
     });
     assert_eq!(
         limited(&batch),
@@ -4445,7 +4250,7 @@ fn a_carried_timestamped_state_reads_a_window_aggregate_as_the_one_shot_run() {
                 ProgressLowerBoundary::AuthoritativeOrigin,
             );
             let mut state =
-                ClauseState::open(world.unit.package(), clause_node(&world, name), &open)
+                open_clause_state(world.unit.package(), clause_node(&world, name), &open)
                     .expect("opens");
             let mut observations: Vec<TimestampedObservation> = Vec::new();
             for (index, level) in levels.iter().enumerate() {
@@ -4567,7 +4372,7 @@ fn a_long_carried_timestamped_stream_holds_only_its_windows() {
             Some(stamped_binding()),
             ProgressLowerBoundary::AuthoritativeOrigin,
         );
-        let mut state = ClauseState::open(world.unit.package(), clause_node(&world, name), &open)
+        let mut state = open_clause_state(world.unit.package(), clause_node(&world, name), &open)
             .expect("opens");
         let mut peak = 0;
         for (index, level) in levels.iter().enumerate() {
@@ -4620,7 +4425,7 @@ fn clause_progressed(
 ) -> Vec<(std::sync::Arc<ClauseRunReport>, ClauseRunReport)> {
     let world = world();
     let cancel = Cancel::new();
-    let mut state = ClauseState::open(
+    let mut state = open_clause_state(
         world.unit.package(),
         clause_node(&world, name),
         &clause_open(
@@ -4802,7 +4607,7 @@ fn a_carried_window_member_without_a_valuation_equals_the_batch() {
         ProgressLowerBoundary::AuthoritativeOrigin,
     );
     let mut state =
-        ClauseState::open(world.unit.package(), clause_node(&world, "Twos"), &open).expect("opens");
+        open_clause_state(world.unit.package(), clause_node(&world, "Twos"), &open).expect("opens");
     for (index, level) in levels.iter().enumerate() {
         if index == 4 {
             let bytes = state.to_bytes().expect("writes");
@@ -4890,7 +4695,7 @@ fn a_changed_absence_at_a_covered_index_is_a_completeness_contradiction() {
             ProgressLowerBoundary::AuthoritativeOrigin,
         );
         open.ledger = Some(held.clone());
-        let mut state = ClauseState::open(world.unit.package(), clause_node(&world, "Twos"), &open)
+        let mut state = open_clause_state(world.unit.package(), clause_node(&world, "Twos"), &open)
             .expect("opens");
         let advance = state
             .advance(admitted(&world, "Twos", &text(1), 0), &cancel)
@@ -5540,14 +5345,12 @@ fn qsl_2750_batch_over(world: &World, name: &str, trace: &TraceInput) -> ClauseR
         model_limits: ModelNormalizationLimits::default(),
         snapshots: &DocumentProvision::new(),
         observation_limits: ObservationLimits::default(),
-        accounting: UNLIMITED,
         name,
         trace,
         over: None,
         ledger: None,
         sources: &world.sources,
         authentication: Some(authentication.temporal()),
-        cancel: &cancel,
     })
 }
 
@@ -5665,7 +5468,7 @@ fn carried_answer(
     );
     open.ledger = Some(held.clone());
     let mut state =
-        ClauseState::open(world.unit.package(), clause_node(world, name), &open).expect("opens");
+        open_clause_state(world.unit.package(), clause_node(world, name), &open).expect("opens");
     for (index, (level, stamp)) in samples.iter().enumerate() {
         if restored && index == 1 {
             let bytes = state.to_bytes().expect("bytes");

@@ -278,9 +278,9 @@ fn tl_cause_with_context(
     context: &fsl_eval::context::EvalContext<'_>,
 ) -> RunCause {
     match error {
-        TlLoweringError::Atom(fsl_replay::canonical_atom::CanonicalAtomError::Stopped(
-            stop,
-        )) => super::ctx_stop(context, stop),
+        TlLoweringError::Atom(fsl_replay::canonical_atom::CanonicalAtomError::Stopped(stop)) => {
+            super::ctx_stop(context, stop)
+        }
         other => tl_cause(other),
     }
 }
@@ -343,16 +343,16 @@ pub(super) fn lower_over_package(
         run.context.bounds(),
         run.context.builder(),
     )
-        .map_err(|stop| super::ctx_stop(run.context, stop))?
-        .map_err(|refusal| match refusal {
-            fsl_package::checked_views::ViewRefusal::UnresolvedClause => {
-                fault("a named clause reads as a temporal clause")
-            }
-            other => RunCause::ClauseRequest {
-                member: "tl_lowering".to_owned(),
-                reason: other.to_string(),
-            },
-        })?;
+    .map_err(|stop| super::ctx_stop(run.context, stop))?
+    .map_err(|refusal| match refusal {
+        fsl_package::checked_views::ViewRefusal::UnresolvedClause => {
+            fault("a named clause reads as a temporal clause")
+        }
+        other => RunCause::ClauseRequest {
+            member: "tl_lowering".to_owned(),
+            reason: other.to_string(),
+        },
+    })?;
     // Preserve source-route refusal order: classify the checked profile before
     // doing package observation, which may read snapshots and build a world.
     let profile = filament_checked::model::temporal::TemporalProfile::ALL
@@ -378,21 +378,21 @@ pub(super) fn lower_over_package(
         run.context.bounds(),
         run.context.builder(),
     )
-        .map_err(|stop| super::ctx_stop(run.context, stop))?;
+    .map_err(|stop| super::ctx_stop(run.context, stop))?;
     let claim = filament_semantic_value::provenance::OccurrenceKey::new(key, origin);
     let observed = match package_observed::observe(
-            bare,
-            &claim,
-            claim.node(),
-            lowering,
-            run,
-            initial.as_ref(),
-        )? {
-            package_observed::Observation::Valued(observed) => observed,
-            package_observed::Observation::Reported(reported) => {
-                return Ok(PackageLowered::Reported(reported));
-            }
-        };
+        bare,
+        &claim,
+        claim.node(),
+        lowering,
+        run,
+        initial.as_ref(),
+    )? {
+        package_observed::Observation::Valued(observed) => observed,
+        package_observed::Observation::Reported(reported) => {
+            return Ok(PackageLowered::Reported(reported));
+        }
+    };
     fsl_analyze::tl_adapter::lower_package_clause(
         fsl_analyze::tl_adapter::LowerPackageClauseRequest {
             bare,

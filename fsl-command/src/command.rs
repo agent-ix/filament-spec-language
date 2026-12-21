@@ -6958,7 +6958,7 @@ fn prepare_run_bytes_with_sources(
     }
     if let Some(member) = &request.model_based_test {
         let bounds = fsl_replay_spine::route::route_bounds(
-            fsl_replay_base::limits::default_value_limits(),
+            overrides::item_limits(overrides).value,
             cancel,
         );
         let ctx =
@@ -7805,10 +7805,10 @@ fn execute_prepared(
     let bounds = fsl_replay_spine::route::route_bounds(prepared.call.accounting, settle.cancel);
     let route_ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let Some(selection) = &prepared.requirements else {
         // FR-960: a call without `requirements` settles no item, and its run
         // is exactly FR-100's.
-        let exec = fsl_replay_spine::route::route_exec(&bounds);
         let outcome = fsl_replay::spine::run(request()).map_err(compile_failure)?;
         let mut result = output::spine_run_result(
             &exec,
@@ -7834,7 +7834,6 @@ fn execute_prepared(
     };
     // FR-961 step 3 to 5: the call runs through FR-395's
     // `run_with_requirements`, and its items are settled on the same compile.
-    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let (ran, settled) = fsl_replay::run_with_requirements(request(), &exec, |checked, members| {
         settle::settle_call(
             checked,

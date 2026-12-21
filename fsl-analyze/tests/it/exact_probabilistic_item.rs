@@ -4,8 +4,8 @@
 //! adapter, which builds the product, solves it exactly, has the core's
 //! checker accept the certificate and only then settles `proved`.
 //!
+use filament_eval::StopAtStep;
 use filament_exact::{Cancel, CancelCause, Rational};
-use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use fsl_analyze::analyze::{
     analyze_items, exact_probabilistic_item, exact_probabilistic_item_tampered, Engines,
 };
@@ -24,7 +24,9 @@ use fsl_replay::{
     ProbabilityProductKey, ProofBasis, TerminalRecord, TerminalValue,
 };
 use fsl_replay_base::test_support::prelude::FixtureContext;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use ix_trace_rs::trace;
+use std::num::NonZeroU64;
 use std::sync::atomic::Ordering;
 
 use crate::prob_world::{self, World};
@@ -125,7 +127,11 @@ fn settle(
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    let item = exact_probabilistic_item(RequestIndex::new(0), world.request(claim, limits), crate::route::value_limits());
+    let item = exact_probabilistic_item(
+        RequestIndex::new(0),
+        world.request(claim, limits),
+        crate::route::value_limits(),
+    );
     let mut records = {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
@@ -402,7 +408,10 @@ fn cancellation_settles_incomplete_without_evidence() {
     let requested = Cancel::new();
     requested.cancel(CancelCause::Requested);
     for (fixture, cause) in [
-        (FixtureContext::new().with_cancel(requested), CancelCause::Requested),
+        (
+            FixtureContext::new().with_cancel(requested),
+            CancelCause::Requested,
+        ),
         (FixtureContext::new().with_deadline(), CancelCause::Deadline),
     ] {
         let record = run(fixture.bounds().cancel());
@@ -532,8 +541,7 @@ fn a_rejected_certificate_never_settles_proved() {
         &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the model admits");
-    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("Likely"))
-        .unwrap();
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("Likely")).unwrap();
     let accepted = settle(&world, "Likely", ModelCheckLimits::default());
     let certificate = &accepted.exact_probabilistic.as_ref().unwrap().certificate;
     // The altered terminal row and its one-attempt predecessor both fail
@@ -646,9 +654,13 @@ fn unsorted_reachable_typed_values_reject_at_the_values_member() {
     let subject = world.checker();
     let item = claim_identity(world.claim("Likely")).unwrap();
     let check = |certificate: &fsl_replay::ExactProbabilityCertificate| {
-        use fsl_replay_certificate_check::probability_certificate::{ExactGraphLimits, ProbabilityBounds, ProbabilityCheck};
+        use fsl_replay_certificate_check::probability_certificate::{
+            ExactGraphLimits, ProbabilityBounds, ProbabilityCheck,
+        };
         let cancel = Cancel::new();
-        let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(&fsl_analyze::exact_probabilistic::ExactProbLimits::default());
+        let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
+            &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+        );
         let bounds = ProbabilityBounds::new(&limits, &cancel);
         let check = ProbabilityCheck::start(&bounds);
         subject
@@ -656,7 +668,10 @@ fn unsorted_reachable_typed_values_reject_at_the_values_member() {
                 world.package.checked().probabilistic_model().claims(),
                 &item,
                 certificate,
-                ExactGraphLimits { max_states: 128, max_edges: 1024 },
+                ExactGraphLimits {
+                    max_states: 128,
+                    max_edges: 1024,
+                },
                 &cancel,
                 &check,
             )
@@ -700,7 +715,8 @@ fn missing_document_values_reject_but_identity_and_objective_mismatches_refuse()
                 states: 128,
                 edges: 1024,
                 scalar_bits: 128,
-                state_edge_visits: fsl_analyze::exact_probabilistic::ExactProbLimits::default().max_state_edge_visits,
+                state_edge_visits: fsl_analyze::exact_probabilistic::ExactProbLimits::default()
+                    .max_state_edge_visits,
             },
             &Cancel::new(),
         )
@@ -784,9 +800,14 @@ fn analyzer_document_budgets_preserve_stage_specific_stops_without_certification
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
         );
-        let item = exact_probabilistic_item_tampered(RequestIndex::new(0), request, move |_| {
-            observed.store(true, Ordering::Relaxed);
-        }, crate::route::value_limits());
+        let item = exact_probabilistic_item_tampered(
+            RequestIndex::new(0),
+            request,
+            move |_| {
+                observed.store(true, Ordering::Relaxed);
+            },
+            crate::route::value_limits(),
+        );
         let record = {
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
@@ -880,7 +901,9 @@ fn several_instances_are_an_unsupported_binding() {
     let record = settle(&several, "Likely", ModelCheckLimits::default());
     let terminal = record.terminal().expect("a binding refusal");
     assert!(matches!(terminal.value(), TerminalValue::Unsupported(_)));
-    let detail = terminal.disposition_detail().expect("the typed binding refusal");
+    let detail = terminal
+        .disposition_detail()
+        .expect("the typed binding refusal");
     assert_eq!(detail["form"], "over-binding");
 }
 
@@ -1009,8 +1032,11 @@ fn copy_undefined_witness(
     world: &World,
     witness: &fsl_replay::ProbabilityUndefinedWitness,
 ) -> fsl_replay::ProbabilityUndefinedWitness {
-    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec())
-        .expect("the undefined witness subject admits");
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the undefined witness subject admits");
     copy_undefined_with_system(&system, witness)
 }
 
@@ -1028,13 +1054,25 @@ pub(crate) fn copy_undefined_with_system(
                 state_key: site.state_key.clone(),
                 locus: site.locus.clone(),
                 transition: site.transition.as_ref().map(|transition| {
-                    system.clone_transition_within(transition, Default::default(), context.bounds(), context.storage())
+                    system
+                        .clone_transition_within(
+                            transition,
+                            Default::default(),
+                            context.bounds(),
+                            context.storage(),
+                        )
                         .expect("the transition copies within fixture bounds")
                 }),
-                time: site.time.as_ref().map(|time| Box::new(fsl_replay::TimedPoint {
-                    stamp: time.stamp.fixture_copy(),
-                    clocks: time.clocks.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
-                })),
+                time: site.time.as_ref().map(|time| {
+                    Box::new(fsl_replay::TimedPoint {
+                        stamp: time.stamp.fixture_copy(),
+                        clocks: time
+                            .clocks
+                            .iter()
+                            .map(FixtureCheckedCopy::fixture_copy)
+                            .collect(),
+                    })
+                }),
             },
             cause: witness.evaluation.cause.clone(),
         },
@@ -1156,8 +1194,15 @@ fn undefined_replay_refuses_a_witness_that_names_an_instance() {
     ));
     let mut named = copy_undefined_witness(&world, &witness);
     let fixture = FixtureContext::new();
-    named.path.instance = Some(named.path.binding.as_ref().expect("the claim binds `c`")
-        .checked_copy(fixture.bounds(), fixture.storage()).expect("the reference copies"));
+    named.path.instance = Some(
+        named
+            .path
+            .binding
+            .as_ref()
+            .expect("the claim binds `c`")
+            .checked_copy(fixture.bounds(), fixture.storage())
+            .expect("the reference copies"),
+    );
     assert!(matches!(
         replay(&named),
         Err(ProbabilityWitnessError::Refused)
@@ -1241,7 +1286,9 @@ fn undefined_replay_distinguishes_workload_repeated_keys_and_scheduler_choices()
     assert_eq!(token.mass().expect("replayed path-set mass"), &ratio(1, 4));
     let mut repeated = workload;
     repeated.path.item = every.path.item.clone();
-    repeated.path.scheduler = crate::statistical_witness_support::copy_witness_with_system(&system, &every.path).scheduler;
+    repeated.path.scheduler =
+        crate::statistical_witness_support::copy_witness_with_system(&system, &every.path)
+            .scheduler;
     assert!(matches!(
         replay(&repeated),
         Ok(ProbabilityWitnessReplay::Parity)
@@ -1345,7 +1392,11 @@ fn undefined_replay_preserves_limits_and_cancellation_at_the_final_poll() {
             let analysis_root = crate::route::TestRoot::new();
             analyze_items(
                 &Engines::fsl().unwrap(),
-                vec![exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits())],
+                vec![exact_probabilistic_item(
+                    RequestIndex::new(0),
+                    request,
+                    crate::route::value_limits(),
+                )],
                 analysis_root.bounds().cancel(),
                 &analysis_root.exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
@@ -1439,7 +1490,10 @@ fn undefined_replay_preserves_limits_and_cancellation_at_the_final_poll() {
     let requested = Cancel::new();
     requested.cancel(CancelCause::Requested);
     for (fixture, cause) in [
-        (FixtureContext::new().with_cancel(requested), CancelCause::Requested),
+        (
+            FixtureContext::new().with_cancel(requested),
+            CancelCause::Requested,
+        ),
         (FixtureContext::new().with_deadline(), CancelCause::Deadline),
     ] {
         assert!(
@@ -1490,7 +1544,11 @@ fn rekey_undefined(
             &witness.path.paths[0].steps[position - 1].post
         };
         let readings = system
-            .state_predicates(state, &[(predicate, reference)], &mut crate::route::TestRoot::new().exec())
+            .state_predicates(
+                state,
+                &[(predicate, reference)],
+                &mut crate::route::TestRoot::new().exec(),
+            )
             .unwrap();
         match readings.as_slice() {
             [PredicateReading::True] | [PredicateReading::False] => {
@@ -1760,14 +1818,11 @@ fn external_always_probability_certificate_is_accepted_and_a_tampered_one_reject
         states: 100,
         edges: 100,
         scalar_bits: 256,
-        state_edge_visits: fsl_analyze::exact_probabilistic::ExactProbLimits::default().max_state_edge_visits,
+        state_edge_visits: fsl_analyze::exact_probabilistic::ExactProbLimits::default()
+            .max_state_edge_visits,
     };
-    let bytes = fsl_replay::write_probability_certificate(
-        &document,
-        limits,
-        &Cancel::new(),
-    )
-    .expect("well-formed externally offered certificate");
+    let bytes = fsl_replay::write_probability_certificate(&document, limits, &Cancel::new())
+        .expect("well-formed externally offered certificate");
     let checked = subject.check_document(
         world.package.checked().probabilistic_model().claims(),
         &identity,
@@ -1785,12 +1840,8 @@ fn external_always_probability_certificate_is_accepted_and_a_tampered_one_reject
     assert_eq!(accepted.document(), Some(bytes.as_slice()));
     let mut tampered = document;
     tampered.values[0].value = ratio(0, 1);
-    let tampered = fsl_replay::write_probability_certificate(
-        &tampered,
-        limits,
-        &Cancel::new(),
-    )
-    .unwrap();
+    let tampered =
+        fsl_replay::write_probability_certificate(&tampered, limits, &Cancel::new()).unwrap();
     assert!(matches!(
         subject.check_document(
             world.package.checked().probabilistic_model().claims(),
@@ -1858,7 +1909,8 @@ fn a_bounded_claim_past_the_rational_budget_proves_with_value_bounds() {
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    let item = exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits());
+    let item =
+        exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits());
     let record = {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
@@ -1898,12 +1950,19 @@ fn a_bounded_claim_past_the_rational_budget_proves_with_value_bounds() {
     };
     let fixture = FixtureContext::new();
     let exact = ratio(9_999_999, 10_000_000)
-        .pow(&fixture_integer_value(1000), fixture.bounds(), fixture.storage())
+        .pow(
+            &fixture_integer_value(1000),
+            fixture.bounds(),
+            fixture.storage(),
+        )
         .expect("positive integer exponent");
     assert!(!fixture_less(&exact, lower.value()) && !fixture_less(upper.value(), &exact));
     assert!(fixture_less(&ratio(999, 1000), lower.value()));
     assert!(
-        !fixture_less(&fixture_rational(2 * 1001, 1_i128 << 64), &fixture_sub(upper.value(), lower.value())),
+        !fixture_less(
+            &fixture_rational(2 * 1001, 1_i128 << 64),
+            &fixture_sub(upper.value(), lower.value())
+        ),
         "the interval is no wider than FR-197-AC-3's"
     );
     assert_eq!(entries.len(), 1);
@@ -1947,7 +2006,8 @@ fn a_value_bounds_document_is_accepted_only_for_the_side_it_certifies() {
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    let item = exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits());
+    let item =
+        exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits());
     let record = {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
@@ -2029,7 +2089,12 @@ fn settle_interval_claim<'a>(
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    let item = exact_probabilistic_item_tampered(RequestIndex::new(0), request, tamper, crate::route::value_limits());
+    let item = exact_probabilistic_item_tampered(
+        RequestIndex::new(0),
+        request,
+        tamper,
+        crate::route::value_limits(),
+    );
     {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
@@ -2055,7 +2120,9 @@ fn interior_value(
     certificate
         .values
         .iter_mut()
-        .find(|entry| fixture_less(&ratio(0, 1), &entry.value) && fixture_less(&entry.value, &ratio(1, 1)))
+        .find(|entry| {
+            fixture_less(&ratio(0, 1), &entry.value) && fixture_less(&entry.value, &ratio(1, 1))
+        })
         .expect("an undecided state")
 }
 
@@ -2144,7 +2211,8 @@ fn the_lower_document_ranks_by_remaining_horizon_and_a_changed_rank_is_broken() 
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    let item = exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits());
+    let item =
+        exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits());
     let record = {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
@@ -2270,7 +2338,7 @@ fn only_an_interval_documents_scalar_bound_widens_and_names_its_own_setting() {
 fn a_refutation_settles_refuted_or_incomplete_under_storage_bounds_and_cancellation() {
     let world = World::new(&prob_world::link(CLAIMS));
     let engines = Engines::fsl().expect("the linked engines are admitted");
-    let run = |storage: Option<u64>, cancel: &Cancel| {
+    let run = |storage: Option<u64>, cancel: &Cancel, stop_at: Option<u64>| {
         let mut request = world.request("Unlikely", ModelCheckLimits::default());
         if let Some(bytes) = storage {
             request.limits.document.storage_bytes = bytes;
@@ -2278,7 +2346,15 @@ fn a_refutation_settles_refuted_or_incomplete_under_storage_bounds_and_cancellat
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
         );
-        let item = exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits());
+        let item =
+            exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits());
+        let mut context = crate::route::TestRoot::with_cancel(cancel).exec();
+        if let Some(step) = stop_at {
+            context = context.stopping_at(StopAtStep {
+                step: NonZeroU64::new(step).expect("dispatch steps are one-based"),
+                cause: CancelCause::Requested,
+            });
+        }
         {
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
@@ -2286,7 +2362,7 @@ fn a_refutation_settles_refuted_or_incomplete_under_storage_bounds_and_cancellat
                 &engines,
                 vec![item],
                 cancel,
-                &crate::route::TestRoot::with_cancel(cancel).exec(),
+                &context,
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -2297,7 +2373,11 @@ fn a_refutation_settles_refuted_or_incomplete_under_storage_bounds_and_cancellat
     let settled_or_stopped = |record: &fsl_analyze::analyze::AnalyzeRecord, what: &str| {
         assert!(
             matches!(
-                record.terminal().expect("a terminal record").value().native_value(),
+                record
+                    .terminal()
+                    .expect("a terminal record")
+                    .value()
+                    .native_value(),
                 TerminalValue::Refuted | TerminalValue::Incomplete(_)
             ),
             "{what}: {record:#?}"
@@ -2307,7 +2387,11 @@ fn a_refutation_settles_refuted_or_incomplete_under_storage_bounds_and_cancellat
             "{what}: a stopped refutation has no exact proof evidence"
         );
         if matches!(
-            record.terminal().expect("a terminal record").value().native_value(),
+            record
+                .terminal()
+                .expect("a terminal record")
+                .value()
+                .native_value(),
             TerminalValue::Incomplete(_)
         ) {
             assert!(
@@ -2317,20 +2401,26 @@ fn a_refutation_settles_refuted_or_incomplete_under_storage_bounds_and_cancellat
         }
     };
     let live = FixtureContext::new();
-    let control = run(None, live.bounds().cancel());
+    let control = run(None, live.bounds().cancel(), None);
     assert!(
         matches!(
-            control.terminal().expect("a terminal record").value().native_value(),
+            control
+                .terminal()
+                .expect("a terminal record")
+                .value()
+                .native_value(),
             TerminalValue::Refuted
         ),
         "the positive control refutes"
     );
     let mut stopped = 0_u32;
     for bytes in [0_u64, 1, 16, 64, 256, 1024, 4096, 16_384, 65_536] {
-        let record = run(Some(bytes), &Cancel::new());
+        let record = run(Some(bytes), &Cancel::new(), None);
         settled_or_stopped(&record, &format!("storage {bytes}"));
         stopped += u32::from(matches!(
-            record.terminal().map(|terminal| terminal.value().native_value()),
+            record
+                .terminal()
+                .map(|terminal| terminal.value().native_value()),
             Some(TerminalValue::Incomplete(_))
         ));
     }
@@ -2344,7 +2434,7 @@ fn a_refutation_settles_refuted_or_incomplete_under_storage_bounds_and_cancellat
         ),
         (FixtureContext::new().with_deadline(), CancelCause::Deadline),
     ] {
-        let record = run(None, fixture.bounds().cancel());
+        let record = run(None, fixture.bounds().cancel(), None);
         assert!(matches!(
             record.terminal().expect("pre-cancelled terminal").value().native_value(),
             TerminalValue::Incomplete(IncompleteCause::Cancelled { source }) if *source == cause
@@ -2352,4 +2442,45 @@ fn a_refutation_settles_refuted_or_incomplete_under_storage_bounds_and_cancellat
         assert!(record.probabilistic_counterexample.is_none());
         assert!(record.exact_probabilistic.is_none());
     }
+    let mut dispatch_stopped = 0_u32;
+    for step in [1, 4, 16, 64, 256, 1024] {
+        let cancel = Cancel::new();
+        let record = run(None, &cancel, Some(step));
+        if matches!(
+            record
+                .terminal()
+                .expect("terminal record")
+                .value()
+                .native_value(),
+            TerminalValue::Refuted
+        ) {
+            break;
+        }
+        assert!(
+            matches!(
+                record
+                    .terminal()
+                    .expect("cancelled terminal")
+                    .value()
+                    .native_value(),
+                TerminalValue::Incomplete(IncompleteCause::Cancelled {
+                    source: CancelCause::Requested
+                })
+            ),
+            "cancel at dispatch step {step}: {record:#?}"
+        );
+        assert!(
+            record.probabilistic_counterexample.is_none(),
+            "cancel at dispatch step {step}: no partial witness may escape"
+        );
+        assert!(
+            record.exact_probabilistic.is_none(),
+            "cancel at dispatch step {step}: no exact proof evidence may escape"
+        );
+        dispatch_stopped += 1;
+    }
+    assert!(
+        dispatch_stopped > 0,
+        "at least one dispatch step must stop the refutation"
+    );
 }

@@ -156,6 +156,7 @@ fn objective_failure(
     stop: impl FnOnce(Stop) -> RunCause,
 ) -> RunCause {
     match error {
+        fsl_analyze::plan_adapter::PlanObjectiveError::Stopped(original) => stop(original),
         fsl_analyze::plan_adapter::PlanObjectiveError::MissingTimeSource => refusal(
             "/request/synthesis/declaration/objective",
             "invalid-value",
@@ -309,7 +310,6 @@ pub(super) fn run(
     let bounds = fsl_replay_spine::route::route_bounds(limits, cancel);
     let mut ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-    let render_storage = ctx.builder().clone();
     let (mut result, rendered) = fsl_analyze::plan_adapter::execute_plan_with(
         fsl_analyze::plan_adapter::PlanExecutionInput::new(
             package,
@@ -375,13 +375,10 @@ pub(super) fn run(
                 },
                 fsl_analyze::plan_adapter::PlanModelError::Admission(
                     fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
-                ) => intake.stop(stop),
+                ) => RunCause::NativeStop(stop),
                 fsl_analyze::plan_adapter::PlanModelError::Admission(
                     fsl_semantics::model::observation::AdmissionFailure::Fault(_),
                 ) => method_failure("initial snapshot admission violated its invariant"),
-                fsl_analyze::plan_adapter::PlanModelError::Admission(
-                    fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
-                ) => super::ctx_stop(&ctx, stop),
             },
             fsl_analyze::plan_adapter::PlanExecutionError::Policy {
                 position,
@@ -550,7 +547,6 @@ pub(super) fn run_package(
     let bounds = fsl_replay_spine::route::route_bounds(limits, cancel);
     let mut ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-    let render_storage = ctx.builder().clone();
     let (mut result, rendered, objective) = {
         let owner = PackageModelInput::of_with_native_budget(
             bare,
@@ -691,6 +687,9 @@ pub(super) fn run_package(
                     cause: "not-yet-implemented",
                     reason,
                 },
+                PlanExecutionError::Search(PlanAdapterError::Source(PlanReaderError::Stopped(
+                    stop,
+                ))) => RunCause::NativeStop(stop),
                 PlanExecutionError::Search(PlanAdapterError::Search(original)) => {
                     plan_failure(original)
                 }
@@ -805,7 +804,7 @@ fn run_hybrid_plan(
             method_failure(message)
         }
         fsl_analyze::hybrid_plan_adapter::HybridPlanExecutionFailure::Stopped(stop) => {
-            super::ctx_stop(&ctx, stop)
+            RunCause::NativeStop(stop)
         }
         fsl_analyze::hybrid_plan_adapter::HybridPlanExecutionFailure::InvalidTrace {
             code,
@@ -896,16 +895,25 @@ fn source_failure(
             return super::ctx_stop(ctx, stop);
         }
         PlanReaderError::Policy(fsl_eval::automaton::PolicyStateError::Cancelled(cause)) => {
-            return RunCause::NativeStop(filament_exact::Stop::Cancelled { cause });
+            return super::ctx_stop(ctx, Stop::Cancelled { cause });
         }
+        PlanReaderError::Stopped(stop) => return super::ctx_stop(ctx, stop),
         PlanReaderError::Policy(policy) => {
             return plan_rule_failure(Box::new(RuleStop::NativePolicy(policy)));
         }
-        PlanReaderError::Stopped(stop) => return super::ctx_stop(ctx, stop),
+        PlanReaderError::Native(mut stop) => {
+            if let Some(original) = stop.kernel.take() {
+                return super::ctx_stop(ctx, *original);
+            }
+            PlanReaderError::Native(stop)
+        }
         error => error,
     };
     let location = match &error {
         PlanReaderError::Native(stop) => {
+            if let Some(original) = stop.kernel {
+                unreachable!("kernel stops are returned before source lookup: {original:?}");
+            }
             return match stop.allocation_requested {
                 Some(requested) => RunCause::NativeConstruction {
                     requested,
@@ -922,7 +930,7 @@ fn source_failure(
         PlanReaderError::NotAPlan(_)
         | PlanReaderError::UnknownOperation(_)
         | PlanReaderError::PackageInput(_)
-        | PlanReaderError::PackageUnsupported(_) => {
+        | PlanReaderError::PackageUnsupported(_)) => {
             return method_failure(&error.to_string());
         }
         PlanReaderError::ConflictingIdentity(conflict) => {
@@ -932,6 +940,9 @@ fn source_failure(
                         file: initial.to_owned(),
                         record,
                     }
+                }
+                fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
+                    super::ctx_stop(ctx, stop)
                 }
                 _ => method_failure("a conflicting identity was not an admission refusal"),
             };
@@ -956,21 +967,6 @@ fn source_failure(
     };
     let Some(span) = source.render(&region) else {
         return broken();
-    };
-    let (feature, declaration, profile) = match &error {
-        PlanReaderError::UnsupportedResultDomain {
-            declaration,
-            profile,
-            ..
-        } => (
-            Some(
-                "finite native plan result-set generation for non-enumerable result types"
-                    .to_owned(),
-            ),
-            Some(declaration.clone()),
-            Some(profile.clone()),
-        ),
-        _ => (None, None, None),
     };
     RunCause::SynthesisUnsupported {
         diagnostic: fsl_foundation::diagnostic::error(
