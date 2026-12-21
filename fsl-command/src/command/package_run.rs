@@ -203,7 +203,7 @@ fn package_model_failure(
             fsl_package_read::BareSelectionFailure::Slot(
                 fsl_package_read::SlotSelectionFailure::Stopped(stop),
             ) => route_stop(ctx, stop),
-            failure => invalid(pointer, failure.to_string()),
+            failure => invalid(pointer, format!("{failure:?}")),
         },
         failure => invalid(pointer, failure.to_string()),
     }
@@ -2313,18 +2313,24 @@ fn settle_value_call(
         cancel,
     )
     .map_err(|_| RunCause::AnalyzeFault)?;
-    let resolved = super::settle::resolve_held_claims_in(&graph, requirements)?;
+    let context = fsl_replay_spine::route::route_ctx(
+        bounds,
+        filament_eval::StorageLimits {
+            pending_bytes: 0,
+            builder_bytes: storage.bound(),
+        },
+    );
+    let resolved = super::settle::resolve_held_claims_in(&graph, requirements, &context)?;
     let super::settle::ValueCallItems { items, selections } = super::settle::value_call_items(
         bare,
         &mut graph,
         function,
         resolved.as_ref(),
         requirements,
+        &context,
     )?;
     let documents = fsl_semantics::model::observation::DocumentProvision::new();
     let subject = SubjectSelection::default_over(&documents);
-    let context =
-        fsl_replay_spine::route::route_ctx(bounds, filament_eval::StorageLimits::default());
     let identity_bytes = identities
         .to_bytes(bare.package(), bounds, storage)
         .map_err(|refusal| match refusal {

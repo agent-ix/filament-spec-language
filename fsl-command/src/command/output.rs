@@ -757,24 +757,26 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             types::Stage::Request,
             types::Details::Object(super::package_read_limit_details(limit, None)),
         ),
-        RunCause::AnalyzeComposition(refusal) => match refusal.native_limit() {
-            Some(limit) => (
-                types::Stage::PackageRead,
-                types::Details::Object(super::package_read_limit_details(limit, None)),
-            ),
-            None => (
-                types::Stage::Request,
-                match refusal.as_ref() {
-                    fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(
-                        refusal,
-                    ) => types::Details::Object(serde_json::Map::from_iter([(
-                        "path".to_owned(),
-                        Value::String(refusal.pointer()),
-                    )])),
-                    _ => types::Details::Empty {},
-                },
-            ),
-        },
+        RunCause::AnalyzeComposition(refusal) => (
+            types::Stage::Request,
+            match refusal.as_ref() {
+                fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(refusal) => {
+                    use fsl_replay::planner::RequestRefusal;
+                    let fields = match refusal.as_ref() {
+                        RequestRefusal::Stopped { stop, .. } => super::kernel_stop_details(stop),
+                        RequestRefusal::Cancelled(cause) => {
+                            super::kernel_stop_details(&filament_exact::Stop::Cancelled { cause: *cause })
+                        }
+                        _ => serde_json::Map::from_iter([(
+                            "path".to_owned(),
+                            Value::String(refusal.pointer()),
+                        )]),
+                    };
+                    types::Details::Object(fields)
+                }
+                _ => types::Details::Empty {},
+            },
+        ),
         RunCause::PackageReadLimit { limit, pointer, .. } => (
             types::Stage::PackageRead,
             types::Details::Object(super::package_read_limit_details(limit, pointer.as_deref())),
@@ -848,10 +850,6 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             RunCause::RecordingResultRead(error) => super::recording_read_cause(error),
             RunCause::AnalyzeOutcomeRead(error) => super::recording_read_cause(error),
             RunCause::AnalyzeComposition(refusal) => match refusal.as_ref() {
-                fsl_analyze::analyze::document::CompositionSettlementRefusal::NativeLimit {
-                    limit,
-                    ..
-                } => Some(limit.kind().catalog_cause()),
                 fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(refusal) => {
                     Some(refusal.cause())
                 }

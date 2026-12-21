@@ -136,7 +136,7 @@ pub(in crate::command) fn package_input_refusal(
                     )),
                     fsl_foundation::budget::DiagnosticStop::Budget(
                         fsl_foundation::budget::BudgetStop::Kernel(stop),
-                    ) => input_stop_cause(&stop, message),
+                    ) => crate::command::ctx_stop(route_ctx, stop),
                     fsl_foundation::budget::DiagnosticStop::Budget(
                         fsl_foundation::budget::BudgetStop::Limit(limit),
                     ) => RunCause::AnalyzePackage {
@@ -183,7 +183,7 @@ pub(in crate::command) fn package_input_refusal(
         },
         PendingPackageForm::Model(fsl_semantics::model::observation::AdmissionFailure::Stopped(
             stop,
-        )) => input_stop_cause(&stop, message),
+        )) => crate::command::ctx_stop(route_ctx, stop),
         PendingPackageForm::Model(failure) => RunCause::AnalyzeRefused(Box::new(
             fsl_analyze::analyze::AnalyzeRefusal::Binding(failure),
         )),
@@ -213,7 +213,7 @@ pub(in crate::command) fn package_input_refusal(
                     (fsl_foundation::Code::RuntimeInvariant, catalog.cause())
                 }
                 Err(fsl_package::SlotSelectionFailure::Stopped(stop)) => {
-                    return super::ctx_stop(route_ctx, stop);
+                    return crate::command::ctx_stop(route_ctx, stop);
                 }
                 Err(
                     fsl_package::SlotSelectionFailure::MissingNode(_)
@@ -398,7 +398,11 @@ pub(in crate::command) fn input_stop_cause(
         }
         Stop::ValueLimit { limit, bound, needed } => RunCause::AnalyzePackage {
             code: fsl_foundation::Code::StageLimitExceeded,
-            cause: Some(limit.catalog_cause().to_owned()),
+            cause: Some(
+                fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop)
+                    .1
+                    .to_owned(),
+            ),
             pointer: None,
             message: format!(
                 "stage_limit_exceeded: {} bound {bound} requires {needed:?}",

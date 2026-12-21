@@ -724,6 +724,22 @@ impl ClauseDisposition {
         }
     }
 
+    /// Move the original run refusal out of an argument-refusal disposition.
+    /// Stops remain in their typed `RunRefusal` form for the caller to carry.
+    #[implements("FR-356-AC-14")]
+    pub fn take_argument_refusal(&mut self) -> Option<Box<RunRefusal>> {
+        let Self::ArgumentRefusal(refusal) = self else {
+            return None;
+        };
+        Some(core::mem::replace(
+            refusal,
+            Box::new(RunRefusal::Fault(InternalFault::new(
+                "clause",
+                "taken-disposition",
+            ))),
+        ))
+    }
+
     /// Move the frame witness out without copying its fields or allocating.
     /// Its hollow replacement is destroyed with this disposition.
     #[implements("FR-356-AC-14")]

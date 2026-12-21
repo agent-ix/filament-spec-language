@@ -26,7 +26,8 @@ fn settle(world: &World) -> fsl_analyze::analyze::AnalyzeRecord {
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    let item = exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits());
+    let item =
+        exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits());
     {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
@@ -76,7 +77,8 @@ fn build_document(world: &World, edges: usize) -> Result<(), fsl_replay::Probabi
         states: 128,
         edges: 1024,
         scalar_bits: 128,
-        state_edge_visits: fsl_analyze::exact_probabilistic::ExactProbLimits::default().max_state_edge_visits,
+        state_edge_visits: fsl_analyze::exact_probabilistic::ExactProbLimits::default()
+            .max_state_edge_visits,
     };
     let cancel = Cancel::new();
     let objective = fsl_analyze::analyze::measure_objective(
@@ -85,7 +87,9 @@ fn build_document(world: &World, edges: usize) -> Result<(), fsl_replay::Probabi
         fsl_replay::MeasurePayoffKind::Fraction,
         wide,
         &cancel,
-        &crate::exact_probabilistic::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
+        &crate::exact_probabilistic::item_exec(
+            &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+        ),
         &mut 0,
     )?
     .objective;
@@ -151,7 +155,8 @@ fn a_mean_ceiling_certified_by_bounds_takes_the_upper_document_as_the_claim() {
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    let item = exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits());
+    let item =
+        exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits());
     let record = {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
@@ -180,5 +185,8 @@ fn a_mean_ceiling_certified_by_bounds_takes_the_upper_document_as_the_claim() {
         panic!("{upper:?}");
     };
     assert!(!fixture_less(upper.value(), &exact), "{upper:?}");
-    assert!(!fixture_less(&ratio(99_999, 100_000), upper.value()), "{upper:?}");
+    assert!(
+        !fixture_less(&ratio(99_999, 100_000), upper.value()),
+        "{upper:?}"
+    );
 }

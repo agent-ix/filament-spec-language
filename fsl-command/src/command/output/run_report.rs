@@ -69,7 +69,10 @@ pub(super) fn spine_run_document(
     };
     let outcome = match outcome {
         CallOutcome::Completed(value) => types::SpineOutcome::Completed {
-            value: value.form(),
+            value: {
+                let wire = super::wire_limits();
+                value.form(wire.bounds, wire.storage).map_err(super::super::bare_stop)?
+            },
         },
         CallOutcome::Refused(CallRefusal::Record {
             code,

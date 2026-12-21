@@ -4,7 +4,7 @@
 //! bound side, and never by a path-set search.
 use super::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use fsl_analyze::analyze::{claim_identity};
+use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::exact_probabilistic::{
     product_construction_counts, reset_product_construction_counts,
 };
@@ -21,7 +21,8 @@ fn limits() -> fsl_replay::ProbabilityDocumentLimits {
         states: 128,
         edges: 1024,
         scalar_bits: 128,
-        state_edge_visits: fsl_analyze::exact_probabilistic::ExactProbLimits::default().max_state_edge_visits,
+        state_edge_visits: fsl_analyze::exact_probabilistic::ExactProbLimits::default()
+            .max_state_edge_visits,
     }
 }
 
@@ -890,7 +891,8 @@ fn a_fair_minimum_ranking_over_the_repeatable_operation_cycle_is_malformed() {
         &mut crate::route::TestRoot::new().exec(),
     )
     .unwrap();
-    let binding = crate::exact_probabilistic::fixture_claim_binding(&system, checked_claim).unwrap();
+    let binding =
+        crate::exact_probabilistic::fixture_claim_binding(&system, checked_claim).unwrap();
     let raw = system
         .state_key(
             &system

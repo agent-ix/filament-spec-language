@@ -52,7 +52,11 @@ mod tests {
             &deadline,
         );
         assert!(
-            matches!(failure, Err(RunCause::Replay(failure)) if matches!(failure.refusal, fsl_replay::ReplayRefusal::Cancelled(CancelCause::Deadline)))
+            matches!(failure, Err(RunCause::Replay(failure)) if matches!(
+                failure.refusal,
+                fsl_replay::ReplayRefusal::Stopped(record)
+                    if record.cause == fsl_foundation::stop_record::StopCause::Deadline
+            ))
         );
     }
 }
@@ -256,16 +260,24 @@ pub(super) fn run_bytes(
     let route_ctx =
         fsl_replay_spine::route::route_ctx(&route_bounds, filament_eval::StorageLimits::default());
     let cancelled = |cause| {
-        let refusal = fsl_replay::ReplayRefusal::Stopped(route_ctx.portable_stop(
-            filament_exact::Stop::Cancelled { cause },
-            None,
-        ));
+        route_ctx
+            .portable_stop(filament_exact::Stop::Cancelled { cause }, None)
+            .map(fsl_replay::ReplayRefusal::Stopped)
+            .map_err(|fsl_foundation::stop_record::NotAStop(stop)| {
+                super::ctx_stop(&route_ctx, stop)
+            })
+    };
+    let cancelled_request = |cause| {
+        let refusal = match cancelled(cause) {
+            Ok(refusal) => refusal,
+            Err(cause) => return cause,
+        };
         let outcome = fsl_replay::OutcomeDocument::from_replay_refusal_at(&refusal, request_path);
         RunCause::Replay(Box::new(ReplayFailure { refusal, outcome }))
     };
     let poll = || {
         deadline.poll();
-        cancel.cause().map_or(Ok(()), |cause| Err(cancelled(cause)))
+        cancel.cause().map_or(Ok(()), |cause| Err(cancelled_request(cause)))
     };
     poll()?;
     let Object(envelope): Object<wire::Envelope<'_>> = serde_json::from_slice(bytes)?;
@@ -280,10 +292,7 @@ pub(super) fn run_bytes(
         |path, pointer| {
             deadline.poll_at(DeadlineCheckpoint::ReplayInput(files));
             if let Some(cause) = cancel.cause() {
-                let refusal = fsl_replay::ReplayRefusal::Stopped(route_ctx.portable_stop(
-                    filament_exact::Stop::Cancelled { cause },
-                    None,
-                ));
+                let refusal = cancelled(cause)?;
                 let outcome =
                     fsl_replay::OutcomeDocument::from_replay_refusal_at(&refusal, request_path);
                 let diagnostics = outcome
@@ -362,7 +371,7 @@ pub(super) fn run_bytes(
             };
             deadline
                 .commit_at(DeadlineCheckpoint::RunPublication)
-                .map_or(Ok(published), |cause| Err(cancelled(cause)))
+                .map_or(Ok(published), |cause| Err(cancelled_request(cause)))
         }
         Err(refusal) => {
             let outcome =

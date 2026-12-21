@@ -146,7 +146,7 @@ pub struct RefinementTransferRecord {
 pub enum BoundedWireError {
     /// The bounded node projection stopped.
     #[error("bounded wire conversion stopped")]
-    Stopped(#[source] filament_exact::Stop),
+    Stopped(filament_exact::Stop),
     /// The private DTO could not be encoded as JSON.
     #[error("wire DTO could not be encoded: {0}")]
     Json(#[from] serde_json::Error),

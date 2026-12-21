@@ -741,6 +741,9 @@ pub(super) fn run_package(
                     cause: "not-yet-implemented",
                     reason,
                 },
+                PlanExecutionError::Search(PlanAdapterError::Source(PlanReaderError::Stopped(
+                    stop,
+                ))) => super::ctx_stop(ctx, stop),
                 PlanExecutionError::Search(PlanAdapterError::Search(original)) => {
                     plan_failure(original)
                 }
@@ -841,9 +844,6 @@ fn run_hybrid_plan(
         fsl_analyze::hybrid_plan_adapter::HybridPlanExecutionFailure::Invariant(message) => {
             method_failure(message)
         }
-        fsl_analyze::hybrid_plan_adapter::HybridPlanExecutionFailure::Stopped(stop) => {
-            super::ctx_stop(&ctx, stop)
-        }
         fsl_analyze::hybrid_plan_adapter::HybridPlanExecutionFailure::InvalidTrace {
             code,
             pointer,
@@ -937,15 +937,17 @@ fn source_failure(
     intake: &Intake<'_>,
     ctx: &EvalContext<'_>,
 ) -> RunCause {
-    let error = match error {
+    let (location, feature, declaration, profile) = match error {
+        PlanReaderError::Stopped(stop) | PlanReaderError::Policy(PolicyStateError::Stopped(stop)) => {
+            return super::ctx_stop(ctx, stop);
+        }
         PlanReaderError::Policy(policy) => {
             return plan_rule_failure(Box::new(RuleStop::NativePolicy(policy)));
         }
-        PlanReaderError::Stopped(stop) => return super::ctx_stop(ctx, stop.clone()),
-        error => error,
-    };
-    let location = match &error {
         PlanReaderError::Native(stop) => {
+            if let Some(original) = stop.kernel {
+                return super::ctx_stop(ctx, *original);
+            }
             return match stop.allocation_requested {
                 Some(requested) => RunCause::NativeConstruction {
                     requested,
@@ -954,13 +956,25 @@ fn source_failure(
                 None => method_failure("ordinary native reservation unexpectedly denied"),
             };
         }
-        PlanReaderError::UnsupportedForm { location, .. } => location,
-        PlanReaderError::UnsupportedResultDomain { location, .. } => location,
-        PlanReaderError::NotAPlan(_)
+        PlanReaderError::UnsupportedForm { ref location, .. } => (location, None, None, None),
+        PlanReaderError::UnsupportedResultDomain {
+            ref location,
+            ref declaration,
+            ref profile,
+            ..
+        } => (
+            location.as_ref(),
+            Some(
+                "finite native plan result-set generation for non-enumerable result types"
+                    .to_owned(),
+            ),
+            Some(declaration.to_owned()),
+            Some(profile.to_owned()),
+        ),
+        error @ (PlanReaderError::NotAPlan(_)
         | PlanReaderError::UnknownOperation(_)
         | PlanReaderError::PackageInput(_)
-        | PlanReaderError::PackageUnsupported(_)
-        | PlanReaderError::Policy(_) => {
+        | PlanReaderError::PackageUnsupported(_)) => {
             return method_failure(&error.to_string());
         }
         PlanReaderError::ConflictingIdentity(conflict) => {
@@ -970,6 +984,9 @@ fn source_failure(
                         file: initial.to_owned(),
                         record,
                     }
+                }
+                fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
+                    super::ctx_stop(ctx, stop)
                 }
                 _ => method_failure("a conflicting identity was not an admission refusal"),
             };
@@ -994,21 +1011,6 @@ fn source_failure(
     };
     let Some(span) = source.render(&region) else {
         return broken();
-    };
-    let (feature, declaration, profile) = match &error {
-        PlanReaderError::UnsupportedResultDomain {
-            declaration,
-            profile,
-            ..
-        } => (
-            Some(
-                "finite native plan result-set generation for non-enumerable result types"
-                    .to_owned(),
-            ),
-            Some(declaration.clone()),
-            Some(profile.clone()),
-        ),
-        _ => (None, None, None),
     };
     RunCause::SynthesisUnsupported {
         diagnostic: fsl_foundation::diagnostic::error(

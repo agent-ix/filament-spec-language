@@ -7,7 +7,7 @@
 //! `ok`; the workload draws `ok` 99:1 and every call costs 1.
 use super::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use fsl_analyze::analyze::{claim_identity};
+use fsl_analyze::analyze::claim_identity;
 use fsl_replay::{
     ProbabilisticCounterexample, ProbabilisticSchedulerChoice, ProbabilityWitnessError,
     ProbabilityWitnessReplay, ProductAction, Schedule,
@@ -58,7 +58,8 @@ fn limits() -> fsl_replay::ProbabilityDocumentLimits {
         states: 128,
         edges: 1024,
         scalar_bits: 128,
-        state_edge_visits: fsl_analyze::exact_probabilistic::ExactProbLimits::default().max_state_edge_visits,
+        state_edge_visits: fsl_analyze::exact_probabilistic::ExactProbLimits::default()
+            .max_state_edge_visits,
     }
 }
 
@@ -78,7 +79,8 @@ fn keys(world: &World, name: &str) -> (ProbabilityProductKey, ProbabilityProduct
         &mut crate::route::TestRoot::new().exec(),
     )
     .unwrap();
-    let binding = crate::exact_probabilistic::fixture_claim_binding(&system, world.claim(name)).unwrap();
+    let binding =
+        crate::exact_probabilistic::fixture_claim_binding(&system, world.claim(name)).unwrap();
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
         let raw = system
             .state_key(
@@ -161,7 +163,10 @@ fn call_named(world: &World, name: &str) -> ProductAction {
     let initial_count = states.len();
     for initial_index in 0..initial_count {
         if let Ok(actions) = system
-            .actions(&states[initial_index], &mut crate::route::TestRoot::new().exec())
+            .actions(
+                &states[initial_index],
+                &mut crate::route::TestRoot::new().exec(),
+            )
             .unwrap()
         {
             for action in actions {
@@ -222,8 +227,8 @@ fn fast_avail2_witness(world: &World) -> ProbabilisticCounterexample {
     )
     .unwrap();
     let item = claim_identity(world.claim("AtLeast")).unwrap();
-    let binding = crate::exact_probabilistic::fixture_claim_binding(&system, world.claim("AtLeast"))
-        .unwrap();
+    let binding =
+        crate::exact_probabilistic::fixture_claim_binding(&system, world.claim("AtLeast")).unwrap();
     let (up, down) = keys(world, "AtLeast");
     let rational = |n: i64, d: i64| fixture_rational(n, d);
     let row = |state: &ProbabilityProductKey, value: Rational| fsl_replay::ExactProbabilityValue {
@@ -265,7 +270,9 @@ fn fast_avail2_witness(world: &World) -> ProbabilisticCounterexample {
         }],
         limits(),
         &Cancel::new(),
-        &crate::exact_probabilistic::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
+        &crate::exact_probabilistic::item_exec(
+            &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+        ),
     )
     .unwrap();
     let subsystem =
@@ -307,7 +314,10 @@ fn refuted(world: &World, name: &str) -> fsl_analyze::analyze::AnalyzeRecord {
     record
 }
 
-fn evidence(world: &World, record: &fsl_analyze::analyze::AnalyzeRecord) -> ProbabilisticCounterexample {
+fn evidence(
+    world: &World,
+    record: &fsl_analyze::analyze::AnalyzeRecord,
+) -> ProbabilisticCounterexample {
     let found = record
         .probabilistic_counterexample
         .as_ref()
@@ -653,9 +663,14 @@ fn a_failing_workload_expected_total_is_refuted_by_a_strict_lower_certificate() 
     );
     let (equality, mut output_owner) =
         settle_tampered_with_owner(&world, "Fails", move |witness| {
-            witness.subsystem = Some(Box::new(fsl_replay::subsystem_from_bytes(
-                &serde_json::to_vec(&equal).unwrap(), limits(), &Cancel::new(),
-            ).unwrap()));
+            witness.subsystem = Some(Box::new(
+                fsl_replay::subsystem_from_bytes(
+                    &serde_json::to_vec(&equal).unwrap(),
+                    limits(),
+                    &Cancel::new(),
+                )
+                .unwrap(),
+            ));
         });
     certificate_rejected(
         &equality,
@@ -981,8 +996,8 @@ fn event_avoidance_derives_the_event_free_bottom_component_itself() {
         &mut crate::route::TestRoot::new().exec(),
     )
     .unwrap();
-    let binding = crate::exact_probabilistic::fixture_claim_binding(&system, world.claim("Event"))
-        .unwrap();
+    let binding =
+        crate::exact_probabilistic::fixture_claim_binding(&system, world.claim("Event")).unwrap();
     let successors = system
         .actions(
             &system
@@ -1207,8 +1222,13 @@ fn reidentified(
     let rational = |value: &Value| {
         let numerator = fixture_integer(value["numerator"].as_str().unwrap());
         let denominator = fixture_integer(value["denominator"].as_str().unwrap());
-        Rational::from_parts(&numerator, &denominator, fixture_bounds(), fixture_storage())
-            .expect("fixture rational is admissible")
+        Rational::from_parts(
+            &numerator,
+            &denominator,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("fixture rational is admissible")
     };
     let values = doc["values"]
         .as_array()
@@ -1279,7 +1299,10 @@ fn the_subsystem_entry_keeps_typed_limit_and_cancellation_causes() {
     let requested = Cancel::new();
     requested.cancel(CancelCause::Requested);
     for (fixture, cause) in [
-        (FixtureContext::new().with_cancel(requested), CancelCause::Requested),
+        (
+            FixtureContext::new().with_cancel(requested),
+            CancelCause::Requested,
+        ),
         (FixtureContext::new().with_deadline(), CancelCause::Deadline),
     ] {
         let replayed = replay_under(&defaults, fixture.bounds().cancel());
@@ -1411,7 +1434,9 @@ fn scheduled_long_run(
         vec![component],
         limits(),
         &Cancel::new(),
-        &crate::exact_probabilistic::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
+        &crate::exact_probabilistic::item_exec(
+            &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+        ),
     )
     .unwrap();
     assert_eq!(
@@ -1420,7 +1445,8 @@ fn scheduled_long_run(
     );
     let subsystem =
         fsl_replay::subsystem_from_long_run(&document, limits(), &Cancel::new()).unwrap();
-    let binding = crate::exact_probabilistic::fixture_claim_binding(&system, world.claim(name)).unwrap();
+    let binding =
+        crate::exact_probabilistic::fixture_claim_binding(&system, world.claim(name)).unwrap();
     ProbabilisticCounterexample {
         item,
         binding: Some(binding.reference),
@@ -1648,8 +1674,16 @@ fn take(
         .into_iter()
         .find(|action| action.identity.operation.contains(op))
         .expect("the operation is enabled");
-    let post = action.draws.into_iter().next().expect("a draw")
-        .successors.into_iter().next().expect("a post-state").1;
+    let post = action
+        .draws
+        .into_iter()
+        .next()
+        .expect("a draw")
+        .successors
+        .into_iter()
+        .next()
+        .expect("a post-state")
+        .1;
     (
         ProductAction::Identity(Schedule::of(&system, &action.identity).unwrap()),
         post,
@@ -1665,7 +1699,8 @@ fn failing_witness(world: &World, name: &str) -> ProbabilisticCounterexample {
     )
     .unwrap();
     let item = claim_identity(world.claim(name)).unwrap();
-    let binding = crate::exact_probabilistic::fixture_claim_binding(&system, world.claim(name)).unwrap();
+    let binding =
+        crate::exact_probabilistic::fixture_claim_binding(&system, world.claim(name)).unwrap();
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
         let raw = system
             .state_key(
@@ -1708,7 +1743,9 @@ fn failing_witness(world: &World, name: &str) -> ProbabilisticCounterexample {
         }],
         limits(),
         &Cancel::new(),
-        &crate::exact_probabilistic::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
+        &crate::exact_probabilistic::item_exec(
+            &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+        ),
     )
     .unwrap();
     let subsystem =
@@ -1763,8 +1800,9 @@ fn a_fairness_set_accepts_a_deterministic_witness_only_when_every_bottom_compone
             &mut crate::route::TestRoot::new().exec(),
         )
         .unwrap();
-        let binding = crate::exact_probabilistic::fixture_claim_binding(&system, world.claim("Weak"))
-            .unwrap();
+        let binding =
+            crate::exact_probabilistic::fixture_claim_binding(&system, world.claim("Weak"))
+                .unwrap();
         let raw = system
             .state_key(
                 &system
@@ -1796,8 +1834,8 @@ fn a_fairness_set_accepts_a_deterministic_witness_only_when_every_bottom_compone
         &mut crate::route::TestRoot::new().exec(),
     )
     .unwrap();
-    let binding = crate::exact_probabilistic::fixture_claim_binding(&system, world.claim("Weak"))
-        .unwrap();
+    let binding =
+        crate::exact_probabilistic::fixture_claim_binding(&system, world.claim("Weak")).unwrap();
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
         let raw = system
             .state_key(
@@ -1836,8 +1874,7 @@ fn a_fairness_set_accepts_a_deterministic_witness_only_when_every_bottom_compone
 /// FR-200's randomized fair choice at k = 2: the optimum's action has
 /// probability 3/4 and the one action it leaves out 1/4.
 fn mixed(optimum: ProductAction, omitted: ProductAction) -> ProbabilisticSchedulerChoice {
-    let quarters =
-        |numerator: i64| fixture_rational(numerator, 4);
+    let quarters = |numerator: i64| fixture_rational(numerator, 4);
     ProbabilisticSchedulerChoice::Randomized(vec![(optimum, quarters(3)), (omitted, quarters(1))])
 }
 
@@ -2029,14 +2066,8 @@ fn avail2_every_scheduler_long_run_refutations_replay_their_induced_chains() {
         .find(|(_, choice)| format!("{choice:?}").contains("repair_slow"))
         .expect("the counterexample names repair_slow");
     slow_row.1 = ProbabilisticSchedulerChoice::Randomized(vec![
-        (
-            call_named(&world, "repair_slow"),
-            fixture_rational(1, 2),
-        ),
-        (
-            call_named(&world, "repair_fast"),
-            fixture_rational(1, 2),
-        ),
+        (call_named(&world, "repair_slow"), fixture_rational(1, 2)),
+        (call_named(&world, "repair_fast"), fixture_rational(1, 2)),
     ]);
     assert!(!matches!(
         replay(&world, &randomized_scheduler),

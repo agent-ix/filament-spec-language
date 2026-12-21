@@ -43,9 +43,16 @@ pub(super) fn details(cause: &RunCause) -> serde_json::Result<types::Details<'st
             fsl_foundation::diagnostic::EncodingRefusal::Limit(limit) => {
                 let mut fields = super::super::package_read_limit_details(limit, None);
                 if let Some(locus) = limit.locus() {
+                    let wire = super::wire_limits();
+                    let locus = fsl_replay::OutcomeLocus::of(locus, wire.bounds, wire.storage)
+                        .map_err(|stop| {
+                            serde_json::Error::io(std::io::Error::other(
+                                fsl_replay::spine::NativeRunResultError::Stopped(stop),
+                            ))
+                        })?;
                     fields.insert(
                         "locus".to_owned(),
-                        serde_json::to_value(fsl_replay::OutcomeLocus::from(locus.clone()))?,
+                        serde_json::to_value(locus)?,
                     );
                 }
                 types::Details::Object(fields)

@@ -73,6 +73,7 @@ impl GenerateExecutor for Recorder {
         let context = FixtureContext::new().with_cancel(cancel.clone());
         let (bounds, storage) = (context.bounds(), context.storage());
         let subject = package.subject().clone();
+        let read_limit = package.limits().read.work;
         let mut selections = Vec::new();
         for (index, item) in items.iter().enumerate() {
             if self.settle_all {
@@ -104,7 +105,7 @@ impl GenerateExecutor for Recorder {
                         &route,
                         index,
                         &subject,
-                        1 << 20,
+                        read_limit,
                         bounds,
                         storage,
                     ) {
@@ -321,24 +322,21 @@ fn function_claim_join_preserves_its_storage_stop() {
             )
             .expect("the function claim resolves before storage is exhausted");
         let subject = inputs.subject().clone();
+        let read_limit = inputs.limits().read.work;
         let owner = inputs.native_join_budget().storage().clone();
         let _reserved = owner
             .reserve(owner.bound() - owner.live())
             .expect("the fixture can reserve the remaining live storage");
         let failure = inputs
-            .route_context_for(&route, 0, &subject, 1 << 20, context.bounds(), &owner)
+            .route_context_for(&route, 0, &subject, read_limit, context.bounds(), &owner)
             .expect_err("the function identity join requires more storage");
-        let GeneratePackageItemError::FunctionClauseUnread {
-            native_join: Some(failure),
-            ..
-        } = failure
-        else {
-            panic!("the function join retains its native failure: {failure:?}");
-        };
         assert!(
             matches!(
-                failure.stop(),
-                Some(Stop::Physical(PhysicalStop::WorkspaceLimit { bound, .. }))
+                &failure,
+                GeneratePackageItemError::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
+                    bound,
+                    ..
+                }))
                     if *bound == owner.bound()
             ),
             "{failure:?}"
@@ -1200,12 +1198,13 @@ fn analyze_and_generate_resolve_one_occurrence_and_one_declined_result() {
             semantic_type: None,
         };
         let subject = inputs.subject().clone();
+        let read_limit = inputs.limits().read.work;
         let error = inputs
             .route_context_for(
                 &ClaimRoute::FunctionClause(forced),
                 0,
                 &subject,
-                1 << 20,
+                read_limit,
                 bounds,
                 storage,
             )
