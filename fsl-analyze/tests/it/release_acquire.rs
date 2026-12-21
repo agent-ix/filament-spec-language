@@ -1702,7 +1702,7 @@ fn native_protocol_construction_retains_its_model_on_both_routes() {
         for cap in [0, 1_000_000] {
             let mut simulation = subject.model.simulation.clone();
             simulation.limits.expansion.max_candidates = cap;
-            let model = ModelSystem::new(simulation)
+            let model = ModelSystem::new(simulation, &mut crate::route::TestRoot::new().exec())
                 .expect("the original model admits before protocol classification");
             let root = model
                 .generated_initial()
@@ -1712,7 +1712,6 @@ fn native_protocol_construction_retains_its_model_on_both_routes() {
             let (_, before) =
                 SubjectSystem::state_key(&model, &root).expect("the original native key");
             let types = model.input().types;
-            let meter = model.meter_limits();
             let inspect = |retained: &ModelSystem<'_>| {
                 if package_route {
                     assert!(retained.source_package().is_none());
@@ -1725,7 +1724,6 @@ fn native_protocol_construction_retains_its_model_on_both_routes() {
                     ));
                 }
                 assert!(std::ptr::eq(retained.input().types, types));
-                assert_eq!(retained.meter_limits(), meter);
                 assert_eq!(retained.generated_initial_count(), 2,
                     "one explicit fixture root and the one original precheck root; source/package consumers do not regenerate it");
                 assert_eq!(

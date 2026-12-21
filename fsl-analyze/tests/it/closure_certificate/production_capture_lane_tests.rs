@@ -33,7 +33,11 @@ fn routes(
     let mut documents = crate::shared_world::ModelDocuments::new(document);
     let initial = vec![documents.start("initial", &[("c", 0)])];
     let source = counter::subject(&package, &documents, initial, &["c"]);
-    let system = ModelSystem::new(source.simulation.clone()).expect("source subject admits");
+    let system = ModelSystem::new(
+        source.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("source subject admits");
     let node = &package.checked().temporal_clauses()[0];
     let claim = fsl_replay::node_occurrence(node);
     let letters = system.clause_letters(node).expect("source letters");
@@ -73,7 +77,11 @@ fn routes(
         .expect("package clause");
     let mut packaged = source;
     packaged.simulation.input = owner.input();
-    let system = ModelSystem::new(packaged.simulation.clone()).expect("package subject admits");
+    let system = ModelSystem::new(
+        packaged.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("package subject admits");
     let letters = system
         .package_clause_letters(&clause, claim.node())
         .expect("package letters");

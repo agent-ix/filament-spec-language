@@ -410,10 +410,10 @@ pub(super) fn prepared_item_selected<'a>(
                         search_limits.max_work,
                     )
                 });
-                let mut outcome = match crate::zone_check::check_task_product_with_cancel(
+                let mut outcome = match crate::zone_check::check_task_product(
                     &product,
                     search_limits,
-                    cancel,
+                    &mut exec,
                 ) {
                     Ok(outcome) => outcome,
                     Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
@@ -643,9 +643,9 @@ fn task_counterexample(
     let states = product.replay_trace_states(trace, exec).ok()?;
     let exec: &EvalContext<'_> = exec;
     let terminal_stutter_delay = trace.steps.last().and_then(|step| {
-        matches!(&step.transition, TaskProductTransition::TerminalStutter)
-            .then(|| step.delay.checked_copy(exec.bounds(), exec.builder()).ok())
-            .flatten()
+        matches!(&step.transition, TaskProductTransition::TerminalStutter).then(|| {
+            step.delay.checked_copy(exec.bounds(), exec.builder()).ok()
+        })?
     });
     let prefix_steps = if terminal_stutter_delay.is_some() {
         trace.steps.get(..trace.steps.len().checked_sub(1)?)?
@@ -889,6 +889,7 @@ fn task_search_evidence(
         expanded: bool,
     }
     let mut nodes: Vec<Node> = Vec::new();
+    let mut lookup = std::collections::HashMap::new();
     // Rationals have bounded equality but intentionally have no Rust `Ord`;
     // compare the retained values directly instead of building an ordered key.
     let mut add = |state: &fsl_eval::simulation::model::TaskProductState,
@@ -900,16 +901,36 @@ fn task_search_evidence(
             product.state_key(state, exec).ok()?,
         );
         let clocks = clock_values(product, state, exec).ok()?;
+        let clock_key = clocks
+            .iter()
+            .map(|value| {
+                let numerator = value
+                    .numerator()
+                    .to_decimal_text(exec.bounds(), exec.builder())
+                    .ok()?
+                    .as_str()
+                    .to_owned();
+                let denominator = value
+                    .denominator()
+                    .to_decimal_text(exec.bounds(), exec.builder())
+                    .ok()?
+                    .as_str()
+                    .to_owned();
+                Some((numerator, denominator))
+            })
+            .collect::<Option<Vec<_>>>()?;
         // A node is a state at one path length, either expanded or an open
         // leaf, so an edge always runs from depth d to depth d + 1 and an
         // open leaf is never also an expanded node. Kernel rationals have no
         // `Clone`, so the lookup key holds its own valuation.
-        let at = nodes.iter().position(|node| {
-            node.key.as_bytes() == key.as_bytes()
-                && node.depth == depth
-                && node.expanded == expanded
-        });
-        let at = at.unwrap_or(nodes.len());
+        let at = *lookup
+            .entry((
+                key.as_bytes().to_vec(),
+                clock_key,
+                depth,
+                expanded,
+            ))
+            .or_insert(nodes.len());
         if at == nodes.len() {
             nodes.push(Node {
                 key,
@@ -958,12 +979,7 @@ fn task_search_evidence(
         .map(|value| value.checked_copy(exec.bounds(), exec.builder()))
         .collect::<Result<Vec<_>, _>>()
         .ok()?;
-    let storage = fsl_foundation::exec::StorageOwner::new(
-        exec.builder().clone(),
-        fsl_foundation::Setting::AnalysisRetainedBytes.as_str(),
-    );
-    let route = fsl_foundation::exec::Exec::route_root(exec.bounds(), storage);
-    let scaled = crate::zone_check::scale_constants(&constants, &route).ok()?;
+    let scaled = crate::zone_check::scale_constants(&constants, exec.route()).ok()?;
     let mut cursor = 0;
     let mut written = Vec::with_capacity(nodes.len());
     for node in &nodes {
@@ -978,13 +994,14 @@ fn task_search_evidence(
                     .map(ToOwned::to_owned)
                     .unwrap_or_default()
             };
-            let encoded = json!({
-                "bound": (at(row) - at(column)).to_string(),
-                "strict": false,
-            });
-            fsl_replay::shared_wire::DbmBound::read(&encoded, exec.bounds(), exec.builder())
-                .ok()?
-                .ok()?
+            let spelling = (at(row) - at(column)).to_string();
+            let integer = fsl_foundation::identity_text::WireLimits::new(
+                exec.bounds(),
+                exec.builder(),
+            )
+            .parse_integer(&spelling)
+            .ok()??;
+            fsl_replay::shared_wire::DbmBound(Some((integer, false)))
                 .value(exec.bounds(), exec.builder())
                 .ok()
         };
@@ -1148,10 +1165,45 @@ fn prove<'a>(
         exec,
     ) {
         Ok(certificate) => certificate,
-        Err(crate::zone_check::ZoneCheckRefusal::Stopped(cause)) => {
+        Err(crate::zone_check::ZoneCheckRefusal::Stopped(stop)) => {
             return TaskProof {
-                verdict: fsl_replay::settle::zone_check::stop_cause(cause, cancel)
-                    .map_or(ProofVerdict::Fault, ProofVerdict::Stopped),
+                verdict: ProofVerdict::Stopped(match stop {
+                    crate::zone_check::ZoneStop::Cancelled => {
+                        fsl_replay::IncompleteCause::Cancelled {
+                            source: cancel
+                                .cause()
+                                .unwrap_or(filament_exact::CancelCause::Requested),
+                        }
+                    }
+                    crate::zone_check::ZoneStop::LimitReached(limit) => {
+                        let (limit, value) = match limit {
+                            crate::zone_check::ZoneCheckLimit::MaxSymbolicStates(value) =>
+                                (fsl_replay::ModelCheckLimit::ZoneMaxSymbolicStates, value),
+                            crate::zone_check::ZoneCheckLimit::MaxSymbolicTransitions(value) => (
+                                fsl_replay::ModelCheckLimit::ZoneMaxSymbolicTransitions,
+                                value,
+                            ),
+                            crate::zone_check::ZoneCheckLimit::MaxAutomatonStates(value) => (
+                                fsl_replay::ModelCheckLimit::ZoneMaxAutomatonStates,
+                                value,
+                            ),
+                            crate::zone_check::ZoneCheckLimit::MaxZoneBytes(value) => {
+                                (fsl_replay::ModelCheckLimit::ZoneMaxZoneBytes, value)
+                            }
+                            crate::zone_check::ZoneCheckLimit::MaxCheckWork(value) => {
+                                (fsl_replay::ModelCheckLimit::ZoneMaxCheckWork, value)
+                            }
+                            crate::zone_check::ZoneCheckLimit::MaxClocks(value) => {
+                                (fsl_replay::ModelCheckLimit::MaxClocks, value)
+                            }
+                        };
+                        fsl_replay::IncompleteCause::LimitReached {
+                            limit,
+                            value,
+                            required: None,
+                        }
+                    }
+                }),
                 certificate: None,
                 native_certificate: None,
             }
@@ -1212,6 +1264,18 @@ fn prove<'a>(
                 }
             }
             Err(TaskCertificateRefusal::Shape) => return fault(),
+            Err(TaskCertificateRefusal::Stopped(stop)) => {
+                return TaskProof {
+                    verdict: match exec.portable_stop(stop, None) {
+                        Ok(record) => {
+                            ProofVerdict::Stopped(crate::analyze::stop_cause(&record))
+                        }
+                        Err(_) => ProofVerdict::Fault,
+                    },
+                    certificate: None,
+                    native_certificate: None,
+                }
+            }
         }
     };
     let Ok(identity) = fsl_replay::certificate_identity_wire(claim, model) else {
@@ -1224,6 +1288,7 @@ fn prove<'a>(
         identity,
         claim,
         product.source(),
+        exec,
     );
     let Some((wire, read)) = transported else {
         return fault();
@@ -1234,23 +1299,29 @@ fn prove<'a>(
     accounting::update(accounting, |record| {
         accounting::zone_checker(record, limits)
     });
-    let certificate = match super::items::zone_certificate_with_provision(
-        fsl_replay::ZoneCertificateRequest {
-            identity: product.source().system().identity_limits(),
-            subject,
-            package_provision: Ok(None),
-            model,
-            max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
-            item: fsl_replay::CertifiedItem::Schedulability {
-                claim: checked_claim,
-            },
+    let certificate_request = fsl_replay::ZoneCertificateRequest {
+        identity: product.source().system().identity_limits(),
+        subject,
+        package_provision: Ok(None),
+        model,
+        max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
+        item: fsl_replay::CertifiedItem::Schedulability {
+            claim: checked_claim,
         },
+    };
+    let package_provision = match super::items::zone_certificate_with_provision(
+        &certificate_request.subject,
         cancel,
     ) {
-        Ok(certificate) => certificate,
+        Ok(provision) => provision,
         Err(_) => return fault(),
     };
-    let verdict = fsl_replay::check_zone_certificate(certificate, claim, &read, limits, exec);
+    let certificate_request = fsl_replay::ZoneCertificateRequest {
+        package_provision: Ok(package_provision.as_ref()),
+        ..certificate_request
+    };
+    let verdict =
+        fsl_replay::check_zone_certificate(certificate_request, claim, &read, limits, exec);
     TaskProof {
         verdict: match verdict {
             Ok(verdict) => ProofVerdict::Checked(verdict),

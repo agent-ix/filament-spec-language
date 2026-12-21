@@ -70,7 +70,7 @@ pub(super) fn refinement_item<'a>(
     limits: AnalyzeLimits,
     claim: &OccurrenceKey,
     index: RequestIndex,
-    form: &TemporalItem,
+    form: &'a TemporalItem,
 ) -> Option<AnalyzeItem<'a>> {
     let (package, input) = (analysis.package, &analysis.model);
     let refinement = refinement_at(package, claim)?;
@@ -190,6 +190,17 @@ fn run(
         Ok(())
     });
     let report = (|| {
+        let proof_bounds = form
+            .proof_bounds
+            .iter()
+            .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+            .collect::<Result<Vec<_>, _>>();
+        let proof_bounds = match proof_bounds {
+            Ok(bounds) => bounds,
+            Err(stop) => {
+                return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop)))
+            }
+        };
         let concrete_protocol_binding = if let Some(selected) = &form.protocol {
             let (Some(definition), Some(over)) = (
                 concrete.input.protocol_definition(&selected.protocol),
@@ -197,6 +208,7 @@ fn run(
             ) else {
                 return Ok(EngineReport::Refused(model_refusal(
                     ModelCheckRefusal::ConcreteProtocolMismatch,
+                    &exec,
                 )));
             };
             let Ok(memory) = fsl_eval::simulation::protocol::ResolvedMemory::resolve_definition(
@@ -205,6 +217,7 @@ fn run(
             ) else {
                 return Ok(EngineReport::Refused(model_refusal(
                     ModelCheckRefusal::ConcreteProtocolMismatch,
+                    &exec,
                 )));
             };
             Some(fsl_replay::ProtocolBindingData {
@@ -255,7 +268,7 @@ fn run(
                 });
                 return Ok(EngineReport::Refinement(Box::new(record), None, None, None));
             }
-            Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal))),
+            Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal, &exec))),
         };
         // The checker reads the concrete subject's model input from its package.
         let proof_bounds = form
@@ -264,8 +277,10 @@ fn run(
             .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
             .collect::<Result<Vec<_>, _>>();
         let proof_bounds = match proof_bounds {
-            Ok(proof_bounds) => proof_bounds,
-            Err(stop) => return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop))),
+            Ok(bounds) => bounds,
+            Err(stop) => {
+                return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop)))
+            }
         };
         let Some(mut checked) = super::checked_subject(concrete, proof_bounds) else {
             return Ok(EngineReport::Refused(super::Refusal::Failed(
@@ -302,7 +317,9 @@ fn run(
             if let RefinementTraceSettlement::Reproduced { mapped, .. } =
                 replayed.borrowed_settlement()
             {
-                let visit = |systems: RefinementSystems<'_>, exec: &mut fsl_eval::context::EvalContext<'_>| {
+                let visit =
+                    |systems: RefinementSystems<'_>,
+                     exec: &mut fsl_eval::context::EvalContext<'_>| {
                     steps = Some(counterexample_steps(refinement, &systems, mapped, exec)?);
                     output = super::reference_output::refinement(
                         &systems,
@@ -517,7 +534,7 @@ impl<'a> PackageRefinementSubject<'a> {
                                     .protocol_role_model(model, bounds, storage)
                                     .map_or(true, |identity| {
                                     identity.original().package() != selected.selection
-                                })
+                                    })
                             }
                         }
                 })

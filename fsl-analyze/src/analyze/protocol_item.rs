@@ -215,8 +215,9 @@ fn race_candidate(
     match scan {
         Ok(accesses) => Ok(!accesses.non_atomic().is_empty()),
         Err(ProtocolRefusal::InitialStop(stop)) => {
-            let bound = stop.limit.map(|limit| match limit {
-                ExpansionLimit::MaxCandidates => max_candidates,
+            let bound = stop.limit.and_then(|limit| match limit {
+                ExpansionLimit::MaxCandidates => Some(max_candidates),
+                ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_) => None,
             });
             Err((stop, bound))
         }
@@ -329,7 +330,7 @@ pub(super) fn protocol_clause_item<'a>(
     provision: &'a SourceProvision,
     claim: &OccurrenceKey,
     index: RequestIndex,
-    form: &TemporalItem,
+    form: &'a TemporalItem,
 ) -> Option<AnalyzeItem<'a>> {
     let (package, input) = (analysis.package, &analysis.model);
     let protocol = form.protocol.as_ref()?;
@@ -380,9 +381,6 @@ pub(super) fn protocol_clause_item<'a>(
     ) && loop_repeat.is_none()
     {
         return None;
-    }
-    if let Some(node) = node {
-        clause_name(node).ok()?;
     }
     let family = claim_family(package, form.item_kind, claim);
     let anchored = claim_for(node, claim);
@@ -500,7 +498,7 @@ pub(super) fn protocol_clause_item<'a>(
                     source_observation: source_observation.as_ref(),
                 };
                 let shape = match node {
-                    Some(node) => clause_name(node)
+                    Some(node) => clause_name(node, exec.bounds(), exec.builder())
                         .map(|name| ReplayShape {
                             target: RequestTargetWire::state_clause(name.clone()),
                             members: ReplayTargetMembers::state_clause(name),

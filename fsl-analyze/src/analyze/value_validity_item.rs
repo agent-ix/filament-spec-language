@@ -47,11 +47,13 @@ pub fn value_item<'a>(
     package: &CheckedPackage,
     claim: &OccurrenceKey,
     selection: Result<ValueRequest<NativeValueTarget<'a>>, ValueCheckSelection>,
+    value: filament_exact::ValueLimits,
 ) -> AnalyzeItem<'a> {
     value_item_in(
         index,
         claim_family(package, ItemKind::Formula, claim),
         selection,
+        value,
     )
 }
 
@@ -65,6 +67,7 @@ pub(crate) fn value_item_in<'a>(
     index: RequestIndex,
     family: Option<filament_checked::model::capability::DeclarationFamily>,
     selection: Result<ValueRequest<NativeValueTarget<'a>>, ValueCheckSelection>,
+    value: filament_exact::ValueLimits,
 ) -> AnalyzeItem<'a> {
     AnalyzeItem::new_with_engine(
         index,
@@ -73,6 +76,8 @@ pub(crate) fn value_item_in<'a>(
         Mode::Bounded,
         value_check::manifest::BACKEND_ID,
         move |cancel, engine| {
+            let root = super::RouteRoot::new(value, cancel);
+            let mut exec = root.exec();
             let request = match selection {
                 Ok(request) => request,
                 Err(ValueCheckSelection::NoForm) => return EngineReport::Refused(invalid_input()),
@@ -81,6 +86,9 @@ pub(crate) fn value_item_in<'a>(
                 }
                 Err(ValueCheckSelection::Fault(fault)) => {
                     return EngineReport::Refused(Refusal::Failed(fault.catalog_code()))
+                }
+                Err(ValueCheckSelection::Stopped(stop)) => {
+                    return EngineReport::Refused(super::items::kernel_stop_refusal(stop))
                 }
             };
             let parameters = request
@@ -101,7 +109,7 @@ pub(crate) fn value_item_in<'a>(
                     record.set_limit(ModelCheckLimit::ValueCheckMaxCases.as_str(), budget.get())?;
                     Ok(record)
                 });
-            let outcome = check_value(&request, budget, cancel);
+            let outcome = check_value(&request, budget, &mut exec);
             let accounting = accounting.and_then(|mut record| {
                 if let Ok(ValueOutcome::MaxCases(value)) = &outcome {
                     let limit = ModelCheckLimit::ValueCheckMaxCases;

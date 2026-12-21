@@ -33,20 +33,21 @@ fn replay_state_clause(
     limits: fsl_replay_base::bounds::ReplayLimits,
 ) -> Result<StateClauseReplayResult, ReplayRefusal> {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
-    crate::replay_state_clause(wire, &packages, envelope, limits)
+    let fixture = FixtureContext::new();
+    crate::replay_state_clause(wire, &packages, envelope, limits, fixture.bounds().cancel())
 }
-
 fn derive_state_clause_witness(
     wire: ReplayRequestWire,
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
     limits: fsl_replay_base::bounds::ReplayLimits,
 ) -> Result<Option<fsl_replay_base::result::SeparatingWitnessRecord>, crate::spine::clause::DerivationRefusal> {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
-    crate::derive_state_clause_witness(wire, &packages, envelope, limits)
+    let fixture = FixtureContext::new();
+    crate::derive_state_clause_witness(wire, &packages, envelope, limits, fixture.bounds().cancel())
 }
 
 fn name(text: &str) -> Identifier {
-    Identifier::new(text).expect("an identifier")
+    fsl_replay_base::test_support::fixture_identifier(text)
 }
 
 /// The `state_clause` replay target naming `clause`.
@@ -72,10 +73,31 @@ fn clause_identity(unit: &Unit, clause: &str) -> (NodeKey, OccurrenceKey) {
 /// `occurrence` at the next ordinal of its role.
 fn next_ordinal(occurrence: &OccurrenceKey) -> OccurrenceKey {
     let origin = occurrence.origin();
+    let fixture = FixtureContext::new();
     OccurrenceKey::new(
         occurrence.node().clone(),
-        filament_exact::Origin::new(origin.role().clone(), origin.ordinal() + 1),
+        filament_exact::Origin::construct(
+            origin.role().clone(),
+            origin.ordinal() + 1,
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the next occurrence origin is admitted"),
     )
+}
+
+fn assert_evaluation_search_stop(stop: Option<&fsl_foundation::stop_record::StopRecord>) {
+    let stop = stop.expect("the bounded evaluation retains its stop");
+    assert_eq!(stop.cause, fsl_foundation::stop_record::StopCause::SearchLimit);
+    assert_eq!(stop.setting, Some("temporal_evidence.evaluation_steps"));
+    assert_eq!(stop.bound, Some(0));
+    assert_eq!(
+        stop.needed.as_ref().map(|needed| (needed.amount, needed.unit)),
+        Some((
+            filament_exact::Needed::AtLeast(1),
+            fsl_foundation::stop_record::StopUnit::Count
+        ))
+    );
 }
 
 /// An observation's documents: what the payload names and the byte
@@ -365,6 +387,7 @@ fn case_targeting_with_witness(
         witness,
     };
     let (clause_node, occurrence_key) = identity;
+    let fixture = FixtureContext::new();
     let envelope = WitnessEnvelope::reconstruct(
         packet(
             &unit.bytes,
@@ -375,6 +398,8 @@ fn case_targeting_with_witness(
             envelope_target,
         ),
         fsl_replay_base::bounds::ReplayLimits::default(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("a complete packet reconstructs");
     Case {
@@ -421,6 +446,7 @@ fn assert_reproduces_keeping_identities(case: Case, clause: &str) -> StateClause
     let read = case.documents.read.clone();
     let result = replay(case).expect("the replay settles");
     let arm = witness_arm(&result);
+    assert_evaluation_search_stop(arm.stop());
     assert_eq!(
         arm.settlement(),
         WitnessSettlement::ReproducedWithEvaluatedWitness,
@@ -576,12 +602,11 @@ fn a_holding_invariant_is_inconclusive_by_verdicts() {
     assert_inconclusive_by_verdicts(&result);
 }
 
-/// TC-517 step 2 (FR-122-AC-2): `ParentOrder` over violating-parent with the
-/// request's evaluation budget at zero completes no value: `inconclusive`,
-/// `NoValue`.
+/// TC-517 step 2 (FR-122-AC-2): a bounded evaluator stop leaves no value and
+/// makes the replay inconclusive.
 #[trace("TC-517", "FR-122-AC-2")]
 #[test]
-fn an_exhausted_evaluation_budget_is_inconclusive_with_no_value() {
+fn a_search_stopped_evaluation_is_inconclusive_with_no_value() {
     let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
             work_units: 1_000_000,
@@ -593,7 +618,10 @@ fn an_exhausted_evaluation_budget_is_inconclusive_with_no_value() {
         "ParentOrder",
         violating_parent(),
         witness_source(),
-        |wire, _| wire.accounting_limits = default_accounting(0),
+        |wire, _| {
+            wire.stage_limits
+                .insert("temporal_evidence.evaluation_steps".to_owned(), 0);
+        },
     ))
     .expect("the replay settles");
     let arm = witness_arm(&result);
@@ -1020,13 +1048,11 @@ fn replaying_one_envelope_twice_gives_equal_results() {
 #[trace("TC-517", "FR-122-AC-6")]
 #[test]
 fn the_payload_has_no_member_naming_the_clause() {
+    let case = case(config_version_unit(), "VersionUnchanged", changed_version());
     let StateClauseCounterexample {
         observation,
         witness,
-    } = case(config_version_unit(), "VersionUnchanged", changed_version())
-        .envelope
-        .family_payload()
-        .clone();
+    } = case.envelope.family_payload();
     assert_eq!(observation.form(), ObservationForm::Invocation);
     assert!(witness.is_none());
 }
@@ -1152,9 +1178,9 @@ fn range_violations(
             (
                 violation.object.object().as_str().to_owned(),
                 violation.field.name.clone(),
-                violation.range.lower().to_string(),
-                violation.range.upper().to_string(),
-                violation.observed.to_string(),
+                violation.range.lower().fixture_to_string(),
+                violation.range.upper().fixture_to_string(),
+                violation.observed.as_ref().fixture_to_string(),
             )
         })
         .collect()
@@ -1334,13 +1360,12 @@ fn an_in_range_post_state_reports_no_range_violation() {
     assert_inconclusive_by_verdicts(&holding);
 }
 
-/// TC-517 step 7 (FR-122-AC-7): the range violation is the witness, so it
-/// settles a violation even when the clause's own evaluation completes no
-/// value: the wrapping debit replayed with the evaluation budget at zero
-/// reproduces, holds no evaluated value, and names the range violation.
+/// TC-517 step 7 (FR-122-AC-7): the range violation is retained as the
+/// witness even when the clause's search bound stops evaluation before it
+/// produces a value.
 #[trace("TC-517", "FR-122-AC-7")]
 #[test]
-fn a_range_violation_settles_even_when_the_clause_completes_no_value() {
+fn a_range_violation_settles_even_when_search_stops_evaluation() {
     for source in [witness_source(), ReplaySource::Input(Vec::new())] {
         let wrapping_debit = invocation(
             &[object("root", 1, None), object("child", 0, Some("root"))],
@@ -1351,20 +1376,29 @@ fn a_range_violation_settles_even_when_the_clause_completes_no_value() {
             "VersionUnchanged",
             wrapping_debit,
             source,
-            |wire, _| wire.accounting_limits = default_accounting(0),
+            |wire, _| {
+                wire.stage_limits
+                    .insert("temporal_evidence.evaluation_steps".to_owned(), 0);
+            },
         ))
         .expect("the replay settles");
         let (category, value, reproduced) = match result.result() {
-            ReplayResult::Witness(arm) => (
-                arm.category(),
-                arm.value(),
-                arm.settlement() == WitnessSettlement::ReproducedWithEvaluatedWitness,
-            ),
-            ReplayResult::Input(arm) => (
-                arm.category(),
-                arm.value(),
-                arm.settlement() == InputSettlement::ReproducedWithoutWitness,
-            ),
+            ReplayResult::Witness(arm) => {
+                assert_evaluation_search_stop(arm.stop());
+                (
+                    arm.category(),
+                    arm.value(),
+                    arm.settlement() == WitnessSettlement::ReproducedWithEvaluatedWitness,
+                )
+            }
+            ReplayResult::Input(arm) => {
+                assert_evaluation_search_stop(arm.stop());
+                (
+                    arm.category(),
+                    arm.value(),
+                    arm.settlement() == InputSettlement::ReproducedWithoutWitness,
+                )
+            }
             ReplayResult::ObservedTemporal(_) => panic!("state-clause replay returned temporal"),
             ReplayResult::ModelGraph(_) => {
                 panic!("state-clause replay returned a state-graph result")

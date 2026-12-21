@@ -609,12 +609,9 @@ fn class_gap(i: &str, f: &str, g: &str) -> Option<UnsupportedConstruct> {
     let world = world_of(&class_unit(i, f, g));
     let graph = world.package.checker_record();
     let model = &graph.hybrid_models()[0];
-    fsl_replay::polynomial_class_gap(
-        graph,
-        model,
-        &mut fsl_replay::HybridReplayMeter::new(1_000_000),
-    )
-    .expect("the class check finishes")
+    let bounds = fsl_replay::HybridReplayBounds::new(1_000_000, filament_exact::Cancel::new());
+    let check = fsl_replay::HybridCheck::replay(&bounds);
+    fsl_replay::polynomial_class_gap(graph, model, &check).expect("the class check finishes")
 }
 
 /// FR-1019-AC-14: the first construct outside the class is found in source
@@ -704,13 +701,11 @@ fn flow_equations_are_walked_in_variable_declaration_order() {
          on origin { always [0, 1] holds(h.v >= 0) }\n";
     let world = world_of(unit);
     let graph = world.package.checker_record();
-    let gap = fsl_replay::polynomial_class_gap(
-        graph,
-        &graph.hybrid_models()[0],
-        &mut fsl_replay::HybridReplayMeter::new(1_000_000),
-    )
-    .expect("the class check finishes")
-    .expect("`Late`'s flows are outside the class");
+    let bounds = fsl_replay::HybridReplayBounds::new(1_000_000, filament_exact::Cancel::new());
+    let check = fsl_replay::HybridCheck::replay(&bounds);
+    let gap = fsl_replay::polynomial_class_gap(graph, &graph.hybrid_models()[0], &check)
+        .expect("the class check finishes")
+        .expect("`Late`'s flows are outside the class");
     assert_eq!(gap.form, "division");
     assert_eq!(
         gap.site,

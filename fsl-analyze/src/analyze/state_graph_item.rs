@@ -113,7 +113,7 @@ pub(super) fn state_graph_item<'a>(
     provision: &'a SourceProvision,
     key: &OccurrenceKey,
     index: RequestIndex,
-    form: &TemporalItem,
+    form: &'a TemporalItem,
     method: Option<&str>,
 ) -> Option<AnalyzeItem<'a>> {
     let (package, input) = (analysis.package, &analysis.model);
@@ -295,6 +295,16 @@ fn run_with_accounting(
         }
         Ok(())
     });
+    let checked_proof_bounds = match request
+        .subject
+        .proof_bounds
+        .iter()
+        .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+        .collect::<Result<Vec<_>, _>>()
+    {
+        Ok(bounds) => bounds,
+        Err(stop) => return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop))),
+    };
     #[expect(
         clippy::result_large_err,
         reason = "FR-169-AC-8 and FR-331-AC-87 require the original state-graph instance to return without allocation on denial; the shared graph refusal remains inline."
@@ -305,6 +315,11 @@ fn run_with_accounting(
             .map(u64::try_from)
             .transpose()
             .map_err(|_| StateGraphPipelineRefusal::HorizonOutOfRange)?;
+        let subject = fsl_replay::checked_subject(
+            &request.subject.simulation,
+            checked_proof_bounds,
+        )
+        .ok_or(StateGraphPipelineRefusal::AcquisitionShape)?;
         let clocks = request.temporal_clock_selections.clone();
         let limits = request.limits;
         let state_constraint = request.reductions.constraint.is_some();
@@ -352,7 +367,7 @@ fn run_with_accounting(
                 replay,
             },
             owner,
-            cancel,
+            exec,
             Some(accounting),
         )
     })() {
@@ -366,7 +381,7 @@ fn run_with_accounting(
             return Err(super::AnalyzeRefusal::GraphStopRetention { original, failure });
         }
         Err(StateGraphPipelineRefusal::Engine(refusal)) => {
-            return Ok(EngineReport::Refused(model_refusal(refusal)));
+            return Ok(EngineReport::Refused(model_refusal(refusal, exec)));
         }
         Err(StateGraphPipelineRefusal::Settlement {
             original,
@@ -411,11 +426,9 @@ fn run_with_accounting(
         return Ok(EngineReport::Refused(Refusal::Failed(super::items::BROKEN)));
     };
     let chosen = match decisive(records, exec.bounds(), exec.builder()) {
-        Ok(chosen) => chosen,
+        Ok(index) => index,
         Err(stop) => {
-            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
-                stop,
-            )))
+            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop)))
         }
     };
     let (Some(record), Some(instance)) = (records.get(chosen), instances.get(chosen)) else {
@@ -595,7 +608,7 @@ fn run_digital(
         Err(R::Construction(failure)) => {
             return EngineReport::Refused(super::items::native_construction(failure))
         }
-        Err(R::Graph(failure)) => return graph_limit_refusal(failure),
+        Err(R::Graph(failure)) => return graph_limit_refusal(failure, exec),
         Err(R::Stopped(stop)) => {
             return EngineReport::Refused(super::items::kernel_stop_refusal(stop))
         }
@@ -611,9 +624,12 @@ fn run_digital(
         Err(R::SpillStorage(error)) => {
             return EngineReport::Refused(model_refusal(
                 crate::model_check::refusal::ModelCheckRefusal::SpillStorage(error),
+                exec,
             ))
         }
-        Err(R::Strict(site)) => return EngineReport::Refused(digital_closed_refusal(site)),
+        Err(R::Strict(site)) => {
+            return EngineReport::Refused(digital_closed_refusal(site, exec))
+        }
         Err(R::NotDigitisable(failure)) => {
             return EngineReport::Refused(super::digital_item::not_digitisable(failure))
         }
@@ -627,7 +643,10 @@ fn run_digital(
         DigitalGraphExecution::Holds(completion) => {
             let (record, completion) = match fsl_replay::settle::model_check::digital_graph_settle::settle_digital_graph_completion(*completion, output_owner) {
                 Ok(result) => result,
-                Err(failure) => return graph_replay_refusal(Box::new((*failure).1)),
+                Err(failure) => {
+                    let (_, failure) = *failure;
+                    return graph_replay_refusal(Box::new(failure));
+                }
             };
             let inexact = completion.fingerprint().is_some();
             let (evidence, over, stats) = completion.into_observations();
@@ -653,6 +672,7 @@ fn run_digital(
                 &reading,
                 *replay,
                 cancel,
+                exec,
                 output_owner,
             ) {
                 Ok(record) => record,
@@ -706,7 +726,10 @@ fn graph_replay_refusal(refusal: Box<ReplayRefusal>) -> EngineReport {
 }
 
 #[implements("FR-1051-AC-22")]
-fn digital_closed_refusal(locus: fsl_semantics::check::TimedSite) -> Refusal {
+fn digital_closed_refusal(
+    locus: fsl_semantics::check::TimedSite,
+    exec: &EvalContext<'_>,
+) -> Refusal {
     use fsl_semantics::check::TimedSite;
 
     let source =
@@ -715,7 +738,15 @@ fn digital_closed_refusal(locus: fsl_semantics::check::TimedSite) -> Refusal {
         TimedSite::Source(span) => source(span),
         TimedSite::SourceWithSelectors(selection) => source(selection.span()),
         TimedSite::PackageOrigin(node) => {
-            serde_json::json!({"package_node": node.package()})
+            let node = match fsl_foundation::node_wire::node_key_to_json(
+                &node,
+                exec.bounds(),
+                exec.builder(),
+            ) {
+                Ok(node) => node,
+                Err(stop) => return super::items::kernel_stop_refusal(stop),
+            };
+            serde_json::json!({"package_node": node})
         }
     };
     Refusal::declined_with_detail(
@@ -900,7 +931,7 @@ fn run_timed(
             over.as_ref(),
             read.form.reductions.constraint.as_deref(),
             limits,
-            cancel,
+            exec,
         ) {
             Ok(decision) => decision,
             Err(refusal) => return stopped(refusal, read, cancel),
@@ -944,20 +975,7 @@ fn run_timed(
         accounting::update(accounting, |record| {
             accounting::zone_checker(record, checker_limits)
         });
-        let package_provision = match super::items::zone_certificate_with_provision(
-            &ZoneCertificateRequest {
-                identity: system.identity_limits(),
-                subject,
-                package_provision: Ok(None),
-                model: &model,
-                max_clocks,
-                item: CertifiedItem::StateGraph {
-                    claim: read.claim,
-                    over: over.as_ref(),
-                },
-            },
-            cancel,
-        ) {
+        let package_provision = match super::items::zone_certificate_with_provision(&subject, cancel) {
             Ok(provision) => provision,
             Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
         };
@@ -1333,24 +1351,35 @@ fn evidence_of(
         return Ok(None);
     };
     let over: Vec<_> = bound.into_iter().collect();
-    let witnesses = |paths: &[fsl_replay::GraphWitness]| {
-        paths
-            .iter()
-            .map(|found| (WitnessPath::Path(found.path.clone()), found.source.clone()))
-            .collect()
+    let copy_path = |path: &fsl_replay::ModelPath| {
+        path.copy_within(exec.bounds(), exec.builder())
     };
-    match &instance.outcome {
+    let copy_steps = |steps: &[fsl_replay::ModelStep]| {
+        steps
+            .iter()
+            .map(|step| step.copy_within(exec.bounds(), exec.builder()))
+            .collect::<Result<Vec<_>, _>>()
+    };
+    let result = match &instance.outcome {
         StateGraphOutcome::Witnessed { paths, .. }
         | StateGraphOutcome::WitnessedUnchecked { paths, .. }
         | StateGraphOutcome::HoldsReduced {
             witnesses: Some(paths),
             ..
         } => Some(GraphEvidence::Witness {
-            paths: witnesses(paths),
+            paths: paths
+                .iter()
+                .map(|found| {
+                    Ok((
+                        WitnessPath::Path(copy_path(&found.path)?),
+                        found.source.clone(),
+                    ))
+                })
+                .collect::<Result<Vec<_>, filament_exact::Stop>>()?,
             over: over.clone(),
         }),
         StateGraphOutcome::Trapped { stem } => Some(GraphEvidence::Trap {
-            stem: stem.clone(),
+            stem: copy_path(stem)?,
             closure: TrapClosure::StateGraph,
             over: over.clone(),
         }),
@@ -1359,18 +1388,19 @@ fn evidence_of(
             first,
             second,
         } => Some(GraphEvidence::PathPair {
-            stem: stem.clone(),
-            first: first.clone(),
-            second: second.clone(),
+            stem: copy_path(stem)?,
+            first: copy_steps(first)?,
+            second: copy_steps(second)?,
             over: over.clone(),
         }),
         StateGraphOutcome::Undefined { stem, undefined } => Some(GraphEvidence::Undefined {
-            stem: stem.clone(),
+            stem: copy_path(stem)?,
             undefined: undefined.clone(),
             over: over.clone(),
         }),
         _ => None,
-    }
+    };
+    Ok(result)
 }
 
 /// The instance `reference` is the binding of: `Some(None)` for a claim with
@@ -1431,7 +1461,7 @@ fn evidence_wire(
     read: &Run<'_, '_>,
     evidence: &GraphEvidence,
     over: Option<&ObjectReference>,
-    exec: &mut EvalContext<'_>,
+    exec: &EvalContext<'_>,
 ) -> Result<serde_json::Value, fsl_replay::CounterexampleWireError> {
     let locus = match read.source {
         Source::Checked { package, .. } => {
@@ -1526,6 +1556,66 @@ fn graph_run_request<'r, 'p>(
 /// owner independently issues a refutation. The candidate copy is the same
 /// copy previously passed to replay; its fields move into the native row.
 #[implements("FR-289-AC-3", "FR-1051-AC-43")]
+fn copy_graph_evidence(
+    evidence: &GraphEvidence,
+    exec: &EvalContext<'_>,
+) -> Result<GraphEvidence, filament_exact::Stop> {
+    let copy_steps = |steps: &[fsl_replay::ModelStep]| {
+        steps
+            .iter()
+            .map(|step| step.copy_within(exec.bounds(), exec.builder()))
+            .collect::<Result<Vec<_>, _>>()
+    };
+    Ok(match evidence {
+        GraphEvidence::Witness { paths, over } => GraphEvidence::Witness {
+            paths: paths
+                .iter()
+                .map(|(path, source)| {
+                    let path = match path {
+                        WitnessPath::Path(path) => {
+                            WitnessPath::Path(path.copy_within(exec.bounds(), exec.builder())?)
+                        }
+                        WitnessPath::Lasso(lasso) => {
+                            WitnessPath::Lasso(lasso.copy_within(exec.bounds(), exec.builder())?)
+                        }
+                    };
+                    Ok((path, source.clone()))
+                })
+                .collect::<Result<Vec<_>, filament_exact::Stop>>()?,
+            over: over.clone(),
+        },
+        GraphEvidence::Trap {
+            stem,
+            closure,
+            over,
+        } => GraphEvidence::Trap {
+            stem: stem.copy_within(exec.bounds(), exec.builder())?,
+            closure: *closure,
+            over: over.clone(),
+        },
+        GraphEvidence::PathPair {
+            stem,
+            first,
+            second,
+            over,
+        } => GraphEvidence::PathPair {
+            stem: stem.copy_within(exec.bounds(), exec.builder())?,
+            first: copy_steps(first)?,
+            second: copy_steps(second)?,
+            over: over.clone(),
+        },
+        GraphEvidence::Undefined {
+            stem,
+            undefined,
+            over,
+        } => GraphEvidence::Undefined {
+            stem: stem.copy_within(exec.bounds(), exec.builder())?,
+            undefined: undefined.clone(),
+            over: over.clone(),
+        },
+    })
+}
+
 fn checked_native_graph_record(
     read: &Run<'_, '_>,
     evidence: Option<&GraphEvidence>,
@@ -1544,9 +1634,10 @@ fn checked_native_graph_record(
             "graph-evidence-reproduced",
         )))
     };
-    let candidate = evidence.ok_or_else(fault)?.clone();
+    let candidate = copy_graph_evidence(evidence.ok_or_else(fault)?, exec)
+        .map_err(|stop| Box::new(replay_stop(stop, exec)))?;
     let data = graph_replay_data(read, &candidate, timed.0, exec)?;
-    settle_native_graph_candidate(read, candidate, over, timed.1, data, cancel, output)
+    settle_native_graph_candidate(read, candidate, over, timed.1, data, cancel, exec, output)
 }
 
 #[implements("FR-289-AC-3", "FR-1051-AC-43")]
@@ -1557,6 +1648,7 @@ fn settle_native_graph_candidate(
     reading: &fsl_replay::TimedReplay,
     data: fsl_replay::GraphReplayData<'_>,
     cancel: &Cancel,
+    exec: &mut EvalContext<'_>,
     output: &mut OutputAdmission,
 ) -> Result<StateGraphRecord, Box<ReplayRefusal>> {
     let method = graph_method(read);
@@ -1567,8 +1659,9 @@ fn settle_native_graph_candidate(
             "graph-evidence-reproduced",
         )))
     };
-    let selected = fsl_replay::checked_subject(&read.simulation(), read.form.proof_bounds.clone())
-        .ok_or_else(|| {
+    let proof_bounds = copy_proof_bounds(&read.form.proof_bounds, exec)
+        .map_err(|stop| Box::new(replay_stop(stop, exec)))?;
+    let selected = fsl_replay::checked_subject(&read.simulation(), proof_bounds).ok_or_else(|| {
             Box::new(ReplayRefusal::Fault(InternalFault::new(
                 "analyze",
                 "graph-checked-owner",
@@ -1605,7 +1698,7 @@ fn settle_native_graph_candidate(
             reading,
             witness_samples,
             Ok(data),
-            cancel,
+            exec,
             output,
         )
         .map_err(Box::new)?;
@@ -1645,7 +1738,7 @@ impl<'a> PackageStateGraphSubject<'a> {
         limits: AnalyzeLimits,
         key: &OccurrenceKey,
         bounds: &filament_exact::Bounds,
-        storage: &fsl_eval::StorageBudget,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, PendingClauseForm> {
         let claim = package.state_graph_claim(
             key,
@@ -1738,7 +1831,10 @@ impl<'a> PackageStateGraphSubject<'a> {
 /// or step guard with no value is `incomplete` with unresolved dynamics, as a
 /// graph the engine does not build (the route's refutation of it, ADR-018
 /// UE-6, is its own ticket's); a kernel stop settles as its stop does.
-fn graph_limit_refusal(limit: fsl_replay::DigitalGraphLimit) -> EngineReport {
+fn graph_limit_refusal(
+    limit: fsl_replay::DigitalGraphLimit,
+    exec: &EvalContext<'_>,
+) -> EngineReport {
     use fsl_replay::{DigitalGraphLimit, IncompleteCause, ModelCheckLimit};
     let limit_reached = |limit, value| {
         EngineReport::Refused(Refusal::Incomplete(IncompleteCause::LimitReached {
@@ -1764,6 +1860,7 @@ fn graph_limit_refusal(limit: fsl_replay::DigitalGraphLimit) -> EngineReport {
         }
         DigitalGraphLimit::StateKey(error) => EngineReport::Refused(model_refusal(
             crate::model_check::refusal::ModelCheckRefusal::KeyConstruction(error),
+            exec,
         )),
     }
 }

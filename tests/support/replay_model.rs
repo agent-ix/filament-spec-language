@@ -20,10 +20,12 @@ pub(crate) fn replay_with_model_input(
             output_bytes: u64::MAX,
         },
     );
+    let cancel = filament_exact::Cancel::new();
     fsl_replay::replay(fsl_replay::ReplayJob::new(
         fsl_replay::decode_replay_request(wire, limits),
         &packages,
         limits,
+        &cancel,
         &mut output_owner,
     ))
 }
@@ -41,6 +43,7 @@ pub(crate) fn settle_plugin_request(
             output_bytes: u64::MAX,
         },
     );
+    let cancel = filament_exact::Cancel::new();
     fsl_replay::settle::plugin_counterexample_record(
         index,
         backend,
@@ -48,6 +51,7 @@ pub(crate) fn settle_plugin_request(
             fsl_replay::decode_replay_request(wire, limits),
             &packages,
             limits,
+            &cancel,
             &mut output_owner,
         ),
     )

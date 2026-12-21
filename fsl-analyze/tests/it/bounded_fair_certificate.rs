@@ -3,9 +3,9 @@
 use super::long_run_certificate::produce;
 use crate::long_run_support::limits;
 use crate::prob_world::{self, World};
+use crate::route::{value_limits, TestRoot};
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::checking::CheckMode;
-use crate::route::{value_limits, TestRoot};
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, DispositionKind, Engines};
 use fsl_analyze::analyze::{claim_binding, claim_identity, monitor_context};
 use fsl_eval::simulation::model::ModelSystem;
@@ -45,7 +45,8 @@ fn in_horizon_undefined_preserves_the_actual_owner_predicate_cause() {
         source.replace("holds(m.delivered)", "holds(zero_mod(m.attempts))")
     );
     let undefined = World::new_with_mode(&prob_world::link(&undefined_source), CheckMode::Kernel);
-    let system = ModelSystem::new(undefined.subject().simulation).unwrap();
+    let system =
+        ModelSystem::new(undefined.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let subject = undefined.checker();
     let claim = undefined.claim("Likely");
     let item = claim_identity(claim).unwrap();
@@ -117,14 +118,7 @@ fn actual_fairness_stages_preserve_requested_deadline_and_caller_ceilings() {
     ] {
         let mut probe = PhaseProbe::watching();
         let control = subject
-            .check_bounded_fair_observing(
-                claims,
-                &item,
-                &bytes,
-                limits(),
-                &mut exec,
-                &mut probe,
-            )
+            .check_bounded_fair_observing(claims, &item, &bytes, limits(), &mut exec, &mut probe)
             .unwrap();
         assert!(probe.has_reached(phase));
         assert!(matches!(
@@ -250,7 +244,8 @@ fn multiple_receivers_require_actual_markov_draws_and_keep_each_identity() {
         .replace("over (m: M::Msg) ", "")
         .replace("holds(m.delivered)", "holds(true)");
     let invalid = World::with_objects(&prob_world::link(&global), &["a", "b"]);
-    let invalid_system = ModelSystem::new(invalid.subject().simulation).unwrap();
+    let invalid_system =
+        ModelSystem::new(invalid.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let actions = invalid_system
         .actions(
             &invalid_system
@@ -324,7 +319,7 @@ fn multiple_receivers_require_actual_markov_draws_and_keep_each_identity() {
         )
     });
     let bytes = terminal.exact_certificate_document().unwrap().to_vec();
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let subject = world.checker();
     let actions = system
         .actions(

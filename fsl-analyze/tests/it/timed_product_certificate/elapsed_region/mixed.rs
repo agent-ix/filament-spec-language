@@ -18,8 +18,10 @@ use fsl_replay::{
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-fn checker_limits(_world: &World) -> fsl_replay::ProbabilityDocumentLimits {
-    document_limits()
+fn checker_limits() -> fsl_replay::ProbabilityDocumentLimits {
+    let mut limits = document_limits();
+    limits.state_edge_visits = u64::MAX;
+    limits
 }
 
 fn check(
@@ -37,7 +39,7 @@ fn check(
         claims,
         &identity,
         &serde_json::to_vec(doc).expect("document"),
-        checker_limits(world),
+        checker_limits(),
         &Cancel::new(),
     )
 }
@@ -359,7 +361,7 @@ fn mixed_elapsed_checker_rejects_missing_or_repeated_rows_and_forged_elapsed_val
 
 #[trace("FR-877-AC-22", "FR-921-AC-35")]
 #[test]
-fn mixed_elapsed_checker_limits_and_cancellation_cannot_accept_numeric_or_vacuous_evidence() {
+fn mixed_elapsed_visit_limits_and_cancellation_cannot_accept_numeric_or_vacuous_evidence() {
     let world = race(&quantile("Upper", "0.5", ">= 1 ms"));
     let doc = proof(&world, "Upper", ratio(-1, 2), "upper");
     let bytes = serde_json::to_vec(&doc).expect("document");
@@ -372,11 +374,18 @@ fn mixed_elapsed_checker_limits_and_cancellation_cannot_accept_numeric_or_vacuou
     let subject = world.checker();
     let run =
         |limits, cancel: &Cancel| subject.check_document(claims, &identity, &bytes, limits, cancel);
-    let limits = checker_limits(&world);
+    let limits = checker_limits();
     assert!(matches!(
         run(limits, &Cancel::new()),
         Ok(ExactProbabilityCertificateCheck::Accepted(_))
     ));
+    let mut bounded_limits = limits;
+    bounded_limits.state_edge_visits = 0;
+    let bounded = run(bounded_limits, &Cancel::new());
+    assert!(
+        matches!(bounded, Err(ProbabilityDocumentError::Stopped(_))),
+        "the bounded visit route stops without accepting evidence: {bounded:?}"
+    );
     for (offered, expected) in [
         (
             fsl_replay::ProbabilityDocumentLimits {

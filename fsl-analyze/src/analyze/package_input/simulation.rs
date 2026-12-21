@@ -269,7 +269,7 @@ fn shared_domains(
         let concrete_type = model
             .type_identity(object.concrete_type())
             .ok_or(OperationContractFact::SimulationConcreteObjectIdentity)?;
-        mapped_types.insert(concrete_type);
+        mapped_types.insert(concrete_type.checked_copy(bounds, storage)?);
         projection_types.extend([abstract_type, concrete_type]);
     }
     let mut shared = Domains::new();
@@ -280,7 +280,7 @@ fn shared_domains(
         let projection = package
             .project_refinement_row(&field.expression, region, input.refinement_world(), bounds, storage)
             .map_err(|failure| {
-                use fsl_package_read::refinement_view::RefinementRowRefusal;
+                use fsl_package::RefinementRowRefusal;
                 match failure {
                     RefinementRowRefusal::Preparation(failure) => failure
                         .stop()

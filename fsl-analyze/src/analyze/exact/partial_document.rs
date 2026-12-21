@@ -12,9 +12,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::ProbScheduler;
 use filament_checked::model::probabilistic::ReachTarget;
-use filament_exact::Cancel;
+use fsl_engine_probabilistic::exact_probabilistic::{Fail, ItemExec};
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_eval::context::EvalContext;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
     ExactProbabilityCertificate, ExactProbabilityGraphError, ExactProbabilityValue,
@@ -63,11 +62,10 @@ fn partial_lower_proof_document(
     item: &ObligationIdentity,
     certificate: &ExactProbabilityCertificate,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    exec: &mut EvalContext<'_>,
+    exec: &ItemExec<'_>,
 ) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
     // Both attempts share one execution context and storage ledger.
-    let mut cx = Cx::new(limits, cancel, exec);
+    let mut cx = Cx::new(limits, exec);
     let exhausted = match proof_base(system, claim, item, certificate, &[], &mut cx) {
         Err(
             error @ ProbabilityDocumentError::Limit {
@@ -112,7 +110,7 @@ fn partial_lower_proof_document(
     };
     let mut named = BTreeSet::new();
     for row in &certificate.values {
-        poll(cancel)?;
+        poll(exec.cancel())?;
         cx.charge(
             row.state
                 .as_bytes()
@@ -197,7 +195,20 @@ fn named_progress(
     let mut reverse = BTreeMap::<&[u8], Vec<&[u8]>>::new();
     let mut distances = BTreeMap::<&[u8], u64>::new();
     let mut pending = VecDeque::new();
-    for row in rows.iter().filter(|row| row.value > rational(0)) {
+    let zero = super::proof_document::rational(0, cx)?;
+    for row in rows {
+        let positive = match super::arithmetic::compare(cx.exec, &row.value, &zero) {
+            Ok(ordering) => ordering == std::cmp::Ordering::Greater,
+            Err(Fail::Stopped(record)) => {
+                return Err(ProbabilityDocumentError::Stopped(record))
+            }
+            Err(Fail::Kernel(_)) => {
+                return Err(ProbabilityDocumentError::Malformed)
+            }
+        };
+        if !positive {
+            continue;
+        }
         let label = row.state.as_bytes();
         let node = graph
             .states

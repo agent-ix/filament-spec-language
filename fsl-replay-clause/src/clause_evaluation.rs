@@ -536,7 +536,8 @@ mod tests {
                 }),
                 limits: SpineLimits::default(),
                 observation_limits: ObservationLimits::default(),
-                accounting: fsl_replay_spine::spine::default_accounting(1_000_000),
+                accounting: fsl_replay_base::test_support::scalar_limits(),
+                cancel: filament_exact::Cancel::new(),
             };
             let modes = BTreeMap::from([("quotient".to_owned(), CheckMode::Kernel)]);
             let report = crate::spine::clause::run_clause_with_function_modes(request, &[], &modes)

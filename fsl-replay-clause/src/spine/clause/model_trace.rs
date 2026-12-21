@@ -869,6 +869,7 @@ fn faulted_run(invariant: &'static str) -> ModelRun {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fsl_replay_base::test_support::prelude::*;
     use filament_semantic_value::catalog::CatalogCode;
 
     /// FR-255: the candidate bound is reported as `max_candidates`, raised by
@@ -879,13 +880,15 @@ mod tests {
             allocation_requested: None,
             cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
             limit: Some(ExpansionLimit::MaxCandidates),
+            kernel: None,
         };
+        let fixture = FixtureContext::new();
+        let ctx = fsl_replay_spine::route::route_ctx(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+        );
         let ClauseDisposition::Temporal(TemporalVerdict::ExpansionLimitReached(reached)) =
-            expansion_stop(
-                &stop,
-                fsl_replay_base::limits::AccountingLimits::default().0,
-                7,
-            )
+            expansion_stop(stop, 7, &ctx)
         else {
             panic!("a stop at the candidate bound is a limit");
         };
@@ -901,13 +904,15 @@ mod tests {
             allocation_requested: None,
             cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
             limit: None,
+            kernel: None,
         };
+        let fixture = FixtureContext::new();
+        let ctx = fsl_replay_spine::route::route_ctx(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+        );
         assert!(matches!(
-            expansion_stop(
-                &stop,
-                fsl_replay_base::limits::AccountingLimits::default().0,
-                7
-            ),
+            expansion_stop(stop, 7, &ctx),
             ClauseDisposition::EvaluateFault(_)
         ));
     }

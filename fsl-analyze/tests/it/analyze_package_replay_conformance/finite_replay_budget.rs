@@ -7,7 +7,9 @@ use crate::protocol_composition::order_requiring;
 use filament_exact::{Cancel, CancelCause};
 use fsl_engine_protocol::protocol_analysis::finite_replay::cancellation_probe::{
     observe,
-    Event::{self, CandidateCancelled, Evaluating, Expanding, Pending, Shortened, Shortening, Splitting},
+    Event::{
+        self, CandidateCancelled, Evaluating, Pending, Read, Shortened, Shortening, Splitting,
+    },
 };
 use fsl_replay_base::test_support::prelude::*;
 
@@ -47,15 +49,12 @@ fn run(ws: &Workspace, members: &Value, caller: &Cancel) -> Run {
     ))
 }
 
-/// Observe the producer path without initiating cancellation.
+/// Observe the complete path without reaching the cancellation-only event.
 fn measured(ws: &Workspace, members: &Value) -> (Run, Vec<Event>) {
     let caller = Cancel::new();
-    observe(
-        CandidateCancelled,
-        &caller,
-        CancelCause::Requested,
-        || run(ws, members, &caller),
-    )
+    observe(CandidateCancelled, &caller, CancelCause::Requested, || {
+        run(ws, members, &caller)
+    })
 }
 
 fn stopped(run: &Run) -> Value {
@@ -67,9 +66,20 @@ fn stopped(run: &Run) -> Value {
     item["record"]["cause"].clone()
 }
 
+fn cancelled_at(ws: &Workspace, members: &Value, expected: &[Event]) {
+    let caller = Cancel::new();
+    let target = *expected.last().expect("a cancellation target event");
+    let (run, events) = observe(target, &caller, CancelCause::Deadline, || {
+        run(ws, members, &caller)
+    });
+    assert_eq!(events, expected, "{}", run.document());
+    let cause = stopped(&run);
+    assert_eq!(cause, json!({"kind":"cancelled", "source":"deadline"}));
+}
+
 #[trace("FR-941-AC-15")]
 #[test]
-fn finite_replay_admits_the_document_before_strict_parsing() {
+fn finite_replay_bounds_document_admission_before_strict_parsing() {
     use filament_exact::{PhysicalStop, Stop, StorageClass};
     use fsl_engine_protocol::protocol_analysis::finite_replay::{SuppliedTrace, TraceReadError};
 
@@ -91,6 +101,7 @@ fn finite_replay_admits_the_document_before_strict_parsing() {
                 ..
             })))
         ));
+        cancelled_at(ws, members, &[Read]);
         let control = run(ws, members, &Cancel::new());
         assert_eq!(control.exit, 0, "{}", control.document());
         assert_eq!(label(&control.item(0)), "proved");
@@ -161,52 +172,51 @@ fn pending_then_false() -> String {
 
 #[trace("FR-941-AC-16")]
 #[test]
-fn finite_replay_reconstructs_the_shortest_violating_prefix() {
+fn finite_replay_reconstructs_a_shortened_prefix_before_refuting() {
     both_inputs(
         "replay-positions",
         &pending_then_false(),
         |ws, members, _| {
             let (funded, events) = measured(ws, members);
             assert_short_witness(&funded);
-            assert!(matches!(
-                events.as_slice(),
-                [.., Evaluating, Pending, Evaluating, Splitting, Shortening, Shortened]
-            ), "{events:?}");
+            let split = events.iter().position(|event| *event == Splitting).unwrap();
+            let shortening = events
+                .iter()
+                .position(|event| *event == Shortening)
+                .unwrap();
+            let shortened = events.iter().position(|event| *event == Shortened).unwrap();
+            assert!(split < shortening && shortening < shortened, "{events:?}");
+            for index in [split, shortening] {
+                let prefix = &events[..=index];
+                cancelled_at(ws, members, prefix);
+            }
         },
     );
 }
 
 #[trace("FR-941-AC-16")]
 #[test]
-fn finite_replay_cancellation_during_shortening_leaves_no_verdict() {
+fn finite_replay_cancellation_preserves_the_prefix_at_shortening() {
     let protocol = pending_then_false();
     both_inputs("replay-cumulative", &protocol, |ws, members, _| {
         let (control, events) = measured(ws, members);
         assert_short_witness(&control);
-        assert!(matches!(
-            events.as_slice(),
-            [.., Evaluating, Pending, Evaluating, Splitting, Shortening, Shortened]
-        ), "{events:?}");
-        let through =
-            |target| &events[..=events.iter().position(|event| *event == target).unwrap()];
-        let caller = Cancel::new();
-        let (cancelled, visited) =
-            observe(Shortening, &caller, CancelCause::Deadline, || {
-                run(ws, members, &caller)
-            });
-        assert_eq!(visited, through(Shortening));
-        assert_eq!(caller.cause(), Some(CancelCause::Deadline));
-        assert_eq!(
-            stopped(&cancelled),
-            json!({"kind":"cancelled","source":"deadline"})
-        );
+        let [.., Evaluating, Pending, Evaluating, Splitting, Shortening, Shortened] =
+            events.as_slice()
+        else {
+            panic!("expected two ordinary reads and the shortened read, got {events:?}");
+        };
+        let through_shortening = &events[..=events
+            .iter()
+            .position(|event| *event == Shortening)
+            .expect("shortened evaluation")];
+        cancelled_at(ws, members, through_shortening);
     });
 }
 
 #[trace("FR-941-AC-16")]
 #[test]
-fn finite_replay_selects_guarded_initial_roots_and_refuses_missing_roots() {
-    // The two roots capture 3 and 2. Each guard compares the captured integer.
+fn finite_replay_validates_selected_and_missing_initial_roots() {
     let protocol = order_protocol(true)
         .replace("role Buyer", "capture saved: Int[0, 3] = k.r1;\nrole Buyer")
         .replace(
@@ -261,7 +271,7 @@ fn finite_replay_selects_guarded_initial_roots_and_refuses_missing_roots() {
 
 #[trace("FR-941-AC-16")]
 #[test]
-fn finite_replay_preserves_the_candidate_cap_after_initial_invariants() {
+fn finite_replay_candidate_cap_applies_with_multiple_invariants() {
     use crate::analyze_cli_support::analyze_under;
     use fsl_foundation::Setting;
 
@@ -300,13 +310,7 @@ fn finite_replay_preserves_the_expansion_candidate_limit() {
             // Placed can send either Boolean value of Ack.ok.
             let request = json!({"format":"native-analyze/1","request":members});
             let path = ws.write("candidate.json", request.to_string().as_bytes());
-            let (limited, events) = observe(
-                CandidateCancelled,
-                &Cancel::new(),
-                CancelCause::Requested,
-                || analyze_under(&path, &[(Setting::ExpansionMaxCandidates, 1)]),
-            );
-            assert!(matches!(events.last(), Some(Expanding)), "{events:?}");
+            let limited = analyze_under(&path, &[(Setting::ExpansionMaxCandidates, 1)]);
             assert_eq!(
                 stopped(&limited),
                 json!({

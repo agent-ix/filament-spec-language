@@ -7,11 +7,11 @@
 //! `test/config-version` domain package.
 
 use super::*;
-use fsl_replay_engine::spine::check;
-use fsl_replay_spine::spine::{parse, select, ParseRequest};
 use filament_exact::Cancel;
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::SettingLimits;
+use fsl_replay_engine::spine::check;
+use fsl_replay_spine::spine::{parse, select, ParseRequest};
 use fsl_semantics::check::{CheckCause, TemporalCause};
 
 const INFINITE: &str = "filament.temporal.infinite-trace/v1";
@@ -60,7 +60,10 @@ fn produce_under(
     >,
 ) {
     let document = config_version_domain_document_with_operations(Vec::new());
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let packages =
+        fsl_model_intake::package_input([document.as_slice()], fixture.bounds(), fixture.storage())
+            .unwrap();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -81,9 +84,16 @@ fn produce_under(
     )
     .expect("S1 and S2 read the unit")
     .into_value();
-    let models = select(&parsed, &packages, limits.model, &cancel)
-        .expect("I1 admits the model")
-        .into_value();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
+    let models = select(
+        &parsed,
+        &packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("I1 admits the model")
+    .into_value();
     let checked = check(
         &parsed,
         fsl_replay_spine::spine::UnitCheckOptions::new(
@@ -91,7 +101,8 @@ fn produce_under(
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     );
     (text, checked)

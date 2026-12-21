@@ -11,7 +11,6 @@ mod family_incomplete_call_wire_tests {
     use fsl_replay_spine::spine::{
         CallIncomplete, CallOutcome, CallRefusal,
     };
-    use filament_exact::{ChargePoint, Incomplete, LimitKind};
     use filament_semantic_value::catalog::CatalogCode;
     use fsl_foundation::semantic_incomplete::SemanticIncomplete;
     use ix_trace_rs::trace;
@@ -143,7 +142,6 @@ mod family_incomplete_call_wire_tests {
         let before = refused(9, 10);
         let mut usage_only = refused(9, 10);
         usage_only.usage.trace_positions = 3;
-        usage_only.usage.evaluation_admissions = 7;
         assert!(
             fsl_replay_spine::spine::same_clause_run_disposition(&before, &usage_only, None)
                 .expect("valid public reports")
@@ -218,7 +216,7 @@ mod family_incomplete_call_wire_tests {
 
     #[test]
     #[trace("FR-090-AC-27")]
-    fn call_wire_round_trip_keeps_semantic_cause_distinct_from_meter_limit() {
+    fn call_wire_round_trip_keeps_semantic_cause_distinct_from_search_limit() {
         let cause = SemanticIncomplete {
             code: "unavailable_observation".to_owned(),
             cause: "missing-required-valuation".to_owned(),
@@ -250,28 +248,34 @@ mod family_incomplete_call_wire_tests {
 
     #[test]
     #[trace("FR-090-AC-27")]
-    fn family_incomplete_keeps_meter_incomplete_and_refusal_siblings_distinct() {
+    fn family_incomplete_keeps_search_limit_and_refusal_siblings_distinct() {
         let incomplete = CallOutcome::Incomplete(CallIncomplete {
-            record: Incomplete {
-                limit_kind: LimitKind::WorkUnits,
-                limit: 1,
-                consumed: 1,
-                next_charge: filament_exact::Integer::from(1_u64),
-                charge_point: ChargePoint::FunctionCall,
+            stop: fsl_foundation::stop_record::StopRecord {
+                cause: fsl_foundation::stop_record::StopCause::SearchLimit,
+                setting: Some("monitor.max_window_values"),
+                bound: Some(1),
+                needed: Some(fsl_foundation::stop_record::StopNeeded {
+                    amount: filament_exact::Needed::Exact(2),
+                    unit: fsl_foundation::stop_record::StopUnit::Count,
+                }),
+                location: None,
+                call_stack: Vec::new(),
+                position: None,
+                steps: None,
             },
             location: None,
         });
         let bytes = write_clause_run_result(&report(ClauseDisposition::Evaluate(incomplete)))
-            .expect("the meter-incomplete writer remains available");
+            .expect("the search-limit incomplete writer remains available");
         let NativeRunResult::Clause(record) = read_native_run_result(&bytes).unwrap() else {
             panic!("a clause result")
         };
         assert!(matches!(
             record.outcome(),
             Some(NativeRunOutcome::Incomplete {
-                limit: "work_units",
-                value: Some("1"),
-                setting: Some("accounting.work_units"),
+                limit: "monitor.max_window_values",
+                value: Some("2"),
+                setting: Some("monitor.max_window_values"),
             })
         ));
 

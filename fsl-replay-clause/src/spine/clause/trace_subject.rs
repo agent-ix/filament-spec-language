@@ -771,10 +771,16 @@ mod tests {
          }\n";
 
     fn sample(key: filament_exact::NodeKey, level: i64) -> Value {
-        filament_exact::from_admitted_slots(
+        let outcome = filament_exact::from_admitted_slots(
             key,
             vec![FieldValue::Present(Value::Integer(level.into()))].into_boxed_slice(),
-        )
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        );
+        match outcome {
+            filament_exact::Outcome::Completed(value) => value,
+            filament_exact::Outcome::Stopped(stop) => panic!("fixture sample admits: {stop:?}"),
+        }
     }
 
     fn source(bytes: &str) -> ClauseRunSource {
@@ -785,12 +791,40 @@ mod tests {
         }
     }
 
+    fn copy_type(value_type: &ValueType) -> ValueType {
+        value_type
+            .checked_copy(
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
+            .expect("the fixture value type copies within its bounds")
+    }
+
+    fn copy_values(values: &[Value]) -> Vec<Value> {
+        values
+            .iter()
+            .map(|value| {
+                value
+                    .checked_copy(
+                        fsl_replay_base::test_support::fixture_bounds(),
+                        fsl_replay_base::test_support::fixture_storage(),
+                    )
+                    .expect("the fixture value copies within its bounds")
+            })
+            .collect()
+    }
+
     fn checked_types() -> (ValueType, ValueType) {
         let parser_context = fsl_cst::ParserContext::new();
         let identity = SourceIdentity::new("agent-ix", "trace-subject-test");
         let bytes = SOURCE.as_bytes();
         let limits = fsl_replay_spine::spine::SpineLimits::default();
         let cancel = Cancel::new();
+        let bounds = fsl_replay_spine::route::test_bounds();
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            1 << 24,
+        );
         let parsed = front_end::parse_with_context(
             &front_end::ParseRequest {
                 source: &identity,
@@ -804,7 +838,7 @@ mod tests {
         .expect("source parses")
         .into_value();
         let packages = ModelPackageInput::default();
-        let models = front_end::select(&parsed, &packages, limits.model, &cancel)
+        let models = front_end::select(&parsed, &packages, limits.model, &bounds, &storage)
             .expect("no models selected")
             .into_value();
         let checked = fsl_replay_engine::spine::check(
@@ -819,7 +853,8 @@ mod tests {
                     &models,
                     &fsl_replay_spine::spine::DependencyInput::default(),
                     limits,
-                    &cancel,
+                    &bounds,
+                    &storage,
                 )
             },
         )
@@ -842,7 +877,12 @@ mod tests {
         let parser_context = fsl_cst::ParserContext::new();
         let document = serde_json::to_vec(&model_fixture::document(&[], &[]))
             .expect("model fixture serializes");
-        let packages = fsl_model_intake::package_input([document.as_slice()])
+        let bounds = fsl_replay_spine::route::test_bounds();
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            1 << 24,
+        );
+        let packages = fsl_model_intake::package_input([document.as_slice()], &bounds, &storage)
             .expect("model fixture is admitted");
         let text = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
@@ -868,7 +908,7 @@ mod tests {
         )
         .expect("model source parses")
         .into_value();
-        let models = front_end::select(&parsed, &packages, limits.model, &cancel)
+        let models = front_end::select(&parsed, &packages, limits.model, &bounds, &storage)
             .expect("model selected")
             .into_value();
         let checked = fsl_replay_engine::spine::check(
@@ -883,7 +923,8 @@ mod tests {
                     &models,
                     &fsl_replay_spine::spine::DependencyInput::default(),
                     limits,
-                    &cancel,
+                    &bounds,
+                    &storage,
                 )
             },
         )
@@ -899,7 +940,11 @@ mod tests {
             .clause()
             .over()
             .1
-            .clone();
+            .checked_copy(
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
+            .expect("the fixture subject copies within its bounds");
         (text, packages, subject)
     }
 
@@ -917,9 +962,8 @@ mod tests {
             subject,
             samples,
             limits: fsl_replay_spine::spine::SpineLimits::default(),
-            accounting: fsl_replay_spine::spine::default_accounting(
-                fsl_replay_spine::spine::DEFAULT_WORK_UNITS,
-            ),
+            accounting: fsl_replay_base::test_support::scalar_limits(),
+            cancel: Cancel::new(),
         }
     }
 
@@ -930,9 +974,9 @@ mod tests {
         let ValueType::Composite(key) = &counter else {
             unreachable!("Counter is a record")
         };
-        let samples = [0, 1, 2].map(|level| sample(key.clone(), level)).to_vec();
+        let samples = Vec::from([0, 1, 2].map(|level| sample(key.clone(), level)));
 
-        let insufficient = run_trace_subject_clause(request("A", counter.clone(), samples.clone()))
+        let insufficient = run_trace_subject_clause(request("A", copy_type(&counter), copy_values(&samples)))
             .expect("valid input reports");
         assert!(
             matches!(
@@ -955,7 +999,7 @@ mod tests {
         assert!(insufficient.counterexample.is_none());
         assert!(insufficient.decisive.is_none());
 
-        let violation = run_trace_subject_clause(request("B", counter.clone(), samples))
+        let violation = run_trace_subject_clause(request("B", copy_type(&counter), samples))
             .expect("valid input reports");
         assert!(matches!(
             violation.disposition,
@@ -969,8 +1013,8 @@ mod tests {
         assert!(decisive.aggregate.is_some());
         assert_eq!(decisive.position, Some(0));
 
-        let each_samples = [0, 1, 2].map(|level| sample(key.clone(), level)).to_vec();
-        let each = run_trace_subject_clause(request("Each", counter.clone(), each_samples.clone()))
+        let each_samples = Vec::from([0, 1, 2].map(|level| sample(key.clone(), level)));
+        let each = run_trace_subject_clause(request("Each", copy_type(&counter), copy_values(&each_samples)))
             .expect("valid on-each input reports");
         assert!(matches!(
             each.disposition,
@@ -986,8 +1030,8 @@ mod tests {
 
         let bounded = run_trace_subject_clause(request(
             "BoundedFalse",
-            counter.clone(),
-            each_samples.clone(),
+            copy_type(&counter),
+            copy_values(&each_samples),
         ))
         .expect("valid bounded aggregate input reports");
         assert!(matches!(
@@ -1005,8 +1049,8 @@ mod tests {
 
         let unknown_then_false = run_trace_subject_clause(request(
             "UnknownThenFalse",
-            counter.clone(),
-            each_samples.clone(),
+            copy_type(&counter),
+            copy_values(&each_samples),
         ))
         .expect("valid formula with insufficient then false aggregate reports");
         assert!(matches!(
@@ -1021,8 +1065,8 @@ mod tests {
 
         let composed_aggregate_false = run_trace_subject_clause(request(
             "BoundedFalse",
-            counter.clone(),
-            each_samples.clone(),
+            copy_type(&counter),
+            copy_values(&each_samples),
         ))
         .expect("valid composed formula reports");
         assert!(matches!(
@@ -1037,8 +1081,8 @@ mod tests {
 
         let composed_holds_false = run_trace_subject_clause(request(
             "ComposedHeld",
-            counter.clone(),
-            each_samples.clone(),
+            copy_type(&counter),
+            copy_values(&each_samples),
         ))
         .expect("valid composed formula reports");
         assert!(matches!(
@@ -1051,7 +1095,7 @@ mod tests {
         );
 
         let composed_or_false =
-            run_trace_subject_clause(request("ComposedOr", counter.clone(), each_samples.clone()))
+            run_trace_subject_clause(request("ComposedOr", copy_type(&counter), copy_values(&each_samples)))
                 .expect("valid composed disjunction reports");
         assert!(matches!(
             composed_or_false.disposition,
@@ -1065,8 +1109,8 @@ mod tests {
 
         let composed_nested = run_trace_subject_clause(request(
             "ComposedNested",
-            counter.clone(),
-            each_samples.clone(),
+            copy_type(&counter),
+            copy_values(&each_samples),
         ))
         .expect("valid nested formula reports");
         assert!(matches!(
@@ -1099,18 +1143,18 @@ mod tests {
         let ValueType::Composite(key) = &counter else {
             unreachable!("Counter is a record")
         };
-        let valid = [0, 1, 2].map(|level| sample(key.clone(), level)).to_vec();
+        let valid = Vec::from([0, 1, 2].map(|level| sample(key.clone(), level)));
         let ValueType::Composite(other_key) = &other else {
             unreachable!("Other is a record")
         };
         let other_samples = [0, 1, 2]
             .map(|level| sample(other_key.clone(), level))
-            .to_vec();
+            .into();
         let requests = [
-            request("A", counter.clone(), Vec::new()),
-            request("A", counter.clone(), vec![Value::Boolean(true)]),
+            request("A", copy_type(&counter), Vec::new()),
+            request("A", copy_type(&counter), vec![Value::Boolean(true)]),
             request("A", other, other_samples),
-            request("Infinite", counter.clone(), valid.clone()),
+            request("Infinite", copy_type(&counter), copy_values(&valid)),
         ];
         for request in requests {
             let name = request.name.clone();
@@ -1122,7 +1166,7 @@ mod tests {
                 report.disposition
             );
             assert_eq!(report.disposition.category().as_str(), "refusal");
-            assert_eq!(report.usage.evaluation_admissions, 0);
+            assert_eq!(report.usage.admission_consumed, Default::default());
         }
         let missing = run_trace_subject_clause(request("Absent", counter, valid))
             .expect("well-formed request reports");
@@ -1143,7 +1187,7 @@ mod tests {
         let ValueType::Composite(key) = &counter else {
             unreachable!("Counter is a record")
         };
-        let samples = [1, 2, 3].map(|level| sample(key.clone(), level)).to_vec();
+        let samples = Vec::from([1, 2, 3].map(|level| sample(key.clone(), level)));
         let report = run_trace_subject_clause(request("Plain", counter, samples))
             .expect("valid record trace reports");
         assert!(matches!(
@@ -1187,9 +1231,8 @@ mod tests {
             subject,
             samples: vec![Value::Boolean(true)],
             limits: fsl_replay_spine::spine::SpineLimits::default(),
-            accounting: fsl_replay_spine::spine::default_accounting(
-                fsl_replay_spine::spine::DEFAULT_WORK_UNITS,
-            ),
+            accounting: fsl_replay_base::test_support::scalar_limits(),
+            cancel: Cancel::new(),
         };
         let report = run_trace_subject_clause(request).expect("request reports");
         assert_eq!(
@@ -1197,7 +1240,7 @@ mod tests {
             super::super::ClauseRunStage::Admit
         );
         assert_eq!(report.disposition.category().as_str(), "refusal");
-        assert_eq!(report.usage.evaluation_admissions, 0);
+        assert_eq!(report.usage.admission_consumed, Default::default());
     }
 }
 

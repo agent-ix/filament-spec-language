@@ -1596,10 +1596,11 @@ fn package_hybrid_reproduces_undefined_evaluation_at_an_ambiguous_transition() {
                 let mut trace = point_counterexample().trace;
                 trace.jumps[0].transition = 1;
                 let fixture = FixtureContext::new();
+                let bounds = HybridReplayBounds::new(1_000_000, fixture.bounds().cancel().clone());
                 let ExactReplay::Reproduced(found) = fsl_replay::exact_replay_for(
                     request.input,
                     &trace,
-                    &HybridReplayBounds::new(1_000_000, fixture.bounds().cancel().clone()),
+                    &bounds,
                 )
                 .expect("replay runs through the second transition") else {
                     panic!("the guard divides by zero at the jump")
@@ -2000,6 +2001,10 @@ fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
         output_bytes: 0,
     });
     let stopped_replay = HybridReplayBounds::new(0, fixture.bounds().cancel().clone());
+    let stopped_bounds = HybridBounds {
+        replay: &stopped_replay,
+        check: &check,
+    };
     let (stopped, counterexample, _) = settle_hybrid_answer(
         index,
         backend.clone(),
@@ -2008,10 +2013,7 @@ fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
         HybridVerdict::Refuted(Box::new(point_counterexample())),
         None,
         fsl_route::ProviderParty::FirstParty,
-        HybridBounds {
-            replay: &stopped_replay,
-            check: &check,
-        },
+        stopped_bounds,
         &mut stopped_output,
     )
     .expect("original native visit stop remains nondecisive");
@@ -2042,10 +2044,7 @@ fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
             proof(),
             None,
             fsl_route::ProviderParty::FirstParty,
-            HybridBounds {
-                replay: &stopped_replay,
-                check: &check,
-            },
+            stopped_bounds,
             &mut foreign_output
         ),
         Err(HybridTerminalRefusal::ForeignClaim(_))
@@ -2643,11 +2642,12 @@ fn a_trace_cut_by_end_replays_to_its_bad_prefix() {
                     "end survives wire read-back"
                 );
                 let fixture = FixtureContext::new();
+                let bounds = HybridReplayBounds::new(1_000_000, fixture.bounds().cancel().clone());
                 let replay = fsl_replay::exact_replay(
                     request.input.source_graph().unwrap(),
                     request.input.claim(),
                     &counterexample.trace,
-                    &HybridReplayBounds::new(1_000_000, fixture.bounds().cancel().clone()),
+                    &bounds,
                 );
                 let bad_prefix = counterexample
                     .trace

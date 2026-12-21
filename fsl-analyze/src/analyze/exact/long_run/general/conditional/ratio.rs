@@ -6,6 +6,7 @@ use fsl_replay::{
     ProbabilityCertificateDocument, ProbabilityObjective, TimedProbabilityForm,
     TimedProbabilityObjective, TimedProbabilityRoute,
 };
+use fsl_engine_probabilistic::exact_probabilistic::item::Stopped;
 
 #[implements("FR-196-AC-15", "FR-204-AC-46", "FSpec-FR-725-AC-15")]
 #[implements("FR-204-AC-45")]
@@ -16,24 +17,32 @@ fn denominator(
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
     candidate: &mut CandidateBudget<'_>,
-    exec: &mut EvalContext<'_>,
-    cancel: &Cancel,
+    exec: &ItemExec<'_>,
 ) -> Result<ProbabilityCertificateDocument, Failure> {
     let count = part.post.states.len();
+    let mut context = exec.ctx_mut();
     candidate.reserve(
-        exec,
+        &mut context,
         count.saturating_mul(std::mem::size_of::<Option<Rational>>()),
     )?;
-    let mut terminal = vec![None; count];
-    let mut committed = filled_mask(count, false, candidate, exec)?;
+    let mut terminal = std::iter::repeat_with(|| None).take(count).collect::<Vec<_>>();
+    let mut committed = filled_mask(count, false, candidate, &mut context)?;
     let mut targets = Vec::new();
     for (at, original) in part.original.iter().copied().enumerate() {
-        candidate.poll(exec)?;
+        candidate.poll(&mut context)?;
         let active = part.source.active(state(&part.source.product, original)?);
         if active || !part.can_activate[original] {
-            terminal[at] = Some(Rational::from_integer(filament_exact::Integer::from(
-                u64::from(active),
-            )));
+            terminal[at] = Some(match if active { exec.one() } else { exec.zero() } {
+                Ok(value) => value,
+                Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
+                    return Err(Failure::Numerical(UnboundedError::Stopped(
+                        Stopped(record),
+                    )))
+                }
+                Err(crate::exact_probabilistic::Fail::Kernel(_)) => {
+                    return Err(Failure::Unavailable)
+                }
+            });
             committed[at] = true;
         }
         if active {
@@ -42,12 +51,13 @@ fn denominator(
                 .as_ref()
                 .ok_or(ProbabilityDocumentError::Malformed)?;
             candidate.reserve(
-                exec,
+                &mut context,
                 key.as_bytes().len() + std::mem::size_of::<ProbabilityProductKey>(),
             )?;
             targets.push(key.clone());
         }
     }
+    drop(context);
     // Physical long-run payoff zero is not an activation failure. This view
     // keeps every original edge and absorbs only first activation/no-reach.
     let decided = std::mem::take(&mut part.post.decided);
@@ -55,10 +65,8 @@ fn denominator(
         &part.post,
         &terminal,
         UnboundedObjective::Min,
-        crate::exact_probabilistic::ExactProbabilityControls { limits, cancel },
-        &*exec,
-        &mut candidate.retained,
-        candidate::NativeProbabilityOperations,
+        limits,
+        exec,
     );
     let solved = match solved {
         Ok(solved) => solved,
@@ -73,12 +81,12 @@ fn denominator(
         &committed,
         |state| part.can_activate[part.original[state.index()]],
         candidate,
-        exec,
+        &mut exec.ctx_mut(),
     );
     part.post.decided = decided;
     let ranks = ranks?;
     candidate.reserve(
-        exec,
+        &mut exec.ctx_mut(),
         count.saturating_mul(
             std::mem::size_of::<ExactProbabilityValue>()
                 + std::mem::size_of::<(ProbabilityProductKey, u64)>(),
@@ -87,13 +95,13 @@ fn denominator(
     let mut values = Vec::with_capacity(count);
     let mut ranking = Vec::with_capacity(count);
     for at in part.post.ids() {
-        candidate.poll(exec)?;
+        candidate.poll(&mut exec.ctx_mut())?;
         let ExtRational::Finite(value) = &solved.values[at.index()] else {
             return Err(ProbabilityDocumentError::Malformed.into());
         };
         let row = document::value_row(&part.post, at, value, candidate, exec)?;
         candidate.reserve(
-            exec,
+            &mut exec.ctx_mut(),
             row.state.as_bytes().len() + std::mem::size_of::<(ProbabilityProductKey, u64)>(),
         )?;
         ranking.push((
@@ -106,9 +114,9 @@ fn denominator(
         ));
         values.push(row);
     }
-    sort(&mut targets, |key| key, cancel)?;
-    sort(&mut values, |row| &row.state, cancel)?;
-    sort(&mut ranking, |(key, _)| key, cancel)?;
+    sort(&mut targets, |key| key, exec.cancel())?;
+    sort(&mut values, |row| &row.state, exec.cancel())?;
+    sort(&mut ranking, |(key, _)| key, exec.cancel())?;
     Ok(ProbabilityCertificateDocument {
         cyclic_dtmc: true,
         identity,
@@ -145,9 +153,8 @@ pub(super) fn prepare(
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
     document_limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
     candidate: &mut CandidateBudget<'_>,
-    exec: &mut EvalContext<'_>,
+    exec: &ItemExec<'_>,
     accounting: &mut accounting::Capture,
 ) -> Result<(Vec<ConditionalPart>, GeneralLongRunDocument), Failure> {
     let identity = crate::engine_kernel::claim_identity::claim_identity(claim)
@@ -175,18 +182,17 @@ pub(super) fn prepare(
             document_limits,
             candidate,
             exec,
-            cancel,
             objective,
             accounting,
         )?;
-        let active = phase_mask(&source, candidate, exec)?;
-        let can_activate = predecessors(&source.product, active, candidate, exec)?;
+        let active = phase_mask(&source, candidate, &mut exec.ctx_mut())?;
+        let can_activate = predecessors(&source.product, active, candidate, &mut exec.ctx_mut())?;
         if source.residual_choice {
             return Err(Failure::Unavailable);
         }
-        let all = filled_mask(source.product.states.len(), true, candidate, exec)?;
-        let (post, original, mapped) = project(&source.product, &all, candidate, exec)?;
-        candidate.reserve(exec, std::mem::size_of::<ConditionalPart>())?;
+        let all = filled_mask(source.product.states.len(), true, candidate, &mut exec.ctx_mut())?;
+        let (post, original, mapped) = project(&source.product, &all, candidate, &mut exec.ctx_mut())?;
+        candidate.reserve(&mut exec.ctx_mut(), std::mem::size_of::<ConditionalPart>())?;
         let mut part = ConditionalPart {
             source,
             reference,
@@ -207,7 +213,6 @@ pub(super) fn prepare(
             limits,
             candidate,
             exec,
-            cancel,
         )?;
         for (_, _, root) in &part.source.product.initial {
             let original = part.mapped[root.index()].ok_or(ProbabilityDocumentError::Malformed)?;
@@ -233,25 +238,22 @@ pub(super) fn prepare(
             };
             let operation =
                 filament_exact::RationalArithmetic::Divide(numerator, &probability.value);
-            let bits = filament_exact::rational_arithmetic_bits(operation)
-                .to_u64()
-                .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
-            candidate.reserve(
-                exec,
-                usize::try_from(bits.div_ceil(8))
-                    .map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?,
-            )?;
             let quotient = match filament_exact::evaluate_rational_arithmetic(
                 operation,
                 None,
                 exec.bounds(),
-                exec.builder(),
+                exec.storage(),
             ) {
                 filament_exact::Outcome::Completed(value) => value,
                 filament_exact::Outcome::Stopped(stop) => {
-                    return Err(crate::analyze::exact::model_graph::kernel_stop(
-                        exec, cancel, stop,
-                    )
+                    return Err(match exec.fail(stop) {
+                        crate::exact_probabilistic::Fail::Stopped(record) => {
+                            ProbabilityDocumentError::Stopped(record)
+                        }
+                        crate::exact_probabilistic::Fail::Kernel(_) => {
+                            ProbabilityDocumentError::Malformed
+                        }
+                    }
                     .into());
                 }
             };
@@ -259,7 +261,7 @@ pub(super) fn prepare(
                 return Err(UnboundedError::MaxRationalBits.into());
             }
             candidate.reserve(
-                exec,
+                &mut exec.ctx_mut(),
                 std::mem::size_of::<(ProbStateId, Rational)>()
                     + crate::analyze::exact::candidate::rational_bytes(&quotient),
             )?;
@@ -278,8 +280,8 @@ pub(super) fn prepare(
         system,
         claim,
         document_limits,
-        cancel,
-        &*exec,
+        exec.cancel(),
+        &*exec.ctx(),
         &mut candidate.retained,
     )?;
     let subject = || document::Subject {
@@ -305,7 +307,7 @@ pub(super) fn prepare(
                     .as_ref()
                     .ok_or(ProbabilityDocumentError::Malformed)?;
                 candidate.reserve(
-                    exec,
+                    &mut exec.ctx_mut(),
                     key.as_bytes().len() + std::mem::size_of::<ProbabilityProductKey>(),
                 )?;
                 outer.certificate.predicate_states.push(key.clone());
@@ -321,13 +323,13 @@ pub(super) fn prepare(
             )?);
         }
     }
-    sort(&mut outer.certificate.predicate_states, |key| key, cancel)?;
-    sort(&mut outer.certificate.values, |row| &row.state, cancel)?;
+    sort(&mut outer.certificate.predicate_states, |key| key, exec.cancel())?;
+    sort(&mut outer.certificate.values, |row| &row.state, exec.cancel())?;
     if parts.iter().all(|part| part.roots.is_empty()) {
         outer.conditional = Some(ProbabilityConditional::Vacuous);
         return Ok((parts, outer));
     }
-    let mut borrowed = scalar_buffer(parts.len(), candidate, exec)?;
+    let mut borrowed = scalar_buffer(parts.len(), candidate, &mut exec.ctx_mut())?;
     for part in &parts {
         borrowed.push((
             &part.post,
@@ -350,24 +352,24 @@ pub(super) fn prepare(
                 )?,
                 choice,
                 candidate,
-                exec,
+                &mut exec.ctx_mut(),
             )
         },
     )?;
     let mut denominator = denominator_document.ok_or(ProbabilityDocumentError::Malformed)?;
-    sort(&mut denominator.targets, |key| key, cancel)?;
-    sort(&mut denominator.values, |row| &row.state, cancel)?;
-    sort(&mut denominator.ranking, |(key, _)| key, cancel)?;
+    sort(&mut denominator.targets, |key| key, exec.cancel())?;
+    sort(&mut denominator.values, |row| &row.state, exec.cancel())?;
+    sort(&mut denominator.ranking, |(key, _)| key, exec.cancel())?;
     outer.conditional = Some(ProbabilityConditional::Ratio {
         numerator: write_general_long_run_probability_certificate(
             &numerator,
             document_limits,
-            cancel,
+            exec.cancel(),
         )?,
         denominator: fsl_replay::write_general_activation_probability_certificate(
             &denominator,
             document_limits,
-            cancel,
+            exec.cancel(),
         )?,
     });
     Ok((parts, outer))
