@@ -8,14 +8,14 @@ use fsl_eval::simulation::ExpansionLimit;
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
-use fsl_replay_base::exact_probabilistic::ExactProbBuildIssue;
 use crate::TerminalRecord;
+use fsl_eval::simulation::model::RegionCause;
 use fsl_foundation::exec::Exec;
 use fsl_foundation::{BackendId, RequestIndex};
-use fsl_eval::simulation::model::RegionCause;
-use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_replay_base::exact_probabilistic::ExactProbBuildIssue;
 use fsl_replay_base::proof_result::{InconclusiveCause, TerminalValue, UnavailabilityCause};
 use fsl_replay_base::result::terminal_data::IncompleteCause;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::statistical::settle::vocabulary::SubjectLimits;
 
 /// One exact-product build issue retained for replay-side settlement.
@@ -188,9 +188,7 @@ pub fn settle_exact_prob_build_issue(
         ExactProbBuildIssue::Predicate(outcome) => {
             predicate(outcome, failed, exec).map_err(ExactProbBuildIssue::Predicate)?
         }
-        ExactProbBuildIssue::PredicateShared(outcome) => {
-            predicate_shared(outcome, failed, exec)?
-        }
+        ExactProbBuildIssue::PredicateShared(outcome) => predicate_shared(outcome, failed, exec)?,
         ExactProbBuildIssue::BrokenInvariant => failed(BROKEN),
         ExactProbBuildIssue::Failed(diagnostic) => failed(diagnostic),
         // The missing required region MDP is incomplete, not a digital value
@@ -249,7 +247,10 @@ fn predicate_shared(
         ClauseOutcome::KernelStopped(stop) => kernel_stopped(exec, stop.clone())
             .map_err(|_| ExactProbBuildIssue::PredicateShared(outcome))?,
         ClauseOutcome::FamilyIncomplete(_) => {
-            let cause = fsl_replay_base::result::terminal_data::RetainedClauseSemanticIncomplete::new(outcome)
+            let cause =
+                fsl_replay_base::result::terminal_data::RetainedClauseSemanticIncomplete::new(
+                    outcome,
+                )
                 .map_err(ExactProbBuildIssue::PredicateShared)?;
             ExactProbBuildRecord {
                 value: TerminalValue::Incomplete(

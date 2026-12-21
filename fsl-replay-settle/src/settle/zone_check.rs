@@ -1372,11 +1372,9 @@ mod tests {
     #[trace("FR-235-AC-2", "FR-289-AC-3")]
     fn nonportable_allocation_stop_remains_a_typed_native_refusal() {
         let context = eval(1024);
-        let original = filament_exact::Stop::Physical(
-            filament_exact::PhysicalStop::Allocation {
-                requested_bytes: 73,
-            },
-        );
+        let original = filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes: 73,
+        });
         let result = stop_record(&context, original.clone());
         let Err(ZoneSettleRefusal::Check(ZoneCheckRefusal::NativeConstruction(stop))) = result
         else {

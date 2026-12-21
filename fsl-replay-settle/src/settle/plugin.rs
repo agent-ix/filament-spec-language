@@ -82,8 +82,10 @@ pub(crate) fn record_plugin_replay(
         Ok(ReplayResult::ModelGraph(_)) => (TerminalValue::Failed, None),
         Ok(ReplayResult::ProtocolAnalysis(_)) => (TerminalValue::Failed, None),
         Ok(ReplayResult::Hybrid(_)) => (TerminalValue::Failed, None),
-        Err(refusal) if stop_bearing(&refusal) => return Err(refusal),
-        Err(refusal) => (TerminalValue::from(&refusal), None),
+        Err(refusal) => match stop_bearing(refusal) {
+            Err(stop) => return Err(stop),
+            Ok(refusal) => (TerminalValue::from(&refusal), None),
+        },
     };
     if matches!(value, TerminalValue::Refuted) {
         return Ok(refuted_record(request_index, plugin, evidence));
@@ -96,110 +98,72 @@ pub(crate) fn record_plugin_replay(
     ))
 }
 
-fn stop_bearing(refusal: &ReplayRefusal) -> bool {
+fn stop_bearing(refusal: ReplayRefusal) -> Result<ReplayRefusal, ReplayRefusal> {
     use fsl_replay_engine::execute::ReplayRefusal as R;
     match refusal {
-        R::Stopped(_)
+        original @ (R::Stopped(_)
         | R::ValueMaterialization(_)
         | R::CertificateRetention { .. }
-        | R::Admission(fsl_semantics::model::observation::AdmissionFailure::Stopped(_))
+        | R::Admission(fsl_semantics::model::observation::AdmissionFailure::Stopped(
+            _,
+        ))
         | R::RuntimeValuePathComparison(
             fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure::Stopped(_),
-        ) => true,
-        R::NativeExpansion(stop) => stop.kernel.is_some() || stop.limit.is_some(),
-        R::NativeProtocolKey(original) => matches!(
-            original.as_ref(),
-            fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal::Stopped { .. }
-                | fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal::RecordedStop(_)
-                | fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal::Key(
-                    fsl_eval::simulation::model::ModelKeyError::Stopped(_)
-                )
-        ),
-        R::NativeClause(original) => matches!(
-            original.as_ref(),
-            fsl_eval::simulation::model::PendingClauseForm::Read(
-                fsl_package_read::BareClauseRefusal::Stopped(_)
-            ) | fsl_eval::simulation::model::PendingClauseForm::Read(
-                fsl_package_read::BareClauseRefusal::Selection(
-                    fsl_package_read::BareSelectionFailure::Slot(
-                        fsl_package_read::SlotSelectionFailure::Stopped(_)
+        )) => Err(original),
+        original @ R::NativeExpansion(ref stop)
+            if stop.kernel.is_some() || stop.limit.is_some() =>
+        {
+            Err(original)
+        }
+        R::NativeProtocolKey(original) => {
+            use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal as P;
+            match *original {
+                P::Stopped { stop, .. } => Err(R::ValueMaterialization(stop)),
+                original @ P::RecordedStop(_) => Err(R::NativeProtocolKey(Box::new(original))),
+                P::Key(fsl_eval::simulation::model::ModelKeyError::Stopped(stop)) => {
+                    Err(R::ValueMaterialization(stop))
+                }
+                P::Expansion(fsl_eval::simulation::model::ModelKeyExpansionError::Key(
+                    fsl_eval::simulation::model::ModelKeyError::Stopped(stop),
+                )) => Err(R::ValueMaterialization(stop)),
+                original @ P::Expansion(
+                    fsl_eval::simulation::model::ModelKeyExpansionError::Expansion(ref stop),
+                ) if stop.kernel.is_some() || stop.limit.is_some() => {
+                    Err(R::NativeProtocolKey(Box::new(original)))
+                }
+                original => Ok(R::NativeProtocolKey(Box::new(original))),
+            }
+        }
+        R::NativeClause(original) => match original.into_stop() {
+            Ok(stop) => Err(R::ValueMaterialization(stop)),
+            Err(original) => Ok(R::NativeClause(Box::new(original))),
+        },
+        R::NativeClausePreparation(original) => match original.into_stop() {
+            Ok(stop) => Err(R::ValueMaterialization(stop)),
+            Err(original) => Ok(R::NativeClausePreparation(Box::new(original))),
+        },
+        original @ R::InitialMapping(ref mapping)
+            if matches!(
+                &mapping.cause,
+                fsl_replay_base::proof_result::refinement_values::EvalFailure::Evaluation(outcome)
+                    if matches!(
+                        outcome.as_ref(),
+                        fsl_eval::simulation::model::ClauseOutcome::KernelStopped(_)
                     )
-                )
-            ) | fsl_eval::simulation::model::PendingClauseForm::Build(
-                fsl_semantics::source::PackageClauseRefusal::Stopped(_)
-            ) | fsl_eval::simulation::model::PendingClauseForm::Build(
-                fsl_semantics::source::PackageClauseRefusal::Domains(
-                    fsl_semantics::family::ClassifyFailure::Stopped(_)
-                )
-            )
-        ),
-        R::NativeClausePreparation(original) => matches!(
-            original.as_ref(),
-            fsl_eval::simulation::model::PendingPackageForm::Preparation(preparation)
-                if matches!(
-                    preparation.as_ref(),
-                    fsl_package_read::input_preparation::InputPreparationFailure::Stop(_)
-                        | fsl_package_read::input_preparation::InputPreparationFailure::Graph(
-                            fsl_package_base::wire_id::NativeWireGraphError::Funding(_)
-                        )
-                        | fsl_package_read::input_preparation::InputPreparationFailure::Codec(
-                            fsl_package_base::wire_id::WireGraphPreparationError::Stopped(_)
-                        )
-                        | fsl_package_read::input_preparation::InputPreparationFailure::Graph(
-                            fsl_package_base::wire_id::NativeWireGraphError::Preparation(
-                                fsl_package_base::wire_id::WireGraphPreparationError::Stopped(_)
-                            )
-                        )
-                )
-        ) || matches!(
-            original.as_ref(),
-            fsl_eval::simulation::model::PendingPackageForm::Model(
-                fsl_semantics::model::observation::AdmissionFailure::Stopped(_)
-            ) | fsl_eval::simulation::model::PendingPackageForm::SourceModel(
-                fsl_package_read::source_model_read::SourceModelFault::Stopped(_)
-            ) | fsl_eval::simulation::model::PendingPackageForm::World(
-                fsl_package_read::BareSelectionFailure::Slot(
-                    fsl_package_read::SlotSelectionFailure::Stopped(_)
-                )
-            ) | fsl_eval::simulation::model::PendingPackageForm::ProbabilisticNodes(
-                fsl_package_read::probabilistic_read::ProbabilisticReadFault::Stopped(_)
-            ) | fsl_eval::simulation::model::PendingPackageForm::Probabilistic(
-                fsl_semantics::source::PackageProbabilisticRefusal::Stopped(_)
-            )
-        ) || matches!(
-            original.as_ref(),
-            fsl_eval::simulation::model::PendingPackageForm::Task(task)
-                if matches!(
-                    task.as_ref(),
-                    fsl_package_read::TaskInputRefusal::Preparation(_)
-                        | fsl_package_read::TaskInputRefusal::Graph(
-                            fsl_package_base::wire_id::NativeWireGraphError::Funding(_)
-                        )
-                        | fsl_package_read::TaskInputRefusal::Codec(
-                            fsl_package_base::wire_id::WireGraphPreparationError::Stopped(_)
-                        )
-                        | fsl_package_read::TaskInputRefusal::Graph(
-                            fsl_package_base::wire_id::NativeWireGraphError::Preparation(
-                                fsl_package_base::wire_id::WireGraphPreparationError::Stopped(_)
-                            )
-                        )
-                )
-        ),
-        R::InitialMapping(original) => matches!(
-            &original.cause,
-            fsl_replay_base::proof_result::refinement_values::EvalFailure::Evaluation(outcome)
-                if matches!(
-                    outcome.as_ref(),
-                    fsl_eval::simulation::model::ClauseOutcome::KernelStopped(_)
-                )
-        ),
-        R::ObservedTemporalRefusal(fsl_eval::temporal::TemporalRefusal::NativeConstruction(
-            outcome,
-        )) => matches!(
+            ) =>
+        {
+            Err(original)
+        }
+        original @ R::ObservedTemporalRefusal(
+            fsl_eval::temporal::TemporalRefusal::NativeConstruction(ref outcome),
+        ) if matches!(
             outcome.as_ref(),
             fsl_eval::simulation::model::ClauseOutcome::KernelStopped(_)
-        ),
-        _ => false,
+        ) =>
+        {
+            Err(original)
+        }
+        other => Ok(other),
     }
 }
 

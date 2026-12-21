@@ -1111,7 +1111,13 @@ impl NativeProtocolPrefixScope<'_> {
         result
     }
     fn original_stop(&self) -> Result<(), NativeProtocolPrefixRefusal> {
-        self.remember(self.original.0.bounds().poll().map_err(|stop| self.stop(stop)))
+        self.remember(
+            self.original
+                .0
+                .bounds()
+                .poll()
+                .map_err(|stop| self.stop(stop)),
+        )
     }
     fn poll(&self) -> Result<(), NativeProtocolPrefixRefusal> {
         if let Some(error) = self.refused.borrow().as_ref() {

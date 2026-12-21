@@ -84,7 +84,9 @@ pub(super) fn timed_subject_in_package<'s, 'a>(
 
 fn timed_subject_refusal(refusal: TimedSubjectRefusal, ctx: &EvalContext<'_>) -> ReplayRefusal {
     let refusal = match refusal {
-        TimedSubjectRefusal::Cancelled(cause) => return stop_refusal(ctx, Stop::Cancelled { cause }),
+        TimedSubjectRefusal::Cancelled(cause) => {
+            return stop_refusal(ctx, Stop::Cancelled { cause })
+        }
         TimedSubjectRefusal::NotSimulated(NotSimulated::Stopped(stop)) => {
             return stop_refusal(ctx, stop);
         }

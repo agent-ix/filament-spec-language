@@ -37,9 +37,7 @@ pub(super) use vocabulary::Row;
 use fsl_eval::context::EvalContext;
 
 use crate::settling::attach_warnings;
-use crate::settling::{
-    record_provenance, settled_record, RetainedProvenance, SettledEvidence,
-};
+use crate::settling::{record_provenance, settled_record, RetainedProvenance, SettledEvidence};
 use crate::TerminalRecord;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::protocol::{
@@ -52,15 +50,14 @@ use fsl_replay_base::model_check::outcome::{
     MemoryCause, ModelCheckOutcome, ReductionCause, RunStats,
 };
 use fsl_replay_base::proof_result::proof_certificate::ProofCertificate;
-use fsl_replay_base::proof_result::{
-    Certification, InconclusiveCause, InstanceBound, MemoryBound, MemoryBoundMember, ProofBasis,
-    SettlementBasis, SharedCertificateLocus, StaleIdentity, StatedInstanceBound,
-    StatedMemoryBound, TerminalRecordRefusal, TerminalValue, UnavailabilityCause,
-    WeakAccessFailure,
-};
-use fsl_replay_base::result::terminal_data::IncompleteCause;
 #[cfg(test)]
 use fsl_replay_base::proof_result::RecordWarning;
+use fsl_replay_base::proof_result::{
+    Certification, InconclusiveCause, InstanceBound, MemoryBound, MemoryBoundMember, ProofBasis,
+    SettlementBasis, SharedCertificateLocus, StaleIdentity, StatedInstanceBound, StatedMemoryBound,
+    TerminalRecordRefusal, TerminalValue, UnavailabilityCause, WeakAccessFailure,
+};
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use fsl_replay_certificate_check::certificate::closure::{
     check_closure, check_components, check_components_over_stutter_closure, check_protocol_closure,
@@ -1238,9 +1235,7 @@ impl SmtProofSettlement {
     /// Consume the settlement into its terminal result and retained proof evidence.
     #[implements("FR-290-AC-16", "FR-290-AC-17")]
     #[must_use]
-    pub fn into_parts(
-        self,
-    ) -> SmtProofParts {
+    pub fn into_parts(self) -> SmtProofParts {
         (
             self.value,
             self.checker,
@@ -1691,7 +1686,9 @@ fn settle_protocol_check_product(
     )?;
     store_model_record_cancellation(
         &mut product.record,
-        Some(fsl_foundation::budget::VerdictCancellation::capture(ctx.bounds().cancel())),
+        Some(fsl_foundation::budget::VerdictCancellation::capture(
+            ctx.bounds().cancel(),
+        )),
     );
     let bound = match SubjectMemory::of(
         &certificate.subject.memory,
@@ -1985,7 +1982,8 @@ fn settle_with_source<T: SubjectTransition>(
             ModelCheckOutcome::Violated {
                 counterexample: payload,
                 ..
-            } => match replay(payload, output_owner, ctx).map(ModelTraceReplayResult::into_observations)
+            } => match replay(payload, output_owner, ctx)
+                .map(ModelTraceReplayResult::into_observations)
             {
                 Ok((observation, replayed_hints, _)) => {
                     if matches!(observation, ModelTraceObservation::Reproduced { .. }) {
@@ -2236,7 +2234,10 @@ pub(super) fn settlement_stop(
 
 /// The row of a kernel stop raised under `ctx`: `incomplete` with its
 /// carried cause, or `failed` for a semantic stop, which is no route stop.
-pub(super) fn stop_row(ctx: &fsl_eval::context::EvalContext<'_>, stop: filament_exact::Stop) -> Row {
+pub(super) fn stop_row(
+    ctx: &fsl_eval::context::EvalContext<'_>,
+    stop: filament_exact::Stop,
+) -> Row {
     match crate::settling::ctx_stop_cause(ctx, stop) {
         Some(cause) => row_incomplete(cause, None),
         None => row_failed(),
@@ -2456,6 +2457,11 @@ pub(super) fn row_of_check(
             }
         },
         Err(ClosureRefusal::KeyConstruction(ModelKeyError::Stopped(stop))) => {
+            return Err(settlement_stop(ctx, stop));
+        }
+        Err(ClosureRefusal::Item(fsl_replay_base::model_check::item::ItemRefusal::Stopped(
+            stop,
+        ))) => {
             return Err(settlement_stop(ctx, stop));
         }
         Err(ClosureRefusal::NativeClause(original)) => {
@@ -2732,7 +2738,9 @@ mod family_incomplete_settlement_tests {
     fn smt_check_preserves_the_original_native_stop() {
         use super::{row_of_smt_check, ProofBasis, SmtProofCheck};
 
-        let stop = Stop::Physical(PhysicalStop::Allocation { requested_bytes: 64 });
+        let stop = Stop::Physical(PhysicalStop::Allocation {
+            requested_bytes: 64,
+        });
         let result = row_of_smt_check(
             Ok(SmtProofCheck::Kernel(stop.clone())),
             ProofBasis::BoundedComplete { depth: 3 },
@@ -2881,7 +2889,9 @@ mod shared_stop_outcome_tests {
     fn shared_stop_outcome_updates_stats_and_forwards_original_cause_handle() {
         let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let cause = fsl_replay_base::proof_result::RetainedOutput::admit(
-            IncompleteCause::Cancelled { source: CancelCause::Requested },
+            IncompleteCause::Cancelled {
+                source: CancelCause::Requested,
+            },
             fixture.bounds(),
             fixture.storage(),
         )
@@ -2963,18 +2973,22 @@ mod retained_terminal_tests {
     fn dynamically_retained_cause() -> IncompleteCause {
         let fixture = fsl_replay_base::test_support::FixtureContext::new();
         IncompleteCause::PrecisionBudget {
-            lower: Box::new(ExactRational::new(
-                fsl_replay_base::test_support::fixture_rational(0_i64, 1_i64),
-                fixture.bounds(),
-                fixture.storage(),
-            )
-            .expect("fixture rational is admissible")),
-            upper: Box::new(ExactRational::new(
-                fsl_replay_base::test_support::fixture_rational(1_i64, 1_i64),
-                fixture.bounds(),
-                fixture.storage(),
-            )
-            .expect("fixture rational is admissible")),
+            lower: Box::new(
+                ExactRational::new(
+                    fsl_replay_base::test_support::fixture_rational(0_i64, 1_i64),
+                    fixture.bounds(),
+                    fixture.storage(),
+                )
+                .expect("fixture rational is admissible"),
+            ),
+            upper: Box::new(
+                ExactRational::new(
+                    fsl_replay_base::test_support::fixture_rational(1_i64, 1_i64),
+                    fixture.bounds(),
+                    fixture.storage(),
+                )
+                .expect("fixture rational is admissible"),
+            ),
         }
     }
 

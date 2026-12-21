@@ -105,7 +105,8 @@ impl RetainedRefinementTraceSettlement {
         storage: &filament_exact::StorageBudget,
     ) -> Result<Self, (RefinementTraceSettlement, filament_exact::Stop)> {
         if matches!(&original, RefinementTraceSettlement::Inconclusive(_)) {
-            let source = fsl_replay_base::proof_result::RetainedOutput::admit(original, bounds, storage)?;
+            let source =
+                fsl_replay_base::proof_result::RetainedOutput::admit(original, bounds, storage)?;
             Ok(Self {
                 storage: RetainedRefinementTraceStorage::Shared(source),
                 fairness: Vec::new(),
@@ -336,7 +337,10 @@ pub fn settle_refinement_with_assumption_replay(
 fn reserve_transfer_context(
     request: &SimulationCertificateRequest<'_>,
     ctx: &fsl_eval::context::EvalContext<'_>,
-) -> Result<Option<filament_exact::StorageLease>, fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError> {
+) -> Result<
+    Option<filament_exact::StorageLease>,
+    fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError,
+> {
     use fsl_replay_base::certificate::subject::vocabulary::SubjectPackage;
     let SubjectPackage::Source { package, .. } = request.concrete.package else {
         return Ok(None);
