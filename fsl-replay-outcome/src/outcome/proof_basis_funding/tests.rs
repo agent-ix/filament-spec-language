@@ -133,7 +133,9 @@ fn basis_projection_exact_and_one_byte_short_preserve_original_and_same_wire() {
     let source = dynamic_basis();
     let identity = entries_pointer(&source);
     let measured = storage(1_000_000);
-    let seed = measured.reserve(7).unwrap();
+    let seed = measured
+        .reserve(7)
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
     let projected = project(&source, &WireLimits::new(fixture_bounds(), &measured))
         .unwrap_or_else(|stop| std::panic::panic_any(stop));
     let retained = measured.live();
@@ -146,7 +148,9 @@ fn basis_projection_exact_and_one_byte_short_preserve_original_and_same_wire() {
     while lower < upper {
         let bound = lower + (upper - lower) / 2;
         let trial = storage(bound);
-        let _seed = trial.reserve(seed.bytes()).unwrap();
+        let _seed = trial
+            .reserve(seed.bytes())
+            .unwrap_or_else(|stop| std::panic::panic_any(stop));
         match project(&source, &WireLimits::new(fixture_bounds(), &trial)) {
             Ok(_) => upper = bound,
             Err(error) => {
@@ -157,14 +161,18 @@ fn basis_projection_exact_and_one_byte_short_preserve_original_and_same_wire() {
         }
     }
     let exact = storage(lower);
-    let _exact_seed = exact.reserve(seed.bytes()).unwrap();
+    let _exact_seed = exact
+        .reserve(seed.bytes())
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
     let exact_copy = project(&source, &WireLimits::new(fixture_bounds(), &exact))
         .unwrap_or_else(|stop| std::panic::panic_any(stop));
     assert_eq!(exact.live(), retained);
     assert_eq!(serde_json::to_value(exact_copy).unwrap(), expected);
 
     let short = storage(lower - 1);
-    let _short_seed = short.reserve(seed.bytes()).unwrap();
+    let _short_seed = short
+        .reserve(seed.bytes())
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
     assert!(matches!(
         project(&source, &WireLimits::new(fixture_bounds(), &short)),
         Err(error) if storage_denial(&error, short.bound())
