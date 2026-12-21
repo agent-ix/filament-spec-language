@@ -5764,7 +5764,6 @@ fn with_settlement<'a, R>(
         (Err(crate::provider::NotAdmitted::Stopped(stop)), _) => {
             return Err(stopped(&exec, stop));
         }
-        (Err(crate::provider::NotAdmitted::Other(_)), _) => return Err(AnalyzeDocumentError::Fault),
         read => read,
     };
     // Reduction admission and later settlement share the original prepared
