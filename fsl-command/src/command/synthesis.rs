@@ -1309,8 +1309,8 @@ pub(super) fn run_bytes(
     if checked.plan().is_some() {
         let wire = fsl_package_base::wire_id::WireGraph::read_package_bytes_bounded(
             compiled.emitted.package().bytes(),
-            ctx.bounds(),
-            ctx.builder(),
+            request_context.bounds(),
+            request_context.builder(),
         )
         .map_err(|failure| match failure {
             fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
@@ -2008,10 +2008,7 @@ mod tests {
         let fault = filament_semantic_value::catalog::InternalFault::new("S3", "synthesis-fixture");
         let expected = format!("checked synthesis expression fault: {fault:?}");
         let shown = super::ExpressionFault(fault).to_string();
-        assert_eq!(
-            shown,
-            expected
-        );
+        assert_eq!(shown, expected);
     }
 
     fn digit_domain() -> IntegerInterval {
@@ -2506,10 +2503,7 @@ mod tests {
             ]
         );
         assert_eq!(outcome["format"], "filament.synthesis-outcome/v1");
-        assert_eq!(
-            outcome["explored"],
-            serde_json::json!({"visited": 8})
-        );
+        assert_eq!(outcome["explored"], serde_json::json!({"visited": 8}));
         assert_eq!(
             outcome["limits"],
             serde_json::json!({"synthesis.max_candidates": 10_000_000})
