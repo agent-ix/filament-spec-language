@@ -169,7 +169,26 @@ fn compile_with_mode(
     spine::CheckedUnit,
     fsl_semantics::model::intake::ModelPackageInput,
 ) {
-    try_compile_with_mode(source, domain, check_mode).unwrap()
+    expect_front_end(
+        try_compile_with_mode(source, domain, check_mode),
+        "the bounded fixture compiles",
+    )
+}
+
+fn expect_front_end<T>(
+    result: Result<T, spine::FrontEndFailure>,
+    context: &str,
+) -> T {
+    match result {
+        Ok(value) => value,
+        Err(fsl_foundation::diagnostic::StageFailure::Stopped(stop)) => {
+            std::panic::panic_any(stop)
+        }
+        Err(fsl_foundation::diagnostic::StageFailure::Cancelled(cause)) => {
+            std::panic::panic_any(cause)
+        }
+        Err(failure) => panic!("{context}: {failure:?}"),
+    }
 }
 
 pub(super) fn try_compile_source_with(
@@ -208,21 +227,25 @@ fn try_compile_with_mode(
         }
         Err(fsl_model_intake::ReadFailure::Stopped(stop)) => std::panic::panic_any(stop),
     };
-    let parsed = spine::parse_with_context(
-        &ParseRequest {
-            source: &identity,
-            path: "bounded.native",
-            bytes: source.as_bytes(),
-        },
-        limits.source,
-        &cancel,
-        &qsl3309_parser_context,
+    let parsed = expect_front_end(
+        spine::parse_with_context(
+            &ParseRequest {
+                source: &identity,
+                path: "bounded.native",
+                bytes: source.as_bytes(),
+            },
+            limits.source,
+            &cancel,
+            &qsl3309_parser_context,
+        ),
+        "the bounded fixture parses",
     )
-    .unwrap()
     .into_value();
-    let models = spine::select(&parsed, &packages, limits.model, ctx.bounds(), ctx.builder())
-        .unwrap()
-        .into_value();
+    let models = expect_front_end(
+        spine::select(&parsed, &packages, limits.model, ctx.bounds(), ctx.builder()),
+        "the bounded fixture models are admitted",
+    )
+    .into_value();
     let checked = spine::check(
         fsl_replay::spine::CheckSubject {
             parsed: &parsed,
@@ -248,7 +271,7 @@ fn try_compile_with_mode(
 pub(super) fn node_id_json(key: &filament_exact::NodeKey) -> Value {
     with_route(&Cancel::new(), |ctx| {
         fsl_foundation::node_wire::node_key_to_json(key, ctx.bounds(), ctx.builder())
-            .expect("the fixture node key fits the bounded context")
+            .unwrap_or_else(std::panic::panic_any)
     })
 }
 
@@ -807,11 +830,11 @@ fn shifted_quantile_documents_are_accepted_by_the_separate_checker() -> Result<(
         assert_eq!(doc["kind"], side);
         let numerator = match super::fixture_integer_text(endpoint.numerator()) {
             Ok(text) => text,
-            Err(stop) => panic!("fixture numerator text stopped: {stop:?}"),
+            Err(stop) => std::panic::panic_any(stop),
         };
         let denominator = match super::fixture_integer_text(endpoint.denominator()) {
             Ok(text) => text,
-            Err(stop) => panic!("fixture denominator text stopped: {stop:?}"),
+            Err(stop) => std::panic::panic_any(stop),
         };
         assert_eq!(
             doc["values"]
