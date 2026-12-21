@@ -2584,7 +2584,7 @@ fn settle_over_admitted_package<R>(
     catalog: &fsl_semantics::library::bundle::DefinitionCatalog,
     routed: &RoutedItems,
     settle: &Settle<'_>,
-    route_ctx: &fsl_eval::context::EvalContext<'_>,
+    route_ctx: &mut fsl_eval::context::EvalContext<'_>,
     visit: &mut Option<impl FnOnce(AdmittedAnalyze<'_, RunCause>) -> R>,
 ) -> AdmittedAttempt<R> {
     over_admitted_package(
@@ -2601,7 +2601,7 @@ fn settle_over_admitted_package<R>(
             routed.limits,
             settle.cancel,
         ),
-        |run, protocol_ordinals| {
+        |run, protocol_ordinals, route_ctx| {
             let name = run.package.package().name().to_owned();
             let settled = with_admitted_package_and_checkpoint(
                 run,
@@ -2613,9 +2613,7 @@ fn settle_over_admitted_package<R>(
                     let visit = visit.take().expect("the visitor runs once");
                     visit(admitted.map_settlement(|result| {
                         let mut settled =
-                            result.map_err(|failure| {
-                                package_run_cause(failure, &name, &route_ctx)
-                            })?;
+                            result.map_err(|failure| package_run_cause(failure, &name, route_ctx))?;
                         settled
                             .bind_effect_decisions(
                                 routed.items.as_deref().unwrap_or_default(),
@@ -2635,7 +2633,7 @@ fn settle_over_admitted_package<R>(
                 Err(failure) => AdmittedAttempt::Settled(Err(package_run_cause(
                     failure,
                     &name,
-                    &route_ctx,
+                    route_ctx,
                 ))),
             }
         },
@@ -2654,11 +2652,12 @@ pub(super) fn over_admitted_package<R>(
     catalog: &fsl_semantics::library::bundle::DefinitionCatalog,
     routed: &RoutedItems,
     settle: &Settle<'_>,
-    route_ctx: &fsl_eval::context::EvalContext<'_>,
+    route_ctx: &mut fsl_eval::context::EvalContext<'_>,
     read: Option<fsl_package::AdmittedPackageRead<'_>>,
     run: impl FnOnce(
         PackageRun<'_>,
         std::collections::BTreeMap<filament_exact::NodeKey, Option<u64>>,
+        &mut fsl_eval::context::EvalContext<'_>,
     ) -> AdmittedAttempt<R>,
 ) -> AdmittedAttempt<R> {
     let Some(read) = read else {
@@ -2723,6 +2722,7 @@ pub(super) fn over_admitted_package<R>(
             source_observation: routed.source_observation.clone(),
         },
         protocol_ordinals,
+        route_ctx,
     )
 }
 
@@ -2870,7 +2870,7 @@ fn with_settled_items<'u, R>(
                 catalog,
                 routed,
                 settle,
-                &route_ctx,
+                &mut route_ctx,
                 &mut visit,
             );
             match attempt {
