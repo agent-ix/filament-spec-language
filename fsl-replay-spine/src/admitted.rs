@@ -1004,7 +1004,7 @@ fn unit_tables(graph: &SourceCheckedGraph, exec: Exec<'_>) -> Result<UnitTables,
             AdmittedDimension {
                 node: nominal.key.clone(),
                 qualified_name: qualified_name(&nominal.declaration.qualified_declaration, exec)?,
-                base,
+                base: *base,
                 terms: copied,
             },
         );
