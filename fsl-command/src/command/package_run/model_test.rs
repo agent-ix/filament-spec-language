@@ -43,7 +43,7 @@ pub(super) fn prepare(
     }
     let stage = overrides.spine_limits();
     let bounds = super::route_bounds(
-        overrides.accounting_over(fsl_replay_base::limits::default_value_limits()),
+        overrides.value_limits_over(fsl_replay_base::limits::default_value_limits()),
         cancel,
     );
     let route =
@@ -325,7 +325,6 @@ pub(super) fn execute(
                 format: fsl_replay::spine::Label::new(),
                 model_based_test: result,
             },
-            &ctx,
         )?,
         outcome: None,
         requirements: None,

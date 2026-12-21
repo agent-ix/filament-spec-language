@@ -2288,8 +2288,8 @@ impl RunError {
         match &self.cause {
             RunCause::ModelBasedPlan(error) => {
                 use filament_semantic_value::catalog::CatalogCoded;
-                let code = CatalogCoded::catalog_code(error);
-                let mut fields = CatalogCoded::catalog_fields(error).unwrap_or_default();
+                let code = CatalogCoded::catalog_code(error.as_ref());
+                let mut fields = CatalogCoded::catalog_fields(error.as_ref()).unwrap_or_default();
                 fields.insert(
                     "original".to_owned(),
                     serde_json::Value::String(format!("{error:?}")),
@@ -6956,7 +6956,19 @@ fn prepare_run_bytes_with_sources(
         tl::decode(member)?;
     }
     if let Some(member) = &request.model_based_test {
-        model_based_test::decode(member)?;
+        let bounds = fsl_replay_spine::route::route_bounds(
+            overrides::item_limits(overrides).value,
+            cancel,
+        );
+        let ctx = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits::default(),
+        );
+        model_based_test::decode(member, ctx.bounds(), ctx.builder())
+            .map_err(|error| match error {
+                model_based_test::DecodeError::Request(cause) => cause,
+                model_based_test::DecodeError::Stop(stop) => ctx_stop(&ctx, stop),
+            })?;
         overrides::refuse_request_clocks(overrides::RunRoute::ModelBasedTest, &request.clocks)?;
     }
     if request.tl_lowering.is_some() && request.model_based_test.is_some() {
@@ -7786,11 +7798,13 @@ fn execute_prepared(
         &bounds,
         filament_eval::StorageLimits::default(),
     );
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let Some(selection) = &prepared.requirements else {
         // FR-960: a call without `requirements` settles no item, and its run
         // is exactly FR-100's.
         let outcome = fsl_replay::spine::run(request()).map_err(compile_failure)?;
         let mut result = output::spine_run_result(
+            &exec,
             source,
             &prepared.call.function,
             outcome.outcome,
@@ -7813,7 +7827,6 @@ fn execute_prepared(
     };
     // FR-961 step 3 to 5: the call runs through FR-395's
     // `run_with_requirements`, and its items are settled on the same compile.
-    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let (ran, settled) = fsl_replay::run_with_requirements(request(), &exec, |checked, members| {
         settle::settle_call(
             checked,
@@ -7836,6 +7849,7 @@ fn execute_prepared(
     let backend = ran.backend();
     let (outcome, _) = ran.into_parts();
     let mut result = output::spine_run_result(
+        &exec,
         source,
         &prepared.call.function,
         outcome,

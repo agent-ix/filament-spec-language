@@ -45,14 +45,10 @@ struct PreparedValueInvariants {
 
 /// FR-255: the `items` object carries only the four named members.
 fn refuse_unknown_members(items: &serde_json::Map<String, Value>) -> Result<()> {
-    match items.keys().find(|key| {
-        ![
-            "selections",
-            "observations",
-            "observation_limits",
-        ]
-        .contains(&key.as_str())
-    }) {
+    match items
+        .keys()
+        .find(|key| !["selections", "observations", "observation_limits"].contains(&key.as_str()))
+    {
         Some(unknown) => Err(refused(unknown, "unknown items member")),
         None => Ok(()),
     }
@@ -593,11 +589,7 @@ pub(super) fn run_bytes(
                     }
                     _ => None,
                 };
-                batch_slots.push((
-                    slot,
-                    call_output.take(),
-                    clause_output_owner,
-                ));
+                batch_slots.push((slot, call_output.take(), clause_output_owner));
                 batch_selections.push(*batch_selection);
             }
         }
@@ -645,7 +637,9 @@ pub(super) fn run_bytes(
                     report.disposition.into_evaluation_fault().map_or(
                         RunCause::ItemsFault,
                         |fault| {
-                            RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(fault)))
+                            RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(
+                                fault,
+                            )))
                         },
                     )
                 } else if matches!(
@@ -684,46 +678,51 @@ pub(super) fn run_bytes(
                         None => return Err(RunCause::ItemsFault),
                     }
                 }
-                (fsl_replay::spine::ProgramBatchItemResult::Call(result), Some(call_output)) => ItemExecution::Run(Box::new(result.map_err(RunCause::SpineRun).and_then(
-                    |batch_call| {
-                        let batch_call: fsl_replay::spine::ProgramBatchCallOutcome = *batch_call;
-                        let settled = match (call_output.requirements, batch_call.requirements) {
-                            (Some(selection), Some(requirements)) => {
-                                Some(super::settle::settle_call(
-                                    batch.checked.as_ref().ok_or(RunCause::ItemsFault)?,
-                                    &requirements,
-                                    &selection,
-                                    &call_output.packages,
-                                    &call_output.extension_catalog,
-                                    *call_output.item_limits,
-                                    settle,
-                                    fsl_replay::CertificationPolicy::for_profile_selected(
-                                        call_output.certification_override,
-                                        batch
-                                            .checked
-                                            .as_ref()
-                                            .ok_or(RunCause::ItemsFault)?
-                                            .package()
-                                            .checker_record()
-                                            .assurance_profile_selected(),
-                                    ),
-                                )?)
-                            }
-                            (None, None) => None,
-                            _ => return Err(RunCause::ItemsFault),
-                        };
-                        let execution: fsl_replay::spine::CallExecution = batch_call.outcome;
-                        super::output::spine_run_result_for_source(
-                            &route_exec,
-                            &call_output.source,
-                            &call_output.function,
-                            execution.outcome,
-                            execution.backend,
-                            settled,
-                            Some(call_output.output_admission),
-                        )
-                    },
-                ))),
+                (fsl_replay::spine::ProgramBatchItemResult::Call(result), Some(call_output)) => {
+                    ItemExecution::Run(Box::new(result.map_err(RunCause::SpineRun).and_then(
+                        |batch_call| {
+                            let batch_call: fsl_replay::spine::ProgramBatchCallOutcome =
+                                *batch_call;
+                            let settled = match (call_output.requirements, batch_call.requirements)
+                            {
+                                (Some(selection), Some(requirements)) => {
+                                    Some(super::settle::settle_call(
+                                        batch.checked.as_ref().ok_or(RunCause::ItemsFault)?,
+                                        &requirements,
+                                        &selection,
+                                        &call_output.packages,
+                                        &call_output.extension_catalog,
+                                        *call_output.item_limits,
+                                        settle,
+                                        fsl_replay::CertificationPolicy::for_profile_selected(
+                                            call_output.certification_override,
+                                            batch
+                                                .checked
+                                                .as_ref()
+                                                .ok_or(RunCause::ItemsFault)?
+                                                .package()
+                                                .checker_record()
+                                                .assurance_profile_selected(),
+                                        ),
+                                    )?)
+                                }
+                                (None, None) => None,
+                                _ => return Err(RunCause::ItemsFault),
+                            };
+                            let execution: fsl_replay::spine::CallExecution = batch_call.outcome;
+                            super::output::spine_run_result_for_source(
+                                &route_exec,
+                                &call_output.source,
+                                &call_output.function,
+                                execution.outcome,
+                                execution.backend,
+                                settled,
+                                Some(call_output.output_admission),
+                                &route_ctx,
+                            )
+                        },
+                    )))
+                }
                 (fsl_replay::spine::ProgramBatchItemResult::ValueInvariants(result), None) => {
                     use fsl_replay::spine::ValueInvariantsBatchFailure::Funding;
                     let result = result.map_err(|failure| *failure);
@@ -735,9 +734,7 @@ pub(super) fn run_bytes(
                     let item = value_invariant_items(
                         result,
                         batch.package_id.as_ref(),
-                        Some(value_invariant_output_owner(
-                            overrides,
-                        )?),
+                        Some(value_invariant_output_owner(overrides)?),
                         &route_ctx,
                     );
                     ItemExecution::ValueInvariants(item)
@@ -933,9 +930,8 @@ fn prepare_value_invariants(
         compilation: fsl_replay::spine::ProgramCompilationRequest {
             source: source.source().identity().clone(),
             path: source.source().path().to_owned(),
-            value_limits: overrides.value_limits_over(
-                fsl_replay_base::limits::default_value_limits(),
-            ),
+            value_limits: overrides
+                .value_limits_over(fsl_replay_base::limits::default_value_limits()),
             bytes: source.source().text().as_bytes().to_vec(),
             package_name: super::package_name(source.source().identity()),
             packages: inputs.packages,
@@ -949,9 +945,8 @@ fn prepare_value_invariants(
             snapshot,
             invocation,
             observation_limits: inputs.observation_limits,
-            accounting: overrides.value_limits_over(
-                fsl_replay_base::limits::default_value_limits(),
-            ),
+            accounting: overrides
+                .value_limits_over(fsl_replay_base::limits::default_value_limits()),
             cancel: cancel.clone(),
         },
     })
