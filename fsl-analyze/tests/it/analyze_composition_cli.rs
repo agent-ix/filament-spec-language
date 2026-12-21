@@ -20,6 +20,7 @@
 //! exercised here (FR-1044 "Current system behavior").
 
 use fsl_semantics::check::capability_wire;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use std::path::PathBuf;
 
 use ix_trace_rs::trace;
@@ -286,7 +287,7 @@ fn fixed(verdict: ProviderVerdict) -> Answer {
                 fsl_analyze::provider::ProviderAnswer::new(
                     item.index(),
                     item.kind(),
-                    verdict.clone(),
+                    crate::provider_test_support::copy_verdict(&verdict),
                 )
                 .expect("a test request index is an FR-331-safe count")
             })
@@ -1329,7 +1330,8 @@ fn mismatch_answer(change: fn(InterfaceMismatch) -> InterfaceMismatch) -> Answer
                 panic!("a composition target");
             };
             let wire = &target.premises()[0]["key"]["claim"]["node"];
-            fsl_foundation::node_wire::node_key_from_json(wire).expect("a node key")
+            fsl_foundation::node_wire::node_key_from_json(wire, fixture_bounds(), fixture_storage())
+                .expect("a node key")
         };
         let found = InterfaceMismatch {
             component: "PA".to_owned(),
@@ -1451,7 +1453,8 @@ fn the_provider_witness_is_admitted_in_reason_major_order() {
             };
             let wire = &target.premises()[premise - 3]["key"]["claim"]["node"];
             let interface =
-                fsl_foundation::node_wire::node_key_from_json(wire).expect("a node key");
+                fsl_foundation::node_wire::node_key_from_json(wire, fixture_bounds(), fixture_storage())
+                    .expect("a node key");
             crate::provider_test_support::answers(
                 request,
                 [
@@ -1516,7 +1519,8 @@ fn a_well_formed_mismatch_that_differs_from_the_declaration_is_refused() {
             };
             let wire = &target.premises()[slot]["key"]["claim"]["node"];
             let interface =
-                fsl_foundation::node_wire::node_key_from_json(wire).expect("a node key");
+                fsl_foundation::node_wire::node_key_from_json(wire, fixture_bounds(), fixture_storage())
+                    .expect("a node key");
             crate::provider_test_support::answers(
                 request,
                 [
@@ -1594,7 +1598,8 @@ fn a_mismatch_without_a_declared_mismatch_is_never_a_refutation() {
             };
             let wire = &target.premises()[0]["key"]["claim"]["node"];
             let interface =
-                fsl_foundation::node_wire::node_key_from_json(wire).expect("a node key");
+                fsl_foundation::node_wire::node_key_from_json(wire, fixture_bounds(), fixture_storage())
+                    .expect("a node key");
             crate::provider_test_support::answers(
                 request,
                 [

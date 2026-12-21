@@ -4,6 +4,7 @@
 //! `BarePackage` of the bytes it was written to.
 
 use fsl_package::{AnalysisView, BarePackage, EmitLimits, V2ReadLimits};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use fsl_semantics::check::capability_wire;
 use ix_trace_rs::trace;
 
@@ -29,7 +30,7 @@ fn both_views_read_equal_facts_for_the_counter_package() {
             ("AtMostTwo", "", "always holds(c.value <= 2)"),
         ],
     );
-    let domain = fsl_model_intake::package_input([model.as_slice()])
+    let domain = fsl_model_intake::package_input([model.as_slice()], fixture_bounds(), fixture_storage())
         .expect("the Counter domain package admits");
     let read = fsl_package::read_evaluation_package(
         &package,
@@ -81,12 +82,13 @@ fn both_views_read_equal_facts_for_the_counter_package() {
         .iter()
         .any(|(name, _)| name == "Noop"));
     for row in bytes.clause_names() {
-        let over_source = format!("{:?}", source.temporal_subject(&row.declaration));
-        let over_bytes = format!("{:?}", bytes.temporal_subject(&row.declaration));
-        assert!(
-            bytes.temporal_subject(&row.declaration).is_ok(),
-            "{over_bytes}"
-        );
+        let source_subject = source.temporal_subject(&row.declaration, fixture_bounds(), fixture_storage())
+            .expect("the source subject read fits");
+        let byte_subject = bytes.temporal_subject(&row.declaration, fixture_bounds(), fixture_storage())
+            .expect("the package subject read fits");
+        let over_source = format!("{source_subject:?}");
+        let over_bytes = format!("{byte_subject:?}");
+        assert!(byte_subject.is_ok(), "{over_bytes}");
         assert_eq!(over_source, over_bytes, "{}", row.name);
     }
 }
@@ -95,8 +97,8 @@ fn both_views_read_equal_facts_for_the_counter_package() {
 /// facts; the same package calls observe the same applications.
 #[trace("FR-940-AC-13", "FR-940-AC-1")]
 #[test]
-fn value_record_views_and_native_charges_equal_the_source() {
-    use filament_exact::{Cancel, Value};
+fn value_record_views_and_observed_applications_equal_the_source() {
+    use filament_exact::Value;
     use fsl_eval::value::{ApplicationObservationOptions, CheckedPackageEvaluation};
     use fsl_foundation::QualifiedName;
     use fsl_package::BareSupply;
@@ -111,7 +113,7 @@ fn value_record_views_and_native_charges_equal_the_source() {
             ("AtMostTwo", "", "always holds(c.value <= 2)"),
         ],
     );
-    let domain = fsl_model_intake::package_input([model.as_slice()]).unwrap();
+    let domain = fsl_model_intake::package_input([model.as_slice()], fixture_bounds(), fixture_storage()).unwrap();
     let mixed = fsl_package::read_evaluation_package(
         &package,
         fsl_semantics::library::LibraryName::new(UNIT).unwrap(),
@@ -142,7 +144,7 @@ fn value_record_views_and_native_charges_equal_the_source() {
          function Other using v(x: Int[0, 9]): Integer pure { x + 1 }\n\
          function Ready using v(s: Status): Boolean pure { s = Status::MID }",
     );
-    let domain = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let domain = fsl_model_intake::package_input(std::iter::empty::<&[u8]>(), fixture_bounds(), fixture_storage()).unwrap();
     let read = fsl_package::read_evaluation_package(
         &source,
         fsl_semantics::library::LibraryName::new("package").unwrap(),
@@ -194,20 +196,20 @@ fn value_record_views_and_native_charges_equal_the_source() {
         assert_eq!(record.occurrence, row.occurrence.ordinal);
         assert_eq!(read.package().path_condition(record).len(), 1);
         assert!(!record.extent_roots.is_empty());
-        assert!(bare.node_key(&record.result_bound).is_some());
+        assert!(bare.node_key(&record.result_bound, fixture_bounds(), fixture_storage()).unwrap().is_some());
         let claim = fsl_replay::OccurrenceKey::new(
-            bare.node_key(&row.claim).unwrap(),
-            filament_exact::Origin::new(
-                filament_exact::Role::new("expression"),
-                row.occurrence.ordinal,
-            ),
+            bare.node_key(&row.claim, fixture_bounds(), fixture_storage()).unwrap().unwrap(),
+            fsl_replay_base::test_support::fixture_origin("expression", row.occurrence.ordinal),
         );
-        let source_target =
-            fsl_replay::value_check::ValueTarget::select(&source, "Guarded", &claim).unwrap();
+        let source_target = fsl_replay::value_check::ValueTarget::select(
+            &source, "Guarded", &claim, fixture_bounds(), fixture_storage(),
+        ).unwrap();
         let package_target = fsl_replay::value_check::ValueTarget::select_package(
             &bare,
             &bare.value_function("Guarded").unwrap(),
             &claim,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .unwrap();
         assert_eq!(
@@ -215,32 +217,29 @@ fn value_record_views_and_native_charges_equal_the_source() {
             fsl_replay::value_check::ClaimForm::ScalarOperation
         );
         for flag in [false, true] {
-            let assignment = [Value::Integer(3_i64.into()), Value::Boolean(flag)];
+            let assignment = [Value::Integer(fixture_integer_value(3)), Value::Boolean(flag)];
             assert_eq!(
                 package_target
-                    .evaluate(&assignment, &Cancel::new())
+                    .evaluate(&assignment, &mut crate::route::TestRoot::new().exec())
                     .unwrap(),
-                source_target.evaluate(&assignment, &Cancel::new()).unwrap()
+                source_target.evaluate(&assignment, &mut crate::route::TestRoot::new().exec()).unwrap()
             );
         }
     }
-    let world = bare.world().unwrap();
-    let fsl_replay::value_check::ParameterDomain::Values(ref enums) =
-        fsl_replay::value_check::ValueTarget::select_package(
+    let world = bare.world(fixture_bounds(), fixture_storage()).unwrap();
+    let ready_body = bare.function_body("Ready", fixture_bounds(), fixture_storage())
+        .unwrap().unwrap();
+    let ready = fsl_replay::value_check::ValueTarget::select_package(
             &bare,
             &bare.value_function("Ready").unwrap(),
-            bare.function_body("Ready")
-                .unwrap()
-                .unwrap()
-                .occurrences
+            ready_body.occurrences
                 .iter()
                 .find(|key| matches!(key.origin().role().as_str(), "claim" | "declaration"))
                 .unwrap(),
-        )
-        .unwrap()
-        .parameters()[0]
-            .domain()
-            .clone()
+            fixture_bounds(),
+            fixture_storage(),
+        ).unwrap();
+    let fsl_replay::value_check::ParameterDomain::Values(enums) = ready.parameters()[0].domain()
     else {
         panic!("enum parameter")
     };
@@ -248,25 +247,23 @@ fn value_record_views_and_native_charges_equal_the_source() {
     for (name, arguments) in [
         (
             "Guarded",
-            vec![Value::Integer(3_i64.into()), Value::Boolean(false)],
+            vec![Value::Integer(fixture_integer_value(3)), Value::Boolean(false)],
         ),
         (
             "Guarded",
-            vec![Value::Integer(3_i64.into()), Value::Boolean(true)],
+            vec![Value::Integer(fixture_integer_value(3)), Value::Boolean(true)],
         ),
-        ("Other", vec![Value::Integer(3_i64.into())]),
-        ("Ready", vec![enums[0].clone()]),
+        ("Other", vec![Value::Integer(fixture_integer_value(3))]),
+        ("Ready", vec![enums[0].fixture_copy()]),
     ] {
         let name = QualifiedName::unqualified(name).unwrap();
         let objects = fsl_semantics::model::object_environment::ObjectEnvironment::default();
         let options = ApplicationObservationOptions {
             function_case_limit: 100,
-            max_events: 10000,
-            max_size_requests: 10000,
         };
         let left = source.call_observing_applications(
             &name,
-            arguments.clone(),
+            arguments.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
             &objects,
             &mut root.exec(),
             options,
@@ -278,7 +275,13 @@ fn value_record_views_and_native_charges_equal_the_source() {
             &mut root.exec(),
             options,
         );
-        assert_eq!(right.observed, left.observed);
+        assert_eq!(right.observed.len(), left.observed.len());
+        for ((right_location, right_value), (left_location, left_value)) in
+            right.observed.iter().zip(&left.observed)
+        {
+            assert_eq!(right_location, left_location);
+            assert!(fixture_value_equal(right_value, left_value));
+        }
         assert_eq!(
             right.unavailable_imported_call,
             left.unavailable_imported_call
@@ -287,9 +290,14 @@ fn value_record_views_and_native_charges_equal_the_source() {
     }
     assert!(world
         .enum_members()
-        .resolve(match &enums[0] {
-            Value::Enum(member) => member.variant().clone(),
-            _ => panic!("enum value"),
-        })
+        .resolve(
+            match &enums[0] {
+                Value::Enum(member) => member.variant(),
+                _ => panic!("enum value"),
+            },
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("the enum member lookup fits")
         .is_some());
 }

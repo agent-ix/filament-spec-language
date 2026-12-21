@@ -5,7 +5,6 @@ use alloc::{string::String, vec::Vec};
 use filament_exact::Cancel;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_eval::context::EvalContext;
 use fsl_foundation::{diagnostic::StageFailure, source::provenance::SourceRegion};
 use fsl_package_base::Emission;
 
@@ -33,9 +32,11 @@ pub(crate) fn inspect_outcome<'a>(
     emission: Option<&'a fsl_package_base::Emission>,
     limits: InspectLimits,
     cancel: &Cancel,
-) -> Result<Staged<View<'a>>, StageFailure<InspectCause>> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Staged<View<'a>>, crate::InspectFailure> {
     let mut budget = EntryBudget::new(limits);
-    outcome_view(document, occurrence_keys, emission, &mut budget, cancel)
+    outcome_view(document, occurrence_keys, emission, &mut budget, cancel, bounds, storage)
         .map(|view| Staged::new(View::Outcome(view)))
 }
 
@@ -45,16 +46,16 @@ pub(crate) fn outcome_view<'a>(
     document: &'a fsl_replay::OutcomeDocument,
     occurrence_keys: &[Option<OccurrenceKey>],
     emission: Option<&'a fsl_package_base::Emission>,
-    exec: &EvalContext<'_>,
     budget: &mut EntryBudget,
     cancel: &Cancel,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<OutcomeView<'a>, crate::InspectFailure<InspectCause>> {
     check_cancel(cancel)?;
     if occurrence_keys.len() != document.diagnostics().len() {
         return Err(StageFailure::Refused(InspectCause::IncompatibleSelection {
             selector: String::from("outcome"),
-        })
-        .into());
+        }).into());
     }
     let mut projected = Vec::with_capacity(occurrence_keys.len());
     for (index, (diagnostic, occurrence_key)) in document
@@ -64,10 +65,6 @@ pub(crate) fn outcome_view<'a>(
         .enumerate()
     {
         check_cancel(cancel)?;
-        let occurrence_identity = occurrence_key
-            .as_ref()
-            .map(|key| crate::occurrence_identity_text(key, exec))
-            .transpose()?;
         let kept = budget.admit(cancel, || {
             OmittedEntry::named("locus", alloc::format!("diagnostic {index}"))
         })?;
@@ -87,33 +84,29 @@ pub(crate) fn outcome_view<'a>(
                 ]
             }
             (Some(fsl_replay::OutcomeLocus::Occurrence { occurrence }), Some(key)) => {
-                if Some(occurrence.as_str()) != occurrence_identity.as_deref() {
+                if occurrence != &key.render(bounds, storage)? {
                     return Err(StageFailure::Refused(InspectCause::IncompatibleSelection {
                         selector: String::from("outcome occurrence identity mismatch"),
-                    })
-                    .into());
+                    }).into());
                 }
                 let Some(emission) = emission else {
                     return Err(StageFailure::Refused(InspectCause::SourceCorrespondence {
-                        selector: occurrence_identity.unwrap_or_default(),
-                    })
-                    .into());
+                        selector: key.render(bounds, storage)?,
+                    }).into());
                 };
                 match Emission::source_map(emission).regions(key) {
                     Some(regions) => regions.to_vec(),
                     None => {
                         return Err(StageFailure::Refused(InspectCause::SourceCorrespondence {
-                            selector: occurrence_identity.unwrap_or_default(),
-                        })
-                        .into());
+                            selector: key.render(bounds, storage)?,
+                        }).into());
                     }
                 }
             }
             (Some(fsl_replay::OutcomeLocus::Occurrence { occurrence }), None) => {
                 return Err(StageFailure::Refused(InspectCause::SourceCorrespondence {
                     selector: occurrence.clone(),
-                })
-                .into());
+                }).into());
             }
             (Some(fsl_replay::OutcomeLocus::Artifact { .. }), None)
             | (Some(fsl_replay::OutcomeLocus::Located { .. }), None)
@@ -130,8 +123,7 @@ pub(crate) fn outcome_view<'a>(
             | (None, Some(_)) => {
                 return Err(StageFailure::Refused(InspectCause::IncompatibleSelection {
                     selector: String::from("outcome occurrence key does not match its typed locus"),
-                })
-                .into());
+                }).into());
             }
         };
         for _ in &regions {
@@ -198,15 +190,24 @@ pub(crate) fn counterexample_view<'a>(
     site: &'a fsl_replay::FunctionSite,
     assignments: &'a [fsl_replay::CanonicalAssignment],
     certification: Option<fsl_replay::Certification>,
-    exec: &EvalContext<'_>,
     budget: &mut EntryBudget,
     cancel: &Cancel,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<CounterexampleView<'a>, crate::InspectFailure<InspectCause>> {
     check_cancel(cancel)?;
     let mut named = Vec::with_capacity(assignments.len());
     for assignment in assignments {
-        let identity = crate::node_identity_text(&assignment.parameter, exec)?;
-        if !budget.admit(cancel, || OmittedEntry::named("assignment", identity))? {
+        let parameter: String = fsl_foundation::node_wire::node_key_to_text(
+            &assignment.parameter,
+            bounds,
+            storage,
+        )?
+        .as_str()
+        .into();
+        if !budget.admit(cancel, || {
+            OmittedEntry::named("assignment", parameter)
+        })? {
             continue;
         }
         let Some((declaration_order, (name, _))) = site
@@ -217,8 +218,7 @@ pub(crate) fn counterexample_view<'a>(
         else {
             return Err(StageFailure::Refused(InspectCause::IncompatibleSelection {
                 selector: String::from("counterexample"),
-            })
-            .into());
+            }).into());
         };
         named.push(AssignmentView {
             parameter: name.as_str(),

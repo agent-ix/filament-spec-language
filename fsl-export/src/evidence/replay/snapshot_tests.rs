@@ -475,12 +475,13 @@ temporal Bounded using paths over (q: Queue::Counter) clock \"model-steps\" on o
     let mapped = crate::map_compiled_package(
         &checked,
         &admitted,
-        &mapping_ctx,
         (source, "test", "enum-replay"),
         &[model_bytes],
         Some(&initial_document),
         &crate::MapSelection::new(crate::Target::Tla, &obligation, &protocols, false),
         &crate::ExportRequestLimits::default().effective(),
+        mapping_ctx.bounds(),
+        mapping_ctx.builder(),
     )
     .expect("the real exporter maps the checked package");
     let crate::Mapped::Assembled {

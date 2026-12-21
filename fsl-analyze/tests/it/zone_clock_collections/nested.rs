@@ -50,7 +50,13 @@ fn nested_initial_budget_stops_before_the_first_live_excess() {
         &json!({}),
     );
     let system = world.system();
-    let timed = TimedSystem::with_max_clocks(&system, "M", NonZeroU64::MIN).unwrap();
+    let timed = TimedSystem::with_max_clocks(
+        &system,
+        "M",
+        NonZeroU64::MIN,
+        &crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     for (states, expected) in [
         (1, ZoneCheckLimit::MaxSymbolicStates(1)),
         (10, ZoneCheckLimit::MaxClocks(1)),
@@ -70,7 +76,7 @@ fn nested_initial_budget_stops_before_the_first_live_excess() {
                 },
                 reductions: &Default::default(),
             },
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .unwrap();
         assert!(
@@ -102,7 +108,10 @@ fn nested_abstract_clock_banks_cannot_use_static_refinement_blocks() {
     ),
     )
     .unwrap_or_else(|reasons| panic!("{reasons:?}"));
-    let outcome = check_timed_refinement(safety_request(&world), &Cancel::new());
+    let outcome = check_timed_refinement(
+        safety_request(&world),
+        &mut crate::route::TestRoot::new().exec(),
+    );
     assert!(
         matches!(
             outcome,
@@ -291,8 +300,12 @@ fn nested_zone_clock_argument_names_the_later_occupant() {
         "{checked:?}"
     );
     let system = world.system();
-    let timed = TimedSystem::with_max_clocks(&system, "M", max).unwrap();
-    let wire = certificate.to_wire_with_source(json!({}), &timed).unwrap();
+    let timed =
+        TimedSystem::with_max_clocks(&system, "M", max, &crate::route::TestRoot::new().exec())
+            .unwrap();
+    let wire = certificate
+        .to_wire_with_source(json!({}), &timed, &crate::route::TestRoot::new().exec())
+        .unwrap();
     let row = &wire["bounds"][1];
     assert_eq!(slots(row), ["2", "0"]);
     assert_eq!(
@@ -324,19 +337,28 @@ fn nested_zone_rows_follow_each_restored_shape_and_bank() {
         let world = snapshots(trailing, all, false);
         let system = world.system();
         let max = NonZeroU64::new(max).unwrap();
-        let timed = TimedSystem::with_max_clocks(&system, "M", max).unwrap();
+        let timed =
+            TimedSystem::with_max_clocks(&system, "M", max, &crate::route::TestRoot::new().exec())
+                .unwrap();
         let certificate = proved(claim_within(&world, max)).checked();
         let wire = certificate
-            .to_wire_with_source(json!({}), &timed)
+            .to_wire_with_source(json!({}), &timed, &crate::route::TestRoot::new().exec())
             .expect("source layout");
         let read = |wire: &Value| {
-            ZoneCertificate::from_wire_with_source(wire, certificate.obligation.clone(), &timed)
+            ZoneCertificate::from_wire_with_source(
+                wire,
+                certificate.obligation.clone(),
+                &timed,
+                &crate::route::TestRoot::new().exec(),
+            )
         };
         let (restored, identity) = read(&wire).unwrap();
         assert_eq!(restored.lu_bounds.lower, certificate.lu_bounds.lower);
         assert_eq!(restored.lu_bounds.upper, certificate.lu_bounds.upper);
         assert_eq!(
-            restored.to_wire_with_source(identity, &timed).unwrap(),
+            restored
+                .to_wire_with_source(identity, &timed, &crate::route::TestRoot::new().exec())
+                .unwrap(),
             wire
         );
         let verdict = |cert: &ZoneCertificate<ItemObligation<serde_json::Value>>| {
@@ -359,10 +381,12 @@ fn nested_zone_rows_follow_each_restored_shape_and_bank() {
             assert_eq!(paths, [vec![], first, vec![], last, vec![]]);
             assert_eq!(timed.bank_start(1), Some(0));
             let mut split = restored;
-            let bound = split.lu_bounds.lower[0].clone().expect("later guard");
-            split.lu_bounds.lower[1] = Some(bound.add(&filament_exact::Integer::one()));
+            let bound = split.lu_bounds.lower[0].as_ref().expect("later guard");
+            split.lu_bounds.lower[1] = Some(fixture_integer_add(bound, &fixture_integer_value(1)));
             assert_verdict(&verdict(&split), &insufficient);
-            assert!(split.to_wire_with_source(json!({}), &timed).is_err());
+            assert!(split
+                .to_wire_with_source(json!({}), &timed, &crate::route::TestRoot::new().exec())
+                .is_err());
             continue;
         }
         assert_eq!(paths, [first, last]);
@@ -395,7 +419,9 @@ fn nested_zone_rows_follow_each_restored_shape_and_bank() {
         reject(appended, "/bounds");
         let mut weak = restored;
         assert!(weak.lu_bounds.lower[0].take().is_some());
-        let weak_wire = weak.to_wire_with_source(json!({}), &timed).unwrap();
+        let weak_wire = weak
+            .to_wire_with_source(json!({}), &timed, &crate::route::TestRoot::new().exec())
+            .unwrap();
         assert_verdict(&verdict(&read(&weak_wire).unwrap().0), &insufficient);
     }
 }

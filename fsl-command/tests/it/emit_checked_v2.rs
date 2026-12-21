@@ -748,7 +748,7 @@ fn a_malformed_switch_transition_is_refused_not_read_as_a_generic_term() {
         for feature in wire["lock"]["required_features"].as_array().unwrap() {
             evidence.support_feature(feature.as_str().unwrap());
         }
-        for (identity, document) in fsl_model_intake::package_input([document.as_slice()])
+        for (identity, document) in crate::fixture_package_input([document.as_slice()])
             .unwrap()
             .iter()
         {

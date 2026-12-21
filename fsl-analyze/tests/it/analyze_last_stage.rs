@@ -5,6 +5,7 @@
 
 use filament_exact::{Cancel, CancelCause};
 use fsl_analyze::monitor::{MonitorOutcome, MonitorRefusal};
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_semantics::check::capability_wire;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -89,7 +90,8 @@ fn refusals_name_their_stage() {
     let path = counter_request(&ws, &bounded(), json!([{"claim": "Bounded"}]));
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
-    let document: Value = match fsl_command::command::analyze(&path, &Fr290, &cancel) {
+    let fixture = FixtureContext::new().with_cancel(cancel);
+    let document: Value = match fsl_command::command::analyze(&path, &Fr290, fixture.bounds().cancel()) {
         Ok(result) => {
             serde_json::from_str(&result.value.to_string()).expect("the document is JSON")
         }

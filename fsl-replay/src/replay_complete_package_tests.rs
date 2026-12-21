@@ -29,7 +29,7 @@ fn complete_package_round_trips_and_native_admission_keeps_graph_and_lock() {
     let wire = small(7);
     assert_eq!(wire.package.bytes(), emission.package().bytes());
     let request = fsl_replay_certificate_check::request::decoder::decode(
-        wire.clone(),
+        wire.fixture_copy(),
         ReplayLimits::default(),
     )
     .unwrap();
@@ -202,7 +202,7 @@ fn supplied_root_internal_lists_reach_the_semantic_owner_before_native_admission
             serde_json::json!([{"refinement":"NoSuchRefinement", "internal":["tau"]}]);
     });
     let request = fsl_replay_certificate_check::request::decoder::decode(
-        wire.clone(),
+        wire.fixture_copy(),
         ReplayLimits::default(),
     )
     .unwrap();
@@ -401,7 +401,8 @@ fn graph_preflight_refuses_a_second_genuine_compilation_before_reading_the_claim
         fsl_foundation::BackendId::new(wire.backend.clone()),
         Vec::new(),
     ))));
-    let original_request = decoder::decode(wire.clone(), limits).expect("original typed request");
+    let original_request =
+        decoder::decode(wire.fixture_copy(), limits).expect("original typed request");
     let identity = request_limits(
         original_request.stage_limits(),
         original_request.value_limits(),
@@ -416,7 +417,7 @@ fn graph_preflight_refuses_a_second_genuine_compilation_before_reading_the_claim
     let mut ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let admitted = preflight_graph(
         crate::ReplayRequestInput {
-            wire: wire.clone(),
+            wire: wire.fixture_copy(),
             packages: &packages,
         },
         &subject,
@@ -545,7 +546,7 @@ fn trace_preflights_refuse_a_second_genuine_compilation_before_reading_the_claim
     };
     let envelope: crate::WitnessEnvelope<crate::TemporalCounterexample> = trace_envelope(&wire);
     let input = preflight_model_trace(
-        wire.clone(),
+        wire.fixture_copy(),
         &packages,
         None,
         ModelTraceEvidence {

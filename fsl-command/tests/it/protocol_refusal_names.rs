@@ -6,7 +6,6 @@
 
 use std::path::{Path, PathBuf};
 
-use filament_exact::Cancel;
 use fsl_command::command::{self, CheckInputs};
 use fsl_inspect::{render_outcome, RenderForm};
 use fsl_replay::RenderLimits;
@@ -295,12 +294,14 @@ fn refuse(text: &str) -> (Value, String, String) {
     )
     .unwrap();
     assert_eq!(document["category"], "refusal", "{document}");
+    let render_context = fsl_replay::test_support::FixtureContext::new();
     let rendered = render_outcome(
         outcome.document(),
         RenderForm::Text,
         &crate::render_sources(outcome.sources()),
         RenderLimits::default(),
-        &Cancel::new(),
+        render_context.bounds(),
+        render_context.storage(),
     )
     .expect("the refusal renders");
     (

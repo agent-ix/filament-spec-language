@@ -2,7 +2,6 @@
 //! The FSL command run seam retains checked source correspondence for text
 //! outcome rendering while leaving the outcome JSON unchanged.
 
-use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
 use fsl_command::command;
 use fsl_inspect::{render_outcome, RenderForm};
@@ -113,12 +112,14 @@ fn fsl_command_run_text_includes_paid_short_witness_values() {
     let document = result.outcome.as_ref().expect("clause run has an outcome");
     assert_eq!(result.exit_code, Category::Violation.exit_code());
 
+    let render_context = fsl_replay::test_support::FixtureContext::new();
     let rendered = render_outcome(
         document,
         RenderForm::Text,
         &crate::render_sources(result.sources()),
         RenderLimits::default(),
-        &Cancel::new(),
+        render_context.bounds(),
+        render_context.storage(),
     )
     .expect("text outcome renders with the command's retained sources");
     let expected_header = format!(
@@ -144,7 +145,8 @@ fn fsl_command_run_text_includes_paid_short_witness_values() {
         RenderForm::Json,
         &crate::render_sources(result.sources()),
         RenderLimits::default(),
-        &Cancel::new(),
+        render_context.bounds(),
+        render_context.storage(),
     )
     .expect("JSON outcome renders with the same retained source map");
     assert_eq!(

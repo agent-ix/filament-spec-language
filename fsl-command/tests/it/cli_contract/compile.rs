@@ -353,12 +353,14 @@ fn text_of(path: &std::path::Path, overrides: &RequestOverrides<'_>) -> String {
     })
     .expect("the compile succeeds");
     let sources = crate::render_sources(outcome.sources());
+    let render_context = fsl_replay::test_support::FixtureContext::new();
     fsl_inspect::render_outcome(
         outcome.document(),
         fsl_inspect::RenderForm::Text,
         &sources,
         fsl_replay::RenderLimits::default(),
-        &filament_exact::Cancel::new(),
+        render_context.bounds(),
+        render_context.storage(),
     )
     .expect("the document renders")
     .value()
@@ -525,12 +527,14 @@ fn compile_without_the_selected_model_carries_the_model_selection() {
         panic!("the compile is refused");
     };
     let document = error.outcome_document();
+    let render_context = fsl_replay::test_support::FixtureContext::new();
     let text = fsl_inspect::render_outcome(
         &document,
         fsl_inspect::RenderForm::Text,
         &crate::render_sources(&error.sources),
         fsl_replay::RenderLimits::default(),
-        &filament_exact::Cancel::new(),
+        render_context.bounds(),
+        render_context.storage(),
     )
     .expect("the document renders")
     .value()
