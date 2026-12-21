@@ -13,12 +13,22 @@ pub(crate) fn replay_with_temporal_selections(
     let mut owner = test_output_owner(&wire);
     let cancel = filament_exact::Cancel::new();
     let request = fsl_replay_certificate_check::request::decoder::decode(wire, limits);
+    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel);
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
     fsl_replay_engine::execute::replay(fsl_replay_engine::execute::ReplayJob {
         route: fsl_replay_engine::execute::ReplayRoute::Source {
             temporal_selections: selections,
         },
         ..fsl_replay_engine::execute::ReplayJob::new(
-            request, &packages, limits, &cancel, &mut owner,
+            request,
+            &packages,
+            limits,
+            &mut ctx,
+            &mut owner,
+            fixture.storage(),
         )
     })
 }
@@ -31,8 +41,20 @@ pub(crate) fn replay_with_cancel(
     let packages = crate::replay_packages::package_input_for_wire(&wire);
     let mut owner = test_output_owner(&wire);
     let request = fsl_replay_certificate_check::request::decoder::decode(wire, limits);
+    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
     fsl_replay_engine::execute::replay(fsl_replay_engine::execute::ReplayJob {
-        ..fsl_replay_engine::execute::ReplayJob::new(request, &packages, limits, cancel, &mut owner)
+        ..fsl_replay_engine::execute::ReplayJob::new(
+            request,
+            &packages,
+            limits,
+            &mut ctx,
+            &mut owner,
+            fixture.storage(),
+        )
     })
 }
 
@@ -45,10 +67,22 @@ pub(crate) fn replay_with_cancel_and_temporal_selections(
     let packages = crate::replay_packages::package_input_for_wire(&wire);
     let mut owner = test_output_owner(&wire);
     let request = fsl_replay_certificate_check::request::decoder::decode(wire, limits);
+    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
     fsl_replay_engine::execute::replay(fsl_replay_engine::execute::ReplayJob {
         route: fsl_replay_engine::execute::ReplayRoute::Source {
             temporal_selections: selections,
         },
-        ..fsl_replay_engine::execute::ReplayJob::new(request, &packages, limits, cancel, &mut owner)
+        ..fsl_replay_engine::execute::ReplayJob::new(
+            request,
+            &packages,
+            limits,
+            &mut ctx,
+            &mut owner,
+            fixture.storage(),
+        )
     })
 }
