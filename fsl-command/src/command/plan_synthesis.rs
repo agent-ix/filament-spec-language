@@ -1189,7 +1189,7 @@ fn render<'a, T: fsl_eval::value::PlanTerms<'a>>(
                 .zip(step.arguments())
                 .map(|((name, _), text)| {
                     let value = rendered_argument(text)?;
-                    Ok::<(String, Json), RunCause>((name.clone(), value))
+                    Ok::<(String, Json), PlanRenderError>((name.clone(), value))
                 })
                 .collect::<Result<_, PlanRenderError>>()?;
             let delay = rules
