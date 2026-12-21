@@ -259,7 +259,6 @@ fn non_tail_recursive_sum_uses_heap_continuations() {
 }
 
 #[trace("FR-1056-AC-3", "FR-098-AC-27", "FR-100-AC-20")]
-#[trace("FR-1056-AC-3", "FR-098-AC-27", "FR-100-AC-20")]
 #[test]
 fn recursive_sum_stops_at_a_step_with_its_frames_and_cleans_up_after_cancellation() {
     let package = package_of(
