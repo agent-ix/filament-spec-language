@@ -35,9 +35,21 @@ fn ratio(numerator: i64, denominator: i64) -> Rational {
 }
 
 fn dyadic(value: &fsl_analyze::exact_probabilistic::Dyadic) -> Rational {
-    fixture_integer(&value.mantissa.to_string())
-        .into()
-        .divided_by_power_of_two(u64::from(value.exponent))
+    let context = FixtureContext::new();
+    let denominator = Integer::from(2_i64)
+        .pow(
+            &Integer::from(u64::from(value.exponent)),
+            context.bounds(),
+            context.storage(),
+        )
+        .expect("the dyadic denominator fits the fixture bounds");
+    Rational::from_parts(
+        &value.mantissa,
+        &denominator,
+        context.bounds(),
+        context.storage(),
+    )
+    .expect("the dyadic endpoint fits the fixture bounds")
 }
 
 fn integer_of(value: &Value) -> i64 {
@@ -662,10 +674,15 @@ fn no_fault_uses_exact_then_dyadic_backward_induction() {
     let FhResult::Exact { values, .. } = exact else {
         panic!("the published rational budget keeps NoFault exact");
     };
+    let context = FixtureContext::new();
     let expected = ratio(9_999_999, 10_000_000)
-        .pow(&Integer::from(1000_i64))
-        .expect("positive integer exponent");
-    assert_eq!(values[start.index()], expected);
+        .pow(
+            &Integer::from(1000_i64),
+            context.bounds(),
+            context.storage(),
+        )
+        .expect("the exact rational fits the fixture bounds");
+    assert_eq!(values[start.index()].as_ref(), &expected);
 
     let bounded = decide_bounded_event(
         &product,
@@ -688,11 +705,13 @@ fn no_fault_uses_exact_then_dyadic_backward_induction() {
     };
     let start_lower = dyadic(&lower[start.index()]);
     let start_upper = dyadic(&upper[start.index()]);
-    assert!(start_lower <= expected && expected <= start_upper);
-    assert!(start_lower > ratio(999, 1000));
+    assert!(!fixture_less(&expected, &start_lower));
+    assert!(!fixture_less(&start_upper, &expected));
+    assert!(fixture_less(&ratio(999, 1000), &start_lower));
     assert_eq!(precision_bits, 64);
-    let maximum_width = ratio(2 * 1001, 1).divided_by_power_of_two(64);
-    assert!(start_upper.sub(&start_lower) <= maximum_width);
+    let maximum_width = fixture_rational(2 * 1001, 1_i128 << 64);
+    let width = fixture_sub(&start_upper, &start_lower);
+    assert!(!fixture_less(&maximum_width, &width));
 }
 
 /// Checks FR-196-AC-1 (TC-631 step 1): §15.1's `NoFault` product is a DTMC whose
