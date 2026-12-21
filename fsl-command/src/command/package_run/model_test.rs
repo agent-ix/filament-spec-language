@@ -73,7 +73,8 @@ pub(super) fn prepare(
         definition_catalog: admitted.definition_catalog,
         packages: admitted.packages,
         model_limits: stage.model,
-        output_limits: super::super::overrides::output_limits(overrides),
+        emit_output_bytes: super::super::overrides::stated_emit(overrides)
+            .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes),
         work: super::Work::ModelTest(Box::new(Work {
             selection,
             directory: directory.to_owned(),
@@ -99,6 +100,9 @@ pub(super) fn execute(
     work: Work,
     cancel: &filament_exact::Cancel,
 ) -> Result<RunResult> {
+    let bounds = super::route_bounds(work.limits.value, cancel);
+    let route =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let model = PackageModelInput::of_item_inputs_cancellable(
         bare,
         None,
@@ -124,36 +128,52 @@ pub(super) fn execute(
     );
     let identity = match &work.selection.clause {
         super::super::model_based_test::ClauseSelector::Identity(identity) => identity.clone(),
-        super::super::model_based_test::ClauseSelector::Name(name) => model
-            .state_clauses()
-            .iter()
-            .find(|clause| {
+        super::super::model_based_test::ClauseSelector::Name(name) => {
+            if let Some(clause) = model.state_clauses().iter().find(|clause| {
                 clause.name == *name && clause.identity.package() == bare.package().name()
-            })
-            .map(|clause| clause.identity.clone())
-            .or_else(|| {
-                bare.clause_names()
-                    .iter()
-                    .find(|row| row.name.as_ref() == name)
-                    .and_then(|row| bare.node_key(&row.declaration))
-            })
-            .or_else(|| {
-                bare.value_function(name)
-                    .and_then(|function| bare.node_key(&function.node))
-            })
-            .ok_or_else(|| super::super::model_based_test::refuse("clause", "unknown-member"))?,
-    };
-    let owner_node = std::iter::once(bare)
-        .chain(bare.dependency_views())
-        .find_map(|owner| {
-            owner
-                .package()
-                .resolved_graph()
-                .nodes
+            }) {
+                clause.identity.clone()
+            } else if let Some(row) = bare
+                .clause_names()
                 .iter()
-                .find(|node| owner.node_key(&node.node_id).as_ref() == Some(&identity))
-                .map(|node| (owner, node))
-        });
+                .find(|row| row.name.as_ref() == name)
+            {
+                bare.node_key(&row.declaration, route.bounds(), route.builder())
+                    .map_err(|stop| super::route_stop(&route, stop))?
+                    .ok_or_else(|| {
+                        super::super::model_based_test::refuse("clause", "unknown-member")
+                    })?
+            } else if let Some(function) = bare.value_function(name) {
+                bare.node_key(&function.node, route.bounds(), route.builder())
+                    .map_err(|stop| super::route_stop(&route, stop))?
+                    .ok_or_else(|| {
+                        super::super::model_based_test::refuse("clause", "unknown-member")
+                    })?
+            } else {
+                return Err(super::super::model_based_test::refuse(
+                    "clause",
+                    "unknown-member",
+                ));
+            }
+        }
+    };
+    let mut owner_node = None;
+    for owner in std::iter::once(bare).chain(bare.dependency_views()) {
+        for node in &owner.package().resolved_graph().nodes {
+            if owner
+                .node_key(&node.node_id, route.bounds(), route.builder())
+                .map_err(|stop| super::route_stop(&route, stop))?
+                .as_ref()
+                == Some(&identity)
+            {
+                owner_node = Some((owner, node));
+                break;
+            }
+        }
+        if owner_node.is_some() {
+            break;
+        }
+    }
     let (owner, node) = owner_node
         .ok_or_else(|| super::super::model_based_test::refuse("clause", "invalid-value"))?;
     let is_value = matches!(

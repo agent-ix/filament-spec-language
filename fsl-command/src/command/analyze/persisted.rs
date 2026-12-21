@@ -10,10 +10,10 @@ use ix_trace_rs::implements;
 use std::rc::Rc;
 
 use filament_canonical::{Encode, Limits, Writer};
-use filament_exact::{Cancel, CancelCause, StorageLease};
-use fsl_eval::context::EvalContext;
+use filament_exact::{Cancel, CancelCause, Stop, StorageLease};
 use filament_semantic_value::catalog::Category;
 use fsl_analyze::analyze::document::{AnalyzeSelection, SettledRun};
+use fsl_eval::context::EvalContext;
 use fsl_replay::planner::{read_analyze_record, ResultEntryRefusal};
 use fsl_replay::{Certification, Operation, OutcomeDocumentRead, TerminalRecord, TerminalValue};
 use fsl_route::ProviderOrigin;
@@ -43,6 +43,12 @@ pub enum AnalyzeReadError {
     /// The original caller cancellation or deadline was observed.
     #[error("analyze result reading stopped: {0:?}")]
     Cancelled(CancelCause),
+    /// The original bounded result read stopped before admitting a value.
+    #[error("bounded analyze result reading stopped: {0:?}")]
+    Stopped(Stop),
+    /// The original bounded replay stopped instead of reaching a verdict.
+    #[error("analyze result replay stopped: {0:?}")]
+    ReplayStopped(fsl_replay_base::outcome::Stop),
     /// An encoded-byte or item bound was exceeded.
     #[error("analyze result exceeds {resource} limit {limit}")]
     Limit {
@@ -116,6 +122,12 @@ impl From<ResultEntryRefusal> for AnalyzeReadError {
     }
 }
 
+impl From<Stop> for AnalyzeReadError {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
 impl From<fsl_package_base::NativeJoinFailure> for AnalyzeReadError {
     fn from(failure: fsl_package_base::NativeJoinFailure) -> Self {
         Self::NativeJoin(Box::pin(failure))
@@ -124,7 +136,27 @@ impl From<fsl_package_base::NativeJoinFailure> for AnalyzeReadError {
 
 impl From<fsl_replay::OutcomeItemError> for AnalyzeReadError {
     fn from(error: fsl_replay::OutcomeItemError) -> Self {
-        Self::Item(Box::new(error))
+        use fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure;
+        use fsl_replay::outcome::CounterexampleWireError;
+        use fsl_replay::{CauseCodecError, OutcomeItemError};
+        match error {
+            OutcomeItemError::PathComparison(RuntimeValuePathCompareFailure::Stopped(stop))
+            | OutcomeItemError::Unspelled(CounterexampleWireError::Stopped(stop))
+            | OutcomeItemError::CauseProjection(CauseCodecError::Stopped(stop)) => {
+                Self::Stopped(stop)
+            }
+            refusal => Self::Item(Box::new(refusal)),
+        }
+    }
+}
+
+impl From<fsl_package_base::wire_id::BoundedWireGraphError> for AnalyzeReadError {
+    fn from(error: fsl_package_base::wire_id::BoundedWireGraphError) -> Self {
+        use fsl_package_base::wire_id::BoundedWireGraphError;
+        match error {
+            BoundedWireGraphError::Stop(stop) => Self::Stopped(stop),
+            BoundedWireGraphError::Graph(error) => Self::Identity(error.to_string()),
+        }
     }
 }
 
@@ -387,7 +419,6 @@ impl<'a> AnalyzeCompute<'a> {
             Some(
                 crate::command::output::PreparedAnalyzeDocument::prepare(
                     &self.selection,
-                    &ctx,
                     filament_contract_model::NativeJoinLocus {
                         source: filament_contract_model::NativeJoinLocusSource::Package,
                         form: "recording_result_owner",
@@ -1424,11 +1455,15 @@ impl<'a> AnalyzeReadContext<'a> {
         {
             return Err(AnalyzeReadError::Context("/registry"));
         }
-        let graph = self
-            .inputs
-            .wire_graph(&self.selection)
-            .map_err(|error| AnalyzeReadError::Identity(error.to_string()))?;
-        document.validate_accounting_references(&graph, &Default::default())?;
+        let bounds = self.bounds();
+        let mut ctx = read_ctx(&bounds);
+        let graph = self.inputs.wire_graph(&self.selection, &ctx)?;
+        document.validate_accounting_references(
+            &graph,
+            &Default::default(),
+            ctx.bounds(),
+            ctx.builder(),
+        )??;
         let providers: Vec<_> = self.selection.indexed_providers().collect();
         let mut records = Vec::new();
         let mut origins = Vec::new();
@@ -1445,9 +1480,7 @@ impl<'a> AnalyzeReadContext<'a> {
             let read: ReadItem = serde_json::from_value(item.clone())?;
             if expected["request_index"].as_u64() != Some(read.request_index)
                 || read.claim_name.as_ref() != self.selection.claim_names().get(position)
-                || graph
-                    .structural_value(&read.request)
-                    .map_err(|error| AnalyzeReadError::Identity(error.to_string()))?
+                || graph.structural_value_bounded(&read.request, ctx.bounds(), ctx.builder())?
                     != *expected
             {
                 return Err(AnalyzeReadError::Context("/items/request"));
@@ -1476,7 +1509,8 @@ impl<'a> AnalyzeReadContext<'a> {
                 kind,
                 party,
                 read.counterexample.is_some(),
-            )?;
+                ctx.route(),
+            )??;
             let search =
                 AnalyzeSelection::is_state_search(self.selection(), entry.record.request_index());
             if let Some(reached) = &entry.limit_reached {
@@ -1507,7 +1541,7 @@ impl<'a> AnalyzeReadContext<'a> {
                 && kind == "value-validity"
                 && matches!(record.value(), TerminalValue::Proved { .. })
             {
-                let target = self.value_target(&read, expected)?;
+                let target = self.value_target(&read, expected, &ctx)?;
                 if target.induction().is_some() && !target.check_induction_proof() {
                     return Err(AnalyzeReadError::Context("/items/record/result"));
                 }
@@ -1521,7 +1555,8 @@ impl<'a> AnalyzeReadContext<'a> {
                 {
                     return Err(AnalyzeReadError::Unsupported("/items/counterexample"));
                 }
-                let found = self.replay_assignment(&read, expected, &graph, &mut remaining)?;
+                let found =
+                    self.replay_assignment(&read, expected, &graph, &mut ctx, &mut remaining)?;
                 counterexamples.push(fsl_analyze::analyze::ItemCounterexample {
                     request_index: record.request_index(),
                     backend: provider.id().clone(),
@@ -1584,6 +1619,7 @@ impl<'a> AnalyzeReadContext<'a> {
             &mut records,
             &counterexamples,
             &routes,
+            &ctx,
             &mut output_admission,
         )?;
         let native_json = crate::outcome_format::outcome_document_value(&native)?;
@@ -1612,6 +1648,7 @@ impl<'a> AnalyzeReadContext<'a> {
         &self,
         item: &ReadItem,
         expected: &Value,
+        ctx: &EvalContext<'_>,
     ) -> Result<fsl_replay::value_check::ValueTarget<'_>, AnalyzeReadError> {
         let request = fsl_replay::planner::read_premise_item(expected)?;
         let name = item
@@ -1619,10 +1656,17 @@ impl<'a> AnalyzeReadContext<'a> {
             .as_deref()
             .ok_or(AnalyzeReadError::Context("/items/claim_name"))?;
         Ok(match &self.inputs.package {
-            Package::Source(package) => {
-                fsl_replay::value_check::ValueTarget::select(package, name, &request.key.claim)
-                    .map_err(|error| AnalyzeReadError::SourceTarget(Box::new(error)))?
-            }
+            Package::Source(package) => fsl_replay::value_check::ValueTarget::select(
+                package,
+                name,
+                &request.key.claim,
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .map_err(|error| match error {
+                fsl_replay::value_check::ValueCheckSelection::Stopped(stop) => AnalyzeReadError::Stopped(stop),
+                refusal => AnalyzeReadError::SourceTarget(Box::new(refusal)),
+            })?,
             Package::Admitted(_, _, _, native) => {
                 let function = fsl_package::AnalysisView::value_function(*native, name)
                     .ok_or(AnalyzeReadError::Context("/items/replay/target"))?;
@@ -1630,8 +1674,21 @@ impl<'a> AnalyzeReadContext<'a> {
                     native,
                     &function,
                     &request.key.claim,
+                    ctx.bounds(),
+                    ctx.builder(),
                 )
-                .map_err(|error| AnalyzeReadError::PackageTarget(Box::new(error)))?
+                .map_err(|error| match error {
+                    fsl_replay::value_check::PackageSelection::Selection(
+                        fsl_replay::value_check::ValueCheckSelection::Stopped(stop),
+                    ) => AnalyzeReadError::Stopped(stop),
+                    fsl_replay::value_check::PackageSelection::Unread(ref failure) => {
+                        match failure.stop() {
+                            Some(stop) => AnalyzeReadError::Stopped(stop.clone()),
+                            None => AnalyzeReadError::PackageTarget(Box::new(error)),
+                        }
+                    }
+                    refusal => AnalyzeReadError::PackageTarget(Box::new(refusal)),
+                })?
             }
         })
     }
@@ -1643,6 +1700,7 @@ impl<'a> AnalyzeReadContext<'a> {
         item: &ReadItem,
         expected: &Value,
         graph: &fsl_package_base::wire_id::WireGraph,
+        ctx: &mut EvalContext<'_>,
         remaining: &mut u64,
     ) -> Result<fsl_analyze::value_check::ValueCounterexample, AnalyzeReadError> {
         let replay = item
@@ -1661,20 +1719,16 @@ impl<'a> AnalyzeReadContext<'a> {
         {
             return Err(AnalyzeReadError::Context("/items/replay/target"));
         }
-        let target = self.value_target(item, expected)?;
+        let target = self.value_target(item, expected, ctx)?;
         let found = item
             .counterexample
             .as_ref()
             .ok_or(AnalyzeReadError::Context("/items/counterexample"))?;
-        let mut structural = graph
-            .structural_value(found)
-            .map_err(|error| AnalyzeReadError::Identity(error.to_string()))?;
-        let bounds = self.bounds();
-        let mut ctx = read_ctx(&bounds);
+        let mut structural = graph.structural_value_bounded(found, ctx.bounds(), ctx.builder())?;
         if let Some(obligation) = target.induction() {
-            return induction::replay(&target, obligation, &mut structural, &mut ctx, remaining);
+            return induction::replay(&target, obligation, &mut structural, ctx, remaining);
         }
-        let assignments = fsl_replay::read_assignment_counterexample(&structural)?;
+        let assignments = fsl_replay::read_assignment_counterexample(&structural, ctx.bounds(), ctx.builder())??;
         if assignments.len() != target.parameters().len() {
             return Err(AnalyzeReadError::Context("/items/counterexample/values"));
         }
@@ -1683,10 +1737,10 @@ impl<'a> AnalyzeReadContext<'a> {
             if assignment.parameter != parameter.node() {
                 return Err(AnalyzeReadError::Context("/items/counterexample/parameter"));
             }
-            values.push(assignment_value(&assignment.value)?);
+            values.push(assignment_value(&assignment.value, ctx)?);
         }
         let (verdict, cases) = target
-            .evaluate_with_case_budget(&values, &mut ctx, *remaining)
+            .evaluate_with_case_budget(&values, ctx, *remaining)
             .map_err(AnalyzeReadError::Evaluation)?;
         *remaining = remaining
             .checked_sub(cases)
@@ -1702,7 +1756,7 @@ impl<'a> AnalyzeReadContext<'a> {
             _ => return Err(AnalyzeReadError::Context("/items/counterexample/replay")),
         };
         let (reproduced, cases, exhausted) = target
-            .replay_with_case_budget(&values, &violation, &mut ctx, *remaining)
+            .replay_with_case_budget(&values, &violation, ctx, *remaining)
             .map_err(AnalyzeReadError::Evaluation)?;
         *remaining = remaining
             .checked_sub(cases)
@@ -1725,33 +1779,32 @@ impl<'a> AnalyzeReadContext<'a> {
 }
 
 /// A stop of the read's own replay: the caller's cancellation or deadline
-/// stays a cancellation; a bound reached is the read's replay limit.
+/// stays a cancellation; other stops carry the original limit or record.
 #[implements("FR-621-AC-35")]
 pub(super) fn replay_stop(stop: fsl_replay_base::outcome::Stop) -> AnalyzeReadError {
-    use fsl_foundation::stop_record::StopCause;
     use fsl_replay_base::outcome::Stop;
     match stop {
         Stop::Cancelled(cause) => AnalyzeReadError::Cancelled(cause),
-        Stop::Stopped(record) => match record.cause {
-            StopCause::Cancelled => AnalyzeReadError::Cancelled(CancelCause::Requested),
-            StopCause::Deadline => AnalyzeReadError::Cancelled(CancelCause::Deadline),
-            _ => AnalyzeReadError::ReplayLimit,
-        },
-        Stop::Limit(_) => AnalyzeReadError::ReplayLimit,
+        stop => AnalyzeReadError::ReplayStopped(stop),
     }
 }
 
 fn assignment_value(
     value: &fsl_replay::WitnessValue,
+    ctx: &EvalContext<'_>,
 ) -> Result<filament_exact::Value, AnalyzeReadError> {
     match value {
         fsl_replay::WitnessValue::Boolean(value) => Ok(filament_exact::Value::Boolean(*value)),
-        fsl_replay::WitnessValue::Integer(value) => {
-            Ok(filament_exact::Value::Integer((*value).into()))
-        }
-        fsl_replay::WitnessValue::ExactInteger(value) => {
-            Ok(filament_exact::Value::Integer(value.clone()))
-        }
+        fsl_replay::WitnessValue::Integer(value) => Ok(filament_exact::Value::Integer(
+            filament_exact::Integer::parse_canonical(
+                &value.to_string(),
+                ctx.bounds(),
+                ctx.builder(),
+            )?,
+        )),
+        fsl_replay::WitnessValue::ExactInteger(value) => Ok(filament_exact::Value::Integer(
+            value.checked_copy(ctx.bounds(), ctx.builder())?,
+        )),
         _ => Err(AnalyzeReadError::Unsupported("/items/counterexample/value")),
     }
 }
