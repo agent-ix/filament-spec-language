@@ -91,8 +91,8 @@ fn a_clause_root_limit_refusal_keeps_its_setting_bound_and_actual() {
     assert_eq!(detail["actual"], "1001");
 }
 
-fn code(refusal: &Refusal) -> Option<String> {
-    match refusal {
+fn code(refusal: Refusal) -> Result<Option<String>, filament_exact::Stop> {
+    let code = match refusal {
         Refusal::ReplayMaterialization(original) => original
             .cause()
             .map(|cause| format!("{}/{cause}", original.code().as_str())),
@@ -118,7 +118,7 @@ fn code(refusal: &Refusal) -> Option<String> {
         | Refusal::Failed(code) => Some(code.to_string()),
         Refusal::UnavailableEmission(refusal) => Some(refusal.code().to_string()),
         Refusal::ReplayInputBytes(_) => Some("stage_limit_exceeded".to_owned()),
-        Refusal::KernelStop(stop) => Some(format!("kernel_stop/{stop:?}")),
+        Refusal::KernelStop(stop) => return Err(stop),
         Refusal::RequiresBound
         | Refusal::ProtocolRequiresBound(_)
         | Refusal::OperationContractRequiresBound { .. }
@@ -141,7 +141,8 @@ fn code(refusal: &Refusal) -> Option<String> {
         | Refusal::TaskReplay(_)
         | Refusal::TaskCounterexampleWire(_)
         | Refusal::Identity(_) => None,
-    }
+    };
+    Ok(code)
 }
 
 /// FR-281-AC-11: a refused admission is `declined` `invalid-input` and an
@@ -518,7 +519,8 @@ fn statistical_refusals_follow_the_table() {
     assert_eq!(broken.diagnostic(), Some(BROKEN));
 
     let class = |refusal: StatisticalRefusal| match statistical_refusal(refusal, exec.route()) {
-        EngineReport::Refused(refusal) => code(&refusal),
+        EngineReport::Refused(refusal) => code(refusal)
+            .unwrap_or_else(|stop| std::panic::panic_any(stop)),
         _ => None,
     };
     assert_eq!(
