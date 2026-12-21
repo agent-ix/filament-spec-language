@@ -3,7 +3,7 @@
 
 use alloc::{format, string::String, sync::Arc, vec::Vec};
 use core::fmt;
-use filament_exact::Cancel;
+use filament_exact::{Bounds, Stop, StorageBudget};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{
@@ -193,11 +193,26 @@ impl Rendered {
 }
 
 type Failure = StageFailure<RenderCause>;
-type Step = Result<(), Failure>;
+type Step = Result<(), RenderError>;
+
+/// Why bounded rendering did not produce a complete value.
+#[derive(Debug)]
+pub enum RenderError {
+    /// A rendering refusal, output limit or typed projection fault.
+    Failure(StageFailure<RenderCause>),
+    /// The caller's bounded route stopped during rendering.
+    Stopped(Stop),
+}
+
+impl From<Failure> for RenderError {
+    fn from(failure: Failure) -> Self {
+        Self::Failure(failure)
+    }
+}
 
 /// The one place output is produced (FR-298 "Limits and cancellation"). A
 /// unit is one line of text, one DOT statement or a whole JSON document. For
-/// each unit the writer polls `Cancel`, formats the unit, charges its UTF-8
+/// each unit the writer polls the caller's bounds, formats the unit, charges its UTF-8
 /// byte length against `render.output_bytes`, and only then appends it, so a
 /// refused, limited or cancelled render stops before the next unit's work.
 struct Writer<'a> {
@@ -205,26 +220,24 @@ struct Writer<'a> {
     used: u128,
     bound: u64,
     charges: usize,
-    cancel: &'a Cancel,
+    bounds: &'a Bounds,
     observe: &'a mut dyn FnMut(usize),
 }
 
 impl<'a> Writer<'a> {
-    fn new(limits: RenderLimits, cancel: &'a Cancel, observe: &'a mut dyn FnMut(usize)) -> Self {
+    fn new(limits: RenderLimits, bounds: &'a Bounds, observe: &'a mut dyn FnMut(usize)) -> Self {
         Self {
             out: String::new(),
             used: 0,
             bound: u64::try_from(limits.output_bytes).unwrap_or(u64::MAX),
             charges: 0,
-            cancel,
+            bounds,
             observe,
         }
     }
 
-    fn try_unit(&mut self, make: impl FnOnce() -> Result<String, Failure>) -> Step {
-        if let Some(cause) = self.cancel.cause() {
-            return Err(StageFailure::Cancelled(cause));
-        }
+    fn try_unit(&mut self, make: impl FnOnce() -> Result<String, RenderError>) -> Step {
+        self.bounds.poll().map_err(RenderError::Stopped)?;
         let unit = make()?;
         let attempted = self.used + unit.len() as u128;
         if attempted > u128::from(self.bound) {
@@ -232,7 +245,8 @@ impl<'a> Writer<'a> {
                 Setting::RenderOutputBytes,
                 self.bound,
                 attempted,
-            )));
+            ))
+            .into());
         }
         self.used = attempted;
         self.charges += 1;
@@ -263,9 +277,10 @@ pub fn render_outcome(
     form: RenderForm,
     sources: &RenderSources,
     limits: RenderLimits,
-    cancel: &Cancel,
-) -> Result<Staged<Rendered>, Failure> {
-    render_outcome_observed(document, form, sources, limits, cancel, &mut |_| {})
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Staged<Rendered>, RenderError> {
+    render_outcome_observed(document, form, sources, limits, bounds, storage, &mut |_| {})
 }
 
 /// [`render_outcome`] reporting each output charge to `observe`.
@@ -274,10 +289,11 @@ fn render_outcome_observed(
     form: RenderForm,
     sources: &RenderSources,
     limits: RenderLimits,
-    cancel: &Cancel,
+    bounds: &Bounds,
+    storage: &StorageBudget,
     observe: &mut dyn FnMut(usize),
-) -> Result<Staged<Rendered>, Failure> {
-    let mut writer = Writer::new(limits, cancel, observe);
+) -> Result<Staged<Rendered>, RenderError> {
+    let mut writer = Writer::new(limits, bounds, observe);
     match form {
         RenderForm::Json => writer.try_unit(|| {
             let projection = outcome_document_projection(document)?;
@@ -285,8 +301,8 @@ fn render_outcome_observed(
                 .map_err(|_| fault("outcome JSON serialization failed"))?;
             String::from_utf8(bytes).map_err(|_| fault("outcome JSON is not UTF-8"))
         })?,
-        RenderForm::Text => outcome_text(&mut writer, document, None, sources)?,
-        RenderForm::Dot => return Err(unsupported("outcome", form)),
+        RenderForm::Text => outcome_text(&mut writer, document, None, sources, bounds, storage)?,
+        RenderForm::Dot => return Err(unsupported("outcome", form).into()),
     }
     Ok(writer.finish())
 }
@@ -300,14 +316,15 @@ pub(crate) fn render_view<S, T, F>(
     form: RenderForm,
     sources: &RenderSources,
     limits: RenderLimits,
-    cancel: &Cancel,
-) -> Result<Staged<Rendered>, Failure>
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Staged<Rendered>, RenderError>
 where
     S: fmt::Debug,
     T: fmt::Debug + filament_canonical::Encode,
     F: fmt::Debug,
 {
-    render_view_observed(view, form, sources, limits, cancel, &mut |_| {})
+    render_view_observed(view, form, sources, limits, bounds, storage, &mut |_| {})
 }
 
 /// [`render_view`] reporting each output charge to `observe`.
@@ -316,28 +333,31 @@ fn render_view_observed<S, T, F>(
     form: RenderForm,
     sources: &RenderSources,
     limits: RenderLimits,
-    cancel: &Cancel,
+    bounds: &Bounds,
+    storage: &StorageBudget,
     observe: &mut dyn FnMut(usize),
-) -> Result<Staged<Rendered>, Failure>
+) -> Result<Staged<Rendered>, RenderError>
 where
     S: fmt::Debug,
     T: fmt::Debug + filament_canonical::Encode,
     F: fmt::Debug,
 {
-    let mut writer = Writer::new(limits, cancel, observe);
+    let mut writer = Writer::new(limits, bounds, observe);
     match (form, view) {
-        (RenderForm::Json, _) => writer.try_unit(|| view_json(view, limits.output_bytes))?,
-        (RenderForm::Text, _) => view_text(&mut writer, view, sources)?,
+        (RenderForm::Json, _) => {
+            writer.try_unit(|| view_json(view, limits.output_bytes, bounds, storage))?
+        }
+        (RenderForm::Text, _) => view_text(&mut writer, view, sources, bounds, storage)?,
         (RenderForm::Dot, View::Trace(trace)) => trace_dot(&mut writer, trace)?,
         (RenderForm::Dot, View::StateGraph(graph)) => retained_graph_dot(&mut writer, graph)?,
         (RenderForm::Dot, View::ModelCheckStateGraph(graph)) => {
             model_check_graph_dot(&mut writer, graph)?
         }
-        (RenderForm::Dot, View::Package(_)) => return Err(unsupported("package", form)),
-        (RenderForm::Dot, View::Node(_)) => return Err(unsupported("node", form)),
-        (RenderForm::Dot, View::Outcome(_)) => return Err(unsupported("outcome", form)),
+        (RenderForm::Dot, View::Package(_)) => return Err(unsupported("package", form).into()),
+        (RenderForm::Dot, View::Node(_)) => return Err(unsupported("node", form).into()),
+        (RenderForm::Dot, View::Outcome(_)) => return Err(unsupported("outcome", form).into()),
         (RenderForm::Dot, View::Counterexample(_)) => {
-            return Err(unsupported("counterexample", form));
+            return Err(unsupported("counterexample", form).into());
         }
     }
     Ok(writer.finish())
@@ -410,11 +430,13 @@ fn outcome_text(
     document: &OutcomeDocument,
     view: Option<&OutcomeView<'_>>,
     sources: &RenderSources,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Step {
     if let Some(view) = view {
         // `inspect_outcome` yields one locus entry per diagnostic, in order.
         if view.loci.len() != document.diagnostics().len() {
-            return Err(fault("outcome loci do not align with its diagnostics"));
+            return Err(fault("outcome loci do not align with its diagnostics").into());
         }
     }
     let projection = outcome_document_projection(document)?;
@@ -602,7 +624,9 @@ fn outcome_text(
                 .get("witness")
                 .filter(|witness| !witness.is_null())
             {
-                if let Some(line) = witness_line(witness, sources) {
+                if let Some(line) = witness_line(witness, sources, bounds, storage)
+                    .map_err(RenderError::Stopped)?
+                {
                     writer.unit(|| format!("{line}\n"))?;
                 }
             }
@@ -741,12 +765,17 @@ fn native_fence_locus_prefix(locus: Option<&fsl_replay::OutcomeLocus>) -> String
 /// The witness line of a refuted item: each operand value beside the source
 /// spelling of the expression that produced it. A witness without ordered
 /// operands (a quantifier witness) gets no line.
-fn witness_line(witness: &serde_json::Value, sources: &RenderSources) -> Option<String> {
-    let operands = witness
+fn witness_line(
+    witness: &serde_json::Value,
+    sources: &RenderSources,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<String>, Stop> {
+    let Some(operands) = witness
         .get("operands")
         .and_then(serde_json::Value::as_array)
-        .filter(|operands| !operands.is_empty())?;
-    let mut names = witness_operand_names(witness, sources);
+        .filter(|operands| !operands.is_empty()) else { return Ok(None) };
+    let mut names = witness_operand_names(witness, sources, bounds, storage)?;
     // Names are paired with values by position, so a count mismatch means the
     // map describes some other shape: no operand is named.
     if names.len() != operands.len() {
@@ -766,11 +795,11 @@ fn witness_line(witness: &serde_json::Value, sources: &RenderSources) -> Option<
         .collect::<Vec<_>>()
         .join(", ");
     let omitted = operands.len().saturating_sub(8);
-    Some(if omitted == 0 {
+    Ok(Some(if omitted == 0 {
         format!("  witness: {rendered}")
     } else {
         format!("  witness: {rendered}, ... ({omitted} more)")
-    })
+    }))
 }
 
 fn witness_value_text(value: &serde_json::Value) -> String {
@@ -789,18 +818,22 @@ fn witness_value_text(value: &serde_json::Value) -> String {
 fn witness_operand_names(
     witness: &serde_json::Value,
     sources: &RenderSources,
-) -> Vec<Option<String>> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<Option<String>>, Stop> {
     let Some(source_map) = sources.source_map.as_ref() else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let Some(deciding) = witness.get("deciding_comparison") else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let Some(node_text) = deciding.get("node_id").and_then(serde_json::Value::as_str) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
-    let Ok(comparison) = fsl_foundation::node_wire::node_key_from_text(node_text) else {
-        return Vec::new();
+    let Some(comparison) = fsl_foundation::node_wire::node_key_from_text(
+        node_text, bounds, storage,
+    )? else {
+        return Ok(Vec::new());
     };
     // The comparison's own regions bound where an operand's spelling may be
     // read from, when the map knows them.
@@ -808,17 +841,20 @@ fn witness_operand_names(
         deciding.get("role").and_then(serde_json::Value::as_str),
         deciding.get("ordinal").and_then(serde_json::Value::as_u64),
     ) {
-        (Some(role), Some(ordinal)) => source_map.regions(&OccurrenceKey::new(
-            comparison.clone(),
-            filament_exact::Origin::new(filament_exact::Role::new(role), ordinal),
-        )),
+        (Some(role), Some(ordinal)) => source_map
+            .occurrences(&comparison)
+            .find_map(|(occurrence, regions)| {
+                (occurrence.origin().role().as_str() == role
+                    && occurrence.origin().ordinal() == ordinal)
+                    .then_some(regions)
+            }),
         _ => None,
     };
     let mut segments = comparison.path().into_iter();
     if !matches!(segments.next(), Some(filament_exact::PathSegment::Text(text)) if text == "expression")
         || !matches!(segments.next(), Some(filament_exact::PathSegment::Text(text)) if text == "binary")
     {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let mut child_nodes = Vec::new();
     for segment in segments {
@@ -846,14 +882,14 @@ fn witness_operand_names(
             .map(|node| is_expression_node(&node).then_some(node))
             .collect()
     } else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
-    operands
+    Ok(operands
         .into_iter()
         .map(|node| {
             node.and_then(|node| source_spelling(source_map, &node, bound, &sources.sources))
         })
-        .collect()
+        .collect())
 }
 
 fn is_expression_node(node: &filament_exact::NodeKey) -> bool {
@@ -1217,7 +1253,12 @@ struct ModelCheckGraphJson<'a> {
     partial: bool,
 }
 
-fn view_json<S, T, F>(view: &View<'_, S, T, F>, encode_limit: usize) -> Result<String, Failure>
+fn view_json<S, T, F>(
+    view: &View<'_, S, T, F>,
+    encode_limit: usize,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<String, RenderError>
 where
     T: filament_canonical::Encode,
 {
@@ -1273,7 +1314,7 @@ where
                 .collect(),
         }),
         View::Counterexample(counterexample) => {
-            JsonViewBody::Counterexample(counterexample_json(counterexample)?)
+            JsonViewBody::Counterexample(counterexample_json(counterexample, bounds, storage)?)
         }
         View::Trace(trace) => JsonViewBody::Trace(trace_json(trace)),
         View::StateGraph(graph) => {
@@ -1346,7 +1387,9 @@ fn region_json(region: &SourceRegion) -> RegionJson<'_> {
 #[implements("FR-298-AC-4")]
 fn counterexample_json<'a>(
     view: &'a CounterexampleView<'_>,
-) -> Result<CounterexampleJson<'a>, Failure> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<CounterexampleJson<'a>, RenderError> {
     Ok(CounterexampleJson {
         function: view.function.render_dotted(),
         assignments: view
@@ -1356,14 +1399,19 @@ fn counterexample_json<'a>(
                 Ok(AssignmentJson {
                     parameter: assignment.parameter,
                     declaration_order: assignment.declaration_order,
-                    identity: assignment.identity.to_string(),
+                    identity: fsl_foundation::node_wire::node_key_to_text(
+                        assignment.identity,
+                        bounds,
+                        storage,
+                    )
+                    .map_err(RenderError::Stopped)?,
                     value_text: assignment
                         .value
                         .to_value_text()
                         .map_err(|_| fault(VALUE_TEXT_FAULT))?,
                 })
             })
-            .collect::<Result<_, Failure>>()?,
+            .collect::<Result<_, RenderError>>()?,
         certification: view.certification.map(Certification::as_str),
     })
 }
@@ -1593,6 +1641,8 @@ fn view_text<S, T, F>(
     writer: &mut Writer<'_>,
     view: &View<'_, S, T, F>,
     sources: &RenderSources,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Step
 where
     S: fmt::Debug,
@@ -1654,8 +1704,12 @@ where
             }
             Ok(())
         }
-        View::Outcome(outcome) => outcome_text(writer, outcome.document, Some(outcome), sources),
-        View::Counterexample(counterexample) => counterexample_text(writer, counterexample),
+        View::Outcome(outcome) => {
+            outcome_text(writer, outcome.document, Some(outcome), sources, bounds, storage)
+        }
+        View::Counterexample(counterexample) => {
+            counterexample_text(writer, counterexample, bounds, storage)
+        }
         View::Trace(trace) => trace_text(writer, trace),
         View::StateGraph(graph) => {
             writer.unit(|| format!("State graph (partial: {})\n", graph.partial))?;
@@ -1682,7 +1736,12 @@ where
 }
 
 #[implements("FR-298-AC-2", "FR-298-AC-10")]
-fn counterexample_text(writer: &mut Writer<'_>, view: &CounterexampleView<'_>) -> Step {
+fn counterexample_text(
+    writer: &mut Writer<'_>,
+    view: &CounterexampleView<'_>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Step {
     writer.unit(|| format!("Counterexample for {}\n", view.function.render_dotted()))?;
     writer.unit(|| String::from("Parameter | Value\n"))?;
     let mut assignments = view.assignments.iter().collect::<Vec<_>>();
@@ -1694,7 +1753,7 @@ fn counterexample_text(writer: &mut Writer<'_>, view: &CounterexampleView<'_>) -
             // `usize::MAX`: it is a fault, never a plausible descriptor.
             let length = assignment.value.value_text_len();
             let value = if length == usize::MAX {
-                return Err(fault(VALUE_TEXT_FAULT));
+                return Err(fault(VALUE_TEXT_FAULT).into());
             } else if length > LARGE_VALUE_BYTES {
                 format!("[value: {length} bytes]")
             } else {
@@ -1703,7 +1762,13 @@ fn counterexample_text(writer: &mut Writer<'_>, view: &CounterexampleView<'_>) -
                     .to_value_text()
                     .map_err(|_| fault(VALUE_TEXT_FAULT))?
             };
-            Ok(format!("{} | {}\n", assignment.parameter, value))
+            let identity = fsl_foundation::node_wire::node_key_to_text(
+                assignment.identity,
+                bounds,
+                storage,
+            )
+            .map_err(RenderError::Stopped)?;
+            Ok(format!("{} [{}] | {}\n", assignment.parameter, identity, value))
         })?;
     }
     if let Some(certification) = view.certification {

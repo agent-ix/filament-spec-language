@@ -38,6 +38,8 @@ pub(super) struct Refusal {
     pub(super) node: Option<usize>,
     /// The obligation whose clause failed, when one did.
     pub(super) obligation: Option<String>,
+    /// The execution stop, when projection reached the caller's bounds.
+    pub(super) stop: Option<filament_exact::Stop>,
 }
 
 type Lower<T> = std::result::Result<T, Refusal>;
@@ -48,6 +50,7 @@ fn refuse<T>(construct: &str, detail: impl Into<String>) -> Lower<T> {
         detail: detail.into(),
         node: None,
         obligation: None,
+        stop: None,
     })
 }
 
@@ -182,7 +185,11 @@ struct EnumDecl {
 }
 
 #[implements("FSpec-FR-814")]
-fn enum_declarations(graph: &Graph<'_>) -> BTreeMap<String, EnumDecl> {
+fn enum_declarations(
+    graph: &Graph<'_>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Lower<BTreeMap<String, EnumDecl>> {
     let nodes = &graph.package.resolved_graph().nodes;
     let mut declarations = BTreeMap::new();
     let mut by_node = BTreeMap::new();
@@ -217,7 +224,14 @@ fn enum_declarations(graph: &Graph<'_>) -> BTreeMap<String, EnumDecl> {
         let Some(identity) = by_node.get(&declaration_position) else {
             continue;
         };
-        let Some(read) = node.body.literal_read() else {
+        let read = node.body.literal_read(bounds, storage).map_err(|stop| Refusal {
+            construct: "checked package".to_owned(),
+            detail: "bounded literal projection stopped".to_owned(),
+            node: Some(position),
+            obligation: None,
+            stop: Some(stop),
+        })?;
+        let Some(read) = read else {
             continue;
         };
         let (LiteralKind::Enum, CheckedLiteralValue::Enum(case)) = (read.kind, read.value) else {
@@ -229,7 +243,7 @@ fn enum_declarations(graph: &Graph<'_>) -> BTreeMap<String, EnumDecl> {
         let case = case.to_owned();
         declaration.case_nodes.insert(case, position);
     }
-    declarations
+    Ok(declarations)
 }
 
 #[implements("FSpec-FR-814")]
@@ -508,6 +522,7 @@ fn defer_at<T>(node: usize, construct: &str, detail: impl Into<String>) -> Lower
         detail: detail.into(),
         node: Some(node),
         obligation: None,
+        stop: None,
     })
 }
 
@@ -517,6 +532,7 @@ fn refusal(construct: &str, detail: &str) -> Refusal {
         detail: detail.to_owned(),
         node: None,
         obligation: None,
+        stop: None,
     }
 }
 
@@ -1577,25 +1593,58 @@ pub(super) fn lower(
     module: &str,
     wanted: &[(String, usize)],
     population_bounds: &[PopulationBound],
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Lower<Lowered> {
     let clauses = state_clauses(graph)?;
-    let enums = enum_declarations(graph);
+    let enums = enum_declarations(graph, bounds, storage)?;
     let mut raw = read_models(models)?;
     let mut contexts: BTreeMap<String, (usize, String)> = BTreeMap::new();
     let mut reads: Vec<ClauseRead> = Vec::new();
-    let timed_models = fsl_package::TimedModelNodes::from_admitted(graph.package)
-        .map_err(|message| refusal("checked package", message.invariant()))?;
+    let timed_models = fsl_package::TimedModelNodes::from_admitted(graph.package, bounds, storage)
+        .map_err(|error| match error {
+            fsl_package::TimedModelReadFailure::Stopped(stopped) => Refusal {
+                construct: "checked package".to_owned(),
+                detail: "bounded timed model projection stopped".to_owned(),
+                node: None,
+                obligation: None,
+                stop: Some(stopped),
+            },
+            other => Refusal {
+                construct: "checked package".to_owned(),
+                detail: format!("timed model projection failed: {other}"),
+                node: None,
+                obligation: None,
+                stop: None,
+            },
+        })?;
     for (name, position) in wanted {
         if filament_contract_model::CheckedNodeTag::from_wire(&graph.node(*position).node_tag)
             == Some(filament_contract_model::CheckedNodeTag::Temporal)
         {
-            let read = temporal::read(graph, name, *position, &timed_models, target).map_err(
-                |mut refusal| {
+            let read = temporal::read(
+                graph,
+                name,
+                *position,
+                &timed_models,
+                target,
+                bounds,
+                storage,
+            )
+            .map_err(|error| match error {
+                temporal::ReadError::Stop(stop) => Refusal {
+                    construct: "checked package".to_owned(),
+                    detail: "bounded temporal projection stopped".to_owned(),
+                    node: Some(*position),
+                    obligation: Some(name.clone()),
+                    stop: Some(stop),
+                },
+                temporal::ReadError::Refusal(mut refusal) => {
                     refusal.obligation = Some(name.clone());
                     refusal.node.get_or_insert(*position);
                     refusal
-                },
-            )?;
+                }
+            })?;
             contexts
                 .entry(read.context.clone())
                 .or_insert_with(|| (read.context_node, name.clone()));

@@ -133,6 +133,9 @@ impl<'a> MapSelection<'a> {
 /// A producer refusal that the edge maps to its public run cause.
 #[derive(Debug, thiserror::Error)]
 pub enum ExportError {
+    /// The caller's bounded execution stopped while projecting the package.
+    #[error("export stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
     /// The mapper encountered an internal invariant failure.
     #[error("the export mapper does not lower {construct}: {reason}")]
     Mapper {

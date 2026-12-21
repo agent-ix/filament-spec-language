@@ -205,6 +205,20 @@ pub(super) struct ClauseRead {
     pub(super) timed_root: Option<usize>,
 }
 
+/// The bounded checked-view read can stop independently of its typed refusal.
+pub(super) enum ReadError {
+    /// The caller's bounds or storage stopped the checked-view read.
+    Stop(filament_exact::Stop),
+    /// The temporal clause could not be lowered.
+    Refusal(Refusal),
+}
+
+impl From<Refusal> for ReadError {
+    fn from(refusal: Refusal) -> Self {
+        Self::Refusal(refusal)
+    }
+}
+
 /// A temporal clause with its atoms lowered.
 pub(super) struct ClauseLow {
     pub(super) name: String,
@@ -509,14 +523,20 @@ pub(super) fn read(
     position: usize,
     timed_models: &[TimedModelNodes],
     target: Target,
-) -> Lower<ClauseRead> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<ClauseRead, ReadError> {
     let node = graph.node(position);
-    let view = temporal_subject(graph.package, &node.node_id).map_err(|_| {
-        refusal(
-            CONSTRUCT,
-            "a clause the package does not read as a temporal clause",
-        )
-    })?;
+    let view = match temporal_subject(graph.package, &node.node_id, bounds, storage) {
+        Err(stop) => return Err(ReadError::Stop(stop)),
+        Ok(Err(_)) => {
+            return Err(ReadError::Refusal(refusal(
+                CONSTRUCT,
+                "a clause the package does not read as a temporal clause",
+            )))
+        }
+        Ok(Ok(view)) => view,
+    };
     let activation_rows = graph.package.protocol_activation_relation();
     for protocol in view.requirements() {
         if let Some(row) = activation_rows
@@ -531,7 +551,8 @@ pub(super) fn read(
                     trigger_position,
                     &construct,
                     "a required temporal clause on a protocol `on each` activation row",
-                );
+                )
+                .map_err(ReadError::Refusal);
             }
         }
     }
@@ -543,28 +564,32 @@ pub(super) fn read(
             protocol_position,
             &construct,
             "a protocol-required temporal clause that this build does not lower",
-        );
+        )
+        .map_err(ReadError::Refusal);
     }
     if let ActivationArgument::Each { trigger, .. } = view.activation() {
         return defer_at(
             at_node(graph, trigger)?,
             "temporal/activation",
             "an activation other than `on origin`",
-        );
+        )
+        .map_err(ReadError::Refusal);
     }
     if let Some(capture) = view.captures().first() {
         return defer_at(
             at_node(graph, capture)?,
             "temporal/capture",
             "a capture of the activation",
-        );
+        )
+        .map_err(ReadError::Refusal);
     }
     if !view.capture_names().is_empty() {
         // The capture is read as a name, with no node of its own.
-        return defer_at(position, "temporal/capture", "a capture of the activation");
+        return defer_at(position, "temporal/capture", "a capture of the activation")
+            .map_err(ReadError::Refusal);
     }
     let over = graph
-        .position(view.over())
+        .position(&view.over())
         .ok_or_else(|| refusal(CONSTRUCT, "the `over` binder names no package node"))?;
     let (context, context_node) = super::context_of(graph, over)?;
     super::refuse_guard_families(graph, timed_models, context_node)?;
@@ -585,7 +610,8 @@ pub(super) fn read(
                 at_node(graph, &model.metadata.node_id)?,
                 "timed_model/timed_model",
                 "a timed model outside the dense model-time profile",
-            );
+            )
+            .map_err(ReadError::Refusal);
         }
         _ => {
             // A profile selection is a lock row, so name the clause node.
@@ -593,7 +619,8 @@ pub(super) fn read(
                 position,
                 "temporal/profile",
                 "a profile outside the supported infinite-trace and dense model-time forms",
-            );
+            )
+            .map_err(ReadError::Refusal);
         }
     };
     if timed_root.is_some() && target == Target::Tla {
@@ -618,7 +645,7 @@ pub(super) fn read(
         refuse_at: None,
     };
     if let ControlFlow::Break(refusal) = walk(&mut build, (0, start)) {
-        return Err(refusal);
+        return Err(ReadError::Refusal(refusal));
     }
     let Build {
         formulas,
@@ -632,7 +659,8 @@ pub(super) fn read(
         .ok_or_else(|| refusal(CONSTRUCT, "an empty formula"))?;
     let leaves = view.predicate_leaves();
     if atom != leaves.len() {
-        return refuse(CONSTRUCT, "a formula whose atoms the package does not list");
+        return refuse(CONSTRUCT, "a formula whose atoms the package does not list")
+            .map_err(ReadError::Refusal);
     }
     let atoms = leaves
         .iter()

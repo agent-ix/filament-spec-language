@@ -31,8 +31,14 @@ struct Program {
     version: String,
 }
 
-fn producer_error(error: fsl_export::ExportError) -> RunCause {
+fn producer_error(
+    error: fsl_export::ExportError,
+    exec: &fsl_foundation::exec::Exec<'_>,
+) -> RunCause {
     match error {
+        fsl_export::ExportError::Stopped(stop) => {
+            super::stop_cause(stop, |stop| exec.stop_record(stop))
+        }
         fsl_export::ExportError::Mapper { construct, reason } => {
             RunCause::ExportMapper { construct, reason }
         }
@@ -61,9 +67,14 @@ pub(super) fn run_bytes(
     cancel: &filament_exact::Cancel,
     deadline: &RouteDeadline<'_>,
 ) -> Result<Option<RunResult>> {
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        cancel,
+    );
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let document = admitted_document(bytes)?;
     run_document(
-        directory, bytes, document, limits, overrides, cancel, deadline,
+        directory, bytes, document, limits, overrides, cancel, deadline, &exec,
     )
 }
 
@@ -77,6 +88,11 @@ pub(super) fn run_selected_bytes(
     cancel: &filament_exact::Cancel,
     deadline: &RouteDeadline<'_>,
 ) -> Result<RunResult> {
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        cancel,
+    );
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let document = admitted_document(bytes)?;
     // FR-1015: a defect inside a present `export` member keeps its own refusal.
     if selection == ExportSelection::Ordinary
@@ -94,7 +110,7 @@ pub(super) fn run_selected_bytes(
     }
     super::request_shape::admit(super::request_shape::Family::Export(selection), bytes)?;
     if let Some(result) = run_document(
-        directory, bytes, document, limits, overrides, cancel, deadline,
+        directory, bytes, document, limits, overrides, cancel, deadline, &exec,
     )? {
         return Ok(result);
     }
@@ -119,6 +135,7 @@ fn run_document(
     overrides: &RequestOverrides<'_>,
     cancel: &filament_exact::Cancel,
     deadline: &RouteDeadline<'_>,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<Option<RunResult>> {
     if document.get("format").and_then(Value::as_str)
         != Some(fsl_foundation::wire_format::WireFormat::RunRequest.as_str())
@@ -211,7 +228,12 @@ fn run_document(
             cancel,
         )?;
         super::poll_cancel(cancel)?;
-        let clauses = fsl_export::package_clauses(&admitted.package).map_err(producer_error)?;
+        let clauses = fsl_export::package_clauses(
+            &admitted.package,
+            exec.bounds(),
+            exec.storage().budget(),
+        )
+        .map_err(|error| producer_error(error, exec))?;
         let models = admitted
             .models
             .iter()
@@ -250,8 +272,10 @@ fn run_document(
                 !request.universes.is_empty(),
             ),
             &request.limits.effective(),
+            exec.bounds(),
+            exec.storage().budget(),
         )
-        .map_err(producer_error)?;
+        .map_err(|error| producer_error(error, exec))?;
         return finish(
             &request,
             &mapped,
@@ -274,7 +298,7 @@ fn run_document(
         Ok(observer) => observer,
         Err(refused) => return Ok(Some(*refused)),
     };
-    let mapped = compile_and_map(directory, &compile, &request, limits, overrides, cancel)?;
+    let mapped = compile_and_map(directory, &compile, &request, limits, overrides, cancel, exec)?;
     finish(
         &request,
         &mapped.0,
@@ -507,6 +531,7 @@ fn compile_and_map(
     limits: RunLimits,
     overrides: &RequestOverrides<'_>,
     cancel: &filament_exact::Cancel,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<(Mapped, Program, ReplayDerivation)> {
     let counts = FileCounts {
         programs: compile
@@ -633,8 +658,10 @@ fn compile_and_map(
                 &models,
                 &selection,
                 &effective,
+                exec.bounds(),
+                exec.storage().budget(),
             )
-            .map_err(producer_error)
+            .map_err(|error| producer_error(error, exec))
         },
     )?;
     let (mapped, derivation) = mapped;
@@ -667,6 +694,11 @@ fn assemble_for_evidence(
     overrides: &RequestOverrides<'_>,
     cancel: &filament_exact::Cancel,
 ) -> Result<Rederived> {
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        cancel,
+    );
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let compile = request_without_export(
         bytes,
         fsl_foundation::wire_format::WireFormat::CompileRequest,
@@ -678,7 +710,7 @@ fn assemble_for_evidence(
         Err(refused) => return Ok(Rederived::Outcome(refused)),
     };
     let (mapped, program, replay) =
-        compile_and_map(directory, &compile, request, limits, overrides, cancel)?;
+        compile_and_map(directory, &compile, request, limits, overrides, cancel, &exec)?;
     let Some(result) = finish(
         request,
         &mapped,

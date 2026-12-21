@@ -2,18 +2,32 @@
 //! Typed projections of producer results that are not package or node views.
 
 use alloc::{string::String, vec::Vec};
-use filament_exact::Cancel;
+use filament_exact::{Cancel, Stop, StorageBudget};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{diagnostic::StageFailure, source::provenance::SourceRegion};
 use fsl_package_base::Emission;
 
 use crate::query::OmittedEntry;
-use crate::{check_cancel, EntryBudget, InspectCause};
+use crate::{check_cancel, EntryBudget, InspectCause, InspectFailure};
 #[cfg(test)]
 use crate::{InspectLimits, View};
 #[cfg(test)]
 use fsl_foundation::diagnostic::Staged;
+
+fn occurrence_text(
+    occurrence: &OccurrenceKey,
+    bounds: &filament_exact::Bounds,
+    storage: &StorageBudget,
+) -> Result<String, Stop> {
+    let node = fsl_foundation::node_wire::node_key_to_text(occurrence.node(), bounds, storage)?;
+    Ok(alloc::format!(
+        "({}, {}, {})",
+        node.as_str(),
+        occurrence.origin().role().as_str(),
+        occurrence.origin().ordinal(),
+    ))
+}
 
 /// An outcome document and source loci resolved from its producing values.
 #[derive(Clone, Debug)]
@@ -32,9 +46,11 @@ pub(crate) fn inspect_outcome<'a>(
     emission: Option<&'a fsl_package_base::Emission>,
     limits: InspectLimits,
     cancel: &Cancel,
-) -> Result<Staged<View<'a>>, StageFailure<InspectCause>> {
+    bounds: &filament_exact::Bounds,
+    storage: &StorageBudget,
+) -> Result<Staged<View<'a>>, InspectFailure<InspectCause>> {
     let mut budget = EntryBudget::new(limits);
-    outcome_view(document, occurrence_keys, emission, &mut budget, cancel)
+    outcome_view(document, occurrence_keys, emission, &mut budget, cancel, bounds, storage)
         .map(|view| Staged::new(View::Outcome(view)))
 }
 
@@ -46,12 +62,14 @@ pub(crate) fn outcome_view<'a>(
     emission: Option<&'a fsl_package_base::Emission>,
     budget: &mut EntryBudget,
     cancel: &Cancel,
-) -> Result<OutcomeView<'a>, StageFailure<InspectCause>> {
+    bounds: &filament_exact::Bounds,
+    storage: &StorageBudget,
+) -> Result<OutcomeView<'a>, InspectFailure<InspectCause>> {
     check_cancel(cancel)?;
     if occurrence_keys.len() != document.diagnostics().len() {
         return Err(StageFailure::Refused(InspectCause::IncompatibleSelection {
             selector: String::from("outcome"),
-        }));
+        }).into());
     }
     let mut projected = Vec::with_capacity(occurrence_keys.len());
     for (index, (diagnostic, occurrence_key)) in document
@@ -80,29 +98,29 @@ pub(crate) fn outcome_view<'a>(
                 ]
             }
             (Some(fsl_replay::OutcomeLocus::Occurrence { occurrence }), Some(key)) => {
-                if occurrence != &key.to_string() {
+                if occurrence != &occurrence_text(key, bounds, storage)? {
                     return Err(StageFailure::Refused(InspectCause::IncompatibleSelection {
                         selector: String::from("outcome occurrence identity mismatch"),
-                    }));
+                    }).into());
                 }
                 let Some(emission) = emission else {
                     return Err(StageFailure::Refused(InspectCause::SourceCorrespondence {
-                        selector: alloc::format!("{}", key),
-                    }));
+                        selector: occurrence_text(key, bounds, storage)?,
+                    }).into());
                 };
                 match Emission::source_map(emission).regions(key) {
                     Some(regions) => regions.to_vec(),
                     None => {
                         return Err(StageFailure::Refused(InspectCause::SourceCorrespondence {
-                            selector: alloc::format!("{}", key),
-                        }));
+                            selector: occurrence_text(key, bounds, storage)?,
+                        }).into());
                     }
                 }
             }
             (Some(fsl_replay::OutcomeLocus::Occurrence { occurrence }), None) => {
                 return Err(StageFailure::Refused(InspectCause::SourceCorrespondence {
                     selector: occurrence.clone(),
-                }));
+                }).into());
             }
             (Some(fsl_replay::OutcomeLocus::Artifact { .. }), None)
             | (Some(fsl_replay::OutcomeLocus::Located { .. }), None)
@@ -119,7 +137,7 @@ pub(crate) fn outcome_view<'a>(
             | (None, Some(_)) => {
                 return Err(StageFailure::Refused(InspectCause::IncompatibleSelection {
                     selector: String::from("outcome occurrence key does not match its typed locus"),
-                }));
+                }).into());
             }
         };
         for _ in &regions {
