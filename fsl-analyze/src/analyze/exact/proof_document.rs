@@ -42,6 +42,7 @@ use ix_trace_rs::implements;
 use super::model_graph::{self, charge, kernel_stop, poll, Graph, Question, Reading, Scope};
 use super::proof_mdp;
 use super::reward_admission::{self, Profile};
+use crate::exact_probabilistic::ItemExec;
 
 /// The largest rank a document may carry (2^53 - 1).
 pub(super) const MAX_RANK: u64 = 9_007_199_254_740_991;
@@ -52,7 +53,7 @@ pub(super) struct Cx<'a, 'e> {
     pub(super) limits: ProbabilityDocumentLimits,
     pub(super) cancel: &'a Cancel,
     pub(super) identity: IdentityLimits,
-    pub(super) exec: &'a mut EvalContext<'e>,
+    pub(super) exec: &'a ItemExec<'e>,
     pub(super) storage: u64,
 }
 
@@ -62,7 +63,7 @@ impl<'a, 'e> Cx<'a, 'e> {
     pub(super) fn new(
         limits: ProbabilityDocumentLimits,
         cancel: &'a Cancel,
-        exec: &'a mut EvalContext<'e>,
+        exec: &'a ItemExec<'e>,
     ) -> Self {
         Self {
             limits,
@@ -73,11 +74,20 @@ impl<'a, 'e> Cx<'a, 'e> {
         }
     }
 
-    pub(super) fn scope(&mut self) -> Scope<'_, 'e> {
-        Scope {
-            exec: &mut *self.exec,
+    pub(super) fn with_scope<R>(
+        &mut self,
+        operation: impl FnOnce(&mut Scope<'_, 'e>) -> R,
+    ) -> R {
+        let mut context = self.exec.ctx_mut();
+        operation(&mut Scope {
+            exec: &mut context,
             storage: &mut self.storage,
-        }
+        })
+    }
+
+    pub(super) fn with_context<R>(&self, operation: impl FnOnce(&EvalContext<'e>) -> R) -> R {
+        let context = self.exec.ctx();
+        operation(&context)
     }
 
     pub(super) fn tick(&mut self) -> Result<(), ProbabilityDocumentError> {
@@ -124,7 +134,7 @@ fn probability_proof_document(
     certificate: &ExactProbabilityCertificate,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &mut EvalContext<'_>,
+    exec: &ItemExec<'_>,
 ) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
     let mut cx = Cx::new(limits, cancel, exec);
     probability_proof_document_with_infinite_values(system, claim, item, certificate, &[], &mut cx)
@@ -168,7 +178,7 @@ fn cyclic_mdp_proof_document(
     certificate: &ExactProbabilityCertificate,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &mut EvalContext<'_>,
+    exec: &ItemExec<'_>,
 ) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
     poll(cancel)?;
     if !matches!(
@@ -277,7 +287,7 @@ pub(super) fn records(
         claim,
         cx.limits,
         cx.cancel,
-        &mut *cx.exec,
+        &mut cx.exec.ctx_mut(),
         &mut cx.storage,
     )
 }
@@ -346,8 +356,39 @@ pub(super) fn claim_optimization(scheduler: &ProbScheduler, bound: &Bound) -> Pr
     }
 }
 
-pub(super) fn rational(value: i64) -> Rational {
-    Rational::from_integer(filament_exact::Integer::from(value))
+pub(super) fn rational(
+    value: i64,
+    cx: &Cx<'_, '_>,
+) -> Result<Rational, ProbabilityDocumentError> {
+    let value = super::arithmetic::from_integer(
+        cx.exec,
+        &filament_exact::Integer::from(value),
+    )
+    .map_err(|fail| match fail {
+        crate::exact_probabilistic::Fail::Stopped(record) => {
+            ProbabilityDocumentError::Stopped(record)
+        }
+        crate::exact_probabilistic::Fail::Kernel(_) => ProbabilityDocumentError::Malformed,
+    })?;
+    super::arithmetic::owned_copy(cx.exec, &value).map_err(|fail| match fail {
+        crate::exact_probabilistic::Fail::Stopped(record) => {
+            ProbabilityDocumentError::Stopped(record)
+        }
+        crate::exact_probabilistic::Fail::Kernel(_) => ProbabilityDocumentError::Malformed,
+    })
+}
+
+pub(super) fn compare(
+    left: &Rational,
+    right: &Rational,
+    cx: &Cx<'_, '_>,
+) -> Result<std::cmp::Ordering, ProbabilityDocumentError> {
+    super::arithmetic::compare(cx.exec, left, right).map_err(|fail| match fail {
+        crate::exact_probabilistic::Fail::Stopped(record) => {
+            ProbabilityDocumentError::Stopped(record)
+        }
+        crate::exact_probabilistic::Fail::Kernel(_) => ProbabilityDocumentError::Malformed,
+    })
 }
 
 pub(super) fn arithmetic(
@@ -355,15 +396,42 @@ pub(super) fn arithmetic(
     cx: &mut Cx<'_, '_>,
 ) -> Result<Rational, ProbabilityDocumentError> {
     poll(cx.cancel)?;
-    match filament_exact::evaluate_rational_arithmetic(
-        operation,
-        None,
-        cx.exec.bounds(),
-        cx.exec.builder(),
-    ) {
-        filament_exact::Outcome::Completed(value) => Ok(value),
-        filament_exact::Outcome::Stopped(stop) => Err(kernel_stop(cx.exec, cx.cancel, stop)),
+    let value = match operation {
+        filament_exact::RationalArithmetic::Add(left, right) => {
+            super::arithmetic::add(cx.exec, left, right)
+        }
+        filament_exact::RationalArithmetic::Subtract(left, right) => {
+            super::arithmetic::sub(cx.exec, left, right)
+        }
+        filament_exact::RationalArithmetic::Multiply(left, right) => {
+            super::arithmetic::mul(cx.exec, left, right)
+        }
+        filament_exact::RationalArithmetic::Negate(value) => {
+            super::arithmetic::neg(cx.exec, value)
+        }
+        filament_exact::RationalArithmetic::Divide(left, right) => cx
+            .exec
+            .div(left, right)
+            .map_err(|fail| match fail {
+                crate::exact_probabilistic::Fail::Stopped(record) => {
+                    ProbabilityDocumentError::Stopped(record)
+                }
+                crate::exact_probabilistic::Fail::Kernel(_) => ProbabilityDocumentError::Malformed,
+            })?
+            .ok_or(ProbabilityDocumentError::Malformed)?,
     }
+    .map_err(|fail| match fail {
+        crate::exact_probabilistic::Fail::Stopped(record) => {
+            ProbabilityDocumentError::Stopped(record)
+        }
+        crate::exact_probabilistic::Fail::Kernel(_) => ProbabilityDocumentError::Malformed,
+    })?;
+    super::arithmetic::owned_copy(cx.exec, &value).map_err(|fail| match fail {
+        crate::exact_probabilistic::Fail::Stopped(record) => {
+            ProbabilityDocumentError::Stopped(record)
+        }
+        crate::exact_probabilistic::Fail::Kernel(_) => ProbabilityDocumentError::Malformed,
+    })
 }
 
 pub(super) fn key(bytes: &[u8]) -> ProbabilityProductKey {
@@ -480,7 +548,7 @@ pub(super) fn graph(
         capture: ask.capture.then(BTreeMap::new),
     };
     let cancel = cx.cancel;
-    let built = model_graph::build(system, question, &mut reading, &mut cx.scope(), cancel)
+    let built = cx.with_scope(|scope| model_graph::build(system, question, &mut reading, scope, cancel))
         .map_err(|stop| super::cyclic_admission::shape(stop, limits))?;
     Ok((built, reading.capture.unwrap_or_default()))
 }
@@ -704,7 +772,9 @@ fn heights(
         let mut rank = 0_u64;
         if node.terminal.is_none() {
             for edge in node.choices.iter().flatten() {
-                if edge.probability <= rational(0) {
+                if compare(&edge.probability, &rational(0, cx)?, cx)?
+                    != std::cmp::Ordering::Greater
+                {
                     continue;
                 }
                 let next = ranks
@@ -740,7 +810,7 @@ pub(super) fn violated_values(
         }
         let value = match bound {
             Bound::AtLeast(_) => {
-                let one = rational(1);
+                let one = rational(1, cx)?;
                 let complement = arithmetic(
                     filament_exact::RationalArithmetic::Subtract(&one, &row.value),
                     cx,
@@ -785,7 +855,7 @@ pub(super) fn subject(
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    if !claim.fairness().is_empty() || !untimed(system, claim, cx.exec) {
+    if !claim.fairness().is_empty() || !cx.with_context(|context| untimed(system, claim, context)) {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     if expand.is_some()
@@ -833,20 +903,22 @@ pub(super) fn subject(
                 return Err(ProbabilityDocumentError::Unsupported);
             }
             let (limits, cancel, identity) = (cx.limits, cx.cancel, cx.identity);
-            let found = reward_admission::reward_subject(
-                system,
-                claim,
-                if chain {
-                    Profile::CyclicDtmc
-                } else {
-                    Profile::Acyclic
-                },
-                limits,
-                cancel,
-                identity,
-                &mut cx.scope(),
-                expand,
-            )?;
+            let found = cx.with_scope(|scope| {
+                reward_admission::reward_subject(
+                    system,
+                    claim,
+                    if chain {
+                        Profile::CyclicDtmc
+                    } else {
+                        Profile::Acyclic
+                    },
+                    limits,
+                    cancel,
+                    identity,
+                    scope,
+                    expand,
+                )
+            })?;
             let objective = found
                 .objective
                 .ok_or(ProbabilityDocumentError::Unsupported)?;
@@ -968,7 +1040,7 @@ fn chain_eventual(
     }
     stop_at_targets(&mut graph, cx)?;
     let (limits, cancel) = (cx.limits, cx.cancel);
-    let ranks = reward_admission::progress_ranks(&graph, limits, cancel, &mut cx.scope())?;
+    let ranks = cx.with_scope(|scope| reward_admission::progress_ranks(&graph, limits, cancel, scope))?;
     Ok((graph, ranks))
 }
 
@@ -1016,7 +1088,9 @@ pub(super) fn outcome(
 ) -> Result<(Option<bool>, bool), ProbabilityDocumentError> {
     let cancel = cx.cancel;
     let mut read = |predicate| -> Result<bool, ProbabilityDocumentError> {
-        let readings = system.state_predicates(model, &[(predicate, binding)], cx.exec);
+        let readings = cx.with_context(|context| {
+            system.state_predicates(model, &[(predicate, binding)], context)
+        });
         poll(cancel)?;
         let readings = readings.map_err(|stop| {
             ProbabilityDocumentError::Build(Box::new(ExactProbBuildIssue::Expansion(stop)))
@@ -1176,9 +1250,9 @@ pub(super) fn state_classes(
     let (Bound::AtLeast(threshold) | Bound::AtMost(threshold)) = bound;
     if !claim.fairness().is_empty()
         || !infinite_trace(claim)
-        || !untimed(system, claim, cx.exec)
-        || *threshold <= rational(0)
-        || *threshold >= rational(1)
+        || !cx.with_context(|context| untimed(system, claim, context))
+        || compare(threshold, &rational(0, cx)?, cx)? != std::cmp::Ordering::Greater
+        || compare(threshold, &rational(1, cx)?, cx)? != std::cmp::Ordering::Less
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
@@ -1202,10 +1276,12 @@ pub(super) fn state_classes(
     let choosy = graph.states.values().any(|node| node.choices.len() > 1);
     for node in graph.states.values() {
         for choice in &node.choices {
-            let mut mass = rational(0);
+            let mut mass = rational(0, cx)?;
             for edge in choice {
                 cx.tick()?;
-                if edge.probability <= rational(0) {
+                if compare(&edge.probability, &rational(0, cx)?, cx)?
+                    != std::cmp::Ordering::Greater
+                {
                     return Err(ProbabilityDocumentError::Malformed);
                 }
                 super::cyclic_admission::scalar(&edge.probability, cx.limits.scalar_bits)?;
@@ -1215,7 +1291,7 @@ pub(super) fn state_classes(
                 )?;
                 super::cyclic_admission::scalar(&mass, cx.limits.scalar_bits)?;
             }
-            if mass != rational(1) {
+            if compare(&mass, &rational(1, cx)?, cx)? != std::cmp::Ordering::Equal {
                 return Err(ProbabilityDocumentError::Malformed);
             }
         }
@@ -1258,12 +1334,9 @@ pub(super) fn state_classes(
         None
     } else {
         let (limits, cancel) = (cx.limits, cx.cancel);
-        Some(reward_admission::progress_ranks(
-            &graph,
-            limits,
-            cancel,
-            &mut cx.scope(),
-        )?)
+        Some(cx.with_scope(|scope| {
+            reward_admission::progress_ranks(&graph, limits, cancel, scope)
+        })?)
     };
     Ok(StateClasses {
         graph,
@@ -1335,7 +1408,9 @@ pub(super) fn end_components(
             let mut row = Vec::with_capacity(choice.len());
             for edge in choice {
                 cx.tick()?;
-                if edge.probability > rational(0) {
+                if compare(&edge.probability, &rational(0, cx)?, cx)?
+                    == std::cmp::Ordering::Greater
+                {
                     row.push(
                         *index
                             .get(&edge.target)
@@ -1505,7 +1580,7 @@ pub(super) fn bounded_proof_document(
     certificate: &ExactProbabilityCertificate,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &mut EvalContext<'_>,
+    exec: &ItemExec<'_>,
 ) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
     use crate::exact_probabilistic::{FormulaState, MonitorState, MonitorVerdict};
     let mut cx = Cx::new(limits, cancel, exec);
@@ -1580,7 +1655,7 @@ pub(super) mod pass_fixtures {
     fn edge(target: &str) -> Edge {
         Edge {
             target: target.as_bytes().to_vec(),
-            probability: rational(1),
+            probability: fsl_replay::test_support::fixture_rational(1, 1),
         }
     }
 
@@ -1629,8 +1704,8 @@ pub(super) mod pass_fixtures {
     ) -> Result<(), ProbabilityDocumentError> {
         let cancel = Cancel::new();
         let root = TestRoot::with_cancel(&cancel);
-        let mut exec = root.exec();
-        pass(&mut Cx::new(limits(storage), &cancel, &mut exec))
+        let exec = ItemExec::new(root.exec(), u64::MAX);
+        pass(&mut Cx::new(limits(storage), &cancel, &exec))
     }
 
     /// The pass completes on exactly `bytes` and stops one below.
@@ -1730,7 +1805,7 @@ mod charge_tests {
         });
         let cancel = Cancel::new();
         let root = TestRoot::with_cancel(&cancel);
-        let mut exec = root.exec();
+        let exec = ItemExec::new(root.exec(), u64::MAX);
         let mut cx = Cx::new(
             ProbabilityDocumentLimits {
                 bytes: 1_000,
@@ -1740,7 +1815,7 @@ mod charge_tests {
                 scalar_bits: 128,
             },
             &cancel,
-            &mut exec,
+            &exec,
         );
         assert!(classify_pass(&mut cx, false)
             .expect("the actual classification completes")
@@ -1764,7 +1839,7 @@ mod charge_tests {
     fn row(label: &str) -> ExactProbabilityValue {
         ExactProbabilityValue {
             state: key(label.as_bytes()),
-            value: rational(1),
+            value: fsl_replay::test_support::fixture_rational(1, 1),
         }
     }
 
@@ -1852,7 +1927,7 @@ mod charge_tests {
             });
             slot.set(cancel.clone()).expect("initialize once");
             let root = TestRoot::with_cancel(&cancel);
-            let mut exec = root.exec();
+            let exec = ItemExec::new(root.exec(), u64::MAX);
             let mut cx = Cx::new(
                 ProbabilityDocumentLimits {
                     bytes: 1_000,
@@ -1862,7 +1937,7 @@ mod charge_tests {
                     scalar_bits: 128,
                 },
                 &cancel,
-                &mut exec,
+                &exec,
             );
             let result = strongly_connected(&adjacent, &mut cx);
             (result, polls.load(Ordering::Relaxed))

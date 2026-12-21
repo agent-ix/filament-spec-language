@@ -12,6 +12,7 @@ use filament_semantic_value::value_path::{
     ObservationIdentity, RuntimeValuePath, ValuePathStep, ValuePathSubject,
 };
 use fsl_eval::value::ClauseEvaluation;
+use fsl_replay_base::test_support::prelude::{FixtureCheckedCopy, FixtureContext};
 
 const UNLIMITED: u64 = 1_000_000;
 
@@ -43,15 +44,15 @@ fn evaluate(
     unit: &Unit,
     clause: &str,
     observations: &AdmittedObservations,
-    work_units: u64,
+    _work_units: u64,
 ) -> ClauseEvaluation {
+    let fixture = FixtureContext::new();
+    let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
+    let name = QualifiedName::unqualified(clause, fixture.bounds(), fixture.storage())
+        .expect("fixture clause name");
     unit.compiled
         .package
-        .evaluate_clause(
-            &QualifiedName::unqualified(clause).unwrap(),
-            observations,
-            &mut Meter::new(default_accounting(work_units)),
-        )
+        .evaluate_clause(&name, observations, &mut context)
         .expect("the clause evaluates")
 }
 
@@ -59,7 +60,7 @@ fn read_paths(evaluation: &ClauseEvaluation) -> Vec<Option<RuntimeValuePath>> {
     evaluation
         .reads()
         .iter()
-        .map(|read| read.path.clone())
+        .map(|read| read.path.as_ref().map(FixtureCheckedCopy::fixture_copy))
         .collect()
 }
 
@@ -104,7 +105,7 @@ fn an_object_receivers_reads_are_located_at_its_declared_identity() {
     assert_path_list(
         &(read_paths(&evaluation)),
         &[
-            Some(parent.clone()),
+            Some(parent.fixture_copy()),
             Some(parent),
             Some(path(
                 "H",
@@ -231,7 +232,7 @@ fn a_parameter_read_is_rooted_at_the_invocation_and_absent_without_one() {
                     key: "a".to_owned(),
                 }),
                 parameters: BTreeMap::from([(
-                    filament_exact::Identifier::new("target").unwrap(),
+                    fsl_replay_base::test_support::fixture_identifier("target"),
                     fsl_semantics::model::observation::SnapshotValue::reference(SelectedObject {
                         population: fsl_semantics::model::key::PopulationKey::decode(
                             config_version_population_identity(),
@@ -257,7 +258,7 @@ fn a_parameter_read_is_rooted_at_the_invocation_and_absent_without_one() {
     assert_path_list(
         &(read_paths(&evaluation)),
         &[
-            Some(own.clone()),
+            Some(own.fixture_copy()),
             Some(path(
                 "W",
                 &ValuePathSubject::Invocation {

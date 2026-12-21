@@ -644,17 +644,18 @@ fn stack_safe_hybrid_certificate_deep() {
             "hybrid deep: independent check started at {:?}",
             started.elapsed()
         );
-        let root = TestRoot::new();
-        let mut exec = root.exec();
-        let result = fsl_replay::check_hybrid_certificate(
-            graph,
-            claim,
-            &certificate,
-            None,
-            None,
-            &fsl_replay::HybridVisits::new(&mut exec, u64::MAX),
-        )
-        .expect("the checked model has no fault");
+        let bounds = fsl_replay::HybridCheckBounds::new(
+            fsl_replay::HybridCheckLimits {
+                max_boxes: u64::MAX,
+                max_constraints: u64::MAX,
+                max_witnesses: u64::MAX,
+                max_coefficient_bits: u64::MAX,
+            },
+            filament_exact::Cancel::new(),
+        );
+        let result =
+            fsl_replay::check_hybrid_certificate(graph, claim, &certificate, None, None, &bounds)
+                .expect("the checked model has no fault");
         assert!(
             matches!(result, fsl_replay::HybridCertificateOutcome::Accepted(_)),
             "{result:?}"

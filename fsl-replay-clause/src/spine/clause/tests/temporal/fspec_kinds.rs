@@ -25,6 +25,15 @@ fn read(value: &Value) -> Result<(), String> {
     }
 }
 
+fn restored_verdict(
+    record: &fsl_replay_spine::spine::TemporalRecord,
+) -> Option<TemporalVerdict> {
+    let fixture = FixtureContext::new();
+    record
+        .verdict(fixture.bounds(), fixture.storage())
+        .expect("the test fixture bounds admit the verdict")
+}
+
 /// The `Window` clause over stamps 0, 2, 5 with position 1's `holds` atom
 /// valuation absent (FR-501-AC-4), its disposition replaced.
 fn with_disposition(disposition: ClauseDisposition) -> ClauseRunReport {
@@ -240,10 +249,7 @@ fn temporal_rows_restore_verdicts_and_refuse_mismatched_members() {
         else {
             panic!("a clause record");
         };
-        let decoded = record
-            .temporal()
-            .expect("temporal row")
-            .verdict()
+        let decoded = restored_verdict(record.temporal().expect("temporal row"))
             .expect("the row restores its verdict");
         let ClauseDisposition::Temporal(expected) = &report.disposition else {
             unreachable!()
@@ -327,10 +333,7 @@ fn limit_values_read_decimal_strings_and_refuse_other_encodings() {
             else {
                 panic!("clause record");
             };
-            let restored = record
-                .temporal()
-                .expect("temporal row")
-                .verdict()
+            let restored = restored_verdict(record.temporal().expect("temporal row"))
                 .expect("verdict");
             let restored_value = match restored {
                 TemporalVerdict::WindowLimitReached { value, .. } => value,
@@ -459,7 +462,7 @@ fn a_condition_refusal_reads_its_position_and_catalog_outcome() {
         Some(fsl_replay_spine::spine::TemporalRecord::ConditionRefused { position: 2 })
     ));
     assert_eq!(record.temporal().expect("row").kind(), "condition-refused");
-    assert!(record.temporal().expect("row").verdict().is_none());
+    assert!(restored_verdict(record.temporal().expect("row")).is_none());
     assert_eq!(record.code(), Some("invalid_runtime_input"));
     assert_eq!(record.cause(), Some("invalid-value"));
     assert_eq!(
@@ -478,7 +481,7 @@ fn a_condition_refusal_reads_its_position_and_catalog_outcome() {
         ("truth", json!(false), "disposition.truth"),
         (
             "outcome",
-            json!({"kind": "incomplete", "limit": "work_units"}),
+            json!({"kind": "incomplete", "limit": "max_window_values"}),
             "disposition.outcome",
         ),
     ] {

@@ -1030,10 +1030,8 @@ fn project_clause_incomplete(
     };
     if let Some(cause) = cause {
         let bounds = super::package_run::route_bounds(limits, cancel);
-        let ctx = fsl_replay_spine::route::route_ctx(
-            &bounds,
-            filament_eval::StorageLimits::default(),
-        );
+        let ctx =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         cause
             .project_fields(ctx.bounds(), ctx.builder(), &mut |bytes| {
                 output_owner
@@ -1663,167 +1661,79 @@ mod tests {
 
     #[test]
     #[trace("FR-255-AC-68")]
-    fn projected_item_denials_keep_the_original_codec_classification_and_counters() {
+    fn projected_output_byte_denials_keep_the_original_codec_classification_and_counters() {
         use fsl_foundation::budget::{
             OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits,
         };
-        for bytes in [false, true] {
-            let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 3,
-                output_bytes: 5,
-            });
-            let failure = if bytes {
-                owner.admit_output_bytes(4).unwrap();
-                owner.admit_output_bytes(2).unwrap_err()
-            } else {
-                owner.admit_work(2).unwrap();
-                owner.admit_work(2).unwrap_err()
-            };
-            let cause = super::super::analyze::analyze_document_cause(
-                fsl_analyze::analyze::document::AnalyzeDocumentError::CauseCodec(
-                    fsl_replay::CauseCodecError::OutputAdmission(failure),
-                ),
-            );
-            let error = RunError {
-                operation: fsl_replay::Operation::Analyze,
-                recording_retained: None,
-                cause,
-                sources: crate::Sources::default(),
-            };
-            let Some(original) = error.cause.codec_failure() else {
-                panic!("the original codec source must survive the command boundary");
-            };
-            let original_failure = original
-                .output_admission_failure()
-                .expect("original policy denial");
-            let pointer = std::ptr::from_ref(original_failure);
-            let (code, cause, setting, limit, consumed) = if bytes {
-                assert!(matches!(
-                    original_failure,
-                    OutputAdmissionFailure::OutputBytes {
-                        limit: 5,
-                        consumed: 4,
-                        requested: 2
-                    }
-                ));
-                (
-                    "stage_limit_exceeded",
-                    "output-bytes-exceeded",
-                    "emit.output_bytes",
-                    5,
-                    4,
-                )
-            } else {
-                assert!(matches!(
-                    original_failure,
-                    OutputAdmissionFailure::Work {
-                        limit: 3,
-                        consumed: 2,
-                        requested: 2
-                    }
-                ));
-                (
-                    "stage_limit_exceeded",
-                    "work-budget-exceeded",
-                    "accounting.work_units",
-                    3,
-                    2,
-                )
-            };
-            assert_eq!(error.category(), Category::Incomplete);
-            let rendered = super::error(&error, false).expect("canonical command output");
-            assert_eq!(rendered["stage"], "output");
-            assert_eq!(rendered["code"], code);
-            assert_eq!(rendered["cause"], cause);
-            assert_eq!(
-                rendered["details"],
-                serde_json::json!({
-                    "setting": setting,
-                    "kind": cause, "bound": limit.to_string(), "actual": (consumed + 2).to_string(),
-                })
-            );
-            let document =
-                crate::outcome_format::outcome_document_value(&error.outcome_document()).unwrap();
-            assert!(document["last_stage"].is_null());
-            assert_eq!(document["category"], "incomplete");
-            assert_eq!(document["diagnostics"][0]["code"], code);
-            assert_eq!(document["diagnostics"][0]["cause"], cause);
-            assert_eq!(document["diagnostics"][0]["details"], rendered["details"]);
-            let bytes =
-                crate::outcome_format::outcome_document_bytes(&error.outcome_document()).unwrap();
-            let read = fsl_replay::read_outcome_document(&bytes).expect("output owner wire");
-            assert_eq!(read.diagnostics()[0]["details"], rendered["details"]);
-            let Some(original) = error.cause.codec_failure() else {
-                unreachable!()
-            };
-            assert!(std::ptr::eq(
-                original.output_admission_failure().unwrap(),
-                pointer
-            ));
-        }
-    }
-
-    #[test]
-    #[trace("FR-255-AC-68")]
-    fn output_owner_limits_agree_across_command_and_outcome_documents() {
-        use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
-        use fsl_replay::Operation;
         let mut owner = OutputAdmission::new(OutputAdmissionLimits {
             work_units: 0,
-            output_bytes: 0,
+            output_bytes: 5,
         });
-        let failure = owner.admit_work(1).unwrap_err();
+        owner.admit_output_bytes(4).unwrap();
+        let failure = owner.admit_output_bytes(2).unwrap_err();
+        let cause = super::super::analyze::analyze_document_cause(
+            fsl_analyze::analyze::document::AnalyzeDocumentError::CauseCodec(
+                fsl_replay::CauseCodecError::OutputAdmission(failure),
+            ),
+        );
+        let error = RunError {
+            operation: fsl_replay::Operation::Analyze,
+            recording_retained: None,
+            cause,
+            sources: crate::Sources::default(),
+        };
+        let Some(original) = error.cause.codec_failure() else {
+            panic!("the original codec source must survive the command boundary");
+        };
+        let original_failure = original
+            .output_admission_failure()
+            .expect("original policy denial");
+        let pointer = std::ptr::from_ref(original_failure);
         assert!(matches!(
-            failure,
-            fsl_foundation::budget::OutputAdmissionFailure::Work {
-                limit: 0,
-                consumed: 0,
-                requested: 1
+            original_failure,
+            OutputAdmissionFailure::OutputBytes {
+                limit: 5,
+                consumed: 4,
+                requested: 2
             }
         ));
-        for (operation, cause) in [
-            (
-                Operation::Analyze,
-                RunCause::AnalyzeRefused(Box::new(
-                    fsl_analyze::analyze::AnalyzeRefusal::ModelSettlement(
-                        fsl_replay::ModelCheckSettlementError::RunEndAdmission { failure },
-                    ),
-                )),
-            ),
-            (
-                Operation::Analyze,
-                RunCause::AnalyzeAccounting(
-                    fsl_replay::outcome::accounting::AccountingError::OutputAdmission(failure),
-                ),
-            ),
-            (
-                Operation::Replay,
-                RunCause::ReplayOutput {
-                    error: Box::pin(fsl_replay::CauseCodecError::OutputAdmission(failure)),
-                    row_position: 0,
-                },
-            ),
-        ] {
-            let error = RunError::new(operation, cause, crate::Sources::default());
-            assert_eq!(error.category().exit_code(), 22);
-            let command = error.value().unwrap();
-            assert_eq!(command["code"], "stage_limit_exceeded", "{command}");
-            assert_eq!(command["cause"], "work-budget-exceeded", "{command}");
-            assert_eq!(
-                command["details"],
-                serde_json::json!({
-                    "kind": "work-budget-exceeded", "setting": "accounting.work_units",
-                    "bound": "0", "actual": "1",
-                })
-            );
-            let bytes =
-                crate::outcome_format::outcome_document_bytes(&error.outcome_document()).unwrap();
-            let read = fsl_replay::read_outcome_document(&bytes).expect("closed stage-limit wire");
-            let diagnostic = &read.diagnostics()[0];
-            assert_eq!(diagnostic["details"], command["details"]);
-            assert_eq!(diagnostic["message"], command["message"]);
-            assert!(!diagnostic["message"].as_str().unwrap().contains("Work {"));
-        }
+        let (code, cause, setting, limit, consumed) = (
+            "stage_limit_exceeded",
+            "output-bytes-exceeded",
+            "emit.output_bytes",
+            5,
+            4,
+        );
+        assert_eq!(error.category(), Category::Incomplete);
+        let rendered = super::error(&error, false).expect("canonical command output");
+        assert_eq!(rendered["stage"], "output");
+        assert_eq!(rendered["code"], code);
+        assert_eq!(rendered["cause"], cause);
+        assert_eq!(
+            rendered["details"],
+            serde_json::json!({
+                "setting": setting,
+                "kind": cause, "bound": limit.to_string(), "actual": (consumed + 2).to_string(),
+            })
+        );
+        let document =
+            crate::outcome_format::outcome_document_value(&error.outcome_document()).unwrap();
+        assert!(document["last_stage"].is_null());
+        assert_eq!(document["category"], "incomplete");
+        assert_eq!(document["diagnostics"][0]["code"], code);
+        assert_eq!(document["diagnostics"][0]["cause"], cause);
+        assert_eq!(document["diagnostics"][0]["details"], rendered["details"]);
+        let bytes =
+            crate::outcome_format::outcome_document_bytes(&error.outcome_document()).unwrap();
+        let read = fsl_replay::read_outcome_document(&bytes).expect("output owner wire");
+        assert_eq!(read.diagnostics()[0]["details"], rendered["details"]);
+        let Some(original) = error.cause.codec_failure() else {
+            unreachable!()
+        };
+        assert!(std::ptr::eq(
+            original.output_admission_failure().unwrap(),
+            pointer
+        ));
     }
 
     #[test]

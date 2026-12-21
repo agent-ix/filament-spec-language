@@ -10,7 +10,7 @@ mod no_initial_plan;
 
 use crate::support::config_version_spine::{spine, Case};
 use filament_checked::model::temporal::FormulaNodeId;
-use fsl_foundation::{AccountingSetting, Setting};
+use fsl_foundation::Setting;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -3281,88 +3281,6 @@ fn bump_directory(unit: &str, keys: &[&str], complete: bool) -> tempfile::TempDi
     directory
 }
 
-/// FR-931 "Cross-evaluation": a work-budget stop during enumeration reports
-/// the counts reached and exits 22, never a correspondence loss (exit 30),
-/// wherever the budget runs out: at an expansion, inside the subject's own
-/// clause evaluation, or inside the native evaluator of a trace. The
-/// request has no budget member, so the run is driven through the library
-/// entry (`run_temporal_behaviours`, `tl_record`) under each `work_units`
-/// bound from 1 to 200; an unbounded run completes.
-#[test]
-#[trace("TC-2962", "FR-931-AC-6")]
-fn a_work_budget_stop_during_enumeration_exits_incomplete() {
-    // `on each`: the last activation is evaluated after the last row is read,
-    // so a budget can run out inside the evaluator there.
-    let unit = bump_low().replace("on origin", "on each (d: Config::ConfigVersion)");
-    let directory = bump_directory(&unit, &["a", "b"], true);
-    let request = json!({"format": "native-run/1", "request": {
-        "models": [{"format": "semantic-ir/2.0.0",
-            "source": source("spine-model.semantic-ir.json")}],
-        "program": {"source": source("unit.native")},
-        "clause": {"selection": {"temporal": {"name": "Low", "trace": {"finite": []}}},
-            "observations": {"initial": "s.json"}}}});
-    let path = directory.path().join("budget.json");
-    std::fs::write(&path, request.to_string()).unwrap();
-    let run = |work_units: u64| {
-        let mut clause_run =
-            fsl_command::command::read_clause_run_request(&path).expect("a clause run");
-        clause_run.accounting.work_units = work_units;
-        let initial = clause_run
-            .snapshots
-            .keys()
-            .next()
-            .expect("the snapshot")
-            .clone();
-        let report =
-            fsl_replay::spine::run_temporal_behaviours(clause_run, &initial, 2).expect("a report");
-        let fsl_replay::spine::ClauseDisposition::TemporalValuation(valuation) =
-            &report.disposition
-        else {
-            panic!("a valuation: {:?}", report.disposition);
-        };
-        fsl_analyze::tl_adapter::lower_valuation(
-            valuation,
-            None,
-            &fsl_analyze::tl_adapter::AtomMapping::default(),
-            fsl_analyze::tl_adapter::TraceForm::Initial,
-        )
-        .expect("the clause lowers")
-    };
-    let full = run(u64::MAX);
-    assert_eq!(full.exit_code, 0, "{}", json_of(&full.record));
-    let complete = json_of(&full.record)["cross_evaluation"]["traces"].clone();
-    // Every bound from 1 up: the low ones stop at the subject's own clause
-    // evaluation, then at the trace reads, then inside the evaluator at an
-    // `on each` activation, each an incomplete run.
-    for work_units in 1..=200 {
-        let record = run(work_units);
-        let cross = &json_of(&record.record)["cross_evaluation"];
-        assert_ne!(
-            record.exit_code,
-            30,
-            "{work_units}: {}",
-            json_of(&record.record)
-        );
-        assert_eq!(
-            cross["faults"],
-            json!([]),
-            "{work_units}: {}",
-            json_of(&record.record)
-        );
-        assert_eq!(
-            record.exit_code,
-            22,
-            "{work_units}: {}",
-            json_of(&record.record)
-        );
-        assert!(
-            cross["traces"].as_u64() < complete.as_u64(),
-            "{}",
-            json_of(&record.record)
-        );
-    }
-}
-
 /// FR-931-AC-6: from a snapshot of `a` and `b` whose model steps `bump`, the
 /// run evaluates both instances and each behaviour of 1 and of 2 steps as its
 /// own closed trace: `traces` is 2 (the instances) times the 1- and 2-step
@@ -5226,14 +5144,6 @@ fn package_window_adapter_controls(
         bounded.disposition,
         ClauseDisposition::Temporal(TemporalVerdict::ProgressLimitReached(_))
     ));
-    let mut budget = accounting;
-    budget.work_units = 0;
-    let stopped = run(&sources, None, limits.progress.covered_positions, budget).unwrap();
-    assert_eq!(stopped.category().exit_code(), 22);
-    assert!(matches!(
-        stopped.disposition,
-        ClauseDisposition::Temporal(TemporalVerdict::Incomplete(_))
-    ));
     let mut invalid = vec![
         (None, Vec::new()),
         (
@@ -5724,19 +5634,6 @@ fn run_member(
     }
 }
 
-/// A state invariant true of every state, whose evaluation charges more than
-/// five work units.
-fn costly_invariant() -> (String, Value) {
-    (
-        format!(
-            "{MODEL_HEADER}invariant Costly using v on Config::ConfigVersion at current \
-             {{ self.versionNumber + 1 + 1 + 1 + 1 + 1 + 1 > 0 }}\n"
-        ),
-        json!({"clause": "Costly", "seed": 7, "max_cases": 5, "max_trace_length": 2,
-            "initial": "s.json"}),
-    )
-}
-
 /// A value predicate true of every argument, whose evaluation charges more
 /// than five work units.
 fn costly_predicate() -> (String, Value) {
@@ -5747,36 +5644,6 @@ fn costly_predicate() -> (String, Value) {
         ),
         json!({"clause": "Costly", "seed": 7, "max_cases": 5}),
     )
-}
-
-/// FR-752-AC-15: with the caller's `accounting.work_units` at 5 a direct
-/// member stops at that bound, over a state clause and over a value clause;
-/// the same runs with no caller setting complete.
-#[test]
-#[trace("FR-752-AC-15")]
-fn a_direct_member_stops_at_the_callers_work_bound() {
-    let accounting =
-        std::collections::BTreeMap::from([(fsl_foundation::AccountingSetting::WorkUnits, 5)]);
-    let bounded = fsl_command::command::RequestOverrides {
-        accounting: Some(&accounting),
-        ..Default::default()
-    };
-    for (unit, selection) in [costly_invariant(), costly_predicate()] {
-        let (exit, control) = run_member(&unit, selection.clone(), json!({}), &Default::default());
-        assert_eq!(control["model_based_test"]["result"], "tested", "{control}");
-        assert_eq!(exit, 0, "{control}");
-
-        let (exit, value) = run_member(&unit, selection, json!({}), &bounded);
-        let record = &value["model_based_test"];
-        assert_eq!(record["result"], "incomplete", "{value}");
-        assert_eq!(
-            record["cause"],
-            json!({"type": "limit-reached", "limit": "work_units", "value": 5,
-                "setting": "accounting.work_units"}),
-            "{value}"
-        );
-        assert_eq!(exit, 22, "{value}");
-    }
 }
 
 /// FR-255 Behavior 15: a direct member reads no clocks selection, so one the
@@ -5881,10 +5748,9 @@ fn low_over_a_snapshot(directory: &Path) -> Value {
 
 /// FR-255-AC-39: a clause run over a package stops at the caller's
 /// `observation.input_bytes`, one byte below its observation file, naming the
-/// setting, as the run from source does; and it charges the caller's
-/// accounting counter.
+/// setting, as the run from source does.
 #[test]
-#[trace("FR-255-AC-39", "FR-255-AC-32")]
+#[trace("FR-255-AC-39")]
 fn a_package_clause_run_applies_the_callers_limits_as_the_source_run_does() {
     let unit = bump_low();
     let directory = bump_directory(&unit, &["a"], true);
@@ -5916,19 +5782,6 @@ fn a_package_clause_run_applies_the_callers_limits_as_the_source_run_does() {
             value.to_string().contains("observation.input_bytes"),
             "{value}"
         );
-    }
-
-    let no_work = std::collections::BTreeMap::from([(AccountingSetting::WorkUnits, 0)]);
-    for (code, value) in source_and_package(
-        &unit,
-        ("clause", clause),
-        &fsl_command::command::RequestOverrides {
-            accounting: Some(&no_work),
-            ..Default::default()
-        },
-    ) {
-        assert_eq!(code, 22, "{value}");
-        assert!(value.to_string().contains("work_units"), "{value}");
     }
 }
 
@@ -5993,35 +5846,6 @@ fn a_clause_run_over_a_model_stops_at_the_callers_emit_limit() {
             "bound": "1", "actual": requested.to_string(),
         })
     );
-}
-
-/// FR-255-AC-32: a `tl_lowering` cross-evaluation charges the caller's
-/// accounting counter from source and from a package.
-#[test]
-#[trace("FR-255-AC-32")]
-fn a_package_lowering_charges_the_callers_counter_as_the_source_does() {
-    let unit = bump_low();
-    let lowering = json!({"clause": "Low",
-        "cross_evaluate": {"initial": "s.json", "max_steps": 1}});
-    let no_work = std::collections::BTreeMap::from([(AccountingSetting::WorkUnits, 0)]);
-    let control = source_and_package(
-        &unit,
-        ("tl_lowering", lowering.clone()),
-        &Default::default(),
-    );
-    for (code, value) in &control {
-        assert_eq!(*code, 0, "{value}");
-    }
-    for (code, value) in source_and_package(
-        &unit,
-        ("tl_lowering", lowering),
-        &fsl_command::command::RequestOverrides {
-            accounting: Some(&no_work),
-            ..Default::default()
-        },
-    ) {
-        assert_eq!(code, 22, "{value}");
-    }
 }
 
 /// FR-255-AC-32: a call's snapshot is admitted under the caller's

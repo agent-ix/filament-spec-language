@@ -1692,8 +1692,9 @@ test_support_public!(
             preparation: ProtocolPreparation<'_>,
             _max_live_instances: u64,
             accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+            ctx: &mut EvalContext<'_>,
         ) -> Self::Output {
-            self.model_prepared(result, preparation.into_model(), accounting)
+            self.model_prepared(result, preparation.into_model(), accounting, ctx)
         }
 
         /// No protocol system was constructed. The original result remains intact.
@@ -1701,6 +1702,7 @@ test_support_public!(
             &mut self,
             result: Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
             accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+            ctx: &mut EvalContext<'_>,
         ) -> Self::Output;
 
         /// Construction stopped after model admission. Preserve that same model
@@ -1710,6 +1712,7 @@ test_support_public!(
             result: Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
             model: ModelSystem<'_>,
             accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+            ctx: &mut EvalContext<'_>,
         ) -> Self::Output;
 
         /// Move the actual system after its semantic run, without rebuilding its
@@ -1718,6 +1721,7 @@ test_support_public!(
             &mut self,
             result: Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
             system: ProtocolSystem<'_, M>,
+            ctx: &mut EvalContext<'_>,
         ) -> Self::Output;
 
         /// Finalize after native search with the same accounting record that
@@ -1729,8 +1733,9 @@ test_support_public!(
             result: Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
             system: ProtocolSystem<'_, M>,
             _accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+            ctx: &mut EvalContext<'_>,
         ) -> Self::Output {
-            self.prepared(result, system)
+            self.prepared(result, system, ctx)
         }
     }
 );
@@ -1749,7 +1754,7 @@ fn check_protocol_finalizing_published<F: ProtocolFinalizer>(
     ctx: &mut EvalContext<'_>,
 ) -> F::Output {
     if let Err(original) = reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes) {
-        return finalizer.unprepared(Err(original), None);
+        return finalizer.unprepared(Err(original), None, ctx);
     }
     let retained = published_budget(ctx);
     check_protocol_finalizing(
@@ -1773,6 +1778,7 @@ impl ProtocolFinalizer for OutcomeOnly {
         &mut self,
         result: Self::Output,
         _accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+        _ctx: &mut EvalContext<'_>,
     ) -> Self::Output {
         result
     }
@@ -1783,6 +1789,7 @@ impl ProtocolFinalizer for OutcomeOnly {
         result: Self::Output,
         _model: ModelSystem<'_>,
         _accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+        _ctx: &mut EvalContext<'_>,
     ) -> Self::Output {
         result
     }
@@ -1792,6 +1799,7 @@ impl ProtocolFinalizer for OutcomeOnly {
         &mut self,
         result: Self::Output,
         _system: ProtocolSystem<'_, M>,
+        _ctx: &mut EvalContext<'_>,
     ) -> Self::Output {
         result
     }
@@ -1840,7 +1848,7 @@ pub fn check_protocol_finalizing_with_accounting<F: ProtocolFinalizer>(
         ctx,
     ) {
         Ok(output) => output,
-        Err(refusal) => finalizer.unprepared(settle_stop(Err(refusal), ctx), accounting),
+        Err(refusal) => finalizer.unprepared(settle_stop(Err(refusal), ctx), accounting, ctx),
     }
 }
 
@@ -1878,7 +1886,7 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
         return Err(ModelCheckRefusal::InvariantOverProtocol);
     }
     if let Some(outcome) = protocol_reduction_precheck(request.item, reductions)? {
-        return Ok(finalizer.unprepared(Ok(outcome), accounting.as_deref_mut()));
+        return Ok(finalizer.unprepared(Ok(outcome), accounting.as_deref_mut(), ctx));
     }
     if let ModelCheckItem::Clause { clause, .. } = request.item {
         if clause.property_form() == Some(PropertyForm::Liveness) {
@@ -1931,6 +1939,7 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
                 prepare_stop(refusal),
                 model,
                 accounting.as_deref_mut(),
+                ctx,
             ))
         }
     };
@@ -2090,7 +2099,7 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
                     accounting.as_deref_mut(),
                     ctx,
                 );
-                finalizer.prepared_with_accounting(outcome, system, accounting)
+                finalizer.prepared_with_accounting(outcome, system, accounting, ctx)
             },
             ctx,
         ),
@@ -2123,7 +2132,7 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
                         accounting.as_deref_mut(),
                         ctx,
                     );
-                    finalizer.prepared_with_accounting(outcome, system, accounting)
+                    finalizer.prepared_with_accounting(outcome, system, accounting, ctx)
                 },
                 ctx,
             )
@@ -2156,7 +2165,7 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
                         accounting.as_deref_mut(),
                         ctx,
                     );
-                    finalizer.prepared_with_accounting(outcome, system, accounting)
+                    finalizer.prepared_with_accounting(outcome, system, accounting, ctx)
                 },
                 ctx,
             )
@@ -2209,6 +2218,7 @@ fn finish_protocol_system<'a, M: MemoryModel, F: ProtocolFinalizer>(
             ),
             model,
             accounting,
+            ctx,
         );
     };
     // The constructor holds the context while it builds; the run over the
@@ -2241,6 +2251,7 @@ fn finish_protocol_system<'a, M: MemoryModel, F: ProtocolFinalizer>(
                 recovered.expect("failed construction retains its same original model owner"),
                 live_instances,
                 accounting,
+                ctx,
             ),
         }
     } else {
@@ -2268,6 +2279,7 @@ fn finish_protocol_system<'a, M: MemoryModel, F: ProtocolFinalizer>(
                 construction_refusal(refusal, ctx, max_candidates),
                 recovered.expect("failed construction retains its original admitted model"),
                 accounting,
+                ctx,
             ),
         }
     }
@@ -2407,7 +2419,7 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                         outcome => outcome,
                     };
                     let outcome = settle_stop(outcome, ctx);
-                    finalizer.prepared_with_accounting(outcome, system, accounting)
+                    finalizer.prepared_with_accounting(outcome, system, accounting, ctx)
                 },
                 ctx,
             )
@@ -2460,7 +2472,7 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                         outcome => outcome,
                     };
                     let outcome = settle_stop(outcome, ctx);
-                    finalizer.prepared_with_accounting(outcome, system, accounting)
+                    finalizer.prepared_with_accounting(outcome, system, accounting, ctx)
                 },
                 ctx,
             )
@@ -2508,7 +2520,7 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                     outcome => outcome,
                 };
                 let outcome = settle_stop(outcome, ctx);
-                finalizer.prepared_with_accounting(outcome, system, accounting)
+                finalizer.prepared_with_accounting(outcome, system, accounting, ctx)
             },
             ctx,
         ),

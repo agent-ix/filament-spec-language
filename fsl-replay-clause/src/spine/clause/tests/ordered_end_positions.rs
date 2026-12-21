@@ -10,6 +10,7 @@
 //! `Sequence<Reference<Pump>>[0,3]`; `Pump` has the field `n: Integer`.
 
 use super::*;
+use fsl_replay_base::test_support::prelude::*;
 use filament_semantic_value::catalog::Category;
 use fsl_semantics::model::intake::meaning;
 
@@ -176,7 +177,13 @@ fn run_order(positions: [Option<serde_json::Value>; 3]) -> ClauseDisposition {
             }),
         },
     };
-    let packages = fsl_model_intake::package_input([domain_document().as_slice()]).unwrap();
+    let fixture = FixtureContext::new();
+    let packages = fsl_model_intake::package_input(
+        [domain_document().as_slice()],
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .unwrap();
     let mut request = config_version_request_for(
         UNIT.to_owned(),
         packages,

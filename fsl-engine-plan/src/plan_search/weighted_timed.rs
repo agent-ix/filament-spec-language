@@ -247,11 +247,10 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         let goals = self
             .ops
             .timed_goal_bounds(self.rules, self.ctx)
-            .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
+            .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop, self.ctx)))?;
         let Some(timed) = self.ops.dense_timed_system(self.rules) else {
             return Ok((None, None));
         };
-        let translate = |original| Stop::Cause(self.ops.timed_region_stop(original));
         let (timing, cell) = Timing::initial(
             timed,
             self.ctx,
@@ -259,8 +258,10 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             goals,
             self.ops.dense_policy_bounds(self.rules),
         )
-        .map_err(translate)?;
-        let evidence = timing.evidence(self.ctx, &cell).map_err(translate)?;
+        .map_err(|original| Stop::Cause(self.ops.timed_region_stop(original, self.ctx)))?;
+        let evidence = timing
+            .evidence(self.ctx, &cell)
+            .map_err(|original| Stop::Cause(self.ops.timed_region_stop(original, self.ctx)))?;
         self.weighted_timing = Some(timing);
         Ok((Some(Arc::new(cell)), Some(evidence)))
     }
@@ -275,19 +276,18 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             .weighted
             .as_ref()
             .map(Arc::clone)
-            .ok_or_else(|| Stop::Cause(self.ops.timed_region_stop(broken().into())))?;
+            .ok_or_else(|| Stop::Cause(self.ops.timed_region_stop(broken().into(), self.ctx)))?;
         let mut action_sets = Vec::new();
         let system = self.system;
         for history in cell.support.iter().flatten() {
-            let state = history
-                .states
-                .last()
-                .ok_or_else(|| Stop::Cause(self.ops.timed_region_stop(broken().into())))?;
+            let state = history.states.last().ok_or_else(|| {
+                Stop::Cause(self.ops.timed_region_stop(broken().into(), self.ctx))
+            })?;
             let Some(actions) = self.actions_at(state)? else {
                 return Ok(());
             };
             grow_policy_storage(&mut action_sets, 1, self.ctx)
-                .map_err(|stop| Stop::Cause(self.ops.timed_region_stop(stop.into())))?;
+                .map_err(|stop| Stop::Cause(self.ops.timed_region_stop(stop.into(), self.ctx)))?;
             action_sets.push(actions);
         }
         self.nodes[parent].expanded = true;
@@ -295,10 +295,9 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             return Ok(());
         };
         for action in first {
-            let translated = |original| Stop::Cause(self.ops.timed_region_stop(original));
             let mut scheduled = Vec::new();
             grow_policy_storage(&mut scheduled, action_sets.len(), self.ctx)
-                .map_err(|stop| translated(stop.into()))?;
+                .map_err(|stop| Stop::Cause(self.ops.timed_region_stop(stop.into(), self.ctx)))?;
             for candidates in &action_sets {
                 if let Some(matched) = candidates
                     .iter()
@@ -312,44 +311,48 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             if scheduled.len() != action_sets.len() {
                 continue;
             }
-            let draw = action
-                .draws
-                .first()
-                .ok_or_else(|| translated(broken().into()))?;
+            let draw = action.draws.first().ok_or_else(|| {
+                Stop::Cause(self.ops.timed_region_stop(broken().into(), self.ctx))
+            })?;
             let step = self
                 .ops
                 .retain_action_step(action, draw, system, self.ctx)
-                .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
+                .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop, self.ctx)))?;
             let position = usize::try_from(self.nodes[parent].depth)
                 .ok()
                 .and_then(|depth| depth.checked_add(1))
-                .ok_or_else(|| translated(broken().into()))?;
+                .ok_or_else(|| {
+                    Stop::Cause(self.ops.timed_region_stop(broken().into(), self.ctx))
+                })?;
             let variants = {
-                let timed = self
-                    .ops
-                    .dense_timed_system(self.rules)
-                    .ok_or_else(|| translated(broken().into()))?;
-                let timing = self
-                    .weighted_timing
-                    .as_ref()
-                    .ok_or_else(|| translated(broken().into()))?;
+                let timed = self.ops.dense_timed_system(self.rules).ok_or_else(|| {
+                    Stop::Cause(self.ops.timed_region_stop(broken().into(), self.ctx))
+                })?;
+                let timing = self.weighted_timing.as_ref().ok_or_else(|| {
+                    Stop::Cause(self.ops.timed_region_stop(broken().into(), self.ctx))
+                })?;
                 timing
                     .advance(timed, self.ctx, &cell, position, &scheduled, None)
-                    .map_err(translated)?
+                    .map_err(|original| {
+                        Stop::Cause(self.ops.timed_region_stop(original, self.ctx))
+                    })?
             };
             let key = self
                 .ops
                 .step_key(self.rules, self.ctx, &step)
-                .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
+                .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop, self.ctx)))?;
             for cell in variants {
                 if self.has_dense_policies() {
-                    let timing = self
-                        .weighted_timing
-                        .as_ref()
-                        .ok_or_else(|| translated(broken().into()))?;
-                    let regions = timing.goal_regions(self.ctx, &cell).map_err(translated)?;
+                    let timing = self.weighted_timing.as_ref().ok_or_else(|| {
+                        Stop::Cause(self.ops.timed_region_stop(broken().into(), self.ctx))
+                    })?;
+                    let regions = timing.goal_regions(self.ctx, &cell).map_err(|original| {
+                        Stop::Cause(self.ops.timed_region_stop(original, self.ctx))
+                    })?;
                     let words = super::dense_policies::weighted_histories(&cell.support, self.ctx)
-                        .map_err(translated)?;
+                        .map_err(|original| {
+                            Stop::Cause(self.ops.timed_region_stop(original, self.ctx))
+                        })?;
                     let mut parents = words;
                     for history in &mut parents {
                         history.pop();
@@ -358,14 +361,15 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                         continue;
                     }
                 }
-                let timing = self
-                    .weighted_timing
-                    .as_ref()
-                    .ok_or_else(|| translated(broken().into()))?;
-                self.ops
-                    .dense_timed_system(self.rules)
-                    .ok_or_else(|| translated(broken().into()))?;
-                let claim = timing.evidence(self.ctx, &cell).map_err(translated)?;
+                let timing = self.weighted_timing.as_ref().ok_or_else(|| {
+                    Stop::Cause(self.ops.timed_region_stop(broken().into(), self.ctx))
+                })?;
+                self.ops.dense_timed_system(self.rules).ok_or_else(|| {
+                    Stop::Cause(self.ops.timed_region_stop(broken().into(), self.ctx))
+                })?;
+                let claim = timing.evidence(self.ctx, &cell).map_err(|original| {
+                    Stop::Cause(self.ops.timed_region_stop(original, self.ctx))
+                })?;
                 self.charge(super::PlanLimit::MaxWork)?;
                 let scenarios = project_support(
                     system,
@@ -373,18 +377,18 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                     &cell.support,
                     self.ctx,
                 )
-                .map_err(|stop| Stop::Cause(self.ops.timed_region_stop(stop)))?;
+                .map_err(|stop| Stop::Cause(self.ops.timed_region_stop(stop, self.ctx)))?;
                 let step = self
                     .ops
                     .copy_step(self.ctx, &step)
-                    .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
+                    .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop, self.ctx)))?;
                 self.admit_scenarios(
                     parent,
                     next,
                     (
                         self.ops
                             .copy_step_key(self.ctx, &key)
-                            .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?,
+                            .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop, self.ctx)))?,
                         None,
                     ),
                     step,
