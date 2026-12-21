@@ -122,7 +122,12 @@ pub(super) fn decode(
         Value::String(name) if !name.is_empty() => ClauseSelector::Name(name.clone()),
         Value::Object(_) => ClauseSelector::Identity(
             fsl_foundation::node_wire::node_key_from_json(clause_value, bounds, storage)
-                .map_err(DecodeError::Stop)?,
+                .map_err(|stop| match stop {
+                    filament_exact::Stop::Semantic(filament_exact::SemanticStop::NodeWire(_)) => {
+                        DecodeError::Request(refuse("clause", "invalid-value"))
+                    }
+                    stop => DecodeError::Stop(stop),
+                })?,
         ),
         _ => return Err(DecodeError::Request(refuse("clause", "invalid-value"))),
     };

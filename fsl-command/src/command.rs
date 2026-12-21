@@ -340,6 +340,7 @@ pub struct CompileOutcome {
     document: fsl_replay::OutcomeDocument,
     handoff_compiled: Option<crate::package_inputs::EmittedPackageInputs>,
     handoff_temporal_selections: Vec<crate::package_inputs::ClockSelection>,
+    handoff_extension_catalog: Option<fsl_semantics::library::bundle::DefinitionCatalog>,
     sources: crate::Sources,
 }
 
@@ -5293,6 +5294,7 @@ fn compile_outcome_inner(
                 document,
                 handoff_compiled: None,
                 handoff_temporal_selections: Vec::new(),
+                handoff_extension_catalog: None,
                 sources: crate::Sources::default(),
             };
             outcome.sources = crate::Sources::from_sources(intake.sources.iter().cloned());
@@ -5351,6 +5353,7 @@ fn compile_outcome_inner(
                     outcome.artifact.bytes(),
                     compiled,
                     std::mem::take(&mut outcome.handoff_temporal_selections),
+                    outcome.handoff_extension_catalog.as_ref(),
                     &intake,
                 )?,
             ))
@@ -5507,6 +5510,7 @@ fn stage_compile_handoff(
     package_bytes: &[u8],
     compiled: crate::package_inputs::EmittedPackageInputs,
     temporal_selections: Vec<crate::package_inputs::ClockSelection>,
+    definition_catalog: Option<&fsl_semantics::library::bundle::DefinitionCatalog>,
     intake: &Intake<'_>,
 ) -> Result<crate::checked_handoff::StagedTree> {
     let source_path = directory.join(&request.program.sources[0].file);
@@ -5554,6 +5558,7 @@ fn stage_compile_handoff(
         compiled,
         package_bytes,
         &request.program.sources[0].file,
+        definition_catalog,
     )
     .map_err(|error| handoff_write_cause(error, intake))
 }
@@ -5953,7 +5958,7 @@ fn complete_sources(
          libraries,
          models,
          inventory,
-         _extension_catalog,
+         extension_catalog,
          failure| {
             let cancel = intake.cancel.clone();
             #[cfg(feature = "test-support")]
@@ -6029,6 +6034,10 @@ fn complete_sources(
                 document,
                 handoff_compiled,
                 handoff_temporal_selections,
+                handoff_extension_catalog: request
+                    .handoff
+                    .as_ref()
+                    .map(|_| extension_catalog.clone()),
                 sources: crate::Sources::default(),
             })
         },

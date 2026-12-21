@@ -1171,6 +1171,16 @@ fn stream(
     exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<MonitorSummary> {
     let mut output = super::package_run::output_owner();
+    // The session's cancellation handle is already tripped when a prefix is
+    // rendered. Give serialization a fresh bounded context so writing that
+    // prefix does not turn the recorded cancellation back into a route error.
+    let render_cancel = Cancel::new();
+    let render_bounds = fsl_replay_spine::route::route_bounds(
+        *context.bounds().limits(),
+        &render_cancel,
+    );
+    let render_context =
+        fsl_replay_spine::route::route_ctx(&render_bounds, filament_eval::StorageLimits::default());
     let mut observed = session.observations_seen();
     let mut read = 0_u64;
     let mut refused = 0_u64;
@@ -1342,7 +1352,7 @@ fn stream(
         .zip(outcome.records.iter().zip(&outcome.settlements))
     {
         let status = ClauseStatus::Pending(record.clone());
-        let (disposition, basis, _) = report_value(&status, &mut output, context)?;
+        let (disposition, basis, _) = report_value(&status, &mut output, &render_context)?;
         codes.push(record.category.exit_code());
         clauses.push(json!({
             "clause": name,
@@ -1357,7 +1367,7 @@ fn stream(
         }));
     }
     let ledger = match &outcome.ledger {
-        Some(ledger) => write_ledger(ledger, exec.bounds(), exec.storage().budget())
+        Some(ledger) => write_ledger(ledger, &render_bounds, exec.storage().budget())
             .map_err(|stop| super::stop_cause(stop, |stop| exec.stop_record(stop)))?
             .map_err(|error| invalid(&error.at, error.reason))?,
         None => Value::Null,
