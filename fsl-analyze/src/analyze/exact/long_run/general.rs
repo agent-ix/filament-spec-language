@@ -86,12 +86,8 @@ fn complete_source_locks(
                 .ok_or(ProbabilityDocumentError::Malformed)? = true;
         }
     }
-    let mut needed = kernel::support_predecessors(
-        &source.product,
-        observed,
-        |_| true,
-        candidate.admission(),
-    )?;
+    let mut needed =
+        kernel::support_predecessors(&source.product, observed, |_| true, candidate.admission())?;
     for reached in &mut needed {
         candidate.poll()?;
         *reached = !*reached;
@@ -141,6 +137,7 @@ pub(in crate::analyze::exact) fn run(
         settled(
             ExactProbBuildIssue::RegionNotBuilt(RegionCause::DelayWeightedFraction),
             subject,
+            route,
         )
     };
     if claim.activation().is_each()
@@ -157,7 +154,7 @@ pub(in crate::analyze::exact) fn run(
     }
     let system = match admit_in_scope(simulation.clone(), route, cancel) {
         Ok(system) => system,
-        Err(error) => return build_refusal(error, subject),
+        Err(error) => return build_refusal(error, subject, route),
     };
     let timed = match TimedSystem::for_subject(&system, claim.subject(), &route.ctx()) {
         Ok(timed) => timed,
@@ -184,14 +181,14 @@ pub(in crate::analyze::exact) fn run(
     };
     let bindings = match reset_long_run::bindings(&system, claim, route) {
         Ok(bindings) => bindings,
-        Err(error) => return build_refusal(error, subject),
+        Err(error) => return build_refusal(error, subject, route),
     };
     if bindings.is_empty() {
         return EngineReport::Exact(Box::new(ExactReport::NoInstance));
     }
     let identity = match crate::engine_kernel::claim_identity::claim_identity(claim) {
         Ok(identity) => identity,
-        Err(error) => return graph_failure(error, &limits, subject),
+        Err(error) => return graph_failure(error, &limits, subject, route),
     };
     let objective = match bound {
         Bound::AtLeast(_) => UnboundedObjective::Min,
@@ -223,8 +220,12 @@ pub(in crate::analyze::exact) fn run(
             {
                 return super::run(request, cancel, route, tamper, tamper_witness, accounting);
             }
-            Err(kernel::SourceError::Document(error)) => return document_failure(error, subject),
-            Err(kernel::SourceError::Product(error)) => return build_refusal(*error, subject),
+            Err(kernel::SourceError::Document(error)) => {
+                return document_failure(error, subject, route)
+            }
+            Err(kernel::SourceError::Product(error)) => {
+                return build_refusal(*error, subject, route)
+            }
             Err(kernel::SourceError::Kernel(error)) => {
                 return reset_long_run::build_error(*error, subject)
             }
@@ -253,11 +254,13 @@ pub(in crate::analyze::exact) fn run(
             Err(Failure::Unavailable) => return unavailable(),
             Err(Failure::Document(error))
             | Err(Failure::Source(kernel::SourceError::Document(error))) => {
-                return document_failure(error, subject)
+                return document_failure(error, subject, route)
             }
-            Err(Failure::Numerical(error)) => return unbounded_failure(error, &limits, subject),
+            Err(Failure::Numerical(error)) => {
+                return unbounded_failure(error, &limits, subject, route)
+            }
             Err(Failure::Source(kernel::SourceError::Product(error))) => {
-                return build_refusal(*error, subject)
+                return build_refusal(*error, subject, route)
             }
             Err(Failure::Source(kernel::SourceError::Kernel(error))) => {
                 return reset_long_run::build_error(*error, subject)
@@ -270,7 +273,7 @@ pub(in crate::analyze::exact) fn run(
             }
         };
         if let Err(error) = candidate.reserve(std::mem::size_of::<Part>()) {
-            return document_failure(error, subject);
+            return document_failure(error, subject, route);
         }
         parts.push(Part {
             source,
@@ -283,7 +286,7 @@ pub(in crate::analyze::exact) fn run(
             .len()
             .saturating_mul(std::mem::size_of::<(&ProbProduct, &LongRunResult)>()),
     ) {
-        return document_failure(error, subject);
+        return document_failure(error, subject, route);
     }
     let borrowed = parts
         .iter()
@@ -296,7 +299,7 @@ pub(in crate::analyze::exact) fn run(
         route,
     ) {
         Ok(fairness) => fairness,
-        Err(error) => return document_failure(error, subject),
+        Err(error) => return document_failure(error, subject, route),
     };
     let mut document = match document::document(
         document::Subject {
@@ -315,7 +318,7 @@ pub(in crate::analyze::exact) fn run(
         },
     ) {
         Ok(document) => document,
-        Err(error) => return document_failure(error, subject),
+        Err(error) => return document_failure(error, subject, route),
     };
     let mut failing = None;
     'parts: for (part, data) in parts.iter().enumerate() {
@@ -329,7 +332,7 @@ pub(in crate::analyze::exact) fn run(
                     failing = Some((part, *state));
                     break 'parts;
                 }
-                Err(error) => return document_failure(error, subject),
+                Err(error) => return document_failure(error, subject, route),
             }
         }
     }
@@ -345,7 +348,7 @@ pub(in crate::analyze::exact) fn run(
             cancel,
         ) {
             Ok(bytes) => bytes,
-            Err(error) => return document_failure(error, subject),
+            Err(error) => return document_failure(error, subject, route),
         };
         let subsystem = match subsystem_from_bytes(
             &bytes,
@@ -353,7 +356,7 @@ pub(in crate::analyze::exact) fn run(
             cancel,
         ) {
             Ok(subsystem) => subsystem,
-            Err(error) => return document_failure(error, subject),
+            Err(error) => return document_failure(error, subject, route),
         };
         let data = &parts[part];
         let Some(initial) = data.source.model_at(state) else {
@@ -411,7 +414,7 @@ pub(in crate::analyze::exact) fn run(
         cancel,
     ) {
         Ok(bytes) => bytes,
-        Err(error) => return document_failure(error, subject),
+        Err(error) => return document_failure(error, subject, route),
     };
     std::mem::swap(&mut document.certificate.values, &mut certificate.values);
     let claims = match simulation.input.source_probabilistic {
@@ -457,7 +460,6 @@ fn holds(
             }),
     }
 }
-
 #[implements("FR-196-AC-31", "FR-920-AC-11")]
 fn action(
     system: &ModelSystem<'_>,
@@ -471,9 +473,8 @@ fn action(
         let schedule = source
             .schedule_for(state, choice)
             .ok_or(ProbabilityDocumentError::Malformed)?;
-        candidate.reserve(
-            std::mem::size_of::<fsl_replay::Schedule>() + schedule.as_bytes().len(),
-        )?;
+        candidate
+            .reserve(std::mem::size_of::<fsl_replay::Schedule>() + schedule.as_bytes().len())?;
         return Ok(fsl_replay::ProductAction::Identity(schedule.clone()));
     }
     canonical_action(system, &source.product, choice, &|key| {

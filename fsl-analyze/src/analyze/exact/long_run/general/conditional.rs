@@ -169,9 +169,8 @@ fn project<'item, 'exec>(
             continue;
         }
         let row = &source.states[state.index()];
-        candidate.reserve(
-            std::mem::size_of::<ProbKey>() + row.model.len().saturating_mul(3) + 128,
-        )?;
+        candidate
+            .reserve(std::mem::size_of::<ProbKey>() + row.model.len().saturating_mul(3) + 128)?;
         mapped[state.index()] = Some(states.len());
         original.push(state.index());
         states.push(row.clone());
@@ -282,8 +281,7 @@ fn reset(
             .saturating_mul(std::mem::size_of::<Option<Rational>>()),
     )?;
     exec = route.ctx_mut();
-    let mut terminal: Vec<Option<crate::exact_probabilistic::Q>> =
-        vec![None; process.states.len()];
+    let mut terminal: Vec<Option<crate::exact_probabilistic::Q>> = vec![None; process.states.len()];
     let mut waiting = filled_mask(process.states.len(), false, candidate)?;
     for (state, source) in original.iter().copied().enumerate() {
         drop(exec);
@@ -361,14 +359,10 @@ fn reset(
             }
             .into());
         }
-        let probability = super::super::arithmetic::from_integer(
-            route,
-            &filament_exact::Integer::from(1_u64),
-        )?;
-        let elapsed = super::super::arithmetic::from_integer(
-            route,
-            &filament_exact::Integer::from(0_u64),
-        )?;
+        let probability =
+            super::super::arithmetic::from_integer(route, &filament_exact::Integer::from(1_u64))?;
+        let elapsed =
+            super::super::arithmetic::from_integer(route, &filament_exact::Integer::from(0_u64))?;
         process.edges.push(ProbEdge {
             from: self::state(&process, state)?,
             to: self::state(&process, initial)?,
@@ -395,11 +389,7 @@ fn reset(
     };
     drop(exec);
     let solution = crate::exact_probabilistic::decide_proper_terminal(
-        &process,
-        &terminal,
-        objective,
-        limits,
-        route,
+        &process, &terminal, objective, limits, route,
     )?;
     exec = route.ctx_mut();
     let mut committed = scalar_buffer(terminal.len(), candidate)?;
@@ -438,8 +428,21 @@ fn reset(
             key.clone(),
             ranking[state].ok_or(ProbabilityDocumentError::Malformed)?,
         ));
-        let selected = policy_action(&process, self::state(&process, state)?, &solution.policy)
-            .ok_or(ProbabilityDocumentError::Malformed)?;
+        drop(exec);
+        let selected = match policy_action(
+            &process,
+            self::state(&process, state)?,
+            &solution.policy,
+            route,
+        ) {
+            Ok(Some(action)) => action,
+            Ok(None) => return Err(ProbabilityDocumentError::Malformed.into()),
+            Err(crate::exact_probabilistic::WitnessError::Stopped(stop)) => {
+                return Err(UnboundedError::Stopped(stop).into())
+            }
+            Err(_) => return Err(ProbabilityDocumentError::Malformed.into()),
+        };
+        exec = route.ctx_mut();
         let choice = match selected {
             ProductAction::Reset => {
                 LongRunPolicyChoice::Deterministic(fsl_replay::ProductAction::Reset)
@@ -589,9 +592,11 @@ fn prepare(
                 }
             }
             drop(exec);
-            candidate.reserve(
-                std::mem::size_of::<(kernel::Source, Option<ObjectReference>, ObjectReference)>(),
-            )?;
+            candidate.reserve(std::mem::size_of::<(
+                kernel::Source,
+                Option<ObjectReference>,
+                ObjectReference,
+            )>())?;
             exec = route.ctx_mut();
             originals.push((source, reference.clone(), activation.clone()));
         }
@@ -764,10 +769,10 @@ fn prepare(
             let graph = Graph::new(&post)?;
             drop(exec);
             let covered = graph.almost_sure_reach_with_work(&target, &mut || {
-                    route
-                        .poll()
-                        .map_err(|record| UnboundedError::Stopped(record.into()))
-                })?;
+                route
+                    .poll()
+                    .map_err(|record| UnboundedError::Stopped(record.into()))
+            })?;
             exec = route.ctx_mut();
             if covered.iter().any(|covered| !*covered) {
                 return Err(Failure::Unavailable);
@@ -810,13 +815,7 @@ fn prepare(
         });
     }
     drop(exec);
-    let fairness = fairness_records::fair_records(
-        system,
-        claim,
-        document_limits,
-        cancel,
-        route,
-    )?;
+    let fairness = fairness_records::fair_records(system, claim, document_limits, route)?;
     let mut exec = route.ctx_mut();
     let mut included = Vec::new();
     for (part, data) in parts.iter().enumerate() {
@@ -1030,6 +1029,7 @@ pub(super) fn run(
         settled(
             ExactProbBuildIssue::RegionNotBuilt(RegionCause::DelayWeightedFraction),
             subject,
+            route,
         )
     };
     if !matches!(
@@ -1040,7 +1040,7 @@ pub(super) fn run(
     }
     let system = match admit_in_scope(simulation.clone(), route, cancel) {
         Ok(system) => system,
-        Err(error) => return build_refusal(error, subject),
+        Err(error) => return build_refusal(error, subject, route),
     };
     let mut exec = route.ctx_mut();
     let timed = match TimedSystem::for_subject(&system, claim.subject(), exec) {
@@ -1101,13 +1101,13 @@ pub(super) fn run(
         Err(Failure::Unavailable) => return unavailable(),
         Err(Failure::Document(error))
         | Err(Failure::Source(kernel::SourceError::Document(error))) => {
-            return document_failure(error, subject)
+            return document_failure(error, subject, route)
         }
         Err(Failure::Numerical(error)) => {
-            return unbounded_failure(error, &request.limits, subject)
+            return unbounded_failure(error, &request.limits, subject, route)
         }
         Err(Failure::Source(kernel::SourceError::Product(error))) => {
-            return build_refusal(*error, subject)
+            return build_refusal(*error, subject, route)
         }
         Err(Failure::Source(kernel::SourceError::Kernel(error))) => {
             return reset_long_run::build_error(*error, subject)
@@ -1133,18 +1133,47 @@ pub(super) fn run(
         Some(Err(error)) => return EngineReport::Refused(admission(&error)),
         None => return broken(),
     };
-    let mut exec = route.ctx_mut();
+    let certificate_values = match document
+        .certificate
+        .values
+        .iter()
+        .map(|row| {
+            Ok(ExactProbabilityValue {
+                state: row.state.clone(),
+                value: super::super::arithmetic::owned_copy(route, &row.value)
+                    .map_err(super::candidate::arithmetic_error)?,
+            })
+        })
+        .collect::<Result<Vec<_>, ProbabilityDocumentError>>()
+    {
+        Ok(values) => values,
+        Err(error) => return document_failure(error, subject, route),
+    };
     let mut certificate = ExactProbabilityCertificate {
-        values: document.certificate.values.clone(),
+        values: certificate_values,
     };
     if let Some(tamper) = tamper {
         tamper(&mut certificate);
-        document.certificate.values = certificate.values.clone();
+        document.certificate.values = match certificate
+            .values
+            .iter()
+            .map(|row| {
+                Ok(ExactProbabilityValue {
+                    state: row.state.clone(),
+                    value: super::super::arithmetic::owned_copy(route, &row.value)
+                        .map_err(super::candidate::arithmetic_error)?,
+                })
+            })
+            .collect::<Result<Vec<_>, ProbabilityDocumentError>>()
+        {
+            Ok(values) => values,
+            Err(error) => return document_failure(error, subject, route),
+        };
     }
     let bytes =
         match write_general_long_run_probability_certificate(&document, document_limits, cancel) {
             Ok(bytes) => bytes,
-            Err(error) => return document_failure(error, subject),
+            Err(error) => return document_failure(error, subject, route),
         };
     if let Some((part, state)) = failing {
         let data = &parts[part];
@@ -1159,7 +1188,7 @@ pub(super) fn run(
         };
         let subsystem = match subsystem_from_bytes(&bytes, document_limits, cancel) {
             Ok(subsystem) => subsystem,
-            Err(error) => return document_failure(error, subject),
+            Err(error) => return document_failure(error, subject, route),
         };
         let mut witness = ProbabilisticCounterexample {
             item: document.certificate.identity.clone(),
@@ -1190,7 +1219,7 @@ pub(super) fn run(
             &request.limits,
             subject,
             cancel,
-            exec,
+            route,
         );
     }
     let claims = match simulation.input.source_probabilistic {
@@ -1246,15 +1275,9 @@ mod mask_retention_tests {
         let timed = TimedSystem::for_subject(&system, &claim.subject(), &exec).unwrap();
         let limits = ExactProbLimits::default();
         let document = ProbabilityDocumentLimits::for_exact(&limits);
-        let mut candidate = CandidateBudget::new(document, &cancel);
-        let grid = kernel::derive_grid(
-            &timed,
-            claim,
-            &limits,
-            &cancel,
-            &mut candidate.admission(),
-        )
-        .unwrap();
+        let mut candidate = CandidateBudget::new(document, &exec);
+        let grid =
+            kernel::derive_grid(&timed, claim, &limits, &cancel, candidate.admission()).unwrap();
         let instance = system
             .claim_bindings(&claim.over().unwrap().1)
             .unwrap()
@@ -1352,8 +1375,7 @@ mod mask_retention_tests {
                     "the original timed cycle has a real accepting component"
                 );
                 let mask = phase_mask(source, candidate).unwrap();
-                let (_, original, mut mapped) =
-                    project(&source.product, &mask, candidate).unwrap();
+                let (_, original, mut mapped) = project(&source.product, &mask, candidate).unwrap();
                 let component = &components[0];
                 assert!(!component.is_empty());
                 assert!(component.iter().all(|state| mask[*state]));
@@ -1436,11 +1458,9 @@ mod mask_retention_tests {
             assert!(post.states.is_empty());
             assert!(mapped.iter().all(Option::is_none));
             let paid = candidate.retained;
-            assert!(
-                accepting_indices(&components, &mask, &mapped, candidate)
-                    .unwrap()
-                    .is_empty()
-            );
+            assert!(accepting_indices(&components, &mask, &mapped, candidate)
+                .unwrap()
+                .is_empty());
             assert_eq!(
                 candidate.retained, paid,
                 "an inactive original component neither maps a child nor allocates a parent row"

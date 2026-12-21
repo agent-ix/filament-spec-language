@@ -230,7 +230,9 @@ pub(crate) fn kernel_stop_refusal(stop: Stop) -> Refusal {
         Stop::Cancelled {
             cause: CancelCause::Deadline,
         } => Refusal::Incomplete(IncompleteCause::TimedOut),
-        Stop::Cancelled { cause } => Refusal::Incomplete(IncompleteCause::Cancelled { source: cause }),
+        Stop::Cancelled { cause } => {
+            Refusal::Incomplete(IncompleteCause::Cancelled { source: cause })
+        }
         Stop::ValueLimit { .. } | Stop::Physical(PhysicalStop::WorkspaceLimit { .. }) => {
             Refusal::Incomplete(IncompleteCause::ResourceExhausted)
         }
@@ -384,10 +386,8 @@ fn settle_model_item_inner(
                             exec.bounds(),
                             exec.builder(),
                             |scope| {
-                                scope.retain_output(
-                                    &wire,
-                                    fsl_replay::ReferenceOutputKind::Temporal,
-                                )
+                                scope
+                                    .retain_output(&wire, fsl_replay::ReferenceOutputKind::Temporal)
                             },
                         ) {
                             Ok(output) => output,
@@ -768,9 +768,7 @@ where
     ) -> Self::Output {
         // Before successful construction, the native result is a refusal,
         // memory finding or typed stop, each of which carries no trace subject.
-        self.finish
-            .take()
-            .expect("protocol settlement runs once")(result, None, self.owner, ctx)
+        self.finish.take().expect("protocol settlement runs once")(result, None, self.owner, ctx)
     }
 
     #[implements("FR-226-AC-13")]
@@ -799,10 +797,9 @@ where
         ctx: &mut EvalContext<'_>,
     ) -> Self::Output {
         let over = system.selected_over_reference();
-        let output =
-            self.finish
-                .take()
-                .expect("protocol settlement runs once")(result, over, self.owner, ctx);
+        let output = self.finish.take().expect("protocol settlement runs once")(
+            result, over, self.owner, ctx,
+        );
         drop(system);
         output
     }
@@ -1264,6 +1261,7 @@ pub fn statistical_item<'a>(
                         expansion,
                         meter: &value_limits,
                     },
+                    exec,
                 ),
                 Err(StatisticalOutputRefusal::Statistical(refusal)) => {
                     statistical_refusal(refusal, exec.route())
@@ -1635,7 +1633,8 @@ impl JoinPackage<'_> {
     /// Whether the package holds a `model_root` node whose `generated`
     /// occurrence 0 is `claim`.
     fn anchors(&self, claim: &OccurrenceKey) -> bool {
-        let generated = claim.origin().role().as_str() == "generated" && claim.origin().ordinal() == 0;
+        let generated =
+            claim.origin().role().as_str() == "generated" && claim.origin().ordinal() == 0;
         generated
             && match self {
                 Self::Source(package) => package
@@ -1816,27 +1815,25 @@ pub fn derived_model_item<'a>(
             .map(|identity| identity == obligation.subject)
             .map_err(|stop| DerivedItemMismatch::Stopped { index, stop })
     };
-    let checked = match crate::model_check::smt::certificate_model_subject(
-        &item.certificate.subject,
-        exec,
-    ) {
-        Ok(checked) => checked,
-        Err(fsl_eval::automaton::PolicyStateError::Stopped(stop)) => {
-            return Err(DerivedItemMismatch::Stopped { index, stop })
-        }
-        Err(fsl_eval::automaton::PolicyStateError::Cancelled(cause)) => {
-            return Err(DerivedItemMismatch::Stopped {
-                index,
-                stop: Stop::Cancelled { cause },
-            })
-        }
-        Err(_) => {
-            return Err(DerivedItemMismatch::OtherItem {
-                index,
-                kind: ItemKind::DeadlockFreedom,
-            })
-        }
-    };
+    let checked =
+        match crate::model_check::smt::certificate_model_subject(&item.certificate.subject, exec) {
+            Ok(checked) => checked,
+            Err(fsl_eval::automaton::PolicyStateError::Stopped(stop)) => {
+                return Err(DerivedItemMismatch::Stopped { index, stop })
+            }
+            Err(fsl_eval::automaton::PolicyStateError::Cancelled(cause)) => {
+                return Err(DerivedItemMismatch::Stopped {
+                    index,
+                    stop: Stop::Cancelled { cause },
+                })
+            }
+            Err(_) => {
+                return Err(DerivedItemMismatch::OtherItem {
+                    index,
+                    kind: ItemKind::DeadlockFreedom,
+                })
+            }
+        };
     if !matches!(item.request.item, ModelCheckItem::DeadlockFreedom)
         || !matches!(
             item.certificate.item,
@@ -2413,10 +2410,12 @@ pub(super) fn package_projection_refusal(
             detail.insert("package".to_owned(), serde_json::json!(view.package()));
             detail.insert("reason".to_owned(), serde_json::json!(view.reason().name()));
             let locus = match view.locus().key() {
-                Some(key) => match fsl_foundation::node_wire::node_key_to_json(key, bounds, storage) {
-                    Ok(value) => value,
-                    Err(stop) => return kernel_stop_refusal(stop),
-                },
+                Some(key) => {
+                    match fsl_foundation::node_wire::node_key_to_json(key, bounds, storage) {
+                        Ok(value) => value,
+                        Err(stop) => return kernel_stop_refusal(stop),
+                    }
+                }
                 None => serde_json::json!({"type": "package"}),
             };
             detail.insert("locus".to_owned(), locus);

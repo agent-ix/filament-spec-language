@@ -5,13 +5,13 @@
 //! `subject()`. The long-run document writer (`long_run_document`) reads it;
 //! the checker keeps its own `subject()` for its check.
 
+use crate::exact_probabilistic::ItemExec;
 use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::Weighting;
 use filament_checked::model::task::Workload;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::Cancel;
 use fsl_eval::simulation::model::ModelSystem;
-use crate::exact_probabilistic::ItemExec;
 use fsl_replay::{
     ClaimBinding, ProbabilityDocumentError, ProbabilityDocumentLimits, ProbabilityRewardObjective,
 };

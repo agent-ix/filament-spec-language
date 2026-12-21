@@ -8,14 +8,14 @@
 //! member again with its own code; neither calls the other, and nothing
 //! written here is acceptance.
 
+use crate::exact_probabilistic::ItemExec;
 use filament_checked::model::probabilistic::Bound;
 use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::ProbScheduler;
 use filament_exact::{Cancel, ObjectReference};
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::context::EvalContext;
-use crate::exact_probabilistic::ItemExec;
+use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
     ExactProbabilityGraphError, ExactProbabilityValue, LongRunOptimization,
