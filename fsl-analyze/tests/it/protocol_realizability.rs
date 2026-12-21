@@ -1274,16 +1274,24 @@ fn to_two_sends(fixture: &Fixture) -> (Play, fsl_replay::protocol_analysis::Play
     use fsl_eval::simulation::protocol::{ProtocolSystem, Sc};
     use fsl_eval::simulation::TransitionSystem;
     let subject = fixture.subject();
-    let model = fsl_eval::simulation::model::ModelSystem::new(subject.model.simulation.clone(), &mut crate::route::TestRoot::new().exec())
-        .expect("the model admits");
-    let system = ProtocolSystem::new(model, &subject, Sc, &mut crate::route::TestRoot::new().exec()).expect("the protocol admits");
+    let mut exec = crate::route::TestRoot::new().exec();
+    let model = fsl_eval::simulation::model::ModelSystem::new(
+        subject.model.simulation.clone(),
+        &mut exec,
+    )
+    .expect("the model admits");
+    let system = ProtocolSystem::new(model, &subject, Sc, &mut exec)
+        .expect("the protocol admits");
     let mut state = system
-        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .try_initial(&mut exec)
         .expect("initial states settle")
         .remove(0);
     let mut steps = Vec::new();
     loop {
-        let successors = system.successors(&state).expect("expands").successors;
+        let successors = system
+            .successors(&state, &mut exec)
+            .expect("expands")
+            .successors;
         let sends = successors
             .iter()
             .filter(|(transition, _)| transition.kind() == StepKind::Send)
