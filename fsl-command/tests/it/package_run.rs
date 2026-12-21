@@ -2022,11 +2022,12 @@ fn package_frame_preserves_contract_order_and_undefined_or_incomplete_results() 
         } else {
             assert_eq!(disposition["category"], category, "{source:?}");
         }
+        if category == "incomplete" {
+            assert_eq!(disposition["outcome"]["limit"], "integer_bits", "{source:?}");
+            assert_eq!(disposition["outcome"]["setting"], "value.integer_bits", "{source:?}");
+        }
         if category == "success" {
             assert_eq!(source.1["usage"]["evaluation_admissions"], 9, "{source:?}");
-            let charges = source.1["usage"]["evaluation_consumed"].as_array().unwrap();
-            let work = charges.iter().find(|charge| charge["kind"] == "work_units").unwrap();
-            assert_eq!(work["consumed"], 9, "{source:?}");
         }
         assert_eq!(package, source, "{requires}, {ensures}");
     }

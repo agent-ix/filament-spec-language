@@ -258,8 +258,6 @@ fn a_taxed_money_value_keeps_the_inherited_invariant_on_the_package_route() {
 /// The allowances a package-route run states beside its request.
 #[derive(Default)]
 struct Allowances {
-    /// The semantic `work_units` allowance of the walk.
-    work_units: Option<u64>,
     /// The native `i2.work_units` allowance the admission and the funded
     /// invariant-table read share.
     native_work: Option<u64>,
@@ -284,14 +282,10 @@ fn run_package_items(
         .unwrap(),
     )
     .unwrap();
-    let accounting = allowances.work_units.map(|bound| {
-        std::collections::BTreeMap::from([(fsl_foundation::AccountingSetting::WorkUnits, bound)])
-    });
     let limits = allowances.native_work.map(|bound| {
         std::collections::BTreeMap::from([(fsl_foundation::Setting::I2WorkUnits, bound)])
     });
     let overrides = fsl_command::command::RequestOverrides {
-        accounting: accounting.as_ref(),
         limits: limits.as_ref(),
         ..Default::default()
     };
@@ -352,37 +346,6 @@ fn compiled_package_without_source(amount: i64) -> tempfile::TempDir {
     compile(directory.path());
     std::fs::remove_file(directory.path().join("unit.native")).unwrap();
     directory
-}
-
-/// FR-940-AC-65: the walk pays the caller's own semantic allowance. The exact
-/// allowance walks both paths; one unit short stops at the first unpaid
-/// charge, so the unpaid path has no result.
-#[trace("FR-940-AC-65", "FR-940-AC-68")]
-#[test]
-fn the_package_walk_pays_the_callers_semantic_allowance() {
-    let directory = compiled_package_without_source(7);
-    let path = directory.path();
-    assert!(walks_both_paths(path, &Allowances::default()).0);
-    let exact = smallest_sufficient(1 << 40, |bound| {
-        walks_both_paths(
-            path,
-            &Allowances {
-                work_units: Some(bound),
-                ..Allowances::default()
-            },
-        )
-        .0
-    });
-    let (_, short) = walks_both_paths(
-        path,
-        &Allowances {
-            work_units: Some(exact - 1),
-            ..Allowances::default()
-        },
-    );
-    let short = short.expect("a short semantic allowance is an item result");
-    assert_eq!(short["category"], "incomplete", "{short}");
-    assert!(invariant_outcomes(&short).len() < 2, "{short}");
 }
 
 /// FR-940-AC-65: the funded read of the invariant table pays the request's

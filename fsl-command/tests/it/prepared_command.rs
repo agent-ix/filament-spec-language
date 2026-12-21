@@ -38,7 +38,7 @@ fn compile_request(directory: &Path, bytes: &[u8]) -> std::path::PathBuf {
     )
 }
 
-fn run_request(directory: &Path, work_units: u64) -> std::path::PathBuf {
+fn run_request(directory: &Path, live_occurrences: u64) -> std::path::PathBuf {
     std::fs::write(directory.join("program.native"), PROGRAM).unwrap();
     std::fs::write(directory.join("library.native"), PROGRAM).unwrap();
     std::fs::write(directory.join("model.json"), DOMAIN).unwrap();
@@ -54,7 +54,7 @@ fn run_request(directory: &Path, work_units: u64) -> std::path::PathBuf {
             "document":"LibrarySource","formal_revision":1}}],
         "program":{"source":source()}, "call":{
             "function":"lt", "arguments":[{"parameter":"a","value":{"type":"integer","value":"2"}},{"parameter":"b","value":{"type":"integer","value":"5"}}],
-            "accounting":{"work_units":work_units}}}}),
+            "evaluation":{"live_occurrences":live_occurrences}}}}),
     )
 }
 
@@ -119,12 +119,12 @@ fn compilation_retains_the_actual_core_document_and_the_existing_artifact() {
 #[test]
 #[trace("TC-771", "FR-287-AC-10")]
 fn preparation_retains_owned_inputs_and_the_existing_run_outcomes() {
-    for (work_units, expected_category, expected_kind) in [
+    for (live_occurrences, expected_category, expected_kind) in [
         (100_000, "success", "completed"),
         (0, "incomplete", "incomplete"),
     ] {
         let directory = tempfile::tempdir().unwrap();
-        let path = run_request(directory.path(), work_units);
+        let path = run_request(directory.path(), live_occurrences);
         let native = command::run(&fsl_command::command::RunRequest::new(
             &path,
             &crate::negotiation::Fr290,
@@ -171,7 +171,7 @@ fn preparation_retains_owned_inputs_and_the_existing_run_outcomes() {
             .unwrap()
         );
         assert_eq!(input.call.function, "lt");
-        assert_eq!(input.call.accounting.work_units, work_units);
+        assert_eq!(input.call.live_occurrences, live_occurrences);
         // FR-650: the request's arguments are read against the parameters'
         // declared types once the program is checked.
         assert_eq!(input.call.wire_arguments.len(), 2);
@@ -218,7 +218,7 @@ fn preparation_retains_owned_inputs_and_the_existing_run_outcomes() {
             assert_eq!(machine["result"]["limit"]["counter"], "1");
             assert_eq!(
                 machine["result"]["limit"]["setting"],
-                "accounting.work_units"
+                "evaluation.live_occurrences"
             );
         }
     }
