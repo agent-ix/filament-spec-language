@@ -254,7 +254,10 @@ mod family_incomplete_call_wire_tests {
                 cause: fsl_foundation::stop_record::StopCause::SearchLimit,
                 setting: Some("monitor.max_window_values"),
                 bound: Some(1),
-                needed: Some(filament_exact::Needed::Exact(2)),
+                needed: Some(fsl_foundation::stop_record::StopNeeded {
+                    amount: filament_exact::Needed::Exact(2),
+                    unit: fsl_foundation::stop_record::StopUnit::Count,
+                }),
                 location: None,
                 call_stack: Vec::new(),
                 position: None,

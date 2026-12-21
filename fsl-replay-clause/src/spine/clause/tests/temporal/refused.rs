@@ -131,6 +131,7 @@ fn a_checked_invariant_refused_condition_reports_the_internal_failure() {
         )),
         location: None,
         losses: Vec::new(),
+        stop: None,
         peak_live_occurrences: 0,
     };
     let at = fsl_eval::temporal::TemporalPosition::new(1);
@@ -142,15 +143,15 @@ fn a_checked_invariant_refused_condition_reports_the_internal_failure() {
         decisive: None,
         captures: Vec::new(),
     };
-    let (disposition, refused_at) = fsl_eval::simulation::test_route::with_ctx(|ctx| {
-        crate::spine::clause::temporal::observed_disposition(
-            observed.stopped,
-            observed.result,
-            compiled.package.checker_record(),
-            std::slice::from_ref(&compiled.source),
-            ctx,
-        )
-    });
+    let fixture = FixtureContext::new();
+    let mut ctx = super::fixture_eval_context(fixture.bounds());
+    let (disposition, refused_at) = crate::spine::clause::temporal::observed_disposition(
+        observed.stopped,
+        observed.result,
+        compiled.package.checker_record(),
+        std::slice::from_ref(&compiled.source),
+        &mut ctx,
+    );
     assert_eq!(refused_at, Some(1));
     let ClauseDisposition::EvaluateFault(fault) = &disposition else {
         panic!("expected the internal failure, got {disposition:?}");

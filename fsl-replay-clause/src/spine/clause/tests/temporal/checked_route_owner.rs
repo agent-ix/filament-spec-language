@@ -309,6 +309,26 @@ fn a_timestamped_listing_out_of_stamp_order_is_evaluated_in_canonical_order() {
     assert_eq!(window_report(&shuffled), window_report(&in_order));
 }
 
+/// Row 6: `Reach` settled over A keeps its result when a value-limited sibling
+/// run of the same clause stops without truth.
+#[trace("TC-144", "FR-052-AC-11")]
+#[test]
+fn a_value_limited_sibling_stops_incomplete_and_the_settled_one_is_unchanged() {
+    let alone = report(finite(Unit::OwnerReach, "Reach", &[0, 1, 2]));
+    let mut starved = finite(Unit::OwnerReach, "Reach", &[0, 1, 2]);
+    starved.accounting.integer_bits = 0;
+    let starved = report(starved);
+    let alongside = report(finite(Unit::OwnerReach, "Reach", &[0, 1, 2]));
+
+    assert!(matches!(outcome(&alone), TemporalVerdict::Holds));
+    assert_eq!(format!("{alone:?}"), format!("{alongside:?}"));
+    assert!(
+        matches!(outcome(&starved), TemporalVerdict::Incomplete(_)),
+        "{:?}",
+        starved.disposition
+    );
+    assert_eq!(starved.disposition.truth(), None);
+}
 
 /// Row 8: the `Window` binding's ledger refuses a regressing watermark and a
 /// retreating completeness as FR-502 states, leaves the retained progress

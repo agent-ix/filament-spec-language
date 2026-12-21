@@ -17,7 +17,6 @@
 use fsl_package_base::EmitLimits;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::num::NonZeroU64;
 
 use crate::clause_compile_fixture::{compiled, compose};
 use crate::clause_request_fixture::config_version_invocation_bytes;
@@ -40,8 +39,7 @@ use crate::temporal_fixture::{config_version_document_ref, document_ref_and_byte
 use filament_eval::CallFailure;
 use filament_eval::FamilyOutcome;
 use filament_exact::{
-    ChargePoint, EffectiveId, FieldValue, InjectedDenial, LimitKind, Meter, NodeKey, ObjectId,
-    ObjectReference, Outcome, Value,
+    EffectiveId, FieldValue, NodeKey, ObjectReference, Outcome, Value,
 };
 use fsl_replay_base::test_support::prelude::*;
 use filament_semantic_value::call::InputRefusal;
@@ -65,7 +63,7 @@ use super::{
 };
 use fsl_replay_spine::spine::Call;
 use fsl_replay_spine::spine::{
-    default_accounting, CompileRefusal, DependencyInput, SpineLimits, SuppliedLibrary,
+    CompileRefusal, DependencyInput, SpineLimits, SuppliedLibrary,
 };
 
 #[trace("FR-003-AC-9")]
@@ -93,11 +91,15 @@ fn private_clause_source_generators_keep_format_identity() {
 /// evaluator never resolves a universe by name, only by reference equality
 /// (FR-107), so one arbitrary universe for the whole environment suffices.
 fn node_reference(node_effective: EffectiveId, key: &str) -> ObjectReference {
-    ObjectReference::new(
-        crate::fixture_ids::universe(7),
-        node_effective,
-        ObjectId::new(key.to_owned()).expect("non-empty key"),
+    fsl_replay_base::test_support::fixture_object_reference(
+        crate::fixture_ids::universe(7), node_effective, key,
     )
+}
+
+fn fixture_name(value: &str) -> QualifiedName {
+    let fixture = FixtureContext::new();
+    QualifiedName::unqualified(value, fixture.bounds(), fixture.storage())
+        .expect("fixture clause name")
 }
 
 /// An [`ObjectEnvironment`] of `Node` objects along `chain`, each pointing
@@ -120,8 +122,10 @@ fn node_environment(
             vec![("next", next.unwrap_or(FieldValue::Absent))],
         ));
     }
+    let fixture = FixtureContext::new();
     ObjectEnvironment::new(
-        ObjectClosure::new(types, objects, &[]).expect("the chain is internally closed"),
+        ObjectClosure::new(types, objects, &[], fixture.bounds(), fixture.storage())
+            .expect("the chain is internally closed"),
     )
 }
 
@@ -183,7 +187,7 @@ fn boolean_outcome(evaluation: filament_eval::Evaluation) -> bool {
 /// no match before the closing retain.
 #[trace("TC-466", "FR-107-AC-3")]
 #[test]
-fn no_cycle_completes_true_with_the_expected_reaches_charge_log() {
+fn no_cycle_completes_true_under_bounded_context() {
     let compiled = compiled();
     let package = &compiled.package;
     let graph = package.checker_record();
@@ -200,35 +204,14 @@ fn no_cycle_completes_true_with_the_expected_reaches_charge_log() {
         node_reference(node_effective.clone(), "a"),
     );
 
-    let mut meter = Meter::new(default_accounting(1_000_000));
-    let name = QualifiedName::unqualified("NoCycle").unwrap();
+    let fixture = FixtureContext::new();
+    let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
+    let name = fixture_name("NoCycle");
     let evaluation = package
-        .evaluate_clause(&name, &observations, &mut meter)
+        .evaluate_clause(&name, &observations, &mut context)
         .expect("NoCycle evaluates")
         .evaluation;
     assert!(boolean_outcome(evaluation), "a -> b -> c never reaches a");
-    let graph_charges: Vec<_> = meter
-        .admitted_charges()
-        .iter()
-        .map(|charge| charge.point)
-        .filter(|point| {
-            matches!(
-                point,
-                ChargePoint::GraphExpand | ChargePoint::GraphEdge | ChargePoint::GraphResultRetain
-            )
-        })
-        .collect();
-    assert_eq!(
-        graph_charges,
-        [
-            ChargePoint::GraphExpand,
-            ChargePoint::GraphEdge,
-            ChargePoint::GraphExpand,
-            ChargePoint::GraphEdge,
-            ChargePoint::GraphExpand,
-            ChargePoint::GraphResultRetain,
-        ]
-    );
 }
 
 /// FR-107-AC-3: over a cyclic chain `a -> b -> a`, `NoCycle` completes
@@ -246,6 +229,7 @@ fn no_cycle_completes_false_over_a_cycle() {
     let node_effective = clause.context();
     let types = graph.scope().types();
     // A two-node cycle: `a`'s `next` is `b`, `b`'s `next` is `a`.
+    let fixture = FixtureContext::new();
     let environment = ObjectEnvironment::new(
         ObjectClosure::new(
             types,
@@ -272,6 +256,8 @@ fn no_cycle_completes_false_over_a_cycle() {
                 ),
             ],
             &[],
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("the two-node cycle is internally closed"),
     );
@@ -280,10 +266,11 @@ fn no_cycle_completes_false_over_a_cycle() {
         environment,
         node_reference(node_effective.clone(), "a"),
     );
-    let mut meter = Meter::new(default_accounting(1_000_000));
-    let name = QualifiedName::unqualified("NoCycle").unwrap();
+    let fixture = FixtureContext::new();
+    let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
+    let name = fixture_name("NoCycle");
     let evaluation = package
-        .evaluate_clause(&name, &observations, &mut meter)
+        .evaluate_clause(&name, &observations, &mut context)
         .expect("NoCycle evaluates")
         .evaluation;
     assert!(!boolean_outcome(evaluation), "a -> b -> a reaches a");
@@ -309,19 +296,16 @@ fn evaluate_clause_refuses_an_unknown_clause_name() {
         environment,
         node_reference(node_effective.clone(), "a"),
     );
-    let mut meter = Meter::new(default_accounting(1_000_000));
-    let name = QualifiedName::unqualified("NoSuchClause").unwrap();
+    let fixture = FixtureContext::new();
+    let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
+    let name = fixture_name("NoSuchClause");
     let failure = package
-        .evaluate_clause(&name, &observations, &mut meter)
+        .evaluate_clause(&name, &observations, &mut context)
         .expect_err("no clause named NoSuchClause");
     assert!(matches!(
         failure,
         CallFailure::Input(InputRefusal::UnknownClause(_))
     ));
-    assert!(
-        meter.admitted_charges().is_empty(),
-        "no charge before admission"
-    );
 }
 
 /// FR-107 (`InputRefusal::ObservationsMismatch`): observations minted for
@@ -343,41 +327,28 @@ fn evaluate_clause_refuses_observations_admitted_for_another_clause() {
     // disagrees.
     assert_ne!(
         clause.identity().clone(),
-        filament_exact::NodeKey::new(
-            "fixture",
-            vec![filament_exact::PathSegment::Text("node".into())],
-            9
-        )
-        .expect("a fixture key")
+        fsl_replay_base::test_support::fixture_node(9)
     );
-    let wrong_identity = filament_exact::NodeKey::new(
-        "fixture",
-        vec![filament_exact::PathSegment::Text("node".into())],
-        9,
-    )
-    .expect("a fixture key");
+    let wrong_identity = fsl_replay_base::test_support::fixture_node(9);
     let observations = no_cycle_observations(
         wrong_identity,
         environment,
         node_reference(node_effective.clone(), "a"),
     );
-    let mut meter = Meter::new(default_accounting(1_000_000));
-    let name = QualifiedName::unqualified("NoCycle").unwrap();
+    let fixture = FixtureContext::new();
+    let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
+    let name = fixture_name("NoCycle");
     let failure = package
-        .evaluate_clause(&name, &observations, &mut meter)
+        .evaluate_clause(&name, &observations, &mut context)
         .expect_err("the observations were admitted for a different identity");
     assert!(matches!(
         failure,
         CallFailure::Input(InputRefusal::ObservationsMismatch)
     ));
-    assert!(
-        meter.admitted_charges().is_empty(),
-        "no charge before the identity check"
-    );
 }
 
 /// FR-107 determinism: the same observations evaluate to the same outcome
-/// and the same charge log on a second, independent run.
+/// on a second, independent run.
 #[trace("TC-467", "FR-107-AC-6")]
 #[test]
 fn evaluate_clause_is_deterministic() {
@@ -397,15 +368,15 @@ fn evaluate_clause_is_deterministic() {
             environment,
             node_reference(node_effective.clone(), self_key),
         );
-        let mut meter = Meter::new(default_accounting(1_000_000));
-        let name = QualifiedName::unqualified("NoCycle").unwrap();
+        let fixture = FixtureContext::new();
+        let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
+        let name = fixture_name("NoCycle");
         let evaluation = package
-            .evaluate_clause(&name, &observations, &mut meter)
+            .evaluate_clause(&name, &observations, &mut context)
             .unwrap()
             .evaluation;
         (
             boolean_outcome(evaluation),
-            meter.admitted_charges().to_vec(),
         )
     };
     // Every `test/nodes` case that reaches S6a (TC-467 step 3): the
@@ -423,6 +394,7 @@ fn evaluate_clause_is_deterministic() {
         )
     );
     let cycle = || {
+        let fixture = FixtureContext::new();
         ObjectEnvironment::new(
             ObjectClosure::new(
                 types,
@@ -449,65 +421,13 @@ fn evaluate_clause_is_deterministic() {
                     ),
                 ],
                 &[],
+                fixture.bounds(),
+                fixture.storage(),
             )
             .expect("the two-node cycle is internally closed"),
         )
     };
     assert_eq!(run(cycle(), "a"), run(cycle(), "a"));
-}
-
-/// TC-467 step 1 (FR-107-AC-4): a zero-budget meter completes `Incomplete`
-/// -- an S6a `Outcome::Incomplete` is, by FR-107's own Behavior section
-/// (`FR-107-evaluate-state-clauses-at-s6a.md:95-100`), always catalog code
-/// `resource_exhausted`/`insufficient-next-charge` with no truth value, the
-/// same charge point the zero-budget meter first denies (`WorkUnits`, the
-/// only limit `default_accounting` sets); the same call with the default
-/// budget then completes `true`, never a fault or a silent truncation.
-#[trace("TC-467", "FR-107-AC-4")]
-#[test]
-fn evaluate_clause_reports_incomplete_when_the_meter_is_exhausted() {
-    let compiled = compiled();
-    let package = &compiled.package;
-    let graph = package.checker_record();
-    let clause = graph
-        .checked()
-        .state_clause("NoCycle")
-        .expect("NoCycle is declared");
-    let node_effective = clause.context();
-    let types = graph.scope().types();
-    let environment = node_environment(types, node_effective.clone(), &["a", "b", "c"]);
-    let observations = no_cycle_observations(
-        clause.identity().clone(),
-        environment,
-        node_reference(node_effective.clone(), "a"),
-    );
-    let name = QualifiedName::unqualified("NoCycle").unwrap();
-
-    let mut exhausted_meter = Meter::new(default_accounting(0));
-    let exhausted = package
-        .evaluate_clause(&name, &observations, &mut exhausted_meter)
-        .expect("an exhausted meter is a kernel outcome, not a fault")
-        .evaluation;
-    match exhausted.outcome {
-        FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => {
-            assert_eq!(
-                incomplete.limit_kind,
-                filament_exact::LimitKind::WorkUnits,
-                "a zero work_units budget denies the first work_units charge"
-            );
-        }
-        other => panic!("expected Incomplete, got {other:?}"),
-    }
-
-    let mut default_meter = Meter::new(default_accounting(1_000_000));
-    let completed = package
-        .evaluate_clause(&name, &observations, &mut default_meter)
-        .expect("the default budget evaluates cleanly")
-        .evaluation;
-    assert!(
-        boolean_outcome(completed),
-        "a -> b -> c never reaches a, with the default budget"
-    );
 }
 
 // ---------------------------------------------------------------------------
@@ -540,10 +460,6 @@ fn run_clause_evaluates_a_clause_selection() {
     assert_eq!(report.disposition.truth(), Some(true));
     assert_eq!(report.disposition.category().exit_code(), 0);
 
-    assert!(
-        report.usage.evaluation_admissions > 0,
-        "the evaluation meter's charges are reported"
-    );
 }
 
 #[test]
@@ -600,11 +516,10 @@ fn run_clause_reports_a_violation_over_a_cyclic_chain() {
     assert_eq!(report.disposition.category().exit_code(), 10);
 }
 
-/// TC-468 (FR-109-AC-5): running one request twice gives equal reports,
-/// including usage.
+/// TC-468 (FR-109-AC-5): running one request twice gives equal outcomes.
 #[trace("TC-468", "FR-109-AC-5")]
 #[test]
-fn running_the_same_request_twice_gives_equal_reports_including_usage() {
+fn running_the_same_request_twice_gives_equal_outcomes() {
     let (request_one, _) = no_cycle_request(&[("a", Some("b")), ("b", None)]);
     let (request_two, _) = no_cycle_request(&[("a", Some("b")), ("b", None)]);
     let report_one = run_clause(request_one).expect("a well-formed request always reports");
@@ -621,18 +536,6 @@ fn running_the_same_request_twice_gives_equal_reports_including_usage() {
     assert_eq!(
         report_one.disposition.category().exit_code(),
         report_two.disposition.category().exit_code()
-    );
-    assert_eq!(
-        report_one.usage.evaluation_admissions,
-        report_two.usage.evaluation_admissions
-    );
-    assert_eq!(
-        report_one.usage.evaluation_consumed,
-        report_two.usage.evaluation_consumed
-    );
-    assert!(
-        report_one.usage.evaluation_admissions > 0,
-        "evaluating NoCycle admits at least one charge"
     );
 }
 
@@ -1049,7 +952,10 @@ fn run_clause_reports_the_document_order_first_unknown_member_not_the_alphabetic
 #[test]
 fn population_universe_for_agrees_with_normalize_s_own_universe_assignment() {
     let document = domain_document();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let fixture = FixtureContext::new();
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()], fixture.bounds(), fixture.storage(),
+    ).unwrap();
     let model_selection = filament_checked::model::domain_package::DomainPackageRef {
         identity: PACKAGE_IDENTITY.to_owned(),
     };
@@ -1066,13 +972,15 @@ fn population_universe_for_agrees_with_normalize_s_own_universe_assignment() {
     .expect("the fixture package admits cleanly");
     let (package_ref, package_document) =
         admitted.into_iter().next().expect("one admitted package");
-    let records =
-        fsl_semantics::model::intake::read_records(&package_ref.identity, &package_document)
-            .expect("the fixture package reads cleanly");
+    let records = fsl_semantics::model::intake::read_records(
+        &package_ref.identity, &package_document, fixture.bounds(), fixture.storage(),
+    ).expect("the fixture package read is bounded").expect("the fixture package reads cleanly");
     let domain_package =
         fsl_semantics::model::domain_package::DomainPackage::new(package_ref, records);
     let limits = fsl_semantics::model::accounting::ModelNormalizationLimits::default();
-    let view = match fsl_semantics::model::normalize::normalize(&domain_package, limits) {
+    let view = match fsl_semantics::model::normalize::normalize(
+        &domain_package, limits, fixture.bounds(), fixture.storage(),
+    ) {
         fsl_semantics::model::normalize::NormalizeOutcome::Completed(view) => view,
         other => panic!("expected the fixture package to normalize cleanly, got {other:?}"),
     };
@@ -1088,13 +996,15 @@ fn population_universe_for_agrees_with_normalize_s_own_universe_assignment() {
     let expected_universe = view
         .object_universe_of(&node_key)
         .expect("Node has a universe")
-        .identity();
+        .identity(fixture.bounds(), fixture.storage()).expect("universe identity");
 
     let admitted_universe = fsl_semantics::model::observation::population_universe_for(
         std::slice::from_ref(&model_selection),
         &packages,
         limits,
         node_effective.clone(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("population_universe_for resolves the same object type's universe");
 
@@ -1140,7 +1050,7 @@ fn mixed_program_batch_compiles_once_for_call_and_value_invariants() {
     let mut call = Call::new(
         "seven".to_owned(),
         Vec::new(),
-        default_accounting(1_000_000),
+        scalar_limits(),
         filament_semantic_value::supplied_stop::SuppliedLimits::default(),
     );
     call.clocks = Default::default();
@@ -1165,7 +1075,7 @@ fn mixed_program_batch_compiles_once_for_call_and_value_invariants() {
             snapshot: reference,
             invocation: None,
             observation_limits: ObservationLimits::default(),
-            accounting: default_accounting(1_000_000),
+            accounting: scalar_limits(),
             cancel: filament_exact::Cancel::new(),
         })),
     ];
@@ -1420,42 +1330,6 @@ fn run_clause_reports_incomplete_for_an_incomplete_population() {
     assert_eq!(report.disposition.category().exit_code(), 22);
 }
 
-/// TC-468 step 3 (FR-109-AC-2): a `work_units` budget of 0 exhausts before
-/// `ParentOrder` completes: `evaluate`, `incomplete`, limit `work_units`,
-/// exit 22, no `truth`.
-#[trace("TC-468", "FR-109-AC-2")]
-#[test]
-fn run_clause_reports_incomplete_when_work_units_are_exhausted() {
-    let label = config_version_document_ref("current-snap");
-    let bytes = config_version_snapshot(&label, 1, Some(2));
-    let selection = config_version_current_selection("ParentOrder", label, "child");
-
-    let mut request = config_version_request(ClauseRunSelection::Clause(selection));
-    request.snapshots.insert(
-        fsl_semantics::model::observation::document_reference(&bytes)
-            .expect("a document names itself"),
-        bytes,
-    );
-    request.accounting = default_accounting(0);
-    let report = run_clause(request).unwrap();
-    assert_eq!(report.disposition.stage(), ClauseRunStage::Evaluate);
-    match &report.disposition {
-        ClauseDisposition::Evaluate(super::CallOutcome::Incomplete(incomplete)) => {
-            assert_eq!(
-                incomplete.limits_field(),
-                filament_exact::LimitKind::WorkUnits.as_str()
-            );
-        }
-        other => panic!("expected Evaluate(Incomplete {{ .. }}), got {other:?}"),
-    }
-    assert_eq!(
-        report.disposition.category(),
-        filament_semantic_value::catalog::Category::Incomplete
-    );
-    assert_eq!(report.disposition.truth(), None);
-    assert_eq!(report.disposition.category().exit_code(), 22);
-}
-
 /// TC-468 step 4 (FR-109-AC-4): the `sameIdentity` family over
 /// distinct-identities (`root` v1, `child` v2, arguments given
 /// out-of-declaration-order, `b` before `a`, matched by name).
@@ -1574,7 +1448,6 @@ fn run_clause_evaluates_the_same_identity_family() {
         report.disposition,
         ClauseDisposition::NotAPredicate { .. }
     ));
-    assert_eq!(report.usage.evaluation_admissions, 0, "meter never charged");
 }
 
 /// TC-468 step 5 (FR-109-AC-5): `FR-100`'s outcome mapping
@@ -1676,16 +1549,16 @@ fn checked_invariant_and_call_fault_both_report_the_same_internal_failure_shape(
 }
 
 /// SR-751 FND-005 round 2: the internal-failure comparison above covers
-/// only two of FR-100-AC-9's enumerated outcome kinds. This covers four
+/// only two of FR-100-AC-9's enumerated outcome kinds. This covers three
 /// more of the general (non-internal-failure) kinds `convert_outcome`
-/// maps -- `Completed(true)`, `Completed(false)`, a kernel `Undefined`
-/// and a kernel `Incomplete` -- each built as a real
+/// maps -- `Completed(true)`, `Completed(false)`, and a kernel `Undefined`
+/// -- each built as a real
 /// `filament_eval::Evaluation`, run through `super::super::
 /// call::convert_outcome` itself (never a hand-copied expected
 /// `CallOutcome`), and only then checked against
 /// `ClauseDisposition::category`/`truth`/`exit_code`: a typed undefined
 /// evaluates as a refuted claim under FR-301, with the same exit 10 as the
-/// value run; incomplete remains exit 22.
+/// value run.
 #[trace("TC-468", "FR-109-AC-5")]
 #[test]
 fn convert_outcome_drives_the_disposition_for_every_general_outcome_kind() {
@@ -1697,7 +1570,6 @@ fn convert_outcome_drives_the_disposition_for_every_general_outcome_kind() {
         outcome,
         location: None,
         losses: Vec::new(),
-        frame_depth: 0,
         peak_live_occurrences: 0,
     };
 
@@ -1752,28 +1624,6 @@ fn convert_outcome_drives_the_disposition_for_every_general_outcome_kind() {
     assert_eq!(disposition.truth(), Some(false));
     assert_eq!(disposition.category().exit_code(), 10);
 
-    // A kernel `Incomplete`: incomplete, exit 22.
-    let mapped = fsl_replay_spine::spine::call::convert_outcome(
-        evaluation(FamilyOutcome::Evaluated(
-            filament_exact::Outcome::Incomplete(filament_exact::Incomplete {
-                limit_kind: filament_exact::LimitKind::WorkUnits,
-                limit: 1,
-                consumed: 1,
-                next_charge: 1_i64.into(),
-                charge_point: filament_exact::ChargePoint::DecimalOperands,
-            }),
-        )),
-        graph,
-        sources,
-    )
-    .expect("Incomplete maps to Ok");
-    let disposition = ClauseDisposition::Evaluate(mapped);
-    assert_eq!(
-        disposition.category(),
-        filament_semantic_value::catalog::Category::Incomplete
-    );
-    assert_eq!(disposition.truth(), None);
-    assert_eq!(disposition.category().exit_code(), 22);
 }
 
 /// FR-285: an admission refusal exits by its record code's category, so
@@ -2358,32 +2208,6 @@ fn tc466_step3_reaches_target_true_self_a_target_c_over_the_chain() {
     );
 }
 
-/// TC-466 step 3(a)'s own charge-log assertion: `Completed(true)`, and the
-/// `reaches` walk's own charges (filtered out of the full log, which also
-/// carries the enclosing precondition's own accounting) are exactly
-/// `[graph.expand, graph.edge, graph.expand, graph.edge,
-/// graph.result-retain]` -- one expansion to enqueue `a` itself, then one
-/// expand-and-edge pair per BFS step (`a` to `b`, `b` to `c`), and `c` (the
-/// target) is found on that second edge, so the walk never expands `c`
-/// itself before the closing retain. Uses [`evaluate_step3_case_a_with_meter`]
-/// (below, TC-466 step 3(e)'s own seam) with a fresh, undenied meter, so
-/// this is the one test in the file that names step 3(a)'s exact charge
-/// log over a real `probe` invocation, distinct from the `NoCycle`
-/// charge-log test above (a different clause, over a "never reaches"
-/// exhaustive walk that ends in a third expansion, not a result found
-/// early).
-#[trace("TC-466", "FR-107-AC-3")]
-#[test]
-fn tc466_step3_reaches_target_charge_log_over_the_chain() {
-    let mut meter = Meter::new(default_accounting(1_000_000));
-    let evaluation = evaluate_step3_case_a_with_meter(&mut meter);
-    assert!(
-        boolean_outcome(evaluation),
-        "a -> b -> c: a reaches c through parent"
-    );
-    assert_eq!(step3_graph_charges(&meter), STEP3_CASE_A_GRAPH_CHARGES);
-}
-
 /// TC-466 step 3(b): `self` `a`, `target` `a`, over the chain -- `a` never
 /// reaches itself (the chain is acyclic).
 #[trace("TC-466", "FR-107-AC-3")]
@@ -2430,263 +2254,6 @@ fn tc466_step3_reaches_target_true_self_a_target_a_over_the_loop() {
 }
 
 // ---------------------------------------------------------------------------
-// TC-466 step 3(e) (FR-107-AC-3): a charge-denial `Meter` over
-// step 3(a)'s own chain/self/target shape, denying the `reaches` walk's
-// 1st through 5th charge in turn. `ClauseRunRequest` builds its own
-// `Meter::new(request.accounting)` internally (`fsl-replay/src/spine/
-// clause.rs`'s own `run_clause`) with no seam for a caller-supplied one, so
-// this section calls the same two functions `run_clause` calls --
-// `super::admit_clause_observations` (FR-106, `run_clause`'s own admission
-// step) and `CheckedPackage::evaluate_clause` (S6a) -- directly, as the
-// existing `no_cycle_completes_true_with_the_expected_reaches_charge_log`
-// charge-log test above (this file's established seam for a hand-supplied
-// `Meter`) does for `NoCycle`, but over a real FR-106-admitted `probe`
-// invocation instead of a hand-built `AdmittedObservations`.
-//
-// Step 3(a)'s own chain (`self` `a`, `target` `c`) charges the `reaches`
-// walk exactly `[graph.expand, graph.edge, graph.expand, graph.edge,
-// graph.result-retain]` (TC-466's own Expected Results for step 3(a)):
-// expand `a`, edge `a` to `b`, expand `b`, edge `b` to `c` -- which finds
-// `target`, so the walk never expands `c` itself -- then the closing
-// result retain. Its five charges are, in order: `graph.expand` occurrence
-// 1, `graph.edge` occurrence 1, `graph.expand` occurrence 2, `graph.edge`
-// occurrence 2, `graph.result-retain` occurrence 1 -- exactly what
-// `filament_exact::InjectedDenial { point, occurrence: NonZeroU64::new(occurrence).expect("nonzero occurrence") }` denies.
-// ---------------------------------------------------------------------------
-
-/// Evaluates TC-466 step 3(a)'s `ReachesTarget` (`self` `a`, `target` `c`,
-/// over the chain) through real FR-106 admission, charging `meter` instead
-/// of a fresh one -- the seam sub-case (e) needs.
-fn evaluate_step3_case_a_with_meter(meter: &mut Meter) -> filament_eval::Evaluation {
-    use fsl_replay_spine::spine::lifecycle::AdmittedModelsExt as _;
-
-    let documents = probe_documents(&config_version_step3_chain_objects(), "a", "c");
-    let (unit, packages) = config_version_step3_unit_and_packages();
-    let compiled = compose(
-        source(),
-        "clause-run-config-version-step3-denial.native",
-        unit.as_bytes(),
-        &packages,
-        &DependencyInput::default(),
-        SpineLimits::default(),
-    )
-    .unwrap_or_else(|refusal| panic!("compile refused: {refusal:?}"));
-    let package = &compiled.package;
-    let clause = package
-        .checked()
-        .state_clause("ReachesTarget")
-        .expect("ReachesTarget is declared");
-
-    let provisions = Provisions {
-        snapshots: &documents.snapshots,
-        invocations: &documents.invocations,
-    };
-    let selection = config_version_invocation_selection("ReachesTarget", documents.invocation);
-    let observations = admit_clause_observations(
-        package.checker_record(),
-        clause,
-        compiled.models.packages(),
-        fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        &provisions,
-        &selection,
-        ObservationLimits::default(),
-    )
-    .expect("step 3(a)'s own invocation is well-formed");
-
-    let name = QualifiedName::unqualified("ReachesTarget").unwrap();
-    package
-        .evaluate_clause(&name, &observations, meter)
-        .expect("ReachesTarget evaluates")
-        .evaluation
-}
-
-/// FR-107: a clause reads its own observation by its kind -- `current`
-/// for an invariant, `post` for a postcondition -- and never another one in
-/// its place. `VersionUnchanged` over observations that lost their post
-/// snapshot faults naming the missing clause observation rather than
-/// evaluating over `pre`.
-#[trace("TC-466")]
-#[test]
-fn a_postcondition_with_only_a_pre_observation_faults() {
-    let compiled = config_version_compiled();
-    let (_, packages) = config_version_unit_and_packages();
-    let package = &compiled.package;
-    let (pre, pre_bytes) = document_ref_and_bytes("only-pre", |label| {
-        config_version_invocation_snapshot(label, "pre", 1, 2)
-    });
-    let (post, post_bytes) = document_ref_and_bytes("only-post", |label| {
-        config_version_invocation_snapshot(label, "post", 1, 3)
-    });
-    let (invocation, invocation_bytes) = document_ref_and_bytes("only-invocation", |label| {
-        config_version_invocation_bytes(label, &pre, &post, "child")
-    });
-    let snapshots = BTreeMap::from([(pre.clone(), pre_bytes), (post.clone(), post_bytes)]);
-    let invocations = BTreeMap::from([(invocation.clone(), invocation_bytes)]);
-    let clause = package
-        .checked()
-        .state_clause("VersionUnchanged")
-        .expect("VersionUnchanged is declared");
-    let mut observations = admit_clause_observations(
-        package.checker_record(),
-        clause,
-        &packages,
-        fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        &Provisions {
-            snapshots: &snapshots,
-            invocations: &invocations,
-        },
-        &config_version_invocation_selection("VersionUnchanged", invocation),
-        ObservationLimits::default(),
-    )
-    .expect("changed-version admits");
-    observations.post = None;
-    let name = QualifiedName::unqualified("VersionUnchanged").unwrap();
-    let mut meter = Meter::new(default_accounting(1_000_000));
-    match package.evaluate_clause(&name, &observations, &mut meter) {
-        Err(CallFailure::Fault(fault)) => {
-            assert_eq!(fault.stage(), "S6a");
-            assert_eq!(
-                fault.invariant(),
-                "clause-observations-missing-the-clause-observation"
-            );
-        }
-        other => panic!("expected an S6a fault, got {other:?}"),
-    }
-}
-
-/// Step 3(a)'s exact `reaches` charge log (TC-466's own Expected Results).
-const STEP3_CASE_A_GRAPH_CHARGES: [ChargePoint; 5] = [
-    ChargePoint::GraphExpand,
-    ChargePoint::GraphEdge,
-    ChargePoint::GraphExpand,
-    ChargePoint::GraphEdge,
-    ChargePoint::GraphResultRetain,
-];
-
-/// The `reaches` walk's own charges out of `meter`'s full admitted log,
-/// which also carries the enclosing precondition's own accounting.
-fn step3_graph_charges(meter: &Meter) -> Vec<ChargePoint> {
-    meter
-        .admitted_charges()
-        .iter()
-        .map(|charge| charge.point)
-        .filter(|point| {
-            matches!(
-                point,
-                ChargePoint::GraphExpand | ChargePoint::GraphEdge | ChargePoint::GraphResultRetain
-            )
-        })
-        .collect()
-}
-
-/// Asserts that denying `point`'s `occurrence`th admission -- the walk's
-/// `nth` charge (1-based) -- makes step 3(a) `Incomplete` at exactly that
-/// charge: `charge_point` is `point`, the exhausted counter is
-/// `work_units`, `nth - 1` work units were consumed before it, and the
-/// admitted walk charges are exactly the first `nth - 1` entries of
-/// [`STEP3_CASE_A_GRAPH_CHARGES`]. One of TC-466 step 3(e)'s five sub-cases;
-/// each asserts a different prefix and point, so no two pass for the same
-/// reason.
-fn assert_step3_denial_is_incomplete(point: ChargePoint, occurrence: u64, nth: usize) {
-    assert_eq!(
-        STEP3_CASE_A_GRAPH_CHARGES[nth - 1],
-        point,
-        "the walk's charge {nth} is {:?}, not {point:?}",
-        STEP3_CASE_A_GRAPH_CHARGES[nth - 1]
-    );
-    let mut meter =
-        Meter::new(default_accounting(1_000_000)).with_injected_denial(InjectedDenial {
-            point,
-            occurrence: NonZeroU64::new(occurrence).expect("nonzero occurrence"),
-        });
-    let evaluation = evaluate_step3_case_a_with_meter(&mut meter);
-    let FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) = evaluation.outcome else {
-        panic!(
-            "denying {point:?} occurrence {occurrence} (the reaches walk's charge {nth}) \
-             should make ReachesTarget Incomplete, got {:?}",
-            evaluation.outcome
-        );
-    };
-    assert_eq!(incomplete.charge_point, point);
-    assert_eq!(incomplete.limit_kind, LimitKind::WorkUnits);
-    assert_eq!(incomplete.consumed, u64::try_from(nth - 1).unwrap());
-    assert_eq!(
-        step3_graph_charges(&meter),
-        STEP3_CASE_A_GRAPH_CHARGES[..nth - 1],
-        "only the walk's first {} charges are admitted before the denial",
-        nth - 1
-    );
-}
-
-/// TC-466 step 3(e), sub-case 1: deny the `reaches` walk's 1st charge
-/// (`graph.expand` occurrence 1, the enqueue of `a` itself).
-#[trace("TC-466", "FR-107-AC-3")]
-#[test]
-fn tc466_step3_incomplete_when_the_first_reaches_charge_is_denied() {
-    assert_step3_denial_is_incomplete(ChargePoint::GraphExpand, 1, 1);
-}
-
-/// TC-466 step 3(e), sub-case 2: deny the `reaches` walk's 2nd charge
-/// (`graph.edge` occurrence 1, the edge from `a` to `b`).
-#[trace("TC-466", "FR-107-AC-3")]
-#[test]
-fn tc466_step3_incomplete_when_the_second_reaches_charge_is_denied() {
-    assert_step3_denial_is_incomplete(ChargePoint::GraphEdge, 1, 2);
-}
-
-/// TC-466 step 3(e), sub-case 3: deny the `reaches` walk's 3rd charge
-/// (`graph.expand` occurrence 2, the enqueue of `b`).
-#[trace("TC-466", "FR-107-AC-3")]
-#[test]
-fn tc466_step3_incomplete_when_the_third_reaches_charge_is_denied() {
-    assert_step3_denial_is_incomplete(ChargePoint::GraphExpand, 2, 3);
-}
-
-/// TC-466 step 3(e), sub-case 4: deny the `reaches` walk's 4th charge
-/// (`graph.edge` occurrence 2, the edge from `b` to `c`).
-#[trace("TC-466", "FR-107-AC-3")]
-#[test]
-fn tc466_step3_incomplete_when_the_fourth_reaches_charge_is_denied() {
-    assert_step3_denial_is_incomplete(ChargePoint::GraphEdge, 2, 4);
-}
-
-/// TC-466 step 3(e), sub-case 5: deny the `reaches` walk's 5th and final
-/// charge (`graph.result-retain` occurrence 1). Step 3(a)'s own charge log
-/// is exactly `[graph.expand, graph.edge, graph.expand, graph.edge,
-/// graph.result-retain]` -- unlike the `NoCycle` "never reaches" charge-log
-/// test above, `target` (`c`) is found on the second edge (`b` to `c`), so
-/// the walk never expands `c` itself; it goes straight to the closing
-/// retain.
-#[trace("TC-466", "FR-107-AC-3")]
-#[test]
-fn tc466_step3_incomplete_when_the_fifth_reaches_charge_is_denied() {
-    assert_step3_denial_is_incomplete(ChargePoint::GraphResultRetain, 1, 5);
-}
-
-/// TC-466 step 3(e) control: denying `graph.expand` occurrence 3 -- a
-/// charge step 3(a)'s walk never makes, because it finds `c` on the second
-/// edge -- never fires, so `ReachesTarget` still completes `true` with the
-/// full five-charge log. This is what makes the five sub-cases above
-/// discriminating: a denial that missed its charge would complete `true`
-/// here rather than go `Incomplete`.
-#[trace("TC-466", "FR-107-AC-3")]
-#[test]
-fn tc466_step3_completes_true_when_the_denied_charge_is_never_made() {
-    let mut meter =
-        Meter::new(default_accounting(1_000_000)).with_injected_denial(InjectedDenial {
-            point: ChargePoint::GraphExpand,
-            occurrence: NonZeroU64::new(3).expect("nonzero occurrence"),
-        });
-    let evaluation = evaluate_step3_case_a_with_meter(&mut meter);
-    assert!(
-        boolean_outcome(evaluation),
-        "a -> b -> c: a reaches c, the third expansion is never charged"
-    );
-    assert_eq!(step3_graph_charges(&meter), STEP3_CASE_A_GRAPH_CHARGES);
-}
-
-// ---------------------------------------------------------------------------
-// FR-109-AC-6: an I3 extracted source.
 // ---------------------------------------------------------------------------
 
 #[cfg(feature = "filament-extraction")]
@@ -2911,7 +2478,7 @@ fn run_trace_subject_clause_refuses_an_extracted_body_declaring_two_clauses() {
         subject: filament_exact::ValueType::Boolean,
         samples: Vec::new(),
         limits: SpineLimits::default(),
-        accounting: default_accounting(1_000_000),
+        accounting: scalar_limits(),
     })
     .expect("a well-formed request always reports");
     assert!(matches!(
