@@ -4776,14 +4776,6 @@ impl RecordingSettlement {
         self.preparation_refusal.take()
     }
 
-    /// Borrow the original preparation source retained before any native factory
-    /// call. No second error copy is manufactured for the writer failure.
-    pub(crate) fn preparation_source(
-        &self,
-    ) -> Option<&crate::protocol_analysis::recording::RecordingRefusal> {
-        self.assessment.native_facts()?.owner_refusal()
-    }
-
     /// Move the original pre-prefix-funded payload into its single public item.
     #[implements("FR-621-AC-42")]
     pub(crate) fn take_payload(&mut self) -> Option<serde_json::Value> {

@@ -5139,7 +5139,6 @@ pub struct RecordingPreparationFailure {
 #[derive(Debug)]
 enum RecordingPreparationSource {
     Accounting,
-    RecordingOwner,
     NativePrefix(fsl_replay::NativeProtocolPrefixRefusal),
     Recording(crate::protocol_analysis::recording::RecordingRefusal),
 }
@@ -5149,11 +5148,6 @@ impl std::fmt::Display for RecordingPreparationFailure {
             RecordingPreparationSource::Accounting => {
                 formatter.write_str("original recording accounting projection was refused")
             }
-            RecordingPreparationSource::RecordingOwner => std::fmt::Display::fmt(
-                self.original_preparation_source()
-                    .expect("original owner source was retained before writer transfer"),
-                formatter,
-            ),
             RecordingPreparationSource::NativePrefix(source) => {
                 std::fmt::Display::fmt(source, formatter)
             }
@@ -5168,11 +5162,6 @@ impl std::error::Error for RecordingPreparationFailure {
         match &*self.source {
             RecordingPreparationSource::NativePrefix(source) => return Some(source),
             RecordingPreparationSource::Recording(source) => return Some(source),
-            RecordingPreparationSource::RecordingOwner => {
-                return self
-                    .original_preparation_source()
-                    .map(|source| source as &(dyn std::error::Error + 'static));
-            }
             RecordingPreparationSource::Accounting => {}
         }
         self.recording_settlements
@@ -5183,15 +5172,6 @@ impl std::error::Error for RecordingPreparationFailure {
     }
 }
 impl RecordingPreparationFailure {
-    fn original_preparation_source(
-        &self,
-    ) -> Option<&crate::protocol_analysis::recording::RecordingRefusal> {
-        self.recording_settlements
-            .iter()
-            .find(|slot| slot.request_index() == self.request_index)
-            .and_then(super::RecordingSettlement::preparation_source)
-    }
-
     /// The request item whose recording preparation was refused.
     #[implements("FR-621-AC-42")]
     pub fn request_index(&self) -> RequestIndex {
@@ -5213,9 +5193,6 @@ impl RecordingPreparationFailure {
         match &*self.source {
             RecordingPreparationSource::NativePrefix(source) => Some(source),
             RecordingPreparationSource::Recording(source) => source.native_prefix(),
-            RecordingPreparationSource::RecordingOwner => {
-                self.original_preparation_source()?.native_prefix()
-            }
             RecordingPreparationSource::Accounting => None,
         }
     }
@@ -7200,21 +7177,6 @@ fn write_run(
             },
         ));
     }
-    if let Some(request_index) = outcome
-        .recording_settlements
-        .iter()
-        .find(|slot| slot.preparation_source().is_some())
-        .map(super::RecordingSettlement::request_index)
-    {
-        return Err(AnalyzeDocumentError::RecordingPreparation(
-            RecordingPreparationFailure {
-                request_index,
-                source: Box::new(RecordingPreparationSource::RecordingOwner),
-                records,
-                recording_settlements: outcome.recording_settlements,
-            },
-        ));
-    }
     // Inspect the original moved value before any JSON/accounting projection.
     if let Some(request_index) = outcome
         .recording_settlements
@@ -7330,7 +7292,7 @@ fn write_run(
             .iter_mut()
             .find(|slot| slot.request_index() == index)
         {
-            Some(slot) => Some(slot.take_payload().ok_or(AnalyzeDocumentError::Fault)?),
+            Some(slot) => slot.take_payload(),
             None => None,
         };
         // Ordinary exploration keeps its existing owner. Native recording rows

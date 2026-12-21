@@ -17,7 +17,7 @@ pub(super) fn definition_matches(
     else {
         return false;
     };
-    authority == protocol.package.as_ref()
+    !authority.is_empty()
         && package.resolved_graph().nodes.iter().any(|node| {
             &node.node_id == protocol
                 && node.semantic_form.as_ref() == ProtocolForm::ProtocolClause.as_wire()
