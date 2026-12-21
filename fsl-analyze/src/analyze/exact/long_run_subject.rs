@@ -5,13 +5,13 @@
 //! `subject()`. The long-run document writer (`long_run_document`) reads it;
 //! the checker keeps its own `subject()` for its check.
 
+use crate::exact_probabilistic::ItemExec;
 use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::Weighting;
 use filament_checked::model::task::Workload;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::Cancel;
 use fsl_eval::simulation::model::ModelSystem;
-use crate::exact_probabilistic::ItemExec;
 use fsl_replay::{
     ClaimBinding, ProbabilityDocumentError, ProbabilityDocumentLimits, ProbabilityRewardObjective,
 };
@@ -67,7 +67,19 @@ fn long_run_subject<'a>(
     ) {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    let bindings = super::claim_subject::claim_bindings(system, claim)?;
+    let bindings = super::claim_subject::claim_bindings(system, claim, exec).map_err(|error| {
+        match error {
+            super::claim_subject::ClaimSubjectError::Graph(error) => {
+                ProbabilityDocumentError::Graph(error)
+            }
+            super::claim_subject::ClaimSubjectError::Stopped(record) => {
+                ProbabilityDocumentError::Stopped(record)
+            }
+            super::claim_subject::ClaimSubjectError::Kernel(stop) => {
+                ProbabilityDocumentError::Kernel(stop)
+            }
+        }
+    })?;
     #[cfg(feature = "test-support")]
     let binding = match bindings.as_slice() {
         [binding] => Some(binding.clone()),
@@ -77,7 +89,7 @@ fn long_run_subject<'a>(
     let fairness = if claim.fairness().is_empty() {
         Vec::new()
     } else {
-        super::fairness_records::fair_records(system, claim, limits, cancel, exec)?
+        super::fairness_records::fair_records(system, claim, limits, exec)?
     };
     let weight = match weight {
         // Delay weighting reads a timed subject, which the guard above refused.
