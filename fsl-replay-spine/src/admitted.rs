@@ -890,13 +890,13 @@ fn qualified_name(segments: &[String], exec: Exec<'_>) -> Result<Vec<Identifier>
 /// The declared units of `table` and the dimensions they name, walked
 /// through the table's nominal nodes to their base dimensions: every unit
 /// node, and every dimension node with its nominal terms.
-fn declared_nodes<'a>(
-    table: &'a UnitTable,
+fn declared_nodes<'table>(
+    table: &'table UnitTable,
     bounds: &Bounds,
 ) -> Result<
     (
-        Vec<&'a filament_semantic_value::unit::Unit>,
-        Vec<&'a NominalUnitNode>,
+        Vec<&'table filament_semantic_value::unit::Unit>,
+        Vec<&'table NominalUnitNode>,
     ),
     AdmittedRefusal,
 > {
