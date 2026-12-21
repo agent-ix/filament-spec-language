@@ -729,7 +729,10 @@ fn check(
             return Err(ProductClosureRefusal::Input("copy-group"));
         }
     }
-    let group = copy.map(|_| fsl_eval::hyper::copy_symmetry(evaluator_copy));
+    let group = copy
+        .map(|_| fsl_eval::hyper::copy_symmetry(evaluator_copy, exec.bounds()))
+        .transpose()
+        .map_err(|stop| kernel_refusal(exec, stop))?;
     let variables: Vec<&str> = clause.quantifiers().iter().map(|q| q.variable()).collect();
     let mut product = Product::build(ProductBuild {
         clause,
