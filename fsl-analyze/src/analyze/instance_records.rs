@@ -38,9 +38,16 @@ pub(super) fn undecided(
 /// `witness` arm in that order; any other item keeps its one report's value,
 /// so a refuted item holds one counterexample and no array.
 #[implements("FSpec-FR-396-AC-12", "FSpec-FR-396-AC-13", "FR-181-AC-11")]
-pub(super) fn single_existential_item(mut reports: Vec<GraphReport>) -> EngineReport {
+pub(super) fn single_existential_item(
+    mut reports: Vec<GraphReport>,
+    bounds: &filament_exact::Bounds,
+    storage: &fsl_eval::StorageBudget,
+) -> EngineReport {
     let records: Vec<_> = reports.iter().map(|report| &report.record).collect();
-    let chosen = decisive(&records);
+    let chosen = match decisive(&records, bounds, storage) {
+        Ok(chosen) => chosen,
+        Err(stop) => return EngineReport::Refused(super::items::kernel_stop_refusal(stop)),
+    };
     let proved = records
         .get(chosen)
         .is_some_and(|record| matches!(record.value().native_value(), TerminalValue::Proved { .. }));

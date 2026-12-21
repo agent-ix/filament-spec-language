@@ -61,7 +61,6 @@ pub(super) fn digital_clause_item<'a>(
         .find(|node| node.identity() == key.node() && node.claim() == key.origin())?;
     let model = timed_model(package)?;
     let facts = package.checker_record().temporal_clause_facts_of(node)?;
-    clause_name(node).ok()?;
     let (binding, form, input, invocation, source_observation) = (
         binding.clone(),
         form.clone(),
@@ -115,8 +114,14 @@ pub(super) fn digital_clause_item<'a>(
                         }
                         Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
                     };
-                    let Ok(name) = clause_name(node) else {
-                        return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+                    let name = match clause_name(node, exec.bounds(), exec.builder()) {
+                        Ok(name) => name,
+                        Err(ClauseItemRefusal::Stopped(stop)) => {
+                            return Ok(EngineReport::Refused(
+                                super::items::kernel_stop_refusal(stop),
+                            ));
+                        }
+                        Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
                     };
                     let request = DigitalRequest {
                         subject: &timed,
@@ -184,7 +189,6 @@ pub(super) fn digital_clause_item<'a>(
                             reading: inputs.timed.clone(),
                             certificate: &certificate,
                             limits: &form.limits,
-                            cancel,
                             replay: super::clause_item::source_replay_data(
                                 &inputs,
                                 ReplayShape {
@@ -200,6 +204,7 @@ pub(super) fn digital_clause_item<'a>(
                             ),
                         },
                         owner,
+                        &mut exec,
                     );
                     let record = match record {
                         Ok(record) => record,
@@ -262,7 +267,7 @@ fn digital_refusal(refusal: &DigitalRefusal) -> Refusal {
                 Strict::PackageConstraint(node) => {
                     detail.insert(
                         "strict_constraint".to_owned(),
-                        json!({"package_node": node.to_string()}),
+                        json!({"package_node": node.package()}),
                     );
                 }
                 Strict::Interval(interval) => {

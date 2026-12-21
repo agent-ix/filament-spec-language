@@ -31,7 +31,6 @@ use filament_checked::model::capability::DeclarationFamily;
 use filament_contract_model::NativeJoinBudget;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::CatalogCode;
-use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::RequestIndex;
 use fsl_package::{BarePackage, CheckedPackage, CompositionMemberValue, CompositionView};
@@ -497,8 +496,8 @@ impl CompositionFront for Context<'_> {
             Err(crate::provider::NotAdmitted::Refused(refusal)) => {
                 Err(Unavailable::Refused(refusal))
             }
-            Err(crate::provider::NotAdmitted::HostAllocationFailed(failure)) => {
-                Err(Unavailable::HostAllocationFailed(failure))
+            Err(crate::provider::NotAdmitted::Stopped(stop)) => {
+                Err(Unavailable::Stopped(stop))
             }
             Err(crate::provider::NotAdmitted::Other(refusal)) => Err(Unavailable::Emission(
                 GraphUnavailable::of_not_admitted(refusal),
@@ -1075,7 +1074,7 @@ pub(super) enum Unavailable {
     /// The strict reader refused the package the run emitted for it.
     Refused(fsl_package::PackageAdmissionRefusal),
     /// The host refused memory the reader had already admitted.
-    HostAllocationFailed(filament_contract_model::CheckedPackageHostAllocationFailed),
+    Stopped(filament_exact::Stop),
     /// The package emitted no complete admitted bytes, or they hold no
     /// readable graph.
     Emission(GraphUnavailable),
@@ -1108,27 +1107,9 @@ fn unavailable(index: RequestIndex, name: &str, failure: &Unavailable) -> Box<Re
             // its catalog cause.
             CatalogCode::new(refusal.code.as_str(), refusal.catalog_cause()),
         ),
-        Unavailable::HostAllocationFailed(failure) => TerminalRecord::disposition_failed(
-            index,
-            CatalogCode::new(
-                Code::RuntimeInvariant.as_str(),
-                "established-invariant-broken",
-            ),
-        )
-        .with_diagnostic_detail(serde_json::Map::from_iter([
-            (
-                "stage".to_owned(),
-                serde_json::Value::String(format!("{:?}", failure.stage)),
-            ),
-            (
-                "requested".to_owned(),
-                serde_json::Value::String(failure.requested.to_string()),
-            ),
-            (
-                "consumed".to_owned(),
-                serde_json::Value::String(failure.consumed.to_string()),
-            ),
-        ])),
+        Unavailable::Stopped(stop) => {
+            return Box::new(ResolvedItem::SelectionStopped(stop.clone().into(), None));
+        }
         Unavailable::Emission(GraphUnavailable::EmitRefused(refusal)) => {
             TerminalRecord::disposition_declined(
                 index,

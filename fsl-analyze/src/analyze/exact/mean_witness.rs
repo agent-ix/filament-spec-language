@@ -38,7 +38,10 @@ pub(super) fn refute(
         return Some(document_failure(error, request.subject));
     }
     let mut policy = Vec::with_capacity(product.states.len());
-    let zero = Rational::from_integer(0_i64.into());
+    let zero = match arithmetic::from_integer(exec, &0_i64.into()) {
+        Ok(zero) => zero,
+        Err(_) => return Some(broken()),
+    };
     for state in product.ids() {
         if let Err(error) = cx.tick() {
             return Some(document_failure(error, request.subject));
@@ -65,12 +68,14 @@ pub(super) fn refute(
             let self_delay = edges.iter().any(|edge| {
                 matches!(edge.choice, ProductAction::IdleDelay)
                     && edge.to == state
-                    && edge.probability > zero
+                    && arithmetic::compare(exec, &edge.probability, &zero).ok()?
+                        == std::cmp::Ordering::Greater
             });
             let goal_observation = edges.iter().any(|edge| {
                 matches!(edge.choice, ProductAction::IdleObserve)
                     && targets.get(edge.to.index()) == Some(&true)
-                    && edge.probability > zero
+                    && arithmetic::compare(exec, &edge.probability, &zero).ok()?
+                        == std::cmp::Ordering::Greater
             });
             if self_delay && goal_observation {
                 let observe = action(&ProductAction::IdleObserve)?;
@@ -78,8 +83,8 @@ pub(super) fn refute(
                     return Some(document_failure(error, request.subject));
                 }
                 SchedulerChoice::Randomized(vec![
-                    (delay, Rational::new(3_i64.into(), 4_i64.into()).ok()?),
-                    (observe, Rational::new(1_i64.into(), 4_i64.into()).ok()?),
+                    (delay, exec.small(3, 4).ok()?),
+                    (observe, exec.small(1, 4).ok()?),
                 ])
             } else {
                 SchedulerChoice::Deterministic(delay)
@@ -136,7 +141,7 @@ pub(super) fn refute(
     }
     let included = mean_time_reachable_before_target(&chain, targets)?;
     let rank_policy = vec![Some(0); chain.states.len()];
-    let mut ranking = mean_time_ranking(&chain, targets, &included, &rank_policy)?;
+    let mut ranking = mean_time_ranking(&chain, targets, &included, &rank_policy, exec)?;
     let mut certificate = match certificate_of(
         &chain,
         request.binding,
@@ -260,7 +265,7 @@ pub(super) fn refute(
         Ok(subsystem) => subsystem,
         Err(error) => return Some(document_failure(error, request.subject)),
     };
-    let initials = match request.system.try_initial(exec) {
+    let initials = match request.system.try_initial(&mut exec.ctx_mut()) {
         Ok(initials) => initials,
         Err(stop) => {
             return Some(EngineReport::Refused(

@@ -57,12 +57,10 @@ pub(super) fn simulation_facts(
         .map(|object| {
             let abstract_type = model
                 .type_identity(object.abstract_type())
-                .ok_or(OperationContractFact::AbstractObjectTypeIdentity)?
-                .checked_copy(bounds, storage)?;
+                .ok_or(OperationContractFact::AbstractObjectTypeIdentity)?;
             let concrete_type = model
                 .type_identity(object.concrete_type())
-                .ok_or(OperationContractFact::ConcreteObjectTypeIdentity)?
-                .checked_copy(bounds, storage)?;
+                .ok_or(OperationContractFact::ConcreteObjectTypeIdentity)?;
             Ok((abstract_type, concrete_type))
         })
         .collect::<Result<BTreeMap<_, _>, OperationContractFact>>()?;
@@ -201,7 +199,7 @@ impl<'v> Fold for Lift<'v> {
                 self.lifting
                     .get(object)
                     .unwrap_or(object)
-                    .checked_copy(self.bounds, self.storage)?,
+                    .clone(),
             ))),
             ValueType::Option(payload) => {
                 kids.push(payload);
@@ -229,16 +227,18 @@ impl<'v> Fold for Lift<'v> {
             .map(|kid| std::mem::replace(kid, ValueType::Boolean));
         let mut part = || parts.next().ok_or(OperationContractFact::LiftedTypePart);
         match value_type {
-            ValueType::Option(_) => Ok(ValueType::option(part()?)),
+            ValueType::Option(_) => Ok(ValueType::option(part()?, self.bounds, self.storage)?),
             ValueType::Collection(collection) => Ok(ValueType::collection(
                 filament_exact::CollectionType::new(collection.kind(), part()?, collection.bound()),
-            )),
+                self.bounds,
+                self.storage,
+            )?),
             ValueType::Map(map) => {
                 let key = part()?;
                 let values = part()?;
                 let lifted = filament_exact::MapType::new(key, values, map.bound())
                     .map_err(|_| OperationContractFact::OpenArgumentMapKey)?;
-                Ok(ValueType::Map(std::sync::Arc::new(lifted)))
+                Ok(ValueType::map(lifted, self.bounds, self.storage)?)
             }
             other => Ok(other.checked_copy(self.bounds, self.storage)?),
         }
@@ -265,12 +265,10 @@ fn shared_domains(
     for object in object_mappings(refinement) {
         let abstract_type = model
             .type_identity(object.abstract_type())
-            .ok_or(OperationContractFact::SimulationAbstractObjectIdentity)?
-            .checked_copy(bounds, storage)?;
+            .ok_or(OperationContractFact::SimulationAbstractObjectIdentity)?;
         let concrete_type = model
             .type_identity(object.concrete_type())
-            .ok_or(OperationContractFact::SimulationConcreteObjectIdentity)?
-            .checked_copy(bounds, storage)?;
+            .ok_or(OperationContractFact::SimulationConcreteObjectIdentity)?;
         mapped_types.insert(concrete_type);
         projection_types.extend([abstract_type, concrete_type]);
     }
@@ -282,12 +280,18 @@ fn shared_domains(
         let projection = package
             .project_refinement_row(&field.expression, region, input.refinement_world(), bounds, storage)
             .map_err(|failure| {
-                failure
-                    .stop()
-                    .map(PackageInputError::Stopped)
-                    .unwrap_or_else(|| {
-                        PackageInputError::Fact(OperationContractFact::SimulationMappingProjection)
-                    })
+                use fsl_package_read::refinement_view::RefinementRowRefusal;
+                match failure {
+                    RefinementRowRefusal::Preparation(failure) => failure
+                        .stop()
+                        .map(|stop| PackageInputError::Stopped(stop.clone()))
+                        .unwrap_or_else(|| PackageInputError::Fact(OperationContractFact::SimulationMappingProjection)),
+                    RefinementRowRefusal::Projection(failure) => failure
+                        .stop()
+                        .map(|stop| PackageInputError::Stopped(stop.clone()))
+                        .unwrap_or_else(|| PackageInputError::Fact(OperationContractFact::SimulationMappingProjection)),
+                    _ => PackageInputError::Fact(OperationContractFact::SimulationMappingProjection),
+                }
             })?;
         add_projection_populations(
             &projection,
@@ -299,13 +303,12 @@ fn shared_domains(
         )?;
     }
     for clause in input.state_clauses() {
-        let Some(context) = model.type_key(clause.context.checked_copy(bounds, storage)?) else {
+        let Some(context) = model.type_key(clause.context.clone()) else {
             continue;
         };
         let context_identity = model
             .type_identity(context)
-            .ok_or(OperationContractFact::SimulationInvariantContextIdentity)?
-            .checked_copy(bounds, storage)?;
+            .ok_or(OperationContractFact::SimulationInvariantContextIdentity)?;
         if clause.invariant
             && context.package == refinement.concrete_model()
             && !mapped_types.contains(&context_identity)
@@ -396,14 +399,14 @@ fn add_clause_populations(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<(), PackageInputError> {
-    let context = clause.context.checked_copy(bounds, storage)?;
+    let context = clause.context.clone();
     add_covering_population(model, &context, domains, bounds, storage)?;
     let projected = package
         .project_state_clause(&clause.identity, &clause.name, bounds, storage)
         .map_err(|failure| {
             failure
                 .stop()
-                .map(PackageInputError::Stopped)
+                .map(|stop| PackageInputError::Stopped(stop.clone()))
                 .unwrap_or_else(|| {
                     PackageInputError::Fact(OperationContractFact::SimulationClauseProjection)
                 })
@@ -434,7 +437,7 @@ fn operation_type_domains(
         operation,
     } = model_input.operations.resolve(
         model_input.types,
-        identity.declaring.checked_copy(bounds, storage)?,
+        identity.declaring.clone(),
         &identity.name,
         bounds,
         storage,
@@ -468,9 +471,17 @@ fn operation_type_domains(
             Ok((identity.anchor.clone(), vec![position], value_type))
         })
         .collect::<Result<Vec<_>, OperationContractFact>>()?;
-    let extent =
-        fsl_semantics::family::classify_extent_at(&roots, model_input.types, position_limit)
-            .map_err(|_| OperationContractFact::SimulationOperationTypeExtent)?;
+    let extent = fsl_semantics::family::classify_extent_at(
+        &roots,
+        model_input.types,
+        position_limit,
+        bounds,
+        storage,
+    )
+    .map_err(|failure| match failure {
+        fsl_semantics::family::ClassifyFailure::Stopped(stop) => PackageInputError::Stopped(stop),
+        _ => PackageInputError::Fact(OperationContractFact::SimulationOperationTypeExtent),
+    })?;
     if let ClaimExtent::Unbounded(unbounded) = extent {
         domains.extend(unbounded.iter().map(|(key, kind)| (key.clone(), kind)));
     }
@@ -512,20 +523,28 @@ mod lift_tests {
                 lifting
                     .get(object)
                     .unwrap_or(object)
-                    .checked_copy(bounds, storage)?,
+                    .clone(),
             )),
-            ValueType::Option(payload) => Ok(ValueType::option(recursive(lifting, payload, bounds, storage)?)),
-            ValueType::Collection(collection) => Ok(ValueType::collection(CollectionType::new(
-                collection.kind(),
-                recursive(lifting, collection.element(), bounds, storage)?,
-                collection.bound(),
-            ))),
+            ValueType::Option(payload) => Ok(ValueType::option(
+                recursive(lifting, payload, bounds, storage)?,
+                bounds,
+                storage,
+            )?),
+            ValueType::Collection(collection) => Ok(ValueType::collection(
+                CollectionType::new(
+                    collection.kind(),
+                    recursive(lifting, collection.element(), bounds, storage)?,
+                    collection.bound(),
+                ),
+                bounds,
+                storage,
+            )?),
             ValueType::Map(map) => {
                 let key = recursive(lifting, map.key(), bounds, storage)?;
                 let values = recursive(lifting, map.values(), bounds, storage)?;
                 let lifted = MapType::new(key, values, map.bound())
                     .map_err(|_| OperationContractFact::OpenArgumentMapKey)?;
-                Ok(ValueType::Map(std::sync::Arc::new(lifted)))
+                Ok(ValueType::map(lifted, bounds, storage)?)
             }
             other => Ok(other.checked_copy(bounds, storage)?),
         }
@@ -548,7 +567,12 @@ mod lift_tests {
 
     /// A random type of at most `depth` levels over references (one lifted,
     /// one not), scalars, options, collections and maps.
-    fn random(rng: &mut Rng, depth: usize) -> ValueType {
+    fn random(
+        rng: &mut Rng,
+        depth: usize,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> ValueType {
         let choice = if depth == 0 {
             rng.below(3)
         } else {
@@ -558,21 +582,31 @@ mod lift_tests {
             0 => ValueType::Reference(effective_id([1])),
             1 => ValueType::Reference(effective_id([3])),
             2 => ValueType::Boolean,
-            3 | 4 => ValueType::option(random(rng, depth - 1)),
-            5 => ValueType::collection(CollectionType::new(
-                CollectionKind::Sequence,
-                random(rng, depth - 1),
-                None,
-            )),
+            3 | 4 => ValueType::option(random(rng, depth - 1, bounds, storage), bounds, storage)
+                .expect("option descriptor is admitted"),
+            5 => ValueType::collection(
+                CollectionType::new(
+                    CollectionKind::Sequence,
+                    random(rng, depth - 1, bounds, storage),
+                    None,
+                ),
+                bounds,
+                storage,
+            )
+            .expect("collection descriptor is admitted"),
             _ => {
                 let key = if rng.below(2) == 0 {
                     ValueType::Reference(effective_id([1]))
                 } else {
                     ValueType::Integer
                 };
-                ValueType::Map(std::sync::Arc::new(
-                    MapType::new(key, random(rng, depth - 1), None).expect("a leaf key"),
-                ))
+                ValueType::map(
+                    MapType::new(key, random(rng, depth - 1, bounds, storage), None)
+                        .expect("a leaf key"),
+                    bounds,
+                    storage,
+                )
+                .expect("map descriptor is admitted")
             }
         }
     }
@@ -587,7 +621,7 @@ mod lift_tests {
         let exec = root.exec();
         for _ in 0..2000 {
             let depth = 1 + rng.below(8);
-            let value_type = random(&mut rng, depth);
+            let value_type = random(&mut rng, depth, exec.bounds(), exec.builder());
             assert_eq!(
                 lift(&lifting, &value_type, exec.bounds(), exec.builder()),
                 recursive(&lifting, &value_type, exec.bounds(), exec.builder())
@@ -609,8 +643,10 @@ mod lift_tests {
                 let mut value_type = ValueType::Reference(effective_id([1]));
                 let mut expected = ValueType::Reference(effective_id([2]));
                 for _ in 0..100_000 {
-                    value_type = ValueType::option(value_type);
-                    expected = ValueType::option(expected);
+                    value_type = ValueType::option(value_type, exec.bounds(), exec.builder())
+                        .expect("option descriptor is admitted");
+                    expected = ValueType::option(expected, exec.bounds(), exec.builder())
+                        .expect("option descriptor is admitted");
                 }
                 assert!(lift(&lifting, &value_type, exec.bounds(), exec.builder()) == Ok(expected));
             })

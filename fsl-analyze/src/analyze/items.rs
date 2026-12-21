@@ -1360,11 +1360,11 @@ fn run_zone_item<'a>(
 /// bytes and need no source emission.
 #[implements("FR-1051-AC-4")]
 pub(super) fn zone_certificate_with_provision<'a>(
-    mut request: ZoneCertificateRequest<'a>,
+    request: &ZoneCertificateRequest<'a>,
     cancel: &Cancel,
-) -> Result<ZoneCertificateRequest<'a>, fsl_package::ImportViewRefusal> {
+) -> Result<Option<fsl_replay::PackageProvision>, fsl_package::ImportViewRefusal> {
     if let SubjectPackage::Source { package, .. } = request.subject.package {
-        request.package_provision = crate::provider::package_provision_for_analysis(
+        return crate::provider::package_provision_for_analysis(
             package,
             &super::clause_item::model_selections(package),
             cancel,
@@ -1372,7 +1372,7 @@ pub(super) fn zone_certificate_with_provision<'a>(
         )
         .map(Some);
     }
-    Ok(request)
+    Ok(None)
 }
 
 /// The EN-6 run of `item` and its settlement (FR-235): the zone search,
@@ -1414,7 +1414,7 @@ pub(super) fn settle_zone_item_with_claim(
         _ => None,
     };
     let report = (|| -> Result<EngineReport, AnalyzeRefusal> {
-        Ok(match check_timed_model(request, cancel) {
+        Ok(match check_timed_model(request, &mut exec) {
             Ok(outcome) => {
                 let record = match settle_zone_check(
                     ZoneItem::Outcome(&outcome),
@@ -2106,7 +2106,7 @@ pub fn timed_refinement_item<'a>(
             });
             let checked = std::cell::Cell::new(false);
             let report = (|| -> Result<EngineReport, AnalyzeRefusal> {
-                let mut run = match check_timed_refinement_retaining_systems(request, cancel) {
+                let mut run = match check_timed_refinement_retaining_systems(request, &mut exec) {
                     Ok(run) => run,
                     Err(refusal) => {
                         return Ok(EngineReport::Refused(timed_refinement_refusal(refusal)?))
@@ -2777,7 +2777,11 @@ pub(super) fn preparation_refusal(
 ) -> Refusal {
     use fsl_package::input_preparation::InputPreparationStop as Stop;
     if let Some(Stop::Cancelled { cause }) = failure.stop() {
-        return Refusal::Incomplete(fsl_replay::IncompleteCause::Cancelled { source: *cause });
+        return if *cause == filament_exact::CancelCause::Deadline {
+            Refusal::Incomplete(fsl_replay::IncompleteCause::TimedOut)
+        } else {
+            Refusal::Incomplete(fsl_replay::IncompleteCause::Cancelled { source: *cause })
+        };
     }
     if let Some(limit) = failure.limit() {
         let detail = limit

@@ -26,7 +26,9 @@ fn native_view(prefix: PlanPrefix<'_, PlanStep>) -> PlanView<'_> {
         probability: prefix.probability,
     }
 }
-impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a, T>> for NativePlanOperations {
+impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a, T>>
+    for NativePlanOperations
+{
     type Step = PlanStep;
     type Stop = RuleStop;
     type Retained = RetainedPlanSemanticIncomplete;
@@ -43,18 +45,27 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
     fn step_key(
         &self,
         rules: &mut CheckedPlanReader<'a, T>,
-        step: &Self::Step,
         exec: &mut EvalContext<'_>,
+        step: &Self::Step,
     ) -> Result<Self::StepKey, Self::Stop> {
         PlanRules::step_key(rules, step, exec)
+    }
+    fn compare_step_keys(
+        &self,
+        rules: &mut CheckedPlanReader<'a, T>,
+        exec: &mut EvalContext<'_>,
+        left: &Self::StepKey,
+        right: &Self::StepKey,
+    ) -> Result<std::cmp::Ordering, Self::Stop> {
+        PlanRules::compare_step_keys(rules, left, right, exec)
     }
     fn prepare_step(
         &self,
         rules: &mut CheckedPlanReader<'a, T>,
+        exec: &mut EvalContext<'_>,
         prefix: PlanPrefix<'_, Self::Step>,
         step: &Self::Step,
         post: &ModelSimState,
-        exec: &mut EvalContext<'_>,
     ) -> Result<Option<Self::Step>, Self::Stop> {
         PlanRules::prepare_step(rules, &native_view(prefix), step, post, exec)
     }
@@ -62,11 +73,11 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
     fn prepare_replayed_step(
         &self,
         rules: &mut CheckedPlanReader<'a, T>,
+        exec: &mut EvalContext<'_>,
         prefix: PlanPrefix<'_, PlanStep>,
         step: &PlanStep,
         post: &ModelSimState,
         recorded: &PlanStep,
-        exec: &mut EvalContext<'_>,
     ) -> Result<Option<PlanStep>, RuleStop> {
         PlanRules::prepare_replayed_step(
             rules,
@@ -85,7 +96,7 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
     }
     fn timed_goal_bounds(
         &self,
-        rules: &CheckedPlanReader<'a, T>,
+        rules: &mut CheckedPlanReader<'a, T>,
         exec: &mut EvalContext<'_>,
     ) -> Result<Vec<(bool, Rational)>, RuleStop> {
         rules.timed_goal_bounds(exec)
@@ -102,22 +113,27 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
     fn dense_policy_instances(
         &self,
         rules: &mut CheckedPlanReader<'a, T>,
-        policy: usize,
         exec: &mut EvalContext<'_>,
+        policy: usize,
     ) -> Result<usize, RuleStop> {
         rules.dense_policy_instances(policy, exec)
     }
     fn dense_policy_words<'r>(
         &self,
         rules: &'r mut CheckedPlanReader<'a, T>,
-        policy: usize,
-        instance: usize,
+        exec: &mut EvalContext<'_>,
+        instance: (usize, usize),
         history: &[&ModelSimState],
         state_limit: u64,
         prefix: bool,
-        exec: &mut EvalContext<'_>,
-    ) -> Result<(&'r mut fsl_eval::automaton::TimedClaim, Vec<Vec<fsl_eval::automaton::Letter>>), RuleStop> {
-        rules.dense_policy_words(policy, instance, history, state_limit, prefix, exec)
+    ) -> Result<
+        (
+            &'r mut fsl_eval::automaton::TimedClaim,
+            Vec<Vec<fsl_eval::automaton::Letter>>,
+        ),
+        RuleStop,
+    > {
+        rules.dense_policy_words(instance.0, instance.1, history, state_limit, prefix, exec)
     }
     fn native_values<'s>(&self, step: &'s PlanStep) -> Option<(&'s ObjectReference, &'s [Value])> {
         step.native_values()
@@ -135,9 +151,9 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
     fn objective_at_elapsed(
         &self,
         rules: &mut CheckedPlanReader<'a, T>,
+        exec: &mut EvalContext<'_>,
         prefix: PlanPrefix<'_, PlanStep>,
         elapsed: &Rational,
-        exec: &mut EvalContext<'_>,
     ) -> Result<Rational, RuleStop> {
         rules.objective_at_elapsed(&native_view(prefix), elapsed, exec)
     }
@@ -150,9 +166,9 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
     }
     fn objective_bound(
         &self,
-        rules: &CheckedPlanReader<'a, T>,
-        prefix: PlanPrefix<'_, Self::Step>,
+        rules: &mut CheckedPlanReader<'a, T>,
         exec: &mut EvalContext<'_>,
+        prefix: PlanPrefix<'_, Self::Step>,
     ) -> Result<Option<(Rational, bool)>, Self::Stop> {
         PlanRules::objective_bound(rules, &native_view(prefix), exec)
     }
@@ -191,35 +207,35 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
     fn copy_policy_states(
         &self,
         rules: &mut CheckedPlanReader<'a, T>,
-        monitors: &[Vec<u8>],
         exec: &mut EvalContext<'_>,
+        monitors: &[Vec<u8>],
     ) -> Result<Vec<Vec<u8>>, Self::Stop> {
         PlanRules::copy_policy_states(rules, monitors, exec)
     }
     fn compare_policy_states(
         &self,
         rules: &mut CheckedPlanReader<'a, T>,
+        exec: &mut EvalContext<'_>,
         left: &[Vec<u8>],
         right: &[Vec<u8>],
-        exec: &mut EvalContext<'_>,
     ) -> Result<std::cmp::Ordering, Self::Stop> {
         PlanRules::compare_policy_states(rules, left, right, exec)
     }
     fn push_policy_index(
         &self,
         rules: &mut CheckedPlanReader<'a, T>,
+        exec: &mut EvalContext<'_>,
         bucket: &mut Vec<usize>,
         node: usize,
-        exec: &mut EvalContext<'_>,
     ) -> Result<(), Self::Stop> {
         PlanRules::push_policy_index(rules, bucket, node, exec)
     }
     fn policy_start(
         &self,
         rules: &mut CheckedPlanReader<'a, T>,
+        exec: &mut EvalContext<'_>,
         policy: usize,
         state: &ModelSimState,
-        exec: &mut EvalContext<'_>,
     ) -> Result<MonitorStep, Self::Stop> {
         PlanRules::policy_start(rules, policy, state, exec)
     }
@@ -227,11 +243,11 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
     fn policy_advance(
         &self,
         rules: &mut CheckedPlanReader<'a, T>,
+        exec: &mut EvalContext<'_>,
         policy: usize,
         monitor: &[u8],
         step: &Self::Step,
         state: &ModelSimState,
-        exec: &mut EvalContext<'_>,
     ) -> Result<MonitorStep, Self::Stop> {
         let elapsed = PlanRules::policy_elapsed(rules, policy, step, exec)?;
         PlanRules::policy_advance(rules, policy, monitor, &*elapsed, state, exec)
@@ -240,86 +256,82 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
     fn policy_accepts(
         &self,
         rules: &mut CheckedPlanReader<'a, T>,
+        exec: &mut EvalContext<'_>,
         policy: usize,
         monitor: &[u8],
         prefix: PlanPrefix<'_, Self::Step>,
         last: &ModelSimState,
-        exec: &mut EvalContext<'_>,
     ) -> Result<bool, Self::Stop> {
         PlanRules::policy_accepts(rules, policy, monitor, &native_view(prefix), last, exec)
     }
     fn goal(
         &self,
         rules: &mut CheckedPlanReader<'a, T>,
-        prefix: PlanPrefix<'_, Self::Step>,
         exec: &mut EvalContext<'_>,
+        prefix: PlanPrefix<'_, Self::Step>,
     ) -> Result<bool, Self::Stop> {
         PlanRules::goal(rules, &native_view(prefix), exec)
     }
     fn step_cost_typed(
         &self,
         rules: &mut CheckedPlanReader<'a, T>,
+        exec: &mut EvalContext<'_>,
         prefix: PlanPrefix<'_, Self::Step>,
         index: usize,
-        exec: &mut EvalContext<'_>,
     ) -> Result<Option<StepTotal>, Self::Stop> {
         PlanRules::step_cost_typed(rules, &native_view(prefix), index, exec)
     }
     fn extend_step_sum(
         &self,
         rules: &mut CheckedPlanReader<'a, T>,
+        exec: &mut EvalContext<'_>,
         prefix: PlanPrefix<'_, Self::Step>,
         total: &StepTotal,
         cost: &StepTotal,
-        exec: &mut EvalContext<'_>,
     ) -> Result<Option<StepTotal>, Self::Stop> {
         PlanRules::extend_step_sum(rules, &native_view(prefix), total, cost, exec)
     }
     fn add_objective_values(
         &self,
         rules: &mut CheckedPlanReader<'a, T>,
+        exec: &mut EvalContext<'_>,
         left: &Rational,
         right: &Rational,
-        exec: &mut EvalContext<'_>,
     ) -> Result<Option<Rational>, Self::Stop> {
         PlanRules::add_objective_values(rules, left, right, exec)
     }
     fn objective_offset(
         &self,
         rules: &mut CheckedPlanReader<'a, T>,
-        prefix: PlanPrefix<'_, Self::Step>,
         exec: &mut EvalContext<'_>,
+        prefix: PlanPrefix<'_, Self::Step>,
     ) -> Result<Option<Rational>, Self::Stop> {
         PlanRules::objective_offset(rules, &native_view(prefix), exec)
     }
     fn step_sum_objective(
         &self,
         rules: &mut CheckedPlanReader<'a, T>,
+        exec: &mut EvalContext<'_>,
         prefix: PlanPrefix<'_, Self::Step>,
         total: &Rational,
-        exec: &mut EvalContext<'_>,
     ) -> Result<Option<Rational>, Self::Stop> {
         PlanRules::step_sum_objective(rules, &native_view(prefix), total, exec)
     }
     fn objective(
         &self,
         rules: &mut CheckedPlanReader<'a, T>,
-        prefix: PlanPrefix<'_, Self::Step>,
         exec: &mut EvalContext<'_>,
+        prefix: PlanPrefix<'_, Self::Step>,
     ) -> Result<Option<Rational>, Self::Stop> {
         PlanRules::objective(rules, &native_view(prefix), exec)
     }
     fn objective_evaluation(
         &self,
         rules: &mut CheckedPlanReader<'a, T>,
-        prefix: PlanPrefix<'_, Self::Step>,
         exec: &mut EvalContext<'_>,
+        prefix: PlanPrefix<'_, Self::Step>,
     ) -> Result<ObjectiveEvaluation, Self::Stop> {
         PlanRules::objective_evaluation(rules, &native_view(prefix), exec)
-    }
-    #[implements("FR-1011-AC-2", "NFR-009-AC-1", "FSpec-FR-801-AC-3")]
-    fn begin_replay(&self, rules: &mut CheckedPlanReader<'a, T>) {
-        PlanRules::begin_replay(rules)
     }
     fn wrap_transition(
         &self,
@@ -414,13 +426,19 @@ pub(crate) fn stop_cause(
             PolicyStateError::Cancelled(cause)
             | PolicyStateError::Automaton(AutomatonError::Cancelled(cause)),
         ) => PlanStopCause::Cancelled(cause),
-        RuleStop::NativePolicy(PolicyStateError::Automaton(AutomatonError::StateLimit { limit })) => {
+        RuleStop::NativePolicy(PolicyStateError::Automaton(AutomatonError::StateLimit {
+            limit,
+        })) => {
             let setting = fsl_engine_plan::plan_search::PlanLimit::MaxStates;
-            PlanStopCause::LimitReached { limit: setting.member(), value: limit, setting: setting.setting().to_owned() }
+            PlanStopCause::LimitReached {
+                limit: setting.member(),
+                value: limit,
+                setting: setting.setting().to_owned(),
+            }
         }
-        RuleStop::NativePolicy(_) | RuleStop::UnsupportedTimedPolicy { .. } => PlanStopCause::NativeFailure(Box::new(
-            PlanSearchError::RuleStopped(Box::new(stop)),
-        )),
+        RuleStop::NativePolicy(_) | RuleStop::UnsupportedTimedPolicy { .. } => {
+            PlanStopCause::NativeFailure(Box::new(PlanSearchError::RuleStopped(Box::new(stop))))
+        }
         RuleStop::NativeTimed(fsl_eval::simulation::model::TimedStop::MaxClocks { max_clocks }) => {
             let limit = fsl_replay::ModelCheckLimit::MaxClocks;
             PlanStopCause::LimitReached {
@@ -429,8 +447,12 @@ pub(crate) fn stop_cause(
                 setting: limit.setting().to_owned(),
             }
         }
-        RuleStop::NativeTimed(fsl_eval::simulation::model::TimedStop::PredicateReadingRefused(original))
-            if matches!(&*original, fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(_)) =>
+        RuleStop::NativeTimed(fsl_eval::simulation::model::TimedStop::PredicateReadingRefused(
+            original,
+        )) if matches!(
+            &*original,
+            fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(_)
+        ) =>
         {
             match RetainedPlanSemanticIncomplete::new(SharedClauseOutcome::from_reading(original)) {
                 Ok(source) => PlanStopCause::RetainedFamilySemanticIncomplete(source),
@@ -494,7 +516,9 @@ pub(crate) fn kernel_cause(
         RuleStop::NativeConstruction(stop) => {
             PlanStopCause::NativeFailure(Box::new(PlanSearchError::Expansion(stop)))
         }
-        other => PlanStopCause::NativeFailure(Box::new(PlanSearchError::RuleStopped(Box::new(other)))),
+        other => {
+            PlanStopCause::NativeFailure(Box::new(PlanSearchError::RuleStopped(Box::new(other))))
+        }
     }
 }
 
@@ -530,7 +554,9 @@ pub(crate) fn checker_stop_cause(
             Failure::PackageInput(original) => PlanSearchError::PackageInput(original),
             Failure::PackagePolicy(original) => PlanSearchError::PackagePolicy(original),
             Failure::NativePolicy(PolicyStateError::Stopped(stop))
-            | Failure::NativeTimed(fsl_eval::simulation::model::TimedStop::PredicateStopped(stop)) => {
+            | Failure::NativeTimed(fsl_eval::simulation::model::TimedStop::PredicateStopped(
+                stop,
+            )) => {
                 return kernel_cause(stop, exec);
             }
             Failure::NativePolicy(
@@ -614,7 +640,10 @@ mod tests {
         cancel.cancel(filament_exact::CancelCause::Requested);
         let root = TestRoot::with_cancel(&cancel);
         let exec = root.exec();
-        let stop = exec.bounds().poll().expect_err("the cancelled context stops");
+        let stop = exec
+            .bounds()
+            .poll()
+            .expect_err("the cancelled context stops");
         let search = super::stop_cause(
             super::RuleStop::NativePolicy(PolicyStateError::Stopped(stop.clone())),
             &exec,

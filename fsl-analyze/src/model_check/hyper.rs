@@ -4,9 +4,9 @@
 use std::cell::Cell;
 use std::num::NonZeroUsize;
 
-use filament_exact::Cancel;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_engine_kernel::instance_records::InstanceFold;
+use fsl_eval::context::EvalContext;
 use fsl_replay::outcome::accounting::{AccountingError, ItemAccounting};
 use fsl_replay::{Combined, HyperOutcome, InstanceRecordStep, InstanceVerdict};
 use ix_trace_rs::implements;
@@ -20,29 +20,29 @@ use super::{HyperCheckRequest, ModelCheckRefusal};
 /// Returns the native engine's refusal without settling an outcome.
 pub fn check_hyper(
     request: HyperCheckRequest<'_>,
-    cancel: &Cancel,
+    exec: &mut EvalContext<'_>,
 ) -> Result<HyperOutcome, ModelCheckRefusal> {
     fsl_engine_explicit::model_check::check_hyper(
         request,
-        cancel,
         combine_instances,
         encode_product_key,
+        exec,
     )
 }
 
 pub(crate) fn check_hyper_capturing_reductions(
     request: HyperCheckRequest<'_>,
-    cancel: &Cancel,
     used: &Cell<bool>,
     accounting: &mut Result<ItemAccounting, AccountingError>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<HyperOutcome, ModelCheckRefusal> {
     fsl_engine_explicit::model_check::check_hyper_capturing_reductions(
         request,
-        cancel,
         used,
         accounting,
         combine_instances,
         encode_product_key,
+        exec,
     )
 }
 

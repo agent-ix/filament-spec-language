@@ -33,7 +33,7 @@ use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::budget::{Budget, BudgetStop, OutputAdmission, OutputAdmissionFailure};
+use fsl_foundation::budget::{Budget, OutputAdmission, OutputAdmissionFailure};
 use fsl_eval::context::EvalContext;
 use fsl_foundation::task_transition::TaskProductTransition;
 use fsl_foundation::RequestIndex;
@@ -889,11 +889,8 @@ fn task_search_evidence(
         expanded: bool,
     }
     let mut nodes: Vec<Node> = Vec::new();
-    #[allow(
-        clippy::mutable_key_type,
-        reason = "exact rationals cache integer representations; their numeric ordering and equality never mutate"
-    )]
-    let mut lookup = std::collections::BTreeMap::new();
+    // Rationals have bounded equality but intentionally have no Rust `Ord`;
+    // compare the retained values directly instead of building an ordered key.
     let mut add = |state: &fsl_eval::simulation::model::TaskProductState,
                    depth: u64,
                    expanded: bool,
@@ -1100,23 +1097,6 @@ fn bounds(engines: super::EngineBounds, options: &super::ItemOptions) -> super::
         bounds.set(Setting::ZoneCheckMaxCheckWork, work);
     }
     bounds
-}
-
-/// The incomplete cause of a stopped symbolic pass, or `None` for a stop the
-/// pass cannot produce.
-fn stopped(stop: &BudgetStop) -> Option<fsl_replay::IncompleteCause> {
-    match stop {
-        BudgetStop::Limit(limit) => Some(fsl_replay::IncompleteCause::LimitReached {
-            limit: fsl_replay::ModelCheckLimit::from_setting(limit.setting())?,
-            value: limit.configured_bound(),
-            required: None,
-        }),
-        BudgetStop::Cancelled(source) => {
-            Some(fsl_replay::IncompleteCause::Cancelled { source: *source })
-        }
-        BudgetStop::Kernel(_) => Some(fsl_replay::IncompleteCause::ResourceExhausted),
-        BudgetStop::NotHeld(_) => None,
-    }
 }
 
 struct TaskProofClaim<'a> {

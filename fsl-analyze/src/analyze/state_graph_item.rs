@@ -23,6 +23,7 @@ use filament_exact::{Cancel, ObjectReference, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_engine_kernel::instance_records::InstanceFold;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{ModelInstance, ModelSubject};
 use fsl_eval::simulation::model::PackageModelInput;
 use fsl_eval::simulation::model::{
@@ -30,7 +31,6 @@ use fsl_eval::simulation::model::{
     PendingClauseForm, TimedSubjectRefusal, TimedSystem, TimedVacuity,
 };
 use fsl_foundation::budget::OutputAdmission;
-use fsl_eval::context::EvalContext;
 use fsl_foundation::RequestIndex;
 use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
 use fsl_replay::{
@@ -69,6 +69,16 @@ fn property_form(form: &StateGraphForm) -> StateGraphPropertyForm {
         StateGraphFormKind::AlwaysPossible => StateGraphPropertyForm::AlwaysPossible,
         StateGraphFormKind::UniquePath => StateGraphPropertyForm::UniquePath,
     }
+}
+
+fn copy_proof_bounds(
+    proof_bounds: &[fsl_foundation::bound::ProofBound],
+    exec: &EvalContext<'_>,
+) -> Result<Vec<fsl_foundation::bound::ProofBound>, filament_exact::Stop> {
+    proof_bounds
+        .iter()
+        .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+        .collect()
 }
 
 /// The item-level binding that identifies a refuting or first non-proved
@@ -242,20 +252,32 @@ fn run_with_accounting(
     }
     let retained = read.limits.engines.item_budget(cancel);
     let search = read.limits.effective_model_check_search();
+    let proof_bounds = match copy_proof_bounds(&form.proof_bounds, exec) {
+        Ok(bounds) => bounds,
+        Err(stop) => {
+            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                stop,
+            )));
+        }
+    };
+    let checked_proof_bounds = match copy_proof_bounds(&form.proof_bounds, exec) {
+        Ok(bounds) => bounds,
+        Err(stop) => {
+            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                stop,
+            )));
+        }
+    };
+    let checked = fsl_replay::checked_subject(&read.simulation(), checked_proof_bounds);
+    let Some(subject) = checked else {
+        return Ok(EngineReport::Refused(Refusal::Failed(super::items::BROKEN)));
+    };
     let request = StateGraphRequest {
         fingerprint: search.fingerprint,
         spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
         subject: ModelSubject {
             simulation: read.simulation(),
-            proof_bounds: match form
-                .proof_bounds
-                .iter()
-                .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
-                .collect::<Result<Vec<_>, _>>()
-            {
-                Ok(bounds) => bounds,
-                Err(stop) => return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop))),
-            },
+            proof_bounds,
         },
         temporal_clock_selections: Vec::new(),
         items: vec![StateGraphItem::new(claim)],
@@ -421,7 +443,11 @@ fn run_with_accounting(
     });
     let spelled = match evidence_of(&system, claim, instance, exec) {
         Ok(evidence) => evidence,
-        Err(stop) => return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop))),
+        Err(stop) => {
+            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                stop,
+            )))
+        }
     }
     .map(|evidence| evidence_wire(read, &evidence, instance.over.as_ref(), exec));
     let refuted = matches!(record.value().native_value(), TerminalValue::Refuted);
@@ -643,7 +669,7 @@ fn run_digital(
                 *candidate,
                 &mut over,
                 &reading,
-                replay,
+                *replay,
                 cancel,
                 output_owner,
             ) {
@@ -863,7 +889,7 @@ fn run_timed(
             read.form.max_candidates,
         )
     });
-    let graph = match explore_timed_state_graph(&timed, limits, cancel) {
+    let graph = match explore_timed_state_graph(&timed, limits, exec) {
         Ok(graph) => graph,
         Err(refusal) => return stopped(refusal, read, cancel),
     };
@@ -932,11 +958,12 @@ fn run_timed(
             obligation.clone(),
             form,
             ef_nodes,
+            exec,
         ) {
             Ok(certificate) => certificate,
             Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
         };
-        let Ok(certificate) = fsl_replay::read_stored_certificate(&stored) else {
+        let Ok(certificate) = fsl_replay::read_stored_certificate(&stored, exec) else {
             return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
         };
         let Some(subject) = fsl_replay::checked_subject(&simulation, Vec::new()) else {
@@ -946,8 +973,8 @@ fn run_timed(
         accounting::update(accounting, |record| {
             accounting::zone_checker(record, checker_limits)
         });
-        let certificate_request = match super::items::zone_certificate_with_provision(
-            ZoneCertificateRequest {
+        let package_provision = match super::items::zone_certificate_with_provision(
+            &ZoneCertificateRequest {
                 identity: system.identity_limits(),
                 subject,
                 package_provision: Ok(None),
@@ -960,15 +987,26 @@ fn run_timed(
             },
             cancel,
         ) {
-            Ok(request) => request,
+            Ok(provision) => provision,
             Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
+        };
+        let certificate_request = ZoneCertificateRequest {
+            identity: system.identity_limits(),
+            subject,
+            package_provision: Ok(package_provision.as_ref()),
+            model: &model,
+            max_clocks,
+            item: CertifiedItem::StateGraph {
+                claim: read.claim,
+                over: over.as_ref(),
+            },
         };
         let check = fsl_replay::check_state_graph_certificate(
             certificate_request,
             &obligation,
             &certificate,
             checker_limits,
-            cancel,
+            exec,
         );
         let check = match check {
             Ok(checked) => checked,
@@ -993,17 +1031,11 @@ fn run_timed(
         if !confirmed {
             return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
         }
-        let evidence = match timed_evidence(
-            &timed,
-            &graph,
-            read.claim,
-            decision,
-            instance.clone(),
-            exec,
-        ) {
-            Ok(evidence) => evidence,
-            Err(refusal) => return stopped(refusal, read, cancel),
-        };
+        let evidence =
+            match timed_evidence(&timed, &graph, read.claim, decision, instance.clone(), exec) {
+                Ok(evidence) => evidence,
+                Err(refusal) => return stopped(refusal, read, cancel),
+            };
         let record = if held {
             let method = fsl_replay::StateGraphMethod {
                 limits: read.form.limits,
@@ -1025,10 +1057,10 @@ fn run_timed(
                 read.form.witness_samples.unwrap_or(1),
                 &native_reading,
                 replay,
-                cancel,
+                exec,
                 output_owner,
             )
-            .map_err(|(_, refusal)| Box::new(refusal))
+            .map_err(|failure| Box::new(failure.1))
             .and_then(|(record, _)| {
                 record.ok_or_else(|| {
                     Box::new(ReplayRefusal::Fault(InternalFault::new(
@@ -1220,7 +1252,7 @@ fn timed_evidence(
     claim: &CheckedStateGraphClaim,
     decision: TimedStateGraphDecision,
     over: Option<ModelInstance>,
-    exec: &EvalContext<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<Option<GraphEvidence>, crate::zone_check::ZoneCheckRefusal> {
     let over: Vec<_> = over.into_iter().collect();
     match decision {
@@ -1641,10 +1673,14 @@ impl<'a> PackageStateGraphSubject<'a> {
         binding: SubjectBinding<'a>,
         limits: AnalyzeLimits,
         key: &OccurrenceKey,
+        bounds: &filament_exact::Bounds,
+        storage: &fsl_eval::StorageBudget,
     ) -> Result<Self, PendingClauseForm> {
         let claim = package.state_graph_claim(
             key,
             filament_semantic_value::checking::CheckingLimits::default().nodes(),
+            bounds,
+            storage,
         )?;
         Ok(Self {
             input: package.input(),

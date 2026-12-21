@@ -228,6 +228,15 @@ fn run(
         } else {
             None
         };
+        let proof_bounds = form
+            .proof_bounds
+            .iter()
+            .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+            .collect::<Result<Vec<_>, _>>();
+        let proof_bounds = match proof_bounds {
+            Ok(proof_bounds) => proof_bounds,
+            Err(stop) => return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop))),
+        };
         let checked = check_refinement_with_accounting(
             RefinementCheckRequest {
                 fingerprint: search.fingerprint,

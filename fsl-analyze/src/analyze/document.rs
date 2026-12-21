@@ -2380,20 +2380,21 @@ fn claim_occurrence(
     records: &[fsl_route::request::RequirementItem],
     node: &filament_exact::NodeKey,
     name: Option<&str>,
-) -> Option<OccurrenceKey> {
+    exec: &EvalContext<'_>,
+) -> Result<Option<OccurrenceKey>, filament_exact::Stop> {
     let graph = package.checker_record();
     if let Some(clause) = graph.checked().state_clauses().iter().find(|clause| {
         clause.identity() == node
             && clause.operation().is_some()
             && name.is_none_or(|name| clause.name() == name)
     }) {
-        return Some(OccurrenceKey::new(
+        return Ok(Some(OccurrenceKey::new(
             clause.identity().clone(),
             clause.claim().clone(),
-        ));
+        )));
     }
     if let Some(record) = records.iter().find(|record| record.node() == node) {
-        return Some(record.occurrence().clone());
+        return Ok(Some(record.occurrence().clone()));
     }
     if let Some(occurrence) = graph
         .checked()
@@ -2402,7 +2403,7 @@ fn claim_occurrence(
         .filter_map(|clause| clause.occurrence())
         .find(|occurrence| occurrence.node() == node)
     {
-        return Some(occurrence.clone());
+        return Ok(Some(occurrence.clone()));
     }
     if let Some(clause) = graph
         .checked()
@@ -2410,43 +2411,48 @@ fn claim_occurrence(
         .iter()
         .find(|clause| clause.identity() == node)
     {
-        return Some(OccurrenceKey::new(
+        return Ok(Some(OccurrenceKey::new(
             clause.identity().clone(),
             clause.claim().clone(),
-        ));
+        )));
     }
     if let Some(site) = graph
         .hybrid_claim_sites()
         .iter()
         .find(|site| &site.identity == node)
     {
-        return Some(OccurrenceKey::new(
+        return Ok(Some(OccurrenceKey::new(
             site.identity.clone(),
             site.claim.clone(),
-        ));
+        )));
     }
     if let Some(clause) = graph.checked().state_clauses().iter().find(|clause| {
         clause.identity() == node && (clause.is_invariant() || clause.operation().is_some())
     }) {
-        return Some(OccurrenceKey::new(
+        return Ok(Some(OccurrenceKey::new(
             clause.identity().clone(),
             clause.claim().clone(),
-        ));
+        )));
     }
     if let Some(clause) = graph
         .finite_hyper_clauses()
         .iter()
         .find(|clause| clause.identity() == Some(node))
     {
-        return clause.occurrence().cloned();
+        return Ok(clause.occurrence().cloned());
     }
-    if let Some(clause) = induction::value_clause_occurrence(package, node) {
-        return Some(clause);
+    if let Some(clause) = induction::value_clause_occurrence(
+        package,
+        node,
+        exec.bounds(),
+        exec.builder(),
+    )? {
+        return Ok(Some(clause));
     }
-    graph
-        .occurrences()
+    Ok(graph
+        .occurrences(exec.bounds(), exec.builder())?
         .find(|(key, _, _)| key == node)
-        .map(|(key, origin, _)| OccurrenceKey::new(key, origin))
+        .map(|(key, origin, _)| OccurrenceKey::new(key, origin)))
 }
 
 /// The extent of the Boolean value clause `claim` that the function `name`
@@ -4114,7 +4120,8 @@ fn default_items(
             nodes.push(composition.node().clone());
         }
     }
-    let position = |node: &filament_exact::NodeKey| -> (usize, u64) {
+    let mut position_stop = None;
+    let mut position = |node: &filament_exact::NodeKey| -> (usize, u64) {
         if let Some(composition) = composition_item::composition_at(package, node) {
             let unit = units
                 .iter()
@@ -4123,7 +4130,14 @@ fn default_items(
             let start = u64::try_from(composition.spans().declaration.start).unwrap_or(u64::MAX);
             return (unit, start);
         }
-        let region = claim_occurrence(package, &records, node, None)
+        let occurrence = match claim_occurrence(package, &records, node, None, exec) {
+            Ok(occurrence) => occurrence,
+            Err(stop) => {
+                position_stop = Some(stop);
+                None
+            }
+        };
+        let region = occurrence
             .and_then(|occurrence| {
                 graph.occurrence_region(occurrence.node().clone(), occurrence.origin())
             })
@@ -4153,6 +4167,9 @@ fn default_items(
     // span; the sort is stable, so a node with no recorded region keeps its
     // place after those with one.
     nodes.sort_by_cached_key(|node| position(node));
+    if let Some(stop) = position_stop {
+        return vec![ResolvedItem::SelectionStopped(stop.into(), None)];
+    }
     let mut resolved = Vec::new();
     let mut compositions = composition_item::Context {
         package,
@@ -7062,6 +7079,7 @@ fn write_run(
         echoes,
         composition_subject,
         original,
+        exec,
         &mut output_admission,
     )?;
     // The base FR-621 writer turns an unlisted certificate-rejection pair

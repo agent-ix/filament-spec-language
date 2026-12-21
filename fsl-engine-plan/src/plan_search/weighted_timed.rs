@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The producer's common timestamp cells for weighted native histories.
 
-use fsl_engine_kernel::zone_check::dbm::Dbm;
 use filament_checked::model::task::ClockOp;
 use filament_exact::{Integer, Rational};
+use fsl_engine_kernel::zone_check::dbm::Dbm;
 use fsl_eval::automaton::{
     copy_policy_delay, grow_policy_storage, plan_clock_scale, policy_states_equal,
     policy_timed_initial, AutomatonError, PolicyStateError,
@@ -11,18 +11,17 @@ use fsl_eval::automaton::{
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::plan_zone::{restrict_clock, JointClockZone};
 use fsl_eval::simulation::model::{
-    native_plan_regions, weighted_plan_regions, Action, ModelSimState,
-    NativeWeightedPlanHistory, NativeWeightedPlanScenario, PlanRegionFailure, TimedState,
-    TimedStop, TimedSystem,
+    native_plan_regions, weighted_plan_regions, Action, ModelSimState, NativeWeightedPlanHistory,
+    NativeWeightedPlanScenario, PlanRegionFailure, TimedState, TimedStop, TimedSystem,
 };
 use fsl_replay_base::plan_certificate_transport::TimedCertificateCell;
 use ix_trace_rs::implements;
 
 use super::timed_regions::partition_goal_comparisons;
 use super::timed_regions::{kernel_stop, PlanZones};
-use crate::route::RouteParts;
 use super::{PlanCertificateChecker, PlanOutcome, PlanScenario, Search, Stop};
 use crate::plan_source::PlanOperations;
+use crate::route::RouteParts;
 use std::sync::Arc;
 
 #[derive(Debug)]
@@ -57,7 +56,10 @@ impl Timing {
             phases.push(phase);
             Ok(())
         })?;
-        let scale = self.scale.checked_copy(ctx.bounds(), ctx.builder()).map_err(kernel_stop)?;
+        let scale = self
+            .scale
+            .checked_copy(ctx.bounds(), ctx.builder())
+            .map_err(kernel_stop)?;
         Ok(super::timed_regions::Regions { scale, cut, phases })
     }
 
@@ -242,13 +244,13 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         if !self.ops.probabilistic(self.rules) {
             return Ok((None, None));
         }
+        let goals = self
+            .ops
+            .timed_goal_bounds(self.rules, self.ctx)
+            .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
         let Some(timed) = self.ops.dense_timed_system(self.rules) else {
             return Ok((None, None));
         };
-        let goals = self
-            .ops
-            .timed_goal_bounds(self.rules)
-            .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
         let translate = |original| Stop::Cause(self.ops.timed_region_stop(original));
         let (timing, cell) = Timing::initial(
             timed,
@@ -341,7 +343,10 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
             for cell in variants {
                 if self.has_dense_policies() {
-                    let timing = self.weighted_timing.as_ref().ok_or_else(|| translated(broken().into()))?;
+                    let timing = self
+                        .weighted_timing
+                        .as_ref()
+                        .ok_or_else(|| translated(broken().into()))?;
                     let regions = timing.goal_regions(self.ctx, &cell).map_err(translated)?;
                     let words = super::dense_policies::weighted_histories(&cell.support, self.ctx)
                         .map_err(translated)?;
@@ -353,13 +358,22 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                         continue;
                     }
                 }
-                let timing = self.weighted_timing.as_ref().ok_or_else(|| translated(broken().into()))?;
-                self.ops.dense_timed_system(self.rules).ok_or_else(|| translated(broken().into()))?;
+                let timing = self
+                    .weighted_timing
+                    .as_ref()
+                    .ok_or_else(|| translated(broken().into()))?;
+                self.ops
+                    .dense_timed_system(self.rules)
+                    .ok_or_else(|| translated(broken().into()))?;
                 let claim = timing.evidence(self.ctx, &cell).map_err(translated)?;
                 self.charge(super::PlanLimit::MaxWork)?;
-                let scenarios =
-                    project_support(system, &self.nodes[parent].scenarios, &cell.support, self.ctx)
-                        .map_err(|stop| Stop::Cause(self.ops.timed_region_stop(stop)))?;
+                let scenarios = project_support(
+                    system,
+                    &self.nodes[parent].scenarios,
+                    &cell.support,
+                    self.ctx,
+                )
+                .map_err(|stop| Stop::Cause(self.ops.timed_region_stop(stop)))?;
                 let step = self
                     .ops
                     .copy_step(self.ctx, &step)
@@ -367,7 +381,12 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 self.admit_scenarios(
                     parent,
                     next,
-                    (key.clone(), None),
+                    (
+                        self.ops
+                            .copy_step_key(self.ctx, &key)
+                            .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?,
+                        None,
+                    ),
                     step,
                     scenarios,
                     (Some((cell, claim)), None),

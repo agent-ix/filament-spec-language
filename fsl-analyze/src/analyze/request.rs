@@ -16,6 +16,16 @@ use ix_trace_rs::implements;
 use super::DispositionDiagnostic;
 use fsl_replay_base::source_provision::SourceProvision;
 
+fn route_cache_owner(limits: &super::AnalyzeLimits) -> filament_exact::StorageBudget {
+    let setting = fsl_foundation::Setting::StorageCacheBytes;
+    fsl_foundation::cache::cache_owner(
+        limits
+            .engines
+            .get(setting)
+            .unwrap_or_else(|| setting.default_bound().unwrap_or(0)),
+    )
+}
+
 /// A source named by the package was absent from its provision.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("missing source {authority}:{identity}")]
@@ -734,7 +744,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
     };
     // FR-255-AC-75: every model system and worker of the request, the
     // components' included, reserves its optional caches on one owner.
-    let cache = super::route_cache_owner(limits);
+    let cache = route_cache_owner(limits);
     analysis.model = analysis
         .model
         .with_reference_budget(reference_budget.clone(), reference_identity)
