@@ -1939,6 +1939,7 @@ fn requires_bound(attempts: &str) -> Vec<(Vec<u32>, DomainKind)> {
         Ok(stopped @ ModelCheckOutcome::Stopped { .. }) => {
             panic!("the bound check stopped instead of completing: {stopped:?}")
         }
+        Ok(other) => panic!("expected a completed bound check, got {other:?}"),
         Err(other) => panic!("expected a requires-bound refusal or completed check: {other:?}"),
     }
 }
