@@ -995,7 +995,7 @@ mod tp4 {
         BackendId, CertificateCheckLimits, CertificateLocus, CertificateRequest, CertificateRule,
         ClosureCertificate, ComponentCertificate, CrossCheck, CrossCheckRefusal, CrossCheckRun,
         CrossCheckVerdict, InconclusiveCause, ModelCheckLimits, OutcomeItem, ProofBasis,
-        ProofFormat, RecordedWarning, RefutedQuery, RequestIndex, SmtProofBasis,
+        ProofFormat, RecordedWarning, RefutedQuery, ReplayRefusal, RequestIndex, SmtProofBasis,
         SmtProofCertificate, SmtProofOutcome, TemporalCertificateCheck, TerminalRecord,
         TerminalValue,
     };
@@ -1367,7 +1367,7 @@ mod tp4 {
     /// beside none, serializes as the cross-check table states and reads back.
     #[trace("TC-774", "FR-290-AC-16", "FR-289-AC-3")]
     #[test]
-    fn an_smt_result_settles_beside_its_cross_check_by_the_table() {
+    fn an_smt_result_settles_beside_its_cross_check_by_the_table() -> Result<(), ReplayRefusal> {
         let world = tp2_world();
         let request = tp2_request(&world);
         let index = RequestIndex::new(0);
@@ -1514,14 +1514,14 @@ mod tp4 {
                 disagreement("proved", "inconclusive"),
             ),
             (uncertified(), absent(), unchecked_proof("uncertified")),
-            (refuted(), z3_proved(), disagreement("refuted", "proved")),
-            (refuted(), z3_refuted(), refutation),
+            (refuted()?, z3_proved(), disagreement("refuted", "proved")),
+            (refuted()?, z3_refuted(), refutation),
             (
-                refuted(),
+                refuted()?,
                 z3_inconclusive(),
                 disagreement("refuted", "inconclusive"),
             ),
-            (refuted(), absent(), unchecked_refutation),
+            (refuted()?, absent(), unchecked_refutation),
             (
                 undecided(),
                 z3_proved(),
@@ -1655,6 +1655,7 @@ mod tp4 {
                 (wire, native) => panic!("row {row}: cause {wire:?} != {native:?}"),
             }
         }
+        Ok(())
     }
 
     /// FR-290-AC-16, through the production route: the SMT handoff
@@ -1824,13 +1825,16 @@ mod tp4 {
             };
             assert_eq!(basis, &expected_basis);
             assert_eq!(*certification, expected_certification);
-            assert!(
-                <fsl_replay::TerminalRecord as TerminalRecordCrossCheck>::proved_by_smt_proof(
-                    RequestIndex::new(0),
-                    BackendId::new("cvc5"),
-                    settlement(),
-                )
-                .is_none()
+            let refused = TerminalRecord::proved_by_smt_proof(
+                RequestIndex::new(0),
+                BackendId::new("cvc5"),
+                settlement(),
+            )
+            .expect_err("the proof-only entry must return the same cross-check refusal");
+            assert_eq!(refused.refusal, CrossCheckRefusal::EmptyTool);
+            assert_eq!(
+                refused.record.value().proof_view(),
+                Some((&expected_basis, expected_certification)),
             );
         }
 
@@ -2268,19 +2272,44 @@ mod tp4 {
                 }
             ))
         ));
+        let outcome = SmtProofOutcome {
+            basis: SmtProofBasis::BoundedComplete { depth: 3 },
+            certificate: Some(certificate),
+        };
         assert!(matches!(
             settle_smt_proof(
                 &request,
-                &SmtProofOutcome {
-                    basis: SmtProofBasis::BoundedComplete { depth: 3 },
-                    certificate: Some(certificate),
-                },
+                &outcome,
                 &limits,
                 &mut super::settlement_output_owner(),
                 &mut super::ctx(),
             )
             .expect("the fixture native construction succeeds"),
             TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
+                limit: fsl_replay::ModelCheckLimit::CertificateMaxBytes,
+                value: 1,
+                ..
+            })
+        ));
+        let settlement = settle_smt_proof_with_evidence(
+            &request,
+            &outcome,
+            None,
+            &limits,
+            &mut super::settlement_output_owner(),
+            &mut super::ctx(),
+        )
+        .expect("the bounded check yields an incomplete settlement");
+        let refusal = TerminalRecord::proved_by_smt_proof(
+            RequestIndex::new(0),
+            BackendId::new("cvc5"),
+            settlement,
+        )
+        .expect_err("the proof-only entry must retain the stopped check");
+        assert_eq!(refusal.refusal, CrossCheckRefusal::NotAnSmtProof);
+        assert!(matches!(
+            refusal.record.value().incomplete_cause(),
+            Some(fsl_replay::IncompleteCause::LimitReached {
                 limit: fsl_replay::ModelCheckLimit::CertificateMaxBytes,
                 value: 1,
                 ..

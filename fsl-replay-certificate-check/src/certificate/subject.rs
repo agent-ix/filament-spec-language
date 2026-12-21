@@ -168,7 +168,7 @@ impl OwnClause<'_> {
 /// # Errors
 ///
 /// [`ItemRefusal::ClauseRoot`] (`Undeclared`) for an unlisted claim, or the
-/// package route's refusal to read the clause.
+/// original [`ItemRefusal::Stopped`] when the package route stops reading it.
 #[implements("FR-338-AC-1")]
 pub(crate) fn own_clause<'p>(
     package: &SubjectPackage<'p>,
@@ -194,7 +194,10 @@ pub(crate) fn own_clause<'p>(
                 clause: Box::new(clause),
                 node: claim.node().clone(),
             })
-            .map_err(|_| unlisted(claim)),
+            .map_err(|refusal| match refusal.into_stop() {
+                Ok(stop) => ItemRefusal::Stopped(stop),
+                Err(_) => unlisted(claim),
+            }),
     }
 }
 

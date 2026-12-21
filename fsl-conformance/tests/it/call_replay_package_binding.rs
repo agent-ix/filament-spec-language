@@ -168,7 +168,9 @@ fn run_tokens_bind_call_members_independently_of_package_identity() {
     let diagnostic = refusal.diagnostic(second_member.request_index().get());
     assert_eq!(diagnostic.code(), "invalid-request");
     assert_eq!(diagnostic.cause(), None);
-    let record = refusal.record(second_member.request_index(), BackendId::new("acme"));
+    let record = refusal
+        .record(second_member.request_index(), BackendId::new("acme"))
+        .expect("a foreign run settles a failed record");
     assert!(matches!(record.value(), TerminalValue::Failed));
     assert_eq!(record.backend(), Some(&BackendId::new("acme")));
 }

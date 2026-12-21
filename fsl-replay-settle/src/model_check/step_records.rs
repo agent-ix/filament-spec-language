@@ -65,7 +65,7 @@ pub struct StepSimulationRecords {
     records: Vec<StepSimulationRecord>,
     /// The live reservation for the retained row array.
     _record_storage: filament_exact::StorageLease,
-    /// The original safety half, either an indexed row or its distinct settlement.
+    /// The original safety half, from an indexed row or hypothesis, or a distinct settlement.
     safety: StepSafety,
     /// The actual native basis of the selected safety settlement.
     safety_basis: SettlementBasis,
@@ -108,6 +108,7 @@ impl StepSimulationRecords {
     pub fn safety(&self) -> StepSimulationSafety<'_> {
         let value = match &self.safety {
             StepSafety::Record(index) => self.records[*index].value(),
+            StepSafety::Hypothesis(index) => self.hypotheses[*index].value(),
             StepSafety::Settlement(settlement) => &settlement.value,
         };
         StepSimulationSafety {
@@ -120,18 +121,25 @@ impl StepSimulationRecords {
     /// Consume only this parent's original selected safety source. A caller
     /// cannot supply another same-looking row or an index to materialize.
     pub fn into_safety(self) -> StepSimulationSettlement {
-        match self.safety {
-            StepSafety::Settlement(settlement) => *settlement,
-            StepSafety::Record(index) => StepSimulationSettlement {
-                value: self
-                    .records
-                    .into_iter()
-                    .nth(index)
-                    .expect("the provider selected an original retained row")
-                    .into_value(),
-                basis: self.safety_basis,
-                truth: self.safety_truth,
-            },
+        let value = match self.safety {
+            StepSafety::Settlement(settlement) => return *settlement,
+            StepSafety::Record(index) => self
+                .records
+                .into_iter()
+                .nth(index)
+                .expect("the provider selected an original retained row")
+                .into_value(),
+            StepSafety::Hypothesis(index) => self
+                .hypotheses
+                .into_iter()
+                .nth(index)
+                .expect("the provider selected an original stopped hypothesis")
+                .into_value(),
+        };
+        StepSimulationSettlement {
+            value,
+            basis: self.safety_basis,
+            truth: self.safety_truth,
         }
     }
 }

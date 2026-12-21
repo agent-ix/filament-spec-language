@@ -5,6 +5,7 @@ use filament_semantic_value::catalog::Category;
 use fsl_qualification::{
     run_case, CaseInput, FrontEndInput, FrontEndLimit, MatrixCase, OutcomeKind, Verb,
 };
+use fsl_replay_base::test_support::FixtureContext;
 use ix_trace_rs::trace;
 
 use crate::support::{case_of, diagnostic, outcome_of, written};
@@ -127,7 +128,9 @@ fn the_incomplete_cells_are_one_below_the_counter_their_input_reaches() {
                 check, package, parse, select, DependencyInput, PackageEmissionLimits, ParseRequest,
                 SpineLimits,
             };
-            let cancel = filament_exact::Cancel::new();
+            let fixture = FixtureContext::new().with_limits(case.parameters.accounting);
+            let bounds = fixture.bounds();
+            let storage = fixture.storage();
             let limits = SpineLimits::default();
             let source = fsl_foundation::SourceIdentity::new(
                 case.parameters.source_authority,
@@ -140,14 +143,17 @@ fn the_incomplete_cells_are_one_below_the_counter_their_input_reaches() {
                     bytes: input.unit.bytes,
                 },
                 limits.source,
-                &cancel,
+                bounds.cancel(),
             )
             .expect("the package source parses")
             .into_value();
-            let packages =
-                fsl_model_intake::package_input(input.packages.iter().map(|input| input.bytes))
-                    .expect("the package models admit");
-            let models = select(&parsed, &packages, limits.model, &cancel)
+            let packages = fsl_model_intake::package_input(
+                input.packages.iter().map(|input| input.bytes),
+                bounds,
+                storage,
+            )
+            .expect("the package models admit");
+            let models = select(&parsed, &packages, limits.model, bounds, storage)
                 .expect("the package models select")
                 .into_value();
             let checked = check(
@@ -157,12 +163,13 @@ fn the_incomplete_cells_are_one_below_the_counter_their_input_reaches() {
                     &models,
                     &DependencyInput::default(),
                     limits,
-                    &cancel,
+                    bounds,
+                    storage,
                 ),
             )
             .expect("the package checks")
             .into_value();
-            let emitted = package(&checked, PackageEmissionLimits::default(), &cancel)
+            let emitted = package(&checked, PackageEmissionLimits::default(), bounds.cancel())
                 .expect("the package emits without a byte limit")
                 .into_value();
             // The size is measured here by reading the emitted package back

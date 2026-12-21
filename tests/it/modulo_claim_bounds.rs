@@ -10,7 +10,7 @@ use fsl_foundation::{BackendId, SourceIdentity};
 use fsl_replay::{
     run_with_replay_context, Call, CallArgument, CallerLimits, CanonicalAssignment,
     DependencyInput, DisagreementCause, EvaluatedValue, InconclusiveCause, InvocationDocumentRef,
-    ObjectEnvironment, ReplayLimits, ReplayResult, ReplayResultVerdict, TerminalRecord,
+    ObjectEnvironment, ReplayLimits, ReplayRefusal, ReplayResult, ReplayResultVerdict, TerminalRecord,
     TerminalValue, Value, WitnessValue,
 };
 use fsl_replay_base::test_support::prelude::*;
@@ -128,7 +128,7 @@ fn graph_type(graph: &SourceCheckedGraph, key: NodeKey) -> ValueType {
     "FR-404-AC-2"
 )]
 #[test]
-fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
+fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() -> Result<(), ReplayRefusal> {
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "test:modulo-claim-bounds"),
@@ -581,7 +581,7 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
             member.request_index(),
             plugin,
             ReplayLimits::default(),
-        );
+        )?;
         assert_eq!(
             terminal.backend(),
             Some(&BackendId::new("acme")),
@@ -595,6 +595,7 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
             "{function} request replays against the same bounded result: {terminal:?}"
         );
     }
+    Ok(())
 }
 
 fn invocation_ref(identity: &str) -> InvocationDocumentRef {
