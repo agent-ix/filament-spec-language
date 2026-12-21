@@ -227,7 +227,7 @@ pub(super) fn prepare(
                 return Err(ProbabilityDocumentError::Malformed.into());
             };
             let quotient = exec
-                .div(numerator, &probability.value)?
+                .div(numerator, &*probability.value)?
                 .ok_or(ProbabilityDocumentError::Malformed)?;
             if quotient.max_part_bits() > limits.max_rational_bits {
                 return Err(UnboundedError::MaxRationalBits.into());

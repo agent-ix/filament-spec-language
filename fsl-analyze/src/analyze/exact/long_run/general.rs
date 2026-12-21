@@ -320,11 +320,10 @@ pub(in crate::analyze::exact) fn run(
         .map(|part| (&part.source.product, &part.solution))
         .collect::<Vec<_>>();
     drop(exec);
-    let fairness =
-        match fairness_records::fair_records(&system, claim, document_limits, route) {
-            Ok(fairness) => fairness,
-            Err(error) => return document_failure(error, subject, route),
-        };
+    let fairness = match fairness_records::fair_records(&system, claim, document_limits, route) {
+        Ok(fairness) => fairness,
+        Err(error) => return document_failure(error, subject, route),
+    };
     let mut exec = route.ctx_mut();
     let mut document = match document::document(
         document::Subject {
