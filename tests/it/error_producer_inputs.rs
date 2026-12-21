@@ -709,7 +709,7 @@ fn actual_model_document_inputs_reach_malformed_and_noncanonical_codes() {
     let bytes = serde_json::to_vec(&document).expect("encode the original upper-bound lexeme");
     let fsl_model_intake::ReadFailure::Refused(inexact) =
         fsl_model_intake::parse_document(&bytes, IntakeLimits::default(), &bounds, &storage)
-        .expect_err("numeric canonicality precedes the multiplicity schema check");
+        .expect_err("numeric canonicality precedes the multiplicity schema check")
     else {
         panic!("numeric canonicality refusal is distinct from a kernel stop")
     };
