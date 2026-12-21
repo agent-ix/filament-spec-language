@@ -204,7 +204,7 @@ fn codec_failure(error: CauseCodecError, exec: &fsl_eval::context::EvalContext<'
 }
 
 fn replay_bounded(
-    request: Result<fsl_replay::ReplayRequest, fsl_command::replay_request::ReplayRequestRefusal>,
+    request: Result<fsl_replay::ReplayRequest, fsl_replay::ReplayRequestRefusal>,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: fsl_replay::ReplayLimits,
     bounds: &filament_exact::Bounds,

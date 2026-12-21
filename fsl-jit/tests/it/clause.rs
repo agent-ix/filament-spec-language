@@ -282,7 +282,7 @@ fn compare_clause(body: &str) {
         }],
         package: Arc::clone(&package),
         clause: "TankLevel".to_owned(),
-        observations,
+        observations: Arc::new(observations),
     });
     let jit = Jit;
     let backends = [(
