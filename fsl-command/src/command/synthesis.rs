@@ -2095,8 +2095,8 @@ mod tests {
         IntegerInterval::construct(
             fixture_integer_value(0),
             fixture_integer_value(9),
-            &fixture.bounds(),
-            &fixture.storage(),
+            fixture.bounds(),
+            fixture.storage(),
         )
             .expect("digit range")
     }
