@@ -146,14 +146,14 @@ fn open_argument_types(
         return Ok(Vec::new());
     }
     let RefinementKey::Local(node) = operation else {
-        return Err(OperationContractFact::ExternalAbstractOwner);
+        return Err(OperationContractFact::ExternalAbstractOwner.into());
     };
     let (declaring, name) = operation_of(input.package(), input.refinement_model(), node, bounds, storage)?;
     let model_input = input.input();
     let OperationLookup::Declared { operation, .. } =
         model_input.operations.resolve(model_input.types, declaring, &name, bounds, storage)?
     else {
-        return Err(OperationContractFact::AbstractOperationSignature);
+        return Err(OperationContractFact::AbstractOperationSignature.into());
     };
     arguments
         .iter()
@@ -440,7 +440,7 @@ fn operation_type_domains(
         storage,
     )?
     else {
-        return Err(OperationContractFact::SimulationOperationSignature);
+        return Err(OperationContractFact::SimulationOperationSignature.into());
     };
     let mut types = Vec::new();
     if let Some(result) = operation.result() {

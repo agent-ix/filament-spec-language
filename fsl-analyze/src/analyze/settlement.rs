@@ -5,8 +5,9 @@ pub(crate) mod accounting;
 
 use crate::exact_probabilistic::{ProductRefusal, ProductStop};
 use crate::extent_failure::{classify_extent_failure, ExtentFailureDisposition};
+use crate::exact_probabilistic::ItemExec;
 use crate::value_check::{ValueCounterexample, ValueOutcome, ValueReport};
-use filament_semantic_value::catalog::CatalogCode;
+use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use fsl_eval::simulation::NotSimulated;
 use fsl_replay::settle::settle_value_outcome;
 use fsl_replay::settle::zone_check::ZoneSettleRefusal;
@@ -39,12 +40,14 @@ pub(super) fn zone_settle_refusal(refusal: ZoneSettleRefusal) -> Result<Refusal,
 pub(crate) fn settle_product_refusal(
     refusal: ProductRefusal,
     subject: SubjectLimits<'_>,
+    item: &ItemExec<'_>,
 ) -> Result<ExactProbBuildRecord, ProductRefusal> {
     let issue = match refusal {
         ProductRefusal::NotMarkovOutput(cause, output) => {
             return Ok(settle_exact_prob_build_issue(
                 ExactProbBuildIssue::NotMarkov(cause),
                 subject,
+                item.ctx().route(),
             )
             .map_err(|issue| ProductRefusal::BuildIssue(Box::new(issue)))?
             .with_backend_transition(*output));
@@ -67,11 +70,24 @@ pub(crate) fn settle_product_refusal(
             ExactProbBuildIssue::Unsupported(UnavailabilityCause::DelayDistribution { operation })
         }
         ProductRefusal::ZeroDelayCycle { states } => {
-            let states = states
-                .iter()
-                .map(crate::exact_probabilistic::ProbKey::digital_cycle_identity)
-                .collect();
-            ExactProbBuildIssue::Unsupported(UnavailabilityCause::ZeroDelayCycle { states })
+            let mut identities = Vec::with_capacity(states.len());
+            for key in &states {
+                match key.digital_cycle_identity(item) {
+                    Ok(identity) => identities.push(identity),
+                    Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
+                        return Err(ProductRefusal::Stopped(ProductStop::Record(record)));
+                    }
+                    Err(crate::exact_probabilistic::Fail::Kernel(_)) => {
+                        return Err(ProductRefusal::Internal(InternalFault::new(
+                            "exact-probability",
+                            "digital-cycle-identity-kernel-failure",
+                        )));
+                    }
+                }
+            }
+            ExactProbBuildIssue::Unsupported(UnavailabilityCause::ZeroDelayCycle {
+                states: identities,
+            })
         }
         ProductRefusal::TimedFormShape {
             span,
@@ -100,6 +116,15 @@ pub(crate) fn settle_product_refusal(
                     ExactProbBuildIssue::ResourceExhausted
                 }
                 ExtentFailureDisposition::Failed(code) => ExactProbBuildIssue::Failed(code),
+                ExtentFailureDisposition::Stopped(stop) => {
+                    return match item.stop_record(stop) {
+                        Ok(record) => Err(ProductRefusal::Stopped(ProductStop::Record(record))),
+                        Err(_) => Err(ProductRefusal::Internal(InternalFault::new(
+                            "exact-probability",
+                            "extent-stop-record-is-not-a-stop",
+                        ))),
+                    };
+                }
             }
         }
         ProductRefusal::NotSimulated(
@@ -128,7 +153,7 @@ pub(crate) fn settle_product_refusal(
             ExactProbBuildIssue::Cancelled(source)
         }
     };
-    settle_exact_prob_build_issue(issue, subject)
+    settle_exact_prob_build_issue(issue, subject, item.ctx().route())
         .map_err(|issue| ProductRefusal::BuildIssue(Box::new(issue)))
 }
 
@@ -204,6 +229,8 @@ mod tests {
     #[trace("TC-1166", "FR-203-AC-7")]
     #[test]
     fn product_stops_settle_exact_limits_and_expansion_limits() {
+        let root = crate::test_context::TestRoot::new();
+        let item = ItemExec::new(root.exec(), u64::MAX);
         let subject = SubjectLimits {
             expansion: ExpansionLimits { max_candidates: 2 },
         };
@@ -213,6 +240,7 @@ mod tests {
                 value: 1_000,
             }),
             subject,
+            &item,
         )
         .expect("a reached budget settles");
         assert!(matches!(
@@ -231,6 +259,7 @@ mod tests {
                 limit: Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates),
             }),
             subject,
+            &item,
         )
         .expect("a named expansion budget settles");
         assert!(matches!(
@@ -246,6 +275,8 @@ mod tests {
     #[trace("TC-638", "FR-203-AC-2")]
     #[test]
     fn product_extent_limit_settles_as_resource_exhausted() {
+        let root = crate::test_context::TestRoot::new();
+        let item = ItemExec::new(root.exec(), u64::MAX);
         let subject = SubjectLimits {
             expansion: ExpansionLimits { max_candidates: 2 },
         };
@@ -260,6 +291,7 @@ mod tests {
                 ),
             )),
             subject,
+            &item,
         )
         .expect("an extent limit settles as a terminal record");
 
@@ -273,6 +305,8 @@ mod tests {
     #[trace("TC-639", "FR-204-AC-2", "FR-204-AC-4")]
     #[test]
     fn digital_product_refusals_settle_as_typed_unsupported_causes() {
+        let root = crate::test_context::TestRoot::new();
+        let item = ItemExec::new(root.exec(), u64::MAX);
         let subject = SubjectLimits {
             expansion: ExpansionLimits { max_candidates: 2 },
         };
@@ -308,7 +342,7 @@ mod tests {
         ];
 
         for (refusal, cause) in cases {
-            let settled = settle_product_refusal(refusal, subject)
+            let settled = settle_product_refusal(refusal, subject, &item)
                 .expect("a recognized digital refusal settles");
             let TerminalValue::Unsupported(actual) = settled.value() else {
                 panic!("the original refusal must retain its typed unsupported cause");
@@ -323,6 +357,8 @@ mod tests {
     #[trace("FR-203-AC-16")]
     #[test]
     fn zero_delay_cycle_settles_with_its_product_state_identities() {
+        let root = crate::test_context::TestRoot::new();
+        let item = ItemExec::new(root.exec(), u64::MAX);
         let subject = SubjectLimits {
             expansion: ExpansionLimits { max_candidates: 2 },
         };
@@ -345,8 +381,8 @@ mod tests {
             activation_binding: None,
         };
         let identities = vec![
-            first.digital_cycle_identity(),
-            second.digital_cycle_identity(),
+            first.digital_cycle_identity(&item).expect("identity fits"),
+            second.digital_cycle_identity(&item).expect("identity fits"),
         ];
         assert!(
             identities[0] > identities[1],
@@ -358,6 +394,7 @@ mod tests {
                 states: vec![first, second],
             },
             subject,
+            &item,
         )
         .expect("a recognized zero-delay cycle settles");
 

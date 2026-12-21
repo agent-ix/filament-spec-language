@@ -215,8 +215,9 @@ fn race_candidate(
     match scan {
         Ok(accesses) => Ok(!accesses.non_atomic().is_empty()),
         Err(ProtocolRefusal::InitialStop(stop)) => {
-            let bound = stop.limit.map(|limit| match limit {
-                ExpansionLimit::MaxCandidates => max_candidates,
+            let bound = stop.limit.and_then(|limit| match limit {
+                ExpansionLimit::MaxCandidates => Some(max_candidates),
+                ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_) => None,
             });
             Err((stop, bound))
         }
@@ -329,7 +330,7 @@ pub(super) fn protocol_clause_item<'a>(
     provision: &'a SourceProvision,
     claim: &OccurrenceKey,
     index: RequestIndex,
-    form: &TemporalItem,
+    form: &'a TemporalItem,
 ) -> Option<AnalyzeItem<'a>> {
     let (package, input) = (analysis.package, &analysis.model);
     let protocol = form.protocol.as_ref()?;

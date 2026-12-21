@@ -2645,7 +2645,11 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
         );
         let temporal = selection.temporal.clone().unwrap_or_default();
         let mut form = temporal_settings(&temporal);
-        if let Err(member) = subject.bind_abstract_protocol(&mut form) {
+        if let Err(member) = subject.bind_abstract_protocol(
+            &mut form,
+            self.exec.bounds(),
+            self.exec.builder(),
+        ) {
             let refused = super::invalid_member(index, name, member.path());
             return Ok(Resolution::Settled(refused));
         }
@@ -4355,6 +4359,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
             super::super::request::simulation(&self.input.input(), self.binding, &self.limits),
             item.options.max_cases,
             &self.binding.universe_selectors,
+            self.limits.value,
         )
     }
 
@@ -4689,6 +4694,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                             ),
                             item.options.max_cases,
                             &self.binding.universe_selectors,
+                            self.limits.value,
                         )
                     }
                     None => crate::analyze::package_step_relation_item(
@@ -4777,6 +4783,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                             max_cases: item.options.max_cases,
                             reported: None,
                         }),
+                        self.limits.value,
                     )
                 }
             }

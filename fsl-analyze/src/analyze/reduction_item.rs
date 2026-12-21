@@ -180,7 +180,9 @@ fn population_named(key: &DeclarationKey, name: &str) -> bool {
 pub(super) fn wire(
     reductions: &Reductions,
     constraint: Option<&filament_exact::NodeKey>,
-) -> Result<Value, serde_json::Error> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Value, super::document::RequestItemWireError> {
     let mut member = Map::new();
     if !reductions.symmetry.is_empty() {
         member.insert(
@@ -207,7 +209,8 @@ pub(super) fn wire(
         })?;
         member.insert(
             "constraint".to_owned(),
-            fsl_foundation::node_wire::node_key_to_json(key).map_err(serde_json::Error::custom)?,
+            fsl_foundation::node_wire::node_key_to_json(key, bounds, storage)
+                .map_err(super::document::RequestItemWireError::Stopped)?,
         );
     }
     Ok(Value::Object(member))

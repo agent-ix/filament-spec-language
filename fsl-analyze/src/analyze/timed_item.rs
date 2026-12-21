@@ -62,7 +62,7 @@ pub(super) fn zone_clause_item<'a>(
     provision: &'a SourceProvision,
     key: &OccurrenceKey,
     index: RequestIndex,
-    form: &TemporalItem,
+    form: &'a TemporalItem,
 ) -> Option<AnalyzeItem<'a>> {
     let (package, input) = (analysis.package, &analysis.model);
     let node = package
@@ -286,6 +286,9 @@ pub(super) fn subject_refusal(refusal: &TimedSubjectRefusal) -> Refusal {
                     Refusal::Incomplete(fsl_replay::IncompleteCause::ResourceExhausted)
                 }
                 ExtentFailureDisposition::Failed(code) => Refusal::Failed(code),
+                ExtentFailureDisposition::Stopped(stop) => {
+                    super::items::kernel_stop_refusal(stop)
+                }
             }
         }
         TimedSubjectRefusal::NoTimedModel { .. } | TimedSubjectRefusal::NotSimulated(_) => {
@@ -509,7 +512,7 @@ fn zone_derived<'a>(
     read: DerivedZoneInput<'a>,
     claim: &OccurrenceKey,
     index: RequestIndex,
-    form: &TemporalItem,
+    form: &'a TemporalItem,
 ) -> AnalyzeItem<'a> {
     let claim = claim.clone();
     let claimed = claim.clone();

@@ -517,7 +517,7 @@ impl CheckedFiniteHyperClause {
     /// # Errors
     ///
     /// The [`filament_exact::Stop`] of a copy.
-    pub(crate) fn checked_copy(
+    pub fn checked_copy(
         &self,
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
