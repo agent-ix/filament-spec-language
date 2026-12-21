@@ -244,6 +244,122 @@ pub fn try_structural_id(
     materialize_id(key, &mut HashMap::new(), &mut provision)
 }
 
+/// Materialize one structural identity under the caller's value and storage
+/// owners. The storage lease remains live through the complete conversion.
+pub fn try_structural_id_bounded(
+    key: &NodeKey,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<CheckedNodeId, BoundedStructuralIdError> {
+    let mut provision = BoundedMaterialization {
+        bounds,
+        storage,
+        held: None,
+    };
+    provision.storage(UNIT)?;
+    materialize_id(key, &mut HashMap::new(), &mut provision)
+}
+
+/// A bounded structural identity conversion stopped or could not grow a
+/// paid temporary container.
+#[derive(Debug, thiserror::Error)]
+pub enum BoundedStructuralIdError {
+    /// Bounds or the storage owner stopped the conversion.
+    #[error(transparent)]
+    Stopped(Stop),
+    /// A paid temporary container could not allocate.
+    #[error(transparent)]
+    Allocation(#[from] TryReserveError),
+}
+
+struct BoundedMaterialization<'a> {
+    bounds: &'a filament_exact::Bounds,
+    storage: &'a filament_exact::StorageBudget,
+    held: Option<filament_exact::StorageLease>,
+}
+
+impl Materialization for BoundedMaterialization<'_> {
+    type Error = BoundedStructuralIdError;
+
+    fn work(&mut self, _amount: u128) -> Result<(), Self::Error> {
+        self.bounds.poll().map_err(BoundedStructuralIdError::Stopped)
+    }
+
+    fn storage(&mut self, amount: u128) -> Result<(), Self::Error> {
+        self.bounds.poll().map_err(BoundedStructuralIdError::Stopped)?;
+        let amount = u64::try_from(amount).map_err(|_| {
+            BoundedStructuralIdError::Stopped(Stop::Physical(
+                filament_exact::PhysicalStop::Capacity {
+                    requested: filament_exact::Needed::Unrepresentable,
+                },
+            ))
+        })?;
+        match self.held.as_mut() {
+            Some(lease) => {
+                let total = lease.bytes().checked_add(amount).ok_or_else(|| {
+                    BoundedStructuralIdError::Stopped(Stop::Physical(
+                        filament_exact::PhysicalStop::Capacity {
+                            requested: filament_exact::Needed::Unrepresentable,
+                        },
+                    ))
+                })?;
+                lease
+                    .resize(total)
+                    .map_err(BoundedStructuralIdError::Stopped)
+            }
+            None => {
+                self.held = Some(
+                    self.storage
+                        .reserve(amount)
+                        .map_err(BoundedStructuralIdError::Stopped)?,
+                );
+                Ok(())
+            }
+        }
+    }
+
+    fn room<T>(&mut self, list: &mut Vec<T>, additional: usize) -> Result<(), Self::Error> {
+        self.bounds.poll().map_err(BoundedStructuralIdError::Stopped)?;
+        let needed = list.len().checked_add(additional).ok_or_else(|| {
+            BoundedStructuralIdError::Stopped(Stop::Physical(
+                filament_exact::PhysicalStop::Capacity {
+                    requested: filament_exact::Needed::Unrepresentable,
+                },
+            ))
+        })?;
+        if needed > list.capacity() {
+            let target = needed.max(list.capacity().saturating_mul(2));
+            self.storage(
+                (target.saturating_sub(list.capacity()) as u128)
+                    .saturating_mul(core::mem::size_of::<T>() as u128),
+            )?;
+            list.try_reserve_exact(target.saturating_sub(list.len()))?;
+        }
+        Ok(())
+    }
+
+    fn text(&mut self, text: &str) -> Result<Arc<str>, Self::Error> {
+        self.bounds.poll().map_err(BoundedStructuralIdError::Stopped)?;
+        Ok(Arc::from(text))
+    }
+
+    fn cache_room(
+        &mut self,
+        cache: &mut HashMap<NodeKey, Arc<CheckedNodeId>>,
+    ) -> Result<(), Self::Error> {
+        self.bounds.poll().map_err(BoundedStructuralIdError::Stopped)?;
+        if cache.len() == cache.capacity() {
+            let target = cache.len().saturating_add(1).max(cache.capacity().saturating_mul(2));
+            self.storage(
+                (target.saturating_sub(cache.capacity()) as u128)
+                    .saturating_mul(core::mem::size_of::<(NodeKey, Arc<CheckedNodeId>)>() as u128),
+            )?;
+            cache.try_reserve(target.saturating_sub(cache.len()))?;
+        }
+        Ok(())
+    }
+}
+
 trait Materialization {
     type Error;
 
@@ -1073,6 +1189,104 @@ pub fn resolve_operand_slots(
         .as_object_mut()
         .unwrap()
         .remove("operand_rows");
+    Ok(())
+}
+
+/// Resolve local operand slots in a checked-package document under the
+/// caller's bounds and storage owner.
+///
+/// The document's already admitted operand rows are applied directly; no
+/// cumulative work or join ledger is created.
+pub fn resolve_operand_slots_bounded(
+    wire: &mut serde_json::Value,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<(), BoundedWireGraphError> {
+    bounds.poll().map_err(BoundedWireGraphError::Stop)?;
+    let graph = WireGraph::of_package_value(wire, bounds, storage)
+        .map_err(BoundedWireGraphError::Graph)?;
+    let semantic_graph = wire
+        .get_mut("semantic_graph")
+        .and_then(serde_json::Value::as_object_mut)
+        .ok_or_else(|| BoundedWireGraphError::Graph(WireGraphError::NoNodes))?;
+    let nodes = semantic_graph
+        .get_mut("nodes")
+        .and_then(serde_json::Value::as_array_mut)
+        .ok_or_else(|| BoundedWireGraphError::Graph(WireGraphError::NoNodes))?;
+    for (holder, node) in nodes.iter_mut().enumerate() {
+        bounds.poll().map_err(BoundedWireGraphError::Stop)?;
+        resolve_bounded_value(&graph, node, holder, bounds, storage)?;
+    }
+    semantic_graph.remove("operand_rows");
+    Ok(())
+}
+
+fn resolve_bounded_value(
+    graph: &WireGraph,
+    value: &mut serde_json::Value,
+    holder: usize,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<(), BoundedWireGraphError> {
+    let mut pending = vec![value];
+    while let Some(current) = pending.pop() {
+        bounds.poll().map_err(BoundedWireGraphError::Stop)?;
+        if current.as_object().is_some_and(|object| {
+            foreign_id_container(object) || certificate_identity(object)
+        }) {
+            continue;
+        }
+        let is_id = current.as_object().is_some_and(|object| {
+            object.len() == 3
+                && object.contains_key("package")
+                && object.contains_key("path")
+                && object.contains_key("ordinal")
+        });
+        if is_id {
+            let encoded = serde_json::to_vec(current)
+                .map_err(|error| BoundedWireGraphError::Graph(WireGraphError::IdWrite(error)))?;
+            let id_storage = u64::try_from(encoded.len())
+                .unwrap_or(u64::MAX)
+                .checked_mul(2)
+                .ok_or_else(|| {
+                    BoundedWireGraphError::Stop(filament_exact::Stop::Physical(
+                        filament_exact::PhysicalStop::Capacity {
+                            requested: filament_exact::Needed::Exact(u64::MAX),
+                        },
+                    ))
+                })?;
+            let _id_lease = storage
+                .reserve(id_storage)
+                .map_err(BoundedWireGraphError::Stop)?;
+            let mut id: CheckedNodeId = serde_json::from_slice(&encoded)
+                .map_err(|error| BoundedWireGraphError::Graph(WireGraphError::NodeIdRead(error)))?;
+            id = graph
+                .resolved_in_row(holder, &id)
+                .map_err(|error| BoundedWireGraphError::Graph(WireGraphError::Id(error)))?;
+            if !id
+                .path
+                .iter()
+                .any(|segment| matches!(segment, CheckedNodePathSegment::Dependency { .. }))
+            {
+                let key = graph
+                    .key(&id, bounds, storage)
+                    .map_err(|error| BoundedWireGraphError::Graph(WireGraphError::Id(error)))?;
+                id = graph
+                    .wire_id(&key)
+                    .map_err(|error| BoundedWireGraphError::Graph(WireGraphError::Id(error)))?;
+            }
+            *current = serde_json::to_value(id)
+                .map_err(|error| BoundedWireGraphError::Graph(WireGraphError::IdWrite(error)))?;
+            continue;
+        }
+        match current {
+            serde_json::Value::Object(object) => {
+                pending.extend(object.values_mut());
+            }
+            serde_json::Value::Array(items) => pending.extend(items.iter_mut()),
+            _ => {}
+        }
+    }
     Ok(())
 }
 

@@ -49,8 +49,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use filament_contract_model::{
-    read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
-    CheckedPackageReadLimits, CheckedPackageRefusal, CheckedPackageV2,
+    CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageReadLimits,
+    CheckedPackageRefusal, CheckedPackageV2,
 };
 use ix_trace_rs::implements;
 
@@ -367,9 +367,11 @@ pub trait Environment {
     fn read(
         &self,
         bytes: &[u8],
-        limits: CheckedPackageReadLimits,
+        limits: fsl_package_base::V2ReadLimits,
         evidence: &CheckedPackageEvidence,
-    ) -> CheckedPackageDispatchResult;
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<CheckedPackageDispatchResult, filament_exact::Stop>;
 
     /// Compare an admitted package with the sidecar.
     fn check(
@@ -405,10 +407,19 @@ impl Environment for RealEnvironment {
     fn read(
         &self,
         bytes: &[u8],
-        limits: CheckedPackageReadLimits,
+        limits: fsl_package_base::V2ReadLimits,
         evidence: &CheckedPackageEvidence,
-    ) -> CheckedPackageDispatchResult {
-        read_checked_package(bytes, limits, evidence)
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<CheckedPackageDispatchResult, filament_exact::Stop> {
+        fsl_package::read_checked_package_with_extensions_bounded(
+            bytes,
+            evidence,
+            &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+            limits,
+            bounds,
+            storage,
+        )
     }
 
     fn check(
@@ -530,7 +541,13 @@ fn stage_compiled(
     let bytes = compiled.emitted.package().bytes().to_vec();
     let (evidence, dependencies) = acquire_evidence(&compiled, &exec)?;
     poll_cancel(cancel)?;
-    let package = admit(environment.read(&bytes, READ_LIMITS, &evidence))?;
+    let limits = fsl_package_base::V2ReadLimits::bounded(1 << 24)
+        .with_artifact_bytes(usize::try_from(READ_LIMITS.bytes).unwrap_or(usize::MAX));
+    let package = admit(
+        environment
+            .read(&bytes, limits, &evidence, exec.bounds(), exec.storage().budget())
+            .map_err(Error::Stopped)?,
+    )?;
     let selection = CheckedHandoffSelection::derive(
         &compiled,
         &request.emit,
@@ -635,10 +652,7 @@ fn stage_compiled(
             &selection,
             &evidence,
             environment,
-            &corpus::SlotBudget {
-                native: &budget,
-                cancel,
-            },
+            &exec,
         )?;
         for (path, contents) in cases.files()? {
             files.insert(&path, contents)?;
@@ -738,7 +752,9 @@ pub fn compile(directory: &Path) -> Result<CompiledHandoff, Error> {
         });
     }
     let evidence = read_evidence(&compiled)?;
-    let admitted = admit(read_checked_package(&bytes, READ_LIMITS, &evidence))?;
+    let bounds = route_bounds(&filament_exact::Cancel::new());
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    let admitted = read_catalog_bound(&bytes, &evidence, &exec)?;
     selection
         .check(&admitted)
         .map_err(Error::SelectionMismatch)?;
@@ -795,11 +811,13 @@ pub fn verify(directory: &Path) -> Result<Box<CheckedPackageV2>, Error> {
     let bytes = tree::read(directory, "checked-package.json", package_ceiling)?;
     let compiled = package_inputs::compile_inputs(&parser, inputs)?;
     let evidence = read_evidence(&compiled)?;
-    let admitted = read_catalog_bound(&bytes, &evidence)?;
+    let bounds = route_bounds(&filament_exact::Cancel::new());
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    let admitted = read_catalog_bound(&bytes, &evidence, &exec)?;
     selection
         .check(&admitted)
         .map_err(Error::SelectionMismatch)?;
-    let expected = read_catalog_bound(compiled.emitted.package().bytes(), &evidence)?;
+    let expected = read_catalog_bound(compiled.emitted.package().bytes(), &evidence, &exec)?;
     source_check::check_sources(&admitted, &expected)?;
     Ok(admitted)
 }
@@ -809,18 +827,21 @@ pub fn verify(directory: &Path) -> Result<Box<CheckedPackageV2>, Error> {
 fn read_catalog_bound(
     bytes: &[u8],
     evidence: &CheckedPackageEvidence,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<Box<CheckedPackageV2>, Error> {
-    use filament_contract_model::CheckedPackageBudgetedDispatchResult as Read;
+    use filament_contract_model::CheckedPackageDispatchResult as Read;
     let limits = fsl_package_base::V2ReadLimits::bounded(1 << 24)
         .with_artifact_bytes(usize::try_from(READ_LIMITS.bytes).unwrap_or(usize::MAX));
-    let mut budget = limits.native_join_budget();
-    match fsl_package::read_checked_package_with_extensions(
+    let read = fsl_package::read_checked_package_with_extensions_bounded(
         bytes,
         evidence,
         &fsl_semantics::library::bundle::DefinitionCatalog::default(),
         limits,
-        &mut budget,
-    ) {
+        exec.bounds(),
+        exec.storage().budget(),
+    )
+    .map_err(Error::Stopped)?;
+    match read {
         Read::AdmittedV2(package) => Ok(package),
         Read::Refused(refusal) => Err(Error::ReaderRefused(Box::new(refusal))),
         Read::Incomplete(incomplete) => Err(Error::ReaderIncomplete(

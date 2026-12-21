@@ -434,16 +434,16 @@ fn wire_graph_defect(
         StructuralKeyMaterializationError, WireGraphError, WireGraphPreparationError, WireIdError,
     };
     let stop = match error {
-        WireGraphError::Cancelled(cause) => Some(Stop::Cancelled { cause }),
+        WireGraphError::Cancelled(cause) => Stop::Cancelled { cause },
         WireGraphError::Preparation(WireGraphPreparationError::Stopped(stop))
         | WireGraphError::Materialization(StructuralKeyMaterializationError::Stopped {
             stop,
             ..
         })
-        | WireGraphError::Id(WireIdError::Stopped(stop)) => Some(stop),
+        | WireGraphError::Id(WireIdError::Stopped(stop)) => stop,
         other => return RequestDefect::new(pointer, other.to_string()),
     };
-    RequestDefect::stopped(pointer, stop.expect("stop branch returned Some"))
+    RequestDefect::stopped(pointer, stop)
 }
 
 fn source(value: &Value, pointer: &str) -> Result<(String, String), RequestDefect> {
