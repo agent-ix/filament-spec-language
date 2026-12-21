@@ -2425,7 +2425,7 @@ fn reader_backed_protocol_slot_uses_retained_view_and_preserves_refusal_evidence
             &supply(
                 &package,
                 "Refunds",
-                vec![("view", Value::Reference(value.clone()))],
+                vec![("view", Value::Reference(value))],
                 Some(&observation),
             ),
             &mut meter,
