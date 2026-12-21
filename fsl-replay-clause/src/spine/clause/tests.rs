@@ -66,6 +66,10 @@ use fsl_replay_spine::spine::{
     CompileRefusal, DependencyInput, SpineLimits, SuppliedLibrary,
 };
 
+fn fixture_output_owner() -> fsl_foundation::budget::OutputAdmission {
+    super::output_owner(&SpineLimits::default().package.emit())
+}
+
 #[trace("FR-003-AC-9")]
 #[test]
 fn private_clause_source_generators_keep_format_identity() {
@@ -3179,13 +3183,10 @@ fn emitted_dependencies_of(compiled: &ComposedUnit, key: NodeKey) -> Vec<serde_j
     let fixture = FixtureContext::new();
     let mut wire: serde_json::Value =
         serde_json::from_slice(compiled.emitted.bytes()).expect("emitted bytes are JSON");
-    let native = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000)
-        .with_execution(fixture.bounds(), fixture.storage());
-    fsl_package_base::wire_id::resolve_operand_slots(
+    fsl_package_base::wire_id::resolve_operand_slots_bounded(
         &mut wire,
-        &native,
-        filament_semantic_value::identity_limits::IdentityLimits::default(),
-        fixture.bounds().cancel(),
+        fixture.bounds(),
+        fixture.storage(),
     )
         .expect("every operand slot names a row entry");
     let nodes = wire["semantic_graph"]["nodes"]

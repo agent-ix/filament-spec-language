@@ -5,7 +5,7 @@
 use filament_contract_model::{
     read_checked_package, CheckedOccurrence, CheckedPackageDispatchResult, CheckedPackageReadLimits,
 };
-use filament_exact::{Cancel, Integer, Origin, Role, Value};
+use filament_exact::{Cancel, Integer, Outcome, Value};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 use filament_contract_model::{CheckedPackageV2, CheckedScalarOperand, CheckedScalarOperandChild, CheckedScalarOperandError, CheckedScalarOperandRange};
@@ -20,6 +20,7 @@ use super::*;
 use fsl_replay_spine::spine::call_site::value_identity::callable_parameter_keys;
 
 use crate::spine::call_fixtures::{lookup_driver_context, lookup_driver_fixture};
+use crate::test_support::{fixture_bounds, fixture_key, fixture_object_reference, fixture_origin, fixture_storage};
 use crate::spine::{
     bind_scalar_operands, check, package as emit, parse, run, select as select_models, CallArgument,
     CallOutcome, DependencyInput, ParseRequest, SpineLimits,
@@ -134,6 +135,8 @@ fn wire_graph(admitted: &CheckedPackageV2) -> WireGraph {
             .nodes
             .iter()
             .map(|node| &node.node_id),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .unwrap()
 }
@@ -224,7 +227,8 @@ fn occurrences_in(
 ) -> Vec<ScalarOccurrence> {
     let graph = unit.checked.package().checker_record();
     graph
-        .occurrences()
+        .occurrences(fixture_bounds(), fixture_storage())
+        .expect("fixture occurrences are admitted")
         // A scalar application is an `expression` occurrence; a Boolean
         // clause body also holds `claim` and `declaration` occurrences of
         // its node (FSpec FR-290).
@@ -430,10 +434,11 @@ fn tc_1053_step_2_inline_literal_term_binds_without_a_node() {
     let graph = wire_graph(&admitted);
     let package = inputs(&unit, &admitted, &graph);
     let occurrence = the_application(&unit, "plus", ScalarOperator::Add);
-    let selected = select(unit.checked.package(), "plus").unwrap();
+    let exec = fsl_replay_spine::route::route_exec(fixture_bounds());
+    let selected = select(unit.checked.package(), "plus", &exec).unwrap();
     let arguments = [Value::Integer(Integer::from(4_i64))];
     let call = call("plus", vec![arg("a", 4)]);
-    let resolver = Resolver::new(&package, &call, selected.parameters, &arguments).unwrap();
+    let resolver = Resolver::new(&package, &call, selected.parameters, &arguments, &exec).unwrap();
     let operands = [CheckedScalarOperand {
         ordinal: 0,
         child: CheckedScalarOperandChild::InlineLiteral {
@@ -504,12 +509,12 @@ fn tc_1053_step_3_mistyped_arguments_equal_runs() {
     let unit = compile(SUB);
     let occurrence = the_application(&unit, "sub", ScalarOperator::Subtract);
     let objects = ObjectEnvironment::default();
-    let boolean = CallArgument {
+    let boolean = || CallArgument {
         parameter: "a".to_owned(),
         value: Value::Boolean(true),
     };
     let cases = [
-        call("sub", vec![boolean.clone(), arg("b", 2)]),
+        call("sub", vec![boolean(), arg("b", 2)]),
         call("sub", vec![arg("a", 10), arg("b", 2)]),
     ];
     for case in &cases {
@@ -525,7 +530,7 @@ fn tc_1053_step_3_mistyped_arguments_equal_runs() {
         );
     }
 
-    let both = call("sub", vec![boolean]);
+    let both = call("sub", vec![boolean()]);
     let refusal = bind_call(&unit, &both, &occurrence).unwrap_err();
     assert!(matches!(&*refusal, RunRefusal::UnboundParameter { parameter } if parameter == "b"));
 
@@ -566,10 +571,10 @@ fn tc_1053_step_3_reference_admission_equals_runs() {
     let good = call_with_reference(&unit, &objects, &occurrence, reference(present.clone()));
     assert_eq!(good.values(), [4, 1]);
 
-    let foreign = filament_exact::ObjectReference::new(
+    let foreign = fixture_object_reference(
         crate::spine::fixture_ids::universe(0xa5),
         present.object_type().clone(),
-        present.object().clone(),
+        present.object().as_str(),
     );
     let foreign_call = reference(foreign);
     let refusal = bind_with(&unit, &foreign_call, &occurrence, &objects).unwrap_err();
@@ -583,10 +588,10 @@ fn tc_1053_step_3_reference_admission_equals_runs() {
         format!("{:?}", run_refusal(&unit, &foreign_call, &objects))
     );
 
-    let dangling = filament_exact::ObjectReference::new(
+    let dangling = fixture_object_reference(
         present.universe().clone(),
         present.object_type().clone(),
-        filament_exact::ObjectId::new("absent-from-the-population").unwrap(),
+        "absent-from-the-population",
     );
     let dangling_call = reference(dangling);
     let refusal = bind_with(&unit, &dangling_call, &occurrence, &objects).unwrap_err();
@@ -632,7 +637,7 @@ fn tc_1053_step_4_occurrence_identity_refusals() {
     let mut stale = sub.clone();
     stale.occurrence = OccurrenceKey::new(
         node.clone(),
-        Origin::new(Role::new(sub.occurrence.origin().role().as_str()), 99),
+        fixture_origin(sub.occurrence.origin().role().as_str(), 99),
     );
     assert_eq!(
         refused(&unit, &values(), &stale),
@@ -646,7 +651,7 @@ fn tc_1053_step_4_occurrence_identity_refusals() {
     let mut wrong_role = sub.clone();
     wrong_role.occurrence = OccurrenceKey::new(
         node.clone(),
-        Origin::new(Role::new("not-an-occurrence-role"), sub.occurrence.origin().ordinal()),
+        fixture_origin("not-an-occurrence-role", sub.occurrence.origin().ordinal()),
     );
     assert_eq!(
         refused(&unit, &values(), &wrong_role),
@@ -683,12 +688,11 @@ fn tc_1053_step_4_occurrence_identity_refusals() {
     );
 
     // A node absent from the package.
-    let absent = filament_exact::NodeKey::new(
+    let absent = fixture_key(
         "fixture",
         vec![filament_exact::PathSegment::Text("node".into())],
         0xee,
-    )
-    .expect("a fixture key");
+    );
     let absent = ScalarOccurrence {
         application: absent.clone(),
         occurrence: OccurrenceKey::new(absent, sub.occurrence.origin().clone()),
@@ -771,10 +775,11 @@ fn tc_1053_step_5_unbounded_and_nested_operands() {
     let admitted = admit(&unit);
     let graph = wire_graph(&admitted);
     let package = inputs(&unit, &admitted, &graph);
-    let selected = select(unit.checked.package(), "n").unwrap();
+    let exec = fsl_replay_spine::route::route_exec(fixture_bounds());
+    let selected = select(unit.checked.package(), "n", &exec).unwrap();
     let arguments = [Value::Integer(Integer::from(4_i64))];
     let request = call("n", vec![arg("a", 4)]);
-    let resolver = Resolver::new(&package, &request, selected.parameters, &arguments).unwrap();
+    let resolver = Resolver::new(&package, &request, selected.parameters, &arguments, &exec).unwrap();
     let nested = applications
         .iter()
         .find(|occurrence| {
@@ -932,7 +937,10 @@ fn tc_1053_step_3_foreign_model_selection_equals_runs() {
     );
     let unit = compile_source(
         source,
-        fsl_model_intake::package_input([first.as_slice(), second.as_slice()]).unwrap(),
+        fsl_model_intake::package_input(
+            [first.as_slice(), second.as_slice()],
+            fixture_bounds(), fixture_storage(),
+        ).unwrap(),
     );
     let occurrence = the_application(&unit, "mk", ScalarOperator::Add);
     let (other, key, identity) = unit
@@ -948,14 +956,14 @@ fn tc_1053_step_3_foreign_model_selection_equals_runs() {
                 .map(|(key, identity)| (&model.view, key.clone(), identity.clone()))
         })
         .expect("the second model declares Gizmo");
-    let foreign = filament_exact::ObjectReference::new(
+    let foreign = fixture_object_reference(
         other
             .object_universe_of(&key)
             .expect("a universe")
-            .identity()
+            .identity(fixture_bounds(), fixture_storage())
             .expect("a universe identity"),
         identity,
-        filament_exact::ObjectId::new("g1").unwrap(),
+        "g1",
     );
     let request = call(
         "mk",
@@ -1040,7 +1048,9 @@ fn node_unit(
     );
     let unit = compile_source(
         source,
-        fsl_model_intake::package_input([document.as_slice()]).unwrap(),
+        fsl_model_intake::package_input(
+            [document.as_slice()], fixture_bounds(), fixture_storage(),
+        ).unwrap(),
     );
     let graph = unit.checked.package().checker_record();
     let ValueType::Collection(declared) = &graph
@@ -1053,13 +1063,18 @@ fn node_unit(
     else {
         panic!("s is a collection");
     };
-    let sequence = filament_exact::from_admitted(
-        filament_exact::CollectionType::clone(declared),
+    let sequence = match filament_exact::form_collection(
+        declared,
         items
             .iter()
             .map(|item| Value::Integer(Integer::from(*item)))
             .collect(),
-    );
+        fixture_bounds(),
+        fixture_storage(),
+    ) {
+        Outcome::Completed(value) => value,
+        Outcome::Stopped(stop) => panic!("fixture sequence must admit: {stop:?}"),
+    };
     let view = &unit.models.models()[0].view;
     let (key, identity) = view
         .type_identities()
@@ -1067,13 +1082,13 @@ fn node_unit(
         .find(|(key, _)| key.node.rsplit('/').next() == Some("Node"))
         .map(|(key, identity)| (key.clone(), identity.clone()))
         .expect("Node is declared");
-    let reference = filament_exact::ObjectReference::new(
+    let reference = fixture_object_reference(
         view.object_universe_of(&key)
             .expect("a universe")
-            .identity()
+            .identity(fixture_bounds(), fixture_storage())
             .expect("a universe identity"),
         identity,
-        filament_exact::ObjectId::new("n1").unwrap(),
+        "n1",
     );
     let world = ObjectClosure::new(
         graph.scope().types(),
@@ -1085,6 +1100,8 @@ fn node_unit(
             ],
         )],
         &[],
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the object closure admits");
     (unit, ObjectEnvironment::new(world), reference)

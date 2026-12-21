@@ -162,15 +162,12 @@ fn identities(unit: &Unit) -> (NodeKey, NodeKey, OccurrenceKey) {
 /// `form`: the emitted package, not the checked graph the replay reads.
 fn emitted_node(unit: &Unit, form: &str) -> filament_exact::NodeKey {
     let fixture = FixtureContext::new();
-    let native = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000)
-        .with_execution(fixture.bounds(), fixture.storage());
     let mut package: serde_json::Value =
         serde_json::from_slice(unit.compiled.emitted.bytes()).expect("the emitted package is JSON");
-    fsl_package_base::wire_id::resolve_operand_slots(
+    fsl_package_base::wire_id::resolve_operand_slots_bounded(
         &mut package,
-        &native,
-        filament_semantic_value::identity_limits::IdentityLimits::default(),
-        fixture.bounds().cancel(),
+        fixture.bounds(),
+        fixture.storage(),
     )
         .expect("every operand slot names a row entry");
     let nodes: Vec<&serde_json::Value> = package["semantic_graph"]["nodes"]
@@ -527,12 +524,7 @@ fn found_field_write(result: &FrameReplayResult) -> (&str, &str) {
 #[trace("TC-515", "FR-116-AC-1")]
 #[test]
 fn a_frame_counterexample_reproduces_and_keeps_its_identities() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let case = case(forbidden_parent_change(), child_change("parent"));
     let payload = case.envelope.family_payload().clone();
     let documents = (
@@ -577,12 +569,7 @@ fn a_frame_counterexample_reproduces_and_keeps_its_identities() {
 #[trace("TC-515", "FR-116-AC-2")]
 #[test]
 fn a_frame_respecting_invocation_is_inconclusive_by_verdicts() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let result =
         replay(case(changed_version(), child_change("versionNumber"))).expect("the replay settles");
     let arm = witness_arm(&result);
@@ -626,12 +613,7 @@ fn a_mismatched_claim_reproduces_keeping_both_changes() {
 #[trace("TC-515", "FR-116-AC-2")]
 #[test]
 fn a_disagreeing_declared_delta_is_inconclusive_with_no_value() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let input = invocation(
         &[object("root", 1, None), object("child", 2, Some("root"))],
         &[object("root", 1, None), object("child", 3, Some("root"))],
@@ -1154,12 +1136,7 @@ fn replaying_one_envelope_twice_gives_equal_results() {
     let second = case(forbidden_parent_change(), child_change("parent"));
     let first = replay(first).unwrap();
     let second = replay(second).unwrap();
-    let mut result_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut result_owner = fixture_output_owner();
     assert_eq!(first.source(), second.source());
     assert_eq!(first.package_name(), second.package_name());
     assert_eq!(first.operation(), second.operation());

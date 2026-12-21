@@ -4,7 +4,10 @@
 
 use fsl_eval::simulation::StateKey;
 use fsl_foundation::BackendId;
+use fsl_foundation::identity_text::WireLimits;
+use fsl_foundation::value_wire::ValueWireError;
 use fsl_replay::{OutcomeItem, RequestIndex, TerminalRecord, TerminalValue};
+use fsl_replay::CauseCodecError;
 use serde_json::json;
 
 /// The `cause` the outcome writer writes for an item settled `value`, under
@@ -20,8 +23,17 @@ pub(crate) fn written_cause(
     let terminal =
         TerminalRecord::from_nonrefuting_value(RequestIndex::new(0), BackendId::new("en-1"), value)
             .expect("an inconclusive rejection needs no refutation evidence");
-    let mut entry = OutcomeItem::wire_from_terminal_using(&terminal, output_owner)
-        .expect("the actual fixture request admits the rejection wire");
+    let root = crate::test_context::TestRoot::new();
+    let context = root.exec();
+    let wire = WireLimits::new(context.bounds(), context.builder());
+    let mut entry = match OutcomeItem::wire_from_terminal_using(&terminal, output_owner, &wire) {
+        Ok(entry) => entry,
+        Err(CauseCodecError::ProofBasisIdentityCopy(stop))
+        | Err(CauseCodecError::ValueWire(ValueWireError::Stopped(stop))) => {
+            std::panic::panic_any(stop)
+        }
+        Err(error) => panic!("the actual fixture request admits the rejection wire: {error:?}"),
+    };
     let mut cause = entry["cause"].take();
     let kind = cause
         .as_object_mut()

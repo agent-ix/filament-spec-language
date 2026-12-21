@@ -1361,12 +1361,7 @@ fn native_result_two_reader_refuses_witness_basis_and_version_edits() {
 #[trace("TC-742", "FR-267-AC-9")]
 #[test]
 fn native_result_two_reader_keeps_deciding_element_beyond_128_levels() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let unit = witness_unit();
     let fixture = FixtureContext::new();
     let report = run("AllBelow", Snapshot::High, "mid");
@@ -1851,12 +1846,7 @@ fn closed() -> Option<(SettlementBasis, Option<SeparatingWitnessRecord>)> {
 #[trace("TC-740", "FR-265-AC-1")]
 #[test]
 fn tc_740_a_refuted_forall_derives_its_record_and_visits_nothing_after_the_stop() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let unit = witness_unit();
     assert_derived_fields(
         (derive(&unit, "AllBelow", Snapshot::High, "mid")).as_ref(),
@@ -1881,12 +1871,7 @@ fn tc_740_a_refuted_forall_derives_its_record_and_visits_nothing_after_the_stop(
 #[trace("TC-740", "FR-265-AC-2")]
 #[test]
 fn tc_740_a_satisfied_exists_or_negated_forall_derives_a_decisive_witness() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let unit = witness_unit();
     assert_derived_fields(
         (derive(&unit, "SomeAtLeast", Snapshot::High, "mid")).as_ref(),
@@ -1957,12 +1942,7 @@ fn tc_740_a_satisfied_exists_or_negated_forall_derives_a_decisive_witness() {
 /// which record no decision; the decision path ends there with
 /// `closed-scope`.
 fn a_float_ordering_ends_the_path(clause: &str, truth: bool) {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let unit = witness_unit();
     let (_, evaluation) = evaluate(&unit, clause, Snapshot::High, "mid");
     let filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
@@ -2057,12 +2037,7 @@ fn tc_740_a_float_ordering_as_an_implies_consequent_ends_the_path_at_closed_scop
 #[trace("TC-740", "FR-265-AC-3")]
 #[test]
 fn tc_740_the_decision_path_reaches_the_decisive_quantifier() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let unit = witness_unit();
     let Some((SettlementBasis::DecisiveCounterexample, Some(guarded))) =
         derive(&unit, "GuardedAll", Snapshot::High, "mid")
@@ -2132,12 +2107,7 @@ fn tc_740_the_decision_path_reaches_the_decisive_quantifier() {
 #[trace("TC-740", "FR-265-AC-4")]
 #[test]
 fn tc_740_a_nested_forall_records_the_outer_occurrence() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let unit = witness_unit();
     assert_derived_fields(
         (derive(&unit, "NestedAll", Snapshot::High, "mid")).as_ref(),
@@ -2164,12 +2134,7 @@ fn tc_740_a_nested_forall_records_the_outer_occurrence() {
 #[trace("TC-740", "FR-265-AC-5")]
 #[test]
 fn tc_740_computed_domains_record_the_source_position() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let unit = witness_unit();
     assert_derived_fields(
         (derive(&unit, "FilteredAll", Snapshot::High, "mid")).as_ref(),
@@ -2212,12 +2177,7 @@ fn tc_740_computed_domains_record_the_source_position() {
 #[trace("TC-740", "FR-265-AC-6")]
 #[test]
 fn tc_740_empty_filtered_domain_derives_closed_scope() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let unit = witness_unit();
     assert_derived_fields(
         (derive(&unit, "NoneSelected", Snapshot::Low, "child")).as_ref(),
@@ -2231,12 +2191,7 @@ fn tc_740_empty_filtered_domain_derives_closed_scope() {
 #[trace("TC-741", "FR-266-AC-1")]
 #[test]
 fn tc_741_clause_reports_carry_the_derived_basis_and_witness() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let unit = witness_unit();
     let refuted = run("AllBelow", Snapshot::High, "mid");
     assert_eq!(
@@ -2338,12 +2293,7 @@ fn basis_of(request: ClauseRunRequest) -> (SettlementBasis, bool) {
 #[trace("TC-741", "FR-266-AC-2")]
 #[test]
 fn tc_741_corpus_and_function_reports_carry_their_basis() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let healthy = || vec![object("root", 1, None), object("child", 2, Some("root"))];
     let decisive_witness = (SettlementBasis::DecisiveWitness, true);
     let decisive_counterexample = (SettlementBasis::DecisiveCounterexample, true);
@@ -2520,12 +2470,7 @@ fn tc_741_corpus_and_function_reports_carry_their_basis() {
 #[trace("TC-741", "FR-266-AC-2")]
 #[test]
 fn parent_implication_witness_is_independent_of_the_fixture_runner() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -2615,12 +2560,7 @@ fn parent_implication_witness_is_independent_of_the_fixture_runner() {
 #[trace("TC-741", "FR-266-AC-3")]
 #[test]
 fn tc_741_frame_and_internal_failure_reports_carry_their_basis() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let input = super::frame::frame_input(
         config_version_request,
         "attemptUpdate",
@@ -2739,12 +2679,7 @@ fn replay_with(
 #[trace("TC-3121", "FR-269-AC-6", "FR-269-AC-9")]
 #[test]
 fn tc_3121_public_derivation_matches_clause_run_and_replay_records() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let unit = tc_3121_unit();
     let (wire, envelope) = replay_case(
         &unit,
@@ -3399,12 +3334,7 @@ fn witness_arm(result: &StateClauseReplayResult) -> &fsl_replay_base::result::Wi
 #[trace("TC-743", "FR-268-AC-1")]
 #[test]
 fn tc_743_a_matching_record_that_separates_reproduces() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let unit = witness_replay_unit(&["AllBelow", "NestedAll", "FilteredAll"]);
     let record = all_below_record(&unit);
     let result = replay_with(
@@ -3496,12 +3426,7 @@ fn after_stop_record(unit: &Unit) -> SeparatingWitnessRecord {
 #[trace("TC-743", "FR-268-AC-2")]
 #[test]
 fn tc_743_a_differing_or_missing_record_settles_inconclusive() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let unit = witness_replay_unit(&["AllBelow", "GuardedAll"]);
     let derived = all_below_record(&unit);
     let other_quantifier = SeparatingWitnessRecord {
@@ -3546,12 +3471,7 @@ fn check(
     clause: &str,
     record: &SeparatingWitnessRecord,
 ) -> SeparationOutcome {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let (observations, _) = evaluate(unit, clause, Snapshot::High, "mid");
     let fixture = FixtureContext::new();
     let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
@@ -3672,12 +3592,7 @@ fn tc_743_the_separation_check_names_its_failing_step() {
     let (observations, _) = evaluate(&unit, "AllBelow", Snapshot::High, "mid");
     let fixture = FixtureContext::new().with_deadline();
     let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     assert!(matches!(
         check_with_context(
             &unit,
@@ -3797,12 +3712,7 @@ impl filament_semantic_value::catalog::UndefinedCoded for FixtureUndefined {
 #[trace("TC-743", "FR-268-AC-4")]
 #[test]
 fn tc_743_an_oversized_record_refuses_and_replay_is_deterministic() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let unit = witness_replay_unit(&["AllBelow"]);
     let mut oversized = all_below_record(&unit);
     oversized.value_path.steps.insert(
@@ -3870,12 +3780,7 @@ fn tc_743_an_oversized_record_refuses_and_replay_is_deterministic() {
 #[trace("TC-744", "FR-269-AC-1")]
 #[test]
 fn tc_744_a_mismatch_holds_both_records_and_no_result_record() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let unit = witness_replay_unit(&["AllBelow"]);
     let violation = ReplayResultVerdict::from_category(Category::Violation);
     let derived = all_below_record(&unit);
@@ -3909,12 +3814,7 @@ fn tc_744_a_mismatch_holds_both_records_and_no_result_record() {
 #[trace("TC-744", "FR-269-AC-3")]
 #[test]
 fn tc_744_the_witness_cause_round_trips_and_reads_strictly() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let unit = witness_replay_unit(&["AllBelow"]);
     let result = replay_with(
         &unit,
@@ -3990,12 +3890,7 @@ fn tc_744_the_witness_cause_round_trips_and_reads_strictly() {
 #[trace("TC-744", "FR-269-AC-2")]
 #[test]
 fn tc_744_a_failed_separation_check_disagrees_naming_its_step() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let unit = witness_unit();
     let record = all_below_record(&unit);
     let fixture = FixtureContext::new();
@@ -4224,12 +4119,7 @@ fn fixture_collection(
 #[trace("TC-744", "FR-269-AC-3")]
 #[test]
 fn tc_744_every_deciding_element_kind_round_trips() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     use filament_exact::{
         CardinalityBound, CollectionKind, CollectionType, Decimal, FieldValue, IeeeValue,
         IntegerInterval, ObjectId, ObjectReference, Quantity, UnitId, ValueType,
@@ -4556,12 +4446,7 @@ fn metre_package() -> (fsl_package::CheckedPackage, filament_exact::UnitId) {
 #[trace("TC-744", "FR-269-AC-3")]
 #[test]
 fn tc_744_a_declared_unit_quantity_round_trips() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let unit = witness_unit();
     let (package, metre) = metre_package();
     let magnitude = fixture_rational(5_i64, 2_i64);
@@ -4589,12 +4474,7 @@ fn tc_744_a_declared_unit_quantity_round_trips() {
 #[trace("TC-744", "FR-269-AC-3")]
 #[test]
 fn tc_744_member_option_value_and_field_steps_round_trip() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let unit = witness_unit();
     let package = &unit.compiled.package;
     let violation = ReplayResultVerdict::from_category(Category::Violation);
@@ -4652,12 +4532,7 @@ fn tc_744_member_option_value_and_field_steps_round_trip() {
 #[trace("TC-744", "FR-269-AC-3")]
 #[test]
 fn tc_744_a_refusal_reads_only_catalog_spellings() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let unit = witness_unit();
     let package = &unit.compiled.package;
     let violation = ReplayResultVerdict::from_category(Category::Violation);
@@ -4773,12 +4648,7 @@ fn tc_743_long_text_or_object_identity_exceeds_the_reader_bound() {
 #[trace("FR-574-AC-2", "FR-574-AC-6", "TC-1414")]
 #[test]
 fn a_state_record_round_trips_unchanged_and_a_protocol_record_omits_quantifier_and_index() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     use fsl_replay_base::result::CauseCodecError;
     let unit = codec_unit();
     let package = &unit.compiled.package;
@@ -4980,12 +4850,7 @@ fn tc_1040_the_elements_of_a_built_list_are_read_at_their_index() {
         ),
     ];
     assert_eq!(reads.len(), expected_reads.len());
-    let mut path_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut path_owner = fixture_output_owner();
     for (actual, expected) in reads.iter().zip(&expected_reads) {
         match (actual, expected) {
             (None, None) => {}
@@ -5008,12 +4873,7 @@ fn tc_1040_the_elements_of_a_built_list_are_read_at_their_index() {
 #[trace("FSpec-TC-2014", "FSpec-FR-351-AC-9")]
 #[test]
 fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let unit = comparison_witness_unit();
     let Some((SettlementBasis::DecisiveCounterexample, Some(record))) =
         derive(&unit, "MatchesParent", Snapshot::High, "mid")

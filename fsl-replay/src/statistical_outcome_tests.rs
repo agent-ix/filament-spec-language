@@ -8,8 +8,7 @@ use fsl_replay_base::statistical::vocabulary::{
     StatisticalOutcome, StatisticalRefusal, StatisticalStop, StatisticalUnsupported,
 };
 use fsl_replay_settle::statistical::settle::{
-    settle_statistical, statistical_terminal_record, StatisticalRecord,
-    SubjectLimits,
+    settle_statistical, statistical_terminal_record, StatisticalRecord, SubjectLimits,
 };
 
 // The unchanged failure code supplied to these original negative fixtures.
@@ -31,6 +30,7 @@ use crate::statistical::{
     ClaimForm, Coverage, StatisticalBasis, StatisticalConfidence, StatisticalLimit,
     StatisticalMethod, StatisticalProvenance, StatisticalVerdict, TestResult, UndecidedCause,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 fn ratio(numerator: u64, denominator: u64) -> Rational {
     crate::test_support::fixture_rational(numerator, denominator)
 }
@@ -41,15 +41,15 @@ fn basis() -> StatisticalBasis {
         method: StatisticalMethod::Okamoto,
         delay_grid_bits: None,
         confidence: StatisticalConfidence::new(
-            hundredth.clone(),
-            hundredth.clone(),
-            hundredth.clone(),
+            hundredth.fixture_copy(),
+            hundredth.fixture_copy(),
+            hundredth.fixture_copy(),
         )
         .expect("confidence"),
         samples: 23_026,
         draws: 23_026,
         tests: 1,
-        alpha_per_test: hundredth.clone(),
+        alpha_per_test: hundredth.fixture_copy(),
         beta_per_test: hundredth,
         coverage: Coverage::FiniteSample,
     }
@@ -120,20 +120,17 @@ fn completed(decision: Decision) -> StatisticalOutcome {
 #[trace("FR-192-AC-1", "FSpec-FR-331-AC-87")]
 #[test]
 fn shared_measured_value_keeps_its_decision_and_terminal_storage() {
-    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
     use std::sync::Arc;
-    let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 64,
-        output_bytes: 65_536,
-    });
-    owner.admit_work(3).unwrap();
+    let fixture = FixtureContext::new();
+    let storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Retained, 65_536);
     let (record, original) = settle(completed(Decision::Rejected))
-        .try_split_for_retention(&mut owner)
+        .try_split_for_retention(fixture.bounds(), &storage)
         .unwrap();
     let TerminalValue::Shared(original) = original else {
         panic!("the fixture must exercise admitted shared measured storage");
     };
-    let prefix = (owner.work_units(), owner.output_bytes());
+    let prefix = storage.live();
     assert_eq!(record.measured(), Some(Decision::Rejected));
     assert_eq!(record.category(), Category::Violation);
     let terminal =
@@ -143,7 +140,7 @@ fn shared_measured_value_keeps_its_decision_and_terminal_storage() {
         panic!("terminal conversion must keep the original retained source");
     };
     assert!(Arc::ptr_eq(&actual, &original));
-    assert_eq!((owner.work_units(), owner.output_bytes()), prefix);
+    assert_eq!(storage.live(), prefix);
 }
 
 fn stopped(stop: StatisticalStop) -> StatisticalOutcome {
@@ -328,7 +325,11 @@ fn each_outcome_row_settles_as_the_map_states() {
         ))))
     };
     for (limit, bound, setting) in [
-        (filament_exact::LimitKind::IntegerBits, 64, "value.integer_bits"),
+        (
+            filament_exact::LimitKind::IntegerBits,
+            64,
+            "value.integer_bits",
+        ),
         (
             filament_exact::LimitKind::ValueOccurrences,
             7,
@@ -339,9 +340,15 @@ fn each_outcome_row_settles_as_the_map_states() {
         let TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) =
             record.value().native_value()
         else {
-            panic!("a kernel value limit stays a stop, got {:?}", record.value());
+            panic!(
+                "a kernel value limit stays a stop, got {:?}",
+                record.value()
+            );
         };
-        assert_eq!(stop.cause, fsl_foundation::stop_record::StopCause::ValueLimit);
+        assert_eq!(
+            stop.cause,
+            fsl_foundation::stop_record::StopCause::ValueLimit
+        );
         assert_eq!(stop.setting, Some(setting));
         assert_eq!(stop.bound, Some(bound));
         assert_eq!(record.category(), Category::Incomplete);
@@ -415,7 +422,7 @@ fn each_outcome_row_settles_as_the_map_states() {
     let total = Integer::from(7_i64);
     let range = settle(StatisticalOutcome::Unsupported {
         cause: StatisticalUnsupported::TotalAboveDrawRange {
-            total: total.clone(),
+            total: total.fixture_copy(),
         },
         provenance: provenance(),
     });
@@ -790,11 +797,13 @@ fn refusal_record(refusal: StatisticalRefusal) -> StatisticalRecord {
 
 /// `actual` is a stop record at the value bound `bound` that `setting` raises.
 fn assert_stopped(actual: &TerminalValue, setting: &str, bound: u64) {
-    let TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) = actual.native_value()
-    else {
+    let TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) = actual.native_value() else {
         panic!("expected a stopped terminal, got {actual:?}");
     };
-    assert_eq!(stop.cause, fsl_foundation::stop_record::StopCause::ValueLimit);
+    assert_eq!(
+        stop.cause,
+        fsl_foundation::stop_record::StopCause::ValueLimit
+    );
     assert_eq!(stop.setting, Some(setting));
     assert_eq!(stop.bound, Some(bound));
 }
@@ -810,10 +819,18 @@ fn a_refused_predicate_read_settles_as_en5_does() {
     use filament_exact::{IntegerInterval, LimitKind, Refusal};
 
     let refused = predicate(ClauseOutcome::KernelRefused(Refusal::IntegerOutOfDomain {
-        target: Box::new(IntegerInterval::spanning(
-            Integer::from(0_i64),
-            Integer::from(1_i64),
-        )),
+        target: filament_exact::StorageBox::admitted(
+            IntegerInterval::construct(
+                Integer::from(0_i64),
+                Integer::from(1_i64),
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .expect("fixture interval"),
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("admitted interval"),
     }));
     assert!(matches!(refused.value(), TerminalValue::Failed));
     assert_eq!(
@@ -828,11 +845,13 @@ fn a_refused_predicate_read_settles_as_en5_does() {
     );
 
     let exhausted = |limit| {
-        predicate(ClauseOutcome::KernelStopped(filament_exact::Stop::ValueLimit {
-            limit,
-            bound: 9,
-            needed: filament_exact::Needed::Exact(10),
-        }))
+        predicate(ClauseOutcome::KernelStopped(
+            filament_exact::Stop::ValueLimit {
+                limit,
+                bound: 9,
+                needed: filament_exact::Needed::Exact(10),
+            },
+        ))
     };
     let exhausted_text = exhausted(LimitKind::TextInputBytes);
     assert_stopped(exhausted_text.value(), "value.text_input_bytes", 9);

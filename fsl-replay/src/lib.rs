@@ -655,7 +655,7 @@ mod application;
 use fsl_replay_base::bounds;
 use fsl_replay_base::exact_probabilistic;
 #[cfg(test)]
-use fsl_replay_base::heavy_test;
+use fsl_replay_spine::route;
 use fsl_replay_certificate_check::certificate;
 pub use fsl_replay_certificate_check::contract_check;
 use fsl_replay_certificate_check::hybrid;
@@ -948,8 +948,9 @@ pub mod spine {
     #[path = "../../../fsl-replay-spine/src/spine/call/lookup_driver_fixtures.rs"]
     pub(crate) mod call_fixtures;
     #[cfg(test)]
-    #[path = "../../../fsl-replay-spine/src/spine/fixture_node_ids.rs"]
-    pub(crate) mod fixture_ids;
+    pub(crate) mod fixture_ids {
+        pub(crate) use fsl_replay_base::test_support::fixture_universe as universe;
+    }
     #[cfg(test)]
     #[path = "../../../fsl-replay-spine/src/spine/spine_model.rs"]
     pub(crate) mod spine_model;
@@ -1751,7 +1752,7 @@ mod redaction_tests {
     use ix_trace_rs::trace;
 
     use super::*;
-    use filament_exact::Identifier;
+    use crate::test_support::fixture_identifier;
 
     fn value_limits(seed: u64) -> filament_exact::ValueLimits {
         filament_exact::ValueLimits {
@@ -1786,7 +1787,7 @@ mod redaction_tests {
             ),
             dependencies: Vec::new(),
             replay_target: crate::RequestTargetWire::function(
-                QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap(),
+                QualifiedName::new(vec![fixture_identifier("f")]).unwrap(),
                 crate::target::test_key(),
             ),
             source: std::sync::Arc::new(ReplaySource::Input(vec![CanonicalAssignment {

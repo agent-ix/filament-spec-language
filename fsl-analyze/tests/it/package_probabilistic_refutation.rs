@@ -498,7 +498,7 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(&bytes, compiled.packages(), limits)
         .expect("the actual package admits");
-    let mut budget = limits.native_join_limits().budget();
+    let mut budget = limits.native_join_budget();
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("identity rows"),
         &admitted,
@@ -635,7 +635,7 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(&bytes, &packages, limits)
         .expect("the actual producer package admits");
-    let mut budget = limits.native_join_limits().budget();
+    let mut budget = limits.native_join_budget();
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("handoff identities"),
         &admitted,
@@ -829,6 +829,7 @@ fn package_replay_authenticates_owner_ordinal_model_and_slice(claim: &str) {
     )
     .expect("the same checked owner emits");
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
+    let mut budget = limits.native_join_budget();
     let admitted =
         fsl_package::admit_checked_package(emission.package().bytes(), simulation.packages, limits)
             .expect("the real bytes admit");

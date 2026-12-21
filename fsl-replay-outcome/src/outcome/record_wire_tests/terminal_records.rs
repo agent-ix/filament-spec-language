@@ -9,12 +9,15 @@ use fsl_replay_base::proof_result::*;
 use fsl_replay_settle::TerminalRecord;
 use fsl_replay_base::result::terminal_data::{IncompleteCause, RetainedClauseSemanticIncomplete};
 use fsl_replay_base::result::{DisagreementCause, ReplayResultVerdict};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
+use filament_exact::{PhysicalStop, Stop, StorageBudget, StorageClass};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::fairness::FairnessConstraint;
 use fsl_eval::temporal::TemporalOutcome;
 use fsl_foundation::BackendId;
 use fsl_foundation::RequestIndex;
+use fsl_foundation::identity_text::WireLimits;
 use ix_trace_rs::trace;
 
 /// The temporal and terminal views keep one original semantic diagnostic.
@@ -26,7 +29,8 @@ fn temporal_shared_family_cause_keeps_original_arc_through_terminal_wire() {
     use std::sync::Arc;
 
     let mut owner = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 100_000 });
-    let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Retained, 4096);
+    let storage = StorageBudget::new(StorageClass::Retained, 4096);
+    let limits = WireLimits::new(fixture_bounds(), &storage);
     let outcome = TemporalOutcome::FamilyIncomplete(Box::new(SemanticIncomplete {
         code: "semantic_incomplete".to_owned(),
         cause: "missing-value".to_owned(),
@@ -35,7 +39,7 @@ fn temporal_shared_family_cause_keeps_original_arc_through_terminal_wire() {
         value_path: None,
         source: None,
     }))
-    .try_share_family(fsl_replay_base::test_support::fixture_bounds(), &storage)
+    .try_share_family(limits.bounds, limits.storage)
     .expect("one admitted temporal source");
     let TemporalOutcome::FamilyIncompleteShared(source) = &outcome else {
         panic!("the original temporal family cause is shared");
@@ -60,7 +64,7 @@ fn temporal_shared_family_cause_keeps_original_arc_through_terminal_wire() {
     ));
     assert_eq!(cause.as_str(), "family-semantic-incomplete");
     assert!(terminal.value().measured_bytes() > 0);
-    let wire = crate::outcome::OutcomeItem::wire_from_terminal_using(&terminal, &mut owner)
+    let wire = crate::outcome::OutcomeItem::wire_from_terminal_using(&terminal, &mut owner, &limits)
         .expect("the same owner funds canonical output");
     assert_eq!(wire["cause"]["kind"], "family-semantic-incomplete");
     assert_eq!(wire["cause"]["code"], "semantic_incomplete");
@@ -87,7 +91,9 @@ fn existing_shared_semantic_cause_moves_once_and_keeps_all_wire_fields() {
         ValuePathStep, ValuePathSubject,
     };
     use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
-    use fsl_foundation::semantic_incomplete::{IncompleteFields, SemanticIncomplete};
+    use fsl_foundation::semantic_incomplete::{
+        IncompleteFields, RetainedSemanticIncomplete, SemanticIncomplete,
+    };
     use std::sync::Arc;
 
     let make = || {
@@ -114,8 +120,13 @@ fn existing_shared_semantic_cause_moves_once_and_keeps_all_wire_fields() {
             source: None,
         }
     };
-    let original = Arc::new(make());
-    let original_pointer = Arc::as_ptr(&original);
+    let storage = StorageBudget::new(StorageClass::Retained, 65536);
+    let limits = WireLimits::new(fixture_bounds(), &storage);
+    let original = RetainedSemanticIncomplete::admit(
+        Box::new(make()), limits.bounds, limits.storage,
+    )
+    .unwrap();
+    let original_pointer = std::ptr::from_ref(&**original);
     let original_code = original.code.as_ptr();
     let lifetime = Arc::downgrade(&original);
     let terminal = TerminalRecord::incomplete(
@@ -143,13 +154,15 @@ fn existing_shared_semantic_cause_moves_once_and_keeps_all_wire_fields() {
     );
     assert!(terminal.value().measured_bytes() > 0);
     let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 768, // cumulative over the three encodings below
-        output_bytes: 65_536,
+        projected_nodes: 768,
     });
-    let wire = crate::outcome::OutcomeItem::wire_from_terminal_using(&terminal, &mut owner).unwrap();
+    let wire =
+        crate::outcome::OutcomeItem::wire_from_terminal_using(&terminal, &mut owner, &limits)
+            .unwrap();
     assert_eq!(
         wire,
-        crate::outcome::OutcomeItem::wire_from_terminal_using(&owned, &mut owner).unwrap(),
+        crate::outcome::OutcomeItem::wire_from_terminal_using(&owned, &mut owner, &limits)
+            .unwrap(),
     );
     assert_eq!(wire["cause"]["kind"], "family-semantic-incomplete");
     assert_eq!(wire["cause"]["code"], "semantic_incomplete");
@@ -168,16 +181,16 @@ fn existing_shared_semantic_cause_moves_once_and_keeps_all_wire_fields() {
         ])
     );
     let mut denied_output = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 256,
-        output_bytes: 0,
+        projected_nodes: 0,
     });
     assert!(matches!(
-        crate::outcome::OutcomeItem::wire_from_terminal_using(&terminal, &mut denied_output),
+        crate::outcome::OutcomeItem::wire_from_terminal_using(
+            &terminal, &mut denied_output, &limits,
+        ),
         Err(fsl_replay_base::result::CauseCodecError::OutputAdmission(
-            fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { consumed: 0, .. }
+            fsl_foundation::budget::OutputAdmissionFailure::ProjectedNodes { consumed: 0, .. }
         ))
     ));
-    assert_eq!(denied_output.output_bytes(), 0);
     assert!(std::ptr::eq(
         terminal
             .value()
@@ -190,14 +203,17 @@ fn existing_shared_semantic_cause_moves_once_and_keeps_all_wire_fields() {
     let index = terminal.request_index();
     let backend = terminal.backend().expect("the original temporal record names its backend").clone();
     let value = match terminal.into_value() {
-        TerminalValue::Incomplete(cause) => TerminalValue::IncompleteShared(Arc::new(cause)),
+        TerminalValue::Incomplete(cause) => TerminalValue::IncompleteShared(
+            RetainedOutput::admit(cause, limits.bounds, limits.storage).unwrap(),
+        ),
         _ => unreachable!(),
     };
     let outer = fsl_replay_base::proof_result::TerminalRecord::decoded_observation(index, backend, value);
     assert_eq!(lifetime.strong_count(), 1);
     assert_eq!(
         wire,
-        crate::outcome::OutcomeItem::wire_from_terminal_using(&outer, &mut owner).unwrap()
+        crate::outcome::OutcomeItem::wire_from_terminal_using(&outer, &mut owner, &limits)
+            .unwrap()
     );
     assert!(std::ptr::eq(
         outer
@@ -240,8 +256,12 @@ fn retained_refinement_parity_keeps_native_identity_wire_and_reader_bound() {
     };
     // The fixture supplies an already shared native source. Admission of
     // the production source allocation belongs to the provider's controls.
-    let original = Arc::new(RefinementTraceSettlement::Inconclusive(parity()));
-    let RefinementTraceSettlement::Inconclusive(original_cause) = original.as_ref() else {
+    let storage = StorageBudget::new(StorageClass::Retained, 65536);
+    let limits = WireLimits::new(fixture_bounds(), &storage);
+    let original = RetainedOutput::admit(
+        RefinementTraceSettlement::Inconclusive(parity()), limits.bounds, limits.storage,
+    ).unwrap();
+    let RefinementTraceSettlement::Inconclusive(original_cause) = &**original else {
         unreachable!();
     };
     let original_cause = original_cause as *const DisagreementCause;
@@ -303,29 +323,31 @@ fn retained_refinement_parity_keeps_native_identity_wire_and_reader_bound() {
     );
 
     let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 128,
-        output_bytes: 65_536,
+        projected_nodes: 128,
     });
     let retained_wire =
-        crate::outcome::OutcomeItem::wire_from_terminal_using(&retained.items[0], &mut owner)
+        crate::outcome::OutcomeItem::wire_from_terminal_using(
+            &retained.items[0], &mut owner, &limits,
+        )
             .expect("the caller funds projection of the retained native cause");
-    let owned_wire = crate::outcome::OutcomeItem::wire_from_terminal_using(&owned.items[0], &mut owner)
-        .expect("the same caller funds the existing owned projection");
+    let owned_wire = crate::outcome::OutcomeItem::wire_from_terminal_using(
+        &owned.items[0], &mut owner, &limits,
+    )
+    .expect("the same caller funds the existing owned projection");
     assert_eq!(retained_wire, owned_wire);
     assert_eq!(retained_wire["cause"]["kind"], "replay-parity");
     assert_eq!(retained_wire["cause"]["parity"]["reason"], "witness");
 
-    let mut denied_output = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 128,
-        output_bytes: 0,
-    });
+    let denied_storage = StorageBudget::new(StorageClass::Retained, 0);
+    let denied_limits = WireLimits::new(fixture_bounds(), &denied_storage);
     assert!(matches!(
-        crate::outcome::OutcomeItem::wire_from_terminal_using(&retained.items[0], &mut denied_output),
-        Err(fsl_replay_base::result::CauseCodecError::OutputAdmission(
-            fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { consumed: 0, .. }
-        ))
+        crate::outcome::OutcomeItem::wire_from_terminal_using(
+            &retained.items[0], &mut owner, &denied_limits,
+        ),
+        Err(fsl_replay_base::result::CauseCodecError::Stopped(Stop::Physical(
+            PhysicalStop::WorkspaceLimit { bound: 0, .. }
+        )))
     ));
-    assert_eq!(denied_output.output_bytes(), 0);
     assert!(std::ptr::eq(handle.cause(), original_cause));
 }
 
@@ -367,13 +389,15 @@ fn retained_family_cause_keeps_source_identity_and_funded_wire_parity() {
     );
     let mut owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 64,
-            output_bytes: 65_536,
+            projected_nodes: 64,
         },
     );
+    let limits = WireLimits::new(fixture_bounds(), fixture_storage());
     assert_eq!(
-        crate::outcome::OutcomeItem::wire_from_terminal_using(&retained, &mut owner).unwrap(),
-        crate::outcome::OutcomeItem::wire_from_terminal_using(&owned, &mut owner).unwrap(),
+        crate::outcome::OutcomeItem::wire_from_terminal_using(&retained, &mut owner, &limits)
+            .unwrap(),
+        crate::outcome::OutcomeItem::wire_from_terminal_using(&owned, &mut owner, &limits)
+            .unwrap(),
     );
     let other = Arc::new(fsl_eval::simulation::model::ClauseOutcome::NotBoolean);
     let returned = RetainedClauseSemanticIncomplete::new(Arc::clone(&other))

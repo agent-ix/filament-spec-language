@@ -355,9 +355,10 @@ mod tests {
         subject.observation.objects_per_document = 43;
         subject.observation.values_per_document = 47;
         let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100,
-            output_bytes: 4096,
+            projected_nodes: 100,
         });
+        let ctx = fixture_context();
+        let mut storage = ctx.builder().reserve(0).unwrap();
         let stage = bind_subject_limits(
             BTreeMap::from([
                 (fsl_foundation::Setting::I2Nodes.name().to_owned(), 53),
@@ -370,6 +371,8 @@ mod tests {
             ]),
             subject,
             &mut owner,
+            &ctx,
+            &mut storage,
         )
         .unwrap();
         use fsl_replay_base::limits::spine_limits::StageLimitsExt;
@@ -415,11 +418,12 @@ mod tests {
                 .collect::<BTreeMap<_, _>>();
             *stage.get_mut(setting.name()).unwrap() += 1;
             let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 0,
-                output_bytes: 0,
+                projected_nodes: 0,
             });
+            let ctx = fixture_context();
+            let mut storage = ctx.builder().reserve(0).unwrap();
             assert!(matches!(
-                bind_subject_limits(stage, subject, &mut owner),
+                bind_subject_limits(stage, subject, &mut owner, &ctx, &mut storage),
                 Err(ReplayRefusal::Request(
                     fsl_replay_base::request::ReplayRequestRefusal::AdmissionMismatch
                 ))
@@ -431,14 +435,15 @@ mod tests {
     #[trace("FR-1051-AC-43", "FSpec-FR-331-AC-87")]
     fn graph_subject_limit_binding_preserves_the_original_output_owner_exhaustion() {
         let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 3,
-            output_bytes: 4096,
+            projected_nodes: 3,
         });
-        owner.admit_work(3).unwrap();
+        let ctx = fixture_context();
+        let mut storage = ctx.builder().reserve(0).unwrap();
+        owner.admit_projected_nodes(3).unwrap();
         assert!(matches!(
-            bind_subject_limits(BTreeMap::new(), subject_limits(), &mut owner),
+            bind_subject_limits(BTreeMap::new(), subject_limits(), &mut owner, &ctx, &mut storage),
             Err(ReplayRefusal::OutputAdmission(
-                OutputAdmissionFailure::Work {
+                OutputAdmissionFailure::ProjectedNodes {
                     limit: 3,
                     consumed: 3,
                     requested: 1
@@ -456,13 +461,16 @@ mod tests {
         limits.max_automaton_states = 31;
         limits.identity.input_bytes = 37;
         let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 10,
-            output_bytes: 4096,
+            projected_nodes: 10,
         });
+        let ctx = fixture_context();
+        let mut storage = ctx.builder().reserve(0).unwrap();
         let stage = bind_model_limits(
             BTreeMap::from([("s1.input_bytes".to_owned(), 43)]),
             limits,
             &mut owner,
+            &ctx,
+            &mut storage,
         )
         .expect("the original model settings are admitted");
         assert_eq!(stage["model_check.max_states"], 17);
@@ -479,14 +487,17 @@ mod tests {
         let mut limits = ModelCheckLimits::default();
         limits.limits.max_states = 17;
         let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
+            projected_nodes: 0,
         });
+        let ctx = fixture_context();
+        let mut storage = ctx.builder().reserve(0).unwrap();
         assert!(matches!(
             bind_model_limits(
                 BTreeMap::from([("model_check.max_states".to_owned(), 18)]),
                 limits,
-                &mut owner
+                &mut owner,
+                &ctx,
+                &mut storage,
             ),
             Err(ReplayRefusal::Request(
                 fsl_replay_base::request::ReplayRequestRefusal::AdmissionMismatch
@@ -498,19 +509,27 @@ mod tests {
     #[trace("FR-1051-AC-43", "FSpec-FR-331-AC-87")]
     fn graph_limit_binding_keeps_the_original_cumulative_owner_denial() {
         let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 2,
-            output_bytes: 4096,
+            projected_nodes: 2,
         });
-        owner.admit_work(2).expect("prior work uses the same owner");
+        let ctx = fixture_context();
+        let mut storage = ctx.builder().reserve(0).unwrap();
+        owner.admit_projected_nodes(2).expect("prior nodes use the same owner");
         assert!(matches!(
-            bind_model_limits(BTreeMap::new(), ModelCheckLimits::default(), &mut owner),
+            bind_model_limits(BTreeMap::new(), ModelCheckLimits::default(), &mut owner, &ctx, &mut storage),
             Err(ReplayRefusal::OutputAdmission(
-                OutputAdmissionFailure::Work {
+                OutputAdmissionFailure::ProjectedNodes {
                     limit: 2,
                     consumed: 2,
                     requested: 1,
                 }
             ))
         ));
+    }
+
+    fn fixture_context() -> EvalContext<'static> {
+        fsl_replay_spine::route::route_ctx(
+            fsl_replay_base::test_support::fixture_bounds(),
+            filament_eval::StorageLimits::default(),
+        )
     }
 }

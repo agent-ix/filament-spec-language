@@ -325,14 +325,19 @@ mod tests {
             bytes: &[u8],
             overrides: &RequestOverrides<'_>,
         ) -> Result<RunResult> {
+            let cancel = filament_exact::Cancel::new();
+            let deadline = super::RouteDeadline::start(
+                &cancel,
+                std::time::Duration::from_secs(30),
+            );
             super::super::run_selected_bytes(
                 self.directory.path(),
                 bytes,
                 selection,
                 RunLimits::default(),
                 overrides,
-                &filament_exact::Cancel::new(),
-                &|| {},
+                &cancel,
+                &deadline,
             )
         }
 
@@ -820,7 +825,18 @@ mod tests {
         }
         assert_eq!(derived.export(), &ordinary["export"]);
         assert_eq!(derived.records().len(), 1);
-        assert!(derived.replay().model_system().is_some());
+        let cancel = filament_exact::Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_replay_base::limits::default_value_limits(),
+            &cancel,
+        );
+        let mut ctx =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+        assert!(derived
+            .replay()
+            .model_system(&mut ctx)
+            .expect("the bounded route admits the model system")
+            .is_some());
     }
 
     /// The tool fixes the profile: Lean re-derives under `lean4`, TLC under
