@@ -46,7 +46,8 @@ use fsl_bench::model::{
     resolve_root_field_redefinition, view, ModelShape,
 };
 use fsl_bench::widen;
-use fsl_semantics::model::population::{all_instances, AdmissionOutcome, AllInstancesOutcome};
+use fsl_semantics::model::population::{all_instances, AllInstancesOutcome};
+use fsl_semantics_model::model::population::BoundedAdmissionOutcome;
 use std::hint::black_box;
 use std::sync::Arc;
 use std::time::Duration;
@@ -110,12 +111,14 @@ fn normalization_and_admission(c: &mut Criterion) {
         let effective = view(&domain_package);
         let document = population_document(shape(types), ADMITTED_MEMBERS);
         assert!(matches!(
-            admit_population(&effective, &document),
-            AdmissionOutcome::Admitted(_)
+            admit_population(&effective, &document)
+                .expect("the generated bounded population does not stop"),
+            BoundedAdmissionOutcome::Admitted(_)
         ));
         assert!(matches!(
-            admit_unchanged_invocation(&effective, &document),
-            AdmissionOutcome::Admitted(_)
+            admit_unchanged_invocation(&effective, &document)
+                .expect("the generated bounded invocation does not stop"),
+            BoundedAdmissionOutcome::Admitted(_)
         ));
         assert!(resolve_root_field_redefinition(effective.model_index()).is_ok());
         group.throughput(Throughput::Elements(widen(domain_package.records.len())));

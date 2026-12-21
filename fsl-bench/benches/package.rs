@@ -89,7 +89,7 @@ fn package_axes(criterion: &mut Criterion) {
         replay_group.sample_size(10);
         replay_group.measurement_time(Duration::from_secs(4));
         replay_group.throughput(Throughput::Elements(widen(count)));
-        let decoded = fsl_replay::decode_replay_request(request.clone(), limits);
+        let decoded = fsl_replay::decode_replay_request(request, limits);
         let value_limits = decoded
             .as_ref()
             .map(|request| request.value_limits())
@@ -113,7 +113,10 @@ fn package_axes(criterion: &mut Criterion) {
         assert!(result.is_ok(), "replay probe request succeeds: {result:?}");
         replay_group.bench_function(BenchmarkId::from_parameter(count), |b| {
             b.iter_batched(
-                || request.clone(),
+                || {
+                    package::replay_request(&fixture, &source, &invocation)
+                        .expect("replay request rebuilds for each sample")
+                },
                 |request| {
                     let decoded = fsl_replay::decode_replay_request(request, limits);
                     let value_limits = decoded

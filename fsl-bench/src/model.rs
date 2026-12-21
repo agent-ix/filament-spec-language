@@ -680,7 +680,7 @@ mod tests {
                 ..
             } if node == "ix://bench/model/C0/flag"
                 && reference == "ix://bench/model/Absent"
-                && origin == value["types"][0]["fields"][0]["origin"]
+                && origin == &value["types"][0]["fields"][0]["origin"]
                 && path.as_str() == "/types/0/fields/0/typeRef"
         ));
         assert!(refusal.detail.starts_with(concat!(
