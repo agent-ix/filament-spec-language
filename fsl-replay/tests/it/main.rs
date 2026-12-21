@@ -5,22 +5,30 @@ pub(crate) fn replay_with_model_input(
     wire: fsl_replay::ReplayRequestWire,
     limits: fsl_replay::ReplayLimits,
 ) -> Result<fsl_replay::ReplayResult, fsl_replay::ReplayRefusal> {
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
     let packages =
-        fsl_model_intake::package_input_from_documents(wire.documents.iter().map(Vec::as_slice))
+        fsl_model_intake::package_input_from_documents(
+            wire.documents.iter().map(Vec::as_slice),
+            fixture.bounds(),
+            fixture.storage(),
+        )
             .expect("fixture model packages admit");
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: u64::MAX,
-            output_bytes: u64::MAX,
+            projected_nodes: 1 << 30,
         },
     );
-    let cancel = fsl_replay::Cancel::new();
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
     fsl_replay::replay(fsl_replay::ReplayJob::new(
         fsl_replay::decode_replay_request(wire, limits),
         &packages,
         limits,
-        &cancel,
+        &mut ctx,
         &mut output_owner,
+        fixture.storage(),
     ))
 }
 

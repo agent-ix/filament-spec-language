@@ -79,7 +79,7 @@ fn wire_and_item(
     )
     .expect("the probabilistic fixture parses")
     .into_value();
-    let models = fsl_model_intake::package_input(std::iter::once(MODEL))
+    let models = fsl_model_intake::package_input(std::iter::once(MODEL), fsl_replay_base::test_support::fixture_bounds(), fsl_replay_base::test_support::fixture_storage())
         .expect("the checked domain model is admitted");
     let bounds = route_bounds(test_limits(), cancel);
     let selected = spine::select(&parsed, &models, limits.model, &bounds, fixture_storage())
@@ -250,7 +250,7 @@ fn conflicting_identity_wire(
     )
     .expect("the conflict fixture parses")
     .into_value();
-    let models = fsl_model_intake::package_input(std::iter::once(model.as_slice()))
+    let models = fsl_model_intake::package_input(std::iter::once(model.as_slice()), fsl_replay_base::test_support::fixture_bounds(), fsl_replay_base::test_support::fixture_storage())
         .expect("the overlapping type model admits");
     let bounds = route_bounds(test_limits(), cancel);
     let selected = spine::select(
@@ -400,7 +400,7 @@ fn wire_facade_returns_no_initial_state_for_a_well_formed_claim_document() {
         fsl_replay::write_probability_certificate(&document, limits().document, &cancel)
             .expect("the certificate document is well formed");
 
-    let packages = package_input([MODEL]).expect("the model package admits");
+    let packages = package_input([MODEL], fsl_replay_base::test_support::fixture_bounds(), fsl_replay_base::test_support::fixture_storage()).expect("the model package admits");
     let result = check_probability_certificate(
         admitted_request(wire),
         &packages,
@@ -441,7 +441,7 @@ fn wire_facade_returns_no_instance_for_an_empty_bounded_population() {
     let certificate =
         fsl_replay::write_probability_certificate(&document, limits().document, &cancel)
             .expect("the certificate document is well formed");
-    let packages = package_input([MODEL]).expect("the model package admits");
+    let packages = package_input([MODEL], fsl_replay_base::test_support::fixture_bounds(), fsl_replay_base::test_support::fixture_storage()).expect("the model package admits");
     let result = check_probability_certificate(
         admitted_request(wire),
         &packages,
@@ -489,7 +489,7 @@ fn wire_facade_preserves_requires_bound_before_no_initial_state() {
     let certificate =
         fsl_replay::write_probability_certificate(&document, limits().document, &cancel)
             .expect("the certificate document is well formed");
-    let packages = package_input([MODEL]).expect("the model package admits");
+    let packages = package_input([MODEL], fsl_replay_base::test_support::fixture_bounds(), fsl_replay_base::test_support::fixture_storage()).expect("the model package admits");
     let result = check_probability_certificate(
         admitted_request(wire),
         &packages,

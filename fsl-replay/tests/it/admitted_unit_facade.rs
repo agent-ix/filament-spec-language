@@ -17,8 +17,8 @@ use fsl_replay_base::test_support::{
 use ix_trace_rs::trace;
 use std::collections::BTreeSet;
 
-fn native() -> filament_contract_model::NativeJoinBudget {
-    filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000)
+fn fixture_exec() -> fsl_foundation::exec::Exec<'static> {
+    fsl_replay_spine::route::route_exec(fsl_replay_base::test_support::fixture_bounds())
 }
 
 use filament_exact::{Cancel, Outcome, Quantity, Rational, UnitDomain, UnitId, ValueType};
@@ -98,7 +98,7 @@ fn admit(text: &str, dependencies: &DependencyInput) -> EmittedUnit<AdmittedCont
             limits(),
             ReplayLimits::default(),
         ),
-        &native(),
+        &fixture_exec(),
     )
     .expect("the unit compiles")
 }
@@ -407,7 +407,7 @@ fn a_dependencys_unit_is_foreign() {
             limits(),
             ReplayLimits::default(),
         ),
-        &native(),
+        &fixture_exec(),
     )
     .expect("the library compiles");
     let kg = alone.context().units().next().expect("the unit");

@@ -55,11 +55,14 @@ pub(crate) fn replay_observed(
     let packages = crate::replay_packages::package_input_for_wire(&wire);
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-            output_bytes: u64::MAX,
+            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
     );
-    let cancel = filament_exact::Cancel::new();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
     replay(ReplayJob {
         route: ReplayRoute::Source {
             temporal_selections: &temporal_selections,
@@ -68,8 +71,9 @@ pub(crate) fn replay_observed(
             fsl_replay_certificate_check::request::decoder::decode(wire, replay_limits),
             &packages,
             replay_limits,
-            &cancel,
+            &mut ctx,
             &mut output_owner,
+            fixture.storage(),
         )
     })
 }

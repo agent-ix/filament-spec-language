@@ -13,7 +13,8 @@ const HEADER: &str =
 const UNITS: &str = "dimension Length;\nunit m : Length = rational(1, 1);\n";
 
 fn assert_admitted(source: &str) {
-    let native = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let exec = fixture.exec();
     let compiled = compile_admitted(
         fsl_replay::CompileRequest::new(
             fsl_replay::CompileUnit {
@@ -27,7 +28,7 @@ fn assert_admitted(source: &str) {
             StageLimits::default(),
             ReplayLimits::default(),
         ),
-        &native,
+        &exec,
     )
     .unwrap_or_else(|error| panic!("FSL admission failed for {source}: {error:?}"));
     let wire: Value = serde_json::from_slice(compiled.package().bytes()).unwrap();

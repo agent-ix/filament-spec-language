@@ -29,7 +29,8 @@ const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
      function f using v(a: Quantity<m>, b: Quantity<km>): Boolean pure { true }\n";
 
 fn context() -> AdmittedContext {
-    let native = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let exec = fixture.exec();
     compile_admitted(
         fsl_replay::CompileRequest::new(
             fsl_replay::CompileUnit {
@@ -43,7 +44,7 @@ fn context() -> AdmittedContext {
             StageLimits::default(),
             ReplayLimits::default(),
         ),
-        &native,
+        &exec,
     )
     .expect("the unit compiles")
     .into_parts()

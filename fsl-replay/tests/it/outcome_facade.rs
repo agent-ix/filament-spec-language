@@ -219,7 +219,7 @@ mod determinism {
             value_limits: default_value_limits(),
             bytes: source.as_bytes().to_vec(),
             package_name: "fixture".to_owned(),
-            packages: fsl_model_intake::package_input(std::iter::empty())
+            packages: fsl_model_intake::package_input(std::iter::empty(), fsl_replay_base::test_support::fixture_bounds(), fsl_replay_base::test_support::fixture_storage())
                 .expect("value-only functions need no model packages"),
             dependencies: DependencyInput::default(),
             limits: SpineLimits::default(),

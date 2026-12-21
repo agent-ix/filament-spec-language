@@ -47,7 +47,7 @@ fn checked(
     )
     .unwrap_or_else(|failure| panic!("parse refused source:\n{source_text}\n{failure:?}"))
     .into_value();
-    let input = fsl_model_intake::package_input([model]).expect("the fixture package admits");
+    let input = fsl_model_intake::package_input([model], fsl_replay_base::test_support::fixture_bounds(), fsl_replay_base::test_support::fixture_storage()).expect("the fixture package admits");
     let admitted = spine::select(&parsed, &input, limits.model, &bounds, fixture_storage())
         .expect("select")
         .into_value();
@@ -362,7 +362,7 @@ fn aggregate_units_keep_sibling_imports_and_references_out_of_each_subject() {
         .expect("fixture JSON is UTF-8")
         .replace("acme/orders", "acme/inventory")
         .into_bytes();
-    let model_input = fsl_model_intake::package_input([MODEL, inventory_model.as_slice()])
+    let model_input = fsl_model_intake::package_input([MODEL, inventory_model.as_slice()], fsl_replay_base::test_support::fixture_bounds(), fsl_replay_base::test_support::fixture_storage())
         .expect("both fixture packages admit");
     let models = spine::select_units(
         &admitted,
@@ -625,7 +625,7 @@ fn a_refused_check_produces_no_static_subject() {
     )
     .expect("parse")
     .into_value();
-    let input = fsl_model_intake::package_input([MODEL]).expect("the fixture package admits");
+    let input = fsl_model_intake::package_input([MODEL], fsl_replay_base::test_support::fixture_bounds(), fsl_replay_base::test_support::fixture_storage()).expect("the fixture package admits");
     let admitted = spine::select(&parsed, &input, limits.model, &bounds, fixture_storage())
         .expect("select")
         .into_value();

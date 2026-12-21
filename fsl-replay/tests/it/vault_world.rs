@@ -23,6 +23,7 @@ use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, Popul
 use fsl_foundation::bound::ProofBound;
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use fsl_semantics::check::{
     admit_integer_division, check_clauses, check_hyper_clauses, CheckedHyper, PackageDeclarations,
 };
@@ -39,8 +40,7 @@ const OTHER_ALIAS: &str = "N";
 /// Explicit output allowance for one native SMT settlement in this fixture.
 pub(crate) fn settlement_output_owner() -> fsl_foundation::budget::OutputAdmission {
     fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 1_000_000_000,
-        output_bytes: 1_000_000,
+        projected_nodes: 1_000_000,
     })
 }
 
@@ -341,7 +341,7 @@ fn other_document(document: &[u8]) -> Vec<u8> {
 
 fn declarations(documents: &[&[u8]], text: &str) -> PackageDeclarations {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let packages = fsl_model_intake::package_input(documents.iter().copied()).unwrap();
+    let packages = fsl_model_intake::package_input(documents.iter().copied(), fixture_bounds(), fixture_storage()).unwrap();
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "hyper"),
@@ -356,6 +356,8 @@ fn declarations(documents: &[&[u8]], text: &str) -> PackageDeclarations {
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
@@ -373,6 +375,8 @@ fn declarations(documents: &[&[u8]], text: &str) -> PackageDeclarations {
         built,
         models,
         Vec::new(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the unit assembles");
     // `div` reads truncating integer division.
@@ -641,7 +645,7 @@ impl World {
             temporal_clause,
             temporal_occurrence,
             unassembled,
-            packages: fsl_model_intake::package_input(documents.iter().copied()).unwrap(),
+            packages: fsl_model_intake::package_input(documents.iter().copied(), fixture_bounds(), fixture_storage()).unwrap(),
             snapshots,
             no_snapshots: BTreeMap::new(),
             initial,
@@ -1807,7 +1811,7 @@ mod tp4 {
             else {
                 panic!("the refusal must retain the original proof settlement");
             };
-            assert_eq!(basis, &expected_basis);
+            assert_eq!(basis, expected_basis);
             assert_eq!(*certification, expected_certification);
             assert!(
                 <fsl_replay::TerminalRecord as TerminalRecordCrossCheck>::proved_by_smt_proof(

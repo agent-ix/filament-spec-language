@@ -569,7 +569,7 @@ fn a_package_name_that_is_no_library_name_is_a_fault() {
     .expect("the unit parses")
     .into_value();
     let packages =
-        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("no packages");
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>(), fsl_replay_base::test_support::fixture_bounds(), fsl_replay_base::test_support::fixture_storage()).expect("no packages");
     let models = spine::select(
         &parsed,
         &packages,

@@ -248,7 +248,8 @@ fn fixture() -> Fixture {
     let other_node = composite_node("Other");
     drop(checked);
 
-    let native = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let exec = fixture.exec();
     let acquired = acquire_checked_closure(
         fsl_replay::CompileUnit {
             source,
@@ -260,7 +261,7 @@ fn fixture() -> Fixture {
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
-        &native,
+        &exec,
     )
     .expect("closure acquired");
     let handle = acquired.handle().clone();

@@ -4,11 +4,12 @@
 use std::collections::BTreeMap;
 
 use fsl_replay::{
-    call_site, CallSiteUnit, CanonicalAssignment, DependencyInput, Identifier, QualifiedName,
+    call_site, CallSiteUnit, CanonicalAssignment, DependencyInput, QualifiedName,
     ReplayLimits, ReplayPackage, ReplayRequestWire, ReplaySource, RequestClocks, RequestTargetWire,
     SourceIdentity, StateEnvironment, WitnessValue,
 };
-use fsl_replay_base::test_support::prelude::*;
+use fsl_replay_base::test_support::{fixture_identifier, FixtureContext};
+use fsl_replay_spine::spine::call_site::CallSiteInputs;
 
 const OBSERVATION_IDENTITY: &str = "ix://test/observation/tc-921-replay-accounting-limit";
 
@@ -34,14 +35,18 @@ pub(crate) fn request_with_value(
     let source = SourceIdentity::new("agent-ix", "test:tc-921");
     let name =
         QualifiedName::new(vec![fixture_identifier(function)]).expect("qualified function name");
+    let fixture = FixtureContext::new();
     let site = call_site(
         &fsl_cst::ParserContext::new(),
         source.clone(),
         CallSiteUnit::new("fixture".to_owned(), "unit.native", source_text.as_bytes()),
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &DependencyInput::default(),
-        &RequestClocks::default(),
+        CallSiteInputs {
+            packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+            dependencies: &DependencyInput::default(),
+            clocks: &RequestClocks::default(),
+        },
         &name,
+        &fixture.exec(),
     )
     .expect("the fixture compiles");
     ReplayRequestWire {
@@ -103,11 +108,13 @@ pub(crate) fn settle_plugin_request(
     .expect("fixture model packages admit");
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: u64::MAX,
-            output_bytes: u64::MAX,
+            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
     );
-    let cancel = fsl_replay::Cancel::new();
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
     fsl_replay::settle::plugin_counterexample_record(
         index,
         backend,
@@ -115,8 +122,9 @@ pub(crate) fn settle_plugin_request(
             fsl_replay::decode_replay_request(wire, limits),
             &packages,
             limits,
-            &cancel,
+            &mut ctx,
             &mut output_owner,
+            fixture.storage(),
         ),
     )
 }

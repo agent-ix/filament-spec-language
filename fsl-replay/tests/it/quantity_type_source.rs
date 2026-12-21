@@ -13,7 +13,8 @@ const HEADER: &str =
 const UNITS: &str = "dimension Length;\nunit m : Length = rational(1, 1);\n";
 
 fn admit(body: &str) -> Result<(), AdmittedRefusal> {
-    let native = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let exec = fixture.exec();
     compile_admitted(
         fsl_replay::CompileRequest::new(
             fsl_replay::CompileUnit {
@@ -27,7 +28,7 @@ fn admit(body: &str) -> Result<(), AdmittedRefusal> {
             StageLimits::default(),
             ReplayLimits::default(),
         ),
-        &native,
+        &exec,
     )
     .map(drop)
 }

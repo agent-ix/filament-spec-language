@@ -1080,9 +1080,24 @@ fn integer(value: i64) -> Value {
     Value::Integer(fixture_integer_value(i128::from(value)))
 }
 
+pub(crate) fn box_value(value: Value) -> filament_exact::StorageBox<Value> {
+    let fixture = FixtureContext::new();
+    filament_exact::StorageBox::admitted(value, fixture.bounds(), fixture.storage())
+        .expect("the fixture field value admits")
+}
+
+pub(crate) fn collection_value(declared: &filament_exact::CollectionType, values: Vec<Value>) -> Value {
+    let fixture = FixtureContext::new();
+    filament_exact::form_collection(declared, values, fixture.bounds(), fixture.storage())
+        .completed()
+        .expect("the fixture collection admits")
+}
+
 /// The concrete state with the ring `r` at `head` holding `size` items and
 /// the slots `s0` and `s1` (indices 0 and 1) holding `values`.
 pub fn ring_state(system: &ModelSystem<'_>, head: i64, size: i64, values: [i64; 2]) -> ModelState {
+    let fixture = FixtureContext::new();
+    let ctx = fsl_replay_spine::route::route_ctx(fixture.bounds(), filament_eval::StorageLimits::default());
     let ring = |field: &str| key(RING, &format!("Ring/{field}"));
     let slot = |field: &str| key(RING, &format!("Slot/{field}"));
     let reference = object_reference(system, &key(RING, "Ring"), "r");
@@ -1091,20 +1106,22 @@ pub fn ring_state(system: &ModelSystem<'_>, head: i64, size: i64, values: [i64; 
     if let Some(ValueType::Composite(box_type)) = system
         .fields_of(&key(RING, "Ring"))
         .and_then(|fields| fields.iter().find(|field| field.name == "box"))
-        .map(|field| &field.value_type)
+        .map(|field| field.value_type.as_ref())
     {
         ring_fields.insert(
             ring("box"),
             filament_exact::from_admitted_slots(
                 box_type.clone(),
                 vec![FieldValue::Present(Value::Reference(reference.clone()))].into_boxed_slice(),
-            ),
+                fixture.bounds(),
+                fixture.storage(),
+            ).completed().expect("the Box record admits"),
         );
     }
     if let Some(ValueType::Composite(pair_type)) = system
         .fields_of(&key(RING, "Ring"))
         .and_then(|fields| fields.iter().find(|field| field.name == "pair"))
-        .map(|field| &field.value_type)
+        .map(|field| field.value_type.as_ref())
     {
         ring_fields.insert(
             ring("pair"),
@@ -1115,29 +1132,32 @@ pub fn ring_state(system: &ModelSystem<'_>, head: i64, size: i64, values: [i64; 
                     FieldValue::Present(Value::Boolean(true)),
                 ]
                 .into_boxed_slice(),
-            ),
+                fixture.bounds(),
+                fixture.storage(),
+            ).completed().expect("the Pair tuple admits"),
         );
     }
     if let Some(ValueType::Composite(holder_type)) = system
         .fields_of(&key(RING, "Ring"))
         .and_then(|fields| fields.iter().find(|field| field.name == "holder"))
-        .map(|field| &field.value_type)
+        .map(|field| field.value_type.as_ref())
     {
-        let member = UnionMember::from_admitted(holder_type.clone(), "Has")
+        let member = UnionMember::construct(holder_type.clone(), "Has".to_owned(), fixture.bounds(), fixture.storage())
             .expect("the Holder Has tag is admitted");
         ring_fields.insert(
             ring("holder"),
-            UnionValue::from_admitted(member, vec![Value::Reference(reference.clone())]),
+            UnionValue::construct_admitted(member, vec![Value::Reference(reference.clone())], fixture.bounds(), fixture.storage())
+                .completed().expect("the Holder union admits"),
         );
     }
     if let Some(ValueType::Composite(parcel_type)) = system
         .fields_of(&key(RING, "Ring"))
         .and_then(|fields| fields.iter().find(|field| field.name == "parcel"))
-        .map(|field| &field.value_type)
+        .map(|field| field.value_type.as_ref())
     {
-        let filament_semantic_value::declaration::CompositeShape::Record(fields) = system
-            .composite_shape(parcel_type)
-            .expect("the Parcel declaration is admitted")
+        let Some(filament_semantic_value::declaration::CompositeShape::Record(fields)) = system
+            .composite_shape(parcel_type, &ctx)
+            .expect("the Parcel declaration lookup completes")
         else {
             panic!("Parcel is a record");
         };
@@ -1152,18 +1172,27 @@ pub fn ring_state(system: &ModelSystem<'_>, head: i64, size: i64, values: [i64; 
         let ValueType::Option(owner) = owners.element() else {
             panic!("Parcel.owners contains options");
         };
-        let some = filament_exact::OptionValue::from_admitted(
-            (**owner).clone(),
+        let some = filament_exact::OptionValue::construct_admitted(
+            owner.payload().checked_copy(fixture.bounds(), fixture.storage()).expect("the option type copies"),
             Some(Value::Reference(reference.clone())),
-        );
-        let none = filament_exact::OptionValue::from_admitted((**owner).clone(), None);
-        let values = filament_exact::from_admitted((**owners).clone(), vec![some, none]);
+            fixture.bounds(),
+            fixture.storage(),
+        ).completed().expect("the present owner admits");
+        let none = filament_exact::OptionValue::construct_admitted(
+            owner.payload().checked_copy(fixture.bounds(), fixture.storage()).expect("the option type copies"),
+            None,
+            fixture.bounds(),
+            fixture.storage(),
+        ).completed().expect("the absent owner admits");
+        let values = collection_value(owners, vec![some, none]);
         ring_fields.insert(
             ring("parcel"),
             filament_exact::from_admitted_slots(
                 parcel_type.clone(),
                 vec![FieldValue::Present(values)].into_boxed_slice(),
-            ),
+                fixture.bounds(),
+                fixture.storage(),
+            ).completed().expect("the Parcel record admits"),
         );
     }
     let slots = values
@@ -1175,12 +1204,12 @@ pub fn ring_state(system: &ModelSystem<'_>, head: i64, size: i64, values: [i64; 
                 Arc::new(StateObject {
                     type_identity: key(RING, "Slot"),
                     fields: BTreeMap::from([
-                        (slot("ring"), Value::Reference(reference.clone())),
+                        (slot("ring"), box_value(Value::Reference(reference.clone()))),
                         (
                             slot("index"),
-                            integer(i64::try_from(index).expect("an index")),
+                            box_value(integer(i64::try_from(index).expect("an index"))),
                         ),
-                        (slot("value"), integer(*value)),
+                        (slot("value"), box_value(integer(*value))),
                     ]),
                 }),
             )
@@ -1194,7 +1223,7 @@ pub fn ring_state(system: &ModelSystem<'_>, head: i64, size: i64, values: [i64; 
                     Arc::<str>::from("r"),
                     Arc::new(StateObject {
                         type_identity: key(RING, "Ring"),
-                        fields: ring_fields,
+                        fields: ring_fields.into_iter().map(|(key, value)| (key, box_value(value))).collect(),
                     }),
                 )])),
             ),
@@ -1245,9 +1274,9 @@ pub fn custom_state(
             let declared = system
                 .fields_of(&key(RING, "Ring"))
                 .and_then(|declared| declared.iter().find(|field| field.key == chain_key))
-                .and_then(|field| match &field.value_type {
+                .and_then(|field| match field.value_type.as_ref() {
                     filament_exact::ValueType::Collection(collection) => {
-                        Some((**collection).clone())
+                        Some(collection.as_ref())
                     }
                     _ => None,
                 });
@@ -1257,13 +1286,13 @@ pub fn custom_state(
                     .iter()
                     .map(|(target, type_name)| reference(type_name, target))
                     .collect();
-                fields.insert(chain_key, filament_exact::from_admitted(declared, elements));
+                fields.insert(chain_key, collection_value(declared, elements));
             }
             (
                 Arc::<str>::from(ring.key),
                 Arc::new(StateObject {
                     type_identity: key(RING, ring.type_name),
-                    fields,
+                    fields: fields.into_iter().map(|(key, value)| (key, box_value(value))).collect(),
                 }),
             )
         })
@@ -1280,9 +1309,9 @@ pub fn custom_state(
                 Arc::new(StateObject {
                     type_identity: key(RING, "Slot"),
                     fields: BTreeMap::from([
-                        (key(RING, "Slot/ring"), reference(type_name, ring)),
-                        (key(RING, "Slot/index"), integer(*index)),
-                        (key(RING, "Slot/value"), integer(*value)),
+                        (key(RING, "Slot/ring"), box_value(reference(type_name, ring))),
+                        (key(RING, "Slot/index"), box_value(integer(*index))),
+                        (key(RING, "Slot/value"), box_value(integer(*value))),
                     ]),
                 }),
             )

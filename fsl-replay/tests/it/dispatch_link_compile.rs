@@ -134,7 +134,7 @@ fn unit(
     document: &[u8],
     declarations: &str,
 ) -> (String, fsl_semantics::model::intake::ModelPackageInput) {
-    let packages = fsl_model_intake::package_input([document]).unwrap();
+    let packages = fsl_model_intake::package_input([document], fsl_replay_base::test_support::fixture_bounds(), fsl_replay_base::test_support::fixture_storage()).unwrap();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\

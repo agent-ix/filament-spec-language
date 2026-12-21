@@ -57,7 +57,7 @@ fn emit_with_model_documents(
     let cancel = Cancel::new();
     let identity = SourceIdentity::new("agent-ix", "emit-admit");
     let limits = SpineLimits::default();
-    let packages = fsl_model_intake::package_input(model_documents.iter().copied())
+    let packages = fsl_model_intake::package_input(model_documents.iter().copied(), fsl_replay_base::test_support::fixture_bounds(), fsl_replay_base::test_support::fixture_storage())
         .expect("the supplied model documents admit");
     let parsed = spine::parse(
         &ParseRequest {

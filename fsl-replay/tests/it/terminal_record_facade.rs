@@ -4,6 +4,7 @@
 
 use filament_semantic_value::catalog::{Category, InternalFault};
 use fsl_foundation::BackendId;
+use fsl_replay_base::test_support::FixtureContext;
 use fsl_replay::{
     read_backend_provider_envelope, BackendProviderSource, CallSiteRefusal, DeclineCode,
     EvaluatedValue, InconclusiveCause, InputArmResult, ProofRefusalCause, ReplayRefusal,
@@ -18,9 +19,10 @@ fn facade_caps_byte_read_proof_without_copying_its_source() {
     use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
     use fsl_replay::{Certification, OutcomeItem, ProofBasis};
     let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 100_000,
+        projected_nodes: 100_000,
     });
+    let fixture = FixtureContext::new();
+    let limits = fsl_foundation::identity_text::WireLimits::new(fixture.bounds(), fixture.storage());
     let record = TerminalRecord::proved(RequestIndex::new(23), BackendId::new("core"), 4);
     let capped = record.cap_certification_from_bytes();
     assert_eq!(capped.value().category(), Category::Success);
@@ -38,7 +40,7 @@ fn facade_caps_byte_read_proof_without_copying_its_source() {
     ));
     assert_eq!(capped.request_index(), RequestIndex::new(23));
     assert_eq!(capped.backend().map(BackendId::as_str), Some("core"));
-    let wire = OutcomeItem::wire_from_terminal_using(&capped, &mut owner).unwrap();
+    let wire = OutcomeItem::wire_from_terminal_using(&capped, &mut owner, &limits).unwrap();
     assert_eq!(wire["result"], "proved");
     assert_eq!(wire["certification"], "uncertified");
 }
@@ -299,12 +301,7 @@ fn certificate_rejection_vocabulary_is_constructible_through_the_public_facade()
     use fsl_replay::{CertificateLocus, CertificateRule, QueryPart};
 
     let backend = BackendId::new("certificate-provider");
-    let mut owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 100,
-            output_bytes: 10_000,
-        },
-    );
+    let fixture = FixtureContext::new();
     let values = [
         InconclusiveCause::CertificateRejected {
             rule: CertificateRule::QueryMismatch,
@@ -312,7 +309,8 @@ fn certificate_rejection_vocabulary_is_constructible_through_the_public_facade()
                 CertificateLocus::Query {
                     part: QueryPart::Unrolling,
                 },
-                &mut owner,
+                fixture.bounds(),
+                fixture.storage(),
             )
             .expect("the fixture owner admits the locus"),
         },
@@ -323,7 +321,8 @@ fn certificate_rejection_vocabulary_is_constructible_through_the_public_facade()
                     part: QueryPart::Step { row: None },
                     index: u64::MAX,
                 },
-                &mut owner,
+                fixture.bounds(),
+                fixture.storage(),
             )
             .expect("the fixture owner admits the locus"),
         },
@@ -646,18 +645,19 @@ fn every_plugin_basis_is_trusted() {
         },
     )
     .is_err());
-    for basis in [
-        ProofBasis::Exhaustive,
-        ProofBasis::BoundedComplete { depth: 3 },
-        ProofBasis::Inductive { depth: 2 },
-        ProofBasis::Reduced {
+    let bases: [fn() -> ProofBasis; 4] = [
+        || ProofBasis::Exhaustive,
+        || ProofBasis::BoundedComplete { depth: 3 },
+        || ProofBasis::Inductive { depth: 2 },
+        || ProofBasis::Reduced {
             reductions: Vec::new(),
         },
-    ] {
+    ];
+    for basis in bases {
         let record = TerminalRecord::from_plugin_proof(
             RequestIndex::new(0),
             BackendId::new("acme-prover"),
-            basis.clone(),
+            basis(),
         )
         .unwrap();
         let TerminalValue::Proved {
@@ -668,6 +668,7 @@ fn every_plugin_basis_is_trusted() {
             panic!("the plugin result must remain proved: {:?}", record.value());
         };
         assert_eq!(*certification, fsl_replay::Certification::Trusted);
+        let basis = basis();
         match (actual_basis, &basis) {
             (ProofBasis::Exhaustive, ProofBasis::Exhaustive) => {}
             (

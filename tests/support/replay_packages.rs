@@ -15,17 +15,21 @@ pub(crate) fn replay_with_fixture_packages(
     let packages = package_input_for_wire(&wire);
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-            output_bytes: u64::MAX,
+            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
     );
     let request = fsl_replay_certificate_check::request::decoder::decode(wire, limits);
     let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
     fsl_replay_engine::execute::replay(fsl_replay_engine::execute::ReplayJob::new(
         request,
         &packages,
         limits,
-        fixture.bounds().cancel(),
+        &mut ctx,
         &mut output_owner,
+        fixture.storage(),
     ))
 }
