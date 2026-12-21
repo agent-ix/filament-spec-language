@@ -3,6 +3,8 @@
 
 #[path = "../support/claims.rs"]
 pub mod claims;
+#[path = "../support/route.rs"]
+mod route;
 #[path = "../support/world.rs"]
 mod shared_world;
 
@@ -81,4 +83,3 @@ mod tso_oracle;
 mod tso_support;
 mod ue6_ref;
 mod weak_memory;
-

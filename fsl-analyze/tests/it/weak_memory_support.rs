@@ -56,6 +56,7 @@ use crate::litmus::{
     unit_text_with, Documents, PROTOCOL_PROFILE,
 };
 use crate::model_settle_support::{envelope_at, request};
+use crate::route::TestRoot;
 
 /// The request entry selecting `model` for `parallel`.
 pub(crate) fn select(parallel: &str, model: MemoryModelName) -> MemorySelection {
@@ -176,7 +177,6 @@ impl Case {
         } else {
             let mut finalizer = DiagnosticFinalizer {
                 certificate: &certificate,
-                cancel: &cancel,
                 diagnostics: &diagnostics,
                 output_owner,
             };
@@ -197,8 +197,8 @@ impl Case {
                     ignore_memory_constraints: false,
                 },
                 None,
-                &cancel,
                 &mut finalizer,
+                &mut TestRoot::with_cancel(&cancel).exec(),
             )
             .expect("the actual original checker retains a protocol system for this fixture")
         };
@@ -244,6 +244,7 @@ impl Case {
                     ),
                 )),
                 engines: fsl_analyze::analyze::EngineBounds::default(),
+                value: crate::route::value_limits(),
             },
             fsl_analyze::analyze::ProtocolSettlementInputs {
                 constraint: None,
@@ -407,7 +408,9 @@ impl Case {
     /// The applications selected by the operation contracts of `SB`.
     pub(crate) fn accesses(&self, selection: &[MemorySelection]) -> WeakAccesses {
         let subject = self.subject(selection);
-        let model = ModelSystem::new(subject.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("admits");
+        let root = TestRoot::new();
+        let mut exec = root.exec();
+        let model = ModelSystem::new(subject.model.simulation.clone(), &mut exec).expect("admits");
         let protocol = self.checked.checked().protocol("SB").expect("SB");
         classify_accesses(
             &model,
@@ -416,6 +419,7 @@ impl Case {
             &subject.over,
             &subject.capacities,
             fsl_eval::simulation::protocol::ClassificationMode::Contracted,
+            &mut exec,
         )
         .expect("classifies")
     }
@@ -430,12 +434,15 @@ impl Case {
             panic!("one declared clause");
         };
         let subject = self.subject(selection);
-        let context = SubjectContext::new(&subject.model).expect("the package emits");
+        let context = SubjectContext::new(&subject.model, &TestRoot::new().exec()).expect("the package emits");
         let mut written = ModelRequest::new();
         let index = context
             .author_clause(&mut written, clause)
             .expect("the clause has a record");
-        written.obligation(index).cloned().expect("an obligation")
+        crate::derived_request_support::model_obligation(
+            written.obligation(index).expect("an obligation"),
+            &subject.model,
+        )
     }
 
     /// The concrete protocol system of `SB` under `memory`: state keys keep
@@ -519,7 +526,7 @@ impl Case {
                 limits: ModelCheckLimits::default(),
                 ignore_memory_constraints: false,
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("the protocol subject checks");
         observe(&outcome);
@@ -543,9 +550,9 @@ impl Case {
                     self.temporal_clock_selections.clone(),
                 ),
                 replay: Ok(self.replay_data(false)),
-                cancel: &Cancel::new(),
             },
             output_owner,
+            &mut TestRoot::new().exec(),
         )
         .expect("the fixture native construction succeeds");
         record
@@ -555,7 +562,8 @@ impl Case {
         subject: &ProtocolSubject<'s>,
         memory: M,
     ) -> Result<ProtocolSystem<'s, M>, ProtocolRefusal> {
-        let mut exec = crate::route::TestRoot::new().exec();
+        let root = TestRoot::new();
+        let mut exec = root.exec();
         let model = ModelSystem::new(subject.model.simulation.clone(), &mut exec).expect("admits");
         ProtocolSystem::new(model, subject, memory, &mut exec)
     }
@@ -602,7 +610,7 @@ impl Case {
                 limits: ModelCheckLimits::default(),
                 ignore_memory_constraints: false,
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("the protocol subject checks")
     }
@@ -674,9 +682,9 @@ impl Case {
                     self.temporal_clock_selections.clone(),
                 ),
                 replay: Ok(self.replay_data(false)),
-                cancel,
             },
             output_owner,
+            &mut TestRoot::with_cancel(cancel).exec(),
         )
         .expect("the fixture native construction succeeds")
     }
@@ -712,9 +720,9 @@ impl Case {
                     self.temporal_clock_selections.clone(),
                 ),
                 replay: Ok(self.replay_data(false)),
-                cancel: &Cancel::new(),
             },
             output_owner,
+            &mut TestRoot::new().exec(),
         )
         .expect("the fixture native construction succeeds")
     }
@@ -775,9 +783,9 @@ impl Case {
                 .expect("the protocol item names its package"),
                 clocks: fsl_replay::SettlementClockSelection::Configured(clocks),
                 replay: Ok(self.replay_data(false)),
-                cancel: &Cancel::new(),
             },
             output_owner,
+            &mut TestRoot::new().exec(),
         )
         .expect("the fixture native construction succeeds")
     }
@@ -810,9 +818,9 @@ impl Case {
                     self.temporal_clock_selections.clone(),
                 ),
                 replay: Ok(self.replay_data(true)),
-                cancel: &Cancel::new(),
             },
             output_owner,
+            &mut TestRoot::new().exec(),
         )
         .expect("the fixture native construction succeeds")
     }
@@ -1044,7 +1052,6 @@ pub(crate) fn load_ordered(node: &str, cell: &str, n: u8, ordering: &str) -> Str
 /// bounded main record; it does not bound or supply the independent H frontier.
 struct DiagnosticFinalizer<'borrow, 'subject> {
     certificate: &'borrow fsl_replay::ProtocolCertificateRequest<'subject>,
-    cancel: &'borrow Cancel,
     diagnostics: &'borrow fsl_eval::simulation::protocol::LoadBufferingDiagnostics<'borrow>,
     output_owner: &'borrow mut fsl_foundation::budget::OutputAdmission,
 }
@@ -1070,6 +1077,7 @@ impl fsl_analyze::model_check::ProtocolFinalizer for DiagnosticFinalizer<'_, '_>
                 fsl_replay::outcome::accounting::AccountingError,
             >,
         >,
+        _ctx: &mut EvalContext<'_>,
     ) -> Self::Output {
         match result {
             Err(original) => Err(DiagnosticFinalizerError::Check(original)),
@@ -1090,8 +1098,9 @@ impl fsl_analyze::model_check::ProtocolFinalizer for DiagnosticFinalizer<'_, '_>
                 fsl_replay::outcome::accounting::AccountingError,
             >,
         >,
+        ctx: &mut EvalContext<'_>,
     ) -> Self::Output {
-        let output = self.unprepared(result, accounting);
+        let output = self.unprepared(result, accounting, ctx);
         drop(model);
         output
     }
@@ -1103,6 +1112,7 @@ impl fsl_analyze::model_check::ProtocolFinalizer for DiagnosticFinalizer<'_, '_>
             fsl_analyze::model_check::ModelCheckRefusal,
         >,
         system: ProtocolSystem<'_, M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Self::Output {
         use fsl_replay::{DiagnosticStreamReservation, DiagnosticWhere, RecordedDiagnosticStream};
         let outcome = result.map_err(DiagnosticFinalizerError::Check)?;
@@ -1120,9 +1130,9 @@ impl fsl_analyze::model_check::ProtocolFinalizer for DiagnosticFinalizer<'_, '_>
                         "depth-zero-replay-not-demanded",
                     ),
                 )),
-                cancel: self.cancel,
             },
             self.output_owner,
+            ctx,
         )
         .map_err(DiagnosticFinalizerError::Settlement)?;
         let terminal = fsl_replay::model_terminal(

@@ -19,6 +19,7 @@ use crate::zone_search::{claim_with, violated, Outcome, INFINITE};
 use filament_exact::Value;
 use fsl_eval::simulation::model::{ClauseOutcome, ModelFinding, ModelSimState};
 use fsl_eval::simulation::TransitionSystem;
+use fsl_replay_base::test_support::prelude::FixtureNumberExt;
 use std::ops::Deref;
 
 /// How far the fixture goes past the initial state `R`, where only `t3` is
@@ -135,7 +136,7 @@ fn receiver_of_t3(state: &ModelSimState) -> (i64, bool) {
             package: PACKAGE.to_owned(),
             node: ident(&format!("Call/{name}")),
         };
-        object.fields.get(&key).cloned()
+        object.fields.get(&key).map(AsRef::as_ref)
     };
     let Some(Value::Integer(phase)) = field("phase") else {
         panic!("t3.phase is not an integer");
@@ -143,7 +144,10 @@ fn receiver_of_t3(state: &ModelSimState) -> (i64, bool) {
     let Some(Value::Boolean(inflight)) = field("inflight") else {
         panic!("t3.inflight is not a Boolean");
     };
-    (phase.to_string().parse().expect("a small phase"), inflight)
+    (
+        phase.fixture_to_string().parse().expect("a small phase"),
+        *inflight,
+    )
 }
 
 fn orbits_world(shape: Shape, atom: &str, keys: &[&str], armed: &[&str]) -> World {

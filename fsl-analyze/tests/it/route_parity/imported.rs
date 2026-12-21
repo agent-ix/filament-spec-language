@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-3310. Observe the deciding member inside each real evaluation.
 
-use filament_exact::{Integer, ObjectReference, Value};
+use filament_exact::{ObjectReference, StorageBox, Value};
 use filament_semantic_value::location::OperationClauseKind;
 use fsl_eval::simulation::model::{
     operation_clause_probe::{observe, Failure},
     AbstractApplication, Judgement, ModelSystem, PackageModelInput, Rejection,
 };
 use fsl_eval::simulation::TransitionSystem;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_integer_value, fixture_storage};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use serde_json::{json, Value as Json};
 
@@ -83,6 +84,7 @@ pub(super) fn check(pre: &[&str], post: &[&str], expected: Expected) {
             package,
             &documents.packages,
             ModelNormalizationLimits::default(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("package admits the imported contract model");
         let mut request = subject.simulation.clone();
@@ -121,7 +123,8 @@ fn check_system(
     receiver: &ObjectReference,
     expected: Expected,
 ) {
-    let mut exec = crate::route::TestRoot::new().exec();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let initial = system
         .try_initial(&mut exec)
         .expect("initial domain");
@@ -150,7 +153,8 @@ fn check_system(
         .fields
         .insert(
             counter::key("Counter/value"),
-            Value::Integer(Integer::one()),
+            StorageBox::admitted(Value::Integer(fixture_integer_value(1)), fixture_bounds(), fixture_storage())
+                .expect("the fixture post value fits"),
         );
     let application = AbstractApplication {
         pre: start.state(),

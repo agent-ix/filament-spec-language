@@ -68,7 +68,7 @@ fn one_store_per_thread_replays_at_the_exact_tso_buffer_bound() {
     );
     for bound in [None, Some(1), Some(2)] {
         assert_refutation(
-            replay_bounded(&case, &selection, witness.clone(), bound, None)
+            replay_bounded(&case, &selection, witness.fixture_copy(), bound, None)
                 .unwrap_or_else(|error| panic!("buffer {bound:?}: {error:?}")),
         );
     }
@@ -82,7 +82,7 @@ fn ra_replay_counts_the_initial_message_against_its_bound() {
     let witness = returned(&case, &selection);
     for bound in [None, Some(2)] {
         assert_refutation(
-            replay_bounded(&case, &selection, witness.clone(), None, bound)
+            replay_bounded(&case, &selection, witness.fixture_copy(), None, bound)
                 .unwrap_or_else(|error| panic!("messages {bound:?}: {error:?}")),
         );
     }
@@ -110,7 +110,7 @@ fn every_weak_step_requires_its_own_carried_memory_component() {
             .transition
             .memory_component()
             .is_some());
-        let mut missing = witness.clone();
+        let mut missing = witness.fixture_copy();
         missing.prefix[index].transition = missing.prefix[index]
             .transition
             .clone()

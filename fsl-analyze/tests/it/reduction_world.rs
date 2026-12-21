@@ -310,7 +310,7 @@ impl World {
             "{declared}"
         );
         let mut world = Self {
-            package: CheckedPackage::link(graph),
+            package: std::sync::Arc::new(CheckedPackage::link(graph)),
             documents: ModelDocuments {
                 document,
                 packages,
@@ -906,6 +906,7 @@ pub(crate) fn value(state: &ModelSimState, object: &str) -> i64 {
     match state.state().populations[&counters()][object]
         .fields
         .get(&key("Counter/v"))
+        .map(AsRef::as_ref)
     {
         Some(Value::Integer(value)) => value.fixture_to_string().parse().expect("a small value"),
         other => panic!("{object}.v is not an integer: {other:?}"),

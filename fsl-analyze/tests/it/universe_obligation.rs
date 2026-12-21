@@ -12,12 +12,13 @@
 
 use crate::counter::CounterStarts as _;
 use filament_semantic_value::bound::DomainKey;
-use fsl_analyze::model_check::{RequestRefusal, SubjectContext};
+use fsl_analyze::model_check::RequestRefusal;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{node_occurrence, SubjectIdentity, TerminalRecord};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, FixtureCheckedCopy};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::model_request::ModelRequest;
 use fsl_route::request::ExtentClassification;
@@ -43,16 +44,8 @@ fn over<'a>(fixture: &'a Fixture, keys: &[&str]) -> ModelSubject<'a> {
     )
 }
 
-fn author(
-    request: &mut ModelRequest<SubjectIdentity>,
-    subject: &ModelSubject<'_>,
-    clause: &filament_checked::model::temporal::CheckedTemporalClauseNode,
-) -> Result<fsl_foundation::RequestIndex, RequestRefusal> {
-    SubjectContext::new(subject)?.author_clause(request, clause)
-}
-
 fn identity(subject: &ModelSubject<'_>) -> SubjectIdentity {
-    SubjectIdentity::of(subject)
+    SubjectIdentity::of(subject, fixture_bounds(), fixture_storage()).expect("bounded subject identity")
 }
 
 /// `ReachesTwo` under `fair weak each` over universe `{a, b}` and over `{a,
@@ -72,21 +65,24 @@ fn two_universes_are_two_obligations_and_each_result_joins_its_own_index() {
         over(&fixture, &["a", "b", "c"]),
     );
 
+    let again = over(&fixture, &["a", "b"]);
+    let two_context = crate::derived_request_support::subject_context(&two);
+    let three_context = crate::derived_request_support::subject_context(&three);
+    let again_context = crate::derived_request_support::subject_context(&again);
     let mut request = ModelRequest::new();
-    let at_two = author(&mut request, &two, clause).expect("the clause has a record");
-    let at_three = author(&mut request, &three, clause).expect("the clause has a record");
+    let at_two = two_context.author_clause(&mut request, clause).expect("the clause has a record");
+    let at_three = three_context.author_clause(&mut request, clause).expect("the clause has a record");
     assert_eq!([at_two.get(), at_three.get()], [0, 1]);
     // Writing the same obligation again is the same item.
-    let again = over(&fixture, &["a", "b"]);
     assert_eq!(
-        author(&mut request, &again, clause).expect("the clause has a record"),
+        again_context.author_clause(&mut request, clause).expect("the clause has a record"),
         at_two
     );
     assert_eq!(request.items().len(), 2);
 
     let occurrence = node_occurrence(clause);
     let obligation = |subject: &ModelSubject<'_>| ItemObligation {
-        subject: SubjectIdentity::of(subject),
+        subject: identity(subject),
         kind: ObligationKind::Authored(occurrence.clone()),
         reductions: fsl_route::reductions::ObligationReductions::default(),
     };
@@ -114,14 +110,26 @@ fn two_universes_are_two_obligations_and_each_result_joins_its_own_index() {
     ));
     assert!(first.domains().is_empty() && second.domains().is_empty());
 
-    for (index, subject, other) in [(at_two, &two, &three), (at_three, &three, &two)] {
+    for (index, subject, other, context) in [
+        (at_two, &two, &three, &again_context),
+        (at_three, &three, &two, &three_context),
+    ] {
         let proved = TerminalRecord::proved(index, BackendId::new("fsl-en-1"), 1);
         let joined = request
             .obligation(proved.request_index())
             .expect("the result's index is an item of the request");
-        assert_eq!(joined, &obligation(subject));
-        assert_ne!(joined, &obligation(other));
-        assert_eq!(request.index_of(&obligation(subject)), Some(index));
+        let expected = obligation(subject);
+        let other = obligation(other);
+        assert_eq!(joined.subject, &expected.subject);
+        assert_eq!(joined.kind, expected.kind);
+        assert_eq!(joined.reductions, expected.reductions);
+        assert_ne!(joined.subject, &other.subject);
+        let borrowed = ItemObligation {
+            subject: context.identity(),
+            kind: expected.kind,
+            reductions: expected.reductions,
+        };
+        assert_eq!(request.index_of(&borrowed), Some(index));
     }
     assert_eq!(request.obligation(RequestIndex::new(2)), None);
 }
@@ -179,8 +187,10 @@ fn a_proof_bound_or_an_initial_state_changes_the_identity_and_a_foreign_clause_i
     let [foreign] = other.package.checked().temporal_clauses() else {
         panic!("one declared clause");
     };
+    let subject = over(&fixture, &["a"]);
+    let context = crate::derived_request_support::subject_context(&subject);
     let mut request = ModelRequest::new();
-    let refusal = author(&mut request, &over(&fixture, &["a"]), foreign)
+    let refusal = context.author_clause(&mut request, foreign)
         .expect_err("the clause is not a claim site of the subject's package");
     assert_eq!(
         refusal,
@@ -227,42 +237,43 @@ fn the_identity_keeps_universe_order_and_no_other_listing_order() {
     let bounds: Vec<ProofBound> = (1..=8).map(|node| bound(node, u64::from(node))).collect();
     let mut forward = over(&fixture, &["a", "b", "c"]);
     forward.simulation.initial = vec![first.clone(), second.clone()];
-    forward.proof_bounds = bounds.clone();
+    forward.proof_bounds = bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect();
     let mut reverse = over(&fixture, &["a", "b", "c"]);
     reverse.simulation.initial = vec![second, first];
-    reverse.proof_bounds = bounds.iter().rev().cloned().collect();
+    reverse.proof_bounds = bounds.iter().rev().map(FixtureCheckedCopy::fixture_copy).collect();
 
     // The item the request path writes holds the facade's identity.
-    let identity = SubjectIdentity::of(&forward);
+    let expected_identity = identity(&forward);
+    let context = crate::derived_request_support::subject_context(&forward);
     let mut request = ModelRequest::new();
-    let index = author(&mut request, &forward, clause).expect("the clause has a record");
+    let index = context.author_clause(&mut request, clause).expect("the clause has a record");
     let item = request
         .obligation(index)
         .expect("the item is in the request");
-    assert_eq!(item.subject, identity);
+    assert_eq!(item.subject, &expected_identity);
 
     // Every rebuild of the reversed subject, and of each rotation of the
     // bounds, is equal with an equal hash: no listing order or per-set hash
     // seed shows through.
     for rotation in 0..bounds.len() {
-        let mut rotated = bounds.clone();
+        let mut rotated: Vec<_> = bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect();
         rotated.rotate_left(rotation);
-        for list in [rotated.clone(), rotated.into_iter().rev().collect()] {
+        for list in [rotated.iter().map(FixtureCheckedCopy::fixture_copy).collect(), rotated.into_iter().rev().collect()] {
             reverse.proof_bounds = list;
-            let rebuilt = SubjectIdentity::of(&reverse);
-            assert_eq!(rebuilt, identity);
-            assert_eq!(hash_of(&rebuilt), hash_of(&identity));
+            let rebuilt = identity(&reverse);
+            assert_eq!(rebuilt, expected_identity);
+            assert_eq!(hash_of(&rebuilt), hash_of(&expected_identity));
         }
     }
 
     // The universe's order is part of the identity.
     let mut reordered = over(&fixture, &["c", "b", "a"]);
     reordered.simulation.initial = forward.simulation.initial.clone();
-    reordered.proof_bounds = bounds.clone();
-    assert_ne!(SubjectIdentity::of(&reordered), identity);
+    reordered.proof_bounds = bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect();
+    assert_ne!(identity(&reordered), expected_identity);
 
     // The order-independence is not an identity that ignores its members.
     let mut other = over(&fixture, &["a", "b", "c"]);
-    other.proof_bounds = bounds.iter().skip(1).cloned().collect();
-    assert_ne!(SubjectIdentity::of(&other), identity);
+    other.proof_bounds = bounds.iter().skip(1).map(FixtureCheckedCopy::fixture_copy).collect();
+    assert_ne!(identity(&other), expected_identity);
 }

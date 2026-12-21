@@ -678,7 +678,7 @@ fn colliding_alias_world(selected_first: bool) -> crate::timed_world::World {
         &fsl_eval::value::S6aRewardEvaluator,
     )
     .expect("the task unit and its sibling check together");
-    world.package = fsl_package::CheckedPackage::link(graph);
+    world.package = std::sync::Arc::new(fsl_package::CheckedPackage::link(graph));
     world
 }
 

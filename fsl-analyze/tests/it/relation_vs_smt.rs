@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! QSL-2238: shared concrete tuples agree between EN-1 and FR-315's SMT form.
 
-use filament_exact::{ObjectId, ObjectReference, Value};
+use filament_exact::Value;
 use fsl_analyze::model_check::{
     check_model_relation, ModelRelationCheckRequest, ModelRelationOutcome,
 };
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, PopulationUniverse};
 use fsl_replay::ModelCheckLimits;
-use fsl_replay_base::test_support::fixture_integer_value;
+use fsl_replay_base::test_support::{fixture_integer_value, fixture_object_reference};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::trace;
@@ -25,7 +25,10 @@ fn explicit_relation_refutation_matches_the_smt_query_for_its_tuple() {
     let (package, (relation, _), document) =
         relation_claims::package_and_relation(Vault::Secure, declaration);
     let documents = [document.as_slice()];
-    let packages = fsl_model_intake::package_input(documents).expect("the package input admits");
+    let root = crate::route::TestRoot::with_limits(UNLIMITED, &filament_exact::Cancel::new());
+    let mut ctx = root.exec();
+    let packages = fsl_model_intake::package_input(documents, ctx.bounds(), ctx.builder())
+        .expect("the package input admits");
     let mut snapshots = DocumentProvision::default();
     let initial = vec![
         hyper_world::snapshot(&mut snapshots, "zero", &[("v", (0, 0))], None, None),
@@ -65,9 +68,8 @@ fn explicit_relation_refutation_matches_the_smt_query_for_its_tuple() {
             }],
             limits: ModelCheckLimits::default(),
             max_depth: None,
-            value: UNLIMITED,
         },
-        &filament_exact::Cancel::new(),
+        &mut ctx,
     )
     .expect("the explicit relation is admitted");
     let ModelRelationOutcome::Refuted { counterexample, .. } = outcome else {
@@ -79,10 +81,10 @@ fn explicit_relation_refutation_matches_the_smt_query_for_its_tuple() {
     let filament_exact::ValueType::Reference(receiver_type) = receiver_type else {
         panic!("the relation's receiver parameter is a reference");
     };
-    let receiver = ObjectReference::new(
+    let receiver = fixture_object_reference(
         crate::fixture_ids::universe_id("relation-smt"),
         receiver_type.clone(),
-        ObjectId::new("v").expect("nonempty object identity"),
+        "v",
     );
     for (trace, execution) in counterexample.traces.iter().zip(relation.executions()) {
         let variable = execution.alias();
@@ -99,11 +101,13 @@ fn explicit_relation_refutation_matches_the_smt_query_for_its_tuple() {
             .parse::<i64>()
             .expect("fixture integer fits i64");
         let argument = Value::Integer(fixture_integer_value(i128::from(integer)));
-        assert!(argument_type.admits(&argument));
+        assert!(argument_type
+            .admits(&argument, ctx.bounds(), ctx.builder())
+            .expect("the fixture argument fits"));
         arguments.push(argument);
         assert!(trace.variable == *variable);
     }
-    let query = fsl_eval::smt::encode_relation_tuple(&relation, &subject, &arguments)
+    let query = fsl_eval::smt::encode_relation_tuple(&relation, &subject, &arguments, &mut ctx)
         .expect("the relation tuple is in the FR-315 encoding fragment");
     let query = String::from_utf8(query).expect("the SMT query is UTF-8");
     assert!(

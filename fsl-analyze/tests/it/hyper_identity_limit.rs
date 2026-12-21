@@ -26,17 +26,18 @@ fn a_product_key_keeps_the_callers_nondefault_identity_limit() {
         &declaration,
     );
     let subject = world.subject();
-    let system = ModelSystem::new(subject.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("subject");
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let system = ModelSystem::new(subject.simulation.clone(), &mut exec).expect("subject");
     let systems = vec![&system; world.extra.clause.quantifiers().len()];
     let letters = CheckedHyperLetters::new(
         &world.package,
         &world.extra.evaluator_clause,
         systems.clone(),
+        &exec,
     )
     .expect("letters");
     let matcher = CheckedStepMatch::new(&world.package, &world.extra.evaluator_clause);
-    let root = crate::route::TestRoot::new();
-    let mut exec = root.exec();
     let instance = instance();
     let limits = ModelCheckLimits::default();
     let mut product = ProjectedProduct::new(ProjectedInputs {
@@ -48,21 +49,21 @@ fn a_product_key_keeps_the_callers_nondefault_identity_limit() {
         letters: &letters,
         matcher: Some(&matcher),
         max_automaton_states: limits.max_automaton_states,
-        ctx: &mut exec,
-    })
+    }, &exec)
     .expect("projected product");
-    product.start().expect("initial letters");
+    product.start(&mut exec).expect("initial letters");
     let explored = retain(
         &product,
         limits.limits,
         IdentityLimits::default(),
         None,
         || false,
+        &mut exec,
     )
     .expect("retained product");
     let state = explored
         .graph
-        .state_at(&product, ProductStateId::from_index(0))
+        .state_at(&product, ProductStateId::from_index(0), &exec)
         .expect("the retained product path replays");
     let key = product.key(&state);
 

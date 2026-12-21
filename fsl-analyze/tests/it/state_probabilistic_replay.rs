@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Direct infinite-trace state-event witnesses use independent native replay.
 use crate::route::TestRoot;
+use crate::statistical_witness_support::{copy_step, copy_witness_with_system};
 use crate::prob_world::{self, Operation, World};
 use filament_exact::{Cancel, Rational};
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
@@ -10,42 +11,13 @@ use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
     ExactProbLimits, ModelCheckLimits, ProbabilisticCounterexample, ProbabilityWitnessError,
-    ProbabilityWitnessPath, ProbabilityWitnessReplay, ProbabilityWitnessStep, TerminalValue,
+    ProbabilityWitnessPath, ProbabilityWitnessReplay, TerminalValue,
 };
 use fsl_replay_base::test_support::{fixture_integer_value, fixture_rational, FixtureCheckedCopy, FixtureContext};
 use ix_trace_rs::trace;
 
 fn ratio(a: i64, b: i64) -> Rational {
     fixture_rational(a, b)
-}
-
-pub(crate) fn copy_step(
-    system: &ModelSystem<'_>,
-    step: &ProbabilityWitnessStep,
-    fixture: &FixtureContext,
-) -> ProbabilityWitnessStep {
-    let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
-    let bounds = fixture.bounds();
-    let storage = fixture.storage();
-    ProbabilityWitnessStep {
-        choice: step.choice.clone(),
-        action: step.action.as_ref().map(|action| {
-            system.clone_scheduled_identity_within(action, identity, bounds, storage)
-                .expect("the scheduled identity copies within fixture limits")
-        }),
-        transition: step.transition.as_ref().map(|transition| {
-            system.clone_transition_within(transition, identity, bounds, storage)
-                .expect("the transition copies within fixture limits")
-        }),
-        draw: step.draw.as_ref().map(|draw| {
-            draw.iter().map(|value| value.checked_copy(bounds, storage)
-                .expect("the drawn value copies within fixture limits")).collect()
-        }),
-        post: system.clone_state_within(&step.post, identity, bounds, storage).unwrap(),
-        post_key: step.post_key.clone(),
-        resolved: step.resolved.clone(),
-        elapsed: step.elapsed.fixture_copy(),
-    }
 }
 
 /// Copy evidence for independent mutations through the model's bounded copy operations.
@@ -58,43 +30,6 @@ pub(crate) fn copy_witness(
     copy_witness_with_system(&system, witness)
 }
 
-/// Copy evidence using an already admitted model subject.
-pub(crate) fn copy_witness_with_system(
-    system: &ModelSystem<'_>,
-    witness: &ProbabilisticCounterexample,
-) -> ProbabilisticCounterexample {
-    use fsl_replay::ProbabilisticSchedulerChoice;
-    let fixture = FixtureContext::new();
-    let bounds = fixture.bounds();
-    let storage = fixture.storage();
-    let copy_reference = |reference: &filament_exact::ObjectReference| {
-        reference.checked_copy(bounds, storage).expect("the reference copies within fixture limits")
-    };
-    ProbabilisticCounterexample {
-        item: witness.item.clone(),
-        binding: witness.binding.as_ref().map(copy_reference),
-        instance: witness.instance.as_ref().map(copy_reference),
-        initial: system.clone_state_within(&witness.initial, Default::default(), bounds, storage).unwrap(),
-        initial_key: witness.initial_key.clone(),
-        scheduler: witness.scheduler.iter().map(|(state, choice)| {
-            let choice = match choice {
-                ProbabilisticSchedulerChoice::Deterministic(action) => {
-                    ProbabilisticSchedulerChoice::Deterministic(action.clone())
-                }
-                ProbabilisticSchedulerChoice::Randomized(distribution) => {
-                    ProbabilisticSchedulerChoice::Randomized(distribution.iter().map(
-                        |(action, weight)| (action.clone(), weight.fixture_copy()),
-                    ).collect())
-                }
-            };
-            (state.clone(), choice)
-        }).collect(),
-        paths: witness.paths.iter().map(|path| ProbabilityWitnessPath {
-            steps: path.steps.iter().map(|step| copy_step(system, step, &fixture)).collect(),
-        }).collect(),
-        subsystem: witness.subsystem.clone(),
-    }
-}
 fn model(event: &str, scheduler: &str, operator: &str, threshold: &str) -> prob_world::Model {
     let claims = format!("probabilistic Claim using inf on M over (m: M::Msg) under {scheduler} on origin {{ probability {operator} {threshold} [ {event} ] }}");
     let mut model = prob_world::link(&claims);

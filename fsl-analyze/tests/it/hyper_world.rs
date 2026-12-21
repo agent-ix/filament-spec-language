@@ -432,6 +432,7 @@ fn field_of(state: &ModelSimState, vault: &str, field: &str) -> i64 {
     match state.state().populations[&key("vaults")][vault]
         .fields
         .get(&key(&format!("Vault/{field}")))
+        .map(|value| &**value)
     {
         Some(Value::Integer(value)) => value.fixture_to_string().parse().expect("a small value"),
         other => panic!("{field} is not an integer: {other:?}"),
@@ -820,7 +821,7 @@ impl World {
             })
             .collect();
         Self {
-            package,
+            package: std::sync::Arc::new(package),
             documents: ModelDocuments {
                 document: documents[0].to_vec(),
                 packages: {

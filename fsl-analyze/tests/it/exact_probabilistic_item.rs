@@ -1013,7 +1013,7 @@ fn copy_undefined_with_system(
     let context = FixtureContext::new();
     let site = &witness.evaluation.site;
     fsl_replay::ProbabilityUndefinedWitness {
-        path: crate::state_probabilistic_replay::copy_witness_with_system(system, &witness.path),
+        path: crate::statistical_witness_support::copy_witness_with_system(system, &witness.path),
         evaluation: fsl_replay::UndefinedEvaluation {
             site: fsl_replay::UndefinedSite {
                 position: site.position,
@@ -1233,7 +1233,7 @@ fn undefined_replay_distinguishes_workload_repeated_keys_and_scheduler_choices()
     assert_eq!(token.mass().expect("replayed path-set mass"), &ratio(1, 4));
     let mut repeated = workload;
     repeated.path.item = every.path.item.clone();
-    repeated.path.scheduler = crate::state_probabilistic_replay::copy_witness_with_system(&system, &every.path).scheduler;
+    repeated.path.scheduler = crate::statistical_witness_support::copy_witness_with_system(&system, &every.path).scheduler;
     assert!(matches!(
         replay(&repeated),
         Ok(ProbabilityWitnessReplay::Parity)
