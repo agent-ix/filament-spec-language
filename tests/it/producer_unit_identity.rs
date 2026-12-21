@@ -75,6 +75,7 @@ fn compile_with_limits(
 fn graph(compiled: &EmittedUnit<AdmittedContext>) -> UnitGraph {
     let context = compiled.context();
     let table = context.unit_table();
+    let fixture = FixtureContext::new();
     let mut dimensions = BTreeMap::new();
     let mut units = BTreeMap::new();
     for dimension in context.dimensions() {
@@ -123,13 +124,19 @@ fn graph(compiled: &EmittedUnit<AdmittedContext>) -> UnitGraph {
                 dimension.clone(),
                 target.clone(),
                 scale.fixture_copy(),
-                offset.as_ref().map(FixtureCheckedCopy::fixture_copy),
+                offset.fixture_copy(),
                 nominal.declaration.clone(),
             )
             .expect("the producer checked the unit"),
         );
     }
-    UnitGraph::from_checked_nodes(&dimensions, &units).expect("the producer's complete topology")
+    UnitGraph::from_checked_nodes(
+        &dimensions,
+        &units,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the producer's complete topology")
 }
 
 fn one() -> Rational {
@@ -170,7 +177,10 @@ fn admitted_declared_root_and_its_one_term_compound_keep_distinct_arms() {
     assert_ne!(declared.unit(), compound.unit());
     assert!(declared.unit() < compound.unit());
     let mut scope = UnitScope::new(context.unit_table());
-    scope.form(formed);
+    let fixture = FixtureContext::new();
+    scope
+        .form(formed, fixture.bounds(), fixture.storage())
+        .expect("the formed unit stays within fixture bounds");
     let resolved = scope.resolve(&compound).expect("the compound arm resolves");
     assert!(matches!(resolved.unit(), QuantityUnit::Compound(_)));
     assert_eq!(compound.magnitude(), declared.magnitude());
@@ -178,6 +188,7 @@ fn admitted_declared_root_and_its_one_term_compound_keep_distinct_arms() {
 
 fn conversion_handoff(compiled: &EmittedUnit<AdmittedContext>, oversized: bool) {
     let context = compiled.context();
+    let fixture = FixtureContext::new();
     let graph = graph(compiled);
     let mut roots: Vec<_> = context
         .units()
@@ -208,19 +219,29 @@ fn conversion_handoff(compiled: &EmittedUnit<AdmittedContext>, oversized: bool) 
         .collect();
     let target = QuantityUnit::Compound(
         graph
-            .compound_unit(&terms)
+            .compound_unit(&terms, fixture.bounds(), fixture.storage())
             .expect("the admitted roots form a target"),
     );
     assert!(
         target.dimension().is_dimensionless(),
         "opposite exponents cancel the common base map"
     );
-    let source_unit =
-        QuantityUnit::Compound(graph.compound_unit(&[]).expect("dimensionless source"));
-    let source_id = source_unit.id().expect("the empty compound identity fits");
+    let source_unit = QuantityUnit::Compound(
+        graph
+            .compound_unit(&[], fixture.bounds(), fixture.storage())
+            .expect("dimensionless source"),
+    );
+    let source_id = source_unit
+        .id(
+            filament_canonical::Limits::new(u64::MAX),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the source identity stays within fixture bounds")
+        .expect("the empty compound identity fits");
     let mut table = context.unit_table().clone();
     table
-        .insert(source_unit)
+        .insert(source_unit, fixture.bounds(), fixture.storage())
         .expect("dimensionless source retained");
     let source = Quantity::new(one(), source_id);
     let mut scope = UnitScope::new(&table);
@@ -236,7 +257,9 @@ fn conversion_handoff(compiled: &EmittedUnit<AdmittedContext>, oversized: bool) 
     .expect("normalized dimensions agree") else {
         panic!("the exact conversion completes before handoff")
     };
-    let result = converted.identified_quantity();
+    let result = converted
+        .identified_quantity(fixture.bounds(), fixture.storage())
+        .expect("the identified quantity stays within fixture bounds");
     if oversized {
         let Err(HandoffRefusal::Identity(IdentityRefusal::InputBytes { bound, required })) = result
         else {
@@ -253,7 +276,12 @@ fn conversion_handoff(compiled: &EmittedUnit<AdmittedContext>, oversized: bool) 
         let (quantity, identified) = result.expect("small authentic target has an identity");
         assert_eq!(quantity.magnitude(), &one());
         assert_eq!(quantity.unit(), &identified.id());
-        assert_eq!(scope.form(identified), *quantity.unit());
+        assert_eq!(
+            scope
+                .form(identified, fixture.bounds(), fixture.storage())
+                .expect("the identified unit stays within fixture bounds"),
+            *quantity.unit()
+        );
         assert_eq!(
             scope
                 .resolve(&quantity)
@@ -290,11 +318,15 @@ fn small_admitted_root_family_completes_exact_handoff() {
         .map(|unit| unit.node().clone())
         .collect();
     let exponent = fixture_integer_value(1);
+    let fixture = FixtureContext::new();
     let Err(IdentityRefusal::InputBytes { bound, required }) =
         filament_semantic_value::unit::compound_unit_id(
             roots.iter().map(|root| (root, &exponent)),
             filament_canonical::Limits::new(64),
+            fixture.bounds(),
+            fixture.storage(),
         )
+        .expect("compound unit identity stays within fixture bounds")
     else {
         panic!("the native owner counter must refuse this source-backed term encoding")
     };

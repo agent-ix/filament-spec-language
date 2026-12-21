@@ -4844,7 +4844,7 @@ impl<'a> Typer<'a> {
         }
         let rational = self.exec.rational_bounds();
         let (bounds, storage) = (&rational, self.storage());
-        let stopped = |stop| self.stopped(location, &stop);
+        let stopped = |stop| self.exec.rational_stop_refusal(location, &stop);
         let numerator = numerator.to_integer(bounds, storage).map_err(stopped)?;
         let denominator = denominator.to_integer(bounds, storage).map_err(stopped)?;
         let value =
@@ -4861,7 +4861,7 @@ impl<'a> Typer<'a> {
             ValueType::Rational(
                 domain
                     .checked_copy(self.bounds(), storage)
-                    .map_err(stopped)?,
+                    .map_err(|stop| self.stopped(location, &stop))?,
             ),
             location,
         ))

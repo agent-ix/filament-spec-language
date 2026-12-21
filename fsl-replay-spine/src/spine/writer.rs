@@ -21,6 +21,8 @@ pub(super) mod private {
             origin: &filament_exact::Origin,
         ) -> Option<filament_contract_model::CheckedOccurrence>;
 
+        fn source_use_owner(&self) -> fsl_package_base::SourceUseOwnerIdentity;
+
         fn begin_for_e4(
             _limits: fsl_package_base::EmitLimits,
             _cancel: &filament_exact::Cancel,
@@ -197,6 +199,10 @@ impl private::WriterBinding for fsl_package::UseEmissionBudget {
         origin: &filament_exact::Origin,
     ) -> Option<filament_contract_model::CheckedOccurrence> {
         fsl_package::checked_occurrence(origin)
+    }
+
+    fn source_use_owner(&self) -> fsl_package_base::SourceUseOwnerIdentity {
+        self.owner_identity()
     }
 
     fn protocols_for_e4<'a>(

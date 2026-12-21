@@ -2629,7 +2629,7 @@ pub fn materialize_recording_document_with_ordinary_items(
     resources: ReferenceResources<'_>,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     ordinary_item: &dyn Fn(usize) -> bool,
-) -> Result<Value, RecordingJsonBuildError> {
+) -> Result<(Value, Option<filament_exact::StorageLease>), RecordingJsonBuildError> {
     let held = RefCell::new(None);
     let admission = Admission::new(
         resources.bounds,
@@ -2648,7 +2648,8 @@ pub fn materialize_recording_document_with_ordinary_items(
     if let Some(error) = admission.failure.into_inner() {
         return Err(RecordingJsonBuildError::Key(error));
     }
-    result
+    let value = result?;
+    Ok((value, held.into_inner()))
 }
 
 #[cfg(feature = "test-support")]

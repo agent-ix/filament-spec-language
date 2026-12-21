@@ -10,8 +10,8 @@ use fsl_replay::{
     compile_package, Code, DependencyInput, ReplayLimits, ReplayRefusal, SourceIdentity,
     StageLimits, SuppliedLibrary,
 };
-use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
-use fsl_replay_spine::route::{route_exec, test_bounds};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, FixtureContext};
+use fsl_replay_spine::route::{route_exec, test_bounds, test_limits};
 use ix_trace_rs::trace;
 
 /// `compile_package` over a route that is never cancelled.
@@ -99,6 +99,86 @@ fn compile(text: &str, stages: StageLimits) -> Result<fsl_replay::EmittedUnit, R
         stages,
         ReplayLimits::default(),
     ))
+}
+
+#[trace("FSpec-FR-322-AC-666")]
+#[test]
+fn a_foreign_prepared_source_owner_cannot_resume_a_spine_check() {
+    let fixture = FixtureContext::new().with_limits(test_limits());
+    let bounds = fixture.bounds();
+    let storage = fixture.storage();
+    let limits = SpineLimits::default();
+    let source = identity();
+    let text = format!("{HEADER}{LIST}");
+    let parsed = spine::parse(
+        &ParseRequest {
+            source: &source,
+            path: "unit.native",
+            bytes: text.as_bytes(),
+        },
+        limits.source,
+        bounds.cancel(),
+    )
+    .expect("the source parses")
+    .into_value();
+    let models = spine::select(&parsed, &Default::default(), limits.model, bounds, storage)
+        .expect("the source models select")
+        .into_value();
+    let checked = spine::check(
+        &parsed,
+        spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            bounds,
+            storage,
+        ),
+    )
+    .expect("the original source checks under the caller's bounds")
+    .into_value();
+    fsl_package::original_source_operation(checked.package())
+        .expect("the original prepared operation is retained");
+
+    // An independent check of the same bytes under the same resources still
+    // owns a different preparation.
+    let foreign = fsl_cst::parse_with_cancel(
+        &fsl_cst::ParserContext::new(),
+        source,
+        "unit.native",
+        text.as_bytes(),
+        limits.source,
+        bounds.cancel(),
+    )
+    .expect("the second source parses");
+    let declarations = fsl_semantics::check::PackageDeclarations::assemble(
+        foreign.source().reference().clone(),
+        "fixture".to_owned(),
+        fsl_forms::build_unit(&foreign).expect("the second unit forms"),
+        Vec::new(),
+        Vec::new(),
+        bounds,
+        storage,
+    )
+    .expect("the second unit assembles");
+    let mut owner =
+        fsl_package::UseEmissionBudget::for_execution(limits.package.emit(), bounds, storage);
+    let graph = owner
+        .check_source_with_execution(
+            declarations,
+            filament_semantic_value::checking::CheckMode::Linked,
+            limits.checking,
+            &fsl_eval::value::S6aRewardEvaluator,
+            bounds,
+            storage,
+            false,
+        )
+        .expect("the second source independently checks");
+    assert!(matches!(
+        fsl_package::source_emission_operation(checked.package(), &mut owner),
+        Err(fsl_package::EmitRefusal::SourceUseOwnerRequired)
+    ));
+    fsl_package::link_prepared(graph, owner).expect("the second owner's own graph still links");
 }
 
 /// FR-092's recursive `List` and `Tree` compile through the facade to the
