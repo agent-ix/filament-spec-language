@@ -369,6 +369,33 @@ fn a_decimal_parameter_replays_and_is_bounded_by_b() {
     assert!(limit.operand.is_some());
 }
 
+/// An invalid Decimal argument keeps its `WrongValueKind` refusal at the
+/// conversion phase and identifies its witness materialization event.
+#[trace("TC-906", "FR-098-AC-8", "FR-277-AC-4")]
+#[test]
+fn decimal_nonmembership_keeps_its_conversion_context() {
+    let unit = unit();
+    let decimal = |coefficient: i64| WitnessValue::Decimal {
+        coefficient: fixture_integer_value(i128::from(coefficient)),
+        scale: fixture_integer_value(2),
+    };
+
+    let nonmember = supplied_stop(run(unit.request("money", vec![decimal(15_001)])));
+    assert_eq!(
+        nonmember.cause,
+        SuppliedCause::Input {
+            refusal: filament_semantic_value::call::InputRefusal::WrongValueKind { parameter: 0 },
+            membership: None,
+        }
+    );
+    assert_eq!(nonmember.context.phase, SuppliedPhase::Conversion);
+    assert_eq!(nonmember.context.parameter, Some(0));
+    assert_eq!(
+        nonmember.context.event,
+        Some(SuppliedEvent::WitnessMaterialization)
+    );
+}
+
 #[test]
 #[ignore = "QSL-4939: bounded Cancel has no poll callback for injecting cancellation at decimal admission"]
 fn cancellation_during_decimal_membership_keeps_its_admission_context() {}
