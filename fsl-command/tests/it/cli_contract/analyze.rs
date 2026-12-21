@@ -847,6 +847,9 @@ mod persisted_analyze {
                 use fsl_analyze::value_check::check_value_target;
                 use fsl_replay::outcome::engine::ValueOutcome;
                 self.0.fetch_add(1, Ordering::SeqCst);
+                let fixture = fsl_replay_base::test_support::FixtureContext::new()
+                    .with_cancel(cancel.clone());
+                let mut exec = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
                 request
                     .targets()
                     .iter()
@@ -858,11 +861,14 @@ mod persisted_analyze {
                         let verdict = match check_value_target(
                             target,
                             std::num::NonZeroU64::new(1000).unwrap(),
-                            cancel,
-                        ) {
-                            Ok(ValueOutcome::Proved { .. }) => ProviderVerdict::Proved,
-                            Ok(ValueOutcome::Refuted(found)) => ProviderVerdict::Refuted {
-                                counterexample: found.assignment().to_vec(),
+                            &mut exec,
+                        ).expect("the fixture native value check completes") {
+                            ValueOutcome::Proved { .. } => ProviderVerdict::Proved,
+                            ValueOutcome::Refuted(found) => ProviderVerdict::Refuted {
+                                counterexample: found.assignment().iter().map(|value| {
+                                    value.checked_copy(exec.bounds(), exec.builder())
+                                        .expect("the fixture assignment fits its bounds")
+                                }).collect(),
                             },
                             _ => ProviderVerdict::Unknown,
                         };
@@ -1283,9 +1289,10 @@ mod persisted_analyze {
                     let (reader, _compute) = execution.into_parts();
                     let unsupported = json!({"result":"failed", "settled_by":"result", "backend":BACKEND,
                         "cause":{"kind":"tool-failure","defect":"crash"}});
+                    let fixture = fsl_replay_base::test_support::FixtureContext::new();
                     assert!(matches!(fsl_replay::planner::read_analyze_record(&unsupported, 0, "value-validity",
-                        fsl_replay::planner::ProviderParty::FirstParty, false),
-                        Err(fsl_replay::planner::ResultEntryRefusal { cause: fsl_replay::planner::EntryCause::UnsupportedFeature { .. }, .. })),
+                        fsl_replay::planner::ProviderParty::FirstParty, false, &fixture.exec()),
+                        Ok(Err(fsl_replay::planner::ResultEntryRefusal { cause: fsl_replay::planner::EntryCause::UnsupportedFeature { .. }, .. }))),
                         "the analyze adapter must not coarsen an unsupported terminal family");
 
                     assert!(matches!(
@@ -2368,8 +2375,8 @@ fn the_package_and_node_views_keep_the_selected_model_and_claim_records() {
     let node = key.node().clone();
     let node_text = fsl_foundation::node_wire::node_key_to_text(
         &node,
-        render_context.bounds(),
-        render_context.storage(),
+        context.bounds(),
+        context.storage(),
     )
     .expect("the node selector renders");
     let result = query("node", node_text.as_str());

@@ -5,6 +5,8 @@
 pub mod claims;
 #[path = "../support/world.rs"]
 mod shared_world;
+#[path = "../support/route.rs"]
+mod route;
 
 mod analyze_cli_support;
 mod capture_vectors;

@@ -968,7 +968,7 @@ temporal T using t over (r: M::Widget) clock \"model-time\" on origin { eventual
         })
         .expect("plan root emits");
         let selected_source = root.checked_unit().source().identity().clone();
-        let claim = root.plan().subject().clone();
+        let claim = root.plan().subject();
         let observation_subject = filament_observation::authority::SubjectSelection {
             scope_identity: filament_observation::Identity::new("scope:consumer"),
             population_identity: filament_observation::Identity::new("population:consumer"),
@@ -983,7 +983,7 @@ temporal T using t over (r: M::Widget) clock \"model-time\" on origin { eventual
                 root,
                 fsl_analyze::monitor_root::PlanAuthoritySelection {
                     source: &selected_source,
-                    claim: &claim,
+                    claim,
                     observation_subject: &observation_subject,
                     observation_clock: &observation_clock,
                     observation_source: &observation_source,

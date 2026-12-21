@@ -211,6 +211,7 @@ fn tc_449_an_unbounded_item_and_its_bounded_follow_up() {
     assert_eq!(item.unbounded(), [(n.clone(), DomainKind::Integer)]);
 
     let record = &records[item.occurrence()];
+    let fixture = FixtureContext::new();
     let mut follow_up = RequestWriter::new();
     let index = follow_up
         .bounded_item(
@@ -218,8 +219,13 @@ fn tc_449_an_unbounded_item_and_its_bounded_follow_up() {
             record.requirements(),
             BTreeMap::from([(
                 n,
-                FiniteBound::integer_range(fixture_integer_value(0), fixture_integer_value(100))
-                    .expect("a nonempty range"),
+                FiniteBound::integer_range(
+                    fixture_integer_value(0),
+                    fixture_integer_value(100),
+                    fixture.bounds(),
+                    fixture.storage(),
+                )
+                .expect("a nonempty range"),
             )]),
         )
         .expect("one bound of the domain's kind");

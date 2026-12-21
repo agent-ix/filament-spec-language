@@ -4,12 +4,12 @@
 use crate::support::refinement_cas::{self, Variant};
 use filament_exact::Cancel;
 use fsl_replay::spine::{self, DependencyInput, ParseRequest, SpineLimits, SuppliedLibrary};
-use fsl_replay_base::test_support::prelude::*;
 use fsl_replay::{
     EvaluatedValue, Identifier, InputSettlement, QualifiedName, ReplayLimits, ReplayPackage,
     ReplayRefusal, ReplayRequestWire, ReplayResult, ReplaySource, RequestTargetWire,
     StateEnvironment,
 };
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -112,8 +112,12 @@ fn request(with_dependency: bool) -> ReplayRequestWire {
         &fsl_cst::ParserContext::new(),
         source.clone(),
         fsl_replay::CallSiteUnit::new(ROOT, "root.native", program.as_bytes()),
-        &fsl_model_intake::package_input(documents.iter().map(Vec::as_slice))
-            .expect("fixture model packages admit"),
+        &fsl_model_intake::package_input(
+            documents.iter().map(Vec::as_slice),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("fixture model packages admit"),
         &dependencies,
         &fsl_replay::RequestClocks::default(),
         &selection,
@@ -131,7 +135,12 @@ fn request(with_dependency: bool) -> ReplayRequestWire {
         .unwrap()
         .into_value();
     let admitted = spine::admit_parsed_unit_list(vec![parsed], &dependencies).unwrap();
-    let packages = fsl_model_intake::package_input(documents.iter().map(Vec::as_slice)).unwrap();
+    let packages = fsl_model_intake::package_input(
+        documents.iter().map(Vec::as_slice),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     let models = spine::select_units(
         &admitted,
         &packages,
@@ -140,8 +149,8 @@ fn request(with_dependency: bool) -> ReplayRequestWire {
         fixture.bounds(),
         fixture.storage(),
     )
-        .unwrap()
-        .into_value();
+    .unwrap()
+    .into_value();
     let checked = spine::check_units(
         &admitted,
         fsl_replay::spine::UnitCheckOptions {

@@ -76,7 +76,12 @@ fn verdict(bytes: &[u8], document: &[u8]) -> Result<(), String> {
 fn format_then_emit_reads_back_the_same_package() {
     let model = crate::support::spine_model::unit();
     let document = crate::support::spine_model::DOCUMENT;
-    let packages = fsl_model_intake::package_input([document]).expect("the domain fixture admits");
+    let packages = fsl_model_intake::package_input(
+        [document],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the domain fixture admits");
     for (name, original) in [
         (
             "spine-compile.native",
