@@ -16,7 +16,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, '_, '_, '_, N> {
         {
             return Err(fault("admitted-source-is-an-ordinary-dense-source").into());
         }
-        let caller_admission = self.caller_admission();
+        let caller_admission = item_owner_admission(&self.owner);
         let admission = caller_admission
             .as_ref()
             .ok_or_else(|| fault("source-caller-admission-exists"))?;
@@ -115,7 +115,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, '_, '_, '_, N> {
             .into());
         }
         let certificate_state = self.certificate_key(state, binding, monitor, pending.as_ref())?;
-        if self.caller_admission().is_some() {
+        if item_owner_admission(&self.owner).is_some() {
             self.reserve_working_bytes(
                 u64::try_from(certificate_state.as_bytes().len()).unwrap_or(u64::MAX),
             )?;
@@ -186,7 +186,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, '_, '_, '_, N> {
         monitor: Option<MonitorState>,
         pending: Option<&Pending>,
     ) -> Step<ProbabilityProductKey> {
-        if self.caller_admission().is_some() {
+        if item_owner_admission(&self.owner).is_some() {
             return self.certificate_metadata(
                 self.admitted_source_key(state)?,
                 state,
@@ -450,8 +450,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, '_, '_, '_, N> {
             return Ok(key);
         }
         self.ensure_funded()?;
-        let admission = self
-            .caller_admission()
+        let admission = item_owner_admission(&self.owner)
             .cloned()
             .ok_or_else(|| fault("key-caller-admission-exists"))?;
         let mut admission = admission.borrow_mut();
@@ -465,11 +464,10 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, '_, '_, '_, N> {
     #[implements("FR-196-AC-25", "FR-204-AC-45")]
     pub(super) fn with_key_budget<T>(
         &mut self,
-        apply: impl FnOnce(&mut dyn FundedProbability<'_>) -> Result<T, KeyFailure>,
+        apply: impl FnOnce(&mut AdmissionOwner<'_, '_, '_, '_, N>) -> Result<T, KeyFailure>,
     ) -> Step<T> {
         self.ensure_funded()?;
-        let admission = self
-            .caller_admission()
+        let admission = item_owner_admission(&self.owner)
             .cloned()
             .ok_or_else(|| fault("key-caller-admission-exists"))?;
         let mut admission = admission.borrow_mut();

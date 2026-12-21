@@ -799,7 +799,7 @@ where
         }
         let mut moved = self.reset_source_clock(at, state, planned)?;
         moved.choice = ProductAction::PostState(Box::new(moved.target.key.clone()));
-        super::reserve_source_capacity(self.caller_admission(), planned, 1)?;
+        super::reserve_source_capacity(super::item_owner_admission(&self.owner), planned, 1)?;
         planned.push(moved);
         Ok(())
     }
