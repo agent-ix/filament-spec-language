@@ -2,13 +2,13 @@
 //! Cyclic and native admission exercise the actual bounded owner route.
 
 use crate::prob_world::{Model, Operation, World};
+use crate::route::TestRoot;
 use filament_exact::{Cancel, CancelCause, ValueLimits};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_analyze::analyze::{
     acyclic_model_graph, acyclic_model_graph_with_identity,
     admit_cyclic_eventual_subject_with_identity, claim_binding,
 };
-use crate::route::TestRoot;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::stop_record::StopCause;
@@ -65,12 +65,13 @@ fn admit_under(
     value: ValueLimits,
 ) -> Result<(), ProbabilityDocumentError> {
     let root = TestRoot::with_limits(value, cancel);
+    let item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(root.exec(), u64::MAX);
     admit_cyclic_eventual_subject_with_identity(
         system,
         world.claim("Growth"),
         limits,
         cancel,
-        &mut root.exec(),
+        &item,
         identity,
     )
 }
@@ -139,18 +140,21 @@ fn cyclic_and_native_preserve_raw_post_and_full_key_identity_causes() {
             &system
                 .try_initial(&mut TestRoot::new().exec())
                 .expect("the fixture native initial domain constructs")[0],
-            filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &TestRoot::new().exec(),
+        )
         .unwrap()
         .0;
     let bound = u64::try_from(raw.len()).unwrap();
     let native = fsl_replay::ExactProbLimits::default();
     let root = TestRoot::with_cancel(&cancel);
+    let item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(root.exec(), u64::MAX);
     identity_error(
         acyclic_model_graph_with_identity(
             &system,
             &native,
             &cancel,
-            &mut root.exec(),
+            &item,
             IdentityLimits { input_bytes: bound },
         )
         .unwrap_err(),
@@ -233,11 +237,13 @@ fn real_owner_route_preserves_cumulative_stops_and_mid_operation_cancellation() 
     });
     assert_mid_operation_cancellation(|cancel| {
         let root = TestRoot::with_cancel(cancel);
+        let item =
+            fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(root.exec(), u64::MAX);
         acyclic_model_graph(
             &system,
             &fsl_replay::ExactProbLimits::default(),
             cancel,
-            &mut root.exec(),
+            &item,
         )
         .map(|_| ())
     });

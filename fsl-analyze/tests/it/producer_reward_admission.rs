@@ -80,27 +80,24 @@ fn read(
     identity: IdentityLimits,
     cancel: &Cancel,
 ) -> Result<(), ProbabilityDocumentError> {
-    let system = ModelSystem::new(
-        world.subject().simulation,
-        &mut crate::route::TestRoot::new().exec(),
-    )
-    .unwrap();
+    let root = crate::route::TestRoot::new();
+    let system = ModelSystem::new(world.subject().simulation, &mut root.exec()).unwrap();
+    let item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(root.exec(), u64::MAX);
     admit_expected_reward_subject_with_identity(
         &system,
         world.claim("Cost"),
         limits,
         cancel,
+        &item,
         identity,
     )
 }
 
 fn admit(world: &World, limits: ProbabilityDocumentLimits) -> Result<(), ProbabilityDocumentError> {
-    let system = ModelSystem::new(
-        world.subject().simulation,
-        &mut crate::route::TestRoot::new().exec(),
-    )
-    .unwrap();
-    admit_expected_reward_subject(&system, world.claim("Cost"), limits, &Cancel::new())
+    let root = crate::route::TestRoot::new();
+    let system = ModelSystem::new(world.subject().simulation, &mut root.exec()).unwrap();
+    let item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(root.exec(), u64::MAX);
+    admit_expected_reward_subject(&system, world.claim("Cost"), limits, &Cancel::new(), &item)
 }
 
 /// The three profiles each admit their subject: a terminating workload

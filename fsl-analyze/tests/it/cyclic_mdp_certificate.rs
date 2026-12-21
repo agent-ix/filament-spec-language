@@ -2,10 +2,10 @@
 //! Actual checked MDP subjects, caller controls and first-hit scope.
 use crate::long_run_support::limits;
 use crate::prob_world::{Model, Operation, World};
+use crate::route::TestRoot;
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::analyze::claim_identity;
-use crate::route::TestRoot;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay::{
     read_probability_proof_document, CyclicMdpProbabilityPhase as P,
@@ -90,7 +90,8 @@ fn first_hit_candidate_does_not_evaluate_query_after_target_and_original_model_s
     for op in [">=", "<="] {
         let world = kernel_world(op, "if x.phase = 3 then (1 mod 0 = 0) else x.phase = 1");
         let bytes = produce(&world, "Likely");
-        let document = read_probability_proof_document(&bytes, limits(), &mut TestRoot::new().exec()).unwrap();
+        let document =
+            read_probability_proof_document(&bytes, limits(), &mut TestRoot::new().exec()).unwrap();
         assert!(document.is_cyclic_mdp());
         assert_eq!(
             document.document().values.len(),
@@ -155,7 +156,8 @@ fn caller_stops_are_observed_in_actual_mdp_passes_and_limits_do_not_accept() {
     let empty_subject = empty.checker();
     let empty_item = claim_identity(empty.claim("Likely")).unwrap();
     let empty_doc =
-        read_probability_proof_document(&empty_bytes, limits(), &mut TestRoot::new().exec()).unwrap();
+        read_probability_proof_document(&empty_bytes, limits(), &mut TestRoot::new().exec())
+            .unwrap();
     assert!(empty_doc.document().targets.is_empty());
     assert!(empty_doc
         .document()
@@ -184,9 +186,9 @@ fn caller_stops_are_observed_in_actual_mdp_passes_and_limits_do_not_accept() {
         &mut TestRoot::new().exec(),
         filament_semantic_value::identity_limits::IdentityLimits { input_bytes: 0 },
     );
-    let Err(ProbabilityDocumentError::KeyEncoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(
-        error,
-    ))) = result
+    let Err(ProbabilityDocumentError::KeyEncoding(
+        fsl_foundation::diagnostic::EncodingRefusal::Limit(error),
+    )) = result
     else {
         panic!("actual identity-owner refusal: {result:?}");
     };
@@ -211,11 +213,16 @@ fn caller_stops_are_observed_in_actual_mdp_passes_and_limits_do_not_accept() {
 fn fallback_attempts_keep_the_caller_storage_ledger() {
     let fixture = world(">=", "x.phase = 1");
     let bytes = produce(&fixture, "Likely");
-    let document = read_probability_proof_document(&bytes, limits(), &mut TestRoot::new().exec()).unwrap();
+    let document =
+        read_probability_proof_document(&bytes, limits(), &mut TestRoot::new().exec()).unwrap();
     let certificate = fsl_replay::ExactProbabilityCertificate {
         values: document.document().values.clone(),
     };
-    let system = ModelSystem::new(fixture.subject().simulation, &mut crate::route::TestRoot::new().exec()).unwrap();
+    let system = ModelSystem::new(
+        fixture.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let item = claim_identity(fixture.claim("Likely")).unwrap();
     let minimum = |fallback: bool| {
         let mut low = 0;
@@ -271,7 +278,8 @@ fn undefined_query_after_target_does_not_skip_original_markov_admission() {
     let target = "if x.phase = 3 then (1 mod 0 = 0) else x.phase = 1";
     let valid = kernel_world(">=", target);
     let bytes = produce(&valid, "Likely");
-    let document = read_probability_proof_document(&bytes, limits(), &mut TestRoot::new().exec()).unwrap();
+    let document =
+        read_probability_proof_document(&bytes, limits(), &mut TestRoot::new().exec()).unwrap();
     let certificate = fsl_replay::ExactProbabilityCertificate {
         values: document.document().values.clone(),
     };
@@ -281,7 +289,11 @@ fn undefined_query_after_target_does_not_skip_original_markov_admission() {
         "self.phase = 1 or self.phase = 3",
     );
     let invalid = World::new_with_mode(&invalid, CheckMode::Kernel);
-    let system = ModelSystem::new(invalid.subject().simulation, &mut crate::route::TestRoot::new().exec()).unwrap();
+    let system = ModelSystem::new(
+        invalid.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let item = claim_identity(invalid.claim("Likely")).unwrap();
     assert!(
         fsl_analyze::analyze::cyclic_mdp_proof_document(
@@ -303,7 +315,8 @@ fn undefined_query_after_target_does_not_skip_original_markov_admission() {
 fn pre_target_undefined_retains_its_actual_cause_in_new_and_old_adapters() {
     let valid = world(">=", "x.phase = 1");
     let bytes = produce(&valid, "Likely");
-    let document = read_probability_proof_document(&bytes, limits(), &mut TestRoot::new().exec()).unwrap();
+    let document =
+        read_probability_proof_document(&bytes, limits(), &mut TestRoot::new().exec()).unwrap();
     let certificate = fsl_replay::ExactProbabilityCertificate {
         values: document.document().values.clone(),
     };
@@ -316,7 +329,11 @@ fn pre_target_undefined_retains_its_actual_cause_in_new_and_old_adapters() {
             );
         }
         let fixture = World::new_with_mode(&specification, CheckMode::Kernel);
-        let system = ModelSystem::new(fixture.subject().simulation, &mut crate::route::TestRoot::new().exec()).unwrap();
+        let system = ModelSystem::new(
+            fixture.subject().simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .unwrap();
         let item = claim_identity(fixture.claim("Likely")).unwrap();
         let result = fsl_analyze::analyze::probability_proof_document(
             &system,
@@ -336,7 +353,10 @@ fn pre_target_undefined_retains_its_actual_cause_in_new_and_old_adapters() {
             fixture.claim("Likely"),
             limits(),
             &Cancel::new(),
-            &mut TestRoot::new().exec(),
+            &fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(
+                TestRoot::new().exec(),
+                u64::MAX,
+            ),
         );
         assert!(
             matches!(result, Err(ProbabilityDocumentError::UndefinedPredicate(_))),

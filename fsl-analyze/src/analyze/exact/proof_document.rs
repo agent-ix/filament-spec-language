@@ -78,6 +78,7 @@ impl<'a, 'e> Cx<'a, 'e> {
     ) -> T {
         let mut context = self.exec.ctx_mut();
         let mut scope = Scope {
+            item: self.exec,
             exec: &mut *context,
             storage: &mut self.storage,
         };
@@ -279,8 +280,7 @@ pub(super) fn records(
         claim,
         cx.limits,
         cx.exec.cancel(),
-        &mut *cx.exec.ctx_mut(),
-        &mut cx.storage,
+        cx.exec,
     )
 }
 
@@ -534,6 +534,7 @@ pub(super) fn graph(
     let cancel = cx.exec.cancel();
     let mut context = cx.exec.ctx_mut();
     let mut scope = Scope {
+        item: cx.exec,
         exec: &mut *context,
         storage: &mut cx.storage,
     };

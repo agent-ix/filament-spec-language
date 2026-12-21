@@ -294,11 +294,11 @@ fn native_source_constructor_preserves_original_first_reservation_and_prefix() {
     assert_eq!(std::mem::size_of::<SourceGraph>(), 208);
     assert_eq!(std::mem::align_of::<SourceGraph>(), 8);
     assert_eq!(
-        std::mem::size_of::<std::cell::RefCell<NativeProbabilityAdmission<'_>>>(),
+        std::mem::size_of::<std::cell::RefCell<NativeProbabilityAdmission<'_, '_>>>(),
         128
     );
     assert_eq!(
-        std::mem::align_of::<std::cell::RefCell<NativeProbabilityAdmission<'_>>>(),
+        std::mem::align_of::<std::cell::RefCell<NativeProbabilityAdmission<'_, '_>>>(),
         16
     );
 

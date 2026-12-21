@@ -50,7 +50,7 @@ fn refine_source_locks(
     needed: &[bool],
     limits: &ExactProbLimits,
     storage_bound: u64,
-    candidate: &mut CandidateBudget<'_>,
+    candidate: &mut CandidateBudget<'_, '_>,
     exec: &mut EvalContext<'_>,
     cancel: &Cancel,
 ) -> Result<bool, kernel::SourceError> {
@@ -85,20 +85,20 @@ fn complete_source_locks(
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
     storage_bound: u64,
-    candidate: &mut CandidateBudget<'_>,
+    candidate: &mut CandidateBudget<'_, '_>,
     exec: &mut EvalContext<'_>,
     cancel: &Cancel,
 ) -> Result<(), Failure> {
     let count = source.product.states.len();
     let mut observed = Vec::new();
     {
-        let mut admission = candidate.admission(&*exec);
+        let mut admission = candidate.admission();
         kernel::reserve_source_capacity(&mut admission, &mut observed, count)?;
     }
     observed.resize(count, false);
     for component in accepting {
         for state in component {
-            crate::exact_probabilistic::charge_refinement_work(&*exec, cancel)?;
+            candidate.poll()?;
             *observed
                 .get_mut(*state)
                 .ok_or(ProbabilityDocumentError::Malformed)? = true;
@@ -108,10 +108,10 @@ fn complete_source_locks(
         &source.product,
         observed,
         |_| true,
-        &mut candidate.admission(&*exec),
+        candidate.admission(),
     )?;
     for reached in &mut needed {
-        crate::exact_probabilistic::charge_refinement_work(&*exec, cancel)?;
+        candidate.poll()?;
         *reached = !*reached;
     }
     refine_source_locks(
@@ -144,13 +144,13 @@ fn complete_source_locks(
 pub(in crate::analyze::exact) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &mut EvalContext<'_>,
+    route: &ItemExec<'_>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     if request.claim.activation().is_each() {
-        return conditional::run(request, cancel, exec, tamper, tamper_witness, accounting);
+        return conditional::run(request, cancel, route, tamper, tamper_witness, accounting);
     }
     let claim = request.claim;
     let ProbForm::LongRunFraction {
@@ -183,10 +183,11 @@ pub(in crate::analyze::exact) fn run(
     {
         return unavailable();
     }
-    let system = match admit_in_scope(simulation.clone(), &mut *exec, cancel) {
+    let system = match admit_in_scope(simulation.clone(), route, cancel) {
         Ok(system) => system,
         Err(error) => return build_refusal(error, subject),
     };
+    let mut exec = route.ctx_mut();
     let timed = match TimedSystem::for_subject(&system, claim.subject(), exec) {
         Ok(timed) => timed,
         Err(_) => return unavailable(),
@@ -200,13 +201,13 @@ pub(in crate::analyze::exact) fn run(
     let limits = request.limits;
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits);
     let mut candidate =
-        CandidateBudget::new(accounting::candidate(accounting, document_limits), cancel);
+        CandidateBudget::new(accounting::candidate(accounting, document_limits), route);
     let grid = match kernel::derive_grid(
         &timed,
         claim,
         &limits,
         cancel,
-        &mut candidate.admission(&*exec),
+        candidate.admission(),
     ) {
         Ok(grid) => grid,
         Err(error) => return reset_long_run::build_error(error, subject),
@@ -239,7 +240,7 @@ pub(in crate::analyze::exact) fn run(
             },
             document_limits,
             cancel,
-            candidate.admission(&*exec),
+            candidate.admission(),
         ) {
             Ok(source) => source,
             Err(error)
@@ -250,7 +251,8 @@ pub(in crate::analyze::exact) fn run(
                 ) || matches!(&error, SourceError::Kernel(error)
                         if matches!(error.as_ref(), BuildError::UndefinedReplay)) =>
             {
-                return super::run(request, cancel, exec, tamper, tamper_witness, accounting);
+                drop(exec);
+                return super::run(request, cancel, route, tamper, tamper_witness, accounting);
             }
             Err(kernel::SourceError::Document(error)) => return document_failure(error, subject),
             Err(kernel::SourceError::Product(error)) => return build_refusal(*error, subject),
@@ -300,7 +302,7 @@ pub(in crate::analyze::exact) fn run(
                 )
             }
         };
-        if let Err(error) = candidate.reserve(exec, std::mem::size_of::<Part>()) {
+        if let Err(error) = candidate.reserve(std::mem::size_of::<Part>()) {
             return document_failure(error, subject);
         }
         parts.push(Part {
@@ -310,7 +312,6 @@ pub(in crate::analyze::exact) fn run(
         });
     }
     if let Err(error) = candidate.reserve(
-        exec,
         parts
             .len()
             .saturating_mul(std::mem::size_of::<(&ProbProduct, &LongRunResult)>()),
@@ -321,17 +322,18 @@ pub(in crate::analyze::exact) fn run(
         .iter()
         .map(|part| (&part.source.product, &part.solution))
         .collect::<Vec<_>>();
+    drop(exec);
     let fairness = match fairness_records::fair_records(
         &system,
         claim,
         document_limits,
         cancel,
-        exec,
-        &mut candidate.retained,
+        route,
     ) {
         Ok(fairness) => fairness,
         Err(error) => return document_failure(error, subject),
     };
+    let mut exec = route.ctx_mut();
     let mut document = match document::document(
         document::Subject {
             identity: identity.clone(),
@@ -364,11 +366,13 @@ pub(in crate::analyze::exact) fn run(
                 (!holds(bound, value)).then_some((part, *state))
             })
     });
-    let checker = match check_subject(&simulation, exec) {
+    drop(exec);
+    let checker = match check_subject(&simulation, route) {
         Some(Ok(checker)) => checker,
         Some(Err(error)) => return EngineReport::Refused(admission(&error)),
         None => return broken(),
     };
+    let mut exec = route.ctx_mut();
     if let Some((part, state)) = failing {
         let bytes = match write_general_long_run_probability_certificate(
             &document,
@@ -472,7 +476,7 @@ fn action(
     source: &kernel::Source,
     state: crate::exact_probabilistic::ProbStateId,
     choice: &ProductAction,
-    candidate: &mut CandidateBudget<'_>,
+    candidate: &mut CandidateBudget<'_, '_>,
     exec: &EvalContext<'_>,
 ) -> Result<fsl_replay::ProductAction, ProbabilityDocumentError> {
     if matches!(choice, ProductAction::Identity(_)) {
@@ -480,7 +484,6 @@ fn action(
             .schedule_for(state, choice)
             .ok_or(ProbabilityDocumentError::Malformed)?;
         candidate.reserve(
-            exec,
             std::mem::size_of::<fsl_replay::Schedule>() + schedule.as_bytes().len(),
         )?;
         return Ok(fsl_replay::ProductAction::Identity(schedule.clone()));

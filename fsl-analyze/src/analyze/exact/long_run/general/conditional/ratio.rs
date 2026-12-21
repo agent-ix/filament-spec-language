@@ -16,20 +16,19 @@ fn denominator(
     timed: &TimedSystem<'_, '_>,
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
-    candidate: &mut CandidateBudget<'_>,
+    candidate: &mut CandidateBudget<'_, '_>,
     exec: &ItemExec<'_>,
 ) -> Result<ProbabilityCertificateDocument, Failure> {
     let count = part.post.states.len();
     let mut context = exec.ctx_mut();
     candidate.reserve(
-        &mut context,
         count.saturating_mul(std::mem::size_of::<Option<Rational>>()),
     )?;
     let mut terminal = std::iter::repeat_with(|| None).take(count).collect::<Vec<_>>();
     let mut committed = filled_mask(count, false, candidate, &mut context)?;
     let mut targets = Vec::new();
     for (at, original) in part.original.iter().copied().enumerate() {
-        candidate.poll(&mut context)?;
+        candidate.poll()?;
         let active = part.source.active(state(&part.source.product, original)?);
         if active || !part.can_activate[original] {
             terminal[at] = Some(match if active { exec.one() } else { exec.zero() } {
@@ -51,7 +50,6 @@ fn denominator(
                 .as_ref()
                 .ok_or(ProbabilityDocumentError::Malformed)?;
             candidate.reserve(
-                &mut context,
                 key.as_bytes().len() + std::mem::size_of::<ProbabilityProductKey>(),
             )?;
             targets.push(key.clone());
@@ -81,12 +79,11 @@ fn denominator(
         &committed,
         |state| part.can_activate[part.original[state.index()]],
         candidate,
-        &mut exec.ctx_mut(),
+        exec,
     );
     part.post.decided = decided;
     let ranks = ranks?;
     candidate.reserve(
-        &mut exec.ctx_mut(),
         count.saturating_mul(
             std::mem::size_of::<ExactProbabilityValue>()
                 + std::mem::size_of::<(ProbabilityProductKey, u64)>(),
@@ -95,13 +92,12 @@ fn denominator(
     let mut values = Vec::with_capacity(count);
     let mut ranking = Vec::with_capacity(count);
     for at in part.post.ids() {
-        candidate.poll(&mut exec.ctx_mut())?;
+        candidate.poll()?;
         let ExtRational::Finite(value) = &solved.values[at.index()] else {
             return Err(ProbabilityDocumentError::Malformed.into());
         };
         let row = document::value_row(&part.post, at, value, candidate, exec)?;
         candidate.reserve(
-            &mut exec.ctx_mut(),
             row.state.as_bytes().len() + std::mem::size_of::<(ProbabilityProductKey, u64)>(),
         )?;
         ranking.push((
@@ -153,7 +149,7 @@ pub(super) fn prepare(
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
     document_limits: ProbabilityDocumentLimits,
-    candidate: &mut CandidateBudget<'_>,
+    candidate: &mut CandidateBudget<'_, '_>,
     exec: &ItemExec<'_>,
     accounting: &mut accounting::Capture,
 ) -> Result<(Vec<ConditionalPart>, GeneralLongRunDocument), Failure> {
@@ -192,7 +188,7 @@ pub(super) fn prepare(
         }
         let all = filled_mask(source.product.states.len(), true, candidate, &mut exec.ctx_mut())?;
         let (post, original, mapped) = project(&source.product, &all, candidate, &mut exec.ctx_mut())?;
-        candidate.reserve(&mut exec.ctx_mut(), std::mem::size_of::<ConditionalPart>())?;
+        candidate.reserve( std::mem::size_of::<ConditionalPart>())?;
         let mut part = ConditionalPart {
             source,
             reference,
@@ -261,7 +257,6 @@ pub(super) fn prepare(
                 return Err(UnboundedError::MaxRationalBits.into());
             }
             candidate.reserve(
-                &mut exec.ctx_mut(),
                 std::mem::size_of::<(ProbStateId, Rational)>()
                     + crate::analyze::exact::candidate::rational_bytes(&quotient),
             )?;
@@ -281,8 +276,7 @@ pub(super) fn prepare(
         claim,
         document_limits,
         exec.cancel(),
-        &*exec.ctx(),
-        &mut candidate.retained,
+        exec,
     )?;
     let subject = || document::Subject {
         identity: identity.clone(),
@@ -307,7 +301,6 @@ pub(super) fn prepare(
                     .as_ref()
                     .ok_or(ProbabilityDocumentError::Malformed)?;
                 candidate.reserve(
-                    &mut exec.ctx_mut(),
                     key.as_bytes().len() + std::mem::size_of::<ProbabilityProductKey>(),
                 )?;
                 outer.certificate.predicate_states.push(key.clone());
@@ -352,7 +345,7 @@ pub(super) fn prepare(
                 )?,
                 choice,
                 candidate,
-                &mut exec.ctx_mut(),
+                exec,
             )
         },
     )?;

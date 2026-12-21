@@ -108,7 +108,7 @@ pub(super) fn admit<'a>(
         for state in &source.states {
             let readings = {
                 let context = exec.ctx_mut();
-                system.state_predicates(&state.model, &[(until, reference.as_ref())], context)
+                system.state_predicates(&state.model, &[(until, reference.as_ref())], &mut context)
             }
             .map_err(|error| Box::new(build_refusal(ProductRefusal::Expansion(error), subject)))?;
             let target = match readings.first() {

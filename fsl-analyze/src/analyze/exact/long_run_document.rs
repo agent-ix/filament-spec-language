@@ -14,6 +14,7 @@ use filament_checked::model::probabilistic::ProbScheduler;
 use filament_exact::{Cancel, ObjectReference};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
+use fsl_eval::context::EvalContext;
 use crate::exact_probabilistic::ItemExec;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
@@ -130,7 +131,7 @@ fn document(
         weight,
         fairness,
         ..
-    } = long_run_subject(system, claim, limits, cancel, exec)?;
+    } = long_run_subject(system, claim, limits, cancel, exec, &mut storage)?;
     let references = bindings
         .iter()
         .map(|binding| binding.reference.clone())
@@ -152,6 +153,7 @@ fn document(
         },
         cancel,
         &mut Scope {
+            item: exec,
             exec: &mut exec.ctx_mut(),
             storage: &mut storage,
         },

@@ -19,7 +19,7 @@ use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::ProbScheduler;
 use filament_checked::model::task::Workload;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::{Cancel, Identifier, ObjectReference, Rational, Value, ValueType};
+use filament_exact::{Cancel, Identifier, ObjectReference, Value, ValueType};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
@@ -58,7 +58,6 @@ fn admit_expected_reward_subject(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     item: &ItemExec<'_>,
-    exec: &mut EvalContext<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
     admit_expected_reward_subject_with_identity(
         system,
@@ -66,7 +65,6 @@ fn admit_expected_reward_subject(
         limits,
         cancel,
         item,
-        exec,
         IdentityLimits::default(),
     )
 }
@@ -84,7 +82,6 @@ fn admit_expected_reward_subject_with_identity(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     item: &ItemExec<'_>,
-    exec: &mut EvalContext<'_>,
     identity: IdentityLimits,
 ) -> Result<(), ProbabilityDocumentError> {
     poll(cancel)?;
@@ -92,8 +89,10 @@ fn admit_expected_reward_subject_with_identity(
         return Err(ProbabilityDocumentError::Unsupported);
     };
     let mut storage = 0_u64;
+    let mut context = item.ctx_mut();
     let mut scope = Scope {
-        exec,
+        item,
+        exec: &mut context,
         storage: &mut storage,
     };
     let subject = Subject {
@@ -172,7 +171,9 @@ fn may_retry(error: &ProbabilityDocumentError) -> bool {
             if matches!(issue.as_ref(), ExactProbBuildIssue::Predicate(_) | ExactProbBuildIssue::PredicateShared(_)))
 }
 
-fn claim_subject_error(error: super::claim_subject::ClaimSubjectError) -> ProbabilityDocumentError {
+pub(super) fn claim_subject_error(
+    error: super::claim_subject::ClaimSubjectError,
+) -> ProbabilityDocumentError {
     match error {
         super::claim_subject::ClaimSubjectError::Graph(error) => error.into(),
         super::claim_subject::ClaimSubjectError::Stopped(record) => {
@@ -543,7 +544,7 @@ pub(super) fn reward_objective(
         for read in package.package().probabilistic_claims() {
             let node = package
                 .node_key(&read.node, item.bounds(), item.storage())
-                .map_err(|stop| ProbabilityDocumentError::Kernel(Box::new(stop)))?;
+                .map_err(|stop| arithmetic_error(item.fail(stop)))?;
             if node.as_ref() == Some(occurrence.node()) {
                 matching_read = Some(read);
                 break;
@@ -552,7 +553,7 @@ pub(super) fn reward_objective(
         let read = matching_read.ok_or(ProbabilityDocumentError::Unsupported)?;
         package
             .node_key(&read.subject, item.bounds(), item.storage())
-            .map_err(|stop| ProbabilityDocumentError::Kernel(Box::new(stop)))?
+            .map_err(|stop| arithmetic_error(item.fail(stop)))?
             .ok_or(ProbabilityDocumentError::Unsupported)?
     };
     Ok(fsl_replay::ProbabilityRewardObjective {
@@ -668,7 +669,6 @@ impl Costs<'_, '_, '_, '_> {
                     model_graph::unsteppable(
                         self.system,
                         stop,
-                        cancel,
                         self.item.bounds(),
                         self.item.storage(),
                     )
