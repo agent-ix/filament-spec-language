@@ -549,6 +549,7 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
                 item.proof_bounds(),
                 &plugin,
                 assignments,
+                &exec,
             )
             .expect("the occurrence-bound request builds");
         assert_eq!(

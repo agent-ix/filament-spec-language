@@ -6,10 +6,8 @@ pub(crate) fn fixture_compare_rationals(
     right: &filament_exact::Rational,
 ) -> filament_exact::Outcome<std::cmp::Ordering> {
     let cancel = filament_exact::Cancel::new();
-    let bounds = fsl_replay_spine::route::route_bounds(
-        fsl_replay::CallerLimits::default().value,
-        &cancel,
-    );
+    let bounds =
+        fsl_replay_spine::route::route_bounds(fsl_replay::CallerLimits::default().value, &cancel);
     let context = fsl_replay_spine::route::route_ctx(
         &bounds,
         filament_eval::StorageLimits {
@@ -35,9 +33,7 @@ pub(crate) fn fixture_compare_rationals(
                 context.bounds(),
                 context.builder(),
             ) {
-                filament_exact::Outcome::Stopped(stop) => {
-                    filament_exact::Outcome::Stopped(stop)
-                }
+                filament_exact::Outcome::Stopped(stop) => filament_exact::Outcome::Stopped(stop),
                 filament_exact::Outcome::Completed(true) => {
                     filament_exact::Outcome::Completed(std::cmp::Ordering::Greater)
                 }
@@ -49,12 +45,12 @@ pub(crate) fn fixture_compare_rationals(
     }
 }
 
-pub(crate) fn fixture_copy_rational(value: &filament_exact::Rational) -> filament_exact::Rational {
+pub(crate) fn fixture_copy_rational(
+    value: &filament_exact::Rational,
+) -> Result<filament_exact::Rational, filament_exact::Stop> {
     let cancel = filament_exact::Cancel::new();
-    let bounds = fsl_replay_spine::route::route_bounds(
-        fsl_replay::CallerLimits::default().value,
-        &cancel,
-    );
+    let bounds =
+        fsl_replay_spine::route::route_bounds(fsl_replay::CallerLimits::default().value, &cancel);
     let context = fsl_replay_spine::route::route_ctx(
         &bounds,
         filament_eval::StorageLimits {
@@ -68,15 +64,14 @@ pub(crate) fn fixture_copy_rational(value: &filament_exact::Rational) -> filamen
         context.bounds(),
         context.builder(),
     )
-    .expect("the fixture rational copy fits the bounded context")
 }
 
-pub(crate) fn fixture_integer_text(value: &filament_exact::Integer) -> String {
+pub(crate) fn fixture_integer_text(
+    value: &filament_exact::Integer,
+) -> Result<String, filament_exact::Stop> {
     let cancel = filament_exact::Cancel::new();
-    let bounds = fsl_replay_spine::route::route_bounds(
-        fsl_replay::CallerLimits::default().value,
-        &cancel,
-    );
+    let bounds =
+        fsl_replay_spine::route::route_bounds(fsl_replay::CallerLimits::default().value, &cancel);
     let context = fsl_replay_spine::route::route_ctx(
         &bounds,
         filament_eval::StorageLimits {
@@ -84,22 +79,21 @@ pub(crate) fn fixture_integer_text(value: &filament_exact::Integer) -> String {
             builder_bytes: 1 << 28,
         },
     );
-    value
-        .to_decimal_text(context.bounds(), context.builder())
-        .expect("the small fixture integer text fits the bounded context")
-        .to_string()
+    Ok(value
+        .to_decimal_text(context.bounds(), context.builder())?
+        .to_string())
 }
 
 mod bounded;
-mod launcher;
-mod source_substitution;
 mod cyclic;
+mod launcher;
 #[path = "../../../../fsl-analyze/tests/it/provider_schema_support.rs"]
 mod provider_schema_support;
 #[path = "../../../../tests/support/published_fspec.rs"]
 mod published_fspec;
 mod reward;
 mod roundtrip;
+mod source_substitution;
 mod state_predicate;
 
 mod cyclic_reward;
@@ -121,7 +115,10 @@ mod fair_mdp;
 mod routes;
 mod value_bounds;
 
-pub(crate) fn fixture_rational(numerator: i64, denominator: i64) -> filament_exact::Rational {
+pub(crate) fn fixture_rational(
+    numerator: i64,
+    denominator: i64,
+) -> Result<filament_exact::Rational, filament_exact::Stop> {
     let bounds = filament_exact::Bounds::new(
         filament_exact::ValueLimits {
             integer_bits: 65_536,
@@ -135,14 +132,14 @@ pub(crate) fn fixture_rational(numerator: i64, denominator: i64) -> filament_exa
         },
         filament_exact::Cancel::new(),
     );
-    let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 20);
+    let storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 20);
     filament_exact::Rational::from_parts(
         &filament_exact::Integer::from(numerator),
         &filament_exact::Integer::from(denominator),
         &bounds,
         &storage,
     )
-    .expect("bounded rational fixture")
 }
 
 pub(crate) fn fixture_rational_order(
@@ -163,7 +160,8 @@ pub(crate) fn fixture_rational_order(
         },
         filament_exact::Cancel::new(),
     );
-    let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 20);
+    let storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 20);
     filament_exact::order_numbers(
         operator,
         filament_exact::OrderedOperands::Rationals(left, right),

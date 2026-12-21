@@ -351,6 +351,7 @@ mod tests {
                     &engine,
                     EngineReport::Refused(refusal),
                     &mut output_admission,
+                    &exec,
                 )
                 .expect("the original allocation source is only forwarded");
                 let terminal = match &mut record.settlement {
@@ -751,6 +752,8 @@ mod tests {
         let engine = engine("conformance", Capability::GlobalConformance);
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let mut output_admission = output_admission(limits);
+        let route_root = crate::test_context::TestRoot::new();
+        let exec = route_root.exec();
         let mut record = settle(
             index,
             Capability::GlobalConformance,
@@ -766,6 +769,7 @@ mod tests {
                 },
             )),
             &mut output_admission,
+            &exec,
         )
         .expect("the conformance report settles");
         assert!(record.protocol_conformance.is_none());

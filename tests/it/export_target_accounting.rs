@@ -328,8 +328,12 @@ fn package_route(directory: &Path, path: &Path) -> (PathBuf, Value) {
     std::fs::write(&package_path, package.to_string()).unwrap();
     let mut checked: Value =
         serde_json::from_slice(&std::fs::read(directory.join("package.json")).unwrap()).unwrap();
-    fsl_package::wire_id::resolve_operand_slots(&mut checked)
-        .expect("the native operand slots resolve");
+    fsl_package::wire_id::resolve_operand_slots_bounded(
+        &mut checked,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the native operand slots resolve");
     (package_path, checked)
 }
 

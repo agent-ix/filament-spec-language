@@ -96,6 +96,7 @@ fn a_read_past_its_storage_owner_stops_with_the_storage_limit() {
     };
     assert_eq!(record.cause, StopCause::StorageLimit);
     assert_eq!(record.setting, Some("storage.builder_bytes"));
+    assert_eq!(record.bound, Some(0));
 }
 
 /// A malformed integer is the argument's own defect, which a stop never

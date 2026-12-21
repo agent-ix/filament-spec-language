@@ -360,7 +360,12 @@ fn a_mutual_dependency_derives_no_planner_declaration_and_no_request_item() {
         }
         // route writes no item for the cyclic composition.
         assert!(RequestWriter::new()
-            .declaration_items(package.checker_record())
+            .declaration_items(
+                package.checker_record(),
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
+            .expect("cyclic declaration writing succeeds")
             .is_empty());
     }
 }
@@ -631,7 +636,13 @@ fn each_outcome_keeps_its_own_trust_basis_and_extent() {
         PlannerDeclaration::from_package(&package, &node).err(),
         Some(DeclarationRefusal::NotPlannerLocal("interface"))
     );
-    let written = RequestWriter::new().declaration_items(package.checker_record());
+    let written = RequestWriter::new()
+        .declaration_items(
+            package.checker_record(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("interface declaration writing succeeds");
     let own = written
         .iter()
         .find(|declared| declared.slot.is_none())
@@ -703,7 +714,13 @@ fn a_forged_or_reordered_slot_and_a_result_for_another_identity_are_refused() {
     assert_eq!(chain.refusal(&foreign), invalid("/slots/0/result"));
     // The unrelated route items of the package are unchanged by the
     // declaration: its component-guarantee items are the only ones written.
-    let written = RequestWriter::new().declaration_items(chain.package.checker_record());
+    let written = RequestWriter::new()
+        .declaration_items(
+            chain.package.checker_record(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("composition declaration writing succeeds");
     assert_eq!(written.len(), 3);
 }
 

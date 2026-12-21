@@ -45,7 +45,7 @@ fn projected(names: [&str; 2]) -> Vec<ProjectedClause> {
         )
         .expect("admitted owner");
     let rows: Vec<_> = bare
-        .state_clause_declarations(&supply_bounds, &supply_storage)
+        .state_clause_declarations(&bounds, &storage)
         .expect("claim rows")
         .into_iter()
         .map(|declaration| {
@@ -53,8 +53,8 @@ fn projected(names: [&str; 2]) -> Vec<ProjectedClause> {
                 .project_state_clause(
                     &declaration.identity,
                     &declaration.name,
-                    &supply_bounds,
-                    &supply_storage,
+                    &bounds,
+                    &storage,
                 )
                 .expect("original projection");
             ProjectedClause {

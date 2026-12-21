@@ -4,6 +4,7 @@ use super::bounded::{
     alter_keys, check_kernel_document, document, mutate, replace_kernel_source_and_rebind,
     request_with, run,
 };
+use filament_exact::Stop;
 use fsl_analyze::analyze::AnalysisSettlement;
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
 use ix_trace_rs::trace;
@@ -222,7 +223,7 @@ fn assert_mixed_native_proof(
     settlement: &AnalysisSettlement,
     trap: &Value,
     label: &str,
-) {
+) -> Result<(), Stop> {
     assert_eq!(request["limits"]["stages"], json!({}));
     let AnalysisSettlement::Terminal(record) = settlement else {
         panic!("a mixed-infinity minimum has a checked proof: {settlement:?}");
@@ -234,10 +235,8 @@ fn assert_mixed_native_proof(
     else {
         panic!("a mixed-infinity minimum is exactly one: {settlement:?}");
     };
-    assert_eq!(
-        value.value(),
-        &super::fixture_rational(1, 1)
-    );
+    let one = super::fixture_rational(1, 1)?;
+    assert_eq!(value.value(), &one);
     let doc = document(request);
     let rows = doc["values"].as_array().unwrap();
     assert_eq!(rows.len(), 3);
@@ -256,11 +255,13 @@ fn assert_mixed_native_proof(
     );
     assert_eq!(code, 0, "{checked}");
     assert_eq!(checked["value"], json!({"numerator":"1","denominator":"1"}));
+    Ok(())
 }
 
 #[trace("TC-1405", "FR-201-AC-44", "FR-201-AC-45")]
 #[test]
-fn mixed_infinite_minimum_and_false_terminal_forgery_never_become_finite_proofs() {
+fn mixed_infinite_minimum_and_false_terminal_forgery_never_become_finite_proofs(
+) -> Result<(), Stop> {
     let base = mixed_infinite_base();
     let (request, settlement) = mixed_request(&base, "finite base");
     let request = request.unwrap_or_else(|| panic!("expected finite reward proof: {settlement:?}"));
@@ -291,7 +292,7 @@ fn mixed_infinite_minimum_and_false_terminal_forgery_never_become_finite_proofs(
         let (native, settlement) = mixed_request(&src, label);
         let native =
             native.unwrap_or_else(|| panic!("expected mixed-infinity proof: {settlement:?}"));
-        assert_mixed_native_proof(&native, &settlement, &trap, label);
+        assert_mixed_native_proof(&native, &settlement, &trap, label)?;
         let mut forged = mutate(&request, |d| {
             for row in d["values"].as_array_mut().unwrap() {
                 if row["state"] == trap {
@@ -322,6 +323,7 @@ fn mixed_infinite_minimum_and_false_terminal_forgery_never_become_finite_proofs(
         assert_eq!(refused["rule"], "malformed");
         assert_eq!(refused["at"]["member"], "values");
     }
+    Ok(())
 }
 #[trace("TC-1405", "FR-201-AC-43", "FR-201-AC-45")]
 #[test]

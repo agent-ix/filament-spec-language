@@ -622,9 +622,19 @@ mod lift_tests {
         for _ in 0..2000 {
             let depth = 1 + rng.below(8);
             let value_type = random(&mut rng, depth, exec.bounds(), exec.builder());
+            let lifted = match lift(&lifting, &value_type, exec.bounds(), exec.builder()) {
+                Ok(value_type) => value_type,
+                Err(PackageInputError::Stopped(stop)) => std::panic::panic_any(stop),
+                Err(failure) => panic!("generated type lifts: {failure:?}"),
+            };
+            let rebuilt = match recursive(&lifting, &value_type, exec.bounds(), exec.builder()) {
+                Ok(value_type) => value_type,
+                Err(PackageInputError::Stopped(stop)) => std::panic::panic_any(stop),
+                Err(failure) => panic!("generated type rebuilds: {failure:?}"),
+            };
             assert_eq!(
-                lift(&lifting, &value_type, exec.bounds(), exec.builder()),
-                recursive(&lifting, &value_type, exec.bounds(), exec.builder())
+                lifted,
+                rebuilt,
             );
         }
     }
@@ -648,7 +658,12 @@ mod lift_tests {
                     expected = ValueType::option(expected, exec.bounds(), exec.builder())
                         .expect("option descriptor is admitted");
                 }
-                assert!(lift(&lifting, &value_type, exec.bounds(), exec.builder()) == Ok(expected));
+                let lifted = match lift(&lifting, &value_type, exec.bounds(), exec.builder()) {
+                    Ok(value_type) => value_type,
+                    Err(PackageInputError::Stopped(stop)) => std::panic::panic_any(stop),
+                    Err(failure) => panic!("deep type lifts: {failure:?}"),
+                };
+                assert_eq!(lifted, expected);
             })
             .expect("the thread starts")
             .join()

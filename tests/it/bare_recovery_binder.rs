@@ -186,15 +186,20 @@ impl Recipe {
             .copied()
             .map(|receipt| Self::quantity(collection.element(), receipt))
             .collect();
+        let fixture = FixtureContext::new();
+        let receipts = fsl_eval::value::stop::into_stop(filament_exact::form_collection(
+            collection.as_ref(),
+            elements,
+            fixture.bounds(),
+            fixture.storage(),
+        ))
+        .expect("the Recovery receipts fit the fixture bounds");
         types
             .record(
                 declaration.key(),
                 vec![(
                     "receipts",
-                    FieldValue::Present(filament_exact::from_admitted(
-                        (**collection).clone(),
-                        elements,
-                    )),
+                    FieldValue::Present(receipts),
                 )],
             )
             .expect("Recovery")
