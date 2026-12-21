@@ -524,14 +524,15 @@ mod host_allocation_admission_tests {
             equality: None,
             definition_catalog: &definition_catalog,
         };
-        let mut budget = filament_contract_model::NativeJoinBudget::new(100, 100);
+        let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new();
         let refusal = admit_handoff_package_with_reader(
             supply,
             b"injected bytes",
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             fsl_package_base::V2ReadLimits::bounded(100),
-            &mut budget,
-            move |_bytes, _evidence, _limits, _budget| {
+            fixture.bounds(),
+            fixture.storage(),
+            move |_bytes, _evidence, _limits| {
                 Err(fsl_package_read::internal::package_admission::PackageAdmissionRefusal {
                     limit: None,
                     code: Code::RuntimeInvariant,

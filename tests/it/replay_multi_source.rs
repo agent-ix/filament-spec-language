@@ -54,7 +54,7 @@ const LIBRARY_CALLER: &str = "language \"ix:native\" edition \"1-draft\";\n\
     function p using v(): Boolean pure { l::f(true) }\n";
 
 fn selected() -> QualifiedName {
-    QualifiedName::new(vec![filament_exact::Identifier::new("p").unwrap()]).unwrap()
+    QualifiedName::new(vec![fsl_replay_base::test_support::fixture_identifier("p")]).unwrap()
 }
 
 fn reference(identity: &str) -> (String, String) {
@@ -447,7 +447,7 @@ fn d10_replay(reverse: bool) -> (fsl_replay::StateClauseReplayResult, Vec<u8>) {
         clause_node,
         package_bytes,
     } = d10_units(reverse);
-    let target = QualifiedName::new(vec![filament_exact::Identifier::new("I").unwrap()]).unwrap();
+    let target = QualifiedName::new(vec![fsl_replay_base::test_support::fixture_identifier("I")]).unwrap();
     let snapshot_ref = DocumentRef {
         authority: "test".to_owned(),
         identity: "d10:observation".to_owned(),
@@ -485,8 +485,11 @@ fn d10_replay(reverse: bool) -> (fsl_replay::StateClauseReplayResult, Vec<u8>) {
     };
     let packet = WitnessPacket {
         obligation_identity: Some(ObligationIdentity::new(
-            filament_exact::NodeKey::new("d10", vec![PathSegment::Text("I".into())], 0)
-                .expect("obligation node"),
+            fsl_replay_base::test_support::fixture_key(
+                "d10",
+                vec![PathSegment::Text("I".into())],
+                0,
+            ),
             None,
             0,
         )),

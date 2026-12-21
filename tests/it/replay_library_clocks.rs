@@ -88,7 +88,7 @@ fn canonical(package: &Value) -> ReplayPackage {
 fn request(package: &Value, program: &str) -> ReplayRequestWire {
     let name = package["name"].as_str().expect("a package name").to_owned();
     let selected =
-        QualifiedName::new(vec![filament_exact::Identifier::new("entry").unwrap()]).unwrap();
+        QualifiedName::new(vec![fsl_replay_base::test_support::fixture_identifier("entry")]).unwrap();
     // `call_site` emits with no clock selections, so the site is taken from
     // the same program over the library without its clause: the function's
     // key does not depend on the library's clauses, nor on the program's

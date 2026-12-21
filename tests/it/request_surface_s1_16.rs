@@ -4861,7 +4861,7 @@ fn package_window_adapter_controls(
     let key = view.declaration_key().unwrap();
     let claim = OccurrenceKey::new(
         key.clone(),
-        filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence),
+        fsl_replay_base::test_support::fixture_origin("claim", row.occurrence),
     );
     let (source_clause, clause) = model
         .temporal_run_clause_with_source(&claim, limits.checking.nodes())

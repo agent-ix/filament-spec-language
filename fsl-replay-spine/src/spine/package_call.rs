@@ -555,14 +555,13 @@ mod tests {
             .expect("the seed model is admissible evidence");
         let read_limits =
             fsl_package_base::V2ReadLimits::bounded(16_777_216).with_artifact_bytes(1_048_576);
-        let mut budget = read_limits.native_join_budget();
         let admitted = fsl_package_read::internal::package_admission::admit_checked_package_with_catalog(
             bytes,
             &evidence,
             &fsl_semantics::library::bundle::DefinitionCatalog::default(),
             read_limits,
-            budget.bounds(),
-            budget.storage(),
+            &bounds,
+            &storage,
         )
         .expect("the emitted ConfigVersion bytes are admitted");
         let empty_identities = fsl_package_read::ReadIdentityRows::of_rows(
@@ -579,8 +578,8 @@ mod tests {
                     identities: &empty_identities,
                     equality: None,
                 },
-                budget.bounds(),
-                budget.storage(),
+                &bounds,
+                &storage,
             )
             .expect("the file-route identity rows join");
         let call = crate::spine::Call::new(
@@ -631,10 +630,9 @@ mod tests {
         };
         assert_eq!(package_refusal.code().category().exit_code(), 21);
 
-        let mut aligned_budget = read_limits.native_join_budget();
         let equality =
             fsl_package_read::source_read::equality_witness(
-                emitted.emission(), &admitted, aligned_budget.bounds(), aligned_budget.storage(),
+                emitted.emission(), &admitted, &bounds, &storage,
             )
                 .expect("the genuine emission supplies its equality witness");
         let aligned_identities = fsl_package_read::ReadIdentityRows::of_rows(
@@ -651,8 +649,8 @@ mod tests {
                     identities: &aligned_identities,
                     equality: Some(&equality),
                 },
-                aligned_budget.bounds(),
-                aligned_budget.storage(),
+                &bounds,
+                &storage,
             )
             .expect("the emitted equality witness joins");
         let aligned_result = package_run(&aligned_bare);

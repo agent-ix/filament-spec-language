@@ -415,7 +415,7 @@ fn an_independent_package_plan_check_binds_its_actual_declaration_and_policy_occ
     use std::collections::BTreeMap;
     use std::sync::Arc;
 
-    use filament_exact::{Cancel, Origin, Role};
+    use filament_exact::Cancel;
     use filament_semantic_value::identity_limits::IdentityLimits;
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_eval::simulation::model::{
@@ -537,7 +537,7 @@ fn an_independent_package_plan_check_binds_its_actual_declaration_and_policy_occ
         let key = owner.prepare_node_key(&bare, &row.declaration).unwrap();
         (
             &row.declaration,
-            OccurrenceKey::new(key, Origin::new(Role::new("claim"), row.occurrence)),
+            OccurrenceKey::new(key, fsl_replay_base::test_support::fixture_origin("claim", row.occurrence)),
         )
     };
     let reject = occurrence("Reject");
@@ -640,7 +640,7 @@ fn an_independent_package_plan_check_binds_its_actual_declaration_and_policy_occ
         reject.0,
         OccurrenceKey::new(
             reject.1.node().clone(),
-            Origin::new(Role::new("claim"), u64::MAX),
+            fsl_replay_base::test_support::fixture_origin("claim", u64::MAX),
         ),
     );
     let wrong_occurrence =
@@ -1603,7 +1603,7 @@ fn directly_check_policy_admission(
     use std::collections::BTreeMap;
     use std::sync::Arc;
 
-    use filament_exact::{Cancel, Origin, Role};
+    use filament_exact::Cancel;
     use filament_semantic_value::{identity_limits::IdentityLimits, provenance::OccurrenceKey};
     use fsl_eval::automaton::PolicyStateError;
     use fsl_eval::simulation::model::{
@@ -1707,7 +1707,7 @@ fn directly_check_policy_admission(
         .unwrap();
     let occurrence = OccurrenceKey::new(
         owner.prepare_node_key(&bare, &policy.declaration).unwrap(),
-        Origin::new(Role::new("claim"), policy.occurrence),
+        fsl_replay_base::test_support::fixture_origin("claim", policy.occurrence),
     );
     let snapshot = read("initial.json");
     let start = document_reference(&snapshot).unwrap();

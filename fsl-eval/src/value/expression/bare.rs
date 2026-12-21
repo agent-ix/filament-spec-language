@@ -3592,16 +3592,20 @@ mod tests {
             fsl_package_base::EmitLimits::fixture(),
         )
         .expect("read");
+        let (witness_bounds, witness_storage) = fsl_package_base::V2ReadLimits::fixture()
+            .execution_resources(&filament_exact::Cancel::new());
         let rows = fsl_package_read::source_read::identity_rows(
             read.emission(),
             read.admitted(),
-            &mut fsl_package_base::V2ReadLimits::fixture().native_join_budget(),
+            &witness_bounds,
+            &witness_storage,
         )
         .expect("rows");
         let equality = fsl_package_read::source_read::equality_witness(
             read.emission(),
             read.admitted(),
-            &mut fsl_package_base::V2ReadLimits::fixture().native_join_budget(),
+            &witness_bounds,
+            &witness_storage,
         )
         .expect("the actual emitted source-unit equality witness");
         let bare = BarePackage::new(read.admitted())
@@ -3610,7 +3614,8 @@ mod tests {
                     identities: &rows,
                     equality: Some(&equality),
                 },
-                &mut fsl_package_base::V2ReadLimits::fixture().native_join_budget(),
+                &witness_bounds,
+                &witness_storage,
             )
             .expect("Bare");
         let slot = |index| ProtocolSlot {

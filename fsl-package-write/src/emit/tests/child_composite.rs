@@ -170,10 +170,11 @@ fn selected_record_and_inherited_field_rows_join_ir_projection() {
         )
         .expect("record and inherited field rows join IR admission");
     let projection = admitted
-        .project_exact_type(
+        .project_exact_type_bounded(
             &record_node,
             &witnesses,
-            &mut crate::V2ReadLimits::fixture().native_join_budget(),
+            &bounds,
+            &storage,
         )
         .expect("the selected record has a complete Exact view");
     let view = projection.record_view().expect("the record projection");
@@ -211,16 +212,18 @@ fn selected_record_and_inherited_field_rows_join_ir_projection() {
     )
     .expect("remaining producer rows still join");
     let refusal = admitted
-        .project_exact_type(
+        .project_exact_type_bounded(
             &record_node,
             &missing,
-            &mut crate::V2ReadLimits::fixture().native_join_budget(),
+            &bounds,
+            &storage,
         )
         .expect_err("a missing inherited-field witness refuses the whole view");
-    assert_eq!(
-        refusal.code,
-        filament_contract_model::ExactTypeProjectionErrorCode::UnavailableIdentityWitness
-    );
+    assert!(matches!(
+        refusal,
+        filament_contract_model::ExactTypeProjectionBoundedError::Refused(refusal)
+            if refusal.code == filament_contract_model::ExactTypeProjectionErrorCode::UnavailableIdentityWitness
+    ));
 }
 
 /// FR-359-AC-3, FR-359-AC-8: the package reads back `Verified` through IR's

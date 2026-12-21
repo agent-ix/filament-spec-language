@@ -56,9 +56,9 @@ use crate::value::{
 /// Why a clause has no [`ClauseLetters`].
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum LettersRefusal {
-    /// Exact consuming-use evaluation requires the invocation's original ledger.
-    #[error("the original native join budget is unavailable")]
-    NativeJoinBudgetUnavailable,
+    /// Exact consuming-use evaluation needs the package's reference execution.
+    #[error("the package's reference execution is unavailable")]
+    ReferenceExecutionUnavailable,
     /// The actual selected clause's native preparation or consuming use refused.
     #[error(transparent)]
     PackagePlanProjection(fsl_package_read::BareUseProjectionRefusal),
@@ -413,7 +413,7 @@ impl<'a> ModelSystem<'a> {
                 let package = self
                     .input()
                     .package_owner()
-                    .ok_or(LettersRefusal::NativeJoinBudgetUnavailable)?
+                    .ok_or(LettersRefusal::ReferenceExecutionUnavailable)?
                     .package();
                 let mut literals = Vec::new();
                 for (position, node) in clause.formula().nodes().iter().enumerate() {
@@ -466,7 +466,7 @@ impl<'a> ModelSystem<'a> {
                 )?)
             }
             (ClauseSource::Package { .. }, _) => {
-                return Err(LettersRefusal::NativeJoinBudgetUnavailable.into());
+                return Err(LettersRefusal::ReferenceExecutionUnavailable.into());
             }
             _ => std::borrow::Cow::Borrowed(&self.reference_bindings),
         };
@@ -567,7 +567,7 @@ impl<'a> ModelSystem<'a> {
         ctx: &EvalContext<'_>,
     ) -> Result<ClauseLetters<'s, 'a>, LettersRefusal> {
         if self.input().reference_budget().is_none() {
-            return Err(LettersRefusal::NativeJoinBudgetUnavailable);
+            return Err(LettersRefusal::ReferenceExecutionUnavailable);
         }
         self.letters(
             ClauseSource::Package {

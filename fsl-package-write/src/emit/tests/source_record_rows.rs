@@ -330,10 +330,11 @@ fn required_identity_handoff_preserves_original_record_keys_and_native_views() {
         .expect("the native record witness");
     for row in read.source_records() {
         let projection = package
-            .project_exact_type(
+            .project_exact_type_bounded(
                 &row.structural_node,
                 &selected,
-                &mut crate::V2ReadLimits::fixture().native_join_budget(),
+                &bounds,
+                &storage,
             )
             .expect("native source record projects");
         assert_eq!(projection.source_record_view(), Some(row));
@@ -472,16 +473,18 @@ fn required_source_record_rows_refuse_missing_fields_and_stale_native_bindings()
         .unwrap();
     let requested = &rows.source_records()[0].structural_node;
     let refusal = package
-        .project_exact_type(
+        .project_exact_type_bounded(
             requested,
             &incomplete,
-            &mut crate::V2ReadLimits::fixture().native_join_budget(),
+            &bounds,
+            &storage,
         )
         .expect_err("the actual missing record request refuses natively");
-    assert_eq!(
-        refusal.code,
-        filament_contract_model::ExactTypeProjectionErrorCode::UnavailableIdentityWitness
-    );
+    assert!(matches!(
+        refusal,
+        filament_contract_model::ExactTypeProjectionBoundedError::Refused(refusal)
+            if refusal.code == filament_contract_model::ExactTypeProjectionErrorCode::UnavailableIdentityWitness
+    ));
 }
 
 #[trace("TC-1331", "FR-531-AC-20")]

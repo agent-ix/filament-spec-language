@@ -356,6 +356,7 @@ fn every_emitted_union_node_has_one_row_and_other_units_have_none() {
 #[trace("FR-092-AC-20", "TC-1021")]
 #[test]
 fn ir_projects_a_union_type_through_the_emitted_rows_and_refuses_without_them() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (_, emission, wire) = emitted(SHAPE);
     let admitted = admit_bytes(&emission, &wire);
     let [row] = emission.selected_source_union_rows() else {
@@ -370,10 +371,11 @@ fn ir_projects_a_union_type_through_the_emitted_rows_and_refuses_without_them() 
         )
         .expect("IR joins the emitted union row");
     let projected = admitted
-        .project_exact_type(
+        .project_exact_type_bounded(
             &row.structural_node,
             &identities,
-            &mut crate::V2ReadLimits::fixture().native_join_budget(),
+            &bounds,
+            &storage,
         )
         .expect("a union with its rows projects");
     assert_eq!(
@@ -383,16 +385,18 @@ fn ir_projects_a_union_type_through_the_emitted_rows_and_refuses_without_them() 
 
     // A bare union key is no witness.
     let refusal = admitted
-        .project_exact_type(
+        .project_exact_type_bounded(
             &row.structural_node,
             &SelectedExactIdentities::empty(),
-            &mut crate::V2ReadLimits::fixture().native_join_budget(),
+            &bounds,
+            &storage,
         )
         .expect_err("a union cannot project without its rows");
-    assert_eq!(
-        refusal.code,
-        ExactTypeProjectionErrorCode::UnavailableIdentityWitness
-    );
+    assert!(matches!(
+        refusal,
+        filament_contract_model::ExactTypeProjectionBoundedError::Refused(refusal)
+            if refusal.code == ExactTypeProjectionErrorCode::UnavailableIdentityWitness
+    ));
 
     // A row that misorders the members, or drops a payload node, is refused
     // before any projection.

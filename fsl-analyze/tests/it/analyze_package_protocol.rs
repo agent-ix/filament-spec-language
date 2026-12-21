@@ -248,13 +248,15 @@ fn package_protocol_graph_with_snapshot<M: crate::fill::Explored + Clone>(
     let identities = fsl_package::identity_rows(
         &emission,
         admitted,
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("identities");
     let equality = fsl_package::equality_witness(
         &emission,
         admitted,
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("equality");
     let bare = BarePackage::new(admitted)
@@ -263,7 +265,8 @@ fn package_protocol_graph_with_snapshot<M: crate::fill::Explored + Clone>(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
         )
         .expect("supply");
     let input = PackageModelInput::of_bounded(
@@ -2514,13 +2517,15 @@ fn with_capacity_subjects(
     let identities = fsl_package::identity_rows(
         &emission,
         compiled.admitted(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("identities");
     let equality = fsl_package::equality_witness(
         &emission,
         compiled.admitted(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("equality");
     let bare = BarePackage::new(compiled.admitted())
@@ -2529,7 +2534,8 @@ fn with_capacity_subjects(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
         )
         .expect("strict native supply");
     let input = PackageModelInput::of_bounded(
@@ -3186,13 +3192,15 @@ fn package_channel_send_parallel_combinations_match_both_routes() {
                 let identities = fsl_package::identity_rows(
                     &emission,
                     compiled.admitted(),
-                    &mut V2ReadLimits::fixture().native_join_budget(),
+                    fsl_replay_base::test_support::fixture_bounds(),
+                    fsl_replay_base::test_support::fixture_storage(),
                 )
                 .expect("native identity rows");
                 let equality = fsl_package::equality_witness(
                     &emission,
                     compiled.admitted(),
-                    &mut V2ReadLimits::fixture().native_join_budget(),
+                    fsl_replay_base::test_support::fixture_bounds(),
+                    fsl_replay_base::test_support::fixture_storage(),
                 )
                 .expect("native equality rows");
                 let bare = BarePackage::new(compiled.admitted())
@@ -3201,7 +3209,8 @@ fn package_channel_send_parallel_combinations_match_both_routes() {
                             identities: &identities,
                             equality: Some(&equality),
                         },
-                        &mut V2ReadLimits::fixture().native_join_budget(),
+                        fsl_replay_base::test_support::fixture_bounds(),
+                        fsl_replay_base::test_support::fixture_storage(),
                     )
                     .expect("native mixed package");
                 let form = bare
@@ -4654,13 +4663,15 @@ fn a_helper_call_attempt_has_equal_tso_results_and_footprints() {
     let identities = fsl_package::identity_rows(
         &emission,
         admitted,
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("package identities admit");
     let equality = fsl_package::equality_witness(
         &emission,
         admitted,
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("package equality admits");
     let bare = BarePackage::new(admitted)
@@ -4669,7 +4680,8 @@ fn a_helper_call_attempt_has_equal_tso_results_and_footprints() {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
         )
         .expect("the package supply admits");
     let input = PackageModelInput::of_bounded(

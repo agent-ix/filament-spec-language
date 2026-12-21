@@ -755,31 +755,9 @@ mod tests {
         item: &ObligationIdentity,
     ) -> Result<String, ProbabilityDocumentError> {
         let held = HeldCertificate::read(document.as_bytes()).expect("the held form");
-        let limits = ProbabilitySourceLimits {
-            spine: fsl_replay_base::limits::spine_limits::SpineLimits::default(),
-            observation: fsl_semantics::model::observation::ObservationLimits {
-                document_bytes: u64::MAX,
-                objects_per_document: u64::MAX,
-                values_per_document: u64::MAX,
-                post_state: Default::default(),
-            },
-            expansion: fsl_eval::simulation::model::ExpansionLimits {
-                max_candidates: u64::MAX,
-            },
-            scalar: fsl_replay_base::test_support::scalar_limits(),
-            document: fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimits {
-                bytes: u64::MAX,
-                storage_bytes: u64::MAX,
-                states: usize::MAX,
-                edges: usize::MAX,
-                scalar_bits: u64::MAX,
-                state_edge_visits: u64::MAX,
-            },
-        };
         held.resolve(
             PACKAGE,
             item,
-            limits,
             fsl_replay_base::test_support::fixture_bounds(),
             fsl_replay_base::test_support::fixture_storage(),
         )

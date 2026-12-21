@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 
 use filament_checked::model::capability::Capability;
-use filament_exact::{Integer, NodeKey, PathSegment};
+use filament_exact::{Integer, PathSegment};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
 use fsl_foundation::bound::DomainKind;
@@ -220,8 +220,11 @@ fn subject_proof_bounds_are_independent_of_the_extent() {
     assert_eq!(model.temporal_proof_bounds(), Some(&[][..]));
 
     let key = |ordinal: u32| DomainKey::Population {
-        member_type: NodeKey::new("fixture", vec![PathSegment::Text("member".into())], 0)
-            .expect("a valid key"),
+        member_type: fsl_replay_base::test_support::fixture_key(
+            "fixture",
+            vec![PathSegment::Text("member".into())],
+            0,
+        ),
         ordinal,
     };
     let bounds = BTreeMap::from([
@@ -259,8 +262,11 @@ fn subject_proof_bounds_are_independent_of_the_extent() {
     assert_eq!(trace.temporal_proof_bounds(), None);
     let set = item("function f using v(s: Set<Int[0, 9999]>): Integer pure { size(s) + 1 }");
     let node = DomainKey::Node {
-        node: NodeKey::new("fixture", vec![PathSegment::Text("node".into())], 0)
-            .expect("a valid key"),
+        node: fsl_replay_base::test_support::fixture_key(
+            "fixture",
+            vec![PathSegment::Text("node".into())],
+            0,
+        ),
         path: Vec::new(),
     };
     let refusals = [

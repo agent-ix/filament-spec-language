@@ -189,6 +189,7 @@ fn a_source_tuple_emits_its_declaration_and_ordered_position_rows() {
 #[trace("FR-092-AC-22", "TC-1021")]
 #[test]
 fn ir_joins_the_emitted_tuple_rows_and_refuses_a_misdescribed_position_list() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (package, emission, wire) = emitted(TUPLES);
     let admitted = admit_bytes(&emission, &wire);
     let row = row_of(&package, &emission, "Triple").clone();
@@ -201,10 +202,11 @@ fn ir_joins_the_emitted_tuple_rows_and_refuses_a_misdescribed_position_list() {
         )
         .expect("IR joins the emitted tuple rows");
     let projected = admitted
-        .project_exact_type(
+        .project_exact_type_bounded(
             &row.structural_node,
             &joined,
-            &mut crate::V2ReadLimits::fixture().native_join_budget(),
+            &bounds,
+            &storage,
         )
         .expect("the tuple projects");
     assert_eq!(
@@ -214,16 +216,18 @@ fn ir_joins_the_emitted_tuple_rows_and_refuses_a_misdescribed_position_list() {
     assert_eq!(projected.source_tuple_view(), Some(&row));
 
     let refusal = admitted
-        .project_exact_type(
+        .project_exact_type_bounded(
             &row.structural_node,
             &SelectedExactIdentities::empty(),
-            &mut crate::V2ReadLimits::fixture().native_join_budget(),
+            &bounds,
+            &storage,
         )
         .expect_err("a tuple cannot project without its row");
-    assert_eq!(
-        refusal.code,
-        ExactTypeProjectionErrorCode::UnavailableIdentityWitness
-    );
+    assert!(matches!(
+        refusal,
+        filament_contract_model::ExactTypeProjectionBoundedError::Refused(refusal)
+            if refusal.code == ExactTypeProjectionErrorCode::UnavailableIdentityWitness
+    ));
 
     let mut misordered = row.clone();
     misordered.positions.swap(0, 2);
@@ -369,6 +373,7 @@ const ENUMS: &str = "enum Status { READY, DONE }\n\
 #[trace("FR-092-AC-23", "TC-1021")]
 #[test]
 fn a_source_enum_carries_its_checked_shape_and_ir_joins_it() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (package, emission, wire) = emitted(ENUMS);
     let admitted = admit_bytes(&emission, &wire);
     let rows = crate::emit::selected_rows::selected_source_enum_rows(
@@ -417,10 +422,11 @@ fn a_source_enum_carries_its_checked_shape_and_ir_joins_it() {
             )
             .expect("IR joins the emitted enum rows");
         let projected = admitted
-            .project_exact_type(
+            .project_exact_type_bounded(
                 &row.declaration.structural_node,
                 &joined,
-                &mut crate::V2ReadLimits::fixture().native_join_budget(),
+                &bounds,
+                &storage,
             )
             .expect("the enum projects");
         assert_eq!(projected.value_type(), &ValueType::Enum(shape.clone()));
@@ -483,16 +489,18 @@ fn ir_refuses_an_enum_row_with_a_reordered_or_missing_variant_or_flipped_flag() 
             .expect_err("a row that disagrees with the admitted enum is refused");
     }
     let refusal = admitted
-        .project_exact_type(
+        .project_exact_type_bounded(
             &level.declaration.structural_node,
             &SelectedExactIdentities::empty(),
-            &mut crate::V2ReadLimits::fixture().native_join_budget(),
+            &bounds,
+            &storage,
         )
         .expect_err("no row, no projection");
-    assert_eq!(
-        refusal.code,
-        ExactTypeProjectionErrorCode::UnavailableIdentityWitness
-    );
+    assert!(matches!(
+        refusal,
+        filament_contract_model::ExactTypeProjectionBoundedError::Refused(refusal)
+            if refusal.code == ExactTypeProjectionErrorCode::UnavailableIdentityWitness
+    ));
 }
 
 #[trace("FR-092-AC-23", "TC-1021")]

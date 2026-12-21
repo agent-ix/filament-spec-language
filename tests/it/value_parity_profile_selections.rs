@@ -10,7 +10,7 @@ use filament_exact::{Value, ValueLimits};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::{
     call_site, replay_value_parity, CanonicalAssignment, DependencyInput, EnvelopeSource,
-    Identifier, NoPayload, ProfileSelection, QualifiedName, ReplayLimits, ReplayRequest,
+    NoPayload, ProfileSelection, QualifiedName, ReplayLimits, ReplayRequest,
     ReplayRequestWire, RequestTargetWire, ScalarOutcome, StateEnvironment, TracePosition,
     ValueClaim, ValueParityResult, WitnessEnvelope, WitnessValue,
 };
@@ -46,7 +46,7 @@ fn uc() -> String {
 }
 
 fn inc() -> QualifiedName {
-    QualifiedName::new(vec![Identifier::new("inc").unwrap()]).unwrap()
+    QualifiedName::new(vec![fsl_replay_base::test_support::fixture_identifier("inc")]).unwrap()
 }
 
 fn integer(value: i64) -> ScalarOutcome {

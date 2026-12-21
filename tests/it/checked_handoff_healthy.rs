@@ -146,16 +146,25 @@ fn healthy(unit: &CheckedUnit, total: i64) -> bool {
         .find(|declared| declared.name() == "M::Workflow")
         .expect("M::Workflow is declared")
         .key();
-    let this = ObjectReference::new(
-        UniverseId::new(
-            NodeKey::new("fixture", vec![PathSegment::Text("u".to_owned())], 0)
-                .expect("a node identity"),
-        ),
-        workflow,
-        ObjectId::new("w1".to_owned()).expect("an object id"),
-    );
-    let whole = |value: i64| Value::Integer(fixture_integer_value(i128::from(value)));
     let fixture = FixtureContext::new();
+    let (bounds, storage) = (fixture.bounds(), fixture.storage());
+    let node = NodeKey::construct(
+        "fixture".to_owned(),
+        vec![PathSegment::Text("u".to_owned())],
+        0,
+        bounds,
+        storage,
+    )
+    .expect("a node identity");
+    let this = ObjectReference::construct(
+        UniverseId::construct(node, bounds, storage).expect("a universe"),
+        workflow,
+        ObjectId::construct("w1".to_owned(), bounds, storage).expect("an object id"),
+        bounds,
+        storage,
+    )
+    .expect("a fixture reference");
+    let whole = |value: i64| Value::Integer(fixture_integer_value(i128::from(value)));
     let amount = Value::Quantity(filament_exact::Quantity::new(
         fixture_rational(total, 1),
         first.unit().clone(),
@@ -181,6 +190,8 @@ fn healthy(unit: &CheckedUnit, total: i64) -> bool {
             ],
         )],
         &[],
+        bounds,
+        storage,
     )
     .expect("the workflow closes");
     let current = Observation {

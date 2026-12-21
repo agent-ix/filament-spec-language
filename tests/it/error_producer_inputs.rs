@@ -1548,6 +1548,8 @@ fn an_admitted_complete_population_distinguishes_dangling_protocol_seeds() {
         }))
         .expect("original state encodes");
         let provision = BTreeMap::from([(selected.clone(), bytes)]);
+        let bounds = fsl_replay_base::test_support::fixture_bounds();
+        let storage = fsl_replay_base::test_support::fixture_storage();
         let (observation, _) = admit_value_invariants_snapshot(
             graph.model_inputs(),
             graph.scope().types(),
@@ -1556,6 +1558,8 @@ fn an_admitted_complete_population_distinguishes_dangling_protocol_seeds() {
             &provision,
             &selected,
             ObservationLimits::default(),
+            bounds,
+            storage,
         )
         .expect("structurally valid snapshot admits");
         let node = observation
@@ -1566,10 +1570,10 @@ fn an_admitted_complete_population_distinguishes_dangling_protocol_seeds() {
             .expect("admitted provenance");
         let seed = |object| {
             (
-                filament_exact::ObjectReference::new(
+                fsl_replay_base::test_support::fixture_object_reference(
                     universe.clone(),
                     effective.clone(),
-                    filament_exact::ObjectId::new(object).expect("authored object key"),
+                    object,
                 ),
                 node.clone(),
                 Vec::new(),
@@ -1580,12 +1584,16 @@ fn an_admitted_complete_population_distinguishes_dangling_protocol_seeds() {
             &observation,
             &[seed("parcel-present")],
             None,
+            bounds,
+            storage,
         );
         let missing = admit_protocol_reference_seeds(
             graph.scope().types(),
             &observation,
             &[seed("parcel-missing")],
             None,
+            bounds,
+            storage,
         );
         if complete {
             assert!(
@@ -1661,6 +1669,8 @@ fn selected_model_protocol_seeds_require_complete_present_targets() {
                 "objects":[{"key":"parcel-present","type":population_fixture::ident("Other"),"fields":{}}]}]
         })).expect("original state encodes");
         let provision = BTreeMap::from([(selected.clone(), bytes)]);
+        let bounds = fsl_replay_base::test_support::fixture_bounds();
+        let storage = fsl_replay_base::test_support::fixture_storage();
         let (observation, _) = admit_value_invariants_snapshot(
             graph.model_inputs(),
             graph.scope().types(),
@@ -1669,6 +1679,8 @@ fn selected_model_protocol_seeds_require_complete_present_targets() {
             &provision,
             &selected,
             ObservationLimits::default(),
+            bounds,
+            storage,
         )
         .expect("well-formed state admits independently of seed reachability");
         let node = observation
@@ -1678,16 +1690,18 @@ fn selected_model_protocol_seeds_require_complete_present_targets() {
             ))
             .expect("admitted population provenance");
         for object in ["parcel-present", "parcel-missing"] {
-            let reference = filament_exact::ObjectReference::new(
+            let reference = fsl_replay_base::test_support::fixture_object_reference(
                 universe.clone(),
                 effective.clone(),
-                filament_exact::ObjectId::new(object).expect("original object key"),
+                object,
             );
             let result = admit_protocol_reference_seeds(
                 graph.scope().types(),
                 &observation,
                 &[(reference, node.clone(), Vec::new())],
                 None,
+                bounds,
+                storage,
             );
             match (complete, object, result) {
                 (true, "parcel-present", Ok(())) => {}
@@ -1919,7 +1933,7 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
     .into_value();
     let target = fsl_replay::ReplayTarget::state_clause(
         fsl_replay::QualifiedName::new(vec![
-            filament_exact::Identifier::new("Second").expect("original clause name")
+            fsl_replay_base::test_support::fixture_identifier("Second")
         ])
         .expect("qualified clause"),
     );

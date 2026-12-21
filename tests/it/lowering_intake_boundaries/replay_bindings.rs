@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use super::{identity, source};
 use filament_semantic_value::call::InputRefusal;
 use fsl_replay::{
-    call_site, CanonicalAssignment, DependencyInput, EnvelopeSource, EvaluatedValue, Identifier,
+    call_site, CanonicalAssignment, DependencyInput, EnvelopeSource, EvaluatedValue,
     InputSettlement, QualifiedName, ReplayLimits, ReplayPackage, ReplayRefusal, ReplayRequestWire,
     ReplayResult, RequestTargetWire, StateEnvironment, WitnessValue,
 };
@@ -15,7 +15,7 @@ use ix_trace_rs::trace;
 const PROGRAM: &str = "function positive using v(x: Int[0, 9]): Boolean pure { x > 0 }\nfunction compareInputs using v(left: Int[0, 9], right: Int[0, 9]): Boolean pure { left > right }\nfunction flag using v(x: Boolean): Boolean pure { not x }\nfunction foreign using v(y: Int[0, 9]): Boolean pure { y = 0 }";
 
 fn qualified(name: &str) -> QualifiedName {
-    QualifiedName::new(vec![Identifier::new(name).unwrap()]).unwrap()
+    QualifiedName::new(vec![fsl_replay_base::test_support::fixture_identifier(name)]).unwrap()
 }
 
 fn request(function: &str, supplied: &[(&str, WitnessValue)]) -> ReplayRequestWire {

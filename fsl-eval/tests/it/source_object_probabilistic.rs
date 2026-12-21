@@ -172,7 +172,8 @@ fn rebuilt(
             bare,
             &packages(),
             ModelNormalizationLimits::default(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            &crate::support::route::bounds(),
+            &crate::support::route::builder(crate::support::route::STORAGE_BYTES),
         )
     })
 }
@@ -367,11 +368,12 @@ fn the_model_check_input_retains_source_object_declarations_and_effects() {
          workload W on O { weight O::step = 1; }\n",
     );
     through_the_route("source-object-probabilistic", &package, |bare| {
-        let input = PackageModelInput::of(
+        let input = PackageModelInput::of_bounded(
             bare,
             &packages(),
             ModelNormalizationLimits::default(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            &crate::support::route::bounds(),
+            &crate::support::route::builder(crate::support::route::STORAGE_BYTES),
         )
         .expect("the carried source-object declarations admit");
         let owners = input
@@ -499,7 +501,8 @@ fn a_malformed_source_operation_identity_is_refused_at_the_row() {
                 bare,
                 &packages(),
                 ModelNormalizationLimits::default(),
-                &mut V2ReadLimits::fixture().native_join_budget(),
+                &crate::support::route::bounds(),
+                &crate::support::route::builder(crate::support::route::STORAGE_BYTES),
             )
         },
     ) else {

@@ -826,85 +826,43 @@ mod package_intake_tests {
     use fsl_semantics::model::observation::{AdmissionFailure, AdmissionRecord};
     use ix_trace_rs::trace;
 
-    /// A denied world construction stays a package work-budget refusal through
+    /// A world preparation failure keeps its original workspace stop through
     /// the command boundary.
     #[trace("TC-3220", "FR-1044-AC-16")]
     #[test]
-    fn a_denied_world_charge_keeps_its_native_join_setting() {
-        use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
-        use fsl_package_base::{
-            NativeJoinCause, NativeJoinFailure, NativeJoinLimits, NativeRowError,
-        };
+    fn a_stopped_world_preparation_keeps_its_workspace_stop() {
+        use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
+        use filament_exact::{PhysicalStop, Stop, StorageBudget, StorageClass};
+        use fsl_package_base::{NativeJoinCause, NativeJoinFailure, NativeRowError};
 
         let fixture = fsl_replay_base::test_support::FixtureContext::new();
-        let route_ctx = fixture.exec();
-        let route_stop = |stop| super::super::ctx_stop(&route_ctx, stop);
-        let budget = NativeJoinBudget::new(3, 7);
+        let ctx = fixture.exec();
+        let storage = StorageBudget::new(StorageClass::Workspace, 7);
         let locus = NativeJoinLocus {
             source: NativeJoinLocusSource::AdapterRow(7),
             form: "bare-world-type-environment",
         };
-        let held = budget.storage().reserve(2).unwrap();
-        let denied = budget.storage().reserve(6).unwrap_err();
-        let row = NativeRowError::stopped(denied.clone(), locus);
-        let boxed = NativeJoinFailure::Limit(Box::new(
-            NativeJoinLimits::from_budget(&budget)
-                .refusal(row.clone(), &budget)
-                .unwrap(),
+        let held = storage.reserve(2).unwrap();
+        let denied = storage.reserve(6).unwrap_err();
+        assert!(matches!(
+            denied,
+            Stop::Physical(PhysicalStop::WorkspaceLimit { bound: 7, .. })
         ));
-        let inline = NativeJoinFailure::Rows(row).with_budget(&budget);
+        let failure = NativeJoinFailure::Rows(NativeRowError::stopped(denied.clone(), locus));
 
-        // A later refusal of the same owner never rewrites the attached limit.
         drop(held);
-        budget.storage().reserve(9).unwrap_err();
-        assert_eq!(inline.clone().with_budget(&budget), inline);
-
-        assert_eq!(boxed.native(), inline.native());
-        assert_eq!(boxed.limit(), inline.limit());
-        for failure in [&boxed, &inline] {
-            assert_eq!(failure.setting(), Some(Setting::I2NativeJoinStorage));
-            let NativeJoinCause::Rows(row) = failure.native() else {
-                panic!("world charge retains the original native row");
-            };
-            assert_eq!(row.stop(), Some(&denied));
-            assert_eq!(row.locus(), Some(locus));
-            let limit = failure
-                .limit()
-                .expect("world charge has a stage diagnostic");
-            assert_eq!(limit.setting(), Setting::I2NativeJoinStorage);
-            assert_eq!(limit.configured_bound(), 7);
-            assert_eq!(limit.actual(), 8);
-        }
-        let unit_definitions =
-            NativeJoinFailure::Limit(Box::new(fsl_package_base::NativeJoinLimitError {
-                native: NativeJoinFailure::UnitDefinitions {
-                    setting: Setting::I2WorkUnits,
-                },
-                limit: LimitExceeded::new(Setting::I2WorkUnits, 0, 1),
-            }));
-        for (failure, setting, limit_cause) in [
-            (unit_definitions, "i2.work_units", "work-budget-exceeded"),
-            (boxed, "i2.native_join_storage", "logical-storage-exceeded"),
-            (inline, "i2.native_join_storage", "logical-storage-exceeded"),
-        ] {
-            let cause = package_input_refusal(
-                PendingPackageForm::World(BareSelectionFailure::NativeJoin(failure).into()),
-                "test",
-                &route_stop,
-            );
-            assert_eq!(cause.code().as_str(), "stage_limit_exceeded");
-            assert_eq!(cause.category().exit_code(), 22);
-            let RunCause::AnalyzePackage { message, cause, .. } = cause else {
-                panic!("native world work denial remains a package limit refusal");
-            };
-            assert_eq!(cause.as_deref(), Some(limit_cause));
-            assert!(message.contains(setting), "{message}");
-            assert!(!message.contains("NativeJoinFailure"), "{message}");
-            assert!(
-                !message.contains('{') && !message.contains('}'),
-                "{message}"
-            );
-        }
+        storage.reserve(9).unwrap_err();
+        let NativeJoinCause::Rows(row) = failure.native() else {
+            panic!("world preparation retains the original native row");
+        };
+        assert_eq!(row.stop(), Some(&denied));
+        assert_eq!(row.locus(), Some(locus));
+        let cause = package_input_refusal(
+            PendingPackageForm::World(BareSelectionFailure::NativeJoin(failure).into()),
+            "test",
+            |stop| super::super::ctx_stop(&ctx, stop),
+        );
+        assert!(matches!(cause, RunCause::NativeStop(stop) if stop == denied));
     }
     /// Input admission retains its own class rather than becoming an unnamed fault.
     #[trace("FR-850-AC-3", "FR-940-AC-6")]
