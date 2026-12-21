@@ -5,7 +5,7 @@
 
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
-use filament_exact::{Cancel, CancelCause, ScalarLimits};
+use filament_exact::{Cancel, CancelCause, ValueLimits};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_analyze::monitor::{
@@ -14,14 +14,13 @@ use fsl_analyze::monitor::{
 };
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_replay::spine::{
-    run_clause, ClauseDisposition, ClauseRunRequest, ClauseRunSource,
-    DependencyInput, OverObject, SpineLimits, TemporalTraceRefusal,
-    TemporalUndefinedCause, TemporalVerdict,
+    run_clause, ClauseDisposition, ClauseRunRequest, ClauseRunSource, DependencyInput, OverObject,
+    SpineLimits, TemporalTraceRefusal, TemporalUndefinedCause, TemporalVerdict,
 };
-use fsl_replay_spine::spine::{ClauseRunSelection, TraceInput};
-use fsl_replay_clause::spine::clause::PackageTemporalRequest;
-use fsl_replay_clause::spine::clause::ClauseRunReport;
 use fsl_replay::{OutcomeDocument, OutcomeItem, OutcomeStage};
+use fsl_replay_clause::spine::clause::ClauseRunReport;
+use fsl_replay_clause::spine::clause::PackageTemporalRequest;
+use fsl_replay_spine::spine::{ClauseRunSelection, TraceInput};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use ix_trace_rs::trace;
@@ -127,7 +126,7 @@ impl World {
         &self,
         names: &[&str],
         trace: &[u8],
-        accounting: ScalarLimits,
+        accounting: ValueLimits,
         cancel: &Cancel,
     ) -> Result<MonitorOutcome, StageFailure<MonitorRefusal>> {
         self.run_over(names, "c1", trace, accounting, cancel)
@@ -138,7 +137,7 @@ impl World {
         names: &[&str],
         key: &str,
         trace: &[u8],
-        accounting: ScalarLimits,
+        accounting: ValueLimits,
         cancel: &Cancel,
     ) -> Result<MonitorOutcome, StageFailure<MonitorRefusal>> {
         self.run_with(
@@ -157,7 +156,7 @@ impl World {
         names: &[&str],
         key: &str,
         trace: &[u8],
-        accounting: ScalarLimits,
+        accounting: ValueLimits,
         cancel: &Cancel,
     ) -> Result<MonitorOutcome, StageFailure<MonitorRefusal>> {
         let request = MonitorRequest {
@@ -751,15 +750,15 @@ fn monitor_agrees_with_layer_6_replay() {
     }
 }
 
-/// FR-283-AC-12: an exhausted work budget is incomplete.
+/// FR-283-AC-12: an exhausted integer-bit value bound is incomplete.
 #[trace("TC-766", "FR-283-AC-12")]
 #[test]
-fn an_exhausted_work_budget_is_incomplete() {
+fn an_exhausted_integer_bit_bound_is_incomplete() {
     let mut world = world(&[("P", "", ALWAYS_SMALL)]);
     let prefix = world.positions("w", &[0, 1, 2]);
     let trace = json!({"format": TRACE_FORMAT, "prefix": prefix}).to_string();
-    let accounting = ScalarLimits {
-        work_units: 0,
+    let accounting = ValueLimits {
+        integer_bits: 0,
         ..UNLIMITED
     };
     let outcome = world
@@ -773,7 +772,7 @@ fn an_exhausted_work_budget_is_incomplete() {
     else {
         panic!("an incomplete verdict");
     };
-    assert_eq!(incomplete.limit_kind.as_str(), "work_units");
+    assert_eq!(incomplete.limit_kind.setting().name(), "value.integer_bits");
 }
 
 /// FR-275: a cancelled request stops with its cause and no record.

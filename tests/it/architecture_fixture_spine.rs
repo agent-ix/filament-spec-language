@@ -183,10 +183,17 @@ fn architecture_fixture_binds_references_through_spine_i2() {
     .map_err(failure)
     .expect("the native unit parses")
     .into_value();
-    let models = fsl_replay::spine::select(&parsed, &packages, limits.model, &cancel)
-        .map_err(failure)
-        .expect("the fixture is selected by model M")
-        .into_value();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
+    let models = fsl_replay::spine::select(
+        &parsed,
+        &packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .map_err(failure)
+    .expect("the fixture is selected by model M")
+    .into_value();
     let selected_model = models
         .models()
         .iter()
@@ -381,9 +388,16 @@ fn spine_check(
     )
     .map_err(fault)?
     .into_value();
-    let models = fsl_replay::spine::select(&parsed, packages, limits.model, &cancel)
-        .map_err(fault)?
-        .into_value();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
+    let models = fsl_replay::spine::select(
+        &parsed,
+        packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .map_err(fault)?
+    .into_value();
     Ok(fsl_replay::spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(

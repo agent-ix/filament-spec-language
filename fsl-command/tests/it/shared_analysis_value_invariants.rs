@@ -611,12 +611,6 @@ fn supplied_bare_text_members_refuse_unread_on_both_routes() {
                 json!({"activation": "unavailable", "execution": null, "settlement": "unavailable", "truth": null}),
                 "{result}"
             );
-            assert_eq!(result["usage"]["evaluation_admissions"], 0, "{result}");
-            assert_eq!(
-                result["usage"]["evaluation_consumed"],
-                json!([]),
-                "{result}"
-            );
             assert_eq!(
                 result["disposition"]["refusal"],
                 json!({

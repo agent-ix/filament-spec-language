@@ -539,11 +539,11 @@ fn cyclic_always_over_every_scheduler_carries_its_witness_scheduler() {
     )
     .unwrap();
     let initial = &system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0];
     let schedule = |name: &str| {
         let action = system
-            .actions(initial)
+            .actions(initial, &mut crate::route::TestRoot::new().exec())
             .unwrap()
             .unwrap()
             .into_iter()
@@ -891,9 +891,10 @@ fn a_fair_minimum_ranking_over_the_repeatable_operation_cycle_is_malformed() {
     let raw = system
         .state_key(
             &system
-                .try_initial()
+                .try_initial(&mut crate::route::TestRoot::new().exec())
                 .expect("the fixture native initial domain constructs")[0],
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &crate::route::TestRoot::new().exec(),
         )
         .unwrap()
         .0;
@@ -921,7 +922,7 @@ fn a_fair_minimum_ranking_over_the_repeatable_operation_cycle_is_malformed() {
         binding: Some(binding.reference),
         instance: None,
         initial: system
-            .try_initial()
+            .try_initial(&mut crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")[0]
             .clone(),
         initial_key: initial,

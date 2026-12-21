@@ -74,9 +74,16 @@ fn checked() -> CheckedUnit {
     )
     .expect("R parses")
     .into_value();
-    let models = spine::select(&parsed, &packages, limits.model, &cancel)
-        .expect("R selects its model")
-        .into_value();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
+    let models = spine::select(
+        &parsed,
+        &packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("R selects its model")
+    .into_value();
     spine::check(
         &parsed,
         spine::UnitCheckOptions::new("r".to_owned(), &models, &dependencies, limits, &cancel),

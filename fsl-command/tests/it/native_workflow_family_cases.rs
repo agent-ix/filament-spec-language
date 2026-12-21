@@ -609,12 +609,17 @@ fn checked_boolean_connectives_request_nothing_and_scalar_addition_requests_its_
     );
     assert_eq!(record.requirements().kind(), Capability::ValueValidity);
     assert_eq!(record.owner(), Some("addPair"));
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let closed_sum = filament_exact::IntegerInterval::construct(
+        fsl_replay_base::test_support::fixture_integer_value(0),
+        fsl_replay_base::test_support::fixture_integer_value(18),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("closed sum interval");
     assert_eq!(
         record.result_bound().value_type(),
-        &filament_exact::ValueType::Int(
-            filament_exact::IntegerInterval::new(0_i64.into(), 18_i64.into())
-                .expect("closed sum interval"),
-        )
+        &filament_exact::ValueType::Int(closed_sum)
     );
     assert_eq!(record.extent_roots().len(), 2);
     let context = record

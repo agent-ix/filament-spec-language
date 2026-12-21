@@ -842,9 +842,10 @@ fn the_bound_reference_is_part_of_the_product_key() {
     let model = system
         .state_key(
             &system
-                .try_initial()
+                .try_initial(&mut crate::route::TestRoot::new().exec())
                 .expect("the fixture native initial domain constructs")[0],
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &crate::route::TestRoot::new().exec(),
         )
         .expect("the owner encodes its initial state")
         .0;
@@ -1155,7 +1156,7 @@ fn undefined_replay_distinguishes_workload_repeated_keys_and_scheduler_choices()
     assert!(pre_read[6].is_null(), "unbounded accumulator is null");
     let limits = world.request("Work", ModelCheckLimits::default()).limits;
     let initial = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let workload_decl = system.input().probabilistic.workload("Even").unwrap();
@@ -1474,6 +1475,7 @@ fn rekey_undefined(
             .state_key(
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &crate::route::TestRoot::new().exec(),
             )
             .unwrap()
             .0;
@@ -1614,13 +1616,15 @@ fn assert_same_horizon_zero_witness(
         system
             .state_key(
                 &reproduced.initial,
-                filament_semantic_value::identity_limits::IdentityLimits::default()
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &crate::route::TestRoot::new().exec(),
             )
             .unwrap(),
         system
             .state_key(
                 &expected.initial,
-                filament_semantic_value::identity_limits::IdentityLimits::default()
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &crate::route::TestRoot::new().exec(),
             )
             .unwrap()
     );
@@ -1664,9 +1668,10 @@ fn external_always_initial_key(world: &World, system: &ModelSystem<'_>) -> Proba
     let raw = system
         .state_key(
             &system
-                .try_initial()
+                .try_initial(&mut crate::route::TestRoot::new().exec())
                 .expect("the fixture native initial domain constructs")[0],
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &crate::route::TestRoot::new().exec(),
         )
         .unwrap()
         .0;
@@ -1773,7 +1778,7 @@ fn external_always_path_set_replays_and_refutes_the_upper_bound() {
         binding: binding.map(|binding| binding.reference),
         instance: None,
         initial: system
-            .try_initial()
+            .try_initial(&mut crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")
             .remove(0),
         initial_key: key,

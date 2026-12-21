@@ -497,9 +497,12 @@ fn the_not_digitisable_member_round_trips_through_the_strict_reader() {
         &["c"],
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("timed model");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("timed model");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("clause letters");
+    let letters = system
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
+        .expect("clause letters");
     let refusal = check_digital(
         &DigitalRequest {
             subject: &timed,
@@ -692,9 +695,12 @@ fn a_capture_read_is_refused_by_the_digital_route() {
         &["c"],
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("timed model");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("timed model");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("clause letters");
+    let letters = system
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
+        .expect("clause letters");
     let refusal = check_digital(
         &DigitalRequest {
             subject: &timed,

@@ -291,7 +291,7 @@ impl World {
             &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the subject admits")
-        .instances(&clause.over().1)
+        .instances_with_context(&clause.over().1, &crate::route::TestRoot::new().exec())
     }
 
     /// EN-1's run of `over`'s clause under `universes`, its atom read as
@@ -613,15 +613,21 @@ fn excluded_keys_are_initially_unadmitted_and_deduplicated_in_instance_order() {
     let [clause] = package.checked().temporal_clauses() else {
         panic!("one temporal clause");
     };
+    let bounds_root = crate::route::TestRoot::new();
+    let bounds_exec = bounds_root.exec();
     assert_eq!(
         system
-            .instances(&clause.clause().over().1)
+            .instances_with_context(&clause.clause().over().1, &crate::route::TestRoot::new().exec())
             .expect("instances"),
         [instance("P1", "d"), instance("P2", "a")],
     );
     assert_eq!(
         system
-            .excluded_keys(&clause.clause().over().1)
+            .excluded_keys(
+                &clause.clause().over().1,
+                bounds_exec.bounds(),
+                bounds_exec.builder(),
+            )
             .expect("excluded keys"),
         ["u", "w", "v"],
     );
@@ -636,13 +642,18 @@ fn instances_cross_populations_in_order_and_take_a_repeated_key_once() {
     let check = |held: &[Held<'_>], listed: &[(&str, &[&str])], expected: &[ModelInstance]| {
         let world = world(&[P1, P2], held);
         let package = world.formula("Thing", "always holds(true)");
-        let system = ModelSystem::new(world.subject(&package, universes(listed)).simulation)
+        let system = ModelSystem::new(world.subject(&package, universes(listed)).simulation, &mut crate::route::TestRoot::new().exec())
             .expect("the bounded subject admits");
         let [clause] = package.checked().temporal_clauses() else {
             panic!("one temporal clause");
         };
         let over = &clause.clause().over().1;
-        assert_eq!(system.instances(over).expect("instances"), expected);
+        assert_eq!(
+            system
+                .instances_with_context(over, &crate::route::TestRoot::new().exec())
+                .expect("instances"),
+            expected
+        );
     };
     check(
         &[
@@ -696,16 +707,22 @@ fn state_graph_claims_share_temporal_instance_and_excluded_key_order() {
         ("P1", &["d", "u", "w"]),
     ]);
     let package = world.formula("Thing", "always holds(true)");
-    let system = ModelSystem::new(world.subject(&package, bounded.clone()).simulation)
+    let system = ModelSystem::new(world.subject(&package, bounded.clone()).simulation, &mut crate::route::TestRoot::new().exec())
         .expect("the bounded subject admits");
     let [temporal] = package.checked().temporal_clauses() else {
         panic!("one temporal clause");
     };
+    let bounds_root = crate::route::TestRoot::new();
+    let bounds_exec = bounds_root.exec();
     let temporal_instances = system
-        .instances(&temporal.clause().over().1)
+        .instances_with_context(&temporal.clause().over().1, &crate::route::TestRoot::new().exec())
         .expect("instances");
     let excluded = system
-        .excluded_keys(&temporal.clause().over().1)
+        .excluded_keys(
+            &temporal.clause().over().1,
+            bounds_exec.bounds(),
+            bounds_exec.builder(),
+        )
         .expect("excluded keys");
     let graph_instances = world.reach("Thing", bounded).expect("state graph claim");
     assert_eq!(
@@ -742,10 +759,10 @@ fn hyper_parameters_read_the_held_most_specific_type_or_absent_key() {
     )
     .expect("the subject admits");
     let state = &system
-        .initial_states()
+        .initial_states(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0];
     let held_references = system
-        .invocation_receivers(state)
+        .invocation_receivers(state, &crate::route::TestRoot::new().exec())
         .expect("the initial state exposes its objects");
     assert!(
         held_references.iter().any(|(_, reference)| {
@@ -994,6 +1011,7 @@ fn model_instancing_checks_bounds_initials_and_cross_snapshot_identity_first() {
                 universes(&[("animals", &["c"]), ("moreAnimals", &["c"])]),
             )
             .simulation,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .is_ok());
     assert_eq!(
@@ -1010,6 +1028,7 @@ fn model_instancing_checks_bounds_initials_and_cross_snapshot_identity_first() {
                 universes(&[("animals", &["c"]), ("moreAnimals", &["c"])]),
             )
             .simulation,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("agreeing shared reference admits");
     let initials = fsl_eval::simulation::TransitionSystem::try_initial(&system)
@@ -1054,6 +1073,7 @@ fn model_instancing_checks_bounds_initials_and_cross_snapshot_identity_first() {
                 universes(&[("animals", &["c"]), ("moreAnimals", &["c"])]),
             )
             .simulation,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .err()
     .expect("same-key records with different values are not coalesced");
@@ -1109,7 +1129,7 @@ fn model_instancing_compares_shared_float_fields_by_wire_bits() {
 
     let agreeing = world(populations, held);
     let (package, _) = agreeing.clause("Animal");
-    assert!(ModelSystem::new(agreeing.subject(&package, bounded_universes()).simulation).is_ok());
+    assert!(ModelSystem::new(agreeing.subject(&package, bounded_universes()).simulation, &mut crate::route::TestRoot::new().exec()).is_ok());
 
     let mut differing = world(populations, held);
     let identity = differing.initial[0].clone();
@@ -1128,7 +1148,7 @@ fn model_instancing_compares_shared_float_fields_by_wire_bits() {
         serde_json::to_vec(&snapshot).expect("snapshot JSON"),
     );
     let (package, _) = differing.clause("Animal");
-    let refusal = ModelSystem::new(differing.subject(&package, bounded_universes()).simulation)
+    let refusal = ModelSystem::new(differing.subject(&package, bounded_universes()).simulation, &mut crate::route::TestRoot::new().exec())
         .err()
         .expect("different Float64 bit patterns are not identical records");
     let AdmissionFailure::Refused(record) = refusal else {
@@ -1284,10 +1304,12 @@ impl World {
         universes: Vec<PopulationUniverse>,
     ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
         let package = self.formula(over, formula);
-        let system = ModelSystem::new(self.subject(&package, universes.clone()).simulation)
+        let system = ModelSystem::new(self.subject(&package, universes.clone()).simulation, &mut crate::route::TestRoot::new().exec())
             .expect("the subject admits");
         let node = &package.checked().temporal_clauses()[0];
-        let letters = system.clause_letters(node).expect("an unguarded clause");
+        let letters = system
+            .clause_letters(node, &crate::route::TestRoot::new().exec())
+            .expect("an unguarded clause");
         check_model(
             ModelCheckRequest {
                 fingerprint: None,
@@ -1319,10 +1341,12 @@ impl World {
         universes: Vec<PopulationUniverse>,
     ) -> ModelCheckOutcome {
         let package = self.clause_text(&format!("M::{over}"), activation, formula);
-        let system = ModelSystem::new(self.subject(&package, universes.clone()).simulation)
+        let system = ModelSystem::new(self.subject(&package, universes.clone()).simulation, &mut crate::route::TestRoot::new().exec())
             .expect("the subject admits");
         let node = &package.checked().temporal_clauses()[0];
-        let letters = system.clause_letters(node).expect("a clause");
+        let letters = system
+            .clause_letters(node, &crate::route::TestRoot::new().exec())
+            .expect("a clause");
         check_model(
             ModelCheckRequest {
                 fingerprint: None,
@@ -1361,9 +1385,11 @@ impl World {
         )
         .expect("the subject admits");
         let node = &package.checked().temporal_clauses()[0];
-        let letters = system.clause_letters(node).expect("a clause");
+        let letters = system
+            .clause_letters(node, &crate::route::TestRoot::new().exec())
+            .expect("a clause");
         let start = system
-            .initial_states()
+            .initial_states(&crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")[0]
             .clone();
         instances
@@ -1392,9 +1418,11 @@ impl World {
         )
         .expect("the subject admits");
         let node = &package.checked().temporal_clauses()[0];
-        let letters = system.clause_letters(node).expect("an unguarded clause");
+        let letters = system
+            .clause_letters(node, &crate::route::TestRoot::new().exec())
+            .expect("an unguarded clause");
         let start = system
-            .initial_states()
+            .initial_states(&crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")[0]
             .clone();
         let formula = node.clause().formula();
@@ -1684,9 +1712,11 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
                 CheckingLimits::default().nodes(),
             )
             .expect("the package clause rebuilds");
-        let source_letters = source_system.clause_letters(node).expect("source letters");
+        let source_letters = source_system
+            .clause_letters(node, &crate::route::TestRoot::new().exec())
+            .expect("source letters");
         let bytes_letters = bytes_system
-            .package_clause_letters(&package_source_clause, &key)
+            .package_clause_letters(&package_source_clause, &key, &crate::route::TestRoot::new().exec())
             .expect("package letters");
         let read =
             |route: &str,
@@ -1707,7 +1737,7 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
                 .map(|instance| {
                     let root = TestRoot::new();
                     let mut exec = root.exec();
-                    let start = &system.initial_states().expect("the fixture native initial domain constructs")[0];
+                    let start = &system.initial_states(&crate::route::TestRoot::new().exec()).expect("the fixture native initial domain constructs")[0];
                     if guard {
                         letters.activation(instance, start, &mut exec)
                     } else {
@@ -2063,7 +2093,9 @@ fn absent_key_guard_provenance_flows_through_let_aliases_and_helpers() {
         )
         .expect("the subject admits");
         let node = &package.checked().temporal_clauses()[0];
-        let letters = system.clause_letters(node).expect("an unguarded clause");
+        let letters = system
+            .clause_letters(node, &crate::route::TestRoot::new().exec())
+            .expect("an unguarded clause");
         check_model(
             ModelCheckRequest {
                 fingerprint: None,
@@ -2125,11 +2157,12 @@ fn letters_refuse_a_non_reference_over() {
         world
             .subject(&package, universes(&[("P1", &["l"])]))
             .simulation,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the subject admits");
     let node = &package.checked().temporal_clauses()[0];
     assert_eq!(
-        system.clause_letters(node).err(),
+        system.clause_letters(node, &crate::route::TestRoot::new().exec()).err(),
         Some(LettersRefusal::OverNotReference)
     );
 }
@@ -2184,16 +2217,19 @@ fn an_atom_that_is_no_holds_atom_of_the_clause_is_a_fault() {
         world
             .subject(&package, universes(&[("P1", &["l"])]))
             .simulation,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the subject admits");
     let node = &package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("an unguarded clause");
+    let letters = system
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
+        .expect("an unguarded clause");
     let formula = node.clause().formula();
     let not_holds = (0..formula.nodes().len())
         .find(|index| !matches!(formula.nodes()[*index], FormulaNode::Holds { .. }))
         .expect("the `always` node");
     let start = system
-        .initial_states()
+        .initial_states(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let read = letters.atom(
@@ -2221,12 +2257,14 @@ fn a_refused_holds_evaluation_is_a_refusal_of_the_atom_and_of_the_check() {
         "contains(allInstances<M::Thing>(M::PM), x)",
     );
     let bounded = || universes(&[("PM", &["a", "b"])]);
-    let system = ModelSystem::new(world.subject(&package, bounded()).simulation)
+    let system = ModelSystem::new(world.subject(&package, bounded()).simulation, &mut crate::route::TestRoot::new().exec())
         .expect("the subject admits");
     let node = &package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("an unguarded clause");
+    let letters = system
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
+        .expect("an unguarded clause");
     let start = system
-        .initial_states()
+        .initial_states(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let read = letters.atom(
@@ -2290,12 +2328,15 @@ fn a_state_is_observed_once_for_all_the_reads_of_it() {
         world
             .subject(&package, universes(&[("P1", &["l", "s"])]))
             .simulation,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the subject admits");
     let node = &package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("an unguarded clause");
+    let letters = system
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
+        .expect("an unguarded clause");
     let start = system
-        .initial_states()
+        .initial_states(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     assert_eq!(letters.observations(), 0);
@@ -2348,12 +2389,13 @@ fn a_changed_state_is_observed_afresh() {
         world
             .subject(&package, universes(&[("P1", &["l", "s"])]))
             .simulation,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the subject admits");
     let node = &package.checked().temporal_clauses()[0];
     let atom = holds_atom(node);
     let states = system
-        .initial_states()
+        .initial_states(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs");
     assert_eq!(states.len(), 2, "two initial states");
     let instance = instance("P1", "s");
@@ -2364,10 +2406,10 @@ fn a_changed_state_is_observed_afresh() {
     };
     let oracle: Vec<_> = states
         .iter()
-        .map(|state| read(&system.clause_letters(node).expect("letters"), state))
+        .map(|state| read(&system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("letters"), state))
         .collect();
     assert_ne!(oracle[0], oracle[1], "the two states read differently");
-    let cached = system.clause_letters(node).expect("letters");
+    let cached = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("letters");
     for index in [0, 1, 0, 1, 1] {
         assert_eq!(
             read(&cached, &states[index]),
@@ -2510,7 +2552,7 @@ fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
     let both = || universes(&[("P1", &["l", "spare"]), ("Q", &["a", "b"])]);
     let limits = ModelCheckLimits::default();
     let system =
-        ModelSystem::new(world.subject(&package, both()).simulation).expect("the subject admits");
+        ModelSystem::new(world.subject(&package, both()).simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let evaluator_clause = clause;
     let letters = CheckedHyperLetters::new(&package, &evaluator_clause, vec![&system])
         .expect("the letters build");
@@ -2774,9 +2816,9 @@ fn given_initial_states_write_the_admitted_member_type() {
     let (package, clause) = world.clause("Thing");
     let held = || universes(&[("P1", &["l"])]);
     let read =
-        ModelSystem::new(world.subject(&package, held()).simulation).expect("the subject admits");
+        ModelSystem::new(world.subject(&package, held()).simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let states: Vec<_> = read
-        .initial_states()
+        .initial_states(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .iter()
         .map(|state| {
@@ -2794,7 +2836,9 @@ fn given_initial_states_write_the_admitted_member_type() {
     let filament_exact::ValueType::Reference(thing) = &over else {
         panic!("a reference `over` type");
     };
-    let instances = given.instances(&over).expect("the instances");
+    let instances = given
+        .instances_with_context(&over, &crate::route::TestRoot::new().exec())
+        .expect("the instances");
     let [instance] = instances.as_slice() else {
         panic!("one admitted key: {instances:?}");
     };

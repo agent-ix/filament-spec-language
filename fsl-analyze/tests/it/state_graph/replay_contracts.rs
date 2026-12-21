@@ -459,8 +459,9 @@ fn undefined_subject_evidence_replays_from_its_expression_locus() {
             let other = system
                 .successors(
                     &system
-                        .try_initial()
+                        .try_initial(&mut crate::route::TestRoot::new().exec())
                         .expect("the fixture native initial domain constructs")[0],
+                    &mut crate::route::TestRoot::new().exec(),
                 )
                 .expect("expands")
                 .successors
@@ -538,10 +539,16 @@ fn a_package_subject_reports_each_undefined_expression_at_its_locus() {
             let dead_end = system
                 .successors(
                     &system
-                        .try_initial()
+                        .try_initial(&mut crate::route::TestRoot::new().exec())
                         .expect("the fixture native initial domain constructs")[0],
+                    &mut crate::route::TestRoot::new().exec(),
                 )
-                .and_then(|first| system.successors(&first.successors[0].1))
+                .and_then(|first| {
+                    system.successors(
+                        &first.successors[0].1,
+                        &mut crate::route::TestRoot::new().exec(),
+                    )
+                })
                 .expect("expands")
                 .successors
                 .remove(0)

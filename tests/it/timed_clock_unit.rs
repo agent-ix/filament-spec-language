@@ -92,6 +92,8 @@ fn interval_key(text: &str, clock_unit: &str) -> TimedIntervalKey {
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("no model selection");
     let clocks = BTreeMap::from([(

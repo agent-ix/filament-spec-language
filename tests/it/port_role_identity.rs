@@ -124,10 +124,17 @@ fn a_port_role_keeps_its_port_identity_through_emission_and_read_back() {
     .map_err(failure)
     .expect("the native unit parses")
     .into_value();
-    let models = fsl_replay::spine::select(&parsed, &packages, limits.model, &cancel)
-        .map_err(failure)
-        .expect("model M is selected")
-        .into_value();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
+    let models = fsl_replay::spine::select(
+        &parsed,
+        &packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .map_err(failure)
+    .expect("model M is selected")
+    .into_value();
     let checked = fsl_replay::spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(

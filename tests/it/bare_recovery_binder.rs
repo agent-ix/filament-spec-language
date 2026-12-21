@@ -723,9 +723,16 @@ fn assert_case_arm_union(unrelated: &str) {
     )
     .expect("the case-arm unit parses")
     .into_value();
-    let models = spine::select(&parsed, &packages, limits.model, &cancel)
-        .expect("the model is selected")
-        .into_value();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
+    let models = spine::select(
+        &parsed,
+        &packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the model is selected")
+    .into_value();
     let checked = spine::check(
         &parsed,
         spine::UnitCheckOptions::new(

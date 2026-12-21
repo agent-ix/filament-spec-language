@@ -146,10 +146,17 @@ fn compile_with_model(document: Vec<u8>, declarations: &str) -> CheckedUnit {
     .map_err(failure)
     .expect("source parses")
     .into_value();
-    let models = spine::select(&parsed, &packages, limits.model, &cancel)
-        .map_err(failure)
-        .expect("model selected")
-        .into_value();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
+    let models = spine::select(
+        &parsed,
+        &packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .map_err(failure)
+    .expect("model selected")
+    .into_value();
     spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(

@@ -863,6 +863,8 @@ fn population_view(
     match normalize(
         domain,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     ) {
         NormalizeOutcome::Completed(view) => view,
         other => panic!("model must normalize before runtime input tests: {other:?}"),
@@ -896,6 +898,8 @@ fn real_population_inputs_reach_foreign_incomplete_and_cardinality_codes() {
         GeneralizationClosure::Closed,
         Some(1),
         &mut meter(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     ) else {
         panic!("a foreign model identity must refuse")
     };
@@ -907,6 +911,8 @@ fn real_population_inputs_reach_foreign_incomplete_and_cardinality_codes() {
         GeneralizationClosure::Open,
         Some(1),
         &mut meter(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     ) else {
         panic!("unknown subtype closure cannot admit a population")
     };
@@ -930,6 +936,8 @@ fn real_population_inputs_reach_foreign_incomplete_and_cardinality_codes() {
         GeneralizationClosure::Closed,
         Some(1),
         &mut meter(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     ) else {
         panic!("well-formed closed members admit independently of a later query bound")
     };
@@ -986,6 +994,8 @@ fn population_member_ceiling_returns_a_typed_denial() {
         GeneralizationClosure::Closed,
         Some(1),
         &mut meter,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     ) else {
         panic!("population member ceiling must refuse the concrete member")
     };
@@ -1038,6 +1048,8 @@ fn an_actual_abstract_instance_produces_invalid_runtime_input() {
         GeneralizationClosure::Closed,
         Some(1),
         &mut meter,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     ) else {
         panic!("an abstract object type has no direct instance")
     };
@@ -1108,6 +1120,8 @@ fn real_invocations_distinguish_recorded_delta_from_frame_permission() {
             },
             &mut meter(),
             &mut meter(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
         )
     };
     assert!(matches!(invoke(&post, &[]), AdmissionOutcome::Admitted(_)));
@@ -1464,11 +1478,13 @@ fn an_admitted_complete_population_distinguishes_dangling_protocol_seeds() {
     .expect("original source parses")
     .into_value();
     let packages = fsl_semantics::model::intake::ModelPackageInput::new();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
     let models = fsl_replay::spine::select(
         &parsed,
         &packages,
         ModelNormalizationLimits::default(),
-        &cancel,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("source model selection")
     .into_value();
@@ -1838,11 +1854,13 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
     )
     .expect("original replay source parses")
     .into_value();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
     let models = fsl_replay::spine::select(
         &parsed,
         &packages,
         ModelNormalizationLimits::default(),
-        &cancel,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("real model selection")
     .into_value();
@@ -2049,6 +2067,8 @@ fn real_protocol_refusals_require_the_result_preserving_projection_entry() {
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("actual selected model");
     let declarations = PackageDeclarations::assemble(

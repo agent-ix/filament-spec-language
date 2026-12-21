@@ -67,9 +67,16 @@ fn an_empty_derived_dimension_stays_derived_through_lowering_and_replay() {
     )
     .expect("parses")
     .into_value();
-    let models = spine::select(&parsed, &Default::default(), spine_limits.model, &cancel)
-        .expect("selects")
-        .into_value();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
+    let models = spine::select(
+        &parsed,
+        &Default::default(),
+        spine_limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("selects")
+    .into_value();
     let checked = spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(

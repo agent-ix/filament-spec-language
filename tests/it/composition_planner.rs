@@ -87,6 +87,8 @@ fn dependency(identity: &str, clauses: &str) -> Dependency {
         &built.selections().models,
         &models,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the model is admitted");
     let declarations =
@@ -160,6 +162,8 @@ fn compile(declaration: &str, dependencies: &[&Dependency]) -> Result<CheckedPac
         &built.selections().models,
         &no_models,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("an empty model selection is admitted");
     let assembled = PackageDeclarations::assemble(raw, PACKAGE.to_owned(), built, models, imports)

@@ -475,7 +475,15 @@ fn position_inputs_with_models<'a>(
     )
     .and_then(|parsed| {
         let parsed = parsed.into_value();
-        let models = spine::select(&parsed, model_packages, limits.spine.model, cancel)?;
+        let fixture =
+            fsl_replay_base::test_support::FixtureContext::new().with_cancel((*cancel).clone());
+        let models = spine::select(
+            &parsed,
+            model_packages,
+            limits.spine.model,
+            fixture.bounds(),
+            fixture.storage(),
+        )?;
         Ok((parsed, models.into_value()))
     });
     let inputs = match result {
@@ -1239,9 +1247,17 @@ fn hyper_behaviour_same_spelling_roles(
     )
     .unwrap()
     .into_value();
-    let selected = spine::select(&parsed, models, limits.model, cancel)
-        .unwrap()
-        .into_value();
+    let fixture =
+        fsl_replay_base::test_support::FixtureContext::new().with_cancel((*cancel).clone());
+    let selected = spine::select(
+        &parsed,
+        models,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .unwrap()
+    .into_value();
     let ordinary = spine::check(
         &parsed,
         UnitCheckOptions::new(HOST_PACKAGE.into(), &selected, dependencies, limits, cancel),

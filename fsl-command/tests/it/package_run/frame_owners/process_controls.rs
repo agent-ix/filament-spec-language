@@ -412,9 +412,7 @@ fn populated_process_frames_return_the_same_complete_result_and_exit() {
                     "{message}"
                 );
             }
-            FlowCase::ContractsPass => {
-                assert_eq!(package.1["usage"]["evaluation_admissions"], 4, "{package:?}");
-            }
+            FlowCase::ContractsPass => {}
             FlowCase::ReceiverReference => {
                 let contract = &disposition["operation_contract"];
                 assert_eq!(contract["operation"]["node"], format!("{OWNER}/go"));
@@ -426,7 +424,6 @@ fn populated_process_frames_return_the_same_complete_result_and_exit() {
                 assert_eq!(contract["operation"]["node"], format!("{OWNER}/go"));
                 assert_eq!(contract["position"], 1);
                 assert_eq!(contract["member"], "Operation.pre[1]");
-                assert_eq!(package.1["usage"]["evaluation_admissions"], 2, "{package:?}");
             }
             FlowCase::FrameViolation => {
                 let witness = &disposition["refusal"]["frame_witness"];

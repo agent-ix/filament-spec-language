@@ -2789,7 +2789,12 @@ fn aggregate_cache_cost(world: &World, name: &str) -> (u64, u64) {
     let trace = TimestampedTrace::admit(
         name,
         WindowClock {
-            name: if name == "Counted" { "plant-ms" } else { "events" }.into(),
+            name: if name == "Counted" {
+                "plant-ms"
+            } else {
+                "events"
+            }
+            .into(),
             profile: if name == "Counted" { STAMPED } else { EVENTS }.into(),
             unit: if name == "Counted" { "ms" } else { "events" }.into(),
             cover: ClockCover::Exact,
@@ -3041,8 +3046,8 @@ fn each_call_preserves_batch_report_and_session_order() {
     }
 }
 
-/// FR-820 "Bytes", FR-643-AC-12: a state whose call exhausted a per-call
-/// work limit writes that limit into its bytes, and the state read back
+/// FR-820 "Bytes": a state whose call reaches its per-call integer-bit
+/// value limit writes that stop into its bytes, and the state read back
 /// reports the same `incomplete` report.
 #[test]
 #[trace("TC-2320", "FR-820-AC-3")]
@@ -3056,8 +3061,8 @@ fn an_exhausted_state_reads_back_from_its_bytes_with_its_limit() {
             None,
             ProgressLowerBoundary::AuthoritativeOrigin,
         );
-        open.limits.accounting = filament_exact::ScalarLimits {
-            work_units: 3,
+        open.limits.accounting = filament_exact::ValueLimits {
+            integer_bits: 0,
             ..UNLIMITED
         };
         let node = clause_node(&world, name);
@@ -3076,12 +3081,14 @@ fn an_exhausted_state_reads_back_from_its_bytes_with_its_limit() {
                 break;
             }
         }
-        assert!(exhausted, "{name}: the work limit ends the evaluation");
+        assert!(exhausted, "{name}: the value limit ends the evaluation");
         let bytes = state.to_bytes().expect("writes");
         let document: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
-        assert_eq!(
-            document["exhausted"]["limit_kind"], "work_units",
-            "{name}: the bytes carry the limit"
+        assert!(
+            document["exhausted"]
+                .to_string()
+                .contains("value.integer_bits"),
+            "{name}: the bytes carry the value limit: {document}"
         );
         let resumed = ClauseState::from_bytes(world.unit.package(), node, &open, &bytes, &cancel)
             .expect("reads back");
@@ -3781,7 +3788,7 @@ fn each_snapshot_advance_reports_the_batch_report_over_the_prefix() {
     let mut steps = Vec::new();
     for index in 5..values.len() {
         let advance = held.advance(position(index), &cancel).expect("advances");
-        steps.push(work(&advance.report.usage));
+        steps.push(advance.report.usage.temporal_visits);
         if index % 40 == 0 || index + 1 == values.len() {
             let batch = run_package_temporal(&PackageTemporalRequest {
                 bounds: Default::default(),
@@ -3806,7 +3813,7 @@ fn each_snapshot_advance_reports_the_batch_report_over_the_prefix() {
     let late = &steps[steps.len() - 20..];
     assert!(
         late.iter().all(|step| *step <= steps[10]),
-        "per-step work stays flat: {steps:?}"
+        "per-step temporal visits stay flat: {steps:?}"
     );
 }
 
@@ -4156,7 +4163,7 @@ fn ledger_state<'a>(
 /// twice the first steps', and each report equals FR-330's over the prefix.
 #[test]
 #[trace("TC-2320", "FR-820-AC-1", "FR-820-AC-2")]
-fn a_finite_observed_state_does_flat_work_per_step() {
+fn a_finite_observed_state_does_flat_temporal_visits_per_step() {
     let world = world();
     let cancel = Cancel::new();
     let count: u64 = 200;
@@ -4172,13 +4179,13 @@ fn a_finite_observed_state_does_flat_work_per_step() {
             let advance = state
                 .advance(admitted(&world, name, &observed, index), &cancel)
                 .expect("advances");
-            let decided = advance.decided.as_ref().map_or(0, |decided| {
-                decided.usage.temporal_visits + work(&decided.usage)
-            });
+            let decided = advance
+                .decided
+                .as_ref()
+                .map_or(0, |decided| decided.usage.temporal_visits);
             steps.push(
                 advance.report.usage.temporal_visits
                     + advance.report.usage.trace_positions
-                    + work(&advance.report.usage)
                     + decided,
             );
             assert_eq!(state.retained(), 0, "{name} at {index}");

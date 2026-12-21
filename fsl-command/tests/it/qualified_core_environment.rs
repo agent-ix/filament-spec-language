@@ -215,7 +215,7 @@ fn replay_outcome() -> JsonValue {
         obligation_identity: site.obligation_identity().clone(),
         backend: "fsl.test-counterexample".to_owned(),
         state_environment: StateEnvironment::new(Vec::new()),
-        accounting_limits: default_accounting(),
+        value_limits: default_accounting(),
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,
@@ -230,7 +230,13 @@ fn replay_outcome() -> JsonValue {
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
             work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-            output_bytes: wire.accounting_limits.projection_bytes,
+            output_bytes: wire
+                .stage_limits
+                .get(fsl_foundation::setting::Setting::EmitOutputBytes.name())
+                .copied()
+                .unwrap_or_else(|| {
+                    fsl_replay::spine::PackageEmissionLimits::default().output_bytes
+                }),
         },
     );
     let replayed = fsl_replay::replay(fsl_replay::ReplayJob::new(
