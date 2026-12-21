@@ -879,7 +879,7 @@ fn reward_bound(
 mod charge_tests {
     use super::*;
     use crate::exact_probabilistic::{ProbEdge, ProbKey, ProductKind};
-    use filament_exact::{Cancel, Integer, Rational};
+    use filament_exact::{Cancel, StorageBox};
     use ix_trace_rs::trace;
 
     /// `s0 -> {s1, s2}` (both positive), `s1 -> s3`, and `s3 -> s1` with
@@ -911,9 +911,17 @@ mod charge_tests {
             action: None,
             draw: None,
             to: ids[to],
-            probability: Rational::from_integer(Integer::from(probability)),
-            elapsed: Rational::from_integer(Integer::from(0_i64)),
-            rewards: Vec::new(),
+            probability: fsl_replay_base::test_support::fixture_boxed_rational(
+                u64::try_from(probability).expect("fixture probabilities are nonnegative"),
+                1,
+            ),
+            elapsed: fsl_replay_base::test_support::fixture_boxed_rational(0, 1),
+            rewards: StorageBox::admitted(
+                Vec::new(),
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
+            .expect("empty fixture rewards fit"),
         };
         product.edges = vec![edge(0, 1, 1), edge(0, 2, 1), edge(1, 3, 1), edge(3, 1, 0)];
         product
@@ -933,6 +941,7 @@ mod charge_tests {
             states: 16,
             edges: 16,
             scalar_bits: 128,
+            state_edge_visits: 32,
         };
         let cancel = Cancel::new();
         let root = crate::test_context::TestRoot::with_cancel(&cancel);
@@ -980,6 +989,7 @@ mod charge_tests {
             states: 16,
             edges: 16,
             scalar_bits: 128,
+            state_edge_visits: 32,
         };
         let cancel = Cancel::new();
         let root = crate::test_context::TestRoot::with_cancel(&cancel);

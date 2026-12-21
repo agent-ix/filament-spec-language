@@ -770,12 +770,16 @@ fn genuine_source_and_package_unique_applicable_definition_omission_and_wrong_ef
             explicit["observations"][4]["evidence"] = serde_json::json!({"definition":original["observations"][3]["evidence"]["definition"]});
             let explicit = assess_declared_checkpoint(system, budget, cancel, &explicit).unwrap();
             assert_eq!(
-                legacy.obligations(), explicit.obligations(),
+                legacy.obligations(),
+                explicit.obligations(),
                 "admitted omission and actual explicit definition have identical raw results"
             );
-            let foreign_effect =
-                fsl_foundation::node_wire::node_key_to_json(definitions.get(&1).unwrap())
-                    .expect("the original checked key writer");
+            let foreign_effect = fsl_foundation::node_wire::node_key_to_json(
+                definitions.get(&1).unwrap(),
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
+            .expect("the original checked key writer");
             for observation in [3, 4, 5] {
                 let mut wrong = original.clone();
                 if observation == 4 {

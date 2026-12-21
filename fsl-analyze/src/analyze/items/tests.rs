@@ -456,8 +456,7 @@ fn model_refusals_are_unsupported_only_for_unsupported_codes() {
 #[trace("TC-763", "FR-281-AC-11")]
 #[test]
 fn statistical_refusals_follow_the_table() {
-    let cancel = filament_exact::Cancel::new();
-    let route_root = AnalyzeLimits::published(DeadlineSupply::Unbounded).route_root(&cancel);
+    let route_root = crate::test_context::TestRoot::new();
     let exec = route_root.exec();
     let settled = |source: &dyn Fn() -> StatisticalRefusal| match statistical_refusal(source(), &exec) {
         EngineReport::Statistical(record, _) => {
@@ -519,8 +518,7 @@ fn statistical_refusals_follow_the_table() {
 fn allocation_predicate_refusals_keep_the_original_owned_and_shared_source() {
     use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
     use std::sync::Arc;
-    let cancel = filament_exact::Cancel::new();
-    let route_root = AnalyzeLimits::published(DeadlineSupply::Unbounded).route_root(&cancel);
+    let route_root = crate::test_context::TestRoot::new();
     let exec = route_root.exec();
 
     let owned_location = ExpressionLocation::at(ExpressionOwner::Expression, &[4, 1]);

@@ -1692,6 +1692,7 @@ pub(super) mod pass_fixtures {
             states: 16,
             edges: 16,
             scalar_bits: 128,
+            state_edge_visits: 32,
         }
     }
 
@@ -1814,6 +1815,7 @@ mod charge_tests {
                 states: 16,
                 edges: 16,
                 scalar_bits: 128,
+                state_edge_visits: 32,
             },
             &exec,
         );
@@ -1839,7 +1841,7 @@ mod charge_tests {
     fn row(label: &str) -> ExactProbabilityValue {
         ExactProbabilityValue {
             state: key(label.as_bytes()),
-            value: rational(1),
+            value: fsl_replay_base::test_support::fixture_rational(1, 1),
         }
     }
 
@@ -1935,6 +1937,7 @@ mod charge_tests {
                     states: 16,
                     edges: 16,
                     scalar_bits: 128,
+                    state_edge_visits: 32,
                 },
                 &exec,
             );

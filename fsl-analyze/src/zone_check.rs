@@ -38,8 +38,8 @@ pub(crate) fn read_back_unchanged(
     identity: serde_json::Value,
     claim: &OccurrenceKey,
 ) -> Option<(serde_json::Value, ZoneCertificate<OccurrenceKey>)> {
-    let root = crate::exec_fixture::Root::new();
-    let ctx = root.ctx();
+    let root = crate::test_context::TestRoot::new();
+    let ctx = root.exec();
     read_back(built, identity, claim, None, &ctx)
 }
 
@@ -117,7 +117,7 @@ fn same_place_constraints(
 
 #[cfg(test)]
 mod transport_tests {
-    use filament_exact::{Integer, NodeKey, Origin, PathSegment, Role};
+    use filament_exact::Integer;
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_replay::{
         DivergenceWitness, DivergentTarget, LuBounds, StoredCertNode, StoredZone,
@@ -129,9 +129,9 @@ mod transport_tests {
     #[trace("FSpec-TC-371")]
     #[test]
     fn a_witness_the_wire_decodes_differently_is_not_read_back_unchanged() {
-        let key = NodeKey::new("fixture", vec![PathSegment::Text("claim".to_owned())], 0)
-            .expect("fixture occurrence");
-        let occurrence = OccurrenceKey::new(key, Origin::new(Role::new("claim"), 0));
+        let key = fsl_replay_base::test_support::fixture_node(7);
+        let origin = fsl_replay_base::test_support::fixture_origin("claim", 0);
+        let occurrence = OccurrenceKey::new(key, origin);
         let node = |key: &[u8]| StoredCertNode {
             state_key: fsl_eval::simulation::StateKey::from_canonical_bytes(key.to_vec()),
             automaton_state: 0,
@@ -165,7 +165,9 @@ mod transport_tests {
         let (honest_wire, _) = super::read_back_unchanged(&certificate, json!({}), &occurrence)
             .expect("the honest witness reads back unchanged");
         certificate.admitted.as_mut().expect("witness").target = DivergentTarget::Quiescent(1);
-        let forged_wire = fsl_replay::read_stored_certificate(&certificate)
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
+        let forged_wire = fsl_replay::read_stored_certificate(&certificate, &exec)
             .expect("stored matrices")
             .to_wire(json!({}))
             .expect("the target is omitted by the writer");

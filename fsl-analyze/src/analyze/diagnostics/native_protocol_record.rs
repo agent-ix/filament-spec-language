@@ -471,7 +471,6 @@ mod tests {
                 warnings: Vec::new(),
                 cause,
                 usage: DiagnosticUsage {
-                    work_units: 0,
                     retained_bytes: 0,
                 },
             };

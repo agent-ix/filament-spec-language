@@ -53,7 +53,7 @@ fn selected_package_export_uses_its_models_to_lower_object_state() {
             "identity": "test:w21:unit.native", "document": "W21", "formal_revision": 1}},
         "output": {"package": "package.json"},
         "handoff": {"directory": "handoff", "package_name": "test:w21:unit.native",
-            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}
+            "native_join": {"storage": 1_u64 << 24}}
     }});
     let compile_path = directory.path().join("compile.json");
     std::fs::write(&compile_path, compile.to_string()).unwrap();

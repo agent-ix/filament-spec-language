@@ -240,11 +240,11 @@ fn a_refutation_that_does_not_replay_settles_with_no_counterexample() {
 /// `refuted`, `decisive-counterexample`, with the
 /// `Undefined` counterexample that names `a` and `b` and the division-by-zero
 /// cause, after its replay reproduces it; the outcomes of a `match` whose
-/// reading is incomplete (FR-177-AC-6, FR-178-AC-6) settle `inconclusive`,
-/// `MatchUndetermined`.
+/// reading is cancelled (FR-177-AC-6, FR-178-AC-6) retain that Stop through
+/// settlement as incomplete.
 #[trace("TC-607", "FR-182-AC-8")]
 #[test]
-fn an_undefined_tuple_refutes_and_an_undetermined_match_is_inconclusive() {
+fn an_undefined_tuple_refutes_and_a_cancelled_match_stops_as_incomplete() {
     let divided = " and (if present(b.step.Vault::step.i) then q(value(b.step.Vault::step.i)) \
                    else 0) = 0";
     let world = World::new_with_kernel_function(
@@ -306,18 +306,22 @@ fn an_undefined_tuple_refutes_and_an_undetermined_match_is_inconclusive() {
         let record = settle(world, outcome);
         assert!(matches!(
             record.value(),
-            TerminalValue::Inconclusive(InconclusiveCause::MatchUndetermined)
+            TerminalValue::Incomplete(IncompleteCause::Cancelled {
+                source: filament_exact::CancelCause::Requested
+            })
         ));
         assert_eq!(
             row(&record),
             (
-                ResultLabel::Inconclusive,
-                SettlementBasis::Unsettled,
-                Execution::Completed,
-                Truth::Pending,
-                Category::Inconclusive
+                ResultLabel::Failed,
+                SettlementBasis::Unavailable,
+                Execution::ResourceIncomplete,
+                Truth::Unavailable,
+                Category::Incomplete
             )
         );
+        assert_eq!(record.limit_reached(), None);
+        assert_eq!(record.count(), None);
         assert_eq!(record.counterexample(), None);
     }
 }
