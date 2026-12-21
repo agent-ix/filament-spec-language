@@ -1969,7 +1969,6 @@ mod tests {
             Some(filament_eval::ExecutionBackendChoice::Interpreter),
             None,
             None,
-            &route_ctx,
         )
         .unwrap()
     }
@@ -2258,7 +2257,6 @@ mod tests {
             Some(filament_eval::ExecutionBackendChoice::Interpreter),
             None,
             Some(owner),
-            &route_ctx,
         )
         .expect("the declared observation owner admits the original source projection");
         assert_eq!(
