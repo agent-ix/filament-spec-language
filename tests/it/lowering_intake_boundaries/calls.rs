@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use super::{identity, source};
-use filament_exact::{Cancel, Integer, Value};
+use filament_exact::{Cancel, Value};
 use fsl_replay::spine::{
     self, Call, CallArgument, CallOutcome, DependencyInput, RunRefusal, SpineLimits,
 };
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_replay_base::test_support::prelude::fixture_integer_value;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -41,7 +42,7 @@ fn call(
 fn integer(parameter: &str, value: i64) -> CallArgument {
     CallArgument {
         parameter: parameter.to_owned(),
-        value: Value::Integer(Integer::from(value)),
+        value: Value::Integer(fixture_integer_value(i128::from(value))),
     }
 }
 
@@ -117,7 +118,7 @@ fn a_named_boolean_call_completes_under_bounded_execution() {
         }]
     };
     let CallOutcome::Completed(value) = call("negateFlag", arguments()).unwrap() else {
-        panic!("sufficient work must complete");
+        panic!("the bounded call completes");
     };
     assert_eq!(value.form(), json!({"boolean":true}));
 }
