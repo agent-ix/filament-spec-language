@@ -139,7 +139,7 @@ impl<'a> PackageHyperSubject<'a> {
             };
             let certificate = fsl_replay::PackageHyperClosureRequest {
                 subject: fsl_replay::CheckedProductSubject {
-                    subjects: match super::hyper_route::checked_hyper_subjects(&subjects) {
+                    subjects: match super::hyper_route::checked_hyper_subjects(&subjects, &exec) {
                         Ok(subjects) => subjects,
                         Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
                     },

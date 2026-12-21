@@ -176,7 +176,6 @@ impl From<fsl_eval::simulation::model::PendingClauseForm> for ClauseItemRefusal 
 }
 
 /// The inputs of one authored-clause item.
-#[derive(Clone)]
 pub struct ClauseSubject<'a> {
     package: &'a CheckedPackage,
     input: ModelCheckInput<'a>,
@@ -260,9 +259,9 @@ impl<'a> ClauseSubject<'a> {
     #[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
     #[implements("FR-621-AC-37")]
     #[implements("FR-1030-AC-13")]
-    pub fn item(&self, index: RequestIndex) -> AnalyzeItem<'a> {
-        let subject = self.clone();
+    pub fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
         let claim = OccurrenceKey::new(self.node.identity().clone(), self.node.claim().clone());
+        let subject = self;
         let output_claim = claim.clone();
         AnalyzeItem::new_with_output_admission(
             index,
@@ -1583,13 +1582,25 @@ impl<'a> PackageClauseSubject<'a> {
             en6::BACKEND_ID,
             move |cancel, _engine, request_claim, _diagnostic, output_owner| {
                 let subject = &self;
+                let root = subject.limits.route_root(cancel);
+                let mut exec = root.exec();
                 let Some(binding) = subject.facts.time_binding() else {
                     return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
-                let form = subject.temporal.clone().unwrap_or_default();
+                let form = match subject
+                    .temporal
+                    .as_ref()
+                    .map(|temporal| temporal.checked_copy(exec.bounds(), exec.builder()))
+                    .transpose()
+                {
+                    Ok(form) => form.unwrap_or_default(),
+                    Err(stop) => {
+                        return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                            stop,
+                        )))
+                    }
+                };
                 let simulation = subject.simulation();
-                let root = subject.limits.route_root(cancel);
-                let mut exec = root.exec();
                 let system = match owned_model(
                     simulation.clone(),
                     Some(&form),
@@ -2084,6 +2095,7 @@ pub(super) fn package_protocol_freedom_item<'a>(
     binding: SubjectBinding<'a>,
     limits: AnalyzeLimits,
     selection: PackageProtocolSelection<'_>,
+    exec: &EvalContext<'_>,
 ) -> AnalyzeItem<'a> {
     let PackageProtocolSelection {
         claim,
@@ -2094,6 +2106,19 @@ pub(super) fn package_protocol_freedom_item<'a>(
         invocation,
         source_observation,
     } = selection;
+    let form = match form.checked_copy(exec.bounds(), exec.builder()) {
+        Ok(form) => form,
+        Err(stop) => {
+            return AnalyzeItem::new(
+                index,
+                Capability::TemporalSatisfaction,
+                CLAUSE_FAMILY,
+                Mode::Bounded,
+                en1::BACKEND_ID,
+                move |_| EngineReport::Refused(super::items::kernel_stop_refusal(stop)),
+            )
+        }
+    };
     PackageProtocolWork {
         input: package.input(),
         clause: None,
@@ -2101,7 +2126,7 @@ pub(super) fn package_protocol_freedom_item<'a>(
         occurrence: claim.clone(),
         binding,
         limits,
-        form: form.clone(),
+        form,
         package_bytes,
         supply,
         protocol,
