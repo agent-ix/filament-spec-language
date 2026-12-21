@@ -378,7 +378,10 @@ fn exact_positive(value: &Value, ctx: &EvalContext<'_>) -> Result<Rational, Exac
     Ok(rational)
 }
 
-fn rational(value: &Rational, ctx: &EvalContext<'_>) -> Result<Value, filament_exact::Stop> {
+pub(super) fn rational(
+    value: &Rational,
+    ctx: &EvalContext<'_>,
+) -> Result<Value, filament_exact::Stop> {
     let text = |integer: &Integer| {
         fsl_foundation::scalar_wire::integer_text(
             integer,
@@ -466,7 +469,6 @@ pub fn plan_outcome(
     result: &mut PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>,
     plan: Option<&RenderedPlan>,
     output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
-    ctx: &EvalContext<'_>,
     ctx: &EvalContext<'_>,
 ) -> Result<Value, fsl_analyze::plan_search::PlanSearchError<RuleStop>> {
     if matches!(result.cause, Some(PlanStopCause::NativeFailure(_))) {
