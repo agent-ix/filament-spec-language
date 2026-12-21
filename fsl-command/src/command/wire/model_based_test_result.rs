@@ -193,9 +193,7 @@ fn counterexample_json(
         Counterexample::Contract(document) => {
             contract_counterexample_json(document, bounds, storage)
         }
-        Counterexample::ContractWire(value) => {
-            Ok(fsl_foundation::unique_json::Deep::copy(value).into_inner())
-        }
+        Counterexample::ContractWire(value) => Ok(value.clone()),
     }
 }
 

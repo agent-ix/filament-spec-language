@@ -56,11 +56,13 @@ pub(super) fn details(
             fsl_foundation::diagnostic::EncodingRefusal::Limit(limit) => {
                 let mut fields = super::super::package_read_limit_details(limit, None);
                 if let Some(locus) = limit.locus() {
-                    let locus = fsl_replay::OutcomeLocus::of(locus, bounds, storage)
-                        .map_err(PlanDetailsError::Stopped)?;
                     fields.insert(
                         "locus".to_owned(),
-                        serde_json::to_value(locus).map_err(PlanDetailsError::Serialization)?,
+                        serde_json::to_value(
+                            fsl_replay::OutcomeLocus::of(locus, bounds, storage)
+                                .map_err(PlanDetailsError::Stopped)?,
+                        )
+                        .map_err(PlanDetailsError::Serialization)?,
                     );
                 }
                 types::Details::Object(fields)

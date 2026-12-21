@@ -147,9 +147,9 @@ fn clause_selection(
         fsl_replay_spine::spine::ClauseReadError::Invalid(reason) => {
             invalid(&reason.at, reason.reason)
         }
-        fsl_replay_spine::spine::ClauseReadError::Stopped(record) => {
-            RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Stopped(record)))
-        }
+        fsl_replay_spine::spine::ClauseReadError::Stopped(record) => RunCause::SpineRun(
+            Box::new(fsl_replay::spine::RunRefusal::Stopped(record)),
+        ),
     })
 }
 

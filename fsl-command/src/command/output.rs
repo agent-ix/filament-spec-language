@@ -45,8 +45,8 @@ impl PreparedAnalyzeDocument {
         exec: &fsl_eval::context::EvalContext<'_>,
         locus: filament_contract_model::NativeJoinLocus,
     ) -> Result<Self, fsl_replay::NativeProtocolPrefixRefusal> {
-        let bytes =
-            std::mem::size_of::<OriginalAnalyzeDocument>() + 2 * std::mem::size_of::<usize>();
+        let bytes = std::mem::size_of::<OriginalAnalyzeDocument>()
+            + 2 * std::mem::size_of::<usize>();
         selection.admit_recording_read_work(exec, locus)?;
         let lease = selection.reserve_recording_read(exec, bytes, locus)?;
         // No result, terminal or proof is present during preparation.
@@ -392,19 +392,25 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         | RunCause::PlanTransition(_)
         | RunCause::PlanTransitionIdentity(_)
         | RunCause::PlanStorageCapacity { .. } => {
-            let wire = wire_limits();
-            let details = plan::details(&error.cause, wire.bounds, wire.storage).map_err(
-                |error| match error {
-                    plan::PlanDetailsError::Serialization(error) => error,
-                    plan::PlanDetailsError::Stopped(stop) => serde_json::Error::io(
-                        std::io::Error::other(NativeRunResultError::Stopped(stop)),
-                    ),
-                },
-            )?;
-            (
-                types::Stage::Native(fsl_foundation::Phase::Evaluate),
-                details,
-            )
+            (types::Stage::Native(fsl_foundation::Phase::Evaluate), {
+                let cancel = filament_exact::Cancel::new();
+                let bounds = fsl_replay_spine::route::route_bounds(
+                    fsl_replay_base::limits::default_value_limits(),
+                    &cancel,
+                );
+                let route_ctx = fsl_replay_spine::route::route_ctx(
+                    &bounds,
+                    filament_eval::StorageLimits::default(),
+                );
+                plan::details(&error.cause, route_ctx.bounds(), route_ctx.builder()).map_err(
+                    |failure| match failure {
+                        plan::PlanDetailsError::Stopped(stop) => serde::ser::Error::custom(
+                            format!("bounded plan failure details stopped: {stop:?}"),
+                        ),
+                        plan::PlanDetailsError::Serialization(error) => error,
+                    },
+                )?
+            })
         }
         RunCause::NativeConstruction {
             requested,
@@ -790,17 +796,10 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         ),
         RunCause::AnalyzeComposition(refusal) => match refusal.as_ref() {
             fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(request) => {
-                use fsl_replay::planner::RequestRefusal;
                 match request.as_ref() {
-                    RequestRefusal::Stopped { stop, .. } => (
+                    fsl_replay::planner::RequestRefusal::Stopped { stop, .. } => (
                         types::Stage::PackageRead,
                         types::Details::Object(super::kernel_stop_details(stop)),
-                    ),
-                    RequestRefusal::Cancelled(cause) => (
-                        types::Stage::Request,
-                        types::Details::Object(super::kernel_stop_details(
-                            &filament_exact::Stop::Cancelled { cause: *cause },
-                        )),
                     ),
                     _ if !request.pointer().is_empty() => (
                         types::Stage::Request,
@@ -1733,7 +1732,9 @@ mod tests {
         use fsl_foundation::budget::{
             OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits,
         };
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits { output_bytes: 5 });
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            output_bytes: 5,
+        });
         owner.admit_output_bytes(4).unwrap();
         let failure = owner.admit_output_bytes(2).unwrap_err();
         let cause = super::super::analyze::analyze_document_cause(
@@ -2190,8 +2191,9 @@ mod tests {
     #[test]
     #[trace("FR-090-AC-27")]
     fn family_incomplete_source_call_renders_owned_snapshot() {
-        let observation_limits =
-            fsl_foundation::budget::OutputAdmissionLimits { output_bytes: 4096 };
+        let observation_limits = fsl_foundation::budget::OutputAdmissionLimits {
+            output_bytes: 4096,
+        };
         let owner = fsl_foundation::budget::OutputAdmission::new(observation_limits);
         #[derive(Debug)]
         struct DynamicFields;

@@ -42,7 +42,10 @@ pub(super) fn prepare(
         ));
     }
     let stage = overrides.spine_limits();
-    let bounds = super::route_bounds(fsl_replay_base::limits::default_value_limits(), cancel);
+    let bounds = super::route_bounds(
+        overrides.value_limits_over(fsl_replay_base::limits::default_value_limits()),
+        cancel,
+    );
     let route =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let selection = super::super::model_based_test::decode(member, route.bounds(), route.builder())
@@ -322,8 +325,7 @@ pub(super) fn execute(
                 format: fsl_replay::spine::Label::new(),
                 model_based_test: result,
             },
-        )
-        .map_err(RunCause::Output)?,
+        )?,
         outcome: None,
         requirements: None,
         sources: crate::Sources::default(),

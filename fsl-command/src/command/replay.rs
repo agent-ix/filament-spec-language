@@ -51,12 +51,9 @@ mod tests {
             &cancel,
             &deadline,
         );
-        assert!(matches!(
-            failure,
-            Err(RunCause::NativeStop(filament_exact::Stop::Cancelled {
-                cause: CancelCause::Deadline
-            }))
-        ));
+        assert!(
+            matches!(failure, Err(RunCause::NativeStop(filament_exact::Stop::Cancelled { cause: CancelCause::Deadline })))
+        );
     }
 }
 
@@ -79,13 +76,15 @@ impl ReplayFailure {
             &self.refusal,
             ReplayRefusal::Stopped(record)
                 if matches!(record.cause, fsl_foundation::stop_record::StopCause::Cancelled | fsl_foundation::stop_record::StopCause::Deadline)
-        ) && matches!(
-            self.outcome
-                .diagnostics()
-                .first()
-                .and_then(OutcomeDiagnostic::locus),
-            Some(OutcomeLocus::Input { .. })
-        ) {
+        )
+            && matches!(
+                self.outcome
+                    .diagnostics()
+                    .first()
+                    .and_then(OutcomeDiagnostic::locus),
+                Some(OutcomeLocus::Input { .. })
+            )
+        {
             return OutcomeDocument::new(
                 fsl_replay::Operation::Replay,
                 None,
@@ -255,12 +254,18 @@ pub(super) fn run_bytes(
     let route_bounds = fsl_replay_spine::route::route_bounds(route_value_limits, cancel);
     let route_ctx =
         fsl_replay_spine::route::route_ctx(&route_bounds, filament_eval::StorageLimits::default());
+    let cancelled = |cause| -> Result<RunCause> {
+        let record = route_ctx
+            .portable_stop(filament_exact::Stop::Cancelled { cause }, None)
+            .map_err(|_| RunCause::AnalyzeFault)?;
+        let refusal = fsl_replay::ReplayRefusal::Stopped(record);
+        let outcome = fsl_replay::OutcomeDocument::from_replay_refusal_at(&refusal, request_path);
+        Ok(RunCause::Replay(Box::new(ReplayFailure { refusal, outcome })))
+    };
     let poll = || {
         deadline.poll();
         cancel.cause().map_or(Ok(()), |cause| {
-            Err(RunCause::NativeStop(filament_exact::Stop::Cancelled {
-                cause,
-            }))
+            Err(RunCause::NativeStop(filament_exact::Stop::Cancelled { cause }))
         })
     };
     poll()?;
@@ -278,9 +283,7 @@ pub(super) fn run_bytes(
             if let Some(cause) = cancel.cause() {
                 let record = route_ctx
                     .portable_stop(filament_exact::Stop::Cancelled { cause }, None)
-                    .map_err(|fsl_foundation::stop_record::NotAStop(stop)| {
-                        RunCause::NativeStop(stop)
-                    })?;
+                    .map_err(|_| RunCause::AnalyzeFault)?;
                 let refusal = fsl_replay::ReplayRefusal::Stopped(record);
                 let outcome =
                     fsl_replay::OutcomeDocument::from_replay_refusal_at(&refusal, request_path);
@@ -358,13 +361,10 @@ pub(super) fn run_bytes(
                 requirements: None,
                 sources: crate::Sources::default(),
             };
-            deadline
-                .commit_at(DeadlineCheckpoint::RunPublication)
-                .map_or(Ok(published), |cause| {
-                    Err(RunCause::NativeStop(filament_exact::Stop::Cancelled {
-                        cause,
-                    }))
-                })
+            deadline.commit_at(DeadlineCheckpoint::RunPublication).map_or(
+                Ok(published),
+                |cause| Err(RunCause::NativeStop(filament_exact::Stop::Cancelled { cause })),
+            )
         }
         Err(refusal) => {
             let outcome =

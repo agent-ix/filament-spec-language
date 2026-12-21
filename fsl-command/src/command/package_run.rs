@@ -691,7 +691,10 @@ fn prepare_clause(
         observation.path = Some(file.clone());
         observations.insert(key.clone(), observation);
     }
-    let bounds = route_bounds(fsl_replay_base::limits::default_value_limits(), cancel);
+    let bounds = route_bounds(
+        overrides.value_limits_over(fsl_replay_base::limits::default_value_limits()),
+        cancel,
+    );
     let exec = fsl_replay_spine::route::route_exec(&bounds);
     let ledger = match clause.selection.ledger_path() {
         Some(_) => admitted

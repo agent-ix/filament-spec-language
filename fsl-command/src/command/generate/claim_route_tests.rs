@@ -73,7 +73,6 @@ impl GenerateExecutor for Recorder {
         let context = FixtureContext::new().with_cancel(cancel.clone());
         let (bounds, storage) = (context.bounds(), context.storage());
         let subject = package.subject().clone();
-        let read_limit = package.limits().read.work;
         let mut selections = Vec::new();
         for (index, item) in items.iter().enumerate() {
             if self.settle_all {
@@ -101,9 +100,14 @@ impl GenerateExecutor for Recorder {
                         .expect("fixture claim resolution completes"),
                 ),
                 Ok(route) => {
-                    let (_, _, parts) = match package
-                        .route_context_for(&route, index, &subject, read_limit, bounds, storage)
-                    {
+                    let (_, _, parts) = match package.route_context_for(
+                        &route,
+                        index,
+                        &subject,
+                        1 << 20,
+                        bounds,
+                        storage,
+                    ) {
                         Ok(context) => context,
                         Err(error) => {
                             return Err(error
@@ -146,13 +150,15 @@ impl GenerateExecutor for Recorder {
                 kind: "proof-harness".to_owned(),
                 identity: "sq/harness".to_owned(),
                 bytes: b"harness".to_vec(),
-                source_map: vec![GenerateSourceMapEntry::whole_artifact(
-                    claim.occurrence(),
-                    b"harness".len(),
-                    context.bounds(),
-                    context.storage(),
-                )
-                .expect("the generated artifact records its exact occurrence")],
+                source_map: vec![
+                    GenerateSourceMapEntry::whole_artifact(
+                        claim.occurrence(),
+                        b"harness".len(),
+                        context.bounds(),
+                        context.storage(),
+                    )
+                    .expect("the generated artifact records its exact occurrence"),
+                ],
             }],
         }
     }
@@ -315,21 +321,24 @@ fn function_claim_join_preserves_its_storage_stop() {
             )
             .expect("the function claim resolves before storage is exhausted");
         let subject = inputs.subject().clone();
-        let read_limit = inputs.limits().read.work;
         let owner = inputs.native_join_budget().storage().clone();
         let _reserved = owner
             .reserve(owner.bound() - owner.live())
             .expect("the fixture can reserve the remaining live storage");
         let failure = inputs
-            .route_context_for(&route, 0, &subject, read_limit, context.bounds(), &owner)
+            .route_context_for(&route, 0, &subject, 1 << 20, context.bounds(), &owner)
             .expect_err("the function identity join requires more storage");
+        let GeneratePackageItemError::FunctionClauseUnread {
+            native_join: Some(failure),
+            ..
+        } = failure
+        else {
+            panic!("the function join retains its native failure: {failure:?}");
+        };
         assert!(
             matches!(
-                &failure,
-                GeneratePackageItemError::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
-                    bound,
-                    ..
-                }))
+                failure.stop(),
+                Some(Stop::Physical(PhysicalStop::WorkspaceLimit { bound, .. }))
                     if *bound == owner.bound()
             ),
             "{failure:?}"
@@ -1107,9 +1116,11 @@ fn a_temporal_clause_name_and_a_claim_name_are_claims_and_select_no_function() {
         // `temporal_clause_names` row: a claim, no function.
         assert!(view.claim_name("Unused").is_some());
         assert!(view.value_function("Unused").is_none());
-        assert!(package_value_claim(&view, "Unused", None, bounds, storage)
-            .expect("the temporal name lookup completes")
-            .is_none());
+        assert!(
+            package_value_claim(&view, "Unused", None, bounds, storage)
+                .expect("the temporal name lookup completes")
+                .is_none()
+        );
         // A function is a function and no claim.
         assert!(view.claim_name("Small").is_none());
         assert!(view.value_function("Small").is_some());
@@ -1122,9 +1133,11 @@ fn a_temporal_clause_name_and_a_claim_name_are_claims_and_select_no_function() {
         let view = fsl_package::BarePackage::new(inputs.package());
         assert!(view.claim_name("Q1").is_some());
         assert!(view.value_function("Q1").is_none());
-        assert!(package_value_claim(&view, "Q1", None, bounds, storage)
-            .expect("the postcondition name lookup completes")
-            .is_none());
+        assert!(
+            package_value_claim(&view, "Q1", None, bounds, storage)
+                .expect("the postcondition name lookup completes")
+                .is_none()
+        );
     });
 }
 
@@ -1187,13 +1200,12 @@ fn analyze_and_generate_resolve_one_occurrence_and_one_declined_result() {
             semantic_type: None,
         };
         let subject = inputs.subject().clone();
-        let read_limit = inputs.limits().read.work;
         let error = inputs
             .route_context_for(
                 &ClaimRoute::FunctionClause(forced),
                 0,
                 &subject,
-                read_limit,
+                1 << 20,
                 bounds,
                 storage,
             )
