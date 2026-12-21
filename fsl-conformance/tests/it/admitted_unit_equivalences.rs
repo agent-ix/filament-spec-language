@@ -41,8 +41,8 @@ fn compile(source: &str) -> fsl_replay::EmittedUnit<fsl_replay::AdmittedContext>
         StageLimits::default(),
         ReplayLimits::default(),
     );
-    compile_admitted(request, &fixture.exec())
-    .expect("the dimension-equivalence unit is admitted")
+    let exec = fixture.exec();
+    compile_admitted(request, &exec).expect("the dimension-equivalence unit is admitted")
 }
 
 #[trace("TC-1092", "FR-398-AC-6", "FR-398-AC-7")]
@@ -174,13 +174,14 @@ fn admitted_dimension_equivalence_preserves_exact_root_ratio_and_wrong_kind() {
             declaration: equivalence.node().clone(),
         })
     );
-    let has_time_equivalence = context.dimension_equivalences().try_fold(false, |found, entry| {
+    let has_time_equivalence: Result<bool, filament_exact::Stop> =
+        context.dimension_equivalences().try_fold(false, |found, entry| {
         if found {
             Ok(true)
         } else {
             Ok(entry.node() == time.node())
         }
-    });
+        });
     assert_eq!(has_time_equivalence, Ok(false));
 }
 
