@@ -961,8 +961,82 @@ impl<'a> RunRequest<'a> {
 pub fn run<W: super::SourceWriter>(
     request: RunRequest<'_>,
 ) -> Result<CallExecution, Box<RunRefusal>> {
-    run_reading_with_policy::<W, _>(request, CallEmissionPolicy::Complete, |_, _, _, _| Ok(()))
-        .map(|(outcome, ())| outcome)
+    match run_reading_with_policy::<W, _>(
+        request,
+        CallEmissionPolicy::Complete,
+        |_, _, _, _| Ok(()),
+    ) {
+        Ok((outcome, ())) => Ok(outcome),
+        Err(refusal) => match checked_call_value_stop(&refusal) {
+            Some(incomplete) => Ok(CallExecution {
+                backend: None,
+                outcome: CallOutcome::Incomplete(incomplete),
+            }),
+            None => Err(refusal),
+        },
+    }
+}
+
+/// Source preparation uses the call's value bounds. Report its value stops
+/// with the same incomplete result as a bound reached during evaluation.
+#[implements("FR-255-AC-7", "FR-286-AC-5")]
+fn checked_call_value_stop(refusal: &RunRefusal) -> Option<CallIncomplete> {
+    use filament_exact::LimitKind;
+    use fsl_foundation::stop_record::{limit_setting, StopCause, StopNeeded, StopRecord, StopUnit};
+    use fsl_semantics::check::{AssemblyCause, CheckCause};
+
+    let (stop, location) = match refusal {
+        RunRefusal::KernelStop(stop) => (stop, None),
+        RunRefusal::Compile(compile) => match compile.as_ref() {
+            CompileRefusal::Assembly { refusal } => {
+                let AssemblyCause::Stopped(stop) = &refusal.pairs().first().first().cause else {
+                    return None;
+                };
+                (stop, None)
+            }
+            CompileRefusal::Check { refusals } => {
+                let primary = &refusals.head().refusal;
+                let CheckCause::Stopped(stop) = primary.cause.unwrapped() else {
+                    return None;
+                };
+                (stop, Some(&primary.location))
+            }
+            CompileRefusal::Emit(fsl_package_base::EmitRefusal::Stopped(stop), _) => {
+                (stop.as_ref(), None)
+            }
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let Stop::ValueLimit {
+        limit,
+        bound,
+        needed,
+    } = stop
+    else {
+        return None;
+    };
+    let cause = if *limit == LimitKind::LiveOccurrences {
+        StopCause::LiveFrames
+    } else {
+        StopCause::ValueLimit
+    };
+    Some(CallIncomplete {
+        stop: StopRecord {
+            cause,
+            setting: Some(limit_setting(*limit)),
+            bound: Some(*bound),
+            needed: Some(StopNeeded {
+                amount: *needed,
+                unit: StopUnit::of_limit(*limit),
+            }),
+            location: None,
+            call_stack: Vec::new(),
+            position: None,
+            steps: None,
+        },
+        location: location.cloned(),
+    })
 }
 
 /// [`run`] over one compile, and, once the call has run, `read` over the

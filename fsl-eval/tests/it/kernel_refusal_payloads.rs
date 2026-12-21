@@ -38,7 +38,7 @@ fn refusal<T: std::fmt::Debug>(outcome: Outcome<T>) -> Refusal {
 /// the real record map.
 fn rendered(refusal: &Refusal) -> (String, String, Vec<(String, String)>) {
     let record = kernel_refusal_record(refusal, None, &Spelling::new(&bounds(), &storage()))
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
         .expect("a refusal record");
     (
         record.code().code().to_owned(),
@@ -97,7 +97,7 @@ fn ieee_not_exact_names_the_result_width_and_flags() {
             &bounds(),
             &storage(),
         )
-        .unwrap_or_else(std::panic::panic_any),
+        .unwrap_or_else(|stop| std::panic::panic_any(stop)),
     );
     assert_record(
         &inexact_f64,
@@ -115,7 +115,7 @@ fn ieee_not_exact_names_the_result_width_and_flags() {
             &bounds(),
             &storage(),
         )
-        .unwrap_or_else(std::panic::panic_any),
+        .unwrap_or_else(|stop| std::panic::panic_any(stop)),
     );
     assert_record(
         &inexact_f32,
@@ -139,7 +139,7 @@ fn ieee_not_exact_names_the_result_width_and_flags() {
     );
     let from_exact = refusal(exact_to_ieee(
         &Rational::from_parts(&int(1), &int(3), &bounds(), &storage())
-            .unwrap_or_else(std::panic::panic_any),
+            .unwrap_or_else(|stop| std::panic::panic_any(stop)),
         IeeeWidth::Binary64,
         RoundingMode::Exact,
         &bounds(),
@@ -242,7 +242,7 @@ fn arithmetic_refusals_name_their_result_domain() {
         &[("expected", "Int[0, 9]")],
     );
     let half = Rational::from_parts(&int(1), &int(2), &bounds(), &storage())
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
     let domain =
         RationalDomain::construct(interval(-3, 9), interval(2, 9), &bounds(), &storage()).unwrap();
     let refused = refusal(evaluate_rational_arithmetic(
@@ -289,7 +289,7 @@ fn decimal_refusals_name_the_declared_target() {
         &[("expected", "Decimal[-100, 100; 0, 2]")],
     );
     let third = Rational::from_parts(&int(1), &int(3), &bounds(), &storage())
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
     let refused = refusal(Outcome::<()>::Stopped(
         target
             .place(&third, &bounds(), &storage())

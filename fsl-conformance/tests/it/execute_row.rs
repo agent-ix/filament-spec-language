@@ -130,7 +130,7 @@ function seven using v(): Integer pure { 3 + 4 }
         Stop::ValueLimit { limit: LimitKind::IntegerBits, bound: 0, .. }
     ));
     let document = written(&limited);
-    assert_eq!(document["result"]["kind"], "incomplete");
+    assert_eq!(document["result"]["kind"], "incomplete", "{document}");
     assert_eq!(document["result"]["limit"]["field"], "value.integer_bits");
     assert_eq!(document["result"]["limit"]["bound"], "0");
 }

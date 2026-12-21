@@ -563,6 +563,14 @@ impl fmt::Display for MonitorRefusal {
 fn admission_document(failure: &AdmissionFailure, message: String) -> OutcomeDocument {
     let (category, diagnostic) =
         fsl_engine_kernel::engine_kernel::admission_refusal::admission_refusal(failure, message);
+    let category = match failure {
+        AdmissionFailure::Stopped(stop) => {
+            fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop)
+                .0
+                .category()
+        }
+        _ => category,
+    };
     OutcomeDocument::new(Operation::Monitor, None, category).with_diagnostics(vec![diagnostic])
 }
 
