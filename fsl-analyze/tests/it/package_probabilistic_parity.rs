@@ -14,6 +14,31 @@ use fsl_semantics::model::observation::{
 use ix_trace_rs::trace;
 use serde_json::json;
 
+fn bounded_object_reference(
+    reference: &filament_exact::ObjectReference,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> filament_exact::ObjectReference {
+    let universe = filament_exact::UniverseId::construct(
+        reference.universe().root_type().clone(),
+        bounds,
+        storage,
+    )
+    .expect("the fixture universe fits route bounds");
+    let object_type = reference
+        .object_type()
+        .checked_copy(bounds, storage)
+        .expect("the fixture object type fits route bounds");
+    let object = filament_exact::ObjectId::construct(
+        reference.object().as_str().to_owned(),
+        bounds,
+        storage,
+    )
+    .expect("the fixture object identity fits route bounds");
+    filament_exact::ObjectReference::construct(universe, object_type, object, bounds, storage)
+        .expect("the fixture object reference fits route bounds")
+}
+
 use crate::analyze_cli_support::{
     analyze, label, package_selection, request_over, Workspace, HANDOFF,
 };
@@ -648,7 +673,7 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_evaluation() 
             predicate,
             checked.checked().scope().types(),
             &objects,
-            Some(over.checked_copy(fixture_bounds(), fixture_storage()).expect("bounded reference")),
+            Some(bounded_object_reference(over, fixture_bounds(), fixture_storage())),
             Vec::new(),
             &mut exec,
         )
@@ -659,7 +684,7 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_evaluation() 
             predicate: package_predicate,
             types: bare.world(fixture_bounds(), fixture_storage()).expect("the package world").types(),
             objects: &objects,
-            over: Some(over.checked_copy(fixture_bounds(), fixture_storage()).expect("bounded reference")),
+            over: Some(bounded_object_reference(over, fixture_bounds(), fixture_storage())),
             further: Vec::new(),
             ctx: &mut exec,
         })

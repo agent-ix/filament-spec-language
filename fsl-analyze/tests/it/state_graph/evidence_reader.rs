@@ -42,7 +42,6 @@ fn read(
             document,
             &["a"],
             ReplayLimits::default(),
-            output_owner,
         )
         .map(|replayed| replayed.settlement)
 }
@@ -192,7 +191,6 @@ fn a_single_existential_envelope_is_checked_for_its_kind_and_subject() {
             &["a"],
             crate::graph_world::GraphReplayControls {
                 limits: ReplayLimits::default(),
-                output_owner: &mut graph_output_owner,
             },
         )
     };
@@ -320,7 +318,6 @@ fn replay_arm(world: &World, arm: &Value) -> Result<GraphReplaySettlement, Repla
             &["a"],
             crate::graph_world::GraphReplayControls {
                 limits: ReplayLimits::default(),
-                output_owner: &mut crate::analyze_cli_support::output_admission_for_limits(&limits),
             },
         )
         .map(|replay| replay.settlement)
@@ -676,7 +673,6 @@ fn a_written_path_pair_reads_back_and_replays() {
             },
             &["j"],
             ReplayLimits::default(),
-            &mut graph_output_owner,
         )
         .expect("the written path pair is read");
     assert!(matches!(
@@ -727,7 +723,6 @@ fn a_state_graph_envelope_with_another_kind_or_claim_is_refused() {
             &["a"],
             crate::graph_world::GraphReplayControls {
                 limits: ReplayLimits::default(),
-                output_owner: &mut graph_output_owner,
             },
         )),
         "obligation_identity"
@@ -742,7 +737,6 @@ fn a_state_graph_envelope_with_another_kind_or_claim_is_refused() {
             &["a"],
             crate::graph_world::GraphReplayControls {
                 limits: ReplayLimits::default(),
-                output_owner: &mut graph_output_owner,
             },
         )),
         "obligation_identity"
