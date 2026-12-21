@@ -379,13 +379,15 @@ fn first_duplicate_entry<E>(
 ) -> Result<Option<usize>, E> {
     let mut first = None;
     let mut second = None;
-    for position in prepared
+    for (bound, entry) in prepared
         .by_observation
         .iter()
         .zip(&prepared.binding_positions)
-        .filter_map(|(bound, entry)| entry.filter(|_| *bound == Some(step)))
     {
         poll()?;
+        let Some(position) = entry.filter(|_| *bound == Some(step)) else {
+            continue;
+        };
         if first.is_none_or(|minimum| position < minimum) {
             second = first.replace(position);
         } else if second.is_none_or(|next| position < next) {
