@@ -831,8 +831,9 @@ pub(crate) fn validate_wire_target(
     Ok((replay_target, over))
 }
 
+#[implements("FR-263-AC-4")]
 fn decode_with_target(
-    wire: ReplayRequestWire,
+    mut wire: ReplayRequestWire,
     limits: ReplayLimits,
     provision: Provision,
     model_subject_target: Option<ModelSubjectTarget>,
@@ -843,6 +844,9 @@ fn decode_with_target(
     // Once, before the wire is taken apart: this is the value the call
     // runs under and any claim binds (FR-255 Behavior 10).
     let value_limits = wire.effective_value_limits();
+    for setting in fsl_foundation::setting::VALUE_SETTINGS {
+        let _ = wire.stage_limits.remove(setting.name());
+    }
     let model_graph_certificate = match &*wire.source {
         ReplaySource::ModelGraph(envelope) => envelope.zone_certificate().is_some(),
         _ => false,

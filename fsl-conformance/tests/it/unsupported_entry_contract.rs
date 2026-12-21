@@ -49,7 +49,10 @@ fn unsupported_entry_types_and_fr286_payloads_are_stable() {
         backend: ExecutionBackendChoice::Jit,
         cause: UnsupportedCause::NotSupplied,
     };
-    let failure = CallFailure::Unsupported(missing.clone());
+    let failure = CallFailure::Unsupported(UnsupportedEntry {
+        backend: missing.backend,
+        cause: UnsupportedCause::NotSupplied,
+    });
     assert_eq!(
         failure.category(),
         filament_semantic_value::catalog::Category::Unsupported
@@ -86,14 +89,17 @@ fn unsupported_entry_types_and_fr286_payloads_are_stable() {
         ),
         (
             UntranslatableConstruct::ValueType(Box::new(ValueType::Decimal(
-                DecimalType::new(
+                DecimalType::from_bounds(
                     Integer::from(0_i64),
                     Integer::from(1_i64),
                     0,
                     1,
                     RoundingMode::Exact,
+                    fsl_replay_base::test_support::fixture_bounds(),
+                    fsl_replay_base::test_support::fixture_storage(),
                 )
-                .expect("valid Decimal type"),
+                .expect("bounded Decimal type")
+                .expect("ordered Decimal bounds"),
             ))),
             "value-type",
             "Decimal",

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use filament_exact::Cancel;
 use fsl_bench::prop::{self, value};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{self, DependencyInput, FrontEndFailure, ParseRequest, SpineLimits};
@@ -10,7 +9,8 @@ use std::collections::BTreeSet;
 
 fn check(source: &str) -> Result<(), FrontEndFailure> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let cancel = Cancel::new();
+    let bounds = fsl_bench::route::bounds(fsl_bench::world::AMPLE);
+    let storage = fsl_bench::route::builder();
     let identity = SourceIdentity::new("agent-ix", "property-generators");
     let limits = SpineLimits::default();
     let parsed = spine::parse_with_context(
@@ -20,12 +20,10 @@ fn check(source: &str) -> Result<(), FrontEndFailure> {
             bytes: source.as_bytes(),
         },
         limits.source,
-        &cancel,
+        bounds.cancel(),
         &qsl3309_parser_context,
     )?
     .into_value();
-    let bounds = fsl_bench::route::bounds(fsl_bench::world::AMPLE);
-    let storage = fsl_bench::route::builder();
     let models = spine::select(
         &parsed,
         &ModelPackageInput::new(),
@@ -225,7 +223,8 @@ fn package_generator_emits_checked_units() {
         &prop::unit::package_units(),
         |input| {
             let source = input.source();
-            let cancel = Cancel::new();
+            let bounds = fsl_bench::route::bounds(fsl_bench::world::AMPLE);
+            let storage = fsl_bench::route::builder();
             let identity = SourceIdentity::new("agent-ix", "property-generators");
             let limits = SpineLimits::default();
             let parsed = spine::parse_with_context(
@@ -235,13 +234,11 @@ fn package_generator_emits_checked_units() {
                     bytes: source.as_bytes(),
                 },
                 limits.source,
-                &cancel,
+                bounds.cancel(),
                 &qsl3309_parser_context,
             )
             .map_err(|error| TestCaseError::fail(format!("{error:?}")))?
             .into_value();
-            let bounds = fsl_bench::route::bounds(fsl_bench::world::AMPLE);
-            let storage = fsl_bench::route::builder();
             let models = spine::select(
                 &parsed,
                 &ModelPackageInput::new(),
@@ -249,8 +246,8 @@ fn package_generator_emits_checked_units() {
                 &bounds,
                 &storage,
             )
-                .map_err(|error| TestCaseError::fail(format!("{error:?}")))?
-                .into_value();
+            .map_err(|error| TestCaseError::fail(format!("{error:?}")))?
+            .into_value();
             let checked = spine::check(
                 &parsed,
                 fsl_replay::spine::UnitCheckOptions::new(
@@ -264,8 +261,12 @@ fn package_generator_emits_checked_units() {
             )
             .map_err(|error| TestCaseError::fail(format!("{error:?}\n{source}")))?
             .into_value();
-            spine::package(&checked, spine::PackageEmissionLimits::default(), &cancel)
-                .map_err(|error| TestCaseError::fail(format!("{error:?}\n{source}")))?;
+            spine::package(
+                &checked,
+                spine::PackageEmissionLimits::default(),
+                bounds.cancel(),
+            )
+            .map_err(|error| TestCaseError::fail(format!("{error:?}\n{source}")))?;
             Ok(())
         },
     )
