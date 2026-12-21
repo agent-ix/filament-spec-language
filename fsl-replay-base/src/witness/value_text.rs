@@ -395,7 +395,10 @@ fn sort_keyed(
             requested_bytes: bytes,
         })
     })?;
-    scratch.resize(keyed.len(), (0, 0));
+    for _ in 0..keyed.len() {
+        w.bounds.poll()?;
+        scratch.push((0, 0));
+    }
     let mut width = 1_usize;
     while width < keyed.len() {
         w.bounds.poll()?;
@@ -547,7 +550,10 @@ fn encode_pieces(
         }
     }
     let mut arena: Vec<Vec<Piece>> = Vec::new();
-    arena.resize_with(preorder.len(), Vec::new);
+    for _ in 0..preorder.len() {
+        w.bounds.poll()?;
+        arena.push(Vec::new());
+    }
     let mut work = Work::default();
     for (id, value) in preorder.iter().enumerate().rev() {
         w.bounds.poll()?;
