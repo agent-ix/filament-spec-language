@@ -901,7 +901,7 @@ struct FinishMeasureInterval<'a, 'model, 'e> {
     optimization: ProbabilityObjective,
     binding: Option<&'a fsl_replay::ClaimBinding>,
     subject: SubjectLimits<'model>,
-    exec: &'e ItemExec<'e>,
+    exec: &'e mut ItemExec<'e>,
     accounting: &'a mut accounting::Capture,
 }
 

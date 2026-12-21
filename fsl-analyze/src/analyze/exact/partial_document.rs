@@ -193,7 +193,7 @@ where
 fn named_progress(
     graph: &Graph,
     rows: &[ExactProbabilityValue],
-    cx: &mut Cx<'_>,
+    cx: &mut Cx<'_, '_>,
 ) -> Result<BTreeMap<Vec<u8>, u64>, ProbabilityDocumentError> {
     let mut reverse = BTreeMap::<&[u8], Vec<&[u8]>>::new();
     let mut distances = BTreeMap::<&[u8], u64>::new();

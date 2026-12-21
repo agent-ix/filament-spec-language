@@ -170,6 +170,15 @@ where
             accounting::document(accounting, document_limits),
             cancel,
         );
+        let window_failure = |error| {
+            if delay_window
+                && matches!(&error, fsl_replay::ProbabilityDocumentError::Limit { .. })
+            {
+                build_refusal(ProductRefusal::Document(Box::new(error)), subject, exec)
+            } else {
+                failure(error, &limits, subject, exec)
+            }
+        };
         let checked = match checked {
             Err(error @ fsl_replay::ProbabilityDocumentError::Limit { .. }) if delay_window => {
                 return window_failure(error);
