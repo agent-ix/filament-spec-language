@@ -139,22 +139,17 @@ type ReferenceRestorer<'a> = dyn Fn(&Json) -> Result<ObjectReference, ReadStop> 
 
 /// Whether a checked enum binding admits exactly the kernel `ValueType::Enum`
 /// `shape` (ADR-013 O-14): its members are already in FR-141 canonical order.
-fn binding_has_shape(
-    binding: &CheckedEnumBinding,
-    shape: &filament_exact::EnumShape,
-    bounds: &filament_exact::Bounds,
-) -> Result<bool, filament_exact::Stop> {
+fn binding_has_shape(binding: &CheckedEnumBinding, shape: &filament_exact::EnumShape) -> bool {
     if binding.ordered() != shape.is_ordered() {
-        return Ok(false);
+        return false;
     }
     let mut members = binding.members().iter();
     let mut variants = shape.variants();
     loop {
-        bounds.poll()?;
         match (members.next(), variants.next()) {
-            (None, None) => return Ok(true),
+            (None, None) => return true,
             (Some(member), Some(variant)) if member.variant() == *variant => {}
-            _ => return Ok(false),
+            _ => return false,
         }
     }
 }
@@ -934,9 +929,6 @@ impl<'a> Forms<'a> {
     ) -> Result<bool, Box<super::RunRefusal>> {
         let mut pending: Vec<(&'c ValueType, bool)> = vec![(value_type, top)];
         while let Some((value_type, top)) = pending.pop() {
-            self.bounds()
-                .poll()
-                .map_err(|stop| self.refusal_of(stop))?;
             match value_type {
                 ValueType::Boolean
                 | ValueType::Integer
@@ -979,41 +971,16 @@ impl<'a> Forms<'a> {
                     let mut children: Vec<&'c ValueType> = Vec::new();
                     match declaration.shape() {
                         CompositeShape::Record(fields) => {
-                            for field in fields {
-                                self.bounds()
-                                    .poll()
-                                    .map_err(|stop| self.refusal_of(stop))?;
-                                children.push(field.value_type());
-                            }
+                            children.extend(fields.iter().map(|field| field.value_type()));
                         }
-                        CompositeShape::Tuple(positions) => {
-                            for position in positions {
-                                self.bounds()
-                                    .poll()
-                                    .map_err(|stop| self.refusal_of(stop))?;
-                                children.push(position);
-                            }
-                        }
+                        CompositeShape::Tuple(positions) => children.extend(positions.iter()),
                         CompositeShape::Union(members) => {
                             for member in members {
-                                self.bounds()
-                                    .poll()
-                                    .map_err(|stop| self.refusal_of(stop))?;
-                                for position in member.positions() {
-                                    self.bounds()
-                                        .poll()
-                                        .map_err(|stop| self.refusal_of(stop))?;
-                                    children.push(position);
-                                }
+                                children.extend(member.positions());
                             }
                         }
                     }
-                    for child in children.into_iter().rev() {
-                        self.bounds()
-                            .poll()
-                            .map_err(|stop| self.refusal_of(stop))?;
-                        pending.push((child, false));
-                    }
+                    pending.extend(children.into_iter().rev().map(|child| (child, false)));
                 }
                 ValueType::ClockReference => return Ok(false),
                 ValueType::Population(_) => {
@@ -1452,34 +1419,16 @@ impl<'a> Forms<'a> {
         query: EnumQuery<'_>,
     ) -> Result<Option<&str>, Box<super::RunRefusal>> {
         match self.enums {
-            EnumBacking::Checked(bindings) => {
-                for binding in bindings {
-                    self.bounds()
-                        .poll()
-                        .map_err(|stop| self.refusal_of(stop))?;
-                    let matches = match query {
-                        EnumQuery::Shape(shape) => binding_has_shape(binding, shape, self.bounds())
-                            .map_err(|stop| self.refusal_of(stop))?,
-                        EnumQuery::Variant(variant) => {
-                            let mut found = false;
-                            for member in binding.members() {
-                                self.bounds()
-                                    .poll()
-                                    .map_err(|stop| self.refusal_of(stop))?;
-                                if member.variant() == *variant {
-                                    found = true;
-                                    break;
-                                }
-                            }
-                            found
-                        }
-                    };
-                    if matches {
-                        return Ok(Some(binding.name()));
-                    }
-                }
-                Ok(None)
-            }
+            EnumBacking::Checked(bindings) => Ok(bindings
+                .iter()
+                .find(|binding| match query {
+                    EnumQuery::Shape(shape) => binding_has_shape(binding, shape),
+                    EnumQuery::Variant(variant) => binding
+                        .members()
+                        .iter()
+                        .any(|member| member.variant() == *variant),
+                })
+                .map(CheckedEnumBinding::name)),
             EnumBacking::Admitted { catalog, permitted } => {
                 if !permitted {
                     return Err(source_enum_refusal(
@@ -1575,9 +1524,6 @@ impl<'a> Forms<'a> {
         let mut tasks = vec![Task::Value(value)];
         let mut results: Vec<Json> = Vec::new();
         while let Some(task) = tasks.pop() {
-            self.bounds()
-                .poll()
-                .map_err(|stop| WriteStop::Refusal(self.refusal_of(stop)))?;
             match task {
                 Task::Value(value) => {
                     let leaf = match value {
@@ -1597,39 +1543,20 @@ impl<'a> Forms<'a> {
                                 collection.collection_type().kind(),
                                 elements.len(),
                             ));
-                            for element in elements.iter().rev() {
-                                self.bounds()
-                                    .poll()
-                                    .map_err(|stop| WriteStop::Refusal(self.refusal_of(stop)))?;
-                                tasks.push(Task::Value(element));
-                            }
+                            tasks.extend(elements.iter().rev().map(Task::Value));
                             continue;
                         }
                         Value::Map(map) => {
                             // FR-650's run form sorts by the RFC 8785 bytes
                             // of the normalized key form. Semantic walks use
                             // FR-144 order.
-                            let mut entries: Vec<(&Value, &Value)> = Vec::new();
-                            for (key, value) in map.entries() {
-                                self.bounds()
-                                    .poll()
-                                    .map_err(|stop| WriteStop::Refusal(self.refusal_of(stop)))?;
-                                entries.push((key, value));
-                            }
-                            let mut fold_entries = Vec::with_capacity(entries.len());
-                            for (key, value) in &entries {
-                                self.bounds().poll().map_err(|stop| {
-                                    WriteStop::Refusal(self.refusal_of(stop))
-                                })?;
-                                fold_entries.push((*key, *value));
-                            }
-                            tasks.push(Task::MapKeys(fold_entries));
-                            for (key, _) in entries.iter().rev() {
-                                self.bounds()
-                                    .poll()
-                                    .map_err(|stop| WriteStop::Refusal(self.refusal_of(stop)))?;
-                                tasks.push(Task::Value(key));
-                            }
+                            let entries: Vec<(&Value, &Value)> = map
+                                .entries()
+                                .iter()
+                                .map(|(key, value)| (key, value))
+                                .collect();
+                            tasks.push(Task::MapKeys(entries.clone()));
+                            tasks.extend(entries.iter().rev().map(|(key, _)| Task::Value(key)));
                             continue;
                         }
                         Value::Composite(composite) => {
@@ -1643,37 +1570,31 @@ impl<'a> Forms<'a> {
                                     if fields.len() != composite.slots().len() {
                                         return Err(WriteStop::Fault("record-slots-match-fields"));
                                     }
-                                    let mut field_names = Vec::new();
-                                    for field in fields {
-                                        self.bounds().poll().map_err(|stop| {
-                                            WriteStop::Refusal(self.refusal_of(stop))
-                                        })?;
-                                        field_names.push(field.name().to_owned());
-                                    }
                                     tasks.push(Task::Record(
                                         json!(declaration_name(declaration)),
-                                        field_names,
+                                        fields
+                                            .iter()
+                                            .map(|field| field.name().to_owned())
+                                            .collect(),
                                     ));
-                                    for (field, slot) in
-                                        fields.iter().zip(composite.slots()).rev()
-                                    {
-                                        self.bounds().poll().map_err(|stop| {
-                                            WriteStop::Refusal(self.refusal_of(stop))
-                                        })?;
-                                        tasks.push(Task::Slot(slot, field.presence()));
-                                    }
+                                    tasks.extend(
+                                        fields.iter().zip(composite.slots()).rev().map(
+                                            |(field, slot)| Task::Slot(slot, field.presence()),
+                                        ),
+                                    );
                                 }
                                 CompositeShape::Tuple(_) => {
                                     tasks.push(Task::Tuple(
                                         json!(declaration_name(declaration)),
                                         composite.slots().len(),
                                     ));
-                                    for slot in composite.slots().iter().rev() {
-                                        self.bounds().poll().map_err(|stop| {
-                                            WriteStop::Refusal(self.refusal_of(stop))
-                                        })?;
-                                        tasks.push(Task::Slot(slot, Presence::Required));
-                                    }
+                                    tasks.extend(
+                                        composite
+                                            .slots()
+                                            .iter()
+                                            .rev()
+                                            .map(|slot| Task::Slot(slot, Presence::Required)),
+                                    );
                                 }
                                 CompositeShape::Union(_) => {
                                     return Err(WriteStop::Fault("union-value-is-not-a-composite"));
@@ -1703,12 +1624,7 @@ impl<'a> Forms<'a> {
                                 json!(union.member().identifier()),
                                 payload.len(),
                             ));
-                            for component in payload.iter().rev() {
-                                self.bounds().poll().map_err(|stop| {
-                                    WriteStop::Refusal(self.refusal_of(stop))
-                                })?;
-                                tasks.push(Task::Value(component));
-                            }
+                            tasks.extend(payload.iter().rev().map(Task::Value));
                             continue;
                         }
                         leaf => self.write_leaf(leaf)?,
@@ -1733,26 +1649,12 @@ impl<'a> Forms<'a> {
                 Task::Collection(kind, count) => {
                     let mut items = take(&mut results, count);
                     if matches!(kind, CollectionKind::Set | CollectionKind::Bag) {
-                        let mut keyed = Vec::new();
-                        for item in items {
-                            self.bounds().poll().map_err(|stop| {
-                                WriteStop::Refusal(self.refusal_of(stop))
-                            })?;
-                            let key = order_key(&item, self.bounds())
-                                .map_err(|stop| WriteStop::Refusal(self.refusal_of(stop)))?;
-                            keyed.push((key, item));
-                        }
-                        pollable_stable_sort_by(&mut keyed, self.bounds(), |left, right| {
-                            left.0.cmp(&right.0)
-                        })
-                        .map_err(|stop| WriteStop::Refusal(self.refusal_of(stop)))?;
-                        items = Vec::with_capacity(keyed.len());
-                        for (_, item) in keyed {
-                            self.bounds().poll().map_err(|stop| {
-                                WriteStop::Refusal(self.refusal_of(stop))
-                            })?;
-                            items.push(item);
-                        }
+                        let mut keyed = items
+                            .into_iter()
+                            .map(|item| (order_key(&item), item))
+                            .collect::<Vec<_>>();
+                        keyed.sort_by(|left, right| left.0.cmp(&right.0));
+                        items = keyed.into_iter().map(|(_, item)| item).collect();
                     }
                     let mut object = Map::new();
                     object.insert(collection_tag(kind).to_owned(), Json::Array(items));
@@ -1760,54 +1662,34 @@ impl<'a> Forms<'a> {
                 }
                 Task::MapKeys(entries) => {
                     let forms = take(&mut results, entries.len());
-                    let mut keyed = Vec::with_capacity(forms.len());
-                    for (form, (_, value)) in forms.into_iter().zip(entries) {
-                        self.bounds().poll().map_err(|stop| {
-                            WriteStop::Refusal(self.refusal_of(stop))
-                        })?;
-                        let key = order_key(&form, self.bounds())
-                            .map_err(|stop| WriteStop::Refusal(self.refusal_of(stop)))?;
-                        keyed.push((key, form, value));
-                    }
-                    pollable_stable_sort_by(&mut keyed, self.bounds(), |left, right| {
-                        left.0.cmp(&right.0)
-                    })
-                    .map_err(|stop| WriteStop::Refusal(self.refusal_of(stop)))?;
+                    let mut keyed: Vec<_> = forms
+                        .into_iter()
+                        .zip(entries)
+                        .map(|(form, (_, value))| (order_key(&form), form, value))
+                        .collect();
+                    keyed.sort_by(|left, right| left.0.cmp(&right.0));
                     let mut keys = Vec::with_capacity(keyed.len());
                     let mut values = Vec::with_capacity(keyed.len());
                     for (_, form, value) in keyed {
-                        self.bounds().poll().map_err(|stop| {
-                            WriteStop::Refusal(self.refusal_of(stop))
-                        })?;
                         keys.push(form);
                         values.push(value);
                     }
                     tasks.push(Task::MapEntries(keys));
-                    for value in values.into_iter().rev() {
-                        self.bounds().poll().map_err(|stop| {
-                            WriteStop::Refusal(self.refusal_of(stop))
-                        })?;
-                        tasks.push(Task::Value(value));
-                    }
+                    tasks.extend(values.into_iter().rev().map(Task::Value));
                 }
                 Task::MapEntries(keys) => {
                     let values = take(&mut results, keys.len());
-                    let mut entries = Vec::with_capacity(keys.len());
-                    for (key, value) in keys.into_iter().zip(values) {
-                        self.bounds().poll().map_err(|stop| {
-                            WriteStop::Refusal(self.refusal_of(stop))
-                        })?;
-                        entries.push(pair([("key", key), ("value", value)]));
-                    }
+                    let entries: Vec<Json> = keys
+                        .into_iter()
+                        .zip(values)
+                        .map(|(key, value)| pair([("key", key), ("value", value)]))
+                        .collect();
                     results.push(single("map", Json::Array(entries)));
                 }
                 Task::Record(name, field_names) => {
                     let forms = take(&mut results, field_names.len());
                     let mut members = Map::new();
                     for (field, form) in field_names.into_iter().zip(forms) {
-                        self.bounds().poll().map_err(|stop| {
-                            WriteStop::Refusal(self.refusal_of(stop))
-                        })?;
                         members.insert(field, form);
                     }
                     results.push(single(
@@ -1900,39 +1782,26 @@ impl<'a> Forms<'a> {
                     .objects
                     .resolve_population(id.clone())
                     .ok_or(WriteStop::Fault("population-has-a-binding"))?;
-                let mut members = Vec::new();
-                for key in binding.members().keys() {
-                    self.bounds()
-                        .poll()
+                let mut members = binding
+                    .members()
+                    .keys()
+                    .map(|key| {
+                        let object =
+                            ObjectId::construct(key.object.clone(), self.bounds(), self.storage())
+                                .map_err(|stop| WriteStop::Refusal(self.refusal_of(stop)))?;
+                        let reference = ObjectReference::construct(
+                            key.universe.clone(),
+                            key.type_identity.clone(),
+                            object,
+                            self.bounds(),
+                            self.storage(),
+                        )
                         .map_err(|stop| WriteStop::Refusal(self.refusal_of(stop)))?;
-                    let object =
-                        ObjectId::construct(key.object.clone(), self.bounds(), self.storage())
-                            .map_err(|stop| WriteStop::Refusal(self.refusal_of(stop)))?;
-                    let reference = ObjectReference::construct(
-                        key.universe.clone(),
-                        key.type_identity.clone(),
-                        object,
-                        self.bounds(),
-                        self.storage(),
-                    )
-                    .map_err(|stop| WriteStop::Refusal(self.refusal_of(stop)))?;
-                    let form = reference_form(&reference);
-                    let key = order_key(&form, self.bounds())
-                        .map_err(|stop| WriteStop::Refusal(self.refusal_of(stop)))?;
-                    members.push((key, form));
-                }
-                pollable_stable_sort_by(&mut members, self.bounds(), |left, right| {
-                    left.0.cmp(&right.0)
-                })
-                .map_err(|stop| WriteStop::Refusal(self.refusal_of(stop)))?;
-                let mut ordered = Vec::with_capacity(members.len());
-                for (_, form) in members {
-                    self.bounds()
-                        .poll()
-                        .map_err(|stop| WriteStop::Refusal(self.refusal_of(stop)))?;
-                    ordered.push(form);
-                }
-                json!({"set": ordered})
+                        Ok(reference_form(&reference))
+                    })
+                    .collect::<Result<Vec<_>, WriteStop>>()?;
+                members.sort_by_key(order_key);
+                json!({"set": members})
             }
             Value::Option(_)
             | Value::Collection(_)
@@ -2004,78 +1873,6 @@ fn single(name: &str, value: Json) -> Json {
     pair([(name, value)])
 }
 
-/// Stable merge sort that polls the caller's route bounds at each comparison.
-fn pollable_stable_sort_by<T>(
-    values: &mut Vec<T>,
-    bounds: &filament_exact::Bounds,
-    compare: impl Fn(&T, &T) -> std::cmp::Ordering,
-) -> Result<(), Stop> {
-    let length = values.len();
-    if length < 2 {
-        return bounds.poll();
-    }
-    let mut order = Vec::with_capacity(length);
-    for index in 0..length {
-        bounds.poll()?;
-        order.push(index);
-    }
-    let mut scratch = Vec::with_capacity(length);
-    for _ in 0..length {
-        bounds.poll()?;
-        scratch.push(0);
-    }
-    let mut width = 1_usize;
-    while width < length {
-        let mut start = 0;
-        while start < length {
-            let middle = start.saturating_add(width).min(length);
-            let end = middle.saturating_add(width).min(length);
-            let (mut left, mut right, mut out) = (start, middle, start);
-            while left < middle && right < end {
-                bounds.poll()?;
-                if compare(&values[order[left]], &values[order[right]])
-                    != std::cmp::Ordering::Greater
-                {
-                    scratch[out] = order[left];
-                    left += 1;
-                } else {
-                    scratch[out] = order[right];
-                    right += 1;
-                }
-                out += 1;
-            }
-            while left < middle {
-                bounds.poll()?;
-                scratch[out] = order[left];
-                left += 1;
-                out += 1;
-            }
-            while right < end {
-                bounds.poll()?;
-                scratch[out] = order[right];
-                right += 1;
-                out += 1;
-            }
-            start = end;
-        }
-        std::mem::swap(&mut order, &mut scratch);
-        width = width.saturating_mul(2);
-        if width == usize::MAX {
-            break;
-        }
-    }
-    let mut slots = Vec::with_capacity(length);
-    for value in values.drain(..) {
-        bounds.poll()?;
-        slots.push(Some(value));
-    }
-    for index in order {
-        bounds.poll()?;
-        values.push(slots[index].take().expect("every sorted index is unique"));
-    }
-    Ok(())
-}
-
 /// An object of `members`, moved in rather than serialized (see [`single`]).
 fn pair<const N: usize>(members: [(&str, Json); N]) -> Json {
     Json::Object(
@@ -2086,17 +1883,17 @@ fn pair<const N: usize>(members: [(&str, Json); N]) -> Json {
     )
 }
 
-fn order_key(form: &Json, bounds: &filament_exact::Bounds) -> Result<Vec<u8>, Stop> {
-    let mut normalized = clone_form(form, bounds)?;
-    normalize_decimals(&mut normalized, bounds)?;
-    let text = print_form(&normalized, bounds)?;
+fn order_key(form: &Json) -> Vec<u8> {
+    let mut normalized = clone_form(form);
+    normalize_decimals(&mut normalized);
+    let text = print_form(&normalized);
     fsl_foundation::node_wire::discard_node_json(normalized);
-    Ok(text.into_bytes())
+    text.into_bytes()
 }
 
 /// A copy of `form`, built from an explicit stack so a form of any depth
 /// runs on a small native stack.
-fn clone_form(form: &Json, bounds: &filament_exact::Bounds) -> Result<Json, Stop> {
+fn clone_form(form: &Json) -> Json {
     /// What is left to copy: a source value, or the container to close.
     enum Task<'a> {
         Copy(&'a Json),
@@ -2106,21 +1903,14 @@ fn clone_form(form: &Json, bounds: &filament_exact::Bounds) -> Result<Json, Stop
     let mut tasks = vec![Task::Copy(form)];
     let mut done: Vec<Json> = Vec::new();
     while let Some(task) = tasks.pop() {
-        bounds.poll()?;
         match task {
             Task::Copy(Json::Array(items)) => {
                 tasks.push(Task::CloseArray(items.len()));
-                for item in items.iter().rev() {
-                    bounds.poll()?;
-                    tasks.push(Task::Copy(item));
-                }
+                tasks.extend(items.iter().rev().map(Task::Copy));
             }
             Task::Copy(Json::Object(members)) => {
                 tasks.push(Task::CloseObject(members));
-                for value in members.values().rev() {
-                    bounds.poll()?;
-                    tasks.push(Task::Copy(value));
-                }
+                tasks.extend(members.values().rev().map(Task::Copy));
             }
             Task::Copy(scalar) => done.push(scalar.clone()),
             Task::CloseArray(length) => {
@@ -2129,20 +1919,17 @@ fn clone_form(form: &Json, bounds: &filament_exact::Bounds) -> Result<Json, Stop
             }
             Task::CloseObject(source) => {
                 let values = done.split_off(done.len() - source.len());
-                let mut object = Map::new();
-                for (name, value) in source.keys().zip(values) {
-                    bounds.poll()?;
-                    object.insert(name.clone(), value);
-                }
-                done.push(Json::Object(object));
+                done.push(Json::Object(
+                    source.keys().cloned().zip(values).collect::<Map<_, _>>(),
+                ));
             }
         }
     }
-    Ok(done.pop().unwrap_or(Json::Null))
+    done.pop().unwrap_or(Json::Null)
 }
 
 /// `form` as compact JSON text, written from an explicit stack.
-fn print_form(form: &Json, bounds: &filament_exact::Bounds) -> Result<String, Stop> {
+fn print_form(form: &Json) -> String {
     /// What is left to write: a value, or the punctuation after one.
     enum Piece<'a> {
         Value(&'a Json),
@@ -2152,7 +1939,6 @@ fn print_form(form: &Json, bounds: &filament_exact::Bounds) -> Result<String, St
     let mut out = String::new();
     let mut pending = vec![Piece::Value(form)];
     while let Some(piece) = pending.pop() {
-        bounds.poll()?;
         match piece {
             Piece::Text(text) => out.push_str(text),
             Piece::Name(name) => out.push_str(&Json::String(name.clone()).to_string()),
@@ -2160,7 +1946,6 @@ fn print_form(form: &Json, bounds: &filament_exact::Bounds) -> Result<String, St
                 out.push('{');
                 pending.push(Piece::Text("}"));
                 for (index, (name, member)) in members.iter().enumerate().rev() {
-                    bounds.poll()?;
                     pending.push(Piece::Value(member));
                     pending.push(Piece::Text(":"));
                     pending.push(Piece::Name(name));
@@ -2173,7 +1958,6 @@ fn print_form(form: &Json, bounds: &filament_exact::Bounds) -> Result<String, St
                 out.push('[');
                 pending.push(Piece::Text("]"));
                 for (index, item) in items.iter().enumerate().rev() {
-                    bounds.poll()?;
                     pending.push(Piece::Value(item));
                     if index > 0 {
                         pending.push(Piece::Text(","));
@@ -2183,7 +1967,7 @@ fn print_form(form: &Json, bounds: &filament_exact::Bounds) -> Result<String, St
             Piece::Value(scalar) => out.push_str(&scalar.to_string()),
         }
     }
-    Ok(out)
+    out
 }
 
 /// FR-106's canonical lowercase hexadecimal spelling of a Bytes payload.
@@ -2221,10 +2005,9 @@ fn read_bytes(text: &str) -> Option<Vec<u8>> {
 /// Rewrite each Decimal object inside `form` with its trailing zeros
 /// stripped and its scale lowered by as many.
 #[ix_trace_rs::string_edge]
-fn normalize_decimals(form: &mut Json, bounds: &filament_exact::Bounds) -> Result<(), Stop> {
+fn normalize_decimals(form: &mut Json) {
     let mut pending = vec![form];
     while let Some(form) = pending.pop() {
-        bounds.poll()?;
         match form {
             Json::Object(object) => {
                 let is_decimal = object.get("kind") == Some(&json!("decimal"));
@@ -2241,7 +2024,6 @@ fn normalize_decimals(form: &mut Json, bounds: &filament_exact::Bounds) -> Resul
                             scale = 0;
                         }
                         while scale > 0 && coefficient.len() > 1 && coefficient.ends_with('0') {
-                            bounds.poll()?;
                             coefficient.pop();
                             scale -= 1;
                         }
@@ -2249,21 +2031,12 @@ fn normalize_decimals(form: &mut Json, bounds: &filament_exact::Bounds) -> Resul
                         object.insert("scale".to_owned(), Json::String(scale.to_string()));
                     }
                 }
-                for value in object.values_mut() {
-                    bounds.poll()?;
-                    pending.push(value);
-                }
+                pending.extend(object.values_mut());
             }
-            Json::Array(items) => {
-                for item in items.iter_mut() {
-                    bounds.poll()?;
-                    pending.push(item);
-                }
-            }
+            Json::Array(items) => pending.extend(items.iter_mut()),
             Json::Null | Json::Bool(_) | Json::Number(_) | Json::String(_) => {}
         }
     }
-    Ok(())
 }
 
 /// A kernel stop met while reading the value at `path`; see
@@ -2952,11 +2725,8 @@ mod tests {
                 assert!(forms.has_form(&value_type).unwrap());
                 let value = forms.read(&form, &value_type).expect("deep form reads");
                 let mut form = forms.write(&value).expect("the deep value is writable");
-                normalize_decimals(&mut form, &bounds).expect("normalization is bounded");
-                assert!(order_key(&form, &bounds)
-                    .expect("ordering is bounded")
-                    .len()
-                    > 100_000);
+                normalize_decimals(&mut form);
+                assert!(order_key(&form).len() > 100_000);
                 fsl_foundation::node_wire::discard_node_json(form);
             })
             .expect("the thread starts")

@@ -69,9 +69,7 @@ pub(crate) fn contains_nested_population_using<'a>(
         pending: &mut Vec<(&'a ValueType, bool)>,
         value: (&'a ValueType, bool),
         native: Option<&dyn crate::reader_protocol_projection::native_index::NativeLookup>,
-        bounds: &filament_exact::Bounds,
     ) -> Result<(), TypeError> {
-        bounds.poll()?;
         if let Some(native) = native {
             let extra = native.growth(
                 pending.len(),
@@ -86,24 +84,22 @@ pub(crate) fn contains_nested_population_using<'a>(
         Ok(())
     }
     let mut pending = Vec::new();
-    push(&mut pending, (value_type, false), native, bounds)?;
+    push(&mut pending, (value_type, false), native)?;
     let mut visited: Vec<&NodeKey> = Vec::new();
     while let Some((value_type, nested)) = pending.pop() {
-        bounds.poll()?;
         if let Some(native) = native {
             native.work(1)?;
         }
         match value_type {
             ValueType::Population(_) if nested => return Ok(true),
             ValueType::Population(_) => {}
-            ValueType::Option(inner) => push(&mut pending, (inner, true), native, bounds)?,
+            ValueType::Option(inner) => push(&mut pending, (inner, true), native)?,
             ValueType::Collection(collection) => {
-                push(&mut pending, (collection.element(), true), native, bounds)?
+                push(&mut pending, (collection.element(), true), native)?
             }
             ValueType::Composite(key) => {
                 let mut seen = false;
                 for previous in &visited {
-                    bounds.poll()?;
                     let same = match native {
                         Some(native) => native.compare_keys(previous, key)?.is_eq(),
                         None => *previous == key,
@@ -133,19 +129,18 @@ pub(crate) fn contains_nested_population_using<'a>(
                 match declaration.shape() {
                     CompositeShape::Record(fields) => {
                         for field in fields {
-                            push(&mut pending, (field.value_type(), true), native, bounds)?;
+                            push(&mut pending, (field.value_type(), true), native)?;
                         }
                     }
                     CompositeShape::Tuple(slots) => {
                         for slot in slots.iter() {
-                            push(&mut pending, (slot, true), native, bounds)?;
+                            push(&mut pending, (slot, true), native)?;
                         }
                     }
                     CompositeShape::Union(members) => {
                         for member in members {
-                            bounds.poll()?;
                             for slot in member.positions() {
-                                push(&mut pending, (slot, true), native, bounds)?;
+                                push(&mut pending, (slot, true), native)?;
                             }
                         }
                     }
@@ -672,14 +667,12 @@ fn tied_order_using<'n>(
             Err(preparation::SlotFailure::Selection(_)) => break,
             Err(original @ preparation::SlotFailure::Admission(_)) => return Err(original),
         }
-        index = index
-            .checked_add(1)
-            .ok_or_else(|| match admission.provision() {
-                Some(caller) => preparation::SlotFailure::Admission(caller.overflow()),
-                None => {
-                    preparation::SlotFailure::Selection(fault("protocol-visible-index-fits").into())
-                }
-            })?;
+        index = index.checked_add(1).ok_or_else(|| match admission.provision() {
+            Some(caller) => preparation::SlotFailure::Admission(caller.overflow()),
+            None => {
+                preparation::SlotFailure::Selection(fault("protocol-visible-index-fits").into())
+            }
+        })?;
     }
     let descriptor = admission.descriptor(key, "guard", None)?;
     match slot_term_using(node, op, &descriptor, package, admission) {
@@ -771,9 +764,9 @@ impl<'p> BarePackage<'p> {
     ) -> Result<ReaderProtocolProjection, BareSourceOperationFailure> {
         let stopped = |stop| {
             BareSourceOperationFailure::NativeJoin(Box::new(
-                fsl_package_base::NativeJoinFailure::Rows(crate::row_ledger::stopped(
-                    "source-operation-clause",
-                )(stop)),
+                fsl_package_base::NativeJoinFailure::Rows(
+                    crate::row_ledger::stopped("source-operation-clause")(stop),
+                ),
             ))
         };
         bounds.poll().map_err(stopped)?;
@@ -873,12 +866,11 @@ impl<'p> BarePackage<'p> {
         if matches.next().is_some() {
             return Err(SlotSelectionFailure::MalformedNode(anchor_key).into());
         }
-        let function_key =
-            graph
-                .key(&function.node_id, bounds, storage)
-                .map_err(BareSelectionFailure::wire(
-                    "source-operation-clause-has-structural-key",
-                ))?;
+        let function_key = graph
+            .key(&function.node_id, bounds, storage)
+            .map_err(BareSelectionFailure::wire(
+                "source-operation-clause-has-structural-key",
+            ))?;
         Ok(self.project_source_clause_function(&function_key, bounds, storage)?)
     }
 
@@ -888,16 +880,12 @@ impl<'p> BarePackage<'p> {
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<ReaderProtocolProjection, BareSelectionFailure> {
-        let identities =
-            self.source_object_effective_ids(bounds, storage)
-                .map_err(source_model(
-                    "source-object-rows-have-declaring-unit-identities",
-                ))?;
-        let declarations =
-            self.source_object_declarations(bounds, storage)
-                .map_err(source_model(
-                    "source-object-rows-have-direct-field-declarations",
-                ))?;
+        let identities = self
+            .source_object_effective_ids(bounds, storage)
+            .map_err(source_model("source-object-rows-have-declaring-unit-identities"))?;
+        let declarations = self
+            .source_object_declarations(bounds, storage)
+            .map_err(source_model("source-object-rows-have-direct-field-declarations"))?;
         self.project_selected_function_with_source_objects(
             FunctionSelector::Node(node),
             Some(&identities),
@@ -999,9 +987,7 @@ impl<'p> BarePackage<'p> {
                 )))
             }
             Err(TypeError::Fault(failure)) => Err(SlotSelectionFailure::Fault(failure).into()),
-            Err(TypeError::Stopped(stop)) => {
-                Err(BareSelectionFailure::stopped("bare-binder-type")(stop))
-            }
+            Err(TypeError::Stopped(stop)) => Err(BareSelectionFailure::stopped("bare-binder-type")(stop)),
             Err(TypeError::Preparation) => {
                 unreachable!("the ordinary type reader has no diagnostic caller")
             }
@@ -1404,16 +1390,14 @@ impl<'p> BarePackage<'p> {
                         if same_site
                             && visits(&key, &sibling.sources)?.same(&own, admission.provision())?
                         {
-                            rank =
-                                rank.checked_add(1)
-                                    .ok_or_else(|| match admission.provision() {
-                                        Some(caller) => {
-                                            preparation::SlotFailure::Admission(caller.overflow())
-                                        }
-                                        None => preparation::SlotFailure::Selection(
-                                            fault("bare-slot-rank-fits").into(),
-                                        ),
-                                    })?;
+                            rank = rank.checked_add(1).ok_or_else(|| match admission.provision() {
+                                Some(caller) => {
+                                    preparation::SlotFailure::Admission(caller.overflow())
+                                }
+                                None => preparation::SlotFailure::Selection(
+                                    fault("bare-slot-rank-fits").into(),
+                                ),
+                            })?;
                         }
                     }
                     match candidates.get(rank) {
@@ -1869,9 +1853,9 @@ impl<'p> BarePackage<'p> {
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<Option<crate::ReaderFunctionBody>, BareSelectionFailure> {
-        let key = self.node_key(&function.node, bounds, storage).map_err(
-            BareSelectionFailure::stopped("bare-value-function-body-key"),
-        )?;
+        let key = self
+            .node_key(&function.node, bounds, storage)
+            .map_err(BareSelectionFailure::stopped("bare-value-function-body-key"))?;
         let Some(key) = key else {
             return Ok(None);
         };

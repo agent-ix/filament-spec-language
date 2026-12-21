@@ -172,18 +172,14 @@ pub fn execute_digital_graph<'r, 'p>(
     let SubjectPackage::Source { package, .. } = request.package else {
         return Err(R::Invariant);
     };
-    if !reading.digital || method.state_constraint != constraint.is_some() {
-        return Err(R::Invariant);
-    }
-    let mut owns_claim = false;
-    for own in package.checked().state_graph_claims() {
-        ctx.poll().map_err(R::Stopped)?;
-        if std::ptr::eq(own, claim) {
-            owns_claim = true;
-            break;
-        }
-    }
-    if !owns_claim {
+    if !reading.digital
+        || method.state_constraint != constraint.is_some()
+        || !package
+            .checked()
+            .state_graph_claims()
+            .iter()
+            .any(|own| std::ptr::eq(own, claim))
+    {
         return Err(R::Invariant);
     }
     let system = ModelSystem::new(request.simulation(), ctx).map_err(R::Admission)?;
@@ -325,23 +321,20 @@ pub fn execute_digital_graph<'r, 'p>(
         };
         let decision = match claim.form().view() {
             StateGraphFormView::Possible { .. } => {
-                digital_possible_paths(&explored, &target_values, ctx)?
+                digital_possible_paths(&explored, &target_values)
             }
             StateGraphFormView::AlwaysPossible { .. } => digital_always_possible_failure(
                 &explored,
                 source_values.as_deref().unwrap_or(&[]),
                 &target_values,
-                ctx,
-            )?,
+            ),
             StateGraphFormView::UniquePath { .. } => digital_unique_path_failure(
                 &explored,
                 source_values.as_deref().unwrap_or(&[]),
                 &target_values,
-                ctx,
-            )?,
+            ),
         };
         for found in &explored.undefined {
-            ctx.poll().map_err(R::Stopped)?;
             let state_key = model_state_key(&system, explored.nodes[found.node].discrete(), ctx)?;
             undefined.push((
                 found.node,
@@ -362,7 +355,7 @@ pub fn execute_digital_graph<'r, 'p>(
                 ctx,
             )?);
         }
-        let decision = prefer_digital_undefined(&explored, decision, undefined, ctx)?;
+        let decision = prefer_digital_undefined(&explored, decision, undefined);
         let held = matches!(decision, DigitalDecision::Holds(_));
         if held && !matches!(claim.form().view(), StateGraphFormView::Possible { .. }) {
             if first.is_none() {
@@ -480,7 +473,6 @@ fn digital_evidence(
             paths: paths
                 .iter()
                 .map(|(initial, edges)| {
-                    ctx.poll().map_err(R::Stopped)?;
                     digital_model_path(timed, explored, *initial, edges, ctx).map(|path| {
                         (
                             graph::WitnessPath::Path(path),
@@ -616,12 +608,7 @@ fn digital_predicate_values(
 ) -> Result<DigitalPredicateValues, DigitalGraphExecutionRefusal> {
     use DigitalGraphExecutionRefusal as R;
     if predicate.is_constant_true() {
-        let mut values = Vec::with_capacity(nodes.len());
-        for _ in nodes {
-            ctx.poll().map_err(R::Stopped)?;
-            values.push(true);
-        }
-        return Ok((values, Vec::new()));
+        return Ok((vec![true; nodes.len()], Vec::new()));
     }
     let body = predicate.predicate_body().ok_or(R::Invariant)?;
     let mut values = Vec::with_capacity(nodes.len());
@@ -690,26 +677,21 @@ fn digital_path_to(
     graph: &DigitalStateGraph,
     initial: usize,
     target: &[bool],
-    ctx: &EvalContext<'_>,
-) -> Result<Option<Vec<usize>>, Stop> {
-    ctx.poll()?;
+) -> Option<Vec<usize>> {
     let mut parent = vec![None; graph.nodes.len()];
     let mut seen = vec![false; graph.nodes.len()];
-    let Some(mark) = seen.get_mut(initial) else {
-        return Ok(None);
-    };
-    *mark = true;
+    *seen.get_mut(initial)? = true;
     if target.get(initial).copied().unwrap_or(false) {
-        return Ok(Some(Vec::new()));
+        return Some(Vec::new());
     }
     let mut queue = std::collections::VecDeque::from([initial]);
     while let Some(node) = queue.pop_front() {
-        ctx.poll()?;
-        for (edge_index, edge) in graph.edges.iter().enumerate() {
-            ctx.poll()?;
-            if edge.from != node {
-                continue;
-            }
+        for (edge_index, edge) in graph
+            .edges
+            .iter()
+            .enumerate()
+            .filter(|(_, edge)| edge.from == node)
+        {
             if seen.get(edge.to).copied().unwrap_or(true) {
                 continue;
             }
@@ -719,20 +701,17 @@ fn digital_path_to(
                 let mut path = Vec::new();
                 let mut at = edge.to;
                 while at != initial {
-                    ctx.poll()?;
-                    let Some((previous, edge)) = parent.get(at).copied().flatten() else {
-                        return Ok(None);
-                    };
+                    let (previous, edge) = parent.get(at).copied().flatten()?;
                     path.push(edge);
                     at = previous;
                 }
                 path.reverse();
-                return Ok(Some(path));
+                return Some(path);
             }
             queue.push_back(edge.to);
         }
     }
-    Ok(None)
+    None
 }
 
 enum DigitalDecision {
@@ -760,22 +739,10 @@ fn prefer_digital_undefined(
     graph: &DigitalStateGraph,
     decision: DigitalDecision,
     candidates: Vec<(usize, graph::GraphUndefined)>,
-    ctx: &EvalContext<'_>,
-) -> Result<DigitalDecision, DigitalGraphExecutionRefusal> {
-    use DigitalGraphExecutionRefusal as R;
+) -> DigitalDecision {
     let mut candidates = candidates;
-    let mut earliest = None;
-    for candidate in candidates.drain(..) {
-        ctx.poll().map_err(R::Stopped)?;
-        if earliest
-            .as_ref()
-            .is_none_or(|(prior, _): &(usize, graph::GraphUndefined)| candidate.0 < *prior)
-        {
-            earliest = Some(candidate);
-        }
-    }
-    let Some((undefined_node, reading)) = earliest else {
-        return Ok(decision);
+    let Some((undefined_node, reading)) = candidates.drain(..).min_by_key(|(node, _)| *node) else {
+        return decision;
     };
     let prior = match &decision {
         DigitalDecision::Holds(_) => false,
@@ -792,98 +759,85 @@ fn prefer_digital_undefined(
         DigitalDecision::Undefined { .. } => true,
     };
     if prior {
-        return Ok(decision);
+        return decision;
     }
-    let Some((initial, stem)) = digital_stem_to(graph, undefined_node, ctx).map_err(R::Stopped)?
-    else {
-        return Ok(decision);
+    let Some((initial, stem)) = digital_stem_to(graph, undefined_node) else {
+        return decision;
     };
-    Ok(DigitalDecision::Undefined {
+    DigitalDecision::Undefined {
         initial,
         stem,
         node: undefined_node,
         reading,
-    })
+    }
 }
 
-fn digital_possible_paths(
-    graph: &DigitalStateGraph,
-    target: &[bool],
-    ctx: &EvalContext<'_>,
-) -> Result<DigitalDecision, DigitalGraphExecutionRefusal> {
-    use DigitalGraphExecutionRefusal as R;
+fn digital_possible_paths(graph: &DigitalStateGraph, target: &[bool]) -> DigitalDecision {
     let mut paths = Vec::new();
     for (initial, &node) in graph.initials.iter().enumerate() {
-        ctx.poll().map_err(R::Stopped)?;
-        let Some(path) = digital_path_to(graph, node, target, ctx).map_err(R::Stopped)? else {
-            return Ok(DigitalDecision::Trap {
+        let Some(path) = digital_path_to(graph, node, target) else {
+            return DigitalDecision::Trap {
                 initial,
                 stem: Vec::new(),
-            });
+            };
         };
         paths.push((initial, path));
     }
-    Ok(DigitalDecision::Holds(paths))
+    DigitalDecision::Holds(paths)
 }
 
 fn digital_always_possible_failure(
     graph: &DigitalStateGraph,
     source: &[bool],
     target: &[bool],
-    ctx: &EvalContext<'_>,
-) -> Result<DigitalDecision, DigitalGraphExecutionRefusal> {
-    use DigitalGraphExecutionRefusal as R;
-    let reaches_target = digital_predecessors_of(graph, target, ctx).map_err(R::Stopped)?;
+) -> DigitalDecision {
+    let reaches_target = digital_predecessors_of(graph, target);
     for (node, (&is_source, &can_reach)) in source.iter().zip(&reaches_target).enumerate() {
-        ctx.poll().map_err(R::Stopped)?;
         if is_source && !can_reach {
-            return Ok(digital_stem_to(graph, node, ctx)
-                .map_err(R::Stopped)?
+            return digital_stem_to(graph, node)
                 .map_or(DigitalDecision::Holds(Vec::new()), |(initial, stem)| {
                     DigitalDecision::Trap { initial, stem }
-                }));
+                });
         }
     }
-    Ok(DigitalDecision::Holds(Vec::new()))
+    DigitalDecision::Holds(Vec::new())
 }
 
 fn digital_unique_path_failure(
     graph: &DigitalStateGraph,
     source: &[bool],
     target: &[bool],
-    ctx: &EvalContext<'_>,
-) -> Result<DigitalDecision, DigitalGraphExecutionRefusal> {
-    use DigitalGraphExecutionRefusal as R;
-    for (node, is_source) in source.iter().copied().enumerate() {
-        ctx.poll().map_err(R::Stopped)?;
-        if !is_source {
-            continue;
-        }
-        let dfa = digital_determinize(graph, node, target, ctx).map_err(R::Stopped)?;
-        let words = digital_first_accepted_words(&dfa, ctx).map_err(R::Stopped)?;
+) -> DigitalDecision {
+    for node in source
+        .iter()
+        .copied()
+        .enumerate()
+        .filter_map(|(node, yes)| yes.then_some(node))
+    {
+        let dfa = digital_determinize(graph, node, target);
+        let words = digital_first_accepted_words(&dfa);
         if words.len() != 1 {
-            let Some((initial, stem)) = digital_stem_to(graph, node, ctx).map_err(R::Stopped)?
-            else {
-                return Ok(DigitalDecision::Holds(Vec::new()));
+            let Some((initial, stem)) = digital_stem_to(graph, node) else {
+                return DigitalDecision::Holds(Vec::new());
             };
             return match words.as_slice() {
                 [first, second, ..] => match (
-                    digital_path_for_word(graph, node, first, target, ctx).map_err(R::Stopped)?,
-                    digital_path_for_word(graph, node, second, target, ctx).map_err(R::Stopped)?,
+                    digital_path_for_word(graph, node, first, target),
+                    digital_path_for_word(graph, node, second, target),
                 ) {
-                    (Some(first), Some(second)) => Ok(DigitalDecision::PathPair {
+                    (Some(first), Some(second)) => DigitalDecision::PathPair {
                         initial,
                         stem,
                         first,
                         second,
-                    }),
-                    _ => Ok(DigitalDecision::Holds(Vec::new())),
+                    },
+                    _ => DigitalDecision::Holds(Vec::new()),
                 },
-                _ => Ok(DigitalDecision::Trap { initial, stem }),
+                _ => DigitalDecision::Trap { initial, stem },
             };
         }
     }
-    Ok(DigitalDecision::Holds(Vec::new()))
+    DigitalDecision::Holds(Vec::new())
 }
 
 struct DigitalDfa {
@@ -896,43 +850,24 @@ struct DigitalDfa {
     accepting: Vec<bool>,
 }
 
-fn digital_determinize(
-    graph: &DigitalStateGraph,
-    start: usize,
-    target: &[bool],
-    ctx: &EvalContext<'_>,
-) -> Result<DigitalDfa, Stop> {
-    let mut subsets = vec![digital_epsilon_closure(graph, vec![start], ctx)?];
+fn digital_determinize(graph: &DigitalStateGraph, start: usize, target: &[bool]) -> DigitalDfa {
+    let mut subsets = vec![digital_epsilon_closure(graph, vec![start])];
     let mut transitions = vec![Vec::new()];
     let mut accepting = vec![false];
     let mut at = 0;
     while at < subsets.len() {
-        ctx.poll()?;
         let subset = subsets[at].clone();
         let mut symbols: Vec<(
             filament_semantic_value::model_transition::ModelTransition,
             Vec<usize>,
         )> = Vec::new();
         for node in subset {
-            ctx.poll()?;
             accepting[at] |= target.get(node).copied().unwrap_or(false);
-            for edge in &graph.edges {
-                ctx.poll()?;
-                if edge.from != node {
-                    continue;
-                }
+            for edge in graph.edges.iter().filter(|edge| edge.from == node) {
                 let Some(symbol) = &edge.transition else {
                     continue;
                 };
-                let mut destinations_for_symbol = None;
-                for (old, destinations) in &mut symbols {
-                    ctx.poll()?;
-                    if old == symbol {
-                        destinations_for_symbol = Some(destinations);
-                        break;
-                    }
-                }
-                if let Some(destinations) = destinations_for_symbol {
+                if let Some((_, destinations)) = symbols.iter_mut().find(|(old, _)| old == symbol) {
                     destinations.push(edge.to);
                 } else {
                     symbols.push((symbol.clone(), vec![edge.to]));
@@ -940,59 +875,31 @@ fn digital_determinize(
             }
         }
         for (symbol, destinations) in symbols {
-            ctx.poll()?;
-            let next = digital_epsilon_closure(graph, destinations, ctx)?;
-            let mut target_state = None;
-            for (index, old) in subsets.iter().enumerate() {
-                ctx.poll()?;
-                if same_digital_subset(old, &next, ctx)? {
-                    target_state = Some(index);
-                    break;
-                }
-            }
-            let target_state = target_state.unwrap_or_else(|| {
-                let index = subsets.len();
-                subsets.push(next);
-                transitions.push(Vec::new());
-                accepting.push(false);
-                index
-            });
+            let next = digital_epsilon_closure(graph, destinations);
+            let target_state = subsets
+                .iter()
+                .position(|old| *old == next)
+                .unwrap_or_else(|| {
+                    let index = subsets.len();
+                    subsets.push(next);
+                    transitions.push(Vec::new());
+                    accepting.push(false);
+                    index
+                });
             transitions[at].push((symbol, target_state));
         }
         at += 1;
     }
-    Ok(DigitalDfa {
+    DigitalDfa {
         transitions,
         accepting,
-    })
+    }
 }
 
-fn same_digital_subset(
-    left: &[usize],
-    right: &[usize],
-    ctx: &EvalContext<'_>,
-) -> Result<bool, Stop> {
-    if left.len() != right.len() {
-        return Ok(false);
-    }
-    for (left, right) in left.iter().zip(right) {
-        ctx.poll()?;
-        if left != right {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-fn digital_epsilon_closure(
-    graph: &DigitalStateGraph,
-    starts: Vec<usize>,
-    ctx: &EvalContext<'_>,
-) -> Result<Vec<usize>, Stop> {
+fn digital_epsilon_closure(graph: &DigitalStateGraph, starts: Vec<usize>) -> Vec<usize> {
     let mut seen = vec![false; graph.nodes.len()];
     let mut queue = std::collections::VecDeque::new();
     for start in starts {
-        ctx.poll()?;
         if let Some(mark) = seen.get_mut(start) {
             if !*mark {
                 *mark = true;
@@ -1001,12 +908,11 @@ fn digital_epsilon_closure(
         }
     }
     while let Some(node) = queue.pop_front() {
-        ctx.poll()?;
-        for edge in &graph.edges {
-            ctx.poll()?;
-            if edge.from != node || edge.transition.is_some() {
-                continue;
-            }
+        for edge in graph
+            .edges
+            .iter()
+            .filter(|edge| edge.from == node && edge.transition.is_none())
+        {
             if let Some(mark) = seen.get_mut(edge.to) {
                 if !*mark {
                     *mark = true;
@@ -1015,35 +921,20 @@ fn digital_epsilon_closure(
             }
         }
     }
-    let mut closure = Vec::new();
-    for (node, yes) in seen.iter().enumerate() {
-        ctx.poll()?;
-        if *yes {
-            closure.push(node);
-        }
-    }
-    Ok(closure)
+    seen.iter()
+        .enumerate()
+        .filter_map(|(node, yes)| yes.then_some(node))
+        .collect()
 }
 
 fn digital_first_accepted_words(
     dfa: &DigitalDfa,
-    ctx: &EvalContext<'_>,
-) -> Result<Vec<Vec<filament_semantic_value::model_transition::ModelTransition>>, Stop> {
+) -> Vec<Vec<filament_semantic_value::model_transition::ModelTransition>> {
     let mut can_accept = dfa.accepting.clone();
     loop {
-        ctx.poll()?;
         let mut changed = false;
         for (from, outgoing) in dfa.transitions.iter().enumerate() {
-            ctx.poll()?;
-            let mut reaches_accepting = false;
-            for (_, to) in outgoing {
-                ctx.poll()?;
-                if can_accept[*to] {
-                    reaches_accepting = true;
-                    break;
-                }
-            }
-            if !can_accept[from] && reaches_accepting {
+            if !can_accept[from] && outgoing.iter().any(|(_, to)| can_accept[*to]) {
                 can_accept[from] = true;
                 changed = true;
             }
@@ -1056,7 +947,6 @@ fn digital_first_accepted_words(
     let mut queue = std::collections::VecDeque::from([(0_usize, Vec::new())]);
     let mut words = Vec::new();
     while let Some((state, word)) = queue.pop_front() {
-        ctx.poll()?;
         if dfa.accepting[state] {
             words.push(word.clone());
             if words.len() == 2 {
@@ -1067,7 +957,6 @@ fn digital_first_accepted_words(
             continue;
         }
         for (symbol, next_state) in &dfa.transitions[state] {
-            ctx.poll()?;
             if can_accept[*next_state] {
                 let mut next = word.clone();
                 next.push(symbol.clone());
@@ -1075,7 +964,7 @@ fn digital_first_accepted_words(
             }
         }
     }
-    Ok(words)
+    words
 }
 
 fn digital_path_for_word(
@@ -1083,37 +972,26 @@ fn digital_path_for_word(
     start: usize,
     word: &[filament_semantic_value::model_transition::ModelTransition],
     target: &[bool],
-    ctx: &EvalContext<'_>,
-) -> Result<Option<Vec<usize>>, Stop> {
+) -> Option<Vec<usize>> {
     let mut seen = vec![vec![false; word.len() + 1]; graph.nodes.len()];
-    let Some(value) = seen.get_mut(start).and_then(|seen| seen.get_mut(0)) else {
-        return Ok(None);
-    };
-    *value = true;
+    seen.get_mut(start)?.get_mut(0).map(|value| *value = true)?;
     let mut paths = std::collections::VecDeque::from([(start, 0_usize, Vec::new())]);
     while let Some((node, at, path)) = paths.pop_front() {
-        ctx.poll()?;
         if at == word.len() && target.get(node).copied().unwrap_or(false) {
-            return Ok(Some(path));
+            return Some(path);
         }
-        for (edge_index, edge) in graph.edges.iter().enumerate() {
-            ctx.poll()?;
-            if edge.from != node {
-                continue;
-            }
+        for (edge_index, edge) in graph
+            .edges
+            .iter()
+            .enumerate()
+            .filter(|(_, edge)| edge.from == node)
+        {
             let next_at = match &edge.transition {
                 None => at,
                 Some(symbol) if word.get(at) == Some(symbol) => at + 1,
                 Some(_) => continue,
             };
-            let Some(already_seen) = seen
-                .get(edge.to)
-                .and_then(|seen| seen.get(next_at))
-                .copied()
-            else {
-                return Ok(None);
-            };
-            if already_seen {
+            if seen.get(edge.to)?.get(next_at).copied()? {
                 continue;
             }
             seen[edge.to][next_at] = true;
@@ -1122,33 +1000,18 @@ fn digital_path_for_word(
             paths.push_back((edge.to, next_at, next_path));
         }
     }
-    Ok(None)
+    None
 }
 
-fn digital_predecessors_of(
-    graph: &DigitalStateGraph,
-    target: &[bool],
-    ctx: &EvalContext<'_>,
-) -> Result<Vec<bool>, Stop> {
-    let mut reaches = Vec::with_capacity(target.len());
-    for value in target {
-        ctx.poll()?;
-        reaches.push(*value);
-    }
-    let mut queue = std::collections::VecDeque::new();
-    for (index, yes) in reaches.iter().enumerate() {
-        ctx.poll()?;
-        if *yes {
-            queue.push_back(index);
-        }
-    }
+fn digital_predecessors_of(graph: &DigitalStateGraph, target: &[bool]) -> Vec<bool> {
+    let mut reaches = target.to_vec();
+    let mut queue: std::collections::VecDeque<usize> = reaches
+        .iter()
+        .enumerate()
+        .filter_map(|(index, yes)| yes.then_some(index))
+        .collect();
     while let Some(node) = queue.pop_front() {
-        ctx.poll()?;
-        for edge in &graph.edges {
-            ctx.poll()?;
-            if edge.to != node {
-                continue;
-            }
+        for edge in graph.edges.iter().filter(|edge| edge.to == node) {
             if let Some(mark) = reaches.get_mut(edge.from) {
                 if !*mark {
                     *mark = true;
@@ -1157,44 +1020,33 @@ fn digital_predecessors_of(
             }
         }
     }
-    Ok(reaches)
+    reaches
 }
 
-fn digital_stem_to(
-    graph: &DigitalStateGraph,
-    target: usize,
-    ctx: &EvalContext<'_>,
-) -> Result<Option<(usize, Vec<usize>)>, Stop> {
+fn digital_stem_to(graph: &DigitalStateGraph, target: usize) -> Option<(usize, Vec<usize>)> {
     for (initial, &start) in graph.initials.iter().enumerate() {
-        ctx.poll()?;
         let mut parent = vec![None; graph.nodes.len()];
         let mut seen = vec![false; graph.nodes.len()];
-        let Some(mark) = seen.get_mut(start) else {
-            return Ok(None);
-        };
-        *mark = true;
+        *seen.get_mut(start)? = true;
         let mut queue = std::collections::VecDeque::from([start]);
         while let Some(node) = queue.pop_front() {
-            ctx.poll()?;
             if node == target {
                 let mut path = Vec::new();
                 let mut at = target;
                 while at != start {
-                    ctx.poll()?;
-                    let Some((previous, edge)) = parent.get(at).copied().flatten() else {
-                        return Ok(None);
-                    };
+                    let (previous, edge) = parent.get(at).copied().flatten()?;
                     path.push(edge);
                     at = previous;
                 }
                 path.reverse();
-                return Ok(Some((initial, path)));
+                return Some((initial, path));
             }
-            for (edge_index, edge) in graph.edges.iter().enumerate() {
-                ctx.poll()?;
-                if edge.from != node {
-                    continue;
-                }
+            for (edge_index, edge) in graph
+                .edges
+                .iter()
+                .enumerate()
+                .filter(|(_, edge)| edge.from == node)
+            {
                 if !seen.get(edge.to).copied().unwrap_or(true) {
                     seen[edge.to] = true;
                     parent[edge.to] = Some((node, edge_index));
@@ -1203,7 +1055,7 @@ fn digital_stem_to(
             }
         }
     }
-    Ok(None)
+    None
 }
 
 fn digital_model_path(

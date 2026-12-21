@@ -39,19 +39,9 @@ impl Polynomial {
     pub(super) fn copy(&self, meter: &HybridCheck<'_>) -> Result<Self> {
         let mut terms = BTreeMap::new();
         for (powers, c) in &self.0 {
-            terms.insert(Self::copy_powers(powers, meter)?, meter.copy(c)?);
+            terms.insert(powers.clone(), meter.copy(c)?);
         }
         Ok(Self(terms))
-    }
-
-    fn copy_powers(powers: &[usize], meter: &HybridCheck<'_>) -> Result<Vec<usize>> {
-        let mut copied = Vec::new();
-        meter.growth(&mut copied, powers.len())?;
-        for power in powers {
-            meter.poll()?;
-            copied.push(*power);
-        }
-        Ok(copied)
     }
 
     pub(super) fn constant(value: Rational) -> Self {
@@ -84,7 +74,6 @@ impl Polynomial {
     pub(super) fn time(poly: &Poly, meter: &HybridCheck<'_>) -> Result<Self> {
         let mut terms = BTreeMap::new();
         for (i, c) in poly.coefficients().iter().enumerate() {
-            meter.poll()?;
             if !c.is_zero() {
                 terms.insert(if i == 0 { vec![] } else { vec![i] }, meter.copy(c)?);
             }
@@ -92,33 +81,11 @@ impl Polynomial {
         Ok(Self(terms))
     }
 
-    #[cfg(test)]
     fn degree(&self, coordinate: usize) -> Option<usize> {
         self.0
             .keys()
             .map(|p| p.get(coordinate).copied().unwrap_or(0))
             .max()
-    }
-
-    /// The degree under the check's cancellation and deadline bounds.
-    fn degree_checked(&self, coordinate: usize, meter: &HybridCheck<'_>) -> Result<Option<usize>> {
-        let mut degree = None;
-        for powers in self.0.keys() {
-            meter.poll()?;
-            let current = powers.get(coordinate).copied().unwrap_or(0);
-            degree = Some(degree.map_or(current, |known: usize| known.max(current)));
-        }
-        Ok(degree)
-    }
-
-    fn is_constant(&self, meter: &HybridCheck<'_>) -> Result<bool> {
-        for powers in self.0.keys() {
-            meter.poll()?;
-            if !powers.is_empty() {
-                return Ok(false);
-            }
-        }
-        Ok(true)
     }
 
     fn coefficient(
@@ -129,42 +96,19 @@ impl Polynomial {
     ) -> Result<Self> {
         let mut terms = BTreeMap::new();
         for (powers, c) in &self.0 {
-            meter.poll()?;
             if powers.get(coordinate).copied().unwrap_or(0) != degree {
                 continue;
             }
-            let mut powers = Self::copy_powers(powers, meter)?;
+            let mut powers = powers.clone();
             if let Some(power) = powers.get_mut(coordinate) {
                 *power = 0;
             }
             while powers.last() == Some(&0) {
-                meter.poll()?;
                 powers.pop();
             }
             terms.insert(powers, meter.copy(c)?);
         }
         Ok(Self(terms))
-    }
-
-    fn without_degree(
-        mut self,
-        coordinate: usize,
-        degree: usize,
-        meter: &HybridCheck<'_>,
-    ) -> Result<Self> {
-        let mut remove = Vec::new();
-        for powers in self.0.keys() {
-            meter.poll()?;
-            if powers.get(coordinate).copied().unwrap_or(0) == degree {
-                meter.growth(&mut remove, 1)?;
-                remove.push(Self::copy_powers(powers, meter)?);
-            }
-        }
-        for powers in remove {
-            meter.poll()?;
-            self.0.remove(&powers);
-        }
-        Ok(self)
     }
 
     pub(super) fn add(&self, other: &Self, meter: &HybridCheck<'_>) -> Result<Self> {
@@ -178,7 +122,7 @@ impl Polynomial {
             if next.is_zero() {
                 terms.remove(powers);
             } else {
-                terms.insert(Self::copy_powers(powers, meter)?, next);
+                terms.insert(powers.clone(), next);
             }
         }
         Ok(Self(terms))
@@ -186,11 +130,12 @@ impl Polynomial {
 
     pub(super) fn neg(&self, meter: &HybridCheck<'_>) -> Result<Self> {
         meter.poll()?;
-        let mut terms = BTreeMap::new();
-        for (powers, coefficient) in &self.0 {
-            terms.insert(Self::copy_powers(powers, meter)?, meter.neg(coefficient)?);
-        }
-        Ok(Self(terms))
+        Ok(Self(
+            self.0
+                .iter()
+                .map(|(p, c)| Ok((p.clone(), meter.neg(c)?)))
+                .collect::<Result<_>>()?,
+        ))
     }
 
     pub(super) fn sub(&self, other: &Self, meter: &HybridCheck<'_>) -> Result<Self> {
@@ -202,13 +147,9 @@ impl Polynomial {
         let mut terms = BTreeMap::<Vec<usize>, Rational>::new();
         for (a, ac) in &self.0 {
             for (b, bc) in &other.0 {
-                let dimension = a.len().max(b.len());
-                let mut powers = Vec::new();
-                meter.growth(&mut powers, dimension)?;
-                for i in 0..dimension {
-                    meter.poll()?;
-                    powers.push(a.get(i).copied().unwrap_or(0) + b.get(i).copied().unwrap_or(0));
-                }
+                let powers = (0..a.len().max(b.len()))
+                    .map(|i| a.get(i).copied().unwrap_or(0) + b.get(i).copied().unwrap_or(0))
+                    .collect::<Vec<_>>();
                 let c = meter.mul(ac, bc)?;
                 let c = match terms.get(&powers) {
                     Some(old) => meter.add(old, &c)?,
@@ -228,15 +169,13 @@ impl Polynomial {
         meter.poll()?;
         let mut terms = BTreeMap::new();
         for (p, c) in &self.0 {
-            meter.poll()?;
             let degree = p.get(coordinate).copied().unwrap_or(0);
             if degree == 0 {
                 continue;
             }
-            let mut powers = Self::copy_powers(p, meter)?;
+            let mut powers = p.clone();
             powers[coordinate] -= 1;
             while powers.last() == Some(&0) {
-                meter.poll()?;
                 powers.pop();
             }
             terms.insert(powers, meter.mul(c, &meter.rational_usize(degree)?)?);
@@ -248,19 +187,10 @@ impl Polynomial {
         meter.poll()?;
         let mut terms = BTreeMap::new();
         for (p, c) in &self.0 {
-            let mut powers = Self::copy_powers(p, meter)?;
-            let desired = powers.len().max(coordinate + 1);
-            if desired > powers.len() {
-                let missing = desired - powers.len();
-                meter.growth(&mut powers, missing)?;
-                while powers.len() < desired {
-                    meter.poll()?;
-                    powers.push(0);
-                }
-            }
+            let mut powers = p.clone();
+            powers.resize(powers.len().max(coordinate + 1), 0);
             powers[coordinate] += degree;
             while powers.last() == Some(&0) {
-                meter.poll()?;
                 powers.pop();
             }
             terms.insert(powers, meter.copy(c)?);
@@ -270,7 +200,7 @@ impl Polynomial {
 
     fn at(&self, coordinate: usize, value: &Rational, meter: &HybridCheck<'_>) -> Result<Self> {
         let mut result = Self::constant(zero());
-        for degree in (0..=self.degree_checked(coordinate, meter)?.unwrap_or(0)).rev() {
+        for degree in (0..=self.degree(coordinate).unwrap_or(0)).rev() {
             meter.poll()?;
             result = result
                 .mul(&Self::constant(meter.copy(value)?), meter)?
@@ -290,7 +220,7 @@ impl Polynomial {
     }
 
     fn univariate(&self, meter: &HybridCheck<'_>) -> Result<Poly> {
-        let degree = self.degree_checked(0, meter)?.unwrap_or(0);
+        let degree = self.degree(0).unwrap_or(0);
         let mut coefficients = Vec::new();
         for i in 0..=degree {
             meter.poll()?;
@@ -498,7 +428,7 @@ fn run_query<'p>(
                         let sign = time.sign_of(&p, meter)?;
                         break QueryStep::Return(QueryValue::Sign(sign));
                     }
-                    if p.degree_checked(depth, meter)? == Some(0) {
+                    if p.degree(depth) == Some(0) {
                         depth -= 1;
                         continue;
                     }
@@ -526,7 +456,7 @@ fn run_query<'p>(
                     coordinate,
                 )),
                 Query::TrimNext(polynomial, coordinate) => {
-                    if let Some(degree) = polynomial.degree_checked(coordinate, meter)? {
+                    if let Some(degree) = polynomial.degree(coordinate) {
                         meter.poll()?;
                         let coefficient = polynomial.coefficient(coordinate, degree, meter)?;
                         pending.push(Resume::Trim(polynomial, coordinate, degree));
@@ -544,9 +474,7 @@ fn run_query<'p>(
                         coordinate - 1,
                     )),
                     Endpoint::Below | Endpoint::Above => {
-                        if let Some(degree) =
-                            polynomial.as_ref().degree_checked(coordinate, meter)?
-                        {
+                        if let Some(degree) = polynomial.as_ref().degree(coordinate) {
                             if matches!(bound, Endpoint::Below) && degree % 2 == 1 {
                                 pending.push(Resume::ReverseSign);
                             }
@@ -567,7 +495,7 @@ fn run_query<'p>(
                 }
                 Query::RemainderNext(remainder, state) => {
                     if let Some(top) = remainder
-                        .degree_checked(state.coordinate, meter)?
+                        .degree(state.coordinate)
                         .filter(|top| *top >= state.degree)
                     {
                         let divisor = state.divisor.as_ref();
@@ -643,7 +571,9 @@ fn run_query<'p>(
                     }
                     Resume::Trim(mut polynomial, coordinate, degree) => {
                         if value.sign() == Ordering::Equal {
-                            polynomial = polynomial.without_degree(coordinate, degree, meter)?;
+                            polynomial.0.retain(|powers, _| {
+                                powers.get(coordinate).copied().unwrap_or(0) != degree
+                            });
                             QueryStep::Call(Query::TrimNext(polynomial, coordinate))
                         } else {
                             QueryStep::Return(QueryValue::Polynomial(polynomial.primitive(meter)?))
@@ -653,7 +583,7 @@ fn run_query<'p>(
                         let remainder = value.polynomial();
                         let degree = divisor
                             .as_ref()
-                            .degree_checked(coordinate, meter)?
+                            .degree(coordinate)
                             .expect("a PRS divisor is nonzero");
                         let lead =
                             Rc::new(divisor.as_ref().coefficient(coordinate, degree, meter)?);
@@ -862,7 +792,7 @@ impl<'a> Kernel<'a> {
 
     fn roots(&mut self, p: &Polynomial, coordinate: usize) -> Result<Vec<Root>> {
         let p = self.trimmed(p, coordinate)?;
-        if p.degree_checked(coordinate, self.meter)?.unwrap_or(0) == 0 {
+        if p.degree(coordinate).unwrap_or(0) == 0 {
             return Ok(Vec::new());
         }
         let total = self.count(&p, coordinate, &Bound::Below, &Bound::Above)?;
@@ -1184,8 +1114,8 @@ fn principal_subresultant_matrix(
     meter: &HybridCheck<'_>,
 ) -> Result<Vec<Vec<Polynomial>>> {
     let (m, n) = (
-        a.degree_checked(coordinate, meter)?.unwrap_or(0),
-        b.degree_checked(coordinate, meter)?.unwrap_or(0),
+        a.degree(coordinate).unwrap_or(0),
+        b.degree(coordinate).unwrap_or(0),
     );
     let size = m + n - 2 * order;
     // There are size squared Polynomial cells, including zero entries; each
@@ -1211,7 +1141,7 @@ fn principal_subresultant_matrix(
 
 fn keep(set: &mut Vec<Polynomial>, p: Polynomial, meter: &HybridCheck<'_>) -> Result<()> {
     let p = p.primitive(meter)?;
-    if p.is_constant(meter)? {
+    if p.0.keys().all(Vec::is_empty) {
         return Ok(());
     }
     let negative =
@@ -1220,25 +1150,11 @@ fn keep(set: &mut Vec<Polynomial>, p: Polynomial, meter: &HybridCheck<'_>) -> Re
             .is_some_and(|c| c.numerator().is_negative());
     let p = if negative { p.neg(meter)? } else { p };
     meter.poll()?;
-    if !contains_checked(set, &p, meter)? {
+    if !set.contains(&p) {
         meter.growth(set, 1)?;
         set.push(p);
     }
     Ok(())
-}
-
-fn contains_checked<T: PartialEq>(
-    values: &[T],
-    value: &T,
-    meter: &HybridCheck<'_>,
-) -> Result<bool> {
-    for existing in values {
-        meter.poll()?;
-        if existing == value {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 /// Full Collins projection: every coefficient, all positive-degree reducta,
@@ -1264,28 +1180,30 @@ pub(super) fn project(
         for p in &unique {
             meter.poll()?;
             let mut reductum = p.copy(meter)?;
-            for degree in (0..=p.degree_checked(coordinate, meter)?.unwrap_or(0)).rev() {
+            for degree in (0..=p.degree(coordinate).unwrap_or(0)).rev() {
                 let coefficient = p.coefficient(coordinate, degree, meter)?;
                 // Retain the signed time coefficients read by elimination,
                 // including constant decisions. Canonical scaling below is
                 // only for projection deduplication, not their provenance.
                 if coordinate == 1 {
                     let decision = coefficient.univariate(meter)?;
-                    if !contains_checked(&time, &decision, meter)? {
+                    if !time.contains(&decision) {
                         meter.growth(&mut time, 1)?;
                         time.push(decision);
                     }
                 }
                 keep(&mut projected, coefficient, meter)?;
-                if degree > 0 && reductum.degree_checked(coordinate, meter)? == Some(degree) {
+                if degree > 0 && reductum.degree(coordinate) == Some(degree) {
                     keep(&mut reducta, reductum.copy(meter)?, meter)?;
                 }
-                reductum = reductum.without_degree(coordinate, degree, meter)?;
+                reductum
+                    .0
+                    .retain(|powers, _| powers.get(coordinate).copied().unwrap_or(0) != degree);
             }
         }
         for h in &reducta {
             let derivative = h.derivative(coordinate, meter)?;
-            for order in 0..derivative.degree_checked(coordinate, meter)?.unwrap_or(0) {
+            for order in 0..derivative.degree(coordinate).unwrap_or(0) {
                 keep(
                     &mut projected,
                     principal_subresultant(h, &derivative, coordinate, order, meter)?,
@@ -1296,9 +1214,9 @@ pub(super) fn project(
         for (i, h) in reducta.iter().enumerate() {
             for g in &reducta[i + 1..] {
                 for order in 0..h
-                    .degree_checked(coordinate, meter)?
+                    .degree(coordinate)
                     .unwrap_or(0)
-                    .min(g.degree_checked(coordinate, meter)?.unwrap_or(0))
+                    .min(g.degree(coordinate).unwrap_or(0))
                 {
                     keep(
                         &mut projected,
@@ -1312,7 +1230,7 @@ pub(super) fn project(
     }
     for p in &set {
         let decision = p.univariate(meter)?;
-        if !contains_checked(&time, &decision, meter)? {
+        if !time.contains(&decision) {
             meter.growth(&mut time, 1)?;
             time.push(decision);
         }
