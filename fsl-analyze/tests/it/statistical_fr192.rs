@@ -106,7 +106,7 @@ impl BehaviourSampler for FixedSample {
                 Sample::Undefined(undefined) => Sample::Undefined(
                     undefined
                         .copy_within(fixture_bounds(), fixture_storage())
-                        .expect("the fixture undefined reading fits"),
+                        .unwrap_or_else(|stop| std::panic::panic_any(stop)),
                 ),
                 Sample::UndecidedSuccessor => Sample::UndecidedSuccessor,
                 other => panic!("unexpected fixed sample: {other:?}"),
