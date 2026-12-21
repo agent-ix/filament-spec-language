@@ -11,7 +11,7 @@
 //! §7.1's counters refuted only at a later binding in a later orbit.
 //! The protocol corpus compares successful partial-order runs with each real
 //! subject's unreduced verdict, replays refutations, and retains typed symmetry
-//! refusals. Package runs that exhaust checked-term work remain incomplete.
+//! refusals.
 //! ADR-018's and ADR-019's worked examples
 //! have their own unreduced tests. A liveness `Holds` that the
 //! unreduced engine reaches carries FR-339's component certificate. A pair in which either run ends at its
@@ -22,6 +22,7 @@ use fsl_replay::{
     CounterexampleKind, ModelCheckLimits, ModelCheckOutcome, ModelTraceObservation,
     TemporalCounterexample, TerminalValue,
 };
+use fsl_replay_base::test_support::prelude::FixtureCheckedCopy;
 use fsl_route::reductions::{Reductions, SymmetryDeclaration};
 use ix_trace_rs::trace;
 
@@ -239,7 +240,7 @@ fn fair_whole_symmetry_preserves_every_counterexample_member_and_replays() {
         let ModelCheckOutcome::Violated { counterexample, .. } = &outcome else {
             panic!("expected a refutation, got {outcome:?}");
         };
-        let counterexample = counterexample.as_ref().clone();
+        let counterexample = counterexample.as_ref().fixture_copy();
         let record = world.settle_clause(0, reaches_two(), outcome, &mut output_owner);
         assert!(matches!(
             record.value().native_value(),
@@ -456,7 +457,7 @@ fn reduced_and_unreduced_runs_agree_over_the_corpus() {
                 }
                 assert!(
                     matches!(
-                        (case.replay)(counterexample.as_ref().clone()),
+                        (case.replay)(counterexample.as_ref().fixture_copy()),
                         ModelTraceObservation::Reproduced { .. }
                     ),
                     "{} under {label}: the counterexample replays",

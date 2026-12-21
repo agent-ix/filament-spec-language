@@ -2,9 +2,8 @@
 //! FR-126-AC-26, FR-126-AC-34 (TC-521, TC-3245): refinement keys its initial
 //! states one at a time under the explored-state budget.
 
-use filament_exact::Cancel;
-use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
 use crate::route::TestRoot;
+use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_replay::{IncompleteCause, ModelCheckLimit, ModelCheckLimits, ReachedLimit, SafetyOutcome};
 use ix_trace_rs::trace;
@@ -36,8 +35,7 @@ fn refinement_refuses_at_max_states_before_keying_the_later_initial_states() {
         let mut limits = ModelCheckLimits::default();
         limits.limits.max_states = max_states;
         let before = fsl_analyze::model_check::keyed_initial_states();
-        let cancel = Cancel::new();
-        let root = TestRoot::with_cancel(&cancel);
+        let root = TestRoot::new();
         let outcome = check_refinement(
             RefinementCheckRequest {
                 concrete_protocol_binding: None,
@@ -55,7 +53,6 @@ fn refinement_refuses_at_max_states_before_keying_the_later_initial_states() {
                 limits,
                 retained: None,
             },
-            &cancel,
             &mut root.exec(),
         )
         .expect("the refinement is checked")
@@ -101,8 +98,7 @@ fn spilled_refinement_maps_duplicate_roots_to_one_certificate_position() {
     let run = |spill_memory_ceiling_bytes| {
         let mut simulation = world.concrete_request();
         simulation.initial = vec![simulation.initial[0].clone(); 3];
-        let cancel = Cancel::new();
-        let root = TestRoot::with_cancel(&cancel);
+        let root = TestRoot::new();
         let result = check_refinement(
             RefinementCheckRequest {
                 concrete_protocol_binding: None,
@@ -120,7 +116,6 @@ fn spilled_refinement_maps_duplicate_roots_to_one_certificate_position() {
                 limits: ModelCheckLimits::default(),
                 retained: None,
             },
-            &cancel,
             &mut root.exec(),
         )
         .expect("mapped refinement");

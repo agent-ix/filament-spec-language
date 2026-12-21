@@ -912,11 +912,7 @@ struct Requested {
 }
 
 impl Requested {
-    fn read(
-        member: Value,
-        bounds: &filament_exact::Bounds,
-        storage: &filament_exact::StorageBudget,
-    ) -> super::Result<Self> {
+    fn read(member: Value, ctx: &EvalContext<'_>) -> super::Result<Self> {
         let Some(object) = member.as_object() else {
             return Err(wrong_kind("/request/synthesis", "an object"));
         };
@@ -939,8 +935,8 @@ impl Requested {
         let read = super::plan_request::PlanRequest::read(
             &early,
             "/request/synthesis",
-            bounds,
-            storage,
+            ctx.bounds(),
+            ctx.storage().budget(),
         )
         .map_err(|error| match error {
             super::plan_request::PlanRequestReadError::Refused(refusal) => {
@@ -952,9 +948,7 @@ impl Requested {
                     cause: refusal.cause.name(),
                 }
             }
-            super::plan_request::PlanRequestReadError::Stopped(stop) => {
-                super::bare_stop(stop)
-            }
+            super::plan_request::PlanRequestReadError::Stopped(stop) => super::ctx_stop(ctx, stop),
         })?;
         requested.i2_work_units = read.i2_work_units;
         Ok(requested)
@@ -1027,7 +1021,7 @@ pub(super) fn run_bytes(
         settle.cancel,
     );
     let request_context = route_ctx(&request_bounds);
-    let requested = Requested::read(member, &request_bounds, request_context.builder())?;
+    let requested = Requested::read(member, &request_context)?;
     let request_bytes = serde_json::to_vec(&document).map_err(super::RunCause::Output)?;
     // The synthesis member is removed above, so this reads the rest of the
     // request, refusing clocks given by both before any file is read.
@@ -1045,6 +1039,7 @@ pub(super) fn run_bytes(
             run_limits.dependent_bytes,
             overrides,
             settle.cancel,
+            request_context,
             #[cfg(feature = "test-support")]
             plan_fault,
         )
@@ -1325,9 +1320,8 @@ pub(super) fn run_bytes(
     let objective = ObjectiveSpec::read(&check_projected)?;
     // The search and the independent check are each a route root over the
     // request's value limits and the run's cancellation handle.
-    let bounds = fsl_replay_spine::route::route_bounds(value, settle.cancel);
-    let ctx = RefCell::new(route_ctx(&bounds));
-    let check_ctx = RefCell::new(route_ctx(&bounds));
+    let ctx = RefCell::new(ctx);
+    let check_ctx = &ctx;
     let mut searcher = SourceEvaluator {
         package: compiled.checked.package(),
         checked,
@@ -1414,6 +1408,7 @@ fn run_package_synthesis(
     dependent_bytes: usize,
     overrides: &super::RequestOverrides<'_>,
     cancel: &filament_exact::Cancel,
+    ctx: EvalContext<'_>,
     #[cfg(feature = "test-support")] plan_fault: Option<&fsl_analyze::plan_search::PlanFault>,
 ) -> super::Result<super::RunResult> {
     let route = if requested.has_initial() {
@@ -1481,6 +1476,7 @@ fn run_package_synthesis(
             &mut intake,
             overrides,
             cancel,
+            &mut ctx,
             #[cfg(feature = "test-support")]
             plan_fault,
         )?;
@@ -1508,9 +1504,8 @@ fn run_package_synthesis(
     let objective = ObjectiveSpec::read(&projected)?;
     // The search and the re-read check are each a route root over the
     // request's value limits and the run's cancellation handle.
-    let bounds = fsl_replay_spine::route::route_bounds(value, cancel);
-    let ctx = RefCell::new(route_ctx(&bounds));
-    let check_ctx = RefCell::new(route_ctx(&bounds));
+    let ctx = RefCell::new(ctx);
+    let check_ctx = &ctx;
     let mut searcher = PackageEvaluator {
         world: &world,
         projected: &projected,

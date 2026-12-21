@@ -41,19 +41,7 @@ pub(super) fn prepare(
             "model_based_test cannot be combined with another run selection",
         ));
     }
-    let bounds = fsl_replay_spine::route::route_bounds(
-        fsl_replay_base::limits::default_value_limits(),
-        cancel,
-    );
-    let exec = fsl_replay_spine::route::route_exec(&bounds);
-    let selection =
-        super::super::model_based_test::decode(member, exec.bounds(), exec.storage().budget())
-            .map_err(|error| match error {
-                super::super::model_based_test::DecodeError::Request(cause) => cause,
-                super::super::model_based_test::DecodeError::Stop(stop) => {
-                    super::super::stop_cause(stop, |stop| exec.stop_record(stop))
-                }
-            })?;
+    let selection = super::super::model_based_test::decode(member)?;
     let stage = overrides.spine_limits();
     let (admitted, budget, intake) = admit_core_cached(
         directory,
@@ -78,8 +66,6 @@ pub(super) fn prepare(
     Ok(PreparedPackageRun {
         package: admitted.package,
         package_bytes: admitted.package_bytes,
-        emit_output_bytes: super::super::overrides::stated_emit(overrides)
-            .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes),
         dependencies: admitted.dependencies,
         identities: admitted.identities,
         equality: admitted.equality,
@@ -87,7 +73,9 @@ pub(super) fn prepare(
         definition_catalog: admitted.definition_catalog,
         packages: admitted.packages,
         model_limits: stage.model,
-        read_limits: stage.imports,
+        read_limits: admitted.read_limits,
+        emit_output_bytes: super::super::overrides::stated_emit(overrides)
+            .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes),
         work: super::Work::ModelTest(Box::new(Work {
             selection,
             directory: directory.to_owned(),
@@ -113,6 +101,9 @@ pub(super) fn execute(
     work: Work,
     cancel: &filament_exact::Cancel,
 ) -> Result<RunResult> {
+    let bounds = super::route_bounds(work.limits.value, cancel);
+    let route =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let model = PackageModelInput::of_item_inputs_cancellable(
         bare,
         None,
@@ -122,9 +113,6 @@ pub(super) fn execute(
         &mut budget,
     )
     .map_err(|cause| super::super::analyze::package_input_refusal(cause, bare.package().name()))?;
-    let bounds = filament_exact::Bounds::new(*budget.bounds().limits(), cancel.clone());
-    let storage = budget.storage().clone();
-    let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let model = model.with_reference_budget(
         std::sync::Arc::new(std::sync::Mutex::new(budget)),
         filament_semantic_value::identity_limits::IdentityLimits {
@@ -141,43 +129,41 @@ pub(super) fn execute(
     );
     let identity = match &work.selection.clause {
         super::super::model_based_test::ClauseSelector::Identity(identity) => identity.clone(),
-        super::super::model_based_test::ClauseSelector::Name(name) => model
-            .state_clauses()
-            .iter()
-            .find(|clause| {
+        super::super::model_based_test::ClauseSelector::Name(name) => {
+            if let Some(clause) = model.state_clauses().iter().find(|clause| {
                 clause.name == *name && clause.identity.package() == bare.package().name()
-            })
-            .map(|clause| clause.identity.clone())
-            .map(Ok)
-            .unwrap_or_else(|| {
-                let key = match bare
-                    .clause_names()
-                    .iter()
-                    .find(|row| row.name.as_ref() == name)
-                {
-                    Some(row) => bare.node_key(&row.declaration, &bounds, &storage),
-                    None => match bare.value_function(name) {
-                        Some(function) => bare.node_key(&function.node, &bounds, &storage),
-                        None => {
-                            return Err(super::super::model_based_test::refuse(
-                                "clause",
-                                "unknown-member",
-                            ))
-                        }
-                    },
-                }
-                .map_err(|stop| super::route_stop(&ctx, stop))?;
-                key.ok_or_else(|| {
-                    super::super::model_based_test::refuse("clause", "unknown-member")
-                })
-            })?,
+            }) {
+                clause.identity.clone()
+            } else if let Some(row) = bare
+                .clause_names()
+                .iter()
+                .find(|row| row.name.as_ref() == name)
+            {
+                bare.node_key(&row.declaration, route.bounds(), route.builder())
+                    .map_err(|stop| super::route_stop(&route, stop))?
+                    .ok_or_else(|| {
+                        super::super::model_based_test::refuse("clause", "unknown-member")
+                    })?
+            } else if let Some(function) = bare.value_function(name) {
+                bare.node_key(&function.node, route.bounds(), route.builder())
+                    .map_err(|stop| super::route_stop(&route, stop))?
+                    .ok_or_else(|| {
+                        super::super::model_based_test::refuse("clause", "unknown-member")
+                    })?
+            } else {
+                return Err(super::super::model_based_test::refuse(
+                    "clause",
+                    "unknown-member",
+                ));
+            }
+        }
     };
     let mut owner_node = None;
     for owner in std::iter::once(bare).chain(bare.dependency_views()) {
         for node in &owner.package().resolved_graph().nodes {
             if owner
-                .node_key(&node.node_id, &bounds, &storage)
-                .map_err(|stop| super::route_stop(&ctx, stop))?
+                .node_key(&node.node_id, route.bounds(), route.builder())
+                .map_err(|stop| super::route_stop(&route, stop))?
                 .as_ref()
                 == Some(&identity)
             {
@@ -307,16 +293,15 @@ pub(super) fn execute(
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     model
         .prepare_model_based_target(&request, ctx.bounds(), ctx.builder())
-        .map_err(|error| super::super::model_based_test::model_input_error(error, &ctx))?;
+        .map_err(super::super::model_based_test::model_input_error)?;
     let record = fsl_eval::simulation::model::run_model_based_test(
         ModelBasedTestInput::Package(&model),
         &request,
         &fsl_eval::simulation::model::NativeAdmission,
         &mut ctx,
     )
-    .map_err(|error| super::super::model_based_test::model_input_error(error, &ctx))?;
-    let result =
-        super::super::model_based_test::result_record(&record, bare.package().name(), &ctx)?;
+    .map_err(super::super::model_based_test::model_input_error)?;
+    let result = super::super::model_based_test::result_record(&record, bare.package().name())?;
     Ok(RunResult {
         exit_code: record.exit_code(),
         value: super::super::NativeResult::model_based_test_document(

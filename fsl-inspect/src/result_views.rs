@@ -170,8 +170,9 @@ pub(crate) fn inspect_counterexample<'a>(
     certification: Option<fsl_replay::Certification>,
     limits: InspectLimits,
     cancel: &Cancel,
-) -> Result<Staged<View<'a>>, StageFailure<InspectCause>> {
+) -> Result<Staged<View<'a>>, crate::InspectFailure<InspectCause>> {
     let mut budget = EntryBudget::new(limits);
+    let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
     counterexample_view(
         function,
         site,
@@ -179,6 +180,8 @@ pub(crate) fn inspect_counterexample<'a>(
         certification,
         &mut budget,
         cancel,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .map(|view| Staged::new(View::Counterexample(view)))
 }
@@ -463,7 +466,6 @@ pub(crate) fn model_check_graph_view<'a>(
 
 #[cfg(test)]
 mod tests {
-    use filament_exact::Identifier;
     use fsl_foundation::{
         diagnostic::StageFailure,
         source::provenance::{RawSourceRef, SourceRegion},
@@ -533,19 +535,25 @@ mod tests {
     #[trace("TC-782", "FR-297-AC-3")]
     #[test]
     fn counterexample_assignments_join_to_parameter_names_by_identity() {
-        let function =
-            fsl_replay::QualifiedName::new(vec![Identifier::new("seven").unwrap()]).unwrap();
+        let function = fsl_replay::QualifiedName::new(vec![
+            fsl_replay::test_support::fixture_identifier("seven"),
+        ])
+        .unwrap();
         let source = b"language \"ix:native\" edition \"1-draft\";\n\
             profile v = \"filament.value.complete/v1\";\n\
             function seven using v(x: Int[0, 9], y: Int[0, 9]): Boolean pure { x < y }\n";
+        let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
         let site = fsl_replay::call_site(
             &fsl_cst::ParserContext::new(),
             fsl_foundation::SourceIdentity::new("tests", "inspect"),
             fsl_replay::CallSiteUnit::new(String::from("fixture"), "inspect.native", source),
-            &fsl_semantics::model::intake::ModelPackageInput::new(),
-            &fsl_replay::DependencyInput::default(),
-            &fsl_replay::RequestClocks::default(),
+            fsl_replay::CallSiteInputs {
+                packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+                dependencies: &fsl_replay::DependencyInput::default(),
+                clocks: &fsl_replay::RequestClocks::default(),
+            },
             &function,
+            &fixture.exec(),
         )
         .expect("the source locates seven");
         let [(x_name, x), (y_name, y)] = site.site.parameters.as_slice() else {
@@ -604,12 +612,15 @@ mod tests {
             filament_semantic_value::catalog::Category::Refusal,
         )
         .with_diagnostics(vec![diagnostic]);
+        let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
         let result = inspect_outcome(
             &document,
             &[None],
             None,
             InspectLimits::default(),
             &Cancel::new(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("a region locus needs no package source map");
         let View::Outcome(view) = result.value() else {
@@ -647,12 +658,15 @@ mod tests {
             Some(locus.clone()),
             "parameter n",
         )]);
+        let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
         let result = inspect_outcome(
             &document,
             &[None],
             None,
             InspectLimits::default(),
             &Cancel::new(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .unwrap();
         let View::Outcome(view) = result.value() else {
@@ -693,12 +707,15 @@ mod tests {
                 Some(locus.clone()),
                 "fixture",
             )]);
+            let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
             let result = inspect_outcome(
                 &document,
                 &[None],
                 None,
                 InspectLimits::default(),
                 &Cancel::new(),
+                fixture.bounds(),
+                fixture.storage(),
             )
             .expect("input and document loci do not require an occurrence map");
             let View::Outcome(view) = result.value() else {

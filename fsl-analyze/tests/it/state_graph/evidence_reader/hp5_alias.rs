@@ -7,6 +7,7 @@ use fsl_replay::{
     GraphEvidenceEnvelope, GraphReplayResult, GraphReplaySettlement, ModelTraceRefusal,
     ModelTraceSubject, ReplayLimits, ReplayRefusal, ReplayResult, ReplaySource, SubjectIdentity,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -63,20 +64,23 @@ fn replay(
     if omit_other_universe {
         subject.simulation.universes.pop().expect("N universe");
     }
-    wire.source = ReplaySource::ModelGraph(Box::new(GraphEvidenceEnvelope::new(
-        wire.obligation_identity.clone(),
-        ItemObligation {
-            subject: SubjectIdentity::of(&subject),
-            kind: ObligationKind::Authored(occurrence.clone()),
-            reductions: Default::default(),
-        },
-        occurrence.clone(),
-        occurrence.node().clone(),
-        Vec::new(),
-        wire.accounting_limits,
-        Vec::new(),
-        fsl_foundation::BackendId::new("fsl-en-1"),
-        super::canonical(evidence),
+    wire.source = std::sync::Arc::new(ReplaySource::ModelGraph(Box::new(
+        GraphEvidenceEnvelope::new(
+            wire.obligation_identity.clone(),
+            ItemObligation {
+                subject: SubjectIdentity::of(&subject, fixture_bounds(), fixture_storage())
+                    .expect("the fixture identity fits"),
+                kind: ObligationKind::Authored(occurrence.clone()),
+                reductions: Default::default(),
+            },
+            occurrence.clone(),
+            occurrence.node().clone(),
+            Vec::new(),
+            wire.value_limits,
+            Vec::new(),
+            fsl_foundation::BackendId::new("fsl-en-1"),
+            super::canonical(evidence),
+        ),
     )));
     let ReplayResult::ModelGraph(result) =
         crate::model_intake_support::replay_model_graph_with_temporal_selections(

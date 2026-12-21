@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::route::TestRoot;
-use filament_exact::CancelCause;
 use fsl_replay::outcome::TaskProductTraceReplayRefusal as Refused;
 use fsl_replay::TaskReplayResources;
 
@@ -26,7 +25,7 @@ fn finite_payload(
                 post_state: fsl_eval::simulation::StateKey::from_canonical_bytes(
                     product.state_key(state, ctx).unwrap(),
                 ),
-                delay: Some(step.delay.clone()),
+                delay: Some((&*step.delay).fixture_copy()),
             })
             .collect(),
         over_binding: None,
@@ -95,7 +94,7 @@ fn task_mismatch_text_names_the_precise_original_diagnostic() {
         steps: transitions
             .into_iter()
             .map(|transition| TaskProductTraceStep {
-                delay: crate::zone_support::exact(0, 1),
+                delay: fixture_boxed_rational(0, 1),
                 transition,
             })
             .collect(),
@@ -104,7 +103,9 @@ fn task_mismatch_text_names_the_precise_original_diagnostic() {
     let honest = finite_payload(&product, &trace, &mut exec);
     let (subject, claim) = replay_inputs(&world);
     for case in 0..5 {
-        let mut payload = honest.clone();
+        let mut payload = honest
+            .copy_within(fixture_bounds(), fixture_storage())
+            .expect("bounded counterexample copy");
         let (pointer, expected) = match case {
             0 => {
                 let TaskProductTransition::Task(identity) = &payload.prefix[0].transition else {
@@ -214,11 +215,11 @@ fn source_and_scheduler_mismatches_retain_their_native_literals() {
         initial_state: 0,
         steps: vec![
             TaskProductTraceStep {
-                delay: crate::zone_support::exact(0, 1),
+                delay: fixture_boxed_rational(0, 1),
                 transition: activation.transitions().remove(0),
             },
             TaskProductTraceStep {
-                delay: crate::zone_support::exact(0, 1),
+                delay: fixture_boxed_rational(0, 1),
                 transition: dispatch.transition(),
             },
         ],
@@ -227,7 +228,9 @@ fn source_and_scheduler_mismatches_retain_their_native_literals() {
     let honest = finite_payload(&product, &trace, &mut exec);
     let (subject, claim) = replay_inputs(&world);
     for source_mismatch in [true, false] {
-        let mut payload = honest.clone();
+        let mut payload = honest
+            .copy_within(fixture_bounds(), fixture_storage())
+            .expect("bounded counterexample copy");
         let (pointer, supplied, expected) = if source_mismatch {
             payload.prefix.truncate(1);
             payload.prefix[0].transition = sleep.transitions().remove(0);
@@ -315,14 +318,15 @@ fn source_changes_and_reused_slots_keep_keys() {
         assert_eq!(activation.activations[0].slot, 0);
         releases.push(activation.activations[0].release.clone());
         trace.steps.push(TaskProductTraceStep {
-            delay,
+            delay: filament_exact::StorageBox::admitted(delay, fixture_bounds(), fixture_storage())
+                .expect("bounded trace delay"),
             transition: activation.transitions().remove(0),
         });
         state = activation.state;
         let dispatch = product.scheduler_steps(&state, &exec).unwrap().remove(0);
         assert_eq!(dispatch.identity.action, TaskTransitionAction::Dispatch);
         trace.steps.push(TaskProductTraceStep {
-            delay: crate::zone_support::exact(0, 1),
+            delay: fixture_boxed_rational(0, 1),
             transition: dispatch.transition(),
         });
         state = product
@@ -336,7 +340,7 @@ fn source_changes_and_reused_slots_keep_keys() {
         let complete = product.scheduler_steps(&state, &exec).unwrap().remove(0);
         assert_eq!(complete.identity.action, TaskTransitionAction::Complete);
         trace.steps.push(TaskProductTraceStep {
-            delay: crate::zone_support::exact(1, 1),
+            delay: fixture_boxed_rational(1, 1),
             transition: complete.transition(),
         });
         state = complete.state;
@@ -381,7 +385,7 @@ fn zero_elapsed_loop_mismatch_is_an_invalid_runtime_input() {
     let mut trace = TaskProductTrace {
         initial_state: 0,
         steps: vec![TaskProductTraceStep {
-            delay: crate::zone_support::exact(0, 1),
+            delay: fixture_boxed_rational(0, 1),
             transition: activation.transitions()[0].clone(),
         }],
         lasso_entry: None,
@@ -392,7 +396,7 @@ fn zero_elapsed_loop_mismatch_is_an_invalid_runtime_input() {
         .remove(0);
     assert_eq!(dispatch.identity.action, TaskTransitionAction::Dispatch);
     trace.steps.push(TaskProductTraceStep {
-        delay: crate::zone_support::exact(0, 1),
+        delay: fixture_boxed_rational(0, 1),
         transition: dispatch.transition(),
     });
     let reached = product
@@ -406,7 +410,7 @@ fn zero_elapsed_loop_mismatch_is_an_invalid_runtime_input() {
     let complete = product.scheduler_steps(&reached, &exec).unwrap().remove(0);
     assert_eq!(complete.identity.action, TaskTransitionAction::Complete);
     trace.steps.push(TaskProductTraceStep {
-        delay: crate::zone_support::exact(1, 1),
+        delay: fixture_boxed_rational(1, 1),
         transition: complete.transition(),
     });
     let entry = trace.steps.len();
@@ -417,7 +421,7 @@ fn zero_elapsed_loop_mismatch_is_an_invalid_runtime_input() {
         .find(|step| step.source.operation().contains("spin"))
         .unwrap();
     trace.steps.push(TaskProductTraceStep {
-        delay: crate::zone_support::exact(0, 1),
+        delay: fixture_boxed_rational(0, 1),
         transition: spin.transitions()[0].clone(),
     });
     let mut payload = finite_payload(&product, &trace, &mut exec);
@@ -489,7 +493,7 @@ fn a_later_source_candidate_retains_its_native_refusal_before_selection() {
         initial_state: 0,
         lasso_entry: None,
         steps: vec![TaskProductTraceStep {
-            delay: crate::zone_support::exact(0, 1),
+            delay: fixture_boxed_rational(0, 1),
             transition: candidates[first].transitions().remove(0),
         }],
     };
@@ -528,18 +532,19 @@ fn a_later_source_candidate_retains_its_native_refusal_before_selection() {
 fn public_task_replay_uses_the_original_cancel_context() {
     let world = tick_world(&["a", "b"]);
     let model_root = TestRoot::new();
-    let mut model_exec = model_root.exec();
+    let model_exec = model_root.exec();
     let system = world.system();
     let timed = TimedSystem::new(&system, "M", &model_exec).unwrap();
     let product = TaskProductSystem::new(timed, "TwoFp", &model_exec).unwrap();
     let payload = refutation_of(&product);
     let (subject, claim) = replay_inputs(&world);
     for cancelled in [true, false] {
-        let cancel = filament_exact::Cancel::new();
-        if cancelled {
-            cancel.cancel(CancelCause::Deadline);
-        }
-        let root = TestRoot::with_cancel(&cancel);
+        let fixture = if cancelled {
+            FixtureContext::new().with_deadline()
+        } else {
+            FixtureContext::new()
+        };
+        let root = TestRoot::with_cancel(fixture.bounds().cancel());
         let mut exec = root.exec();
         let _ =
             fsl_replay_certificate_check::measurement_support::take_retained_bytes_measurement();
@@ -555,7 +560,7 @@ fn public_task_replay_uses_the_original_cancel_context() {
         );
         if cancelled {
             assert!(
-                matches!(result, Err(Refused::Resources(_))),
+                matches!(&result, Err(Refused::Resources(fsl_replay::CheckerResourceRefusal::Stopped(record))) if record.cause == fsl_foundation::stop_record::StopCause::Deadline),
                 "a cancelled context stops the replay, never a verdict: {result:?}"
             );
         } else {
@@ -612,7 +617,7 @@ fn colliding_alias_world(selected_first: bool) -> crate::timed_world::World {
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use fsl_semantics::check::{AssemblyLimits, PackageDeclarations};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
-    use fsl_semantics::model::intake::admit_units_with_cancel;
+    use fsl_semantics::model::intake::admit_units;
 
     let mut world = alias_world(["N", "N"], false);
     let selected = std::str::from_utf8(&world.extra.unit).unwrap();
@@ -626,7 +631,7 @@ fn colliding_alias_world(selected_first: bool) -> crate::timed_world::World {
         [other, selected]
     };
     let context = fsl_cst::ParserContext::new();
-    let cancel = filament_exact::Cancel::new();
+    let fixture = FixtureContext::new();
     let units = [("a", "a.native"), ("b", "b.native")]
         .into_iter()
         .zip(sources)
@@ -648,11 +653,12 @@ fn colliding_alias_world(selected_first: bool) -> crate::timed_world::World {
         .iter()
         .map(|(_, unit)| unit.selections().models.as_slice())
         .collect::<Vec<_>>();
-    let models = admit_units_with_cancel(
+    let models = admit_units(
         &selections,
         &world.documents.packages,
         ModelNormalizationLimits::default(),
-        &cancel,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("both declarations select their own model");
     let graph = PackageDeclarations::assemble_units(
@@ -661,7 +667,8 @@ fn colliding_alias_world(selected_first: bool) -> crate::timed_world::World {
         models,
         Vec::new(),
         AssemblyLimits::default(),
-        &cancel,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("both source units assemble")
     .with_unwritten_timed_members()
@@ -671,7 +678,7 @@ fn colliding_alias_world(selected_first: bool) -> crate::timed_world::World {
         &fsl_eval::value::S6aRewardEvaluator,
     )
     .expect("the task unit and its sibling check together");
-    world.package = fsl_package::CheckedPackage::link(graph);
+    world.package = std::sync::Arc::new(fsl_package::CheckedPackage::link(graph));
     world
 }
 

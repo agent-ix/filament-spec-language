@@ -128,8 +128,8 @@ pub use fsl_package_base::{EmitLimits, EmittedPackage, NativeJoinLimits, V2ReadL
 pub use fsl_package_read::bare::{
     state_model_with_population_domains, state_model_with_population_domains_and_type_owner,
     BareCallRequirement, BarePackage, BareSupply, IdentityFileRefusal, IdentityJoinFailure,
-    IdentityMember, IdentityWitnessRefusal, PreparedProtocolModel, ReadIdentityRows,
-    IDENTITIES_FORMAT,
+    IdentityMember, IdentityWitnessRefusal, ModelDocuments, PreparedProtocolModel,
+    ReadIdentityRows, SnapshotProvision, IDENTITIES_FORMAT,
 };
 #[cfg(feature = "std")]
 pub use fsl_package_read::bare_slot::{

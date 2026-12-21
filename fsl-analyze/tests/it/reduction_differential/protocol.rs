@@ -68,50 +68,15 @@ fn assert_results(document: &Value, case: &ProtocolCase, route: &str) {
         "{} {route}: {document}",
         case.name
     );
-    let package_limit = route == "package"
-        && matches!(case.name, "safe-sb" | "violated-sb")
-        && label(&items[1]) == "incomplete";
-    if package_limit {
-        assert_eq!(
-            items[1]["record"]["cause"]["kind"], "limit-reached",
-            "{}",
-            items[1]
-        );
-        assert_eq!(
-            items[1]["record"]["diagnostic"]["code"], "stage_limit_exceeded",
-            "{}",
-            items[1]
-        );
-        assert_eq!(
-            items[1]["record"]["diagnostic"]["cause"], "exhausted_work",
-            "{}",
-            items[1]
-        );
-        assert_eq!(
-            items[1]["record"]["diagnostic"]["detail"]["pointer"],
-            "/checked_term_data/use_locations",
-            "{}",
-            items[1]
-        );
-        assert!(
-            items[1].get("counterexample").is_none(),
-            "an incomplete package run has no verdict: {}",
-            items[1]
-        );
-    } else {
-        assert_eq!(
-            label(&items[1]),
-            label(&items[0]),
-            "{} {route}: partial-order verdict differs from unreduced: {}",
-            case.name,
-            items[1]
-        );
-    }
+    assert_eq!(
+        label(&items[1]),
+        label(&items[0]),
+        "{} {route}: partial-order verdict differs from unreduced: {}",
+        case.name,
+        items[1]
+    );
     if case.expected == "refuted" {
         for result in [&items[0], &items[1]] {
-            if result["record"]["result"] == "incomplete" {
-                continue;
-            }
             assert!(result.get("counterexample").is_some(), "{document}");
             assert_eq!(result["replay"]["reproduced"], true, "{document}");
             assert_eq!(
@@ -121,23 +86,19 @@ fn assert_results(document: &Value, case: &ProtocolCase, route: &str) {
         }
         if case.item["temporal"]["item_kind"] == "deadlock-freedom" {
             assert_eq!(items[0]["counterexample"]["kind"], "deadlock", "{document}");
-            if !package_limit {
-                assert_eq!(items[1]["counterexample"]["kind"], "deadlock", "{document}");
-            }
+            assert_eq!(items[1]["counterexample"]["kind"], "deadlock", "{document}");
             assert!(
                 items[0]["counterexample"]
                     .to_string()
                     .contains("full-queue"),
                 "{document}"
             );
-            if !package_limit {
-                assert!(
-                    items[1]["counterexample"]
-                        .to_string()
-                        .contains("full-queue"),
-                    "{document}"
-                );
-            }
+            assert!(
+                items[1]["counterexample"]
+                    .to_string()
+                    .contains("full-queue"),
+                "{document}"
+            );
         }
     }
 }

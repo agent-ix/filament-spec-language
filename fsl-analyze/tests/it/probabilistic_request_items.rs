@@ -8,10 +8,10 @@ use crate::probabilistic_request_support::{candidate_ids, registry};
 use std::collections::BTreeMap;
 
 use filament_checked::model::capability::Capability;
-use filament_exact::{Origin, Role};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::bound::DomainKind;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_origin, fixture_storage};
 use fsl_route::request::{items_with_evidence, EvidenceSelection, RequirementItem};
 use fsl_route::EvidenceKind;
 use fsl_semantics::check::{RequirementMap, RequirementRecord};
@@ -41,7 +41,7 @@ fn node(fill: u8) -> filament_exact::NodeKey {
 }
 
 fn key(fill: u8) -> OccurrenceKey {
-    OccurrenceKey::new(node(fill), Origin::new(Role::new("claim"), 0))
+    OccurrenceKey::new(node(fill), fixture_origin("claim", 0))
 }
 
 /// The record S3 writes for the claim `name` of `world`, keyed by `fill`.
@@ -49,7 +49,10 @@ fn record(world: &World, name: &str, fill: u8) -> RequirementRecord {
     RequirementRecord::model_claim(
         fsl_semantics::check::probabilistic_claim_requirements(world.claim(name).claim(), node(fill)),
         node(99),
+        fixture_bounds(),
+        fixture_storage(),
     )
+    .expect("bounded requirement record")
 }
 
 fn evidence_of(record: &RequirementRecord) -> Option<ClaimEvidence> {
@@ -133,7 +136,10 @@ fn the_request_builder_names_the_evidence_kind_of_each_probabilistic_item() {
             RequirementRecord::model_claim(
                 Requirements::new(Capability::ValueValidity, ClaimExtent::Bounded),
                 node(99),
-            ),
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .expect("bounded requirement record"),
         ),
     ]
     .into_iter()

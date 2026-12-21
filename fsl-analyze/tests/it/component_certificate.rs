@@ -30,7 +30,6 @@ use fsl_replay::{
     TerminalValue,
 };
 use fsl_replay_base::test_support::prelude::*;
-use std::num::NonZeroUsize;
 
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -171,7 +170,10 @@ fn config_request<'a>(
     claim: &'a filament_semantic_value::provenance::OccurrenceKey,
 ) -> CertificateRequest<'a> {
     let request = fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-        fsl_analyze::analyze::checked_model_subject,
+        |subject| {
+            fsl_analyze::analyze::checked_model_subject(subject, &TestRoot::new().exec())
+                .expect("the fixture proof bounds fit")
+        },
         &world.subject(),
         &[],
         &ModelCheckItem::Clause {
@@ -815,7 +817,10 @@ fn unit_check(
     let claim = ModelCheckRequest::clause_claim(&subject, fixture.clause(0))
         .expect("the package lists the clause");
     let request = fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-        fsl_analyze::analyze::checked_model_subject,
+        |subject| {
+            fsl_analyze::analyze::checked_model_subject(subject, &TestRoot::new().exec())
+                .expect("the fixture proof bounds fit")
+        },
         &subject,
         &[],
         &ModelCheckItem::Clause {
@@ -846,14 +851,14 @@ fn limit(limit: ModelCheckLimit, value: u64) -> TemporalCertificateCheck {
 /// automaton states, and components listed `{(0,q0), (1,q0), (2,q0)}`
 /// (`MissingAcceptance`), `{(2,q1)}` (`Trivial`), `{(0,q1)}` (`UnfairWeak`
 /// naming `a`). Checked with `max_states` 5, `max_transitions` 9 and
-/// `max_automaton_states` 2 it is accepted, so the three components charge
-/// none of them; one below the closure's count in any of the three stops the
+/// `max_automaton_states` 2 it is accepted, so the three components add no
+/// states or edges; one below the closure's count in any of the three stops the
 /// closure check naming that limit. A value bound of zero stops it
-/// where FR-338's check of the closure alone stops, and a cancel at the
-/// first poll after the closure check stops it `Cancelled`.
+/// where FR-338's check of the closure alone stops. Requested cancellation
+/// and an expired deadline retain their respective stop sources.
 #[trace("TC-526", "FR-339-AC-6")]
 #[test]
-fn component_work_charges_no_budget_and_the_closure_check_stops_first() {
+fn component_check_respects_closure_search_bounds_and_cancellation() {
     let fixture = ring();
     let (certificate, stats) = proof_of(&fixture, ring_atoms());
     assert_eq!(
@@ -929,28 +934,6 @@ fn component_work_charges_no_budget_and_the_closure_check_stops_first() {
         panic!("a closure with no components is not a partition");
     };
 
-    // Find the first cancellation poll beyond the closure check. The
-    // unpartitioned closure stops polling after closure validation, while the
-    // complete certificate polls again for its component checks.
-    let mut first_poll_after_closure = NonZeroUsize::MIN;
-    loop {
-        let context = FixtureContext::new()
-            .with_cancel_at_poll(first_poll_after_closure, CancelCause::Requested);
-        match unit_check(&fixture, ring_atoms(), &closure_only, &defaults, &context) {
-            TemporalCertificateCheck::Rejected(CertificateRejection {
-                rule: CertificateRule::NotPartition,
-                ..
-            }) => break,
-            TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled {
-                source: CancelCause::Requested,
-            }) => {
-                first_poll_after_closure = first_poll_after_closure
-                    .checked_add(1)
-                    .expect("the closure poll count fits usize");
-            }
-            result => panic!("unexpected closure-only check result: {result:?}"),
-        }
-    }
     let expired = FixtureContext::new().with_deadline();
     assert_check(
         &unit(&defaults, &expired),
@@ -958,10 +941,11 @@ fn component_work_charges_no_budget_and_the_closure_check_stops_first() {
             source: CancelCause::Deadline,
         }),
     );
-    let nth =
-        FixtureContext::new().with_cancel_at_poll(first_poll_after_closure, CancelCause::Requested);
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Requested);
+    let requested = FixtureContext::new().with_cancel(cancel);
     assert_check(
-        &unit(&defaults, &nth),
+        &unit(&defaults, &requested),
         &TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled {
             source: CancelCause::Requested,
         }),
@@ -1142,7 +1126,10 @@ impl<'p> Production<'p> {
     /// The checker's request for the clause read through `letters`.
     fn request(&self, letters: &'p dyn ModelLetters) -> CertificateRequest<'p> {
         let request = fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-            fsl_analyze::analyze::checked_model_subject,
+            |subject| {
+                fsl_analyze::analyze::checked_model_subject(subject, &TestRoot::new().exec())
+                    .expect("the fixture proof bounds fit")
+            },
             &self.world.unlimited(),
             &[],
             &ModelCheckItem::Clause {

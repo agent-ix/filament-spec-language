@@ -81,12 +81,9 @@ pub(super) fn prepare(
         .file(file, intake.remaining)
         .map_err(|error| super::super::plan::input_error(error, "/document"))?;
     let document = fsl_package::read_verification_plan(&core.package, &bytes).map_err(|error| {
-        plan_refusal(
-            fsl_foundation::diagnostic::StageFailure::Refused(
-                fsl_analyze::plan::PlanRefusal::Reader(error),
-            ),
-            |stop| intake.stop(stop),
-        )
+        plan_refusal(fsl_foundation::diagnostic::StageFailure::Refused(
+            fsl_analyze::plan::PlanRefusal::Reader(error),
+        ))
     })?;
     super::super::plan::select(
         std::slice::from_ref(&document),
@@ -110,12 +107,12 @@ pub(super) fn prepare(
         identities: core.identities,
         equality: core.equality,
         budget,
-        emit_output_bytes: super::super::overrides::stated_emit(overrides)
-            .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes),
         definition_catalog: core.definition_catalog,
         packages: core.packages,
         model_limits: stage.model,
         read_limits: stage.imports,
+        emit_output_bytes: super::super::overrides::stated_emit(overrides)
+            .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes),
         work: super::Work::Plan(Box::new(Work {
             request: selected,
             document,
@@ -167,8 +164,6 @@ pub(super) fn execute(
                 }),
         },
     );
-    let bounds = fsl_replay_spine::route::route_bounds(limits.value, settle.cancel);
-    let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let plan = ResolvedPlan::admit(
         PlanPackage::Package(PackagePlanInput {
             model: &model,
@@ -179,9 +174,7 @@ pub(super) fn execute(
         &limits,
         settle.cancel,
     )
-    .map_err(|failure| {
-        super::super::plan::plan_refusal(failure, |stop| super::route_stop(&ctx, stop))
-    })?;
+    .map_err(super::super::plan::plan_refusal)?;
     let inputs = PlanInputs {
         backend: work.named.backend,
         backend_options: work.named.options,

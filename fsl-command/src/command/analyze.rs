@@ -1375,7 +1375,7 @@ pub(super) fn admit_generate_inputs(
                     .push(intake.source(&model.source, &format!("models[{index}].source"))?);
             }
             let package_input = super::package_input_from_selected_models(
-                intake.parser_context(),
+                &intake,
                 &model_selections,
                 &model_sources,
             );
@@ -3225,7 +3225,7 @@ fn admit_package<'d>(
         .map(|(index, model)| intake.source(&model.source, &format!("models[{index}].source")))
         .collect::<Result<Vec<_>>>()?;
     let supplied = super::package_input_from_selected_models(
-        intake.parser_context(),
+        &intake,
         &request.models,
         &documents,
     )

@@ -169,6 +169,15 @@ pub(super) fn route_stop(
     RunCause::SpineRun(Box::new(refusal))
 }
 
+fn route_exec_stop(exec: &fsl_foundation::exec::Exec<'_>, stop: filament_exact::Stop) -> RunCause {
+    match exec.stop_record(stop) {
+        Ok(record) => RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Stopped(record))),
+        Err(_) => {
+            RunCause::TlFault("a package route stop is recorded by its route root".to_owned())
+        }
+    }
+}
+
 /// The bounds a package route runs under: the call's value limits over the
 /// caller's cancellation handle, which already carries the route deadline.
 fn route_bounds(
@@ -604,6 +613,9 @@ fn prepare_clause(
         }
     };
     let stage = overrides.spine_limits();
+    let accounting = overrides.accounting_over(super::call_accounting(&clause.accounting));
+    let bounds = route_bounds(accounting, cancel);
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     // Each observation file is read once, as the source route reads it, and the
     // progress ledger file beside them.
     let mut files: Vec<&str> = Vec::new();
@@ -662,14 +674,22 @@ fn prepare_clause(
             .get(observed)
             .map(|bytes| {
                 fsl_replay_spine::spine::read_ledger(bytes, exec.bounds(), exec.storage().budget())
-                    .map_err(|stop| read_stop(&exec, stop))?
+                    .map_err(|stop| route_exec_stop(&exec, stop))?
                     .map_err(|error| invalid(&error.at, error.reason))
             })
             .transpose()?,
         None => None,
     };
-    let selection =
-        read_clause_selection(parts, &observations, ledger, &exec).map_err(clause_read_failure)?;
+    let selection = read_clause_selection(parts, &observations, ledger, &exec).map_err(
+        |error| match error {
+            fsl_replay_spine::spine::ClauseReadError::Invalid(error) => {
+                invalid(&error.at, error.reason)
+            }
+            fsl_replay_spine::spine::ClauseReadError::Stopped(record) => {
+                RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Stopped(record)))
+            }
+        },
+    )?;
     if let Some((name, arguments, key)) = function {
         return prepare_claim(
             ClaimParts {
@@ -680,13 +700,12 @@ fn prepare_clause(
                     .ok_or_else(|| invalid("snapshot", "the function claim names no snapshot"))?
                     .clone(),
                 observation_limits,
-                accounting: overrides.accounting_over(super::call_accounting(&clause.accounting)),
+                accounting,
                 supplied: request.limits.supplied.unwrap_or_default(),
                 population_admission: overrides.population_admission_limits(),
             },
             admitted,
             overrides,
-            cancel,
         );
     }
     // FR-106: the snapshot and invocation documents the selection names, as
@@ -704,7 +723,6 @@ fn prepare_clause(
             _ => return Err(invalid("observation", "unsupported document format")),
         }
     }
-    let accounting = overrides.accounting_over(super::call_accounting(&clause.accounting));
     let state = match &selection {
         ClauseRunSelection::Clause(state) => Some((StateSelection::Clause(state.clone()), None)),
         ClauseRunSelection::ClauseWithPath {
@@ -756,19 +774,12 @@ fn prepare_clause(
             sources: admitted.sources,
         });
     }
-    match &selection {
-        ClauseRunSelection::SampledTemporal { .. } => {
-            // FR-1039: an empty trace refuses as the source route refuses it
-            // (`empty_trace`), at the executor; a model-arm trace needs an
-            // `over` object and never reads as a record trace.
-        }
-        ClauseRunSelection::Temporal { .. } => {}
-        ClauseRunSelection::Clause(_)
-        | ClauseRunSelection::ClauseWithPath { .. }
-        | ClauseRunSelection::Function { .. }
-        | ClauseRunSelection::CanonicalFunction { .. }
-        | ClauseRunSelection::Frame { .. } => return Err(not_read("clause.selection")),
-    };
+    if !matches!(
+        selection,
+        ClauseRunSelection::SampledTemporal { .. } | ClauseRunSelection::Temporal { .. }
+    ) {
+        return Err(not_read("clause.selection"));
+    }
     let work = ClauseWork {
         snapshots,
         observation_limits,
@@ -836,10 +847,21 @@ fn execute_clause(
         sources,
     } = inputs;
     let not_read = |reason: String| invalid("clause.selection", reason);
-    let model = if matches!(
-        trace,
-        &fsl_replay_spine::spine::TraceInput::Timed { .. }
-    ) {
+    let (name, trace, over, ledger) = match &work.selection {
+        fsl_replay_spine::spine::ClauseRunSelection::SampledTemporal {
+            name,
+            trace,
+            ledger,
+        } => (name, trace, None, ledger),
+        fsl_replay_spine::spine::ClauseRunSelection::Temporal {
+            name,
+            trace,
+            over,
+            ledger,
+        } => (name, trace, Some(over), ledger),
+        _ => return Err(not_read("this clause selection is not temporal".to_owned())),
+    };
+    let model = if matches!(trace, &fsl_replay_spine::spine::TraceInput::Timed { .. }) {
         fsl_eval::simulation::model::PackageModelInput::of_timed_trace(
             bare,
             packages,
@@ -864,7 +886,7 @@ fn execute_clause(
     let mut ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let package = bare.package();
-    let found = package_binding(package, name)?
+    let found = package_binding(package, name, ctx.bounds(), ctx.builder(), &ctx)?
         .claim
         .as_ref()
         .map(|claim| {
@@ -996,9 +1018,17 @@ fn execute_state(
 fn package_binding(
     package: &filament_contract_model::CheckedPackageV2,
     name: &str,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+    exec: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<fsl_replay::spine::RunBinding> {
-    fsl_replay::spine::RunBinding::of_admitted(package, name)
-        .ok_or_else(|| RunCause::TlFault("an admitted clause node has a key".to_owned()))
+    match fsl_replay::spine::RunBinding::of_admitted(package, name, bounds, storage) {
+        Ok(Some(binding)) => Ok(binding),
+        Ok(None) => Err(RunCause::TlFault(
+            "an admitted clause node has a key".to_owned(),
+        )),
+        Err(stop) => Err(route_stop(exec, stop)),
+    }
 }
 
 #[implements("FR-531-AC-69")]
@@ -1356,6 +1386,7 @@ fn finish_admit_files(
                 .selected_model_packages()
                 .map(ToOwned::to_owned),
             &core.packages,
+            intake,
         )?)
     } else {
         None
@@ -1694,15 +1725,19 @@ fn read_equality_file(
                 format!("the equality file at {path} cannot be read"),
             ),
         })?;
-    fsl_package::ReadEqualityRows::read(&bytes, package)
-        .map(Some)
-        .map_err(|refusal| {
+    match fsl_package::ReadEqualityRows::read(&bytes, package, intake.bounds(), intake.storage()) {
+        Ok(rows) => Ok(Some(rows)),
+        Err(fsl_package::EqualityFileRefusal::Stopped(stop)) => {
+            Err(route_exec_stop(&intake.exec(), stop))
+        }
+        Err(refusal) => {
             let variant = match &refusal {
                 fsl_package::EqualityFileRefusal::Malformed { .. } => "Malformed",
                 fsl_package::EqualityFileRefusal::Format(_) => "Format",
                 fsl_package::EqualityFileRefusal::Unjoined { .. } => "Unjoined",
+                fsl_package::EqualityFileRefusal::Stopped(_) => unreachable!(),
             };
-            RunCause::AnalyzePackage {
+            Err(RunCause::AnalyzePackage {
                 code: fsl_foundation::Code::InvalidPackage,
                 cause: Some("refused-file".to_owned()),
                 pointer: Some("/request/package/equality".to_owned()),
@@ -1710,8 +1745,9 @@ fn read_equality_file(
                     "invalid_package/refused-file at /request/package/equality: {path}: \
                      {variant}: {refusal}"
                 ),
-            }
-        })
+            })
+        }
+    }
 }
 
 /// The identity rows a package run joins: a handoff's own, or, for a `{file}`
@@ -1724,6 +1760,8 @@ fn selected_identities(
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
     identities: Option<fsl_package::ReadIdentityRows>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<fsl_package::ReadIdentityRows> {
     if let Some(identities) = identities {
         return Ok(identities);
@@ -1737,8 +1775,14 @@ fn selected_identities(
             identity_span: fsl_foundation::Span { start: 0, end: 0 },
         })
         .collect();
-    let selected = fsl_semantics::model::intake::admit_unit(&selections, packages, model_limits)
-        .map_err(|refusal| RunCause::UnitIntake(Box::new(refusal)))?;
+    let selected = fsl_semantics::model::intake::admit_unit(
+        &selections,
+        packages,
+        model_limits,
+        bounds,
+        storage,
+    )
+    .map_err(|refusal| RunCause::UnitIntake(Box::new(refusal)))?;
     Ok(fsl_package::ReadIdentityRows::of_rows(
         package,
         selected.exact_declaration_rows().to_vec(),
@@ -1795,7 +1839,20 @@ fn execute_inner(
         models,
         sources,
     } = prepared;
-    let identities = selected_identities(&package, &packages, model_limits, identities)?;
+    let bounds = route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        execution_cancel,
+    );
+    let route_ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let identities = selected_identities(
+        &package,
+        &packages,
+        model_limits,
+        identities,
+        route_ctx.bounds(),
+        route_ctx.builder(),
+    )?;
     let bare = fsl_package::BarePackage::new(&package)
         .with_canonical_bytes(&package_bytes)
         .with_dependency_artifacts(&dependencies, &mut budget)
@@ -1814,18 +1871,20 @@ fn execute_inner(
     let mut claim_selection = None;
     let (call, requirements) = match work {
         Work::Plan(work) => {
-            let identity_bytes = identities.to_bytes(bare.package()).map_err(|original| {
-                RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(
-                    filament_semantic_value::catalog::InternalFault::new(
-                        "package-plan",
-                        "admitted-identity-witness-is-encodable",
-                    )
-                    .with_named(vec![("source", format!("{original:?}"))]),
-                )))
-            })?;
+            let identity_bytes = identities
+                .to_bytes(bare.package(), route_ctx.bounds(), route_ctx.builder())
+                .map_err(|original| {
+                    RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(
+                        filament_semantic_value::catalog::InternalFault::new(
+                            "package-plan",
+                            "admitted-identity-witness-is-encodable",
+                        )
+                        .with_named(vec![("source", format!("{original:?}"))]),
+                    )))
+                })?;
             let equality_bytes = equality
                 .as_ref()
-                .map(|rows| rows.to_bytes(bare.package()))
+                .map(|rows| rows.to_bytes(bare.package(), route_ctx.bounds(), route_ctx.builder()))
                 .transpose()
                 .map_err(|original| {
                     RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(
@@ -1870,9 +1929,11 @@ fn execute_inner(
         }
         Work::Call(call, requirements) => (*call, requirements),
         Work::Claim(work) => {
-            if let Some(report) =
-                fsl_replay::spine::package_function_claim_refusal(&bare, &work.call.function)
-            {
+            if let Some(report) = fsl_replay::spine::package_function_claim_refusal(
+                &bare,
+                &work.call.function,
+                &route_ctx,
+            ) {
                 let mut owner = output_owner(emit_output_bytes);
                 let mut result = output::clause_report(
                     *report,
@@ -1955,6 +2016,9 @@ fn execute_inner(
                     reported.report.binding = Some(Box::new(package_binding(
                         bare.package(),
                         &reported.selection.clause_name(),
+                        route_ctx.bounds(),
+                        route_ctx.builder(),
+                        &route_ctx,
                     )?));
                     let mut owner = output_owner(emit_output_bytes);
                     output::clause_report(
@@ -1978,11 +2042,17 @@ fn execute_inner(
             snapshot.observation.bytes.clone(),
         )]);
         let admitted = bare.admit_call_snapshot_with_provenance(
-            &packages,
-            model_limits,
-            &provision,
-            &snapshot.observation.reference,
-            snapshot.limits,
+            fsl_package::ModelDocuments {
+                packages: &packages,
+                limits: model_limits,
+            },
+            fsl_package::SnapshotProvision {
+                snapshots: &provision,
+                selected: &snapshot.observation.reference,
+                limits: snapshot.limits,
+            },
+            route_ctx.bounds(),
+            route_ctx.builder(),
         );
         // The source route writes a function claim's snapshot refusal as the
         // clause report's `SnapshotAdmission`.
@@ -2046,6 +2116,7 @@ fn execute_inner(
                     AdmissionFailure::Fault(fault) => {
                         RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(fault)))
                     }
+                    AdmissionFailure::Stopped(stop) => route_stop(&route_ctx, stop),
                 }
             })?
     } else {
@@ -2177,6 +2248,9 @@ fn execute_inner(
             budget,
             read_limits,
             definition_catalog: &definition_catalog,
+            bounds: route_ctx.bounds(),
+            storage: route_ctx.builder(),
+            cancel: execution_cancel,
         })?)
     } else {
         None
@@ -2207,6 +2281,9 @@ struct ValueCall<'a> {
     budget: filament_contract_model::NativeJoinBudget,
     read_limits: fsl_package_base::V2ReadLimits,
     definition_catalog: &'a fsl_semantics::library::bundle::DefinitionCatalog,
+    bounds: &'a filament_exact::Bounds,
+    storage: &'a filament_exact::StorageBudget,
+    cancel: &'a filament_exact::Cancel,
 }
 
 fn settle_value_call(
@@ -2224,6 +2301,9 @@ fn settle_value_call(
         budget,
         read_limits,
         definition_catalog,
+        bounds,
+        storage,
+        cancel,
     }: ValueCall<'_>,
 ) -> Result<fsl_analyze::analyze::document::SettledRun> {
     use fsl_analyze::analyze::document::{PackageRun, SubjectSelection};
@@ -2255,7 +2335,7 @@ fn settle_value_call(
     let documents = fsl_semantics::model::observation::DocumentProvision::new();
     let subject = SubjectSelection::default_over(&documents);
     let identity_bytes = identities
-        .to_bytes(bare.package())
+        .to_bytes(bare.package(), bounds, storage)
         .map_err(|_| RunCause::AnalyzeFault)?;
     fsl_analyze::analyze::document::settle_package_call_with_checkpoint(
         PackageRun {
@@ -2465,7 +2545,17 @@ pub(super) fn execute_value_invariants(
         request,
         emit_output_bytes,
     } = prepared;
-    let identities = selected_identities(&package, &packages, model_limits, identities)?;
+    let bounds = route_bounds(request.accounting, &request.cancel);
+    let route_ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let identities = selected_identities(
+        &package,
+        &packages,
+        model_limits,
+        identities,
+        route_ctx.bounds(),
+        route_ctx.builder(),
+    )?;
     let bare = fsl_package::BarePackage::new(&package)
         .with_dependency_artifacts(&dependencies, &mut budget)
         .and_then(|package| {
@@ -2638,7 +2728,6 @@ fn prepare_claim(
     parts: ClaimParts,
     admitted: AdmittedCommandPackage,
     overrides: &super::RequestOverrides<'_>,
-    cancel: &filament_exact::Cancel,
 ) -> Result<PreparedPackageRun> {
     let ClaimParts {
         name,
@@ -2656,7 +2745,6 @@ fn prepare_claim(
         arguments: wire_arguments.clone(),
         snapshot: snapshot.clone(),
         supplied,
-        cancel: cancel.clone(),
     };
     let mut call = fsl_replay::spine::Call::new(name, Vec::new(), accounting, supplied);
     call.wire_arguments = wire_arguments;

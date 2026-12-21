@@ -670,6 +670,7 @@ fn kernel_unit() -> fsl_replay::spine::CheckedUnit {
         check, parse, select, DependencyInput, ParseRequest, SpineLimits, UnitCheckOptions,
     };
     let cancel = Cancel::new();
+    let context = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
     let parsed = parse(&ParseRequest{
         source:&fsl_foundation::SourceIdentity::new("agent-ix","kernel"),
         path:"kernel.native",
@@ -683,7 +684,8 @@ function narrow using v(n: Integer): Int[0, 3] pure { n }
         &parsed,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         Default::default(),
-        &cancel,
+        context.bounds(),
+        context.storage(),
     )
     .unwrap()
     .into_value();
@@ -693,7 +695,8 @@ function narrow using v(n: Integer): Int[0, 3] pure { n }
         &models,
         &dependencies,
         SpineLimits::default(),
-        &cancel,
+        context.bounds(),
+        context.storage(),
     );
     options.check_mode = Some(filament_semantic_value::checking::CheckMode::Kernel);
     check(&parsed, options).unwrap().into_value()
@@ -703,7 +706,7 @@ function narrow using v(n: Integer): Int[0, 3] pure { n }
 #[test]
 fn kernel_jit_preserves_undefined_and_refused_evaluations_and_bytes() {
     use filament_eval::FamilyOutcome;
-    use filament_exact::{Outcome, Refusal, Undefined, Value as Argument};
+    use filament_exact::{Outcome, Refusal, SemanticStop, Stop, Undefined};
     use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
     use fsl_eval::execution::{execute, ExecuteLimits, ExecuteRequest, ExecuteSelection};
     let unit = kernel_unit();
@@ -712,15 +715,7 @@ fn kernel_jit_preserves_undefined_and_refused_evaluations_and_bytes() {
         jit: Some(&fsl_jit::Jit),
         aot: None,
     };
-    for (function, arguments) in [
-        ("emptyIndex", vec![]),
-        (
-            "narrow",
-            vec![Argument::Integer(
-                fsl_replay_base::test_support::fixture_integer_value(7),
-            )],
-        ),
-    ] {
+    for (function, argument) in [("emptyIndex", None), ("narrow", Some(7))] {
         let run = |backend| {
             let cancel = Cancel::new();
             let execution = fsl_eval::simulation::test_route::with_ctx(|ctx| {
@@ -729,8 +724,17 @@ fn kernel_jit_preserves_undefined_and_refused_evaluations_and_bytes() {
                     &ExecuteRequest {
                         backend,
                         selection: ExecuteSelection::Function {
-                            name: fsl_foundation::QualifiedName::unqualified(function).unwrap(),
-                            arguments: arguments.clone(),
+                            name: fsl_foundation::QualifiedName::unqualified(
+                                function,
+                                ctx.bounds(),
+                                ctx.builder(),
+                            )
+                            .expect("the kernel test function has a valid name"),
+                            arguments: argument
+                                .into_iter()
+                                .map(fsl_replay_base::test_support::fixture_integer_value)
+                                .map(filament_exact::Value::Integer)
+                                .collect(),
                             environment: Default::default(),
                         },
                     },
@@ -754,12 +758,18 @@ fn kernel_jit_preserves_undefined_and_refused_evaluations_and_bytes() {
         assert_eq!(actual.losses, expected.losses);
         match (&actual.outcome, &expected.outcome) {
             (
-                FamilyOutcome::Evaluated(Outcome::Undefined(Undefined::NoElement)),
-                FamilyOutcome::Evaluated(Outcome::Undefined(Undefined::NoElement)),
+                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+                    SemanticStop::Undefined(Undefined::NoElement),
+                ))),
+                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+                    SemanticStop::Undefined(Undefined::NoElement),
+                ))),
             ) => assert_eq!(function, "emptyIndex"),
             (
-                FamilyOutcome::Evaluated(Outcome::Refused(a @ Refusal::IntegerOutOfDomain { .. })),
-                FamilyOutcome::Evaluated(Outcome::Refused(b)),
+                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                    a @ Refusal::IntegerOutOfDomain { .. },
+                )))),
+                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(b)))),
             ) => {
                 assert_eq!(function, "narrow");
                 assert_eq!(a, b);
@@ -767,10 +777,12 @@ fn kernel_jit_preserves_undefined_and_refused_evaluations_and_bytes() {
             _ => panic!("{function}: {actual:?} vs {expected:?}"),
         }
         let bytes = |evaluation| {
+            let context = fsl_replay_base::test_support::FixtureContext::new();
             let mut call = fsl_replay::convert_outcome_for_test(
                 evaluation,
                 package.checker_record(),
                 std::slice::from_ref(unit.source()),
+                &context.exec(),
             )
             .unwrap();
             outcome_document_bytes(

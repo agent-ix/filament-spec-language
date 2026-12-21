@@ -4,9 +4,10 @@
 //! `replay_sampled_witness`, over the admitted subject and the claim's
 //! reader, and converts to the ADR-018 counterexample it is.
 
-use crate::statistical_witness_support::{replay, sampler};
+use crate::route::TestRoot;
+use crate::statistical_witness_support::{copy_provenance, copy_value, copy_witness, replay, sampler};
 use filament_checked::model::probabilistic::ProbScheduler;
-use filament_exact::{Cancel, Integer, Value};
+use filament_exact::{Cancel, StorageBox, Value};
 use filament_semantic_value::catalog::{CatalogCode, UndefinedReason};
 use fsl_analyze::statistical::{
     check_statistical, witness_reader, StatisticalRequest, DEFAULT_MAX_WITNESSES,
@@ -15,7 +16,7 @@ use fsl_eval::simulation::model::{ModelSystem, TransitionId};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::simulation::{sample_probabilistic, SampledDisagreement};
 use fsl_eval::temporal::UndefinedCause;
-use fsl_replay_base::test_support::fixture_integer_value;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_integer_value, fixture_rational, fixture_storage, fixture_add, fixture_mul, FixtureCheckedCopy};
 use fsl_replay::statistical::{
     replay_sampled_witness, sampled_witness_counterexample, SampledParity, SampledWitness,
     SampledWitnessRefusal, SampledWitnessReplay, StatisticalLimits, StatisticalMethod,
@@ -46,7 +47,7 @@ fn decide(
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the claim is decided");
     match outcome {
@@ -87,7 +88,7 @@ fn assert_replay(
 fn a_kept_witness_replays_and_each_alteration_is_caught() {
     let world = World::new(&prob_world::service(&p95("Two", 2)));
     let verdict = decide(&world, "Two", StatisticalMethod::Okamoto, 3);
-    let before = verdict.clone();
+    let before = format!("{verdict:?}");
     assert_eq!(verdict.witnesses.len(), 3);
     for witness in &verdict.witnesses {
         assert_replay(
@@ -102,8 +103,14 @@ fn a_kept_witness_replays_and_each_alteration_is_caught() {
         .iter()
         .position(|step| step.random.len() == 2)
         .expect("the witness takes an attempt step");
-    let mut outside = witness.clone();
-    outside.steps[attempt].random[0] = Value::Integer(fixture_integer_value(i128::from(2_i64)));
+    let mut outside = copy_witness(witness);
+    let mut random = outside.steps[attempt].random.iter().map(|value| {
+        value.checked_copy(fixture_bounds(), fixture_storage())
+            .expect("a draw copies within fixture limits")
+    }).collect::<Vec<_>>();
+    random[0] = Value::Integer(fixture_integer_value(i128::from(2_i64)));
+    outside.steps[attempt].random = StorageBox::admitted(random, fixture_bounds(), fixture_storage())
+        .expect("bounded altered draws");
     let refusal = replay(&world, "Two", &verdict.provenance, &outside)
         .expect_err("2 ms is outside the support");
     assert_eq!(refusal.catalog_code(), Some(invalid_value()));
@@ -125,7 +132,7 @@ fn a_kept_witness_replays_and_each_alteration_is_caught() {
         .remove(0);
     let is_one = |value: Option<&Value>| matches!(value, Some(Value::Integer(integer)) if *integer == fixture_integer_value(i128::from(1_i64)));
     let found = (8_u64..).take(512).find_map(|seed| {
-        let mut provenance = verdict.provenance.clone();
+        let mut provenance = copy_provenance(&verdict.provenance);
         provenance.seed = seed;
         let Ok(SampledWitnessReplay::Inconclusive(SampledParity::Draw(
             SampledDisagreement::Draw { step, .. },
@@ -143,7 +150,7 @@ fn a_kept_witness_replays_and_each_alteration_is_caught() {
             seed,
             witness.trace,
             u64::try_from(witness.steps.len()).ok()?.saturating_add(1),
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .ok()?;
         let drawn = other.steps.get(at)?;
@@ -157,17 +164,18 @@ fn a_kept_witness_replays_and_each_alteration_is_caught() {
         "some seed recomputes d = 1 ms at an attempt"
     );
 
-    let mut doubled = witness.clone();
-    doubled.path_probability = witness.path_probability.add(&witness.path_probability);
+    let mut doubled = copy_witness(witness);
+    doubled.path_probability = fixture_add(&witness.path_probability, &witness.path_probability);
     assert_replay(
         replay(&world, "Two", &verdict.provenance, &doubled),
         SampledWitnessReplay::Inconclusive(SampledParity::Draw(
             SampledDisagreement::PathProbability {
-                recomputed: witness.path_probability.clone(),
+                recomputed: StorageBox::admitted(witness.path_probability.fixture_copy(), fixture_bounds(), fixture_storage())
+                    .expect("bounded recomputed probability"),
             },
         )),
     );
-    assert_eq!(verdict, before, "a replay leaves the verdict unchanged");
+    assert_eq!(format!("{verdict:?}"), before, "a replay leaves the verdict unchanged");
 }
 
 /// Checks FR-193-AC-2's value clause: a witness whose recorded value is not
@@ -180,7 +188,7 @@ fn a_witness_with_another_value_or_length_is_inconclusive() {
     let verdict = decide(&world, "Two", StatisticalMethod::Okamoto, 1);
     let witness = &verdict.witnesses[0];
 
-    let mut other = witness.clone();
+    let mut other = copy_witness(witness);
     other.value = WitnessValue::Event(true);
     let Ok(SampledWitnessReplay::Inconclusive(SampledParity::Value { recorded, replayed })) =
         replay(&world, "Two", &verdict.provenance, &other)
@@ -190,14 +198,11 @@ fn a_witness_with_another_value_or_length_is_inconclusive() {
     assert_eq!(*recorded, WitnessValue::Event(true));
     assert_eq!(replayed.as_deref(), Some(&witness.value));
 
-    let mut short = witness.clone();
+    let mut short = copy_witness(witness);
     short.steps.pop();
     short.path_probability = short.steps.iter().fold(
-        witness
-            .path_probability
-            .div(&witness.path_probability)
-            .expect("one"),
-        |product, step| product.mul(&step.probability),
+        fixture_rational(1, 1),
+        |product, step| fixture_mul(&product, &step.probability),
     );
     // The claim is read on the replayed record, not on a regenerated sample:
     // the reading needs the step the short record lacks.
@@ -233,8 +238,9 @@ fn an_undefined_witness_replays_and_a_changed_cause_is_inconclusive() {
         SampledWitnessReplay::Reproduced,
     );
 
-    let mut changed = witness.clone();
-    let mut evaluation = evaluation.clone();
+    let mut changed = copy_witness(witness);
+    let mut evaluation = evaluation.copy_within(fixture_bounds(), fixture_storage())
+        .expect("bounded undefined evaluation");
     let UndefinedCause::Family(record) = &mut evaluation.cause else {
         panic!("a family cause: {:?}", evaluation.cause);
     };
@@ -245,8 +251,8 @@ fn an_undefined_witness_replays_and_a_changed_cause_is_inconclusive() {
     assert_replay(
         replay(&world, "Kept", &verdict.provenance, &changed),
         SampledWitnessReplay::Inconclusive(SampledParity::Value {
-            recorded: Box::new(changed.value.clone()),
-            replayed: Some(Box::new(witness.value.clone())),
+            recorded: Box::new(copy_value(&changed.value)),
+            replayed: Some(Box::new(copy_value(&witness.value))),
         }),
     );
 }
@@ -272,7 +278,7 @@ fn a_witness_is_the_counterexample_of_the_qualitative_claim() {
     assert_eq!(verdict.witnesses.len(), 1);
     let witness = &verdict.witnesses[0];
     assert_eq!(witness.value, WitnessValue::Event(true));
-    let counterexample = sampled_witness_counterexample(witness, &verdict.provenance)
+    let counterexample = sampled_witness_counterexample(witness, &verdict.provenance, fixture_bounds(), fixture_storage())
         .expect("the provenance places the witness");
     let test = &verdict.provenance.tests[0];
     assert_eq!(counterexample.initial_state, 0);
@@ -290,10 +296,10 @@ fn a_witness_is_the_counterexample_of_the_qualitative_claim() {
 
     let unknown = SampledWitness {
         test: 9,
-        ..witness.clone()
+        ..copy_witness(witness)
     };
     assert!(matches!(
-        sampled_witness_counterexample(&unknown, &verdict.provenance),
+        sampled_witness_counterexample(&unknown, &verdict.provenance, fixture_bounds(), fixture_storage()),
         Err(SampledWitnessRefusal::UnknownTest { test: 9 })
     ));
 
@@ -306,14 +312,14 @@ fn a_witness_is_the_counterexample_of_the_qualitative_claim() {
         .witnesses
         .first()
         .expect("the undefined witness");
-    let counterexample = sampled_witness_counterexample(undefined, &coin_verdict.provenance)
+    let counterexample = sampled_witness_counterexample(undefined, &coin_verdict.provenance, fixture_bounds(), fixture_storage())
         .expect("the provenance places the witness");
     let WitnessValue::Undefined(evaluation) = &undefined.value else {
         panic!("undefined");
     };
     assert_eq!(
         counterexample.kind,
-        CounterexampleKind::UndefinedEvaluation(evaluation.clone())
+        CounterexampleKind::UndefinedEvaluation(evaluation.copy_within(fixture_bounds(), fixture_storage()).expect("bounded undefined evaluation"))
     );
     assert!(matches!(evaluation.site.locus, UndefinedLocus::Atom(_)));
 }
@@ -358,7 +364,7 @@ fn a_witness_the_subject_does_not_place_is_refused_with_a_catalog_code() {
 
     let stray = SampledWitness {
         test: 9,
-        ..witness.clone()
+        ..copy_witness(witness)
     };
     let refusal = replay(&world, "Two", &verdict.provenance, &stray).expect_err("no test 9");
     assert!(matches!(
@@ -367,7 +373,7 @@ fn a_witness_the_subject_does_not_place_is_refused_with_a_catalog_code() {
     ));
     assert_eq!(refusal.catalog_code(), Some(invalid_value()));
 
-    let mut provenance = verdict.provenance.clone();
+    let mut provenance = copy_provenance(&verdict.provenance);
     provenance.tests[0].initial = 5;
     let refusal = replay(&world, "Two", &provenance, witness).expect_err("no initial state 5");
     assert!(matches!(
@@ -388,7 +394,7 @@ fn a_measure_witness_converts_to_a_formula_counterexample() {
     let verdict = decide(&world, "Two", StatisticalMethod::Okamoto, 1);
     let witness = &verdict.witnesses[0];
     assert!(matches!(witness.value, WitnessValue::Measure(_)));
-    let counterexample = sampled_witness_counterexample(witness, &verdict.provenance)
+    let counterexample = sampled_witness_counterexample(witness, &verdict.provenance, fixture_bounds(), fixture_storage())
         .expect("the provenance places the witness");
     assert_eq!(counterexample.kind, CounterexampleKind::Formula);
     assert_eq!(counterexample.prefix.len(), witness.steps.len());
@@ -408,7 +414,8 @@ fn a_measure_witness_converts_to_a_formula_counterexample() {
 fn a_cancelled_replay_is_refused_as_cancelled() {
     let world = World::new(&prob_world::service(&p95("Two", 2)));
     let verdict = decide(&world, "Two", StatisticalMethod::Okamoto, 1);
-    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
+    let root = TestRoot::new();
+    let system = ModelSystem::new(world.subject().simulation, &mut root.exec()).expect("the subject admits");
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
     let checked = world.claim("Two");
@@ -419,7 +426,7 @@ fn a_cancelled_replay_is_refused_as_cancelled() {
     let workload = evaluator_model
         .workload(name)
         .expect("the workload is declared");
-    let mut reader = witness_reader(&system, &world.package, checked, &sampler(), &cancel)
+    let mut reader = witness_reader(&system, &world.package, checked, &sampler(), root.exec())
         .expect("the claim is read");
     let refusal = replay_sampled_witness(
         &WitnessReplay {
@@ -427,10 +434,10 @@ fn a_cancelled_replay_is_refused_as_cancelled() {
             timed: None,
             workload,
             provenance: &verdict.provenance,
-            cancel: &cancel,
         },
         &verdict.witnesses[0],
         &mut reader,
+        &mut TestRoot::with_cancel(&cancel).exec(),
     )
     .expect_err("a cancelled replay is refused");
     assert_eq!(
@@ -527,7 +534,7 @@ fn the_provider_entry_serves_a_package_with_a_mixed_workload() {
                     timed_sampling: fsl_replay::statistical::TimedSampling::default(),
                 },
             }],
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         );
         assert_eq!(records.len(), 1);
         records.remove(0).expect("the item settles a record")
@@ -535,7 +542,7 @@ fn the_provider_entry_serves_a_package_with_a_mixed_workload() {
     let record = serve();
     assert_eq!(record.request_index(), RequestIndex::new(0));
     assert_eq!(record.backend().map(|id| id.as_str()), Some(BACKEND_ID));
-    let TerminalValue::Measured(verdict) = record.value() else {
+    let TerminalValue::Measured(verdict) = record.value().native_value() else {
         panic!("expected measured, got {:?}", record.value());
     };
     assert_eq!(
@@ -552,7 +559,7 @@ fn the_provider_entry_serves_a_package_with_a_mixed_workload() {
     let replayed_record = serve();
     assert_eq!(replayed_record.request_index(), record.request_index());
     assert_eq!(replayed_record.backend(), record.backend());
-    match (replayed_record.value(), record.value()) {
+    match (replayed_record.value().native_value(), record.value().native_value()) {
         (TerminalValue::Measured(actual), TerminalValue::Measured(expected)) => {
             assert_eq!(actual, expected)
         }
@@ -624,18 +631,18 @@ fn the_provider_entry_keeps_each_items_index_and_settlement() {
                 StatisticalLimits::default(),
             ),
         ],
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     );
     assert_eq!(results.len(), 3);
     let limited = results[0].as_ref().expect("a limit stop settles a record");
     assert_eq!(limited.request_index(), RequestIndex::new(7));
     assert!(matches!(
-        limited.value(),
+        limited.value().native_value(),
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: fsl_replay::ModelCheckLimit::Statistical(StatisticalLimit::MaxSamples),
             value: 10,
             required: Some(required),
-        }) if required == &filament_exact::Integer::from(23_026_u64)
+        }) if required == &fixture_integer_value(23_026)
     ));
     assert!(matches!(
         results[1],
@@ -643,7 +650,7 @@ fn the_provider_entry_keeps_each_items_index_and_settlement() {
     ));
     let measured = results[2].as_ref().expect("the third item settles");
     assert_eq!(measured.request_index(), RequestIndex::new(5));
-    assert!(matches!(measured.value(), TerminalValue::Measured(_)));
+    assert!(matches!(measured.value().native_value(), TerminalValue::Measured(_)));
 }
 
 /// A cancelled handle settles every item `incomplete`, `cancelled`, each at
@@ -674,7 +681,7 @@ fn a_cancelled_run_settles_each_item_cancelled_in_order() {
                 StatisticalLimits::default(),
             ),
         ],
-        &cancel,
+        &mut TestRoot::with_cancel(&cancel).exec(),
     );
     let indices: Vec<_> = results
         .iter()
@@ -688,7 +695,7 @@ fn a_cancelled_run_settles_each_item_cancelled_in_order() {
     assert_eq!(indices, [RequestIndex::new(4), RequestIndex::new(2)]);
     for result in &results {
         assert!(matches!(
-            result.as_ref().expect("settled").value(),
+            result.as_ref().expect("settled").value().native_value(),
             TerminalValue::Incomplete(IncompleteCause::Cancelled {
                 source: CancelCause::Requested
             })

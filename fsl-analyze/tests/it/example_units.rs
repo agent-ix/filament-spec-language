@@ -28,6 +28,7 @@ use fsl_replay::{
     CounterexampleKind, IncompleteCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits,
     ModelCheckOutcome, ReachedLimit, TemporalCounterexample, UndefinedLocus,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::FixtureContext};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::declared_type_universe_for;
 use ix_trace_rs::trace;
@@ -114,6 +115,7 @@ fn run(
     limits: ModelCheckLimits,
     cancel: &Cancel,
 ) -> Outcome {
+    let root = crate::route::TestRoot::with_cancel(cancel);
     check_model(
         ModelCheckRequest {
             fingerprint: None,
@@ -131,7 +133,7 @@ fn run(
             smt_run: Default::default(),
             reductions: Default::default(),
         },
-        cancel,
+        &mut root.exec(),
     )
 }
 
@@ -155,12 +157,10 @@ pub(crate) fn violated(outcome: &Outcome) -> &TemporalCounterexample {
 /// The model states a counterexample's steps reach (each step's post-state
 /// is the successor of its transition whose state key it records).
 fn positions(world: &World, counterexample: &TemporalCounterexample) -> Vec<ModelSimState> {
-    let mut exec = crate::route::TestRoot::new().exec();
-    let system = ModelSystem::new(
-        world.unlimited().simulation,
-        &mut exec,
-    )
-    .expect("the subject admits");
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let system =
+        ModelSystem::new(world.unlimited().simulation, &mut exec).expect("the subject admits");
     let mut current = system
         .try_initial(&mut exec)
         .expect("the fixture native initial domain constructs")[counterexample.initial_state]
@@ -343,8 +343,9 @@ fn the_horizon_and_every_limit_stop_the_example_run_naming_what_stopped_it() {
     );
     let cancelled = Cancel::new();
     cancelled.cancel(CancelCause::Requested);
+    let fixture = FixtureContext::new().with_cancel(cancelled);
     assert!(matches!(
-        stopped(with(None, defaults, &cancelled)),
+        stopped(with(None, defaults, fixture.bounds().cancel())),
         (
             IncompleteCause::Cancelled {
                 source: CancelCause::Requested
@@ -405,14 +406,20 @@ fn the_example_requests_give_the_same_answer_twice() {
         &whole.documents.packages,
         ModelNormalizationLimits::default(),
         &config_version,
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the model reference resolves")
     .expect("ConfigVersion is selected");
-    let bound_reference = ObjectReference::new(
+    let bound_reference = ObjectReference::construct(
         universe,
         effective_type,
-        ObjectId::new("a").expect("the expected bound key is valid"),
-    );
+        ObjectId::construct("a".to_owned(), fixture_bounds(), fixture_storage())
+            .expect("the expected bound key is valid"),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the fixture bound reference fits");
     let first_bytes = fsl_foundation::canonical_json::encode(
         &fsl_replay::temporal_wire(first_counterexample, Some(&bound_reference), None)
             .expect("the canonical counterexample wire form"),
@@ -570,7 +577,7 @@ impl<'w> Versions<'w> {
 impl ModelLetters for Versions<'_> {
     crate::units::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
+    fn reads(&self, _atom: FormulaNodeId, _ctx: &EvalContext<'_>) -> crate::units::Reads {
         crate::units::unread()
     }
 
@@ -970,7 +977,7 @@ struct Interfering<'w> {
 impl ModelLetters for Interfering<'_> {
     crate::units::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
+    fn reads(&self, _atom: FormulaNodeId, _ctx: &EvalContext<'_>) -> crate::units::Reads {
         crate::units::unread()
     }
 

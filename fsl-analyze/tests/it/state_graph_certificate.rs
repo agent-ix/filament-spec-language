@@ -24,6 +24,7 @@ use fsl_replay::{
     IncompleteCause, ModelCheckLimit, ModelCheckLimits, StateGraphCertificate,
     StateGraphCertificateRequest, StateGraphOutcome, TemporalCertificateCheck,
 };
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 use crate::graph_world::{
@@ -83,8 +84,12 @@ fn check_cancelled(
     cancel: &Cancel,
 ) -> TemporalCertificateCheck {
     let request = StateGraphCertificateRequest {
-        subject: fsl_analyze::analyze::checked_model_subject(&world.subject(keys))
-            .expect("the subject names its package"),
+        subject: fsl_analyze::analyze::checked_model_subject(
+            &world.subject(keys),
+            &crate::route::TestRoot::new().exec(),
+        )
+        .expect("the fixture subject fits")
+        .expect("the subject names its package"),
         claim: world.claim(claim),
         over,
     };
@@ -819,6 +824,7 @@ fn the_checker_stops_at_its_budgets_and_on_cancellation() {
 
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
+    let fixture = FixtureContext::new().with_cancel(cancel);
     crate::state_graph::assert_certificate_fields(
         &(check_cancelled(
             &world,
@@ -827,7 +833,7 @@ fn the_checker_stops_at_its_budgets_and_on_cancellation() {
             over,
             &certificate,
             &ModelCheckLimits::default(),
-            &cancel,
+            fixture.bounds().cancel(),
         )),
         &(TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled {
             source: CancelCause::Requested,
@@ -1075,8 +1081,12 @@ fn the_checker_refuses_no_initial_state_before_no_instance() {
         &[],
     );
     let request = StateGraphCertificateRequest {
-        subject: fsl_analyze::analyze::checked_model_subject(&empty.subject(AB))
-            .expect("the subject names its package"),
+        subject: fsl_analyze::analyze::checked_model_subject(
+            &empty.subject(AB),
+            &crate::route::TestRoot::new().exec(),
+        )
+        .expect("the fixture subject fits")
+        .expect("the subject names its package"),
         claim: empty.claim("ReachesTwo"),
         over,
     };

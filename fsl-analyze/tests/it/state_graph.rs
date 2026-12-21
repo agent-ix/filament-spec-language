@@ -35,6 +35,22 @@ use fsl_replay::{
     TerminalValue, WitnessSource, DEFAULT_MAX_WALK_STEPS, DEFAULT_WITNESS_SAMPLES,
     DEFAULT_WITNESS_SEED,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
+
+fn copy_path(path: &ModelPath) -> ModelPath {
+    path.copy_within(fixture_bounds(), fixture_storage())
+        .expect("the fixture path fits")
+}
+
+fn copy_steps(steps: &[ModelStep]) -> Vec<ModelStep> {
+    steps
+        .iter()
+        .map(|step| {
+            step.copy_within(fixture_bounds(), fixture_storage())
+                .expect("the fixture step fits")
+        })
+        .collect()
+}
 
 static SPILL_TEST_LOCK: Mutex<()> = Mutex::new(());
 use filament_checked::model::state_graph::PredicateRole;
@@ -645,7 +661,12 @@ fn assert_sample_trace_fields(
         assert_eq!(actual.state, expected.state);
         assert_eq!(actual.depth, expected.depth);
         assert!(system
-            .findings_equal(&actual.findings, &expected.findings)
+            .findings_equal(
+                &actual.findings,
+                &expected.findings,
+                fixture_bounds(),
+                fixture_storage()
+            )
             .expect("the original model request funds complete typed finding comparison"));
     }
 }
@@ -1164,7 +1185,7 @@ fn possible_reachestwo_for_one_binding_uses_the_por_ample_set() {
         let replay = world.replay_witness(
             world.claim("ReachesTwo"),
             Some(binding.clone()),
-            witness.path.clone(),
+            copy_path(&witness.path),
             witness.source.clone(),
             &["a", "b", "c"],
             &mut graph_output_owner,
@@ -1290,7 +1311,7 @@ fn symmetry_reduction_quotients_state_graph_and_marks_the_proof_reduced() {
         let replay = world.replay_witness(
             world.claim("ReachesTwo"),
             Some(bound_instance.clone()),
-            witness.path.clone(),
+            copy_path(&witness.path),
             witness.source.clone(),
             &["a", "b", "c"],
             &mut graph_output_owner,
@@ -1441,7 +1462,7 @@ fn combined_reductions_are_reported_in_canonical_order() {
         let replay = world.replay_witness(
             world.claim("Anything"),
             None,
-            witness.path.clone(),
+            copy_path(&witness.path),
             witness.source.clone(),
             &["a", "b", "c"],
             &mut graph_output_owner,
@@ -1939,7 +1960,7 @@ fn the_deadlock_item_and_the_subject_refusals() {
     assert_eq!(names(&counterexample.prefix), ["play", "lose"]);
     let path = ModelPath {
         initial: 0,
-        steps: counterexample.prefix.clone(),
+        steps: copy_steps(&counterexample.prefix),
     };
     let last = positions(&game, &["g"], &path).pop().expect("a state");
     assert_eq!(game.value(&last, "g", "phase"), 2);
@@ -2164,7 +2185,7 @@ fn spilling_frontier_and_seen_set_preserves_state_graph_results() {
             output_owner,
             &mut crate::route::TestRoot::new().exec(),
         )
-            .expect("the state graph is explored")
+        .expect("the state graph is explored")
     };
     let exact_memory = run(None, None, &mut graph_output_owner);
     let exact_spill = run(Some(1024), None, &mut graph_output_owner);
@@ -2304,7 +2325,7 @@ fn state_graph_spill_scratch_is_lazy_and_cleaned_up() {
             &mut graph_output_owner,
             &mut crate::route::TestRoot::new().exec(),
         )
-            .expect("the state graph is explored")
+        .expect("the state graph is explored")
     };
 
     let before = scratch_paths();
@@ -2362,7 +2383,7 @@ fn spill_storage_operation_failures_are_typed_refusals() {
             &mut graph_output_owner,
             &mut crate::route::TestRoot::new().exec(),
         )
-            .expect_err("an injected scratch failure refuses the check");
+        .expect_err("an injected scratch failure refuses the check");
         let ModelCheckRefusal::SpillStorage(error) = refusal else {
             panic!("typed spill storage refusal: {refusal:?}");
         };
@@ -2408,7 +2429,8 @@ fn default_phase_zero_samples_a_witness_for_each_instance() {
         };
         assert_eq!(provenance.seed, 0);
         assert!(provenance.trace < DEFAULT_WITNESS_SAMPLES);
-        assert_eq!(instance.sampled, vec![Some(witness.clone())]);
+        assert_eq!(instance.sampled.len(), 1);
+        assert_eq!(instance.sampled[0].as_ref(), Some(witness));
         let bound: Vec<i64> = positions(&world, AB, &witness.path)
             .iter()
             .map(|state| world.value(state, key, "versionNumber"))
@@ -3090,7 +3112,7 @@ fn an_impossible_target_is_trapped_under_each_reduction() {
         .replay_evidence(
             world.claim("Impossible"),
             fsl_replay::GraphEvidence::Trap {
-                stem: stem.clone(),
+                stem: copy_path(stem),
                 closure: fsl_replay::TrapClosure::StateGraph,
                 over: vec![bound],
             },
@@ -3137,7 +3159,7 @@ fn an_impossible_target_is_trapped_under_each_reduction() {
         .replay_evidence(
             job.claim("Impossible"),
             fsl_replay::GraphEvidence::Trap {
-                stem: stem.clone(),
+                stem: copy_path(stem),
                 closure: fsl_replay::TrapClosure::StateGraph,
                 over: vec![bound],
             },
@@ -3397,7 +3419,7 @@ fn second_path_choice(world: &World, to: i64, order: [&str; 2]) -> (Vec<String>,
             &["f"],
             &ModelPath {
                 initial: 0,
-                steps: path.clone(),
+                steps: copy_steps(path),
             },
         )
         .pop()
@@ -3651,7 +3673,7 @@ fn an_undefined_operation_guard_is_reported_at_its_contract_site() {
         ));
         assert_eq!(record.basis(), SettlementBasis::DecisiveCounterexample);
         assert_eq!(record.undefined(), Some(undefined));
-        evidence.push((stem.clone(), undefined.clone()));
+        evidence.push((copy_path(stem), undefined.clone()));
     }
     assert_eq!(evidence[0], evidence[1]);
     assert_eq!(evidence[0], evidence[2]);
@@ -3795,7 +3817,7 @@ fn a_refused_terminal_predicate_opens_its_node_and_outranks_an_undefined_one() {
                     ..
                 } => {
                     assert_eq!((claim, causes), ("AtThree", &open), "{sibling}");
-                    witness = Some(paths[0].path.clone());
+                    witness = Some(copy_path(&paths[0].path));
                 }
                 outcome => {
                     assert_eq!(claim, "CanReachThree", "{sibling}");
@@ -3841,8 +3863,9 @@ fn a_refused_terminal_predicate_opens_its_node_and_outranks_an_undefined_one() {
     let dead_end = positions(&world, &["c"], &stem)
         .pop()
         .expect("the stem ends at the dead end");
-    let TerminalClass::Undecided { model: refused } =
-        model.terminal_class(&dead_end, false).expect("reads")
+    let TerminalClass::Undecided { model: refused } = model
+        .terminal_class(&dead_end, false, &mut crate::route::TestRoot::new().exec())
+        .expect("reads")
     else {
         panic!("a refused declaration leaves the state undecided");
     };
@@ -4019,7 +4042,11 @@ fn an_unknown_terminal_refuses_a_no_witness_possible_item_as_undecided() {
         .pop()
         .expect("the terminal state follows the one step");
     let TerminalClass::Undecided { model } = system(&world, &["v"])
-        .terminal_class(&terminal_state, false)
+        .terminal_class(
+            &terminal_state,
+            false,
+            &mut crate::route::TestRoot::new().exec(),
+        )
         .expect("terminal declarations are read")
     else {
         panic!("the refused second declaration makes the terminal unknown");
@@ -4122,7 +4149,11 @@ fn undefined_terminal_aliases_refute_with_replayed_first_declaration() {
         model: first_terminal,
         ..
     } = model_system
-        .terminal_class(&terminal_state, false)
+        .terminal_class(
+            &terminal_state,
+            false,
+            &mut crate::route::TestRoot::new().exec(),
+        )
         .expect("terminal declarations are read")
     else {
         panic!("the first declaration defines the undefined terminal row");
@@ -4412,7 +4443,7 @@ fn graph_evidence_states_match_the_provider_schema() {
     let claim = world.claim("ReachesTwo");
     let wire = fsl_replay::graph_evidence_wire(
         &GraphEvidence::Undefined {
-            stem: stem.clone(),
+            stem: copy_path(stem),
             undefined: undefined.clone(),
             over: Vec::new(),
         },

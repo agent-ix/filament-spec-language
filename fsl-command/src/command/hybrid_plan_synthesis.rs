@@ -47,14 +47,18 @@ pub(super) struct HybridPlanRun<'a, 'i> {
 #[implements("FSpec-FR-819-AC-3")]
 fn plan_request(
     member: &Value,
-    bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> super::Result<super::plan_request::PlanRequest> {
-    super::plan_request::PlanRequest::read(member, "/request/synthesis", bounds, storage)
-        .map_err(|error| match error {
-            super::plan_request::PlanRequestReadError::Refused(refusal) => plan_refusal(refusal),
-            super::plan_request::PlanRequestReadError::Stopped(stop) => super::bare_stop(stop),
-        })
+    super::plan_request::PlanRequest::read(
+        member,
+        "/request/synthesis",
+        ctx.bounds(),
+        ctx.storage().budget(),
+    )
+    .map_err(|error| match error {
+        super::plan_request::PlanRequestReadError::Refused(refusal) => plan_refusal(refusal),
+        super::plan_request::PlanRequestReadError::Stopped(stop) => super::ctx_stop(ctx, stop),
+    })
 }
 
 #[implements("FSpec-FR-819-AC-3")]
@@ -350,6 +354,7 @@ fn provider_validates_final_mode_candidate(
     authored_model: &HybridForm,
     schedule: &[ScheduledTransition],
     goal: &HybridPlanGoal,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> super::Result<FinalModeCandidate> {
     let GeneratedClaimContext {
         directory,
@@ -409,6 +414,7 @@ fn provider_validates_final_mode_candidate(
                 cause: "invalid-result",
             }
         }
+        adapter::HybridCandidateValidationFailure::Stopped(stop) => super::ctx_stop(ctx, stop),
     })
 }
 
@@ -480,21 +486,23 @@ fn stopped_result(
     counts: fsl_analyze::hybrid_plan_adapter::HybridCandidateCounts,
     stop: SearchStop,
     sources: crate::Sources,
-) -> super::RunResult {
+    ctx: &fsl_eval::context::EvalContext<'_>,
+) -> super::Result<super::RunResult> {
     let cause = match stop {
         SearchStop::Limit { limit, value } => IncompleteCause::Limit { limit, value },
         SearchStop::Deadline => IncompleteCause::Deadline,
         SearchStop::Cancelled(cause) => IncompleteCause::Cancelled(cause),
         SearchStop::GridExhausted(grid) => IncompleteCause::GridExhausted(grid),
+        SearchStop::Stopped(stop) => return Err(super::ctx_stop(ctx, stop)),
     };
-    incomplete_result(IncompleteResultInput {
+    Ok(incomplete_result(IncompleteResultInput {
         package,
         declaration,
         request,
         sources,
         counts,
         cause,
-    })
+    }))
 }
 
 #[implements("FR-1021-AC-1")]
@@ -536,16 +544,15 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
         started,
         deadline_ms,
     } = context;
-    let request_bounds = fsl_replay_spine::route::route_bounds(
+    let bounds = fsl_replay_spine::route::route_bounds(
         fsl_replay_base::limits::default_value_limits(),
         settle.cancel,
     );
-    let request_context = fsl_replay_spine::route::route_ctx(
-        &request_bounds,
+    let ctx = fsl_replay_spine::route::route_ctx(
+        &bounds,
         filament_eval::StorageLimits::default(),
     );
-    let mut request = plan_request(member, &request_bounds, request_context.builder())
-        .map_err(super::synthesis::after_package_read)?;
+    let mut request = plan_request(member, &ctx).map_err(super::synthesis::after_package_read)?;
     request.deadline_ms = Some(deadline_ms);
     request
         .check_grammar(true, "/request/synthesis")
@@ -603,7 +610,7 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
             grid,
             limits: &request.limits,
             deadline_ms: remaining_deadline_ms(request.deadline_ms, started.elapsed()),
-            cancel: settle.cancel,
+            exec: &ctx,
         },
         |candidate, claim, schedule| {
             if matches!(synthesis.goal(), HybridPlanGoal::FinalMode { .. }) {
@@ -626,6 +633,7 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
                     model,
                     schedule,
                     synthesis.goal(),
+                    &ctx,
                 )? {
                     FinalModeCandidate::Validated | FinalModeCandidate::NotApplicable => {}
                     FinalModeCandidate::Rejected => {
@@ -694,14 +702,15 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
             }));
         }
         HybridCandidateSearch::Stopped { counts, cause } => {
-            return Ok(stopped_result(
+            return stopped_result(
                 package,
                 synthesis.name(),
                 &request,
                 counts,
                 cause,
                 make_sources(),
-            ));
+                &ctx,
+            );
         }
         HybridCandidateSearch::Exhausted { counts } => counts,
     };
@@ -815,19 +824,19 @@ pub(super) fn run_unsupported_if_missing_provider(
     member: &Value,
     settle: &super::settle::Settle<'_>,
 ) -> super::Result<super::RunResult> {
-    let request_bounds = fsl_replay_spine::route::route_bounds(
+    let bounds = fsl_replay_spine::route::route_bounds(
         fsl_replay_base::limits::default_value_limits(),
         settle.cancel,
     );
-    let request_context = fsl_replay_spine::route::route_ctx(
-        &request_bounds,
+    let ctx = fsl_replay_spine::route::route_ctx(
+        &bounds,
         filament_eval::StorageLimits::default(),
     );
     let request = super::plan_request::PlanRequest::read(
         member,
         "/request/synthesis",
-        &request_bounds,
-        request_context.builder(),
+        ctx.bounds(),
+        ctx.storage().budget(),
     )
         .map_err(|error| match error {
             super::plan_request::PlanRequestReadError::Refused(refusal) => {
@@ -839,7 +848,9 @@ pub(super) fn run_unsupported_if_missing_provider(
                     cause: refusal.cause.name(),
                 }
             }
-            super::plan_request::PlanRequestReadError::Stopped(stop) => super::bare_stop(stop),
+            super::plan_request::PlanRequestReadError::Stopped(stop) => {
+                super::ctx_stop(&ctx, stop)
+            }
         })
         .map_err(super::synthesis::after_package_read)?;
     request

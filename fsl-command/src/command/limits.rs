@@ -447,7 +447,7 @@ impl CommandLimits {
     /// [`SettingUnavailable`] when the operation does not expose the
     /// setting; nothing changes.
     pub fn set(&mut self, setting: Setting, bound: u64) -> Result<(), SettingUnavailable> {
-        if self.exposes(setting) && fsl_foundation::VALUE_SETTINGS.contains(&setting) {
+        if fsl_foundation::VALUE_SETTINGS.contains(&setting) {
             self.value.insert(setting, bound);
             Ok(())
         } else if self.set_bound(setting, bound) {
@@ -925,7 +925,7 @@ mod tests {
         assert_eq!(limits.engines.get(Setting::ExpansionMaxCandidates), Some(7));
         assert_eq!(limits.simulation, published.simulation);
         assert_eq!(limits.position_limit, published.position_limit);
-        assert_eq!(limits.subject.meter, published.subject.meter);
+        assert_eq!(limits.subject.observation, published.subject.observation);
     }
 
     #[trace("FR-255-AC-49")]
@@ -1200,8 +1200,8 @@ mod tests {
             ("model_check.max_states".to_owned(), 1),
             ("s1.tokens".to_owned(), 2),
         ]);
-        let mut accounting = AccountingLimits::default().0;
-        limits.apply_to_replay(&mut stage, &mut accounting);
+        let mut value = fsl_replay_base::limits::default_value_limits();
+        limits.apply_to_replay(&mut stage, &mut value);
         assert_eq!(
             stage,
             BTreeMap::from([

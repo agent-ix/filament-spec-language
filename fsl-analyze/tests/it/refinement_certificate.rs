@@ -6,10 +6,10 @@
 
 mod completion_boundaries;
 
+use crate::route::TestRoot;
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
-use crate::route::TestRoot;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{operation_identity_text, ModelSimState, ModelSystem};
 use fsl_eval::simulation::{StateKeyMap, TransitionSystem};
@@ -24,23 +24,20 @@ use fsl_replay::{
     Taken, TemporalCertificateCheck, TerminalValue,
 };
 use fsl_replay::{UndefinedEvaluation, UndefinedLocus, UndefinedSite};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::FixtureContext};
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::trace;
 
 use crate::certificate_rejection_support::state_locus;
 use crate::provider_schema_support::{assert_valid, provider_definition};
 use crate::refinement_fixture::{
-    cas_refines_counter, cas_state, key, lost_update_refinement, mutated, Variant, World, CAS,
-    SPEC,
+    cas_refines_counter, cas_state, key, lost_update_refinement, mutated, Variant, World, CAS, SPEC,
 };
 
 fn request(world: &World) -> SimulationCertificateRequest<'_> {
     SimulationCertificateRequest {
-        concrete: fsl_analyze::analyze::checked_subject(
-            &world.concrete_request(),
-            Vec::new(),
-        )
-        .expect("the concrete input names its package"),
+        concrete: fsl_analyze::analyze::checked_subject(&world.concrete_request(), Vec::new())
+            .expect("the concrete input names its package"),
         refinement: fsl_replay::RefinementRead::name(&world.refinement()).to_owned(),
         abstract_initial: vec![world.abstract_initial()].into(),
         concrete_protocol_binding: None,
@@ -126,7 +123,6 @@ pub(crate) fn protocol_outcome(world: &World) -> SafetyOutcome {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
         &mut exec,
     )
     .expect("concrete protocol opens")
@@ -163,7 +159,6 @@ fn run(world: &World) -> SafetyOutcome {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
         &mut exec,
     )
     .expect("the refinement is checked")
@@ -267,12 +262,7 @@ fn protocol_certificate_baseline_is_accepted() {
     let root = TestRoot::new();
     let mut exec = root.exec();
     assert!(matches!(
-        check_simulation_certificate(
-            &duplicate,
-            &proof,
-            &ModelCheckLimits::default(),
-            &mut exec
-        ),
+        check_simulation_certificate(&duplicate, &proof, &ModelCheckLimits::default(), &mut exec),
         Err(SimulationRefusal::Subject(_))
     ));
     let mut wrong = protocol_request(&world);
@@ -506,7 +496,8 @@ fn protocol_lasso_with_drifting_queue_does_not_close() {
         limits: ModelCheckLimits::default(),
         retained: None,
     };
-    let Err(ReplayRefusal::ModelTrace(refusal)) = replay_refinement_trace(&request, &payload, &mut exec)
+    let Err(ReplayRefusal::ModelTrace(refusal)) =
+        replay_refinement_trace(&request, &payload, &mut exec)
     else {
         panic!("a pending message prevents a loop")
     };
@@ -526,14 +517,16 @@ fn output_admission() -> fsl_foundation::budget::OutputAdmission {
 
 /// The state key of the concrete state `state` in `system`.
 fn state_key(system: &ModelSystem<'_>, state: &ModelState) -> fsl_eval::simulation::StateKey {
-    let (bytes, _) = system.state_key_of(state, &crate::route::TestRoot::new().exec()).expect("a key");
+    let (bytes, _) = system
+        .state_key_of(state, &crate::route::TestRoot::new().exec())
+        .expect("a key");
     fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)
 }
 
 /// The index of the certificate position of the concrete state
 /// `(value, tmpA, busyA, tmpB, busyB)`.
 fn position_of(world: &World, certificate: &SimulationCertificate, at: [i64; 5]) -> u64 {
-    let concrete = world.concrete_system();
+    let concrete = world.concrete_system(&mut crate::route::TestRoot::new().exec());
     let wanted = state_key(
         &concrete,
         &cas_state(at[0], at[1], at[2] == 1, at[3], at[4] == 1),
@@ -881,7 +874,9 @@ fn listed(world: &World) -> SimulationCertificate {
             .abstract_states
             .iter()
             .map(|state| {
-                let (bytes, _) = abstract_system.state_key_of(state, &crate::route::TestRoot::new().exec()).expect("a key");
+                let (bytes, _) = abstract_system
+                    .state_key_of(state, &crate::route::TestRoot::new().exec())
+                    .expect("a key");
                 fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)
             })
             .collect(),
@@ -914,7 +909,11 @@ fn listed(world: &World) -> SimulationCertificate {
     let mut successors = Vec::new();
     let mut at = 0;
     while at < states.len() {
-        let (state, pre) = states[at].clone();
+        let (state, pre) = &states[at];
+        let state = state.clone();
+        let pre = pre
+            .copy_within(fixture_bounds(), fixture_storage())
+            .expect("the fixture position fits");
         let mut edges = concrete
             .successors(&state, &mut crate::route::TestRoot::new().exec())
             .expect("the state expands")
@@ -1263,7 +1262,6 @@ fn run_to(world: &World, max_depth: Option<usize>) -> SafetyOutcome {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
         &mut exec,
     )
     .expect("the refinement is checked")
@@ -1356,8 +1354,8 @@ fn a_cancelled_check_stops() {
     let (certificate, _) = certificate(&world);
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
-    let root = TestRoot::with_cancel(&cancel);
-    let mut exec = root.exec();
+    let fixture = FixtureContext::new().with_cancel(cancel);
+    let mut exec = fsl_replay_spine::route::route_ctx(fixture.bounds(), crate::route::storage());
     let check = check_simulation_certificate(
         &request(&world),
         &certificate,
@@ -1694,11 +1692,8 @@ fn a_refinement_the_checked_package_does_not_declare_is_not_accepted() {
         "the certificate is accepted against its own package"
     );
     let request = SimulationCertificateRequest {
-        concrete: fsl_analyze::analyze::checked_subject(
-            &package.concrete_request(),
-            Vec::new(),
-        )
-        .expect("the concrete input names its package"),
+        concrete: fsl_analyze::analyze::checked_subject(&package.concrete_request(), Vec::new())
+            .expect("the concrete input names its package"),
         refinement: fsl_replay::RefinementRead::name(&package.refinement()).to_owned(),
         abstract_initial: vec![package.abstract_initial()].into(),
         concrete_protocol_binding: None,

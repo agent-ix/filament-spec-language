@@ -73,7 +73,7 @@ fn run(
     atoms: Vec<Atom>,
     limits: ModelCheckLimits,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
-    let letters = Letters::new(&world.extra.clauses[index], atoms);
+    let letters = Letters::new(world.clause(index), atoms);
     run_letters(world, index, keys, &letters, limits)
 }
 
@@ -97,7 +97,7 @@ fn run_letters_with_spill(
     limits: ModelCheckLimits,
     spill_memory_ceiling_bytes: Option<u64>,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
-    let clause = &world.extra.clauses[index];
+    let clause = world.clause(index);
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
     check_model(
         ModelCheckRequest {
@@ -150,7 +150,7 @@ fn clean_fingerprint_search_settles_with_seed_and_key_count() {
         }],
         &[("c", json!({"value": {"integer": "0"}}))],
     );
-    let letters = Letters::new(&world.extra.clauses[0], vec![Box::new(|_, _| Some(true))]);
+    let letters = Letters::new(world.clause(0), vec![Box::new(|_, _| Some(true))]);
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
     let seed = FingerprintSeed::from_hex(&"11".repeat(32)).expect("valid seed");
     let run = |fingerprint, spill_memory_ceiling_bytes| {
@@ -160,7 +160,7 @@ fn clean_fingerprint_search_settles_with_seed_and_key_count() {
                 workers: 1,
                 temporal_clock_selections: &temporal_clock_selections,
                 item: ModelCheckItem::Clause {
-                    clause: &world.extra.clauses[0],
+                    clause: world.clause(0),
                     letters: &letters,
                 },
                 max_depth: None,
@@ -367,7 +367,7 @@ fn safety_atoms_are_memoized_by_model_key_and_instance() {
     );
 
     let decide = || {
-        let letters = CountingLetters::new(&world.extra.clauses[0]);
+        let letters = CountingLetters::new(world.clause(0));
         let temporal_clock_selections =
             crate::fill::tcb_01_event_position_selection(&world.package);
         let outcome = check_model(
@@ -378,7 +378,7 @@ fn safety_atoms_are_memoized_by_model_key_and_instance() {
                 temporal_clock_selections: &temporal_clock_selections,
                 subject: world.subject(&["a", "b"]),
                 item: ModelCheckItem::Clause {
-                    clause: &world.extra.clauses[0],
+                    clause: world.clause(0),
                     letters: &letters,
                 },
                 max_depth: None,
@@ -451,10 +451,10 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
             ("b", json!({"value": {"integer": "0"}})),
         ],
     );
-    let letters = CountingLetters::new(&world.extra.clauses[0]);
+    let letters = CountingLetters::new(world.clause(0));
     let claim = fsl_analyze::model_check::ModelCheckRequest::clause_claim(
         &world.subject(&["a", "b"]),
-        &world.extra.clauses[0],
+        world.clause(0),
     )
     .expect("the package lists the clause");
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
@@ -466,7 +466,7 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
             temporal_clock_selections: &temporal_clock_selections,
             subject: world.subject(&["a", "b"]),
             item: ModelCheckItem::Clause {
-                clause: &world.extra.clauses[0],
+                clause: world.clause(0),
                 letters: &letters,
             },
             max_depth: None,
@@ -477,11 +477,17 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
         },
         stutter_closure: false,
         certificate: fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-            fsl_analyze::analyze::checked_model_subject,
+            |subject| {
+                fsl_analyze::analyze::checked_model_subject(
+                    subject,
+                    &crate::route::TestRoot::new().exec(),
+                )
+                .expect("the fixture proof bounds fit")
+            },
             &world.subject(&["a", "b"]),
             &temporal_clock_selections,
             &ModelCheckItem::Clause {
-                clause: &world.extra.clauses[0],
+                clause: world.clause(0),
                 letters: &letters,
             },
             Some(&claim),
@@ -489,6 +495,7 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
         )
         .expect("the certificate request names the subject's package and clause"),
         engines: Default::default(),
+        value: crate::route::value_limits(),
         clocks: fsl_replay::SettlementClockSelection::Configured(temporal_clock_selections.clone()),
         replay: Err(fsl_replay::ReplayRefusal::Fault(
             filament_semantic_value::catalog::InternalFault::new(
@@ -1507,7 +1514,7 @@ fn a_liveness_clause_is_decided_with_or_without_a_guarded_activation() {
                 formula,
             }],
         );
-        let letters = Letters::new(&world.extra.clauses[0], vec![value(|v| Some(v == 3))]);
+        let letters = Letters::new(world.clause(0), vec![value(|v| Some(v == 3))]);
         let letters = if guarded {
             letters.guarded(value(|_| Some(true)), crate::units::unread())
         } else {
@@ -1561,7 +1568,7 @@ fn model_tp4_liveness_product_spill_preserves_certificate() {
             formula: "always eventually holds(c.value = 3)",
         }],
     );
-    let letters = Letters::new(&world.extra.clauses[0], vec![value(|v| Some(v == 3))]);
+    let letters = Letters::new(world.clause(0), vec![value(|v| Some(v == 3))]);
     let exact = run_letters_with_spill(
         &world,
         0,
@@ -1665,7 +1672,7 @@ fn guarded_run(
     guard: fn(i64) -> Option<bool>,
 ) -> ModelCheckOutcome {
     let letters =
-        Letters::new(&world.extra.clauses[0], atoms).guarded(value(guard), crate::units::unread());
+        Letters::new(world.clause(0), atoms).guarded(value(guard), crate::units::unread());
     run_letters(world, 0, &["c"], &letters, ModelCheckLimits::default()).expect("checked")
 }
 
@@ -1741,7 +1748,7 @@ fn an_on_each_past_or_interval_proof_settles_certified() {
         }],
     );
     let letters = Letters::new(
-        &world.extra.clauses[0],
+        world.clause(0),
         vec![value(|v| Some(v <= 3)), value(|v| Some(v <= 3))],
     );
     let outcome =
@@ -1755,16 +1762,22 @@ fn an_on_each_past_or_interval_proof_settles_certified() {
     assert!(!certificate.states.is_empty(), "{certificate:?}");
     let claim = fsl_analyze::model_check::ModelCheckRequest::clause_claim(
         &world.subject(&["c"]),
-        &world.extra.clauses[0],
+        world.clause(0),
     )
     .expect("the package lists the clause");
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
     let request = fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-        fsl_analyze::analyze::checked_model_subject,
+        |subject| {
+            fsl_analyze::analyze::checked_model_subject(
+                subject,
+                &crate::route::TestRoot::new().exec(),
+            )
+            .expect("the fixture proof bounds fit")
+        },
         &world.subject(&["c"]),
         &temporal_clock_selections,
         &ModelCheckItem::Clause {
-            clause: &world.extra.clauses[0],
+            clause: world.clause(0),
             letters: &letters,
         },
         Some(&claim),
@@ -1925,7 +1938,7 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
             temporal_clock_selections: &selections,
             subject: built.subject(&keys),
             item: ModelCheckItem::Clause {
-                clause: &built.extra.clauses[0],
+                clause: built.clause(0),
                 letters: &letters,
             },
             max_depth: None,
@@ -2078,7 +2091,7 @@ fn a_partial_order_run_reads_the_guards_footprint() {
         }],
     );
     let run = |partial_order: bool, reads: crate::units::Reads| {
-        let letters = Letters::new(&world.extra.clauses[0], vec![Box::new(|_, _| Some(false))])
+        let letters = Letters::new(world.clause(0), vec![Box::new(|_, _| Some(false))])
             .guarded(value(|v| Some(v >= 1)), reads);
         check_model(
             ModelCheckRequest {
@@ -2088,7 +2101,7 @@ fn a_partial_order_run_reads_the_guards_footprint() {
                 temporal_clock_selections: &[],
                 subject: world.subject(&["c"]),
                 item: ModelCheckItem::Clause {
-                    clause: &world.extra.clauses[0],
+                    clause: world.clause(0),
                     letters: &letters,
                 },
                 max_depth: None,

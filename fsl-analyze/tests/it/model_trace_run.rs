@@ -14,6 +14,7 @@ use fsl_replay::spine::{
     DependencyInput, OverObject, SpineLimits, TemporalVerdict,
 };
 use fsl_replay::{CounterexampleKind, ModelCheckLimit, TemporalCounterexample};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use fsl_replay_clause::spine::clause::ClauseRunReport;
 use fsl_replay_spine::spine::{ClauseRunSelection, TraceInput};
 use fsl_semantics::model::observation::ObservationLimits;
@@ -40,16 +41,24 @@ fn at_most_one(value: i64) -> Option<bool> {
 
 /// The model-arm behaviour `payload` as a run's `TraceInput::Model`.
 fn model_trace(fixture: &Fixture, payload: &TemporalCounterexample) -> TraceInput {
-    let (steps, terminal_stutter, entry) = match payload.lasso.as_ref() {
-        Some(lasso) => (payload.prefix.clone(), lasso.terminal_stutter, lasso.entry),
-        None => (payload.prefix.clone(), false, payload.prefix.len()),
+    let (terminal_stutter, entry) = match payload.lasso.as_ref() {
+        Some(lasso) => (lasso.terminal_stutter, lasso.entry),
+        None => (false, payload.prefix.len()),
     };
-    let (prefix, repeat) = steps.split_at(entry.min(steps.len()));
+    let mut prefix = payload
+        .prefix
+        .iter()
+        .map(|step| {
+            step.copy_within(fixture_bounds(), fixture_storage())
+                .expect("the fixture step fits")
+        })
+        .collect::<Vec<_>>();
+    let repeat = prefix.split_off(entry.min(prefix.len()));
     TraceInput::Model {
         initial: fixture.initial[0].clone(),
         universes: fixture.initial.clone(),
-        prefix: prefix.to_vec(),
-        repeat: repeat.to_vec(),
+        prefix,
+        repeat,
         terminal_stutter,
         max_candidates: fsl_replay::spine::DEFAULT_MODEL_MAX_CANDIDATES,
     }
@@ -87,6 +96,8 @@ fn run(fixture: &Fixture, trace: TraceInput) -> ClauseRunReport {
         package_name: "fixture".to_owned(),
         limits: SpineLimits::default(),
         observation_limits: ObservationLimits::default(),
+        accounting: scalar_limits(),
+        cancel: Cancel::new(),
     })
     .expect("a request that forms always reports")
 }
@@ -449,28 +460,17 @@ fn a_model_trace_at_exactly_its_candidate_bound_reports_the_violation() {
 fn a_model_trace_result_writes_its_limits() {
     let written = |bound: u64| {
         let (fixture, payload) = stuttering();
-        let TraceInput::Model {
-            initial,
-            universes,
-            prefix,
-            repeat,
-            terminal_stutter,
-            ..
-        } = model_trace(&fixture, &payload)
-        else {
-            unreachable!("model_trace builds a model trace");
+        let trace = || {
+            let mut trace = model_trace(&fixture, &payload);
+            let TraceInput::Model { max_candidates, .. } = &mut trace else {
+                unreachable!("model_trace builds a model trace");
+            };
+            *max_candidates = bound;
+            trace
         };
-        let trace = TraceInput::Model {
-            initial,
-            universes,
-            prefix,
-            repeat,
-            terminal_stutter,
-            max_candidates: bound,
-        };
-        let report = run(&fixture, trace.clone());
+        let report = run(&fixture, trace());
         let bytes =
-            fsl_replay::spine::write_clause_run_result_for(&report, Some(&selection(trace)))
+            fsl_replay::spine::write_clause_run_result_for(&report, Some(&selection(trace())))
                 .expect("the report writes");
         serde_json::from_slice::<serde_json::Value>(&bytes).expect("JSON")
     };

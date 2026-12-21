@@ -64,7 +64,7 @@ fn paths_for_source(source: &str, items: Value) -> (Case, [Value; 2]) {
     let compile = json!({"format":"native-compile/1","request":{
         "program":source_input["request"]["program"], "models":source_input["request"]["models"],
         "output":{"package":"package.json"}, "handoff":{"directory":"handoff",
-        "package_name":"inductive-values", "native_join":{"work_units":1099511627776_u64,"storage":16777216_u64}}
+        "package_name":"inductive-values", "native_join":{"storage":16777216_u64}}
     }});
     command::compile(&command::CompileRequest::new(
         &case.json("compile.json", &compile),

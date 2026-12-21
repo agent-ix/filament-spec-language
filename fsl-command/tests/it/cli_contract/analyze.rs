@@ -2314,6 +2314,7 @@ fn the_package_and_node_views_keep_the_selected_model_and_claim_records() {
     let identity = fsl_foundation::SourceIdentity::new("contracts", "queue-workflow");
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
+    let context = fsl_replay::test_support::FixtureContext::new().with_cancel(cancel.clone());
     let parsed = spine::parse(
         &ParseRequest {
             source: &identity,
@@ -2326,7 +2327,7 @@ fn the_package_and_node_views_keep_the_selected_model_and_claim_records() {
     .expect("the workflow parses")
     .into_value();
     let models = crate::fixture_package_input([MODEL]).expect("the counter model reads");
-    let admitted = spine::select(&parsed, &models, limits.model, &cancel)
+    let admitted = spine::select(&parsed, &models, limits.model, context.bounds(), context.storage())
         .expect("the model selection admits")
         .into_value();
     let checked = spine::check(
@@ -2336,7 +2337,8 @@ fn the_package_and_node_views_keep_the_selected_model_and_claim_records() {
             &admitted,
             &spine::DependencyInput::default(),
             limits,
-            &cancel,
+            context.bounds(),
+            context.storage(),
         ),
     )
     .expect("the workflow checks")
@@ -2346,7 +2348,6 @@ fn the_package_and_node_views_keep_the_selected_model_and_claim_records() {
         .into_value();
     let sources = RenderSources::from_sources(emitted.sources().iter().cloned());
     let package = checked.package();
-    let render_context = fsl_replay::test_support::FixtureContext::new().with_cancel(cancel.clone());
     let query = |view: &str, subject: &str| {
         let request = serde_json::json!({
             "format": "view-request/1",
@@ -2365,8 +2366,8 @@ fn the_package_and_node_views_keep_the_selected_model_and_claim_records() {
                 "workflow",
                 package,
                 emitted.emission(),
-                render_context.bounds(),
-                render_context.storage(),
+                context.bounds(),
+                context.storage(),
             )
             .expect("the request binds");
         query_view(
@@ -2376,8 +2377,8 @@ fn the_package_and_node_views_keep_the_selected_model_and_claim_records() {
             InspectLimits::default(),
             fsl_replay::RenderLimits::default(),
             &cancel,
-            render_context.bounds(),
-            render_context.storage(),
+            context.bounds(),
+            context.storage(),
         )
         .expect("the query succeeds")
         .into_value()

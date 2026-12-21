@@ -185,12 +185,17 @@ fn invalid_target(reason: impl Into<String>) -> RunCause {
 
 fn exact_rational(
     value: fsl_package_base::number::ExactRational,
-    bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
-) -> std::result::Result<filament_exact::Rational, filament_exact::Stop> {
+    exec: &fsl_foundation::exec::Exec<'_>,
+) -> Result<filament_exact::Rational> {
     let numerator = filament_exact::Integer::from(value.numerator());
     let denominator = filament_exact::Integer::from(value.denominator());
-    filament_exact::Rational::from_parts(&numerator, &denominator, bounds, storage)
+    filament_exact::Rational::from_parts(
+        &numerator,
+        &denominator,
+        exec.bounds(),
+        exec.storage().budget(),
+    )
+        .map_err(|stop| super::stop_cause(stop, |stop| exec.stop_record(stop)))
 }
 
 /// The request-stage cause a session refusal stands for.
@@ -737,6 +742,7 @@ fn read_inputs(
     caller: &CommandLimits,
     package: &fsl_package::CheckedPackage,
     target_preparer: &mut Option<&mut TargetPreparer<'_>>,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<Inputs> {
     let trace = request
         .trace
@@ -761,11 +767,11 @@ fn read_inputs(
         ) {
             match package
                 .checker_record()
-                .time_unit_scale(&target.unit, intake.bounds(), intake.storage())
+                .time_unit_scale(&target.unit, exec.bounds(), exec.storage().budget())
             {
                 Ok(_) => {}
                 Err(fsl_semantics::check::TimeUnitCause::Stopped(stop)) => {
-                    return Err(intake.stop(stop));
+                    return Err(super::stop_cause(stop, |stop| exec.stop_record(stop)));
                 }
                 Err(_) => return Err(invalid_target("invalid MonitorTarget")),
             }
@@ -790,18 +796,16 @@ fn read_inputs(
     let has_target = target.is_some();
     let routed = read_routed(intake, &mut request, caller, has_target)?;
     let target = target
-        .map(|(target, max_activations)| {
-            Ok::<fsl_replay::MonitorTarget, RunCause>(fsl_replay::MonitorTarget {
+        .map(|(target, max_activations)| -> Result<fsl_replay::MonitorTarget> {
+            Ok(fsl_replay::MonitorTarget {
                 counter: target.counter,
                 unit: target.unit,
                 width_bits: target.width_bits,
-                uncertainty: exact_rational(target.uncertainty, intake.bounds(), intake.storage())
-                    .map_err(|stop| intake.stop(stop))?,
+                uncertainty: exact_rational(target.uncertainty, exec)?,
                 max_event_rate: target
                     .max_event_rate
-                    .map(|rate| exact_rational(rate, intake.bounds(), intake.storage()))
-                    .transpose()
-                    .map_err(|stop| intake.stop(stop))?,
+                    .map(|value| exact_rational(value, exec))
+                    .transpose()?,
                 max_reading_gap: target.max_reading_gap,
                 max_activations,
             })
@@ -835,8 +839,8 @@ fn read_inputs(
         .as_deref()
         .map(|path| {
             let bytes = intake.file(path, intake.remaining)?;
-            read_ledger(&bytes, intake.bounds(), intake.storage())
-                .map_err(|stop| intake.stop(stop))?
+            read_ledger(&bytes, exec.bounds(), exec.storage().budget())
+                .map_err(|stop| super::stop_cause(stop, |stop| exec.stop_record(stop)))?
                 .map_err(|error| invalid(&error.at, error.reason))
         })
         .transpose()?;
@@ -944,6 +948,7 @@ fn drive(
         dependent_bytes,
     )?
     .with_cancel(cancel);
+    let exec = intake.exec();
     let program = intake.source(&request.program.source, "program.source")?;
     require_native_header(program.source())?;
     let compile = wire::CompileRequest {
@@ -1013,6 +1018,7 @@ fn drive(
                 caller,
                 checked.package(),
                 &mut target_preparer,
+                &exec,
             )?;
             let records: Box<dyn Iterator<Item = Result<Vec<u8>>> + '_> = match source {
                 Records::Batch => {

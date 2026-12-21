@@ -14,8 +14,8 @@ use crate::counter::{package_with_clauses, subject, Letters, CONTRACT};
 fn world(
     formula: &'static str,
 ) -> (
-    fsl_package::CheckedPackage,
-    Vec<filament_checked::model::temporal::CheckedTemporalClause>,
+    std::sync::Arc<fsl_package::CheckedPackage>,
+    crate::counter::ClauseView,
     ModelDocuments,
 ) {
     let documents = ModelDocuments::new(crate::counter::document(false));
@@ -38,6 +38,7 @@ fn bytes(
         },
         kind,
         &SmtEncodingLimits::default(),
+        &mut crate::route::TestRoot::new().exec(),
     )
 }
 
@@ -60,6 +61,7 @@ fn the_facade_encodes_the_engine_s_item_and_refuses_the_ones_it_cannot() {
         ModelCheckItem::DeadlockFreedom,
         kind,
         &SmtEncodingLimits::default(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the deadlock-freedom item encodes");
     assert!(deadlock.ends_with(b"(check-sat)\n"));

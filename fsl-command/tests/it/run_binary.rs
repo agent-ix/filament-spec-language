@@ -23,6 +23,8 @@ pub(crate) mod negotiation;
 pub(crate) mod support;
 
 mod backend_conformance;
+mod bounded_fixtures;
+pub(crate) use bounded_fixtures::{fixture_package_input, read_wire_graph};
 mod clock_derivation;
 mod clock_selection;
 mod compile_command;

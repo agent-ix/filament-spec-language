@@ -15,7 +15,7 @@ use crate::graph_world::{config_version, World, CONFIG_CONTRACT, REACHES_TWO};
 use crate::provider_test_support::CountingUnknownProvider;
 use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
-use filament_exact::{Cancel, NodeKey, Origin, Role};
+use filament_exact::{Cancel, NodeKey};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::{
@@ -27,6 +27,7 @@ use fsl_analyze::claim_family::claim_family;
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::{DeclineCode, ProofRefusalCause, TerminalValue};
+use fsl_replay_base::test_support::{fixture_origin, prelude::FixtureContext};
 use fsl_route::request::{ExtentClassification, ItemKind};
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{Candidate, ManifestMembers, Mode, ProviderOrigin};
@@ -37,7 +38,7 @@ const PROBE: &str = "probe";
 
 /// The occurrence of `node` at `role`, ordinal `ordinal`.
 fn at(node: &NodeKey, role: &str, ordinal: u64) -> OccurrenceKey {
-    OccurrenceKey::new(node.clone(), Origin::new(Role::new(role), ordinal))
+    OccurrenceKey::new(node.clone(), fixture_origin(role, ordinal))
 }
 
 /// The key of the one node of `package` with `semantic_form` `form`.
@@ -76,6 +77,7 @@ fn settle(
     let mut engines = Engines::default();
     engines.with(Engine::probe(PROBE)).expect("one engine");
     let record = {
+        let root = crate::route::TestRoot::new();
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
         );
@@ -84,7 +86,8 @@ fn settle(
         analyze_items(
             &engines,
             vec![item],
-            &Cancel::new(),
+            root.bounds().cancel(),
+            &root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -117,6 +120,7 @@ fn settle_many(
     let mut engines = Engines::default();
     engines.with(Engine::probe(PROBE)).expect("one engine");
     let records = {
+        let root = crate::route::TestRoot::new();
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
         );
@@ -125,7 +129,8 @@ fn settle_many(
         analyze_items(
             &engines,
             items,
-            &Cancel::new(),
+            root.bounds().cancel(),
+            &root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -364,20 +369,24 @@ fn a_bound_relations_model_and_code_claims_are_read_as_relation_claims() {
 fn the_operation_contract_arm_runs_a_relations_code_claim() {
     use fsl_analyze::analyze::contract_item;
     use fsl_analyze::contract_check::{manifest, ContractRequest};
-    use fsl_replay::contract_check::select_contract;
+    use fsl_engine_kernel::contract_selection::select_contract;
     use fsl_replay::{TerminalValue, UnavailabilityCause};
 
     let world = claims_world();
     let (_, code) = relation_claims(&world.package);
-    let request = select_contract(&world.package, &code).map(|selected| ContractRequest {
-        package: Some(&world.package),
-        input: None,
-        claim: selected,
-        subject: world.subject(&["a"]).simulation,
-        abstract_subject: None,
-        max_cases: None,
-    });
+    let fixture = FixtureContext::new();
+    let request = select_contract(&world.package, &code, fixture.bounds(), fixture.storage())
+        .expect("the contract selection fits")
+        .map(|selected| ContractRequest {
+            package: Some(&world.package),
+            input: None,
+            claim: selected,
+            subject: world.subject(&["a"]).simulation,
+            abstract_subject: None,
+            max_cases: None,
+        });
     let record = {
+        let root = crate::route::TestRoot::new();
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
         );
@@ -391,8 +400,10 @@ fn the_operation_contract_arm_runs_a_relations_code_claim() {
                 &code,
                 request,
                 &[],
+                *fixture.bounds().limits(),
             )],
-            &Cancel::new(),
+            root.bounds().cancel(),
+            &root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
