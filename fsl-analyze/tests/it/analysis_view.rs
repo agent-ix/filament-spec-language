@@ -263,7 +263,8 @@ fn value_record_views_and_observed_applications_equal_the_source() {
                 .expect("the enum fixture value copies within its bounds")],
         ),
     ] {
-        let name = QualifiedName::unqualified(name).unwrap();
+        let name = QualifiedName::unqualified(name, fixture_bounds(), fixture_storage())
+            .expect("the fixture name fits its bounds");
         let objects = fsl_semantics::model::object_environment::ObjectEnvironment::default();
         let options = ApplicationObservationOptions {
             function_case_limit: 100,
