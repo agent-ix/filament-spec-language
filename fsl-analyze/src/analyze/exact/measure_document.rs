@@ -27,8 +27,9 @@ use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, ObjectReference, Rational};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::probabilistic::key::{MeasureProductKey, RewardKey};
+use fsl_eval::probabilistic::ProbabilisticKeyBudget as _;
 use fsl_eval::probabilistic::{Accumulator, MeasureComparison, MeasurePayoff, MonitorState};
-use fsl_eval::simulation::model::ModelSystem;
+use fsl_eval::simulation::model::{ModelSystem, ProbabilisticKeyBudgetAdapter};
 use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
@@ -324,7 +325,9 @@ fn measure_product_key<'a>(
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
     let cancel = exec.cancel();
     poll(cancel)?;
+    let context = exec.ctx();
     let mut admission = NativeProbabilityAdmission::new(exec);
+    let mut key_budget_adapter = ProbabilisticKeyBudgetAdapter::new(&context);
     let result = {
         let budget = RefCell::new(&mut admission);
         let identity = IdentityLimits {
@@ -338,6 +341,7 @@ fn measure_product_key<'a>(
             let pending = pending
                 .map(|bytes| parse(bytes, identity, &budget))
                 .transpose()?;
+            let key_budget = RefCell::new(&mut key_budget_adapter);
             let key = MeasureProductKey {
                 binding,
                 model: model.root(),
@@ -349,7 +353,7 @@ fn measure_product_key<'a>(
                     name: &reward.name,
                     unit: reward.unit.as_ref(),
                 }),
-                budget: &budget,
+                budget: &key_budget,
                 max_bytes: identity.input_bytes,
             };
             key.validate()
@@ -359,9 +363,9 @@ fn measure_product_key<'a>(
     };
     // An integer the key writer could not render under the route's bounds
     // reaches the encoder as a denied reservation; its stop is the refusal.
-    let key_stop = fsl_eval::probabilistic::ProbabilisticKeyBudget::take_stop(&mut admission);
+    let key_stop = key_budget_adapter.take_stop();
     result.map_err(|error| match key_stop {
-        Some(stop) => admission.stop_error(stop),
+        Some(stop) => super::candidate::stop_error(&context, stop),
         None => error,
     })
 }

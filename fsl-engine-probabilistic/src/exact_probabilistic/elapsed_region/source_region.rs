@@ -31,19 +31,16 @@ impl SourceGraph {
             return Ok(None);
         };
         let count = self.clock_identities.len();
-        let live_clocks = {
-            let item = admission.item();
-            timed.live_clocks(model, &item.ctx())
-        }
-        .map_err(ProductRefusal::Expansion)?;
+        let item = admission.item();
+        let live_clocks = timed
+            .live_clocks(model, &item.ctx())
+            .map_err(ProductRefusal::Expansion)?;
         let mut all_live = true;
         for place in timed.places() {
-            let is_live = {
-                let item = admission.item();
-                timed.live(place, model, &item.ctx())
-            }
-            .map_err(ProductRefusal::Expansion)?;
-            if !is_live {
+            if !timed
+                .live(place, model, &item.ctx())
+                .map_err(ProductRefusal::Expansion)?
+            {
                 all_live = false;
                 break;
             }
@@ -68,14 +65,11 @@ impl SourceGraph {
         };
         let cancel = admission.cancel();
         for (at, expected) in self.clock_identities.iter().enumerate() {
-            let actual = {
-                let item = admission.item();
-                timed.ordinary_clock_place_identity_bytes_with_budget(
-                    at,
-                    IdentityLimits::default(),
-                    &item.ctx(),
-                )
-            };
+            let actual = timed.ordinary_clock_place_identity_bytes_with_budget(
+                at,
+                IdentityLimits::default(),
+                &item.ctx(),
+            );
             let actual = actual.map_err(|error| {
                 super::super::source_admission_refusal(admission.refusal(error))
             })?;
@@ -86,14 +80,11 @@ impl SourceGraph {
                 return Ok(None);
             }
         }
-        let model_bytes = {
-            let item = admission.item();
-            timed.system().state_key_bytes_with_budget(
-                model,
-                IdentityLimits::default(),
-                &item.ctx(),
-            )
-        };
+        let model_bytes = timed.system().state_key_bytes_with_budget(
+            model,
+            IdentityLimits::default(),
+            &item.ctx(),
+        );
         let model_bytes = model_bytes
             .map_err(|error| super::super::source_admission_refusal(admission.refusal(error)))?;
         let key = admission

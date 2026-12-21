@@ -29,7 +29,7 @@ use ix_trace_rs::implements;
 pub(super) fn run<'item>(
     mut request: ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &'item mut ItemExec<'item>,
+    exec: &'item ItemExec<'item>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
@@ -41,7 +41,7 @@ pub(super) fn run<'item>(
         expansion: simulation.limits.expansion,
         meter: exec.bounds().limits(),
     };
-    let admitted = ModelSystem::new(simulation.clone(), exec.ctx_mut());
+    let admitted = ModelSystem::new(simulation.clone(), &mut *exec.ctx_mut());
     if let Some(cause) = cancel.tripped() {
         return settled(ExactProbBuildIssue::Cancelled(cause), subject, exec);
     }
@@ -1352,7 +1352,7 @@ fn refute_mean<'item>(
     cancel: &Cancel,
     subject: SubjectLimits<'_>,
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
-    exec: &'item mut ItemExec<'item>,
+    exec: &'item ItemExec<'item>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let item = match crate::engine_kernel::claim_identity::claim_identity(claim) {
@@ -1415,7 +1415,7 @@ fn refute_mean<'item>(
         }
     }
     scheduler.sort_by(|a, b| a.0.cmp(&b.0));
-    let initials = match system.try_initial(exec.ctx_mut()) {
+    let initials = match system.try_initial(&mut *exec.ctx_mut()) {
         Ok(initials) => initials,
         Err(stop) => {
             return EngineReport::Refused(crate::analyze::items::native_construction(stop))

@@ -23,9 +23,10 @@ pub(in crate::exact_probabilistic) fn original_ready_probabilities<C, E: From<Fa
     mut lookup: impl FnMut(&mut C, usize) -> Result<Option<(Q, usize)>, E>,
     mut count: impl FnMut(&mut C, usize) -> Result<Q, E>,
     mut arithmetic: impl FnMut(&mut C, RationalArithmetic<'_>) -> Result<Q, E>,
-    zero: Q,
-    one: Q,
+    item: &ItemExec<'_>,
 ) -> Result<(), E> {
+    let zero = item.zero()?;
+    let one = item.one()?;
     let mut total = zero.clone();
     for (index, probability) in probabilities.iter_mut().enumerate() {
         *probability = match lookup(context, index)? {
@@ -317,10 +318,7 @@ where
         Self::collection_work(&mut self.admission, Some(remaining.len()))?;
         let zero = self.zero.clone();
         weights.resize_with(remaining.len(), || zero.clone());
-        let (zero, one) = {
-            let item = self.item();
-            (item.zero()?, item.one()?)
-        };
+        let item = self.item();
         original_ready_probabilities(
             self,
             &mut weights,
@@ -375,8 +373,7 @@ where
                 Ok(builder.item().from_integer(&count)?)
             },
             |builder, operation| builder.arithmetic(operation),
-            zero,
-            one,
+            item,
         )?;
         Ok(weights)
     }

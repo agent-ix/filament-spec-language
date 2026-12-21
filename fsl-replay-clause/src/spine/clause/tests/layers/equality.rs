@@ -92,7 +92,7 @@ fn document() -> Vec<u8> {
 fn equality_compile(
     layer: &str,
     body: &str,
-) -> (String, Result<ComposedUnit, crate::composition_fixture::ComposeFailure>) {
+) -> (String, Result<ComposedUnit, Box<CompileRefusal>>) {
     model_compile(
         layer,
         &format!("invariant Equal using v on M::Node at current {{ {body} }}"),
@@ -102,7 +102,7 @@ fn equality_compile(
 fn model_compile(
     layer: &str,
     declarations: &str,
-) -> (String, Result<ComposedUnit, crate::composition_fixture::ComposeFailure>) {
+) -> (String, Result<ComposedUnit, Box<CompileRefusal>>) {
     let document = document();
     let fixture = fsl_replay_base::test_support::FixtureContext::new();
     let packages =
@@ -113,25 +113,24 @@ fn model_compile(
          profile v = {layer:?};\nmodel M = {PACKAGE_IDENTITY:?};\n\
          {declarations}"
     );
-    let compiled = crate::composition_fixture::compose(
+    let compiled = compile_result(crate::composition_fixture::compose(
         source(),
         "equality.native",
         text.as_bytes(),
         &packages,
         &DependencyInput::default(),
         SpineLimits::default(),
-    );
+    ));
     (text, compiled)
 }
 
 fn refuses(layer: &str, operand: &str, required: HeaderLayer) {
     for operator in ["=", "!="] {
         let (text, compiled) = equality_compile(layer, &format!("{operand} {operator} {operand}"));
-        let refusal = match compiled {
-            Err(crate::composition_fixture::ComposeFailure::Compile(refusal)) => *refusal,
-            Err(failure) => std::panic::panic_any(failure),
-            Ok(_) => panic!("{layer} admitted {operand} {operator} {operand}"),
+        let Err(refusal) = compiled else {
+            panic!("{layer} admitted {operand} {operator} {operand}");
         };
+        let refusal = *refusal;
         let message = refusal.to_string();
         assert!(message.contains(layer), "{message}");
         assert!(message.contains(required.identity()), "{message}");
@@ -246,12 +245,8 @@ fn admitted_families_compile_under_each_layer() {
 #[test]
 fn ill_typed_equality_keeps_its_type_refusal() {
     let (_, compiled) = equality_compile(CORE, "self.pair = 1");
-    let refusal = match compiled {
-        Err(crate::composition_fixture::ComposeFailure::Compile(refusal)) => *refusal,
-        Err(failure) => std::panic::panic_any(failure),
-        Ok(_) => panic!("record and integer are different types"),
-    };
-    let CompileRefusal::Check { refusals } = refusal else {
+    let refusal = compiled.expect_err("record and integer are different types");
+    let CompileRefusal::Check { refusals } = *refusal else {
         panic!("{refusal:?}")
     };
     assert_eq!(refusals.len(), 1);
@@ -309,12 +304,10 @@ fn tuple_union_and_collection_kinds_are_whole_values() {
             if [VALUE, MODEL, TEMPORAL].contains(&layer) {
                 compiled.unwrap_or_else(|refusal| panic!("{ty} under {layer}: {refusal:?}"));
             } else {
-                let refusal = match compiled {
-                    Err(crate::composition_fixture::ComposeFailure::Compile(refusal)) => *refusal,
-                    Err(failure) => std::panic::panic_any(failure),
-                    Ok(_) => panic!("{layer} admitted whole {ty} equality"),
+                let Err(refusal) = compiled else {
+                    panic!("{layer} admitted whole {ty} equality")
                 };
-                let CompileRefusal::Check { refusals } = refusal else {
+                let CompileRefusal::Check { refusals } = *refusal else {
                     panic!("typed layer refusal")
                 };
                 assert_eq!(refusals.len(), 1);
@@ -351,11 +344,9 @@ fn function_equalities_use_their_selected_layer() {
         if admitted {
             compiled.expect("model closure admits reference equality");
         } else {
-            let CompileRefusal::Check { refusals } = (match compiled {
-                Err(crate::composition_fixture::ComposeFailure::Compile(refusal)) => *refusal,
-                Err(failure) => std::panic::panic_any(failure),
-                Ok(_) => panic!("value layer refuses reference equality"),
-            }) else {
+            let CompileRefusal::Check { refusals } =
+                *compiled.expect_err("value layer refuses reference equality")
+            else {
                 panic!("check-stage refusal")
             };
             assert!(matches!(
@@ -376,11 +367,7 @@ fn an_ineligible_equality_keeps_its_operator_refusal() {
         &[("v", QUERIES)],
         "predicate f using v(a: Population<M::Node>[1], b: Population<M::Node>[1]): Boolean { a = b }",
     );
-    let CompileRefusal::Check { refusals } = (match compiled {
-        Err(crate::composition_fixture::ComposeFailure::Compile(refusal)) => *refusal,
-        Err(failure) => std::panic::panic_any(failure),
-        Ok(_) => panic!("unequal types refuse"),
-    }) else {
+    let CompileRefusal::Check { refusals } = *compiled.expect_err("unequal types refuse") else {
         panic!("check-stage refusal")
     };
     assert_eq!(refusals.len(), 1);
@@ -403,11 +390,7 @@ fn option_presence_and_nested_scalar_equality_remain_core() {
     .expect("presence does not compare the option");
     let (_, compiled) = equality_compile(CORE, "true and (self.optional != self.optional)");
     assert!(matches!(
-        match compiled {
-            Err(crate::composition_fixture::ComposeFailure::Compile(refusal)) => *refusal,
-            Err(failure) => std::panic::panic_any(failure),
-            Ok(_) => panic!("nested option equality refuses"),
-        },
+        *compiled.expect_err("nested option equality refuses"),
         CompileRefusal::Check { .. }
     ));
 }
@@ -420,17 +403,15 @@ fn state_graph_predicates_keep_their_selected_equality_layer() {
             layer,
             "possible P using v over (n: M::Node) { n.pair != n.pair }",
         );
-        let refusal = match compiled {
-            Err(crate::composition_fixture::ComposeFailure::Compile(refusal)) => *refusal,
-            Err(failure) => std::panic::panic_any(failure),
-            Ok(_) => panic!("{layer} admitted record equality in a claim"),
+        let Err(refusal) = compiled else {
+            panic!("{layer} admitted record equality in a claim")
         };
         assert_eq!(refusal.code(), Code::UnsupportedConstruct);
         assert_eq!(refusal.cause(), Some("expression-form"));
         let message = refusal.to_string();
         assert!(message.contains(layer), "{message}");
         assert!(message.contains(VALUE), "{message}");
-        let CompileRefusal::Check { refusals } = refusal else {
+        let CompileRefusal::Check { refusals } = *refusal else {
             panic!("a check refusal")
         };
         let Some(region) = refusals.first_region() else {
