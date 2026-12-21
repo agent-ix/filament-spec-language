@@ -1571,7 +1571,7 @@ mod tests {
             let TerminalValue::ProofView(view) = capped.value() else {
                 panic!("the certification ceiling must retain the original proof view");
             };
-            assert!(std::ptr::eq(view.original_value(), source.as_ref()));
+            assert!(std::ptr::eq(view.original_value(), source.as_ref().as_ref()));
             assert!(std::ptr::eq(
                 view.basis(),
                 source.proof_view().expect("the original is a proof").0,
@@ -1729,10 +1729,17 @@ mod clock_reference_tests {
     #[trace("FR-230-AC-71", "TC-3084")]
     #[test]
     fn a_clock_reference_consumes_no_value_bits() {
-        let types = TypeEnvironment::new([], []).expect("an empty environment admits");
         let root = crate::test_context::TestRoot::new();
         let exec = root.exec();
-        let consumes = types_consume_value_bits(vec![ValueType::ClockReference], &types, &exec);
+        let types = TypeEnvironment::bounded(
+            [],
+            [],
+            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+            exec.bounds(),
+            exec.builder(),
+        )
+        .expect("an empty environment admits");
+        let consumes = types_consume_value_bits(vec![&ValueType::ClockReference], &types, &exec);
         assert!(matches!(consumes, Ok(false)));
     }
 }
