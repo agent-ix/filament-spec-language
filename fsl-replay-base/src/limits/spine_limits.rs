@@ -342,13 +342,6 @@ impl fsl_foundation::SettingLimits for PackageEmissionLimits {
     }
 }
 
-/// The value limits a call runs under when a request names none: the
-/// published `value.*` defaults of FR-255.
-#[must_use]
-pub fn default_accounting() -> ValueLimits {
-    fsl_foundation::default_value_limits()
-}
-
 /// The S1 limit a request names that is above this executor's reader
 /// limit (ADR-013 O-26: "a limit above the reader limit").
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

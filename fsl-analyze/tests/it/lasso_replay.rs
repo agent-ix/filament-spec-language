@@ -52,11 +52,32 @@ fn below_two(value: i64) -> Option<bool> {
     Some(value < 2)
 }
 
+fn copy_origin(
+    origin: &filament_exact::Origin,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> filament_exact::Origin {
+    let role = filament_exact::Role::construct(origin.role().as_str().to_owned(), bounds, storage)
+        .expect("fixture claim role copies within bounds");
+    filament_exact::Origin::construct(role, origin.ordinal(), bounds, storage)
+        .expect("fixture claim origin copies within bounds")
+}
+
 /// The identities of the fixture's one clause, as an envelope carries them.
 pub(crate) fn clause_identity(fixture: &Fixture) -> (NodeKey, OccurrenceKey) {
     let node = &fixture.package.checked().temporal_clauses()[0];
-    let id = node.identity().clone();
-    (id.clone(), OccurrenceKey::new(id, node.claim().clone()))
+    let context = FixtureContext::new();
+    let id = node
+        .identity()
+        .checked_copy(context.bounds(), context.storage())
+        .expect("fixture clause identity copies within bounds");
+    let occurrence = OccurrenceKey::new(
+        node.identity()
+            .checked_copy(context.bounds(), context.storage())
+            .expect("fixture occurrence identity copies within bounds"),
+        copy_origin(node.claim(), context.bounds(), context.storage()),
+    );
+    (id, occurrence)
 }
 
 pub(crate) fn subject_of(fixture: &Fixture) -> ModelTraceSubject {
@@ -605,6 +626,7 @@ fn a_counterexample_names_its_clause_by_node_and_occurrence() {
     let fixture = counter(document_with_ranged_parameter(), "", FORMULA);
     let payload = found(&fixture, is_three);
     let (node, occurrence) = clause_identity(&fixture);
+    let context = FixtureContext::new();
     let replay_at = |node, occurrence| {
         crate::model_intake_support::replay_model_trace_with_temporal_selections(
             request(
@@ -622,19 +644,43 @@ fn a_counterexample_names_its_clause_by_node_and_occurrence() {
             &filament_exact::Cancel::new(),
         )
     };
-    assert!(replay_at(node.clone(), occurrence.clone()).is_ok());
+    let original_node = node
+        .checked_copy(context.bounds(), context.storage())
+        .expect("fixture clause identity copies within bounds");
+    let original_occurrence = OccurrenceKey::new(
+        occurrence
+            .node()
+            .checked_copy(context.bounds(), context.storage())
+            .expect("fixture occurrence identity copies within bounds"),
+        copy_origin(occurrence.origin(), context.bounds(), context.storage()),
+    );
+    assert!(replay_at(original_node, original_occurrence).is_ok());
 
     let other = crate::fixture_ids::node_key([7]);
-    let other_key = OccurrenceKey::new(other.clone(), occurrence.origin().clone());
-    let (cause, code, tag) = refusal(replay_at(other.clone(), other_key));
+    let other_key = OccurrenceKey::new(
+        other
+            .checked_copy(context.bounds(), context.storage())
+            .expect("fixture foreign identity copies within bounds"),
+        copy_origin(occurrence.origin(), context.bounds(), context.storage()),
+    );
+    let replay_other = other
+        .checked_copy(context.bounds(), context.storage())
+        .expect("fixture foreign identity copies within bounds");
+    let expected_other = other
+        .checked_copy(context.bounds(), context.storage())
+        .expect("fixture foreign identity copies within bounds");
+    let (cause, code, tag) = refusal(replay_at(replay_other, other_key));
     assert_eq!(
         cause,
-        ModelTraceRefusal::UnknownTemporalClause { clause_node: other }
+        ModelTraceRefusal::UnknownTemporalClause {
+            clause_node: expected_other,
+        }
     );
     assert_eq!((code, tag), (Code::StaleDependency, "content-mismatch"));
 
     let moved = OccurrenceKey::new(
-        node.clone(),
+        node.checked_copy(context.bounds(), context.storage())
+            .expect("fixture clause identity copies within bounds"),
         fsl_replay_base::test_support::fixture_origin("claim", 9),
     );
     let (cause, ..) = refusal(replay_at(node, moved));

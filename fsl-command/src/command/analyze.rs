@@ -553,7 +553,10 @@ fn native_join_cause(failure: fsl_package_base::NativeJoinFailure) -> RunCause {
     }
     let setting = failure
         .setting()
-        .map_or_else(|| "i2.work_units".to_owned(), |setting| setting.to_string());
+        .map_or_else(
+            || fsl_foundation::Setting::I2NativeJoinStorage.name().to_owned(),
+            |setting| setting.to_string(),
+        );
     let detail = failure
         .limit()
         .map(ToString::to_string)

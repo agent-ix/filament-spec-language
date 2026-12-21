@@ -20,6 +20,30 @@ use crate::derived_request_support::derived_items;
 use crate::timed_world::{document, world, World, PACKAGE};
 use crate::zone_search::{rpc_claim, INFINITE, TIMED};
 
+fn bounded_occurrence(
+    node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> filament_semantic_value::provenance::OccurrenceKey {
+    filament_semantic_value::provenance::OccurrenceKey::new(
+        node.identity()
+            .checked_copy(bounds, storage)
+            .expect("fixture clause identity copies within bounds"),
+        filament_exact::Origin::construct(
+            filament_exact::Role::construct(
+                node.claim().role().as_str().to_owned(),
+                bounds,
+                storage,
+            )
+            .expect("fixture claim role copies within bounds"),
+            node.claim().ordinal(),
+            bounds,
+            storage,
+        )
+        .expect("fixture claim origin copies within bounds"),
+    )
+}
+
 /// How `world`'s one temporal clause and the items derived from it route.
 struct Routes {
     /// The clause item's candidates.
@@ -180,6 +204,7 @@ fn analyzed(
         &filament_exact::Cancel::new(),
     );
     let exec = root.exec();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
     let timed = TimedSystem::new(&system, "M", &exec).expect("a timed subject");
     let node = &world.package.checked().temporal_clauses()[0];
     let letters = system.clause_letters(node, &exec).expect("letters");
@@ -196,7 +221,11 @@ fn analyzed(
             },
             obligation: ItemObligation {
                 subject: serde_json::Value::String("c".to_owned()),
-                kind: ObligationKind::Authored(node_occurrence(node)),
+                kind: ObligationKind::Authored(bounded_occurrence(
+                    node,
+                    fixture.bounds(),
+                    fixture.storage(),
+                )),
                 reductions: ObligationReductions::default(),
             },
             limits: ZoneCheckLimits::default(),
@@ -210,15 +239,17 @@ fn analyzed(
             model: "M",
             max_clocks: DEFAULT_MAX_CLOCKS,
             item: CertifiedItem::Clause {
-                claim: fsl_replay::node_occurrence(node),
+                claim: bounded_occurrence(node, fixture.bounds(), fixture.storage()),
             },
         },
         certificate_limits: CertificateCheckLimits::default(),
         replay: Ok(crate::model_settle_support::source_trace_data(
             &world.package,
             &world.extra.unit,
-            node.identity().clone(),
-            node_occurrence(node),
+            node.identity()
+                .checked_copy(fixture.bounds(), fixture.storage())
+                .expect("fixture clause identity copies within bounds"),
+            bounded_occurrence(node, fixture.bounds(), fixture.storage()),
             &[],
         )),
         value: crate::timed_world::VALUE_LIMITS,
@@ -419,9 +450,11 @@ fn an_undefined_timed_evaluation_settles_refuted_through_analyze() {
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let mut record = analyzed(&world, &mut output_admission);
     let node = &world.package.checked().temporal_clauses()[0];
-    record.claim = Some(filament_semantic_value::provenance::OccurrenceKey::new(
-        node.identity().clone(),
-        node.claim().clone(),
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    record.claim = Some(bounded_occurrence(
+        node,
+        fixture.bounds(),
+        fixture.storage(),
     ));
     let terminal = record.terminal().expect("a terminal record");
     assert!(matches!(terminal.value(), TerminalValue::Refuted));
