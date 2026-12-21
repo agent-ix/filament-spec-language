@@ -1225,6 +1225,9 @@ mod tests {
     use ix_trace_rs::trace;
 
     fn guard_family_refusal(target: Target) {
+        let bounds = fsl_replay_spine::route::test_bounds();
+        let exec =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         let directory = fsl_package::test_support::fspec_directory().unwrap();
         let mut wire: Value = serde_json::from_slice(
             &std::fs::read(
@@ -1276,11 +1279,12 @@ mod tests {
             "ix://acme/orders/Gadget"
         );
         let mapped_for = |package: &CheckedPackageV2, name: &str| {
-            let clauses = package_clauses(package).unwrap();
+            let clauses = package_clauses(package, &exec).unwrap();
             let names = vec![name.to_owned()];
             let selection = MapSelection::new(target, &names, &[], false);
             map_package(
                 package,
+                &exec,
                 "guard-families",
                 &clauses,
                 std::slice::from_ref(&document),
@@ -1331,11 +1335,15 @@ mod tests {
             include_bytes!("../../tests/fixtures/guard-families-legacy.canonical.json"),
         )
         .unwrap();
-        assert!(fsl_package::TimedModelNodes::from_admitted(&legacy)
-            .unwrap()
-            .iter()
-            .flat_map(|model| &model.guards)
-            .all(|guard| guard.parts.iter().all(|part| part.families.is_empty())));
+        assert!(fsl_package::TimedModelNodes::from_admitted(
+            &legacy,
+            exec.bounds(),
+            exec.builder()
+        )
+        .unwrap()
+        .iter()
+        .flat_map(|model| &model.guards)
+        .all(|guard| guard.parts.iter().all(|part| part.families.is_empty())));
         assert!(legacy
             .resolved_graph()
             .nodes
@@ -1343,7 +1351,7 @@ mod tests {
             .any(|node| node.node_id == nodes[97].node_id));
         let with_family = mapped_for(&admitted, "UnrelatedSubject");
         let without_family = mapped_for(&legacy, "UnrelatedSubject");
-        assert_same_family_mapping(&with_family, &without_family, &admitted, &legacy);
+        assert_same_family_mapping(&with_family, &without_family, &admitted, &legacy, &exec);
     }
 
     fn assert_same_family_mapping(
@@ -1351,6 +1359,7 @@ mod tests {
         right: &Mapped,
         left_package: &CheckedPackageV2,
         right_package: &CheckedPackageV2,
+        exec: &EvalContext<'_>,
     ) {
         let (
             Mapped::Assembled {
@@ -1395,8 +1404,8 @@ mod tests {
             )
         );
         assert_eq!(
-            gadget_clause_key(left_package, &lu.node),
-            gadget_clause_key(right_package, &ru.node),
+            gadget_clause_key(left_package, &lu.node, exec),
+            gadget_clause_key(right_package, &ru.node, exec),
             "the exact native node fields resolve to the same structural clause key"
         );
         assert_eq!(lu.obligation, "UnrelatedSubject");
@@ -1404,13 +1413,17 @@ mod tests {
         assert!(lu.detail.contains("outside the supported infinite-trace"));
     }
 
-    fn gadget_clause_key(package: &CheckedPackageV2, native_node: &str) -> NodeKey {
-        let graph = Graph::new(package).unwrap();
+    fn gadget_clause_key(
+        package: &CheckedPackageV2,
+        native_node: &str,
+        exec: &EvalContext<'_>,
+    ) -> NodeKey {
+        let graph = Graph::new(package, exec).unwrap();
         let id: Value = serde_json::from_str(native_node).unwrap();
         let position = graph
             .position_of(&id)
             .expect("the reported native node exists unchanged");
-        let clauses = package_clauses(package).unwrap();
+        let clauses = package_clauses(package, exec).unwrap();
         let clause = clauses
             .iter()
             .find(|clause| clause.name == "UnrelatedSubject")
