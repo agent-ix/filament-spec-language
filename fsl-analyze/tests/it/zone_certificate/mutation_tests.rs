@@ -4,7 +4,7 @@
 //! reader does not read the `state_graph` member.
 
 use filament_checked::model::state_graph::{StateGraphForm, StateGraphFormView};
-use filament_exact::{Cancel, ValueType};
+use filament_exact::ValueType;
 use fsl_certificate_mutation::{
     check_typed_with_adapter, AllowedMutation, MutationCheckVerdict, MutationId, MutationKind,
 };
@@ -17,6 +17,7 @@ use fsl_replay::{
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 
 use fsl_replay::ZoneCertificateWire as _;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -25,10 +26,9 @@ const CLAIMS: &str = "possible ReplyPossible using v over (c: M::Call) { c.phase
     always possible BackToIdle using v over (c: M::Call) { c.phase = 0 }\n\
     unique path OneReply using v over (c: M::Call) from (c.phase = 0) to (c.phase = 2);\n";
 
-#[derive(Clone)]
 struct AdapterCertificate {
-    certificate: ZoneCertificate<ItemObligation<()>>,
-    malformed: bool,
+    certificate: Option<ZoneCertificate<ItemObligation<()>>>,
+    document: Value,
 }
 
 fn body(reset: bool) -> String {
@@ -123,7 +123,9 @@ fn check_fixture(claim_name: &str, route: &str, run: Run) {
     );
     let world = crate::timed_world::world(&document, TIMED, &body(claim_name == "BackToIdle"));
     let system = world.system();
-    let timed = TimedSystem::with_max_clocks(&system, "M", DEFAULT_MAX_CLOCKS)
+    let root = crate::route::TestRoot::new();
+    let mut ctx = root.exec();
+    let timed = TimedSystem::with_max_clocks(&system, "M", DEFAULT_MAX_CLOCKS, &ctx)
         .expect("the fixture admits the timed model");
     let claim = world
         .package
@@ -137,19 +139,25 @@ fn check_fixture(claim_name: &str, route: &str, run: Run) {
         .expect("authored state-graph occurrence")
         .clone();
     let parameter = claim.over().expect("the claim binds its call object");
+    let declared = || super::false_claim_tests::fixture_declared_type(parameter.object());
     let instance = system
-        .instances(&ValueType::Reference(parameter.object().clone()))
+        .instances(
+            &ValueType::Reference(declared()),
+            fixture_bounds(),
+            fixture_storage(),
+        )
         .expect("the fixture's call instance")
         .into_iter()
         .next()
         .expect("one call instance");
     let over = system
-        .written_reference(parameter.object().clone(), &instance)
+        .written_reference(declared(), &instance, fixture_bounds(), fixture_storage())
+        .expect("the call reference fits")
         .expect("the written call reference");
     let graph = fsl_engine_zone::zone_check::explore_timed_state_graph(
         &timed,
         fsl_engine_zone::zone_check::ZoneCheckLimits::default(),
-        &Cancel::new(),
+        &mut ctx,
     )
     .expect("the timed state graph is explored");
     let decision = fsl_engine_zone::zone_check::decide_timed_state_graph(
@@ -158,7 +166,7 @@ fn check_fixture(claim_name: &str, route: &str, run: Run) {
         claim,
         Some(&over),
         fsl_engine_zone::zone_check::ZoneCheckLimits::default(),
-        &Cancel::new(),
+        &mut ctx,
     )
     .expect("the timed state graph claim is decided");
     let fsl_engine_zone::zone_check::TimedStateGraphDecision::Holds { ef_nodes, .. } = decision
@@ -181,17 +189,14 @@ fn check_fixture(claim_name: &str, route: &str, run: Run) {
         obligation.clone(),
         form,
         &ef_nodes,
+        &ctx,
     )
     .expect("the typed zone certificate is built");
-    let certificate = fsl_replay::read_stored_certificate(&certificate).expect("a matrix");
+    let mut certificate =
+        fsl_replay::read_stored_certificate(&certificate, &ctx).expect("a matrix");
     let identity = fsl_replay::certificate_identity_wire(&occurrence, "M")
         .expect("the certificate identity is encoded");
-    let fixture = AdapterCertificate {
-        certificate,
-        malformed: false,
-    };
-    let mut allowed = fixture
-        .certificate
+    let mut allowed = certificate
         .edges
         .iter()
         .enumerate()
@@ -211,21 +216,22 @@ fn check_fixture(claim_name: &str, route: &str, run: Run) {
         reason: "This fixture duplicates its last reachable node row at the same index; existing numeric edges still point to an identical node, and the shifted extra copy is unreferenced, so reachability and unique transition-word counts are unchanged.".into(),
     });
 
-    let to_document = |adapter: &AdapterCertificate| {
-        let mut base = adapter.certificate.clone();
-        let state_graph = base.state_graph.take();
-        let mut document = base.to_wire_with_source(identity.clone(), &timed).ok()?;
-        if let Some(part) = state_graph {
-            document.as_object_mut()?.insert(
-                "state_graph".into(),
-                json!({
-                    "form": part.form.as_str(),
-                    "ef_nodes": part.ef_nodes,
-                }),
-            );
-        }
-        Some(document)
+    let state_graph = certificate.state_graph.take();
+    let mut document = certificate
+        .to_wire_with_source(identity.clone(), &timed, &ctx)
+        .expect("the zone certificate fields write");
+    if let Some(part) = state_graph.as_ref() {
+        document.as_object_mut().expect("an object").insert(
+            "state_graph".into(),
+            json!({"form": part.form.as_str(), "ef_nodes": part.ef_nodes}),
+        );
+    }
+    certificate.state_graph = state_graph;
+    let fixture = AdapterCertificate {
+        certificate: Some(certificate),
+        document,
     };
+    let to_document = |adapter: &AdapterCertificate| Some(adapter.document.clone());
     let from_document = |document: &Value| {
         let decoded = (|| {
             let mut base = document.clone();
@@ -233,23 +239,22 @@ fn check_fixture(claim_name: &str, route: &str, run: Run) {
                 Some(value) => Some(read_state_graph(value)?),
                 None => None,
             };
-            let (mut certificate, found_identity) =
-                ZoneCertificate::from_wire_with_source(&base, obligation.clone(), &timed).ok()?;
+            let (mut certificate, found_identity) = ZoneCertificate::from_wire_with_source(
+                &base,
+                obligation.clone(),
+                &timed,
+                &crate::route::TestRoot::new().exec(),
+            )
+            .ok()?;
             if found_identity != identity {
                 return None;
             }
             certificate.state_graph = state_graph;
             Some(certificate)
         })();
-        Some(match decoded {
-            Some(certificate) => AdapterCertificate {
-                certificate,
-                malformed: false,
-            },
-            None => AdapterCertificate {
-                certificate: fixture.certificate.clone(),
-                malformed: true,
-            },
+        Some(AdapterCertificate {
+            certificate: decoded,
+            document: document.clone(),
         })
     };
     let verdict_of_with_provision = |certificate: &ZoneCertificate<ItemObligation<()>>,
@@ -270,7 +275,7 @@ fn check_fixture(claim_name: &str, route: &str, run: Run) {
             &obligation,
             certificate,
             CertificateCheckLimits::default(),
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
     };
     let verdict_of = |certificate: &ZoneCertificate<ItemObligation<()>>| {
@@ -283,10 +288,10 @@ fn check_fixture(claim_name: &str, route: &str, run: Run) {
         )
     };
     let check = |mutated: &AdapterCertificate| {
-        if mutated.malformed {
+        let Some(certificate) = &mutated.certificate else {
             return MutationCheckVerdict::Rejected;
-        }
-        match verdict_of(&mutated.certificate) {
+        };
+        match verdict_of(certificate) {
             Ok(ZoneCertificateVerdict::Accepted) => MutationCheckVerdict::Accepted,
             _ => MutationCheckVerdict::Rejected,
         }
@@ -313,10 +318,14 @@ fn check_fixture(claim_name: &str, route: &str, run: Run) {
         edges[index]["transition"]["operation"] = Value::String(other);
         let read = from_document(&document).expect("the adapter reads");
         assert!(
-            !read.malformed,
+            read.certificate.is_some(),
             "{claim_name}: the edge naming another operation still decodes"
         );
-        let verdict = verdict_of(&read.certificate);
+        let verdict = verdict_of(
+            read.certificate
+                .as_ref()
+                .expect("the decodable certificate"),
+        );
         assert!(
             matches!(
                 &verdict,
@@ -332,7 +341,7 @@ fn check_fixture(claim_name: &str, route: &str, run: Run) {
             .and_then(|document| from_document(&document))
             .expect("the certificate is written and read back");
         assert!(
-            !read.malformed,
+            read.certificate.is_some(),
             "{claim_name}: the written certificate reads back"
         );
         assert_eq!(
@@ -341,7 +350,7 @@ fn check_fixture(claim_name: &str, route: &str, run: Run) {
             "{claim_name}: the certificate read back from its wire, its operations read as names, is accepted"
         );
         let broken_provision = verdict_of_with_provision(
-            &read.certificate,
+            read.certificate.as_ref().expect("the written certificate"),
             Err(fsl_package::ImportViewRefusal::UnheldDependency {
                 identity: fsl_semantics::library::LibraryName::new("Missing")
                     .expect("valid library name"),

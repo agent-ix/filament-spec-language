@@ -157,7 +157,7 @@ fn digital_safety() {
                 max_automaton_states: u64::MAX,
             },
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .map(|outcome| outcome.outcome);
     assert!(
@@ -216,9 +216,9 @@ fn zone_refutation_settles_refuted_after_replay() {
             },
             CertificateCheckLimits::default(),
             Default::default(),
-            &Cancel::new(),
         ),
         &mut output_admission,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -256,7 +256,7 @@ fn digital_refutation_replays() {
                 max_automaton_states: u64::MAX,
             },
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("checked")
     .outcome;

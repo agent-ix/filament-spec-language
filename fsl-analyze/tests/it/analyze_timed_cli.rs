@@ -1233,12 +1233,19 @@ fn package_timed_preconditions_conjoin_their_clock_guards() {
         fsl_package::V2ReadLimits::fixture(),
     )
     .expect("the same compiled package is admitted");
-    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let fixture = FixtureContext::new();
+    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget()
+        .with_execution(fixture.bounds(), fixture.storage());
     let identities = std::fs::read(ws.path("handoff/identities.json")).expect("identity rows");
     let identities = fsl_package::ReadIdentityRows::read(&identities, &admitted, &mut budget)
         .expect("the original identity rows join");
     let equality = std::fs::read(ws.path("handoff/equality.json")).expect("equality rows");
-    let equality = fsl_package::ReadEqualityRows::read(&equality, &admitted)
+    let equality = fsl_package::ReadEqualityRows::read(
+        &equality,
+        &admitted,
+        fixture.bounds(),
+        fixture.storage(),
+    )
         .expect("the original equality rows join");
     let bare = fsl_package::BarePackage::new(&admitted)
         .with_supply(
@@ -1253,6 +1260,7 @@ fn package_timed_preconditions_conjoin_their_clock_guards() {
         &bare,
         request.packages,
         request.limits.normalization,
+        &mut budget,
     )
     .expect("the timed input is admitted");
     let consumer = retained.input();
@@ -1260,23 +1268,25 @@ fn package_timed_preconditions_conjoin_their_clock_guards() {
         panic!("one retained timed model");
     };
     let model_name = model.model().to_owned();
+    let root = TestRoot::with_cancel(fixture.bounds().cancel());
+    let mut exec = root.exec();
     let system = fsl_eval::simulation::model::ModelSystem::new(
         fsl_eval::simulation::model::ModelSimulationRequest {
             input: consumer,
             ..request
         },
-        &mut crate::route::TestRoot::new().exec(),
+        &mut exec,
     )
     .expect("the same snapshot and population bind to the package");
-    let timed = TimedSystem::new(&system, &model_name, &crate::route::TestRoot::new().exec()).expect("the carried timed model");
+    let timed = TimedSystem::new(&system, &model_name, &exec).expect("the carried timed model");
     let initial = timed
-        .initial(&crate::route::TestRoot::new().exec())
+        .initial(&exec)
         .expect("the original initial state");
     let [initial] = initial.as_slice() else {
         panic!("one original initial state");
     };
     let sends: Vec<_> = timed
-        .guarded_steps(initial.discrete(), &mut crate::route::TestRoot::new().exec())
+        .guarded_steps(initial.discrete(), &mut exec)
         .expect("the admitted guards expand")
         .into_iter()
         .filter(|step| step.operation().contains("ix://test/timed/Call/send"))
@@ -1517,7 +1527,7 @@ fn digital_automaton_states_are_the_maximum_per_binding() {
             max_automaton_states: u64::MAX,
         },
     };
-    let outcome = check_digital(&request, &Cancel::new(), &mut TestRoot::new().exec())
+    let outcome = check_digital(&request, &mut TestRoot::new().exec())
         .expect("digital route accepts");
     let ModelCheckOutcome::Violated { stats, .. } = outcome.outcome else {
         panic!("the false binding refutes: {outcome:?}");
@@ -1673,7 +1683,7 @@ fn digital_idle_tail_undefined_reading_is_a_violation() {
             max_automaton_states: u64::MAX,
         },
     };
-    let outcome = check_digital(&request, &Cancel::new(), &mut TestRoot::new().exec())
+    let outcome = check_digital(&request, &mut TestRoot::new().exec())
         .expect("digital route accepts");
     let ModelCheckOutcome::Violated { counterexample, .. } = outcome.outcome else {
         panic!("the idle-tail read is a violation: {outcome:?}");
@@ -1755,7 +1765,7 @@ fn digital_undefined_position_without_divergence_does_not_hide_a_refutation() {
                 max_automaton_states: u64::MAX,
             },
         };
-        let outcome = check_digital(&request, &Cancel::new(), &mut TestRoot::new().exec())
+        let outcome = check_digital(&request, &mut TestRoot::new().exec())
             .expect("digital route accepts");
         let ModelCheckOutcome::Violated { counterexample, .. } = outcome.outcome else {
             panic!("{keys:?}: the cycle at phase 2 refutes instance a: {outcome:?}");
@@ -2312,7 +2322,7 @@ fn digital_on(
         letters: &letters,
         limits: UNLIMITED,
     };
-    check_digital(&request, &Cancel::new(), &mut TestRoot::new().exec())
+    check_digital(&request, &mut TestRoot::new().exec())
         .expect("digital route accepts")
         .outcome
 }
@@ -2332,7 +2342,7 @@ fn digital_declines_fairness(world: &crate::timed_world::World) {
         letters: &letters,
         limits: UNLIMITED,
     };
-    let found = check_digital(&request, &Cancel::new(), &mut TestRoot::new().exec())
+    let found = check_digital(&request, &mut TestRoot::new().exec())
         .map(|checked| checked.outcome);
     assert!(
         matches!(
@@ -2534,7 +2544,7 @@ fn digital_over(model: &[u8], body: &str, undefine_first_false: bool) -> (ModelC
         letters: &letters,
         limits: UNLIMITED,
     };
-    let outcome = check_digital(&request, &Cancel::new(), &mut TestRoot::new().exec())
+    let outcome = check_digital(&request, &mut TestRoot::new().exec())
         .expect("digital route accepts");
     (outcome.outcome, letters.atoms.get())
 }

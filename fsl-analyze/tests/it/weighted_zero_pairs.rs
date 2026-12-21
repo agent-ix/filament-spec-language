@@ -640,13 +640,15 @@ fn assert_actual_refutation(world: &World, name: &str, expected: i64) {
     };
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut admission = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let analysis_root = crate::route::TestRoot::new();
     let records = analyze_items(
         &Engines::fsl().unwrap(),
         vec![exact_probabilistic_item(
             fsl_foundation::RequestIndex::new(0),
             world.request(name, fsl_replay::ModelCheckLimits::default()),
         )],
-        &Cancel::new(),
+        analysis_root.bounds().cancel(),
+        &analysis_root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut admission,
     )

@@ -14,7 +14,7 @@
 use crate::hyper_projected_support::{aligned, AGREE, IDLE, MID_OPERATION};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::operation::OperationKey;
-use filament_exact::{Cancel, Identifier, Undefined};
+use filament_exact::{Cancel, Undefined};
 use fsl_analyze::model_check::{
     FingerprintBits, FingerprintOptions, FingerprintSeed, ModelCheckRefusal,
 };
@@ -519,7 +519,7 @@ fn marks_on_the_wrong_kind_or_of_the_wrong_length_are_refused_as_malformed() {
     let world = World::busy(Vault::BusyLeaky, &IDLE, &aligned(&[]));
     let projected = refuted(run(&world));
     assert!(projected.marks_match_kind());
-    let mut short = projected.clone();
+    let mut short = refuted(run(&world));
     short.traces[0].marks.clear();
     let mut marked_lockstep = projected;
     marked_lockstep.kind = HyperCounterexampleKind::Lockstep { loop_entry: 0 };
@@ -757,7 +757,7 @@ fn an_align_skip_key_selects_the_operation_of_its_own_declaring_type() {
     let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let key = |declaring: DeclarationKey, operation: &str| OperationKey {
         declaring,
-        operation: Identifier::new(operation).expect("an identifier"),
+        operation: fsl_replay_base::test_support::fixture_identifier(operation),
     };
     let mix = system
         .operation_text_of(&key(hyper_key("Vault"), "mix"))

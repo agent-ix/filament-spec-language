@@ -674,10 +674,12 @@ fn timed_race_replays_the_maximum_and_minimum_free_delay_rows() {
         let record = {
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            let analysis_root = crate::route::TestRoot::new();
             analyze_items(
                 &engines,
                 vec![item],
-                &Cancel::new(),
+                analysis_root.bounds().cancel(),
+                &analysis_root.exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -1411,10 +1413,12 @@ fn timed_detour_refutation_replays_its_free_delay_scheduler() {
     let record = {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &engines,
             vec![item],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1532,10 +1536,12 @@ fn timed_detour_scheduler_tampering_is_refused() {
         {
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            let analysis_root = crate::route::TestRoot::new();
             analyze_items(
                 &engines,
                 vec![item],
-                &Cancel::new(),
+                analysis_root.bounds().cancel(),
+                &analysis_root.exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -1747,10 +1753,12 @@ fn a_witness_row_naming_b_alone_refuses() {
     let admitted = {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &engines,
             vec![item],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1827,10 +1835,12 @@ fn a_witness_row_naming_b_alone_refuses() {
     let refused = {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &engines,
             vec![item],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )

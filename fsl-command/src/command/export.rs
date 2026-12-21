@@ -33,11 +33,11 @@ struct Program {
 
 fn producer_error(
     error: fsl_export::ExportError,
-    exec: &fsl_foundation::exec::Exec<'_>,
+    exec: &fsl_eval::context::EvalContext<'_>,
 ) -> RunCause {
     match error {
         fsl_export::ExportError::Stopped(stop) => {
-            super::stop_cause(stop, |stop| exec.stop_record(stop))
+            super::stop_cause(stop, |stop| exec.portable_stop(stop, None))
         }
         fsl_export::ExportError::Mapper { construct, reason } => {
             RunCause::ExportMapper { construct, reason }
@@ -71,7 +71,7 @@ pub(super) fn run_bytes(
         fsl_replay_base::limits::default_value_limits(),
         cancel,
     );
-    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let document = admitted_document(bytes)?;
     run_document(
         directory, bytes, document, limits, overrides, cancel, deadline, &exec,
@@ -92,7 +92,7 @@ pub(super) fn run_selected_bytes(
         fsl_replay_base::limits::default_value_limits(),
         cancel,
     );
-    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let document = admitted_document(bytes)?;
     // FR-1015: a defect inside a present `export` member keeps its own refusal.
     if selection == ExportSelection::Ordinary
@@ -135,7 +135,7 @@ fn run_document(
     overrides: &RequestOverrides<'_>,
     cancel: &filament_exact::Cancel,
     deadline: &RouteDeadline<'_>,
-    exec: &fsl_foundation::exec::Exec<'_>,
+    exec: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<Option<RunResult>> {
     if document.get("format").and_then(Value::as_str)
         != Some(fsl_foundation::wire_format::WireFormat::RunRequest.as_str())
@@ -228,11 +228,7 @@ fn run_document(
             cancel,
         )?;
         super::poll_cancel(cancel)?;
-        let clauses = fsl_export::package_clauses(
-            &admitted.package,
-            exec.bounds(),
-            exec.storage().budget(),
-        )
+        let clauses = fsl_export::package_clauses(&admitted.package, exec)
         .map_err(|error| producer_error(error, exec))?;
         let models = admitted
             .models
@@ -272,8 +268,7 @@ fn run_document(
                 !request.universes.is_empty(),
             ),
             &request.limits.effective(),
-            exec.bounds(),
-            exec.storage().budget(),
+            exec,
         )
         .map_err(|error| producer_error(error, exec))?;
         return finish(
@@ -531,7 +526,7 @@ fn compile_and_map(
     limits: RunLimits,
     overrides: &RequestOverrides<'_>,
     cancel: &filament_exact::Cancel,
-    exec: &fsl_foundation::exec::Exec<'_>,
+    exec: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<(Mapped, Program, ReplayDerivation)> {
     let counts = FileCounts {
         programs: compile
@@ -658,8 +653,7 @@ fn compile_and_map(
                 &models,
                 &selection,
                 &effective,
-                exec.bounds(),
-                exec.storage().budget(),
+                exec,
             )
             .map_err(|error| producer_error(error, exec))
         },
@@ -698,7 +692,7 @@ fn assemble_for_evidence(
         fsl_replay_base::limits::default_value_limits(),
         cancel,
     );
-    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let compile = request_without_export(
         bytes,
         fsl_foundation::wire_format::WireFormat::CompileRequest,

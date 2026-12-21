@@ -93,7 +93,7 @@ fn replay_denies_a_pre_cancelled_request_before_evaluation() {
             },
         );
         let refusal = replay(fsl_replay::ReplayJob::new(
-            fsl_replay::decode_replay_request(wire.clone(), ReplayLimits::default()),
+            fsl_replay::decode_replay_request(wire.fixture_copy(), ReplayLimits::default()),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             ReplayLimits::default(),
             &cancel,

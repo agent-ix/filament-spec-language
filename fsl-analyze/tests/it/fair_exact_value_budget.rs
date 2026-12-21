@@ -33,6 +33,7 @@ fn settle_with_budget(world: &World, claim: &str, max_rational_bits: u64) -> Ana
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &Engines::fsl().expect("the linked engines are admitted"),
             vec![exact_probabilistic_item(
@@ -40,7 +41,8 @@ fn settle_with_budget(world: &World, claim: &str, max_rational_bits: u64) -> Ana
                 request,
                 crate::route::value_limits(),
             )],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -257,6 +259,7 @@ fn a_partial_fair_product_settles_no_precision_budget() {
             );
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            let analysis_root = crate::route::TestRoot::new();
             analyze_items(
                 &Engines::fsl().expect("the linked engines are admitted"),
                 vec![exact_probabilistic_item(
@@ -264,7 +267,8 @@ fn a_partial_fair_product_settles_no_precision_budget() {
                     request,
                     output_limits.value,
                 )],
-                &Cancel::new(),
+                analysis_root.bounds().cancel(),
+                &analysis_root.exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -353,6 +357,7 @@ fn a_cyclic_fair_product_proves_value_bounds_past_the_rational_budget() {
                 );
                 let mut output_admission =
                     crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+                let analysis_root = crate::route::TestRoot::new();
                 analyze_items(
                     &Engines::fsl().expect("the linked engines are admitted"),
                     vec![exact_probabilistic_item(
@@ -360,7 +365,8 @@ fn a_cyclic_fair_product_proves_value_bounds_past_the_rational_budget() {
                         request,
                         output_limits.value,
                     )],
-                    &Cancel::new(),
+                    analysis_root.bounds().cancel(),
+                    &analysis_root.exec(),
                     fsl_replay::CertificationPolicy::AdmitAny,
                     &mut output_admission,
                 )

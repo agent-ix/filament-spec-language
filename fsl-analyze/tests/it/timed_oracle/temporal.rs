@@ -8,7 +8,7 @@
 use crate::route::TestRoot;
 use std::cell::Cell;
 
-use filament_exact::{Cancel, Undefined};
+use filament_exact::Undefined;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_analyze::model_check::digital::{check_digital, DigitalLimits, DigitalRequest};
 use fsl_eval::context::EvalContext;
@@ -609,7 +609,7 @@ fn row_3485_undefined_at_a_time_lock_routes() {
                 max_automaton_states: u64::MAX,
             },
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the digital route accepts");
     eprintln!("OBSERVED 3485-undefined en-1: {:?}", outcome.outcome);

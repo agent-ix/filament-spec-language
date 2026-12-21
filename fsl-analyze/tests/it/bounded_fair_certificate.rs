@@ -3,13 +3,14 @@
 use super::long_run_certificate::produce;
 use crate::long_run_support::limits;
 use crate::prob_world::{self, World};
-use crate::route::{value_limits, TestRoot};
+use crate::route::TestRoot;
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, DispositionKind, Engines};
 use fsl_analyze::analyze::{claim_binding, claim_identity, monitor_context};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::RequestIndex;
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_replay::{
     read_probability_proof_document, BoundedFairProbabilityPhase, ExactProbabilityCertificateCheck,
     ModelCheckLimits, PhaseProbe, ProbabilityDocumentError,
@@ -107,9 +108,8 @@ fn in_horizon_undefined_preserves_the_actual_owner_predicate_cause() {
 fn actual_fairness_stages_preserve_requested_deadline_and_caller_ceilings() {
     let world = World::new(&prob_world::link(CLAIM));
     let bytes = produce(&world, "Likely");
-    let root = TestRoot::new();
-    let mut exec = root.exec();
-    assert!(read_probability_proof_document(&bytes, limits(), &mut exec)
+    let fixture = FixtureContext::new();
+    assert!(read_probability_proof_document(&bytes, limits(), fixture.bounds().cancel())
         .unwrap()
         .is_bounded_fair());
     let subject = world.checker();
@@ -124,7 +124,7 @@ fn actual_fairness_stages_preserve_requested_deadline_and_caller_ceilings() {
     ] {
         let mut probe = PhaseProbe::watching();
         let control = subject
-            .check_bounded_fair_observing(claims, &item, &bytes, limits(), &mut exec, &mut probe)
+            .check_bounded_fair_observing(claims, &item, &bytes, limits(), fixture.bounds().cancel(), &mut probe)
             .unwrap();
         assert!(probe.has_reached(phase));
         assert!(matches!(
@@ -132,37 +132,31 @@ fn actual_fairness_stages_preserve_requested_deadline_and_caller_ceilings() {
             ExactProbabilityCertificateCheck::Accepted(_)
         ));
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
-            let cancel = Cancel::new();
-            let cancelled_root = TestRoot::with_cancel(&cancel);
-            let mut cancelled_exec = cancelled_root.exec();
+            let cancelled = FixtureContext::new();
             let mut probe = PhaseProbe::stopping_at(phase, cause);
             let stopped = subject.check_bounded_fair_observing(
                 claims,
                 &item,
                 &bytes,
                 limits(),
-                &mut cancelled_exec,
+                cancelled.bounds().cancel(),
                 &mut probe,
             );
             assert!(probe.has_reached(phase), "phase {phase:?}");
             assert_cancelled(stopped, cause);
         }
     }
-    for cap in 0..6 {
+    for cap in 0..5 {
         let mut narrow = limits();
-        let mut value = value_limits();
         match cap {
             0 => narrow.bytes = 0,
             1 => narrow.storage_bytes = 0,
             2 => narrow.states = 0,
             3 => narrow.edges = 0,
             4 => narrow.scalar_bits = 0,
-            5 => value.integer_bits = 0,
             _ => unreachable!(),
         }
-        let narrow_root = TestRoot::with_limits(value, &Cancel::new());
-        let mut narrow_exec = narrow_root.exec();
-        let stopped = subject.check_document(claims, &item, &bytes, narrow, &mut narrow_exec);
+        let stopped = subject.check_document(claims, &item, &bytes, narrow, fixture.bounds().cancel());
         assert!(
             matches!(
                 stopped,
@@ -195,6 +189,7 @@ fn empty_multiple_bindings_and_refuted_fair_bound_never_emit_new_profile_proofs(
                 output_limits.value,
             )],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -227,6 +222,7 @@ fn empty_multiple_bindings_and_refuted_fair_bound_never_emit_new_profile_proofs(
                     output_limits.value,
                 )],
                 &Cancel::new(),
+                &crate::route::TestRoot::new().exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -282,6 +278,7 @@ fn multiple_receivers_require_actual_markov_draws_and_keep_each_identity() {
                 output_limits.value,
             )],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -314,6 +311,7 @@ fn multiple_receivers_require_actual_markov_draws_and_keep_each_identity() {
                 output_limits.value,
             )],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )

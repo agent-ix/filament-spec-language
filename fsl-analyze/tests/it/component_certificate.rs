@@ -13,12 +13,9 @@
 //! `fsl-replay`'s own unit tests, and FR-339-AC-7's protocol vectors, which
 //! QSL-1060 owns over this producer.
 
-use filament_checked::model::temporal::CheckedTemporalClauseNode;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, OnceLock};
-
 use crate::route::TestRoot;
-use filament_exact::{Cancel, CancelCause, ValueLimits};
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
+use filament_exact::{Cancel, CancelCause};
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_eval::model_subject::ModelLetters;
 use fsl_eval::simulation::model::ModelSystem;
@@ -33,6 +30,7 @@ use fsl_replay::{
     TerminalValue,
 };
 use fsl_replay_base::test_support::prelude::*;
+use std::num::NonZeroUsize;
 
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -144,21 +142,19 @@ fn check(
     limits: &ModelCheckLimits,
     cancel: &Cancel,
 ) -> TemporalCertificateCheck {
-    check_under(request, certificate, limits, crate::route::value_limits(), cancel)
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
+    check_under(request, certificate, limits, &fixture)
 }
 
-/// Check `certificate` for `request` under `limits`, the value bounds
-/// `value` and `cancel`.
+/// Check `certificate` for `request` under `limits` and `fixture`'s route.
 fn check_under(
     request: &CertificateRequest<'_>,
     certificate: &ComponentCertificate,
     limits: &ModelCheckLimits,
-    value: ValueLimits,
-    cancel: &Cancel,
+    fixture: &FixtureContext,
 ) -> TemporalCertificateCheck {
-    let root = TestRoot::with_limits(value, cancel);
-    check_components(request, certificate, limits, &mut root.exec())
-        .expect("the request is checked")
+    let mut exec = fsl_replay_spine::route::route_ctx(fixture.bounds(), crate::route::storage());
+    check_components(request, certificate, limits, &mut exec).expect("the request is checked")
 }
 
 /// The claim occurrence of `world`'s first clause.
@@ -551,8 +547,15 @@ fn a_backward_edge_rejection_is_written_in_the_fspec_locus_form() {
             subjects: subjects
                 .iter()
                 .map(|subject| {
-                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect())
-                        .expect("native checked owner")
+                    fsl_replay::checked_subject(
+                        &subject.simulation,
+                        subject
+                            .proof_bounds
+                            .iter()
+                            .map(FixtureCheckedCopy::fixture_copy)
+                            .collect(),
+                    )
+                    .expect("native checked owner")
                 })
                 .collect(),
             claim: (&world.extra.clause)
@@ -799,14 +802,13 @@ fn proof_of(fixture: &Fixture, atoms: Vec<Atom>) -> (ComponentCertificate, RunSt
     held(fixture.run(Some(0), atoms, Default::default()))
 }
 
-/// The checker's request for `fixture`'s only clause under the value bounds `value`.
+/// The checker's request for `fixture`'s only clause under `context`'s route.
 fn unit_check(
     fixture: &Fixture,
     atoms: Vec<Atom>,
     certificate: &ComponentCertificate,
     limits: &ModelCheckLimits,
-    value: ValueLimits,
-    cancel: &Cancel,
+    context: &FixtureContext,
 ) -> TemporalCertificateCheck {
     let (letters, _) = fixture.letters(0, atoms);
     let subject = fixture.subject();
@@ -829,23 +831,7 @@ fn unit_check(
         fixture.checked_package(),
         &[],
     );
-    check_under(&request, certificate, limits, value, cancel)
-}
-
-/// A `Cancel` that cancels itself, `Requested`, at its `polls + 1`th poll.
-fn cancelled_after(polls: u32) -> Cancel {
-    let seen = Arc::new(AtomicU32::new(0));
-    let slot: Arc<OnceLock<Cancel>> = Arc::new(OnceLock::new());
-    let (counted, target) = (Arc::clone(&seen), Arc::clone(&slot));
-    let cancel = Cancel::observing(move || {
-        if counted.fetch_add(1, Ordering::Relaxed) == polls {
-            if let Some(cancel) = target.get() {
-                cancel.cancel(CancelCause::Requested);
-            }
-        }
-    });
-    assert!(slot.set(cancel.clone()).is_ok());
-    cancel
+    check_under(&request, certificate, limits, context)
 }
 
 fn limit(limit: ModelCheckLimit, value: u64) -> TemporalCertificateCheck {
@@ -882,37 +868,35 @@ fn component_work_charges_no_budget_and_the_closure_check_stops_first() {
         shape(&certificate),
         [(3, MISSING), (1, ComponentWitness::Trivial), (1, weak(0))]
     );
-    let unit = |limits: &ModelCheckLimits, value, cancel: &Cancel| {
-        unit_check(&fixture, ring_atoms(), &certificate, limits, value, cancel)
+    let unit = |limits: &ModelCheckLimits, context: &FixtureContext| {
+        unit_check(&fixture, ring_atoms(), &certificate, limits, context)
     };
+    let live = FixtureContext::new();
     let mut exact = ModelCheckLimits::default();
     exact.limits.max_states = 5;
     exact.limits.max_transitions = 9;
     exact.max_automaton_states = 2;
     assert!(matches!(
-        unit(&exact, UNLIMITED, &Cancel::new()),
+        unit(&exact, &live),
         TemporalCertificateCheck::Accepted
     ));
     assert!(matches!(
-        unit(&ModelCheckLimits::default(), UNLIMITED, &Cancel::new()),
+        unit(&ModelCheckLimits::default(), &live),
         TemporalCertificateCheck::Accepted
     ));
     let mut states = exact;
     states.limits.max_states = 4;
-    assert_check(
-        &unit(&states, UNLIMITED, &Cancel::new()),
-        &limit(ModelCheckLimit::MaxStates, 4),
-    );
+    assert_check(&unit(&states, &live), &limit(ModelCheckLimit::MaxStates, 4));
     let mut edges = exact;
     edges.limits.max_transitions = 8;
     assert_check(
-        &unit(&edges, UNLIMITED, &Cancel::new()),
+        &unit(&edges, &live),
         &limit(ModelCheckLimit::MaxTransitions, 8),
     );
     let mut automaton = exact;
     automaton.max_automaton_states = 1;
     assert_check(
-        &unit(&automaton, UNLIMITED, &Cancel::new()),
+        &unit(&automaton, &live),
         &limit(ModelCheckLimit::MaxAutomatonStates, 1),
     );
 
@@ -924,14 +908,8 @@ fn component_work_charges_no_budget_and_the_closure_check_stops_first() {
         components: Vec::new(),
     };
     let alone = |value| {
-        unit_check(
-            &fixture,
-            ring_atoms(),
-            &closure_only,
-            &defaults,
-            value,
-            &Cancel::new(),
-        )
+        let context = FixtureContext::new().with_limits(value);
+        unit_check(&fixture, ring_atoms(), &closure_only, &defaults, &context)
     };
     let stopped = alone(ZERO);
     assert!(
@@ -941,7 +919,8 @@ fn component_work_charges_no_budget_and_the_closure_check_stops_first() {
         ),
         "{stopped:?}"
     );
-    assert_check(&unit(&defaults, ZERO, &Cancel::new()), &stopped);
+    let zero = FixtureContext::new().with_limits(ZERO);
+    assert_check(&unit(&defaults, &zero), &stopped);
     let TemporalCertificateCheck::Rejected(CertificateRejection {
         rule: CertificateRule::NotPartition,
         ..
@@ -950,29 +929,39 @@ fn component_work_charges_no_budget_and_the_closure_check_stops_first() {
         panic!("a closure with no components is not a partition");
     };
 
-    // A cancel at the first poll after the closure check's last: the
-    // closure check of an unpartitioned closure polls no more, and the
-    // checks of the whole certificate poll beyond it.
-    let count = |certificate: &ComponentCertificate| {
-        let polls = Arc::new(AtomicU32::new(0));
-        let counted = Arc::clone(&polls);
-        let counting = Cancel::observing(move || {
-            counted.fetch_add(1, Ordering::Relaxed);
-        });
-        unit_check(
-            &fixture,
-            ring_atoms(),
-            certificate,
-            &defaults,
-            UNLIMITED,
-            &counting,
-        );
-        polls.load(Ordering::Relaxed)
-    };
-    let components_start = count(&closure_only);
-    assert!(count(&certificate) > components_start);
+    // Find the first cancellation poll beyond the closure check. The
+    // unpartitioned closure stops polling after closure validation, while the
+    // complete certificate polls again for its component checks.
+    let mut first_poll_after_closure = NonZeroUsize::MIN;
+    loop {
+        let context = FixtureContext::new()
+            .with_cancel_at_poll(first_poll_after_closure, CancelCause::Requested);
+        match unit_check(&fixture, ring_atoms(), &closure_only, &defaults, &context) {
+            TemporalCertificateCheck::Rejected(CertificateRejection {
+                rule: CertificateRule::NotPartition,
+                ..
+            }) => break,
+            TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled {
+                source: CancelCause::Requested,
+            }) => {
+                first_poll_after_closure = first_poll_after_closure
+                    .checked_add(1)
+                    .expect("the closure poll count fits usize");
+            }
+            result => panic!("unexpected closure-only check result: {result:?}"),
+        }
+    }
+    let expired = FixtureContext::new().with_deadline();
     assert_check(
-        &unit(&defaults, UNLIMITED, &cancelled_after(components_start)),
+        &unit(&defaults, &expired),
+        &TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled {
+            source: CancelCause::Deadline,
+        }),
+    );
+    let nth =
+        FixtureContext::new().with_cancel_at_poll(first_poll_after_closure, CancelCause::Requested);
+    assert_check(
+        &unit(&defaults, &nth),
         &TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled {
             source: CancelCause::Requested,
         }),
@@ -1066,8 +1055,7 @@ fn components_are_listed_by_the_least_vertex_whose_predecessors_are_listed() {
             fork_atoms(),
             &certificate,
             &ModelCheckLimits::default(),
-            UNLIMITED,
-            &Cancel::new()
+            &FixtureContext::new(),
         ),
         TemporalCertificateCheck::Accepted
     ));
@@ -1183,9 +1171,15 @@ impl<'p> Production<'p> {
 }
 
 fn with_production_letters<T>(world: &World, run: impl for<'p> FnOnce(&Production<'p>) -> T) -> T {
-    let system = ModelSystem::new(world.unlimited().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
+    let system = ModelSystem::new(
+        world.unlimited().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the subject admits");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node, &TestRoot::new().exec()).expect("the clause has letters");
+    let letters = system
+        .clause_letters(node, &TestRoot::new().exec())
+        .expect("the clause has letters");
     let claim = fsl_replay::node_occurrence(node);
     run(&Production {
         world,
@@ -1311,7 +1305,11 @@ fn a_guarded_each_activation_has_its_own_acceptance_set_in_the_certificate() {
 
     // Binding `a`'s active state at `(1,0)`: its model state is the
     // successor of the start that updates `a`.
-    let system = ModelSystem::new(world.unlimited().simulation, &mut crate::route::TestRoot::new().exec()).expect("admits");
+    let system = ModelSystem::new(
+        world.unlimited().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("admits");
     let root = TestRoot::new();
     let mut exec = root.exec();
     let start = system

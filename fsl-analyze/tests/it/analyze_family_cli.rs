@@ -1074,7 +1074,7 @@ impl fsl_analyze::provider::ExternalProvider for AnsweringProvider {
             }
             crate::provider_test_support::answers(
                 request,
-                vec![self.0.clone(); request.items().len()],
+                request.items().iter().map(|_| crate::provider_test_support::copy_verdict(&self.0)),
             )
         })
     }
@@ -1213,7 +1213,7 @@ impl fsl_analyze::provider::ExternalProvider for RecordingProvider {
                 .push((wire, request.descriptor().id().to_string()));
             crate::provider_test_support::answers(
                 request,
-                vec![fsl_analyze::provider::ProviderVerdict::Proved; request.items().len()],
+                request.items().iter().map(|_| fsl_analyze::provider::ProviderVerdict::Proved),
             )
         })
     }
@@ -1437,6 +1437,8 @@ fn a_two_model_hyper_counterexample_replays_through_the_engine() {
     };
 
     let cancel = Cancel::new();
+    let root = crate::route::TestRoot::with_cancel(&cancel);
+    let mut exec = root.exec();
     let mut replay = world.replay_request(&cancel);
     replay.instance = vec![
         ("v".to_owned(), "saving".to_owned()),
@@ -1446,7 +1448,7 @@ fn a_two_model_hyper_counterexample_replays_through_the_engine() {
     replay.max_states = u64::try_from(limits.limits.max_states).unwrap_or(u64::MAX);
     replay.identity = limits.identity;
     assert!(matches!(
-        replay_hyper_trace_tuple(&replay, counterexample)
+        replay_hyper_trace_tuple(&replay, counterexample, &mut exec)
             .map(fsl_replay::ModelTraceSettlement::into_observation),
         Ok(fsl_replay::ModelTraceObservation::Reproduced { .. })
     ));
@@ -1459,6 +1461,7 @@ fn a_two_model_hyper_counterexample_replays_through_the_engine() {
         outcome,
         &fsl_replay::HyperSettlementRequest { replay, limits, requested: &[] },
         &mut output_admission,
+        &mut exec,
     )
     .expect("the replayed counterexample settles");
     assert!(matches!(record.value(), TerminalValue::Refuted));

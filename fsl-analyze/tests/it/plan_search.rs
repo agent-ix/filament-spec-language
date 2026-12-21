@@ -21,40 +21,6 @@ use fsl_replay::plan_certificate::{
 use fsl_replay::plan_certificate_transport::CertificateStep;
 use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 
-/// The plan-candidate walk under a route root observing `cancel` (the
-/// evaluator context now carries the cancellation).
-trait VisitPlan {
-    fn visit_plan(
-        &self,
-        state: &fsl_eval::simulation::model::ModelSimState,
-        operations: &[(filament_exact::EffectiveId, String)],
-        cancel: Option<&filament_exact::Cancel>,
-        visitor: &mut dyn for<'event> FnMut(
-            fsl_eval::simulation::model::NativeCandidateEvent<'event>,
-        )
-            -> fsl_eval::simulation::model::NativeCandidateControl,
-    ) -> Result<fsl_eval::simulation::model::NativeCandidateVisit, NativeCandidateError>;
-}
-
-impl VisitPlan for fsl_eval::simulation::model::ModelSystem<'_> {
-    fn visit_plan(
-        &self,
-        state: &fsl_eval::simulation::model::ModelSimState,
-        operations: &[(filament_exact::EffectiveId, String)],
-        cancel: Option<&filament_exact::Cancel>,
-        visitor: &mut dyn for<'event> FnMut(
-            fsl_eval::simulation::model::NativeCandidateEvent<'event>,
-        )
-            -> fsl_eval::simulation::model::NativeCandidateControl,
-    ) -> Result<fsl_eval::simulation::model::NativeCandidateVisit, NativeCandidateError> {
-        let root = match cancel {
-            Some(cancel) => TestRoot::with_cancel(cancel),
-            None => TestRoot::new(),
-        };
-        self.visit_plan_candidates(state, operations, visitor, &mut root.exec())
-    }
-}
-
 struct NativePlanOperations;
 fn native_view(prefix: PlanPrefix<'_, PlanStep>) -> PlanView<'_> {
     PlanView {
@@ -1123,13 +1089,19 @@ fn operations(
         .collect()
 }
 
-/// Whether `record` is the stop of a context cancelled with `cause`.
-fn stopped_by(record: &fsl_foundation::stop_record::StopRecord, cause: CancelCause) -> bool {
-    use fsl_foundation::stop_record::StopCause;
+/// Whether the original kernel stop carries the expected cancellation.
+fn stopped_by(stop: &filament_exact::Stop, cause: CancelCause) -> bool {
+    matches!(stop, filament_exact::Stop::Cancelled { cause: actual } if *actual == cause)
+}
 
+fn cancelled_fixture(cause: CancelCause) -> FixtureContext {
     match cause {
-        CancelCause::Requested => matches!(record.cause, StopCause::Cancelled),
-        _ => matches!(record.cause, StopCause::Deadline),
+        CancelCause::Requested => {
+            let cancel = Cancel::new();
+            cancel.cancel(CancelCause::Requested);
+            FixtureContext::new().with_cancel(cancel)
+        }
+        CancelCause::Deadline => FixtureContext::new().with_deadline(),
     }
 }
 
@@ -2196,11 +2168,11 @@ fn source_plan_policy_selection_stops_before_copying_request() {
         };
         *stop
     };
-    let deadline = Cancel::new();
-    deadline.cancel(CancelCause::Deadline);
-    let root = TestRoot::with_cancel(&deadline);
+    let deadline = FixtureContext::new().with_deadline();
+    let cancel = deadline.bounds().cancel();
+    let root = TestRoot::with_cancel(cancel);
     let mut exec = root.exec();
-    let cause = run(&deadline, &mut exec);
+    let cause = run(cancel, &mut exec);
     assert!(
         matches!(cause, RuleStop::NativePolicy(PolicyStateError::Stopped(ref record))
             if stopped_by(record, CancelCause::Deadline)),
@@ -2626,12 +2598,11 @@ fn finite_reference_and_enum_arguments_follow_typed_product_order() {
     .unwrap();
     let mut rows = Vec::new();
     system
-        .visit_plan(
+        .visit_plan_candidates(
             &system
                 .try_initial(&mut crate::route::TestRoot::new().exec())
                 .expect("the fixture native initial domain constructs")[0],
             &native_order(&system, &["move"]),
-            None,
             &mut |event| {
                 if let Event::Completed {
                     receiver,
@@ -2650,6 +2621,7 @@ fn finite_reference_and_enum_arguments_follow_typed_product_order() {
                 }
                 Control::Continue
             },
+            &mut TestRoot::new().exec(),
         )
         .unwrap();
     assert_eq!(
@@ -2802,18 +2774,18 @@ fn finite_reference_arguments_over_an_empty_population_have_no_invocations() {
     .expect("the complete empty target population admits");
     let mut began = 0;
     system
-        .visit_plan(
+        .visit_plan_candidates(
             &system
                 .try_initial(&mut crate::route::TestRoot::new().exec())
                 .expect("the fixture native initial domain constructs")[0],
             &native_order(&system, &["choose"]),
-            None,
             &mut |event| {
                 if let Event::Begin(_) = event {
                     began += 1;
                 }
                 Control::Continue
             },
+            &mut TestRoot::new().exec(),
         )
         .unwrap();
     assert_eq!(began, 0);
@@ -2871,12 +2843,11 @@ fn finite_reference_arguments_preserve_subtypes_and_canonical_identity_order() {
     .unwrap();
     let mut values = Vec::new();
     system
-        .visit_plan(
+        .visit_plan_candidates(
             &system
                 .try_initial(&mut crate::route::TestRoot::new().exec())
                 .expect("the fixture native initial domain constructs")[0],
             &native_order(&system, &["select"]),
-            None,
             &mut |event| {
                 if let Event::Completed {
                     receiver,
@@ -2891,6 +2862,7 @@ fn finite_reference_arguments_preserve_subtypes_and_canonical_identity_order() {
                 }
                 Control::Continue
             },
+            &mut TestRoot::new().exec(),
         )
         .unwrap();
     assert_eq!(
@@ -2968,18 +2940,17 @@ fn finite_reference_arguments_exclude_objects_deleted_by_an_earlier_step() {
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let mut historical = None;
-    system.visit_plan(&initial,&native_order(&system,&["choose"]),None,&mut |event| {
+    system.visit_plan_candidates(&initial,&native_order(&system,&["choose"]),&mut |event| {
         if let Event::Completed { arguments, .. }=event {
             if matches!(&arguments[0],Value::Reference(reference) if reference.object().as_str()=="n2") { historical=Some(arguments[0].checked_copy(fixture_bounds(), fixture_storage()).unwrap()); }
         }
         Control::Continue
-    }).unwrap();
+    },&mut TestRoot::new().exec()).unwrap();
     let mut removed = None;
     system
-        .visit_plan(
+        .visit_plan_candidates(
             &initial,
             &native_order(&system, &["remove"]),
-            None,
             &mut |event| {
                 if let Event::Completed { state, .. } = event {
                     let servers = &state.state().populations[&world.extra.domain.key("servers")];
@@ -2989,15 +2960,15 @@ fn finite_reference_arguments_exclude_objects_deleted_by_an_earlier_step() {
                 }
                 Control::Continue
             },
+            &mut TestRoot::new().exec(),
         )
         .unwrap();
     let removed = removed.expect("the native delete relation admits removing n2");
     let mut targets = Vec::new();
     system
-        .visit_plan(
+        .visit_plan_candidates(
             &removed,
             &native_order(&system, &["choose"]),
-            None,
             &mut |event| {
                 if let Event::Completed { arguments, .. } = event {
                     let [Value::Reference(reference)] = arguments else {
@@ -3007,6 +2978,7 @@ fn finite_reference_arguments_exclude_objects_deleted_by_an_earlier_step() {
                 }
                 Control::Continue
             },
+            &mut TestRoot::new().exec(),
         )
         .unwrap();
     assert_eq!(targets, ["n1"]);
@@ -3103,12 +3075,11 @@ fn native_invocation_gate_precedes_contract_evaluation() {
     let system = world_system(&world);
     let mut began = 0;
     let visit = system
-        .visit_plan(
+        .visit_plan_candidates(
             &system
                 .try_initial(&mut crate::route::TestRoot::new().exec())
                 .expect("the fixture native initial domain constructs")[0],
             &native_order(&system, &["apply"]),
-            None,
             &mut |event| match event {
                 NativeCandidateEvent::Begin(_) => {
                     began += 1;
@@ -3120,6 +3091,7 @@ fn native_invocation_gate_precedes_contract_evaluation() {
                     panic!("a stopped invocation evaluates no contract or frame")
                 }
             },
+            &mut TestRoot::new().exec(),
         )
         .expect("the caller can stop at the invocation gate");
     assert_eq!(visit, NativeCandidateVisit::Stopped);
@@ -3145,12 +3117,11 @@ fn rejected_native_frame_trials_do_not_become_extra_invocations() {
         let system = world_system(&world);
         let (mut began, mut outcomes) = (0, Vec::new());
         let visit = system
-            .visit_plan(
+            .visit_plan_candidates(
                 &system
                     .try_initial(&mut crate::route::TestRoot::new().exec())
                     .expect("the fixture native initial domain constructs")[0],
                 &native_order(&system, &["apply"]),
-                None,
                 &mut |event| {
                     match event {
                         NativeCandidateEvent::Begin(_) => began += 1,
@@ -3163,6 +3134,7 @@ fn rejected_native_frame_trials_do_not_become_extra_invocations() {
                     }
                     NativeCandidateControl::Continue
                 },
+                &mut TestRoot::new().exec(),
             )
             .expect("finite raw trials complete");
         assert_eq!(visit, NativeCandidateVisit::Complete);
@@ -3190,12 +3162,11 @@ fn native_invocations_follow_operation_receiver_and_typed_argument_order() {
     let mut invocations = Vec::new();
     let operations = system.operations();
     let visit = system
-        .visit_plan(
+        .visit_plan_candidates(
             &system
                 .try_initial(&mut crate::route::TestRoot::new().exec())
                 .expect("the fixture native initial domain constructs")[0],
             &native_order(&system, &["zeta", "alpha"]),
-            None,
             &mut |event| {
                 if let NativeCandidateEvent::Begin(transition) = event {
                     let name = operations
@@ -3217,6 +3188,7 @@ fn native_invocations_follow_operation_receiver_and_typed_argument_order() {
                     panic!("a skipped invocation produces no evaluation event")
                 }
             },
+            &mut TestRoot::new().exec(),
         )
         .expect("the finite invocation product visits without evaluation");
     assert_eq!(visit, NativeCandidateVisit::Complete);
@@ -3267,12 +3239,11 @@ fn native_outcomes_keep_all_results_in_result_then_state_order() {
         let system = world_system(&world);
         let mut outcomes = Vec::new();
         let visit = system
-            .visit_plan(
+            .visit_plan_candidates(
                 &system
                     .try_initial(&mut crate::route::TestRoot::new().exec())
                     .expect("the fixture native initial domain constructs")[0],
                 &native_order(&system, &["choose"]),
-                None,
                 &mut |event| {
                     match event {
                         NativeCandidateEvent::Begin(_) => {}
@@ -3285,6 +3256,7 @@ fn native_outcomes_keep_all_results_in_result_then_state_order() {
                     }
                     NativeCandidateControl::Continue
                 },
+                &mut TestRoot::new().exec(),
             )
             .expect("the finite native relation completes");
         assert_eq!(visit, NativeCandidateVisit::Complete);
@@ -3500,7 +3472,6 @@ fn native_replay_refuses_single_outcome_ordinals_and_wrong_receivers() {
 /// Every other rule remains the production source adapter's implementation.
 struct CancelPotentialAdd<'a, 'c> {
     source: fsl_replay::plan_certificate::CheckedPlanReader<'a>,
-    system: &'a ModelSystem<'a>,
     cancel: &'c Cancel,
     cause: CancelCause,
     reached: bool,
@@ -3618,7 +3589,6 @@ impl<'a> PlanRules for CancelPotentialAdd<'a, '_> {
         exec: &mut EvalContext<'_>,
     ) -> Result<Option<Rational>, RuleStop> {
         self.reached = true;
-        self.system.cancel_plan_with(self.cancel);
         self.cancel.cancel(self.cause);
         self.source.add_objective_values(left, right, exec)
     }
@@ -3733,7 +3703,7 @@ fn plan_expression_owner_fault_keeps_its_native_cause_through_search() {
         fault.invariant(),
         "source-node-belongs-to-selected-synthesis"
     );
-    assert_eq!(cancel.tripped(), None);
+    assert_eq!(cancel.cause(), None);
 }
 
 /// Cancellation must survive the new typed addition and offset paths as
@@ -3812,17 +3782,15 @@ fn lambda_objective_arithmetic_keeps_requested_and_deadline_cancellation() {
         .unwrap();
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         for operation in ["typed-add", "potential-add", "offset", "objective"] {
-            let cancel = Cancel::new();
-            system.cancel_plan_with(&cancel);
-            cancel.cancel(cause);
-            let cancelled = TestRoot::with_cancel(&cancel);
+            let fixture = cancelled_fixture(cause);
+            let cancelled = TestRoot::with_cancel(fixture.bounds().cancel());
             let mut cancelled_exec = cancelled.exec();
             let mut rules = CheckedPlanReader::new(
                 &world.package,
                 synthesis,
                 &system,
                 vec![],
-                &mut cancelled_exec,
+                leaked_exec(),
                 check_work(),
             )
             .unwrap();
@@ -3877,7 +3845,6 @@ fn lambda_objective_arithmetic_keeps_requested_and_deadline_cancellation() {
         .unwrap();
         let mut rules = CancelPotentialAdd {
             source,
-            system: &system,
             cancel: &cancel,
             cause,
             reached: false,
@@ -4230,7 +4197,7 @@ fn native_tick_plan_preparation_keeps_original_period_and_cancellation() {
             .expect("actual declared operations");
         let mut candidates = Vec::new();
         system
-            .visit_plan(&initial, &operations, None, &mut |event| {
+            .visit_plan_candidates(&initial, &operations, &mut |event| {
                 match event {
                     Event::Completed {
                         transition,
@@ -4260,12 +4227,10 @@ fn native_tick_plan_preparation_keeps_original_period_and_cancellation() {
                     Event::Begin(_) | Event::Disabled(_) => {}
                 }
                 Control::Continue
-            })
+            }, &mut TestRoot::new().exec())
             .expect("actual native successor relation");
         assert_eq!(candidates.len(), 2, "right and left are both enabled");
         for (name, step, post) in candidates {
-            let request_cancel = Cancel::new();
-            system.cancel_plan_with(&request_cancel);
             let prefix = PlanView {
                 states: std::slice::from_ref(&initial),
                 steps: &[],
@@ -4300,20 +4265,18 @@ fn native_tick_plan_preparation_keeps_original_period_and_cancellation() {
                 name == "right"
             );
             for cause in [CancelCause::Requested, CancelCause::Deadline] {
-                let cancel = Cancel::new();
-                system.cancel_plan_with(&cancel);
-                let cancelled = TestRoot::with_cancel(&cancel);
+                let fixture = cancelled_fixture(cause);
+                let cancelled = TestRoot::with_cancel(fixture.bounds().cancel());
                 let mut cancelled_exec = cancelled.exec();
                 let mut reader = CheckedPlanReader::new(
                     &world.package,
                     synthesis,
                     &system,
                     vec![],
-                    &mut cancelled_exec,
+                    leaked_exec(),
                     check_work(),
                 )
                 .unwrap();
-                cancel.cancel(cause);
                 assert!(
                     matches!(reader.prepare_step(&prefix, &step, &post, &mut cancelled_exec), Err(RuleStop::Cancelled(actual)) if actual == cause)
                 );
@@ -4422,10 +4385,9 @@ fn step_profile_plan_tails_keep_counting_through_search_replay_and_certification
                     let plan = result.plan.expect("the kept one-step plan is replayed");
                     assert_eq!(plan.steps.len(), 1);
                     let mut has_successor = false;
-                    system.visit_plan(
+                    system.visit_plan_candidates(
                         plan.states.last().unwrap(),
                         &rules.native_operations().expect("native grammar operations"),
-                        None,
                         &mut |event| {
                             match event {
                                 NativeCandidateEvent::Completed { .. } => has_successor = true,
@@ -4436,6 +4398,7 @@ fn step_profile_plan_tails_keep_counting_through_search_replay_and_certification
                             }
                             NativeCandidateControl::Continue
                         },
+                        &mut TestRoot::new().exec(),
                     ).expect("the original native grammar relation is complete");
                     assert_eq!(
                         !has_successor, terminal,
@@ -4670,7 +4633,7 @@ fn imported_operation_contracts_enforce_preconditions_and_exact_poststates() {
                 .to_owned()
         };
         system
-            .visit_plan(&state, &order, None, &mut |event| {
+            .visit_plan_candidates(&state, &order, &mut |event| {
                 match event {
                     Event::Completed {
                         transition, state, ..
@@ -4688,7 +4651,7 @@ fn imported_operation_contracts_enforce_preconditions_and_exact_poststates() {
                     Event::Begin(_) => {}
                 }
                 Control::Continue
-            })
+            }, &mut TestRoot::new().exec())
             .unwrap();
         completed.sort();
         disabled.sort();
@@ -4713,20 +4676,20 @@ fn imported_operation_contracts_enforce_preconditions_and_exact_poststates() {
         .unwrap()
         .remove(0);
     let visited = system
-        .visit_plan(&start, &order, None, &mut |event| {
+        .visit_plan_candidates(&start, &order, &mut |event| {
             assert!(matches!(event, Event::Begin(_)));
             Control::Stop
-        })
+        }, &mut TestRoot::new().exec())
         .unwrap();
     assert_eq!(visited, NativeCandidateVisit::Stopped);
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let cancel = Cancel::new();
         let stopped = system
-            .visit_plan(&start, &order, Some(&cancel), &mut |event| {
+            .visit_plan_candidates(&start, &order, &mut |event| {
                 assert!(matches!(event, Event::Begin(_)));
                 cancel.cancel(cause);
                 Control::Continue
-            })
+            }, &mut TestRoot::with_cancel(&cancel).exec())
             .unwrap_err();
         assert!(
             matches!(stopped, NativeCandidateError::Cancelled(original) if original == cause),
@@ -4775,12 +4738,11 @@ population counters: Counter;
     let operations = system.operations();
     let mut completed = Vec::new();
     system
-        .visit_plan(
+        .visit_plan_candidates(
             &system
                 .try_initial(&mut crate::route::TestRoot::new().exec())
                 .expect("the fixture native initial domain constructs")[0],
             &native_order(&system, &["choose", "stay"]),
-            None,
             &mut |event| {
                 match event {
                     Event::Completed {
@@ -4829,6 +4791,7 @@ population counters: Counter;
                 }
                 Control::Continue
             },
+            &mut TestRoot::new().exec(),
         )
         .unwrap();
     completed.sort();
@@ -5146,7 +5109,6 @@ fn positive_source_policy_cancellation_keeps_the_original_session() {
             else {
                 panic!("safe initial state")
             };
-            system.cancel_plan_with(&cancel);
             cancel.cancel(cause);
             assert!(matches!(
                 rules.policy_advance(0, &bytes, &integer(0), &initial, &mut exec),
@@ -5235,9 +5197,8 @@ fn positive_source_policy_instances_preserve_order_and_cancellation() {
             )
             .unwrap());
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
-            let cancel = Cancel::new();
-            cancel.cancel(cause);
-            let cancelled = TestRoot::with_cancel(&cancel);
+            let fixture = cancelled_fixture(cause);
+            let cancelled = TestRoot::with_cancel(fixture.bounds().cancel());
             let cancelled_exec = cancelled.exec();
             let error = system
                 .instances_with_context(over, &cancelled_exec)
@@ -5606,26 +5567,25 @@ fn a_native_candidate_event_names_the_clause_with_no_value() {
     let order = native_order(&system, &["inc"]);
     let mut next = None;
     system
-        .visit_plan(
+        .visit_plan_candidates(
             &system
                 .try_initial(&mut crate::route::TestRoot::new().exec())
                 .expect("the fixture native initial domain constructs")[0],
             &order,
-            None,
             &mut |event| {
                 if let Event::Completed { state, .. } = event {
                     next = Some(state.clone());
                 }
                 Control::Continue
             },
+            &mut TestRoot::new().exec(),
         )
         .unwrap();
     let mut undefined = Vec::new();
     system
-        .visit_plan(
+        .visit_plan_candidates(
             &next.expect("inc completes at 1"),
             &order,
-            None,
             &mut |event| {
                 if let Event::Undetermined {
                     clause, outcome, ..
@@ -5642,6 +5602,7 @@ fn a_native_candidate_event_names_the_clause_with_no_value() {
                 }
                 Control::Continue
             },
+            &mut TestRoot::new().exec(),
         )
         .unwrap();
     assert_eq!(undefined, [("Gap".to_owned(), true)]);
@@ -5708,14 +5669,14 @@ fn native_plan_invocation_keeps_the_operation_identity_refusal() {
         .expect("admit the constructor's original allowance");
     let mut visits = 0;
     let refusal = system
-        .visit_plan(
+        .visit_plan_candidates(
             &initial,
             &native_order(&system, &[operation.as_str()]),
-            None,
             &mut |_| {
                 visits += 1;
                 NativeCandidateControl::Continue
             },
+            &mut TestRoot::new().exec(),
         )
         .expect_err("the operation text exceeds the selected identity allowance");
     let NativeCandidateError::Identity(PolicyStateError::NativeKey(ModelKeyError::Transition(
@@ -5997,10 +5958,8 @@ fn native_policy_timestamps_keep_distinct_times_and_cancellation() {
     );
     assert_eq!(traces.len(), 2);
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        let cancel = Cancel::new();
-        system.cancel_plan_with(&cancel);
-        cancel.cancel(cause);
-        let cancelled = TestRoot::with_cancel(&cancel);
+        let fixture = cancelled_fixture(cause);
+        let cancelled = TestRoot::with_cancel(fixture.bounds().cancel());
         let result =
             append_policy_stamp(&system, &mut Vec::new(), &integer(1), &mut cancelled.exec());
         assert!(
@@ -6267,10 +6226,10 @@ fn dense_policy_preparation_observes_the_request_cancellation() {
     .unwrap();
     assert!(!reader.has_empty_policy_instance(&mut exec).unwrap());
 
-    system.cancel_plan_with(&cancel);
-    cancel.cancel(CancelCause::Deadline);
+    let deadline = FixtureContext::new().with_deadline();
+    let cancelled = TestRoot::with_cancel(deadline.bounds().cancel());
     assert!(matches!(
-        reader.has_empty_policy_instance(&mut exec),
+        reader.has_empty_policy_instance(&mut cancelled.exec()),
         Err(RuleStop::Cancelled(CancelCause::Deadline))
     ));
 }

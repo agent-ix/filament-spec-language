@@ -139,6 +139,7 @@ fn counterexample(world: &crate::model_world::World) -> Box<fsl_replay::Temporal
         &engines,
         vec![subject.item(RequestIndex::new(0))],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output,
     )

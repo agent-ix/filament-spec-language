@@ -1759,6 +1759,7 @@ fn protocol_counterexample_outcomes_keep_both_projection_decisions() {
             &Engines::fsl().unwrap(),
             vec![projection_item(RequestIndex::new(0), &admitted, request)],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1911,6 +1912,8 @@ fn pre_cancelled_projection_returns_cancelled_before_analysis() {
     request.profile = Some("unsupported-profile".to_owned());
     let cancel = filament_exact::Cancel::new();
     cancel.cancel(CancelCause::Requested);
+    let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new().with_cancel(cancel);
+    let cancel = fixture.bounds().cancel();
 
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
@@ -1920,7 +1923,8 @@ fn pre_cancelled_projection_returns_cancelled_before_analysis() {
     let records = analyze_items(
         &Engines::fsl().expect("the protocol engine registers"),
         vec![projection_item(RequestIndex::new(0), &package, request)],
-        &cancel,
+        cancel,
+        &crate::route::TestRoot::with_cancel(&cancel).exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )

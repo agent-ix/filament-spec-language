@@ -26,6 +26,7 @@ fn check(name: &str, case: &Case, memory: MemoryModelName, expected: (usize, usi
         &subject.memory,
         &subject.over,
         &subject.capacities,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("contracted source advice");
     let (count, shared, instances) = expected;
@@ -67,13 +68,23 @@ fn check(name: &str, case: &Case, memory: MemoryModelName, expected: (usize, usi
         simulation.input = input.input();
         assert!(simulation.source_package().is_none());
         let package_input = input.input();
-        let program = PackageProtocolProgram::new(&package_input, "SB", &selected).unwrap();
-        let model =
-            ModelSystem::new(simulation, &mut crate::route::TestRoot::new().exec()).unwrap();
-        let ValueType::Reference(ty) = &program.over_type else {
+        let root = crate::route::TestRoot::new();
+        let mut ctx = root.exec();
+        let program = PackageProtocolProgram::new(&package_input, "SB", &selected, &ctx).unwrap();
+        let model = ModelSystem::new(simulation, &mut ctx).unwrap();
+        let ValueType::Reference(ty) = program
+            .over_type
+            .checked_copy(ctx.bounds(), ctx.builder())
+            .expect("the fixture type fits")
+        else {
             panic!("reference over")
         };
-        let over = Value::Reference(model.written_reference(ty.clone(), &subject.over).unwrap());
+        let over = Value::Reference(
+            model
+                .written_reference(ty, &subject.over, ctx.bounds(), ctx.builder())
+                .unwrap()
+                .unwrap(),
+        );
         let capacities =
             Capacities::admit_input(&package_input, "SB", &subject.capacities).unwrap();
         let package = classify_package_accesses(
@@ -82,6 +93,7 @@ fn check(name: &str, case: &Case, memory: MemoryModelName, expected: (usize, usi
             &subject.over,
             ClassificationMode::Contracted,
             &capacities,
+            &mut ctx,
         )
         .unwrap();
         assert_eq!(source.shared(), package.shared(), "{name}");
@@ -94,7 +106,7 @@ fn check(name: &str, case: &Case, memory: MemoryModelName, expected: (usize, usi
             assert_eq!(package.attempt(&row.node), Some(row), "{name}");
         }
         let package_warnings =
-            package_load_buffering_shapes(&model, &program, Some(&over), &capacities)
+            package_load_buffering_shapes(&model, &program, Some(&over), &capacities, &mut ctx)
                 .expect("contracted package advice");
         assert_eq!(warnings, package_warnings, "{name}");
     });

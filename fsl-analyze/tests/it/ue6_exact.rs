@@ -34,10 +34,12 @@ fn record(world: &World, name: &str) -> fsl_analyze::analyze::AnalyzeRecord {
     let item = exact_probabilistic_item(RequestIndex::new(0), analysis_request, output_limits.value);
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let analysis_root = crate::route::TestRoot::new();
     analyze_items(
         &engines,
         vec![item],
-        &Cancel::new(),
+        analysis_root.bounds().cancel(),
+        &analysis_root.exec(),
         CertificationPolicy::AdmitAny,
         &mut output_admission,
     )

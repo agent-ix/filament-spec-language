@@ -61,6 +61,7 @@ pub(crate) fn settle(world: &World, claim: &str) -> AnalyzeRecord {
             &engines,
             vec![item],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -162,6 +163,7 @@ fn inspect_refuting_witness(
             &engines,
             vec![item],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -299,6 +301,7 @@ fn settle_tampered(
             &engines,
             vec![item],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )

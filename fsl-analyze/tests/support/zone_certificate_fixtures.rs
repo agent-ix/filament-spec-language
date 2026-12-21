@@ -81,11 +81,12 @@ pub(crate) fn summary(outcome: &Outcome) -> &'static str {
 /// [`claim`] over a timed subject of at most `max_clocks` live clocks.
 pub(crate) fn claim_within(world: &World, max_clocks: std::num::NonZeroU64) -> Outcome {
     let system = world.system();
-    let timed = TimedSystem::with_max_clocks(&system, "M", max_clocks).expect("a timed subject");
-    let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("letters");
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
+    let timed =
+        TimedSystem::with_max_clocks(&system, "M", max_clocks, &exec).expect("a timed subject");
+    let node = &world.package.checked().temporal_clauses()[0];
+    let letters = system.clause_letters(node, &exec).expect("letters");
     fsl_analyze::zone_check::check_timed_model(
         fsl_analyze::zone_check::ZoneCheckRequest {
             subject: &timed,

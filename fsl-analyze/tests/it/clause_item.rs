@@ -8,7 +8,7 @@
 //! the counterexample replays through the production `replay_model_trace`.
 
 use crate::route::TestRoot;
-use filament_exact::{Cancel, Origin, Role};
+use filament_exact::{Cancel, CancelCause, Origin, Role};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::{
@@ -21,7 +21,7 @@ use fsl_replay::{
     CounterexampleKind, IncompleteCause, InconclusiveCause, ModelCheckLimit, ModelTraceObservation,
     ModelTraceValue, TerminalValue,
 };
-use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::FixtureCheckedCopy};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::{FixtureCheckedCopy, FixtureContext}};
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -31,6 +31,17 @@ use crate::model_world::{self, Clause, World, INFINITE};
 fn output_admission() -> fsl_foundation::budget::OutputAdmission {
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     crate::analyze_cli_support::output_admission_for_limits(&limits)
+}
+
+fn cancelled_fixture(cause: CancelCause) -> FixtureContext {
+    match cause {
+        CancelCause::Requested => {
+            let cancel = Cancel::new();
+            cancel.cancel(CancelCause::Requested);
+            FixtureContext::new().with_cancel(cancel)
+        }
+        CancelCause::Deadline => FixtureContext::new().with_deadline(),
+    }
 }
 
 #[test]
@@ -1846,13 +1857,13 @@ fn source_and_package_model_replay_preserve_the_original_cancellation() {
         filament_exact::CancelCause::Requested,
         filament_exact::CancelCause::Deadline,
     ] {
-        let cancel = Cancel::new();
-        cancel.cancel(cause);
+        let fixture = cancelled_fixture(cause);
+        let cancel = fixture.bounds().cancel();
         assert!(
-            matches!(source.replay_with_fixture_output(payload, &cancel),
+            matches!(source.replay_with_fixture_output(payload, cancel),
             Err(fsl_replay::ReplayRefusal::Cancelled(found)) if found == cause)
         );
-        assert_eq!(cancel.tripped(), Some(cause));
+        assert_eq!(cancel.cause(), Some(cause));
     }
     over_package_route(&world, |input, bytes, supply| {
         let package = fsl_analyze::analyze::PackageClauseSubject::new(
@@ -1878,13 +1889,13 @@ fn source_and_package_model_replay_preserve_the_original_cancellation() {
             filament_exact::CancelCause::Requested,
             filament_exact::CancelCause::Deadline,
         ] {
-            let cancel = Cancel::new();
-            cancel.cancel(cause);
+            let fixture = cancelled_fixture(cause);
+            let cancel = fixture.bounds().cancel();
             assert!(
-                matches!(package.replay_with_fixture_output(payload, &cancel),
+                matches!(package.replay_with_fixture_output(payload, cancel),
                 Err(fsl_replay::ReplayRefusal::Cancelled(found)) if found == cause)
             );
-            assert_eq!(cancel.tripped(), Some(cause));
+            assert_eq!(cancel.cause(), Some(cause));
         }
     });
 }
@@ -1922,13 +1933,13 @@ fn pre_cancelled_model_factories_refuse_before_zero_byte_denials() {
         filament_exact::CancelCause::Requested,
         filament_exact::CancelCause::Deadline,
     ] {
-        let cancel = Cancel::new();
-        cancel.cancel(cause);
+        let fixture = cancelled_fixture(cause);
+        let cancel = fixture.bounds().cancel();
         assert!(
-            matches!(source.replay_with_fixture_output(payload, &cancel),
+            matches!(source.replay_with_fixture_output(payload, cancel),
             Err(fsl_replay::ReplayRefusal::Cancelled(found)) if found == cause)
         );
-        assert_eq!(cancel.tripped(), Some(cause));
+        assert_eq!(cancel.cause(), Some(cause));
     }
     over_package_route(&world, |input, bytes, supply| {
         let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
@@ -1958,13 +1969,13 @@ fn pre_cancelled_model_factories_refuse_before_zero_byte_denials() {
             filament_exact::CancelCause::Requested,
             filament_exact::CancelCause::Deadline,
         ] {
-            let cancel = Cancel::new();
-            cancel.cancel(cause);
+            let fixture = cancelled_fixture(cause);
+            let cancel = fixture.bounds().cancel();
             assert!(
-                matches!(package.replay_with_fixture_output(payload, &cancel),
+                matches!(package.replay_with_fixture_output(payload, cancel),
                 Err(fsl_replay::ReplayRefusal::Cancelled(found)) if found == cause)
             );
-            assert_eq!(cancel.tripped(), Some(cause));
+            assert_eq!(cancel.cause(), Some(cause));
         }
     });
 }

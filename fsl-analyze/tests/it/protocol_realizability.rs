@@ -1609,6 +1609,7 @@ fn a_driver_run_settles_each_kind_under_each_label() {
         &Engines::fsl().expect("they register"),
         items,
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut engine_output_admission,
     )
@@ -1817,6 +1818,7 @@ fn a_declined_item_writes_no_protocol_analysis_record() {
             scalar_limits(),
         )],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut engine_output_admission,
     )
@@ -2062,6 +2064,7 @@ fn a_symbolic_capacity_premise_carries_the_bound_value_in_the_key() {
                 scalar_limits(),
             )],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut engine_output_admission,
         )
@@ -2247,6 +2250,7 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
             ),
         ],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut engine_output_admission,
     )
@@ -2548,6 +2552,7 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
             scalar_limits(),
         )],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut engine_output_admission,
     )
@@ -2633,6 +2638,7 @@ fn pre_cancelled_realizability_returns_cancelled_before_analysis() {
     request.strategy_profile = Some("unsupported-profile".to_owned());
     let cancel = filament_exact::Cancel::new();
     cancel.cancel(CancelCause::Requested);
+    let context = FixtureContext::new().with_cancel(cancel);
 
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
 
@@ -2646,7 +2652,8 @@ fn pre_cancelled_realizability_returns_cancelled_before_analysis() {
             request,
             scalar_limits(),
         )],
-        &cancel,
+        context.bounds().cancel(),
+        &fsl_replay_spine::route::route_ctx(context.bounds(), crate::route::storage()),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut engine_output_admission,
     )

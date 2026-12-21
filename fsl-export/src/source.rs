@@ -7,6 +7,7 @@ use crate::{
     PopulationBound, Result,
 };
 use filament_contract_model::CheckedPackageV2;
+use fsl_eval::context::EvalContext;
 use fsl_replay::spine::CheckedUnit;
 use ix_trace_rs::implements;
 use serde_json::Value;
@@ -18,13 +19,12 @@ use serde_json::Value;
 pub fn map_compiled_package(
     checked: &CheckedUnit,
     admitted: &CheckedPackageV2,
+    exec: &EvalContext<'_>,
     source: (&str, &str, &str),
     models: &[Vec<u8>],
     initial: Option<&Value>,
     selection: &MapSelection<'_>,
     limits: &EffectiveLimits,
-    bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
 ) -> Result<Mapped> {
     let (source_text, source_authority, source_identity) = source;
     let graph = checked.package().checker_record();
@@ -79,21 +79,20 @@ pub fn map_compiled_package(
         // Hyperproperty claims come from the admitted package's name rows,
         // as on the package route, so both routes classify them alike.
         .chain(
-            package_clauses(admitted, bounds, storage)?
+            package_clauses(admitted, exec)?
                 .into_iter()
                 .filter(ClauseFact::is_hyperproperty),
         )
         .collect::<Vec<_>>();
     map_package(
         admitted,
+        exec,
         source_identity,
         &clauses,
         models,
         initial,
         selection,
         limits,
-        bounds,
-        storage,
     )
 }
 
@@ -104,6 +103,7 @@ pub fn map_compiled_package(
 pub fn produce_compiled_source_export(
     cancel: filament_exact::Cancel,
     accounting: filament_exact::ValueLimits,
+    exec: &EvalContext<'_>,
     checked: CheckedUnit,
     packages: fsl_semantics::model::intake::ModelPackageInput,
     initial: Option<InitialSnapshot>,
@@ -115,19 +115,16 @@ pub fn produce_compiled_source_export(
     models: &[Vec<u8>],
     selection: &MapSelection<'_>,
     limits: &EffectiveLimits,
-    bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
 ) -> Result<(Mapped, ReplayDerivation)> {
     let mapped = map_compiled_package(
         &checked,
         admitted,
+        exec,
         (source_text, source_authority, &package_identity),
         models,
         initial.as_ref().map(InitialSnapshot::document),
         selection,
         limits,
-        bounds,
-        storage,
     )?;
     let derivation = ReplayDerivation::new(
         cancel,

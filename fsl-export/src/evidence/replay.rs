@@ -171,7 +171,7 @@ pub(crate) fn reproduces(
         return Ok(Err(ReplayMismatch::InitialStateMismatch));
     };
     let path = replay_path(&system, initial_state, &keys, &mut ctx)?;
-    let Some((_, current)) = path else {
+    let Some((steps, current)) = path else {
         return Ok(Err(ReplayMismatch::NotATransition));
     };
     let lasso_entry = keys
@@ -241,28 +241,26 @@ pub(crate) fn reproduces(
         Ok(target) => target,
         Err(_) => return Ok(Err(ReplayMismatch::InternalTarget)),
     };
-    let run_limits = fsl_foundation::default_value_limits();
+    let run_limits = assembled.replay.accounting;
+    let payload = TemporalCounterexample {
+        initial_state,
+        prefix: steps,
+        over_binding: None,
+        fairness: node.clause().fairness().to_vec(),
+        kind: CounterexampleKind::Formula,
+        lasso: lasso_entry.map(|entry| Lasso {
+            entry,
+            terminal_stutter: false,
+            terminal_stutter_delay: None,
+        }),
+        blocked: Vec::new(),
+        refinement: None,
+        final_delay: None,
+        closure_stutters: Vec::new(),
+    };
     for over_binding in candidates {
-        let path = replay_path(&system, initial_state, &keys, &mut ctx)?;
-        let Some((steps, _)) = path else {
-            return Ok(Err(ReplayMismatch::NotATransition));
-        };
-        let payload = TemporalCounterexample {
-            initial_state,
-            prefix: steps,
-            over_binding: Some(over_binding),
-            fairness: node.clause().fairness().to_vec(),
-            kind: CounterexampleKind::Formula,
-            lasso: lasso_entry.map(|entry| Lasso {
-                entry,
-                terminal_stutter: false,
-                terminal_stutter_delay: None,
-            }),
-            blocked: Vec::new(),
-            refinement: None,
-            final_delay: None,
-            closure_stutters: Vec::new(),
-        };
+        let mut payload = payload.copy_within(ctx.bounds(), ctx.builder())?;
+        payload.over_binding = Some(over_binding);
         let packet = WitnessPacket {
             obligation_identity: Some(obligation_identity.clone()),
             occurrence_key: Some(occurrence.clone()),

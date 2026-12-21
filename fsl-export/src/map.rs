@@ -15,6 +15,7 @@ use filament_contract_model::{
     CheckedPackageV2, CheckedTerm, LiteralKind,
 };
 use filament_exact::NodeKey;
+use fsl_eval::context::EvalContext;
 use fsl_package::wire_id::WireGraph;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
@@ -105,12 +106,15 @@ impl PopulationBound {
 #[implements("FSpec-FR-121-AC-1")]
 pub fn package_clauses(
     package: &CheckedPackageV2,
-    bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
+    exec: &EvalContext<'_>,
 ) -> Result<Vec<ClauseFact>> {
     let nodes = &package.resolved_graph().nodes;
-    let wire = WireGraph::new(nodes.iter().map(|node| &node.node_id), bounds, storage)
-        .map_err(wire_error)?;
+    let wire = WireGraph::new(
+        nodes.iter().map(|node| &node.node_id),
+        exec.bounds(),
+        exec.builder(),
+    )
+    .map_err(|error| wire_error(error, "the package's node identities do not rebuild"))?;
     let mut clauses = Vec::new();
     // `None` means the admitted optional carrier was absent. Strict V2
     // admission rejects a claim-bearing node whose required name row is
@@ -121,8 +125,8 @@ pub fn package_clauses(
             .find(|node| node.node_id == row.declaration)
             .ok_or_else(|| internal("a claim name has no package node"))?;
         let key = wire
-            .key(&row.declaration, bounds, storage)
-            .map_err(wire_error)?
+            .key(&row.declaration, exec.bounds(), exec.builder())
+            .map_err(|error| wire_error(error, "a claim name has no structural key"))?
             .clone();
         let kind = package.node_kind(&row.declaration);
         let (obligation, construct) = match kind {
@@ -152,8 +156,8 @@ pub fn package_clauses(
     }
     for row in package.temporal_clause_names().unwrap_or_default() {
         let key = wire
-            .key(&row.declaration, bounds, storage)
-            .map_err(wire_error)?
+            .key(&row.declaration, exec.bounds(), exec.builder())
+            .map_err(|error| wire_error(error, "a temporal claim name has no structural key"))?
             .clone();
         clauses.push(ClauseFact {
             name: row.name.to_string(),
@@ -173,10 +177,10 @@ fn internal(reason: &str) -> ExportError {
     }
 }
 
-fn wire_error(error: fsl_package::wire_id::WireIdError) -> ExportError {
+fn wire_error(error: fsl_package::wire_id::WireIdError, reason: &str) -> ExportError {
     match error {
         fsl_package::wire_id::WireIdError::Stopped(stop) => ExportError::Stopped(stop),
-        _ => internal("the package's node identities do not rebuild"),
+        _ => internal(reason),
     }
 }
 
@@ -399,20 +403,20 @@ pub(super) struct Graph<'a> {
 }
 
 impl<'a> Graph<'a> {
-    pub(super) fn new(
-        package: &'a CheckedPackageV2,
-        bounds: &filament_exact::Bounds,
-        storage: &filament_exact::StorageBudget,
-    ) -> Result<Self> {
+    pub(super) fn new(package: &'a CheckedPackageV2, exec: &EvalContext<'_>) -> Result<Self> {
         let nodes = &package.resolved_graph().nodes;
-        let wire = WireGraph::new(nodes.iter().map(|node| &node.node_id), bounds, storage)
-            .map_err(wire_error)?;
+        let wire = WireGraph::new(
+            nodes.iter().map(|node| &node.node_id),
+            exec.bounds(),
+            exec.builder(),
+        )
+        .map_err(|error| wire_error(error, "the package's node identities do not rebuild"))?;
         let mut by_key = BTreeMap::new();
         let mut by_id = BTreeMap::new();
         for (position, node) in nodes.iter().enumerate() {
             let key = wire
-                .key(&node.node_id, bounds, storage)
-                .map_err(wire_error)?;
+                .key(&node.node_id, exec.bounds(), exec.builder())
+                .map_err(|error| wire_error(error, "a package node has no structural key"))?;
             by_key.insert(key, position);
             let id = serde_json::to_value(&node.node_id)
                 .and_then(|id| serde_json::to_string(&id))
@@ -570,17 +574,16 @@ impl<'a> Graph<'a> {
 #[implements("FSpec-FR-813-AC-24")]
 pub fn map_package(
     package: &CheckedPackageV2,
+    exec: &EvalContext<'_>,
     identity: &str,
     clauses: &[ClauseFact],
     models: &[Vec<u8>],
     initial: Option<&Value>,
     selection: &MapSelection<'_>,
     effective: &EffectiveLimits,
-    bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
 ) -> Result<Mapped> {
-    let graph = Graph::new(package, bounds, storage)?;
-    validate_protocol_bindings(&graph, clauses, initial, selection, bounds, storage)?;
+    let graph = Graph::new(package, exec)?;
+    validate_protocol_bindings(&graph, exec, clauses, initial, selection)?;
     let mut progress = ProjectionProgress {
         limits: effective,
         nodes: 0,
@@ -691,21 +694,14 @@ pub fn map_package(
             .collect::<Vec<_>>();
         match lower::lower(
             &graph,
+            exec,
             models,
             initial,
             selection.target,
             &module,
             &wanted,
             &population_bounds,
-            bounds,
-            storage,
         ) {
-            Err(refusal) if refusal.stop.is_some() => {
-                if let Some(stop) = refusal.stop {
-                    return Err(ExportError::Stopped(stop));
-                }
-                return Err(internal("a bounded lowering stop was lost"));
-            }
             Ok(mut done) => {
                 for (name, _, index) in &lowerable {
                     let conditions = done.conditions.remove(name).unwrap_or_default();
@@ -726,7 +722,8 @@ pub fn map_package(
                 }
                 lowered = Some(done);
             }
-            Err(refusal) => {
+            Err(lower::LowerFailure::Stop(stop)) => return Err(ExportError::Stopped(stop)),
+            Err(lower::LowerFailure::Refusal(refusal)) => {
                 let obligation = match refusal.obligation {
                     Some(obligation) => obligation,
                     None => lowerable
@@ -929,11 +926,10 @@ fn hybrid_mode_skeleton(
 #[ix_trace_rs::string_edge]
 fn validate_protocol_bindings(
     graph: &Graph<'_>,
+    exec: &EvalContext<'_>,
     clauses: &[ClauseFact],
     initial: Option<&Value>,
     selection: &MapSelection<'_>,
-    bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
 ) -> Result<()> {
     let selected: BTreeSet<_> = selection.obligations.iter().map(String::as_str).collect();
     if selection.has_universes {
@@ -963,27 +959,26 @@ fn validate_protocol_bindings(
         // exposes requirements. The admitted activation relation carries the
         // requirement edges independently, so preflight can still validate
         // supplied bindings without replacing the lowerer's typed refusal.
-        let protocols: Vec<CheckedNodeId> =
-            match fsl_package::checked_views::temporal_subject(
-                graph.package,
-                &node.node_id,
-                bounds,
-                storage,
-            ) {
-                Ok(Ok(subject)) => subject
-                    .requirements()
-                    .iter()
-                    .map(|id| (*id).clone())
-                    .collect(),
-                Ok(Err(_)) => graph
-                    .package
-                    .protocol_activation_relation()
-                    .into_iter()
-                    .filter(|row| row.required_temporal == node.node_id)
-                    .map(|row| row.clause)
-                    .collect(),
-                Err(stop) => return Err(ExportError::Stopped(stop)),
-            };
+        let protocols: Vec<CheckedNodeId> = match fsl_package::checked_views::temporal_subject(
+            graph.package,
+            &node.node_id,
+            exec.bounds(),
+            exec.builder(),
+        ) {
+            Err(stop) => return Err(ExportError::Stopped(stop)),
+            Ok(Ok(subject)) => subject
+                .requirements()
+                .iter()
+                .map(|id| (*id).clone())
+                .collect(),
+            Ok(Err(_)) => graph
+                .package
+                .protocol_activation_relation()
+                .into_iter()
+                .filter(|row| row.required_temporal == node.node_id)
+                .map(|row| row.clause)
+                .collect(),
+        };
         for protocol_id in &protocols {
             let Some(protocol_position) = graph.position(protocol_id) else {
                 return Err(internal("a temporal requirement names no package protocol"));

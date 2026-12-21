@@ -131,7 +131,7 @@ impl Fixture {
         atom: fn(i64) -> Option<bool>,
         max_depth: Option<usize>,
         limits: ModelCheckLimits,
-        _value: ValueLimits,
+        value: ValueLimits,
         cancel: &Cancel,
     ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
         let letters = self.letters(atom);
@@ -157,7 +157,7 @@ impl Fixture {
                 smt_run: Default::default(),
                 reductions: Default::default(),
             },
-            cancel,
+            &mut TestRoot::with_limits(value, cancel).exec(),
         )
     }
 
@@ -178,7 +178,7 @@ impl Fixture {
     pub(crate) fn certificate_request<'a>(
         &'a self,
         letters: &'a Letters,
-        _value: ValueLimits,
+        value: ValueLimits,
     ) -> CertificateRequest<'a> {
         CertificateRequest {
             temporal_clock_selections: &self.temporal_clock_selections,
@@ -187,7 +187,8 @@ impl Fixture {
                 &self.documents,
                 self.initial.clone(),
                 &self.keys,
-            ))
+            ), &TestRoot::with_limits(value, &Cancel::new()).exec())
+            .expect("the fixture proof bounds fit")
             .expect("the subject names its package"),
             item: fsl_analyze::model_check::ModelCheckRequest::check_item(
                 &ModelCheckItem::Clause {
@@ -312,11 +313,13 @@ pub(crate) fn violated(outcome: &ModelCheckOutcome) -> &TemporalCounterexample {
 }
 
 pub(crate) fn lasso_of(counterexample: &TemporalCounterexample) -> Lasso {
+    let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new();
     counterexample
         .lasso
         .as_ref()
         .expect("a liveness refutation is a lasso")
-        .clone()
+        .copy_within(fixture.bounds(), fixture.storage())
+        .expect("the fixture lasso copies")
 }
 
 /// Whether the transition is an application of the `Counter` operation

@@ -317,10 +317,10 @@ fn retained_tick_plan_context_drives_native_join_and_type_closure() {
             .project_exact_type(&row.structural_node, &joined, &mut budget)
             .expect("the same-emission source record projects through IR");
         assert_eq!(projection.source_record_view(), Some(row));
-        assert_eq!(
+        assert!(matches!(
             projection.value_type(),
-            &filament_exact::ValueType::Composite(row.record_key.clone())
-        );
+            filament_exact::ValueType::Composite(key) if key == &row.record_key
+        ));
     }
 
     let mut type_budget = budget;

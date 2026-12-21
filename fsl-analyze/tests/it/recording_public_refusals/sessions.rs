@@ -22,7 +22,6 @@ const READ_LIMITS: AnalyzeReadLimits = AnalyzeReadLimits {
 fn caller_limits() -> CommandLimits {
     let mut caller = CommandLimits::analyze();
     for setting in [
-        fsl_foundation::Setting::I2WorkUnits,
         fsl_foundation::Setting::I2NativeJoinStorage,
         fsl_foundation::Setting::I2ReadStorageBytes,
     ] {
@@ -434,12 +433,12 @@ fn source_and_package_postexecution_read_preserves_actual_requested_and_deadline
                 cancel.cancel(cause);
                 let stopped = reader.read_recording_result(&bytes, AnalyzeReadLimits{bytes:1,..READ_LIMITS})
                     .expect_err("actual original cancellation precedes a candidate byte limit");
-                assert!(matches!(&stopped, AnalyzeReadError::NativePrefix(fsl_replay::NativeProtocolPrefixRefusal::Cancelled(actual)) if *actual==cause), "{route}: {stopped:?}");
+                assert!(matches!(&stopped, AnalyzeReadError::NativePrefix(refusal) if refusal.cancellation() == Some(cause)), "{route}: {stopped:?}");
                 let original = std::error::Error::source(&stopped).expect("original typed lower source");
-                assert!(matches!(original.downcast_ref::<fsl_replay::NativeProtocolPrefixRefusal>(), Some(fsl_replay::NativeProtocolPrefixRefusal::Cancelled(actual)) if *actual==cause));
+                assert!(matches!(original.downcast_ref::<fsl_replay::NativeProtocolPrefixRefusal>(), Some(refusal) if refusal.cancellation() == Some(cause)));
                 cancel.cancel(if cause == CancelCause::Requested {CancelCause::Deadline} else {CancelCause::Requested});
                 let again = reader.read_recording_result(&bytes, READ_LIMITS).expect_err("original first cancellation remains authoritative");
-                assert!(matches!(again, AnalyzeReadError::NativePrefix(fsl_replay::NativeProtocolPrefixRefusal::Cancelled(actual)) if actual==cause));
+                assert!(matches!(again, AnalyzeReadError::NativePrefix(refusal) if refusal.cancellation() == Some(cause)));
             }).expect("the original Source/package recording operation exists");
         }
     });

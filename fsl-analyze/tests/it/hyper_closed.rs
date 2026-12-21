@@ -470,8 +470,9 @@ fn an_event_position_run_that_a_limit_or_cancellation_stops_decides_nothing() {
 
         let cancel = Cancel::new();
         cancel.cancel(CancelCause::Requested);
+        let fixture = FixtureContext::new().with_cancel(cancel);
         let outcome = world
-            .run(ModelCheckLimits::default(), &cancel)
+            .run(ModelCheckLimits::default(), fixture.bounds().cancel())
             .expect("the run is not refused");
         let HyperOutcome::Stopped { cause, limit, .. } = outcome else {
             panic!("{declaration}: expected a stop, got {outcome:?}");
@@ -499,7 +500,7 @@ fn an_event_position_single_existential_run_that_a_limit_stops_is_not_trapped() 
             (v.h @ b + 4294967296) * (v.h @ b + 4294967296) = 0) }";
     let world = World::new(Vault::Secure, false, &[(1, 0)], declaration);
     let run = world
-        .run_single_metered(
+        .run_single_bounded(
             ModelCheckLimits::default(),
             None,
             filament_exact::ValueLimits {

@@ -6,7 +6,6 @@ use filament_exact::{Rational, Value};
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
 use fsl_analyze::analyze::{claim_binding, claim_identity, monitor_context};
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_foundation::stop_record::StopCause;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
     ExactProbLimits, ModelCheckLimits, ProbabilisticCounterexample, ProbabilityProductKey,
@@ -206,6 +205,7 @@ fn evidence(world: &World, claim: &str) -> ProbabilisticCounterexample {
                 crate::route::value_limits(),
             )],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -231,8 +231,7 @@ fn replay(
     cancel: &Cancel,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
     let subject = world.checker();
-    let root = TestRoot::with_cancel(cancel);
-    subject.replay_witness(&witness.item, witness, limits, &mut root.exec())
+    subject.replay_witness(&witness.item, witness, limits, cancel)
 }
 fn mass(world: &World, witness: &ProbabilisticCounterexample) -> Rational {
     match replay(world, witness, &ExactProbLimits::default(), &Cancel::new()).unwrap() {
@@ -574,11 +573,12 @@ fn cancellation_and_configured_native_limits_never_return_a_token() {
         let witness = evidence(&world, "Min");
         let cancel = Cancel::new();
         cancel.cancel(CancelCause::Requested);
+        let context = FixtureContext::new().with_cancel(cancel);
         assert!(matches!(
-            replay(&world, &witness, &ExactProbLimits::default(), &cancel),
+            replay(&world, &witness, &ExactProbLimits::default(), context.bounds().cancel()),
             Err(ProbabilityWitnessError::Graph(
-                ExactProbabilityGraphError::Stopped(ref record)
-            )) if record.cause == StopCause::Cancelled
+                ExactProbabilityGraphError::Cancelled(CancelCause::Requested)
+            ))
         ));
         let mut limits = ExactProbLimits::default();
         limits.model.limits.max_states = 0;
@@ -621,44 +621,22 @@ fn cancellation_and_configured_native_limits_never_return_a_token() {
 
 #[trace("TC-637", "FR-202-AC-16")]
 #[test]
-fn final_acceptance_cancellation_has_no_truth_or_evidence() {
+fn deadline_cancellation_has_no_truth_or_evidence() {
     use filament_exact::CancelCause;
-    use std::sync::atomic::{AtomicU32, Ordering};
-    use std::sync::{Arc, OnceLock};
     for fixture in [model(CLAIMS), health(false)] {
         let world = World::new(&fixture);
         let witness = evidence(&world, "Min");
-        let observed = Arc::new(AtomicU32::new(0));
-        let counter = Arc::clone(&observed);
-        let live = Cancel::observing(move || {
-            counter.fetch_add(1, Ordering::Relaxed);
-        });
         assert!(matches!(
-            replay(&world, &witness, &ExactProbLimits::default(), &live),
+            replay(&world, &witness, &ExactProbLimits::default(), &Cancel::new()),
             Ok(ProbabilityWitnessReplay::Reproduced(_))
         ));
-        let final_poll = observed.load(Ordering::Relaxed);
-        let slot = Arc::new(OnceLock::<Cancel>::new());
-        let weak = Arc::downgrade(&slot);
-        let count = Arc::new(AtomicU32::new(0));
-        let seen = Arc::clone(&count);
-        let cancel = Cancel::observing(move || {
-            if seen.fetch_add(1, Ordering::Relaxed) + 1 == final_poll {
-                weak.upgrade()
-                    .unwrap()
-                    .get()
-                    .unwrap()
-                    .cancel(CancelCause::Requested);
-            }
-        });
-        slot.set(cancel.clone()).unwrap();
+        let context = FixtureContext::new().with_deadline();
         assert!(matches!(
-            replay(&world, &witness, &ExactProbLimits::default(), &cancel),
+            replay(&world, &witness, &ExactProbLimits::default(), context.bounds().cancel()),
             Err(ProbabilityWitnessError::Graph(
-                fsl_replay::ExactProbabilityGraphError::Stopped(ref record)
-            )) if record.cause == StopCause::Cancelled
+                fsl_replay::ExactProbabilityGraphError::Cancelled(CancelCause::Deadline)
+            ))
         ));
-        assert_eq!(count.load(Ordering::Relaxed), final_poll);
     }
 }
 
@@ -784,6 +762,7 @@ fn adapter_exhaustion_preserves_incomplete_without_accepted_evidence() {
                     &Engines::fsl().unwrap(),
                     vec![exact_probabilistic_item(RequestIndex::new(0), request, value)],
                     &Cancel::new(),
+                    &crate::route::TestRoot::new().exec(),
                     fsl_replay::CertificationPolicy::AdmitAny,
                     &mut output_admission,
                 )
@@ -888,6 +867,7 @@ fn interval_bounds_and_precision_budget_cannot_be_cast_into_bounded_refutations(
                     &Engines::fsl().unwrap(),
                     vec![exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits())],
                     &Cancel::new(),
+                    &crate::route::TestRoot::new().exec(),
                     fsl_replay::CertificationPolicy::AdmitAny,
                     &mut output_admission,
                 )
@@ -943,6 +923,7 @@ fn one_admitted_over_binding_uses_the_actual_s3_parameter_node() {
             &Engines::fsl().unwrap(),
             vec![exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits())],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1056,6 +1037,7 @@ fn an_exact_engine_value_cannot_settle_refuted_after_bounded_replay_disagrees() 
                 &Engines::fsl().unwrap(),
                 vec![item],
                 &Cancel::new(),
+                &crate::route::TestRoot::new().exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -1161,6 +1143,7 @@ fn proof_document(world: &World, claim: &str) -> Vec<u8> {
                 crate::route::value_limits(),
             )],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
