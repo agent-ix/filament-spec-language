@@ -703,7 +703,14 @@ mod tests {
                 requested_bytes: usize::MAX,
             })
         };
-        let cause = |error| cause_member(PlanStopCause::NativeFailure(Box::new(error)), None, &ctx);
+        let cause = |error| {
+            cause_member(
+                PlanStopCause::NativeFailure(Box::new(error)),
+                None,
+                fixture.bounds(),
+                fixture.storage(),
+            )
+        };
         let returned = cause(PlanSearchError::Expansion(Box::new(
             ExpansionStop::from_stop(allocation()),
         )));
@@ -878,7 +885,8 @@ mod tests {
                 },
             )),
             Some(&mut owner),
-            &ctx,
+            fixture.bounds(),
+            fixture.storage(),
         )
         .unwrap();
         assert_eq!(
@@ -903,7 +911,8 @@ mod tests {
                     .to_owned(),
                 },
                 Some(&mut owner),
-                &ctx,
+                fixture.bounds(),
+                fixture.storage(),
             )
             .unwrap(),
             json!({
@@ -938,7 +947,8 @@ mod tests {
             cause_member(
                 fsl_analyze::plan_search::PlanStopCause::FamilySemanticIncomplete(Box::new(cause)),
                 Some(&mut owner),
-                &ctx,
+                fixture.bounds(),
+                fixture.storage(),
             ),
             Err(fsl_analyze::plan_search::PlanSearchError::Output(
                 fsl_replay::CauseCodecError::IncompleteProjection(

@@ -2263,7 +2263,7 @@ mod tests {
             panic!("expected an integer candidate");
         };
         (0_i64..=9_i64)
-            .find(|value| *candidate == fixture_integer_value(*value))
+            .find(|value| *candidate == fixture_integer_value(i128::from(*value)))
             .expect("a small integer")
     }
 

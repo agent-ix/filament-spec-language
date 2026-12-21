@@ -1509,10 +1509,10 @@ mod tests {
             }
             other => panic!("original clause allocation was relabelled: {other:?}"),
         }
-        let stop = fsl_eval::simulation::ExpansionStop::allocation(17);
+        let stop = || fsl_eval::simulation::ExpansionStop::allocation(17);
         for original in [
-            PlanSearchError::Expansion(Box::new(stop)),
-            PlanSearchError::RuleStopped(Box::new(RuleStop::NativeConstruction(Box::new(stop)))),
+            PlanSearchError::Expansion(Box::new(stop())),
+            PlanSearchError::RuleStopped(Box::new(RuleStop::NativeConstruction(Box::new(stop())))),
         ] {
             assert!(matches!(
                 plan_failure(original),
