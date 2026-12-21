@@ -775,10 +775,14 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
         let denied = bytes_letters.captures(&instance, bytes_state, &mut bytes_exec);
         assert!(denied.is_err(), "capture selection must stop when original native storage is full");
         let failure = bytes_letters.take_use_failure().expect("the native consuming-use refusal survives the letter boundary");
-        let diagnostic = format!("{failure:?}");
         assert!(
-            diagnostic.contains("WorkspaceLimit") && diagnostic.contains(&bound.to_string()),
-            "{diagnostic}"
+            matches!(
+                failure.stop(),
+                Some(filament_exact::Stop::Physical(
+                    filament_exact::PhysicalStop::WorkspaceLimit { bound: stopped_bound, .. }
+                )) if *stopped_bound == bound
+            ),
+            "{failure:?}"
         );
         drop(held);
     }
