@@ -25,7 +25,12 @@ use ix_trace_rs::trace;
 /// infinite-trace profile.
 fn reaches() -> SourceCheckedGraph {
     let document = crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes();
-    let packages = fsl_model_intake::package_input([document]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [document],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     let text = String::from(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -53,14 +58,22 @@ fn reaches() -> SourceCheckedGraph {
         fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the model is admitted");
-    PackageDeclarations::assemble(raw, "fixture".to_string(), unit, models, Vec::new())
-        .expect("the unit assembles")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_eval::value::S6aRewardEvaluator,
-        )
-        .expect("the unit checks")
+    PackageDeclarations::assemble(
+        raw,
+        "fixture".to_string(),
+        unit,
+        models,
+        Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the unit assembles")
+    .check(
+        CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+    )
+    .expect("the unit checks")
 }
 
 fn backend(id: &str, mode: Mode) -> BackendDescriptor {

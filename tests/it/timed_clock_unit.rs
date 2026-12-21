@@ -86,8 +86,12 @@ fn interval_key(text: &str, clock_unit: &str) -> TimedIntervalKey {
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let packages =
-        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("no packages");
+    let packages = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("no packages");
     let models = admit_unit(
         &built.selections().models,
         &packages,
@@ -108,6 +112,8 @@ fn interval_key(text: &str, clock_unit: &str) -> TimedIntervalKey {
         built,
         models,
         Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the unit assembles")
     .with_clock_configurations(&clocks);

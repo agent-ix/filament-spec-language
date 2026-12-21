@@ -42,8 +42,12 @@ fn check(body: &str) -> Result<CheckedPackage, Vec<SemanticCheckRefusal>> {
     .expect("the source parses");
     assert_eq!(parsed.diagnostics(), []);
     let unit = fsl_forms::build_unit(&parsed).expect("the forms build");
-    let inputs: ModelPackageInput =
-        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let inputs: ModelPackageInput = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     let selected = admit_unit(
         &unit.selections().models,
         &inputs,
@@ -58,6 +62,8 @@ fn check(body: &str) -> Result<CheckedPackage, Vec<SemanticCheckRefusal>> {
         unit,
         selected,
         Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the package assembles");
     let _pending = declarations
@@ -665,8 +671,12 @@ fn check_units_named(
             (parsed.source().reference().clone(), unit)
         })
         .collect();
-    let inputs: ModelPackageInput =
-        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let inputs: ModelPackageInput = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     let selections: Vec<_> = units
         .iter()
         .map(|(_, unit)| unit.selections().models.as_slice())

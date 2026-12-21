@@ -98,7 +98,14 @@ pub(super) fn run_bytes(
         return Err(refused("selections", "must not be empty"));
     }
     let bounds = fsl_replay_spine::route::route_bounds(
-        overrides.value_limits_over(fsl_replay_base::limits::default_value_limits()),
+        <filament_exact::ValueLimits as fsl_replay_base::limits::ValueLimitsExt>::with_entries(
+            fsl_replay_base::limits::default_value_limits(),
+            overrides
+                .limits
+                .into_iter()
+                .flatten()
+                .map(|(setting, bound)| (*setting, *bound)),
+        ),
         settle.cancel,
     );
     let route_ctx =
@@ -721,6 +728,7 @@ pub(super) fn run_bytes(
                             execution.backend,
                             settled,
                             Some(call_output.output_admission),
+                            &route_ctx,
                         )
                     },
                 ))),
@@ -933,8 +941,13 @@ fn prepare_value_invariants(
         compilation: fsl_replay::spine::ProgramCompilationRequest {
             source: source.source().identity().clone(),
             path: source.source().path().to_owned(),
-            value_limits: overrides.value_limits_over(
+            value_limits: <filament_exact::ValueLimits as fsl_replay_base::limits::ValueLimitsExt>::with_entries(
                 fsl_replay_base::limits::default_value_limits(),
+                overrides
+                    .limits
+                    .into_iter()
+                    .flatten()
+                    .map(|(setting, bound)| (*setting, *bound)),
             ),
             bytes: source.source().text().as_bytes().to_vec(),
             package_name: super::package_name(source.source().identity()),
@@ -949,8 +962,13 @@ fn prepare_value_invariants(
             snapshot,
             invocation,
             observation_limits: inputs.observation_limits,
-            accounting: overrides.value_limits_over(
+            accounting: <filament_exact::ValueLimits as fsl_replay_base::limits::ValueLimitsExt>::with_entries(
                 fsl_replay_base::limits::default_value_limits(),
+                overrides
+                    .limits
+                    .into_iter()
+                    .flatten()
+                    .map(|(setting, bound)| (*setting, *bound)),
             ),
             cancel: cancel.clone(),
         },

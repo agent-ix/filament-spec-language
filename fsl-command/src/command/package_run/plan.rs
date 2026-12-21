@@ -166,7 +166,9 @@ pub(super) fn execute(
         &mut budget,
     )
     .map_err(|error| {
-        super::super::analyze::package_input_refusal(error, bare.package().name(), &route_ctx)
+        super::super::analyze::package_input_refusal(error, bare.package().name(), |stop| {
+            super::route_stop(&route_ctx, stop)
+        })
     })?
     .with_reference_budget(
         std::sync::Arc::new(std::sync::Mutex::new(budget)),

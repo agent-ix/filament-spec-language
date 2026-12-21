@@ -193,6 +193,7 @@ fn counterexample_json(
         Counterexample::Contract(document) => {
             contract_counterexample_json(document, bounds, storage)
         }
+        Counterexample::ContractWire(value) => Ok(value.clone()),
     }
 }
 
