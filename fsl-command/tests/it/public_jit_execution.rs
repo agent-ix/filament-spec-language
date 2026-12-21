@@ -5,7 +5,7 @@ use crate::negotiation::Fr290;
 use crate::support::canonical_reference::config_version;
 use crate::support::config_version_spine::{spine, Case};
 use filament_eval::{ExecutionBackendChoice as Choice, UnsupportedCause, UntranslatableConstruct};
-use filament_exact::{Cancel, CancelCause, Integer, ValueType};
+use filament_exact::{Cancel, CancelCause, ValueType};
 use fsl_analyze::analyze::Engine;
 use fsl_command::command::{self, ExportSelection, RunError, RunExecution, RunRequest, RunResult};
 use fsl_command::outcome_format::outcome_document_bytes;
@@ -77,8 +77,8 @@ fn check_add(result: &RunResult) -> Vec<u8> {
         arithmetic(),
         vec![(
             filament_checked::node::Arithmetic::Add,
-            Integer::from(1_i64),
-            Integer::from(2_i64)
+            fsl_replay_base::test_support::fixture_integer_value(1),
+            fsl_replay_base::test_support::fixture_integer_value(2)
         )]
     );
     completion(result, "jit", json!({"type":"integer","value":"3"}))
@@ -714,7 +714,12 @@ fn kernel_jit_preserves_undefined_and_refused_evaluations_and_bytes() {
     };
     for (function, arguments) in [
         ("emptyIndex", vec![]),
-        ("narrow", vec![Argument::Integer(Integer::from(7_i64))]),
+        (
+            "narrow",
+            vec![Argument::Integer(
+                fsl_replay_base::test_support::fixture_integer_value(7),
+            )],
+        ),
     ] {
         let run = |backend| {
             let cancel = Cancel::new();
