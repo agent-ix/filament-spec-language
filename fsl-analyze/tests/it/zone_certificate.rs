@@ -588,7 +588,7 @@ fn a_locked_node_is_checked_for_divergence() {
         &verdict(&world, &no_admitted),
         &rejected(
             CertificateRule::Malformed,
-            CertificateLocus::CertificateMember("admitted"),
+            CertificateLocus::CertificateMember(CertificateMember::Admitted),
         ),
     );
     let locked = certificate

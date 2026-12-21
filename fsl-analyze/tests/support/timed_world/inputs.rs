@@ -962,14 +962,12 @@ fn refining_from_units(
     abstract_inflight: bool,
     secondary_source: bool,
 ) -> Result<Refining, Vec<(String, String, String)>> {
-    let packages = {
-        let ctx = fixture_context();
-        package_input_or_panic(fsl_model_intake::package_input(
-            [abstract_document, concrete_document],
-            ctx.bounds(),
-            ctx.builder(),
-        ))
-    };
+    let ctx = fixture_context();
+    let packages = package_input_or_panic(fsl_model_intake::package_input(
+        [abstract_document, concrete_document],
+        ctx.bounds(),
+        ctx.builder(),
+    ));
     let abstract_package = serde_json::from_slice::<Json>(abstract_document).expect("JSON")
         ["package"]["identity"]
         .as_str()
@@ -1055,7 +1053,6 @@ fn refining_from_units(
             .map(|(parsed, unit)| (parsed.source().reference().clone(), unit))
             .collect();
         let declarations = {
-            let ctx = fixture_context();
             let assembled = fsl_semantics::check::PackageDeclarations::assemble_units(
                 "package".to_owned(),
                 unit_inputs,
