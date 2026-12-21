@@ -259,7 +259,7 @@ fn timed_graph_completion_preserves_original_on_bounded_retention_stop() {
         projected_nodes: 10_000,
     });
     let Err(failure) =
-        fsl_replay_spine::model_check::graph_settle::settle_timed_graph_completion(
+        fsl_replay_settle::model_check::graph_settle::settle_timed_graph_completion(
             original,
             &method,
             1,
