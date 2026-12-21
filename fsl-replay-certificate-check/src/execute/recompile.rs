@@ -256,8 +256,9 @@ mod unit {
                     refusal,
                     pointer: None,
                 },
+                Err(spine::FrontEndStop::Cancelled(cause)) => super::cancelled(exec, cause),
                 Err(spine::FrontEndStop::Kernel(stop)) => super::stopped(exec, stop),
-                Err(fault) => ReplayRefusal::Fault(fault),
+                Err(spine::FrontEndStop::Fault(fault)) => ReplayRefusal::Fault(fault),
             },
         }
     }
@@ -1085,8 +1086,9 @@ fn run_spine_units<W: SourceWriter, C: ParseCallCounter>(
                 refusal,
                 pointer: None,
             },
+            Err(spine::FrontEndStop::Cancelled(cause)) => cancelled(exec, cause),
             Err(spine::FrontEndStop::Kernel(stop)) => stopped(exec, stop),
-            Err(fault) => ReplayRefusal::Fault(fault),
+            Err(spine::FrontEndStop::Fault(fault)) => ReplayRefusal::Fault(fault),
         },
     };
     let requests = units
