@@ -23,11 +23,16 @@ pub trait TerminalRecordCrossCheck: Sized {
     ///
     /// A record is produced only from the matching certified settlement;
     /// callers cannot label an uncertified result as an accepted SMT proof.
+    ///
+    /// # Errors
+    ///
+    /// [`CrossCheckRefused`] retains the original terminal record when the
+    /// settlement is not a certified SMT proof or its cross-check is refused.
     fn proved_by_smt_proof(
         request_index: RequestIndex,
         backend: BackendId,
         settlement: SmtProofSettlement,
-    ) -> Option<Self>;
+    ) -> Result<Self, Box<CrossCheckRefused>>;
 
     /// The record of the SMT backend's proof settlement: its value, with the
     /// certification FR-314's check alone gave it, under `backend`.
@@ -68,27 +73,24 @@ impl TerminalRecordCrossCheck for TerminalRecord {
         request_index: RequestIndex,
         backend: BackendId,
         settlement: SmtProofSettlement,
-    ) -> Option<Self> {
-        if settlement.checker()
-            != Some(fsl_replay_base::proof_result::verdict_label::CertificateChecker::SmtProof)
-            || !matches!(
+    ) -> Result<Self, Box<CrossCheckRefused>> {
+        let certified = settlement.checker()
+            == Some(fsl_replay_base::proof_result::verdict_label::CertificateChecker::SmtProof)
+            && matches!(
                 settlement.value(),
                 TerminalValue::Proved {
                     certification: Certification::Certified,
                     ..
                 }
-            )
-        {
-            return None;
+            );
+        if certified {
+            return Self::from_smt_settlement(request_index, backend, settlement);
         }
-        // A cross-check the table refuses yields no record: the caller faults
-        // rather than settling a proof whose cross-check was lost.
-        let (value, _, _, cross_check) = settlement.into_parts();
-        settled_beside_handed_cross_check(
-            settled_record(request_index, backend, value, SettledEvidence::default()),
-            cross_check,
-        )
-        .ok()
+        let (value, _, _, _) = settlement.into_parts();
+        Err(Box::new(CrossCheckRefused {
+            refusal: CrossCheckRefusal::NotAnSmtProof,
+            record: settled_record(request_index, backend, value, SettledEvidence::default()),
+        }))
     }
 
     #[implements("FR-290-AC-16", "FR-290-AC-17")]

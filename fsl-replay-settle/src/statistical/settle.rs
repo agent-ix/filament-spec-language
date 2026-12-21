@@ -328,11 +328,10 @@ fn settle_on_each(read: OnEachRead) -> Result<StatisticalRecord, UnsettledRefusa
     })
 }
 
-/// FR-192's `PredicateRefused` rows, settled as EN-5 settles it (FR-203): a
-/// kernel refusal other than `CheckedInvariant`, or a family refusal, is
-/// `failed` with the refusal's own code and cause; an exhausted accounting
-/// counter is `incomplete` naming the counter and its configured bound
-/// (FR-255 Behavior 9); every other outcome is a broken invariant.
+/// Settle FR-192's `PredicateRefused` rows by EN-5's rules (FR-203).
+/// Ordinary refusals keep their catalog diagnostics. Cancellation, bounded
+/// execution stops and family incompletes settle incomplete with their
+/// available causes. Allocation failures return the native outcome.
 #[implements("FR-192-AC-7", "FR-090-AC-27")]
 fn predicate_refused(
     outcome: ClauseOutcome,

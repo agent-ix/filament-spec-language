@@ -92,8 +92,8 @@ pub struct RetainedRefinementTraceSettlement {
 }
 
 impl RetainedRefinementTraceSettlement {
-    /// Retain the original result, charging shared storage to the request's
-    /// existing output owner before allocating it.
+    /// Retain the original replay result. Inconclusive results reserve shared
+    /// storage under the caller's bounds before allocation.
     #[implements("FSpec-FR-145-AC-15", "FSpec-FR-331-AC-87")]
     #[allow(
         clippy::result_large_err,

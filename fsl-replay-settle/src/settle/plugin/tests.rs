@@ -1081,6 +1081,7 @@ fn settle(
                     storage,
                 ),
             )
+            .expect("the fixture replay reaches a terminal record")
         }
         Err(refusal) => refusal.record(RequestIndex::new(0), plugin()),
     }
@@ -1436,10 +1437,6 @@ fn tc_774_limits_flow_into_the_request_and_refusals_are_ordered() {
         assert_eq!(diagnostic.cause(), Some(cause));
     }
 }
-
-#[ignore = "QSL-4939: section 7 removes accounting limits from replay requests"]
-#[test]
-fn plugin_replay_request_carries_the_accounting_work_limit() {}
 
 /// FR-290-AC-14 and FR-255-AC-20: the context's request carries the run's
 /// `emit.output_bytes`, and replay's recompile emits under the request's

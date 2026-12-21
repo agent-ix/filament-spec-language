@@ -46,7 +46,7 @@ pub(crate) fn settle_plugin_request(
     index: fsl_replay::RequestIndex,
     backend: fsl_replay::BackendId,
     limits: fsl_replay::ReplayLimits,
-) -> fsl_replay::TerminalRecord {
+) -> Result<fsl_replay::TerminalRecord, fsl_replay::ReplayRefusal> {
     let packages = replay_model_packages(&wire);
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {

@@ -353,5 +353,10 @@ fn initial_hypothesis_replay_preserves_requested_cancellation() {
             ),
             "{native:?}"
         );
+        assert_eq!(
+            cancel.cause(),
+            Some(filament_exact::CancelCause::Requested),
+            "the live replay control retains the exact requested cause"
+        );
     });
 }

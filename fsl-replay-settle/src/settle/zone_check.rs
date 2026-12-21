@@ -9,9 +9,14 @@
 //! Settlement alone submits the stored proof to the certificate checker.
 
 use crate::model_check::refinement_settle::undetermined_cause;
-use filament_exact::Cancel;
+use filament_exact::{Cancel, Stop};
 use fsl_eval::context::EvalContext;
+use fsl_eval::simulation::model::{ModelKeyError, TaskProductPlanRefusal, TimedSubjectRefusal};
+use fsl_eval::simulation::NotSimulated;
 use fsl_foundation::budget::OutputAdmission;
+use fsl_foundation::diagnostic::StageFailure;
+use fsl_package::ImportViewRefusal;
+use fsl_package_base::EmitRefusal;
 use fsl_replay_base::limits::CertificateCheckLimits;
 use fsl_replay_base::model_check::counterexample::{CounterexampleKind, TemporalCounterexample};
 use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
@@ -20,6 +25,7 @@ use fsl_replay_base::proof_result::{
     Certification, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
     UnavailabilityCause,
 };
+use fsl_replay_base::refinement::vocabulary::ProtocolSystemsRefusal;
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use fsl_replay_certificate_check::certificate::closure::CertificateRejection;
@@ -34,6 +40,7 @@ use fsl_replay_certificate_check::model_check::replay::ModelTraceObservation;
 use fsl_replay_engine::execute::ReplayRefusal;
 use fsl_route::deadlock::ItemObligation;
 use fsl_semantics::family::UnsupportedItem;
+use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 
 use fsl_replay_base::outcome::engine::zone::{
@@ -460,12 +467,28 @@ fn replay_stop(ctx: &EvalContext<'_>, stop: filament_exact::Stop) -> ReplayRefus
     }
 }
 
-/// The record of a kernel stop raised settling under `ctx`: `incomplete`
-/// with its cause, or `failed` for a stop that is no route stop.
-fn stop_record(ctx: &EvalContext<'_>, stop: filament_exact::Stop) -> ZoneCheckRecord {
-    match crate::settling::ctx_stop_cause(ctx, stop) {
-        Some(cause) => ZoneCheckRecord::incomplete(cause),
-        None => ZoneCheckRecord::failed(),
+/// Settle a portable kernel stop or return the original native refusal.
+fn stop_record(ctx: &EvalContext<'_>, stop: Stop) -> Result<ZoneCheckRecord, ZoneSettleRefusal> {
+    match stop {
+        Stop::Cancelled { cause } => Ok(ZoneCheckRecord::incomplete(IncompleteCause::Cancelled {
+            source: cause,
+        })),
+        other => match ctx.portable_stop(other, None) {
+            Ok(stop) => Ok(ZoneCheckRecord::incomplete(IncompleteCause::Stopped {
+                stop,
+            })),
+            Err(fsl_foundation::stop_record::NotAStop(stop)) => Err(native_replay_refusal(
+                fsl_eval::simulation::ExpansionStop::from_stop(stop),
+            )),
+        },
+    }
+}
+
+fn native_replay_refusal(stop: fsl_eval::simulation::ExpansionStop) -> ZoneSettleRefusal {
+    if stop.allocation_requested.is_some() {
+        ZoneCheckRefusal::NativeConstruction(stop).into()
+    } else {
+        ZoneSettleRefusal::ReplayMaterialization(Box::new(ReplayRefusal::NativeExpansion(stop)))
     }
 }
 
@@ -480,7 +503,7 @@ fn settle_certificate<'a>(
     let proof = checked_form(stored, ctx)?;
     let inputs = match inputs(ctx) {
         Ok(inputs) => inputs,
-        Err(refusal) => return replay_refusal(refusal),
+        Err(refusal) => return replay_refusal(refusal, ctx),
     };
     let verdict = match inputs {
         Ok((request, selections, item, limits)) => {
@@ -692,10 +715,10 @@ pub fn settle_zone_check<'a>(
             .map(|result| result.into_observations().0)
         {
             Ok(observation) => {
-                replay_observation_record(observation, counterexample, *non_zeno, ctx)
+                replay_observation_record(observation, counterexample, *non_zeno, ctx)?
             }
             // A fault stays a tool failure (ADR-013 C-09).
-            Err(refusal) => return replay_refusal(refusal),
+            Err(refusal) => return replay_refusal(refusal, ctx),
         },
     })
 }
@@ -706,8 +729,8 @@ fn replay_observation_record(
     counterexample: &TemporalCounterexample,
     non_zeno: Option<NonZeno>,
     ctx: &EvalContext<'_>,
-) -> ZoneCheckRecord {
-    match observation {
+) -> Result<ZoneCheckRecord, ZoneSettleRefusal> {
+    Ok(match observation {
         ModelTraceObservation::Reproduced { .. } => {
             let counterexample = match counterexample.copy_within(ctx.bounds(), ctx.builder()) {
                 Ok(counterexample) => counterexample,
@@ -749,7 +772,7 @@ fn replay_observation_record(
         ModelTraceObservation::FamilyIncompleteShared(cause) => {
             ZoneCheckRecord::incomplete(IncompleteCause::SharedFamilySemanticIncomplete(cause))
         }
-    }
+    })
 }
 
 /// The V-6 cause of an undecided EN-6 run.
@@ -796,7 +819,8 @@ mod replay_rows {
             &violation,
             None,
             &eval,
-        );
+        )
+        .expect("inconclusive observation settles");
         assert!(
             matches!(record.value().native_value(), TerminalValue::Inconclusive(
             InconclusiveCause::ReplayParity(DisagreementCause::NoValue { proved: actual_proved, replayed: actual_replayed })) if *actual_proved == proved && *actual_replayed == replayed)
@@ -813,7 +837,8 @@ mod replay_rows {
             &violation,
             None,
             &eval,
-        );
+        )
+        .expect("stopped observation settles");
         assert!(matches!(
             record.value().incomplete_cause(),
             Some(IncompleteCause::LimitReached {
@@ -861,7 +886,8 @@ mod replay_rows {
                 &violation,
                 None,
                 &eval,
-            );
+            )
+            .expect("reproduced observation settles");
             assert!(matches!(
                 record.value().native_value(),
                 TerminalValue::Refuted
@@ -974,6 +1000,47 @@ fn certified<O>(
                 ZoneCertificateRefusal::NativeConstruction(stop) => {
                     return Err(ZoneCheckRefusal::NativeConstruction(stop).into());
                 }
+                ZoneCertificateRefusal::Package(refusal) => emission_row(*refusal, ctx)?,
+                ZoneCertificateRefusal::Provision(refusal) => match *refusal {
+                    ImportViewRefusal::RootEmission { refusal }
+                    | ImportViewRefusal::Emission {
+                        refusal: Some(refusal),
+                        ..
+                    } => emission_row(*refusal, ctx)?,
+                    ImportViewRefusal::Read { refusal, .. } => match *refusal {
+                        StageFailure::Cancelled(cause) => {
+                            stop_record(ctx, Stop::Cancelled { cause })?
+                        }
+                        _ => ZoneCheckRecord::failed(),
+                    },
+                    _ => ZoneCheckRecord::failed(),
+                },
+                ZoneCertificateRefusal::Admission(refusal) => match *refusal {
+                    AdmissionFailure::Stopped(stop) => stop_record(ctx, stop)?,
+                    _ => ZoneCheckRecord::failed(),
+                },
+                ZoneCertificateRefusal::TimedSubject(refusal) => match *refusal {
+                    TimedSubjectRefusal::Construction(stop) => match stop.kernel {
+                        Some(stop) => stop_record(ctx, *stop)?,
+                        None if stop.allocation_requested.is_some() => {
+                            return Err(ZoneCheckRefusal::NativeConstruction(stop).into());
+                        }
+                        None => ZoneCheckRecord::failed(),
+                    },
+                    TimedSubjectRefusal::Cancelled(cause) => {
+                        stop_record(ctx, Stop::Cancelled { cause })?
+                    }
+                    TimedSubjectRefusal::NotSimulated(NotSimulated::Stopped(stop)) => {
+                        stop_record(ctx, stop)?
+                    }
+                    _ => ZoneCheckRecord::failed(),
+                },
+                ZoneCertificateRefusal::TaskProductPlan(refusal) => match *refusal {
+                    TaskProductPlanRefusal::Stopped(ModelKeyError::Stopped(stop)) => {
+                        stop_record(ctx, stop)?
+                    }
+                    _ => ZoneCheckRecord::failed(),
+                },
                 ZoneCertificateRefusal::ObligationMismatch { .. }
                 | ZoneCertificateRefusal::IdentityMismatch { .. }
                 | ZoneCertificateRefusal::RefinementMismatch { .. }
@@ -988,12 +1055,7 @@ fn certified<O>(
                 }
                 // A checker that cannot read the certificate's item is a tool
                 // failure (ADR-013 C-09), never a verdict.
-                ZoneCertificateRefusal::Package(_)
-                | ZoneCertificateRefusal::Provision(_)
-                | ZoneCertificateRefusal::Admission(_)
-                | ZoneCertificateRefusal::TimedSubject(_)
-                | ZoneCertificateRefusal::TaskProductPlan(_)
-                | ZoneCertificateRefusal::UnsupportedItem
+                ZoneCertificateRefusal::UnsupportedItem
                 | ZoneCertificateRefusal::Unbounded
                 | ZoneCertificateRefusal::Undecided
                 | ZoneCertificateRefusal::Fault(_) => ZoneCheckRecord::failed(),
@@ -1003,6 +1065,17 @@ fn certified<O>(
     record.non_zeno = non_zeno;
     record.certificate_checked = true;
     Ok(record)
+}
+
+fn emission_row(
+    refusal: EmitRefusal,
+    ctx: &EvalContext<'_>,
+) -> Result<ZoneCheckRecord, ZoneSettleRefusal> {
+    match refusal {
+        EmitRefusal::Stopped(stop) => stop_record(ctx, *stop),
+        EmitRefusal::Cancelled { cause } => stop_record(ctx, Stop::Cancelled { cause }),
+        _ => Ok(ZoneCheckRecord::failed()),
+    }
 }
 
 /// FR-144 and FSpec FR-430: settle EN-6's timed refinement item as one
@@ -1154,7 +1227,7 @@ fn violated(
             counterexample: Some(
                 match counterexample.copy_within(ctx.bounds(), ctx.builder()) {
                     Ok(counterexample) => counterexample,
-                    Err(stop) => return Ok(stop_record(ctx, stop)),
+                    Err(stop) => return stop_record(ctx, stop),
                 },
             ),
             ..ZoneCheckRecord::row(
@@ -1176,27 +1249,39 @@ fn violated(
             })
         }
         // A fault stays a tool failure (ADR-013 C-09).
-        Err(refusal) => return replay_refusal(refusal),
+        Err(refusal) => return replay_refusal(refusal, ctx),
     })
 }
 
 #[implements("FR-235-AC-3", "FR-144-AC-4")]
 #[implements("FR-1051-AC-43")]
-fn replay_refusal(refusal: ReplayRefusal) -> Result<ZoneCheckRecord, ZoneSettleRefusal> {
+fn replay_refusal(
+    refusal: ReplayRefusal,
+    ctx: &EvalContext<'_>,
+) -> Result<ZoneCheckRecord, ZoneSettleRefusal> {
     let refusal = match refusal {
+        ReplayRefusal::Stopped(stop) => {
+            return Ok(ZoneCheckRecord::incomplete(IncompleteCause::Stopped {
+                stop,
+            }));
+        }
+        ReplayRefusal::Admission(AdmissionFailure::Stopped(stop)) => return stop_record(ctx, stop),
+        ReplayRefusal::RefinementSubject(original) => match *original {
+            ProtocolSystemsRefusal::Package(failure) => match (*failure).into_stop() {
+                Ok(stop) => return stop_record(ctx, stop),
+                Err(failure) => ReplayRefusal::RefinementSubject(Box::new(
+                    ProtocolSystemsRefusal::Package(Box::new(failure)),
+                )),
+            },
+            other => ReplayRefusal::RefinementSubject(Box::new(other)),
+        },
         original @ (ReplayRefusal::NativeClause(_)
         | ReplayRefusal::NativeClausePreparation(_)
-        | ReplayRefusal::InitialMapping(_)) => {
+        | ReplayRefusal::InitialMapping(_)
+        | ReplayRefusal::ValueMaterialization(_)) => {
             return Err(ZoneSettleRefusal::ReplayMaterialization(Box::new(original)))
         }
-        ReplayRefusal::NativeExpansion(stop) if stop.allocation_requested.is_some() => {
-            return Err(ZoneCheckRefusal::NativeConstruction(stop).into())
-        }
-        ReplayRefusal::NativeExpansion(stop) => {
-            return Err(ZoneSettleRefusal::ReplayMaterialization(Box::new(
-                ReplayRefusal::NativeExpansion(stop),
-            )))
-        }
+        ReplayRefusal::NativeExpansion(stop) => return Err(native_replay_refusal(stop)),
         other => other,
     };
     if is_replay_materialization_failure(&refusal) {
@@ -1281,6 +1366,25 @@ mod tests {
         ));
         assert_eq!(record.label(), ResultLabel::Failed);
         assert!(record.counterexample().is_none());
+    }
+
+    #[test]
+    #[trace("FR-235-AC-2", "FR-289-AC-3")]
+    fn nonportable_allocation_stop_remains_a_typed_native_refusal() {
+        let context = eval(1024);
+        let original = filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::Allocation {
+                requested_bytes: 73,
+            },
+        );
+        let result = stop_record(&context, original.clone());
+        let Err(ZoneSettleRefusal::Check(ZoneCheckRefusal::NativeConstruction(stop))) = result
+        else {
+            panic!("a raw allocation stop remains typed, not a generic result: {result:?}");
+        };
+        assert_eq!(stop.allocation_requested, Some(73));
+        assert_eq!(stop.kernel.as_deref(), Some(&original));
+        assert_eq!(stop.limit, None);
     }
 
     #[test]

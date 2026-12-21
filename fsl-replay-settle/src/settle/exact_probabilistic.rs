@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! EN-5's product-build refusal settlement (FR-203).
 
+use filament_exact::Stop;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::model::ClauseOutcome;
 use fsl_eval::simulation::ExpansionLimit;
@@ -82,8 +83,7 @@ impl ExactProbBuildRecord {
 /// FR-203's exhaustive map for FR-196's build stops and predicate refusals.
 /// # Errors
 ///
-/// Returns the original physical native construction failure before publishing
-/// a terminal record; a configured limit keeps its existing settlement rule.
+/// Returns the original native stop when it has no portable stop record.
 // Keep the original issue intact so allocation locations and native outcomes
 // survive this settlement boundary without cloning or reshaping them.
 #[allow(clippy::result_large_err)]
@@ -145,7 +145,8 @@ pub fn settle_exact_prob_build_issue(
                     region: None,
                     backend_transition: None,
                 },
-                Err(stop) => kernel_stopped(exec, stop),
+                Err(stop) => kernel_stopped(exec, stop)
+                    .map_err(|stop| ExactProbBuildIssue::Expansion(stop.into()))?,
             }
         }
         ExactProbBuildIssue::NotMarkov(cause) => ExactProbBuildRecord {
@@ -160,26 +161,30 @@ pub fn settle_exact_prob_build_issue(
             region: None,
             backend_transition: None,
         },
-        ExactProbBuildIssue::Expansion(fsl_eval::simulation::ExpansionStop {
-            kernel: Some(kernel),
-            ..
-        }) => kernel_stopped(exec, *kernel),
-        ExactProbBuildIssue::Expansion(stop) => match stop.limit {
-            // A value or storage limit with no kernel stop beside it names
-            // no configured budget.
-            Some(ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_)) => ExactProbBuildRecord {
-                value: TerminalValue::Incomplete(IncompleteCause::ResourceExhausted),
-                diagnostic: None,
-                region: None,
-                backend_transition: None,
-            },
-            Some(ExpansionLimit::MaxCandidates) => incomplete(
-                ModelCheckLimit::MaxCandidates,
-                subject.expansion.max_candidates,
-            ),
-            None if stop.is_internal_failure() => failed(BROKEN),
-            None => failed(stop.cause),
-        },
+        ExactProbBuildIssue::Expansion(stop) => {
+            if let Some(kernel) = stop.kernel_stop() {
+                return kernel_stopped(exec, kernel.clone())
+                    .map_err(|_| ExactProbBuildIssue::Expansion(stop));
+            }
+            match stop.limit {
+                // A value or storage limit with no kernel stop beside it names
+                // no configured budget.
+                Some(ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_)) => {
+                    ExactProbBuildRecord {
+                        value: TerminalValue::Incomplete(IncompleteCause::ResourceExhausted),
+                        diagnostic: None,
+                        region: None,
+                        backend_transition: None,
+                    }
+                }
+                Some(ExpansionLimit::MaxCandidates) => incomplete(
+                    ModelCheckLimit::MaxCandidates,
+                    subject.expansion.max_candidates,
+                ),
+                None if stop.is_internal_failure() => failed(BROKEN),
+                None => failed(stop.cause),
+            }
+        }
         ExactProbBuildIssue::Predicate(outcome) => {
             predicate(outcome, failed, exec).map_err(ExactProbBuildIssue::Predicate)?
         }
@@ -207,23 +212,22 @@ pub fn settle_exact_prob_build_issue(
 
 const BROKEN: CatalogCode = CatalogCode::new("runtime_invariant", "established-invariant-broken");
 
-/// A kernel stop, carried as [`crate::settling::stop_cause`] carries it; a
-/// semantic stop is a broken invariant.
-fn kernel_stopped(exec: &Exec<'_>, stop: filament_exact::Stop) -> ExactProbBuildRecord {
-    match crate::settling::stop_cause(exec, stop) {
-        Some(cause) => ExactProbBuildRecord {
-            value: TerminalValue::Incomplete(cause),
-            diagnostic: None,
-            region: None,
-            backend_transition: None,
+/// Settle a route stop or return the original kernel payload.
+fn kernel_stopped(exec: &Exec<'_>, stop: Stop) -> Result<ExactProbBuildRecord, Stop> {
+    let cause = match stop {
+        Stop::Cancelled { cause } => IncompleteCause::Cancelled { source: cause },
+        stop => IncompleteCause::Stopped {
+            stop: exec
+                .stop_record(stop)
+                .map_err(|fsl_foundation::stop_record::NotAStop(stop)| stop)?,
         },
-        None => ExactProbBuildRecord {
-            value: TerminalValue::Failed,
-            diagnostic: Some(BROKEN),
-            region: None,
-            backend_transition: None,
-        },
-    }
+    };
+    Ok(ExactProbBuildRecord {
+        value: TerminalValue::Incomplete(cause),
+        diagnostic: None,
+        region: None,
+        backend_transition: None,
+    })
 }
 
 #[implements("FR-203-AC-2", "FR-090-AC-27")]
@@ -242,7 +246,8 @@ fn predicate_shared(
             _ => failed(BROKEN),
         },
         ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => failed(*code),
-        ClauseOutcome::KernelStopped(stop) => kernel_stopped(exec, stop.clone()),
+        ClauseOutcome::KernelStopped(stop) => kernel_stopped(exec, stop.clone())
+            .map_err(|_| ExactProbBuildIssue::PredicateShared(outcome))?,
         ClauseOutcome::FamilyIncomplete(_) => {
             let cause = fsl_replay_base::result::terminal_data::RetainedClauseSemanticIncomplete::new(outcome)
                 .map_err(ExactProbBuildIssue::PredicateShared)?;
@@ -275,7 +280,9 @@ fn predicate(
             _ => failed(BROKEN),
         },
         ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => failed(code),
-        ClauseOutcome::KernelStopped(stop) => kernel_stopped(exec, stop),
+        ClauseOutcome::KernelStopped(stop) => {
+            kernel_stopped(exec, stop).map_err(ClauseOutcome::KernelStopped)?
+        }
         ClauseOutcome::FamilyIncomplete(cause) => ExactProbBuildRecord {
             value: TerminalValue::Incomplete(IncompleteCause::FamilySemanticIncomplete(cause)),
             diagnostic: None,

@@ -1265,7 +1265,7 @@ fn combined_report(read: &Run<'_, '_>, fold: ReportFold) -> EngineReport {
         Ok(Combined::NotProved {
             outcome: Some(report),
             ..
-        }) => return EngineReport::StateGraph(*report),
+        }) => return EngineReport::StateGraph(report),
         Ok(Combined::NotProved { .. }) => {
             return no_timed_graph_decision(
                 read,

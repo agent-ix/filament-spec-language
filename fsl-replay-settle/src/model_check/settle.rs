@@ -1314,7 +1314,7 @@ pub fn settle_smt_proof_with_evidence(
         Ok(validated) => validated,
         Err(stop) => {
             return Ok(SmtProofSettlement {
-                value: stop_row(ctx, stop).value,
+                value: smt_stop_row(ctx, stop)?.value,
                 checker: None,
                 query_digests: None,
                 cross_check,
@@ -2243,6 +2243,21 @@ pub(super) fn stop_row(ctx: &fsl_eval::context::EvalContext<'_>, stop: filament_
     }
 }
 
+fn smt_stop_row(
+    ctx: &EvalContext<'_>,
+    stop: filament_exact::Stop,
+) -> Result<Row, ModelCheckSettlementError> {
+    use filament_exact::{PhysicalStop, Stop};
+
+    match stop {
+        Stop::Semantic(_)
+        | Stop::Physical(PhysicalStop::Allocation { .. } | PhysicalStop::Capacity { .. }) => {
+            Err(settlement_stop(ctx, stop))
+        }
+        stop => Ok(stop_row(ctx, stop)),
+    }
+}
+
 pub(super) fn row_incomplete(cause: IncompleteCause, limit_reached: Option<ReachedLimit>) -> Row {
     Row {
         value: TerminalValue::Incomplete(cause),
@@ -2518,7 +2533,7 @@ pub(super) fn row_of_smt_check(
     ctx: &EvalContext<'_>,
 ) -> Result<Row, ModelCheckSettlementError> {
     Ok(match check {
-        Ok(SmtProofCheck::Kernel(stop)) => stop_row(ctx, stop),
+        Ok(SmtProofCheck::Kernel(stop)) => smt_stop_row(ctx, stop)?,
         Ok(SmtProofCheck::NativeConstruction(stop)) => {
             return Err(ModelCheckSettlementError::NativeConstruction(stop))
         }
@@ -2680,6 +2695,23 @@ mod family_incomplete_settlement_tests {
             };
             assert_eq!(native.kernel_stop(), Some(&allocation));
         }
+    }
+
+    #[test]
+    #[trace("FR-127-AC-14", "FR-259-AC-7")]
+    fn smt_check_preserves_the_original_native_stop() {
+        use super::{row_of_smt_check, ProofBasis, SmtProofCheck};
+
+        let stop = Stop::Physical(PhysicalStop::Allocation { requested_bytes: 64 });
+        let result = row_of_smt_check(
+            Ok(SmtProofCheck::Kernel(stop.clone())),
+            ProofBasis::BoundedComplete { depth: 3 },
+            &context(0),
+        );
+        let Err(ModelCheckSettlementError::NativeConstruction(original)) = result else {
+            panic!("the SMT check must return the original native construction failure");
+        };
+        assert_eq!(original.kernel_stop(), Some(&stop));
     }
 
     #[test]

@@ -23,13 +23,6 @@ fn input_replay(replayed: Category, value: Option<EvaluatedValue>) -> ReplayResu
     ))
 }
 
-// QSL-4939: section 7 removes replay-result meter charges and limits. The
-// prior assertions for `charges`, `limit`, and `pre_call_limit` are retained
-// here as an ignored record until the ticket's accounting-removal list lands.
-#[test]
-#[ignore = "QSL-4939: section 7 removes evaluation meter accounting fields"]
-fn plugin_replay_result_meter_accounting_fields_were_removed() {}
-
 #[trace("TC-773", "FR-289-AC-4", "FR-289-AC-5", "FR-289-AC-6", "FR-289-AC-7")]
 #[test]
 fn plugin_counterexample_settles_by_its_replay() {
@@ -39,10 +32,8 @@ fn plugin_counterexample_settles_by_its_replay() {
         Category::Violation,
         Some(EvaluatedValue::Boolean(false)),
     ));
-    let Ok(ReplayResult::Input(original)) = &reproduced else {
-        unreachable!("the fixture is an input replay");
-    };
-    let record = record_plugin_replay(index, plugin(), reproduced);
+    let record = record_plugin_replay(index, plugin(), reproduced)
+        .expect("a reproduced counterexample settles a terminal record");
     assert!(matches!(record.value(), TerminalValue::Refuted));
     assert_eq!(record.backend(), Some(&plugin()));
     let Some(ReplayResult::Input(actual)) = record.replay_result() else {
@@ -62,7 +53,8 @@ fn plugin_counterexample_settles_by_its_replay() {
         input_replay(Category::Success, Some(EvaluatedValue::Boolean(true))),
         input_replay(Category::Violation, None),
     ] {
-        let record = record_plugin_replay(index, plugin(), Ok(replayed));
+        let record = record_plugin_replay(index, plugin(), Ok(replayed))
+            .expect("a replay disagreement settles a terminal record");
         assert!(matches!(
             record.value(),
             TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
@@ -72,11 +64,13 @@ fn plugin_counterexample_settles_by_its_replay() {
     }
 
     let refusal = ReplayRefusal::Fault(InternalFault::new("plugin-arm", "replay"));
-    let record = record_plugin_replay(index, plugin(), Err(refusal));
+    let record = record_plugin_replay(index, plugin(), Err(refusal))
+        .expect("an internal replay fault settles a failed record");
     assert!(matches!(record.value(), TerminalValue::Failed));
 
     let witness = ReplayResult::Witness(WitnessArmResult::settle_range_violation(None, Vec::new()));
-    let record = record_plugin_replay(index, plugin(), Ok(witness));
+    let record = record_plugin_replay(index, plugin(), Ok(witness))
+        .expect("a witness replay settles a failed record");
     assert!(matches!(record.value(), TerminalValue::Failed));
 }
 
@@ -96,7 +90,8 @@ fn plugin_counterexample_refusal_matches_the_replay_refusal_conversion() {
         RequestIndex::new(0),
         BackendId::new("acme-prover"),
         Err(refusal()),
-    );
+    )
+    .expect("output admission refusal settles a replay-refused record");
     let TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(expected)) =
         TerminalValue::from(&refusal())
     else {
@@ -105,6 +100,26 @@ fn plugin_counterexample_refusal_matches_the_replay_refusal_conversion() {
     assert!(matches!(record.value(),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(actual))
             if *actual == expected));
+}
+
+#[trace("TC-773", "FR-289-AC-6")]
+#[test]
+fn plugin_counterexample_returns_the_original_materialization_stop() {
+    use filament_exact::{PhysicalStop, Stop};
+
+    let result = record_plugin_replay(
+        RequestIndex::new(0),
+        BackendId::new("acme-prover"),
+        Err(ReplayRefusal::ValueMaterialization(Stop::Physical(
+            PhysicalStop::Allocation { requested_bytes: 64 },
+        ))),
+    );
+    assert!(matches!(
+        result,
+        Err(ReplayRefusal::ValueMaterialization(Stop::Physical(
+            PhysicalStop::Allocation { requested_bytes: 64 }
+        )))
+    ));
 }
 
 #[trace("TC-773", "FR-289-AC-8")]
@@ -126,7 +141,8 @@ fn reproduced_non_violation_settles_failed() {
             RequestIndex::new(0),
             BackendId::new("acme-prover"),
             Ok(replay),
-        );
+        )
+        .expect("a replayed non-violation settles a failed record");
         assert!(matches!(record.value(), TerminalValue::Failed));
         assert!(record.replay_result().is_none());
     }

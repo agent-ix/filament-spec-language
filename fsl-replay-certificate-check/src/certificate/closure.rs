@@ -900,7 +900,9 @@ fn check_system<S: ClauseConstraints>(
     })();
     let (mut instances, capture_nodes) = match prepared {
         Ok(instances) => instances,
-        Err(ItemRefusal::ClauseRoot(ClauseRootRefusal::Stopped(stop))) => {
+        Err(
+            ItemRefusal::Stopped(stop) | ItemRefusal::ClauseRoot(ClauseRootRefusal::Stopped(stop)),
+        ) => {
             return finish(Err(Halt::Kernel(stop)), &*exec);
         }
         Err(ItemRefusal::Unbounded(refusal)) => {
@@ -2745,7 +2747,9 @@ fn own_clause<'p>(
 ) -> Result<Option<OwnClause<'p>>, Result<TemporalCertificateCheck, ClosureRefusal>> {
     match own_item_clause(package, item, exec) {
         Ok(clause) => Ok(clause),
-        Err(ItemRefusal::ClauseRoot(ClauseRootRefusal::Stopped(stop))) => {
+        Err(
+            ItemRefusal::Stopped(stop) | ItemRefusal::ClauseRoot(ClauseRootRefusal::Stopped(stop)),
+        ) => {
             Err(finish(Err(Halt::Kernel(stop)), exec))
         }
         Err(refusal) => Err(Err(refusal.into())),
