@@ -177,7 +177,7 @@ pub fn execute_digital_graph<'r, 'p>(
     }
     let mut owns_claim = false;
     for own in package.checked().state_graph_claims() {
-        ctx.poll().map_err(R::Stopped)?;
+        ctx.bounds().poll().map_err(R::Stopped)?;
         if std::ptr::eq(own, claim) {
             owns_claim = true;
             break;
@@ -341,7 +341,7 @@ pub fn execute_digital_graph<'r, 'p>(
             )?,
         };
         for found in &explored.undefined {
-            ctx.poll().map_err(R::Stopped)?;
+            ctx.bounds().poll().map_err(R::Stopped)?;
             let state_key = model_state_key(&system, explored.nodes[found.node].discrete(), ctx)?;
             undefined.push((
                 found.node,
@@ -480,7 +480,7 @@ fn digital_evidence(
             paths: paths
                 .iter()
                 .map(|(initial, edges)| {
-                    ctx.poll().map_err(R::Stopped)?;
+                    ctx.bounds().poll().map_err(R::Stopped)?;
                     digital_model_path(timed, explored, *initial, edges, ctx).map(|path| {
                         (
                             graph::WitnessPath::Path(path),
@@ -618,7 +618,7 @@ fn digital_predicate_values(
     if predicate.is_constant_true() {
         let mut values = Vec::with_capacity(nodes.len());
         for _ in nodes {
-            ctx.poll().map_err(R::Stopped)?;
+            ctx.bounds().poll().map_err(R::Stopped)?;
             values.push(true);
         }
         return Ok((values, Vec::new()));
@@ -692,7 +692,7 @@ fn digital_path_to(
     target: &[bool],
     ctx: &EvalContext<'_>,
 ) -> Result<Option<Vec<usize>>, Stop> {
-    ctx.poll()?;
+    ctx.bounds().poll()?;
     let mut parent = vec![None; graph.nodes.len()];
     let mut seen = vec![false; graph.nodes.len()];
     let Some(mark) = seen.get_mut(initial) else {
@@ -704,9 +704,9 @@ fn digital_path_to(
     }
     let mut queue = std::collections::VecDeque::from([initial]);
     while let Some(node) = queue.pop_front() {
-        ctx.poll()?;
+        ctx.bounds().poll()?;
         for (edge_index, edge) in graph.edges.iter().enumerate() {
-            ctx.poll()?;
+            ctx.bounds().poll()?;
             if edge.from != node {
                 continue;
             }
@@ -719,7 +719,7 @@ fn digital_path_to(
                 let mut path = Vec::new();
                 let mut at = edge.to;
                 while at != initial {
-                    ctx.poll()?;
+                    ctx.bounds().poll()?;
                     let Some((previous, edge)) = parent.get(at).copied().flatten() else {
                         return Ok(None);
                     };
@@ -766,7 +766,7 @@ fn prefer_digital_undefined(
     let mut candidates = candidates;
     let mut earliest = None;
     for candidate in candidates.drain(..) {
-        ctx.poll().map_err(R::Stopped)?;
+        ctx.bounds().poll().map_err(R::Stopped)?;
         if earliest
             .as_ref()
             .is_none_or(|(prior, _): &(usize, graph::GraphUndefined)| candidate.0 < *prior)
@@ -814,7 +814,7 @@ fn digital_possible_paths(
     use DigitalGraphExecutionRefusal as R;
     let mut paths = Vec::new();
     for (initial, &node) in graph.initials.iter().enumerate() {
-        ctx.poll().map_err(R::Stopped)?;
+        ctx.bounds().poll().map_err(R::Stopped)?;
         let Some(path) = digital_path_to(graph, node, target, ctx).map_err(R::Stopped)? else {
             return Ok(DigitalDecision::Trap {
                 initial,
@@ -835,7 +835,7 @@ fn digital_always_possible_failure(
     use DigitalGraphExecutionRefusal as R;
     let reaches_target = digital_predecessors_of(graph, target, ctx).map_err(R::Stopped)?;
     for (node, (&is_source, &can_reach)) in source.iter().zip(&reaches_target).enumerate() {
-        ctx.poll().map_err(R::Stopped)?;
+        ctx.bounds().poll().map_err(R::Stopped)?;
         if is_source && !can_reach {
             return Ok(digital_stem_to(graph, node, ctx)
                 .map_err(R::Stopped)?
@@ -855,7 +855,7 @@ fn digital_unique_path_failure(
 ) -> Result<DigitalDecision, DigitalGraphExecutionRefusal> {
     use DigitalGraphExecutionRefusal as R;
     for (node, is_source) in source.iter().copied().enumerate() {
-        ctx.poll().map_err(R::Stopped)?;
+        ctx.bounds().poll().map_err(R::Stopped)?;
         if !is_source {
             continue;
         }
@@ -907,17 +907,17 @@ fn digital_determinize(
     let mut accepting = vec![false];
     let mut at = 0;
     while at < subsets.len() {
-        ctx.poll()?;
+        ctx.bounds().poll()?;
         let subset = subsets[at].clone();
         let mut symbols: Vec<(
             filament_semantic_value::model_transition::ModelTransition,
             Vec<usize>,
         )> = Vec::new();
         for node in subset {
-            ctx.poll()?;
+            ctx.bounds().poll()?;
             accepting[at] |= target.get(node).copied().unwrap_or(false);
             for edge in &graph.edges {
-                ctx.poll()?;
+                ctx.bounds().poll()?;
                 if edge.from != node {
                     continue;
                 }
@@ -926,7 +926,7 @@ fn digital_determinize(
                 };
                 let mut destinations_for_symbol = None;
                 for (old, destinations) in &mut symbols {
-                    ctx.poll()?;
+                    ctx.bounds().poll()?;
                     if old == symbol {
                         destinations_for_symbol = Some(destinations);
                         break;
@@ -940,11 +940,11 @@ fn digital_determinize(
             }
         }
         for (symbol, destinations) in symbols {
-            ctx.poll()?;
+            ctx.bounds().poll()?;
             let next = digital_epsilon_closure(graph, destinations, ctx)?;
             let mut target_state = None;
             for (index, old) in subsets.iter().enumerate() {
-                ctx.poll()?;
+                ctx.bounds().poll()?;
                 if same_digital_subset(old, &next, ctx)? {
                     target_state = Some(index);
                     break;
@@ -976,7 +976,7 @@ fn same_digital_subset(
         return Ok(false);
     }
     for (left, right) in left.iter().zip(right) {
-        ctx.poll()?;
+        ctx.bounds().poll()?;
         if left != right {
             return Ok(false);
         }
@@ -992,7 +992,7 @@ fn digital_epsilon_closure(
     let mut seen = vec![false; graph.nodes.len()];
     let mut queue = std::collections::VecDeque::new();
     for start in starts {
-        ctx.poll()?;
+        ctx.bounds().poll()?;
         if let Some(mark) = seen.get_mut(start) {
             if !*mark {
                 *mark = true;
@@ -1001,9 +1001,9 @@ fn digital_epsilon_closure(
         }
     }
     while let Some(node) = queue.pop_front() {
-        ctx.poll()?;
+        ctx.bounds().poll()?;
         for edge in &graph.edges {
-            ctx.poll()?;
+            ctx.bounds().poll()?;
             if edge.from != node || edge.transition.is_some() {
                 continue;
             }
@@ -1017,7 +1017,7 @@ fn digital_epsilon_closure(
     }
     let mut closure = Vec::new();
     for (node, yes) in seen.iter().enumerate() {
-        ctx.poll()?;
+        ctx.bounds().poll()?;
         if *yes {
             closure.push(node);
         }
@@ -1031,13 +1031,13 @@ fn digital_first_accepted_words(
 ) -> Result<Vec<Vec<filament_semantic_value::model_transition::ModelTransition>>, Stop> {
     let mut can_accept = dfa.accepting.clone();
     loop {
-        ctx.poll()?;
+        ctx.bounds().poll()?;
         let mut changed = false;
         for (from, outgoing) in dfa.transitions.iter().enumerate() {
-            ctx.poll()?;
+            ctx.bounds().poll()?;
             let mut reaches_accepting = false;
             for (_, to) in outgoing {
-                ctx.poll()?;
+                ctx.bounds().poll()?;
                 if can_accept[*to] {
                     reaches_accepting = true;
                     break;
@@ -1056,7 +1056,7 @@ fn digital_first_accepted_words(
     let mut queue = std::collections::VecDeque::from([(0_usize, Vec::new())]);
     let mut words = Vec::new();
     while let Some((state, word)) = queue.pop_front() {
-        ctx.poll()?;
+        ctx.bounds().poll()?;
         if dfa.accepting[state] {
             words.push(word.clone());
             if words.len() == 2 {
@@ -1067,7 +1067,7 @@ fn digital_first_accepted_words(
             continue;
         }
         for (symbol, next_state) in &dfa.transitions[state] {
-            ctx.poll()?;
+            ctx.bounds().poll()?;
             if can_accept[*next_state] {
                 let mut next = word.clone();
                 next.push(symbol.clone());
@@ -1092,12 +1092,12 @@ fn digital_path_for_word(
     *value = true;
     let mut paths = std::collections::VecDeque::from([(start, 0_usize, Vec::new())]);
     while let Some((node, at, path)) = paths.pop_front() {
-        ctx.poll()?;
+        ctx.bounds().poll()?;
         if at == word.len() && target.get(node).copied().unwrap_or(false) {
             return Ok(Some(path));
         }
         for (edge_index, edge) in graph.edges.iter().enumerate() {
-            ctx.poll()?;
+            ctx.bounds().poll()?;
             if edge.from != node {
                 continue;
             }
@@ -1132,20 +1132,20 @@ fn digital_predecessors_of(
 ) -> Result<Vec<bool>, Stop> {
     let mut reaches = Vec::with_capacity(target.len());
     for value in target {
-        ctx.poll()?;
+        ctx.bounds().poll()?;
         reaches.push(*value);
     }
     let mut queue = std::collections::VecDeque::new();
     for (index, yes) in reaches.iter().enumerate() {
-        ctx.poll()?;
+        ctx.bounds().poll()?;
         if *yes {
             queue.push_back(index);
         }
     }
     while let Some(node) = queue.pop_front() {
-        ctx.poll()?;
+        ctx.bounds().poll()?;
         for edge in &graph.edges {
-            ctx.poll()?;
+            ctx.bounds().poll()?;
             if edge.to != node {
                 continue;
             }
@@ -1166,7 +1166,7 @@ fn digital_stem_to(
     ctx: &EvalContext<'_>,
 ) -> Result<Option<(usize, Vec<usize>)>, Stop> {
     for (initial, &start) in graph.initials.iter().enumerate() {
-        ctx.poll()?;
+        ctx.bounds().poll()?;
         let mut parent = vec![None; graph.nodes.len()];
         let mut seen = vec![false; graph.nodes.len()];
         let Some(mark) = seen.get_mut(start) else {
@@ -1175,12 +1175,12 @@ fn digital_stem_to(
         *mark = true;
         let mut queue = std::collections::VecDeque::from([start]);
         while let Some(node) = queue.pop_front() {
-            ctx.poll()?;
+            ctx.bounds().poll()?;
             if node == target {
                 let mut path = Vec::new();
                 let mut at = target;
                 while at != start {
-                    ctx.poll()?;
+                    ctx.bounds().poll()?;
                     let Some((previous, edge)) = parent.get(at).copied().flatten() else {
                         return Ok(None);
                     };
@@ -1191,7 +1191,7 @@ fn digital_stem_to(
                 return Ok(Some((initial, path)));
             }
             for (edge_index, edge) in graph.edges.iter().enumerate() {
-                ctx.poll()?;
+                ctx.bounds().poll()?;
                 if edge.from != node {
                     continue;
                 }
