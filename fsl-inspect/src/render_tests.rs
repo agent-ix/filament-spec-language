@@ -415,7 +415,6 @@ fn json_outcome_render_does_not_consult_optional_witness_source_map() {
         RenderForm::Json,
         &RenderSources::from_sources([]),
         RenderLimits::default(),
-        &Cancel::new(),
         fixture.bounds(),
         fixture.storage(),
     )
@@ -427,7 +426,6 @@ fn json_outcome_render_does_not_consult_optional_witness_source_map() {
             fsl_foundation::source::provenance::PackageSourceMap::default(),
         )),
         RenderLimits::default(),
-        &Cancel::new(),
         fixture.bounds(),
         fixture.storage(),
     )
@@ -503,7 +501,6 @@ fn replay_text_faults_on_missing_results_and_row_labels() {
 
     let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
     let limits = RenderLimits::default();
-    let cancel = Cancel::new();
     let render = |result| {
         let document =
             OutcomeDocument::new(Operation::Replay, Some(OutcomeStage::S8), Category::Success)
@@ -513,7 +510,6 @@ fn replay_text_faults_on_missing_results_and_row_labels() {
             RenderForm::Text,
             &RenderSources::from_sources([]),
             limits,
-            &cancel,
             fixture.bounds(),
             fixture.storage(),
         )

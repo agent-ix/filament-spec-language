@@ -3,7 +3,6 @@
 //! `replayed` result (FR-286) as one `result <index>: <arm> <settlement>` line
 //! per entry after the header, and a refused replay with no `result` line.
 
-use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
 use fsl_inspect::{render_outcome, RenderForm, RenderSources};
 use fsl_replay::{
@@ -19,7 +18,6 @@ fn text(document: &OutcomeDocument) -> String {
         RenderForm::Text,
         &RenderSources::from_sources(Vec::new()),
         RenderLimits::default(),
-        &Cancel::new(),
         render_context.bounds(),
         render_context.storage(),
     )
