@@ -370,9 +370,20 @@ pub fn call_site<W: super::SourceWriter, S: CallSiteSelection>(
             "package-name-is-a-library-name",
         )))
     })?;
-    let refusal = |failure| match spine::refusal_or_fault(failure) {
-        Ok(refusal) => Box::new(CallSiteRefusal::from(*refusal)),
-        Err(fault) => Box::new(CallSiteRefusal::Fault(fault)),
+    let refusal = |failure| match failure {
+        fsl_foundation::diagnostic::StageFailure::Stopped(stop) => {
+            Box::new(CallSiteRefusal::KernelStop(stop))
+        }
+        other => match spine::refusal_or_fault(other) {
+            Ok(refusal) => Box::new(CallSiteRefusal::from(*refusal)),
+            Err(spine::FrontEndStop::Cancelled(cause)) => Box::new(CallSiteRefusal::KernelStop(
+                filament_exact::Stop::Cancelled { cause },
+            )),
+            Err(spine::FrontEndStop::Kernel(stop)) => {
+                Box::new(CallSiteRefusal::KernelStop(stop))
+            }
+            Err(spine::FrontEndStop::Fault(fault)) => Box::new(CallSiteRefusal::Fault(fault)),
+        },
     };
     let limits = spine::SpineLimits::default();
     let parsed = spine::parse_with_context(

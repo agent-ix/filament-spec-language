@@ -998,6 +998,7 @@ pub(super) fn front_end_failure(failure: spine::FrontEndFailure) -> Result<Execu
         StageFailure::Cancelled(cause) => Err(Failure::unclassified_kernel_stop(
             filament_exact::Stop::Cancelled { cause },
         )),
+        StageFailure::Stopped(stop) => Err(Failure::unclassified_kernel_stop(stop)),
         StageFailure::Fault(fault) => from_document(
             OutcomeDocument::from_run_refusal(
                 fsl_replay::Operation::Execute,
