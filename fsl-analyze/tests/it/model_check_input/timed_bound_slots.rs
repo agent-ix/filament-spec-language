@@ -94,14 +94,12 @@ fn assert_bounded_family_keeps_held_two(body: &str) {
                 .map(|node| &node.body)
         })
         .collect::<Vec<_>>();
-    let mut budget = fsl_package::V2ReadLimits::fixture()
-        .native_join_budget()
-        .with_execution(exec.bounds(), exec.builder());
-    let owner = PackageModelInput::of(
+    let owner = PackageModelInput::of_bounded(
             &bare,
             world.request().packages,
             ModelNormalizationLimits::default(),
-            &mut budget,
+            exec.bounds(),
+            exec.builder(),
         )
         .unwrap_or_else(|error| {
             panic!(

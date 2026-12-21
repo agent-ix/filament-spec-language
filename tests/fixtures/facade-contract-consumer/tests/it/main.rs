@@ -978,27 +978,25 @@ temporal T using t over (r: M::Widget) clock \"model-time\" on origin { eventual
             filament_observation::Identity::new("revision:consumer"),
         );
         let observation_source = filament_observation::Identity::new("source:consumer");
-        let mut budget = filament_contract_model::NativeJoinBudget::new(100, 100);
-        let result = fsl_analyze::monitor_root::admit_progress_view(
-            root,
-            fsl_analyze::monitor_root::PlanAuthoritySelection {
-                source: &selected_source,
-                claim: &claim,
-                observation_subject: &observation_subject,
-                observation_clock: &observation_clock,
-                observation_source: &observation_source,
-            },
-            None,
-            fsl_analyze::monitor_root::PlanAuthorityValidationCaps {
-                read: filament_contract_model::CheckedPackageReadLimits::bounded(),
-                order: filament_canonical::Limits::new(1 << 20),
-            },
-            &mut budget,
-            filament_contract_model::NativeJoinLocus {
-                source: filament_contract_model::NativeJoinLocusSource::ReachedRow(0),
-                form: "consumer_progress_view",
-            },
-        );
+        let result = with_route(|exec| {
+            fsl_analyze::monitor_root::admit_progress_view(
+                root,
+                fsl_analyze::monitor_root::PlanAuthoritySelection {
+                    source: &selected_source,
+                    claim: &claim,
+                    observation_subject: &observation_subject,
+                    observation_clock: &observation_clock,
+                    observation_source: &observation_source,
+                },
+                None,
+                fsl_analyze::monitor_root::PlanAuthorityValidationCaps {
+                    read: filament_contract_model::CheckedPackageReadLimits::bounded(),
+                    order: filament_canonical::Limits::new(1 << 20),
+                },
+                exec.bounds(),
+                exec.storage().budget(),
+            )
+        });
         assert!(matches!(
             result,
             Err(fsl_analyze::monitor_root::PlanAuthorityRefusal::MissingProgress)

@@ -822,8 +822,12 @@ fn a_package_route_refutation_replays_from_the_handoff_as_the_source_refutation(
         fsl_package::identity_rows(&emission, &admitted, &mut budget).expect("the identity rows");
     let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
         .expect("the equality rows");
-    let identity_bytes = identities.to_bytes(&admitted).expect("identities.json");
-    let equality_bytes = equality.to_bytes(&admitted).expect("equality.json");
+    let identity_bytes = identities
+        .to_bytes(&admitted, budget.bounds(), budget.storage())
+        .expect("identities.json");
+    let equality_bytes = equality
+        .to_bytes(&admitted, budget.bounds(), budget.storage())
+        .expect("equality.json");
     let bare = BarePackage::new(&admitted)
         .with_canonical_bytes(&bytes)
         .with_supply(
@@ -834,11 +838,12 @@ fn a_package_route_refutation_replays_from_the_handoff_as_the_source_refutation(
             &mut budget,
         )
         .expect("the supply joins");
-    let input = fsl_eval::simulation::model::PackageModelInput::of(
+    let input = fsl_eval::simulation::model::PackageModelInput::of_bounded(
         &bare,
         binding.packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        &mut budget,
+        budget.bounds(),
+        budget.storage(),
     )
     .expect("the package route reads every form")
     .with_reference_budget(
@@ -918,8 +923,12 @@ fn over_package_route(
         fsl_package::identity_rows(&emission, &admitted, &mut budget).expect("the identity rows");
     let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
         .expect("the equality rows");
-    let identity_bytes = identities.to_bytes(&admitted).expect("identities.json");
-    let equality_bytes = equality.to_bytes(&admitted).expect("equality.json");
+    let identity_bytes = identities
+        .to_bytes(&admitted, budget.bounds(), budget.storage())
+        .expect("identities.json");
+    let equality_bytes = equality
+        .to_bytes(&admitted, budget.bounds(), budget.storage())
+        .expect("equality.json");
     let bare = BarePackage::new(&admitted)
         .with_canonical_bytes(&bytes)
         .with_supply(

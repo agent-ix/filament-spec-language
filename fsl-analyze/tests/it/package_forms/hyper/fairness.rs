@@ -95,8 +95,14 @@ fn both_model_inputs_require_the_declaring_fairness_owner() {
                 &mut budget,
             )
             .expect("supply joins");
-        let input = PackageModelInput::of(&bare, &packages, ModelNormalizationLimits::default(), &mut budget)
-            .expect("model input");
+        let input = PackageModelInput::of_bounded(
+            &bare,
+            &packages,
+            ModelNormalizationLimits::default(),
+            budget.bounds(),
+            budget.storage(),
+        )
+        .expect("model input");
         for result in [
             input.hyper_clause(claim, 10_000, fixture_bounds(), fixture_storage()),
             input

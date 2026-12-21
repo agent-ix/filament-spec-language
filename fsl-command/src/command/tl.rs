@@ -344,7 +344,15 @@ pub(super) fn lower_over_package(
         run.context.builder(),
     )
         .map_err(|stop| super::ctx_stop(run.context, stop))?
-        .map_err(|_| fault("a named clause reads as a temporal clause"))?;
+        .map_err(|refusal| match refusal {
+            fsl_package::checked_views::ViewRefusal::UnresolvedClause => {
+                fault("a named clause reads as a temporal clause")
+            }
+            other => RunCause::ClauseRequest {
+                member: "tl_lowering".to_owned(),
+                reason: other.to_string(),
+            },
+        })?;
     // Preserve source-route refusal order: classify the checked profile before
     // doing package observation, which may read snapshots and build a world.
     let profile = filament_checked::model::temporal::TemporalProfile::ALL

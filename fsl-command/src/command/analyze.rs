@@ -146,15 +146,9 @@ mod dependency_join_cause_tests {
     #[trace("FR-940-AC-76")]
     #[test]
     fn pending_package_form_message_omits_the_internal_node_identity() {
-        let cancel = filament_exact::Cancel::new();
-        let bounds = fsl_replay_spine::route::route_bounds(
-            fsl_replay_base::limits::default_value_limits(),
-            &cancel,
-        );
-        let exec = fsl_replay_spine::route::route_ctx(
-            &bounds,
-            filament_eval::StorageLimits::default(),
-        );
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let route_ctx = fixture.exec();
+        let route_stop = |stop| super::super::ctx_stop(&route_ctx, stop);
         let cause = package_input_refusal(
             fsl_eval::simulation::model::PendingPackageForm::Form {
                 form: fsl_package::UnreadModelForm::TimedGuardFamilies,
@@ -165,7 +159,7 @@ mod dependency_join_cause_tests {
                 },
             },
             "package",
-            |stop| super::super::ctx_stop(&exec, stop),
+            route_stop,
         );
         let message = cause.to_string();
         assert!(
@@ -590,12 +584,25 @@ pub(super) fn dependency_join_cause(refusal: fsl_package_base::DependencyJoinRef
 /// admitted package's own rows is an internal fault.
 fn package_composition_cause(
     _node: &fsl_package::CheckedNodeId,
-    refusal: &fsl_replay::planner::PackageCompositionRefusal,
+    refusal: fsl_replay::planner::PackageCompositionRefusal,
 ) -> RunCause {
     let fsl_replay::planner::PackageCompositionRefusal::Stopped { stop, .. } = refusal else {
         return RunCause::AnalyzeFault;
     };
     input_stop_cause(stop, "bounded composition projection stopped".to_owned())
+}
+
+fn package_route_ctx<'a>(
+    bounds: &'a filament_exact::Bounds,
+    storage: &'a filament_exact::StorageBudget,
+) -> fsl_eval::context::EvalContext<'a> {
+    fsl_replay_spine::route::route_ctx(
+        bounds,
+        filament_eval::StorageLimits {
+            pending_bytes: 0,
+            builder_bytes: storage.bound(),
+        },
+    )
 }
 
 /// Execute an admitted package through its existing bare analysis view.
@@ -618,8 +625,8 @@ fn run_package_with<R>(
     let options = &effective_options;
     let engines = engines_with(providers, options)?;
     let PackageSelection {
-        bounds: _,
-        storage: _,
+        bounds,
+        storage,
         engine_set: _,
         admitted,
         members,
@@ -631,6 +638,7 @@ fn run_package_with<R>(
         diagnostics: _,
         request,
     } = selection;
+    let route_ctx = package_route_ctx(&bounds, &storage);
     let AdmittedHandoff {
         package: admitted,
         identities,
@@ -769,8 +777,10 @@ fn package_clause_refusal(
     use fsl_semantics::source::PackageClauseRefusal;
     let message = format!("the selected package clause at {node:?} could not rebuild: {refusal:?}");
     let (code, cause) = match refusal {
-        PackageClauseRefusal::Stopped(stop)
-        | PackageClauseRefusal::Domains(fsl_semantics::family::ClassifyFailure::Stopped(stop)) => {
+        PackageClauseRefusal::Stopped(stop) => {
+            return RunCause::AnalyzeOutcomeRead(AnalyzeReadError::Stopped(stop));
+        }
+        PackageClauseRefusal::Domains(fsl_semantics::family::ClassifyFailure::Stopped(stop)) => {
             return RunCause::NativeStop(stop)
         }
         PackageClauseRefusal::Profile(_) => {
@@ -835,17 +845,10 @@ mod package_intake_tests {
         use fsl_package_base::{
             NativeJoinCause, NativeJoinFailure, NativeJoinLimits, NativeRowError,
         };
-        let cancel = filament_exact::Cancel::new();
-        let bounds = fsl_replay_spine::route::route_bounds(
-            fsl_replay_base::limits::default_value_limits(),
-            &cancel,
-        );
-        let exec = fsl_replay_spine::route::route_ctx(
-            &bounds,
-            filament_eval::StorageLimits::default(),
-        );
-        let route_stop = |stop| super::super::ctx_stop(&exec, stop);
 
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let route_ctx = fixture.exec();
+        let route_stop = |stop| super::super::ctx_stop(&route_ctx, stop);
         let budget = NativeJoinBudget::new(3, 7);
         let locus = NativeJoinLocus {
             source: NativeJoinLocusSource::AdapterRow(7),
@@ -913,21 +916,13 @@ mod package_intake_tests {
             );
         }
     }
-
     /// Input admission retains its own class rather than becoming an unnamed fault.
     #[trace("FR-850-AC-3", "FR-940-AC-6")]
     #[test]
     fn package_input_failures_preserve_the_typed_form() {
-        let cancel = filament_exact::Cancel::new();
-        let bounds = fsl_replay_spine::route::route_bounds(
-            fsl_replay_base::limits::default_value_limits(),
-            &cancel,
-        );
-        let exec = fsl_replay_spine::route::route_ctx(
-            &bounds,
-            filament_eval::StorageLimits::default(),
-        );
-        let route_stop = |stop| super::super::ctx_stop(&exec, stop);
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let route_ctx = fixture.exec();
+        let route_stop = |stop| super::super::ctx_stop(&route_ctx, stop);
         let slot = || Box::new(Fault(InternalFault::new("test", "world-invariant")).into());
         let record = || AdmissionRecord {
             catalog: CatalogCode::new("invalid_model_binding", "wrong-model-selection"),
@@ -997,16 +992,9 @@ mod package_intake_tests {
     #[trace("FR-940-AC-39")]
     #[test]
     fn timed_clause_ambiguities_keep_distinct_typed_causes() {
-        let cancel = filament_exact::Cancel::new();
-        let bounds = fsl_replay_spine::route::route_bounds(
-            fsl_replay_base::limits::default_value_limits(),
-            &cancel,
-        );
-        let exec = fsl_replay_spine::route::route_ctx(
-            &bounds,
-            filament_eval::StorageLimits::default(),
-        );
-        let route_stop = |stop| super::super::ctx_stop(&exec, stop);
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let route_ctx = fixture.exec();
+        let route_stop = |stop| super::super::ctx_stop(&route_ctx, stop);
         let node = || fsl_package::CheckedNodeId {
             package: "test/timed".into(),
             path: Vec::new(),
@@ -1180,7 +1168,7 @@ mod package_intake_tests {
             },
             locus: None,
         };
-        let cause = package_composition_cause(&node, &refusal);
+        let cause = package_composition_cause(&node, refusal);
         assert_eq!(cause.code().as_str(), "stage_limit_exceeded");
         assert_eq!(cause.category().exit_code(), 22);
         let RunCause::AnalyzePackage { message, .. } = cause else {
@@ -1199,7 +1187,7 @@ mod package_intake_tests {
             },
             locus: None,
         };
-        let cause = package_composition_cause(&node, &cancelled);
+        let cause = package_composition_cause(&node, cancelled);
         assert_eq!(cause.code().as_str(), "cancelled");
         let RunCause::SpineRun(refusal) = cause else {
             panic!("a cancelled projection keeps its typed run stop");
@@ -1209,7 +1197,7 @@ mod package_intake_tests {
             fsl_replay::spine::RunRefusal::Cancelled(filament_exact::CancelCause::Deadline)
         ));
         assert!(matches!(
-            package_composition_cause(&node, &PackageCompositionRefusal::Member),
+            package_composition_cause(&node, PackageCompositionRefusal::Member),
             RunCause::AnalyzeFault
         ));
     }
@@ -3084,6 +3072,7 @@ fn with_settled_items<'u, R>(
             message: ambiguity.to_string(),
         })?;
     let subject = &routed.subject;
+    let mut route_ctx = package_route_ctx(&routed.bounds, &routed.storage);
     let mut resolved = resolve_items_with_protocol_ordinals(
         ItemResolutionSubject { package, subject },
         routed.items.as_deref(),
@@ -4072,7 +4061,7 @@ pub(super) fn analyze_document_cause(error: AnalyzeDocumentError) -> RunCause {
             RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Stopped(record)))
         }
         AnalyzeDocumentError::Kernel(stop) => input_stop_cause(
-            &stop,
+            stop,
             "analyze admission kernel operation stopped".to_owned(),
         ),
         AnalyzeDocumentError::CauseCodec(error) => {

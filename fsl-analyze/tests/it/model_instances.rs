@@ -1726,11 +1726,12 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
                 &mut V2ReadLimits::fixture().native_join_budget(),
             )
             .expect("the handoff admits");
-        let input = PackageModelInput::of(
+        let input = PackageModelInput::of_bounded(
             &bare,
             &world.documents.packages,
             ModelNormalizationLimits::default(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the model input rebuilds");
         let source = world.subject(&package, bounded());

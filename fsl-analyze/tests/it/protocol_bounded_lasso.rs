@@ -756,8 +756,8 @@ fn echo_cycle_keys_preserve_read_delivery_labels_and_pair_unread_steps() {
 
     let reading_system = system.with_cycle_keys(reads);
     assert_ne!(
-        reading_system.loop_state_key(&s1).unwrap(),
-        reading_system.loop_state_key(s2).unwrap()
+        reading_system.loop_state_key(&s1, &TestRoot::new().exec()).unwrap(),
+        reading_system.loop_state_key(s2, &TestRoot::new().exec()).unwrap()
     );
     let explored = fsl_analyze::model_check::retain(
         &reading_system,
@@ -765,6 +765,7 @@ fn echo_cycle_keys_preserve_read_delivery_labels_and_pair_unread_steps() {
         filament_semantic_value::identity_limits::IdentityLimits::default(),
         Some(8),
         || false,
+        &mut TestRoot::new().exec(),
     )
     .unwrap();
     assert!(
@@ -865,6 +866,7 @@ fn echo_message_read_set_keeps_ordinals_and_canonicalizes_delivery_indices() {
         filament_semantic_value::identity_limits::IdentityLimits::default(),
         Some(8),
         || false,
+        &mut TestRoot::new().exec(),
     )
     .unwrap();
     assert!(
@@ -996,6 +998,7 @@ fn echo_message_read_set_keeps_ordinals_and_canonicalizes_delivery_indices() {
         filament_semantic_value::identity_limits::IdentityLimits::default(),
         Some(8),
         || false,
+        &mut TestRoot::new().exec(),
     )
     .unwrap();
     assert!(
@@ -1262,10 +1265,12 @@ fn loop_received_message_ordinals_canonicalize_and_en1_closes() {
         3,
         "received-message next-delivery bounds and ordinal counters differ concretely"
     );
-    let initial_cycle_key = system.loop_state_key(&loop_states[0]).unwrap();
+    let initial_cycle_key = system
+        .loop_state_key(&loop_states[0], &TestRoot::new().exec())
+        .unwrap();
     for state in &loop_states {
         assert_eq!(
-            system.loop_state_key(state).unwrap(),
+            system.loop_state_key(state, &TestRoot::new().exec()).unwrap(),
             initial_cycle_key,
             "unread message ordinal and received-message bounds are canonicalized"
         );
@@ -1279,10 +1284,12 @@ fn loop_received_message_ordinals_canonicalize_and_en1_closes() {
         })
         .collect();
     assert_eq!(sent_keys.len(), 2, "the concrete sent occurrences differ");
-    let sent_cycle_key = system.loop_state_key(&sent_states[0]).unwrap();
+    let sent_cycle_key = system
+        .loop_state_key(&sent_states[0], &TestRoot::new().exec())
+        .unwrap();
     for state in &sent_states {
         assert_eq!(
-            system.loop_state_key(state).unwrap(),
+            system.loop_state_key(state, &TestRoot::new().exec()).unwrap(),
             sent_cycle_key,
             "post-send states retain one canonical queued-message identity"
         );
@@ -1787,7 +1794,7 @@ fn pending_interval_send_lifts_a_full_cycle_across_concrete_ordinals() {
             .canonical_state_key(state, &TestRoot::new().exec())
             .unwrap()
     };
-    let cycle = |state: &_| system.loop_state_key(state).unwrap();
+    let cycle = |state: &_| system.loop_state_key(state, &TestRoot::new().exec()).unwrap();
     assert!(queue_delivery_indices(&full(&empty0)).is_empty());
     assert!(queue_delivery_indices(&full(&empty1)).is_empty());
     assert_ne!(full(&empty0), full(&empty1));
@@ -1904,7 +1911,7 @@ fn pending_interval_send_keeps_progress_without_copies_despite_drained_history()
                         && row["value"]["value"] == "3"
                 }));
         }
-        let key = raw.loop_state_key(&drained).unwrap();
+        let key = raw.loop_state_key(&drained, &TestRoot::new().exec()).unwrap();
         assert_pending_progress(&key, "0", "2", "1");
         assert_eq!(tagged_key_members(&key, "next-delivery").len(), 1);
         assert_eq!(map_value_for_tag(&key, "bounds", "message-ordinal"), None);
@@ -1962,7 +1969,7 @@ fn pending_interval_send_rank_tracks_the_last_older_live_copy() {
         ),
         [2, 0]
     );
-    let key = raw.loop_state_key(&both).unwrap();
+    let key = raw.loop_state_key(&both, &TestRoot::new().exec()).unwrap();
     assert_pending_progress(&key, "1", "1", "2");
     assert_eq!(
         map_value_for_tag(&key, "bounds", "message-ordinal").as_deref(),
@@ -1985,7 +1992,7 @@ fn pending_interval_send_rank_tracks_the_last_older_live_copy() {
         "1",
         "2",
     );
-    let key = raw.loop_state_key(&alone).unwrap();
+    let key = raw.loop_state_key(&alone, &TestRoot::new().exec()).unwrap();
     assert_pending_progress(&key, "0", "1", "2");
     assert_eq!(map_value_for_tag(&key, "bounds", "message-ordinal"), None);
     assert_eq!(tagged_key_members(&key, "next-delivery").len(), 1);

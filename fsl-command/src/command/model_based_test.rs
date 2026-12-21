@@ -405,9 +405,7 @@ fn partition_record(
             value: text.clone(),
         },
         None => TypedValue::Integer {
-            value: partition
-                .value
-                .to_decimal_text(bounds, storage)
+            value: crate::bounded::integer_text(&partition.value, bounds, storage)
                 .map_err(super::bare_stop)?
                 .to_string(),
         },
@@ -468,8 +466,7 @@ fn copy_node_key(
 ) -> Result<filament_exact::NodeKey> {
     let wire = fsl_foundation::node_wire::node_key_to_json(node, bounds, storage)
         .map_err(super::bare_stop)?;
-    fsl_foundation::node_wire::node_key_from_json(&wire, bounds, storage)
-        .map_err(super::bare_stop)
+    fsl_foundation::node_wire::node_key_from_json(&wire, bounds, storage).map_err(super::bare_stop)
 }
 
 /// The `{node, occurrence}` locus of the occurrence of `node` at `origin`.
@@ -645,7 +642,12 @@ fn undefined_cause_record(
 ) -> Result<wire::model_based_test_result::Cause> {
     Ok(wire::model_based_test_result::Cause::UndefinedEvaluation {
         at: wire::model_based_test_result::UndefinedWhere {
-            locus: document_locus(undefined.locus.node(), undefined.locus.origin(), bounds, storage)?,
+            locus: document_locus(
+                undefined.locus.node(),
+                undefined.locus.origin(),
+                bounds,
+                storage,
+            )?,
         },
         cause: fsl_replay::undefined_reason(&undefined.cause).to_owned(),
     })
@@ -784,22 +786,24 @@ pub(super) fn result_record(
                 .provenance
                 .size_bounded
                 .iter()
-                .map(|root| Ok(SizeBounded {
-                    root: wire::model_based_test_result::Root {
-                        node: WireNodeId(copy_node_key(
-                            &root.node,
-                            exec.bounds(),
-                            exec.builder(),
-                        )?),
-                        path: root.path.clone(),
-                    },
-                    measures: root
-                        .measures
-                        .iter()
-                        .map(|name| (*name).to_owned())
-                        .collect(),
-                    values: root.values.clone(),
-                }))
+                .map(|root| {
+                    Ok(SizeBounded {
+                        root: wire::model_based_test_result::Root {
+                            node: WireNodeId(copy_node_key(
+                                &root.node,
+                                exec.bounds(),
+                                exec.builder(),
+                            )?),
+                            path: root.path.clone(),
+                        },
+                        measures: root
+                            .measures
+                            .iter()
+                            .map(|name| (*name).to_owned())
+                            .collect(),
+                        values: root.values.clone(),
+                    })
+                })
                 .collect::<Result<Vec<_>>>()?,
             value_bound_cuts: if state_model {
                 Some(ValueBoundCuts {
@@ -872,14 +876,18 @@ pub(super) fn prepare(
     );
     let effective = super::overrides::effective_limits(
         super::overrides::RunRoute::ModelBasedTest,
-        super::overrides::RequestLimits::default(),
+        super::overrides::RequestLimits {
+            value_limits: published.value,
+            observation: None,
+        },
         overrides,
     )?;
     let limits = effective.spine;
-    let selection = decode(member, intake.bounds(), intake.storage()).map_err(|error| match error {
-        DecodeError::Request(cause) => cause,
-        DecodeError::Stop(stop) => intake.stop(stop),
-    })?;
+    let selection =
+        decode(member, intake.bounds(), intake.storage()).map_err(|error| match error {
+            DecodeError::Request(cause) => cause,
+            DecodeError::Stop(stop) => intake.stop(stop),
+        })?;
     if request.package.is_some()
         || request.call.is_some()
         || request.clause.is_some()
@@ -1130,9 +1138,9 @@ pub(super) fn prepare(
     let mut ctx =
         fsl_replay_spine::route::route_ctx(&run_bounds, filament_eval::StorageLimits::default());
     let record = fsl_eval::simulation::model::run_model_based_test(
-        fsl_eval::simulation::model::ModelBasedTestInput::Source(
-            Box::new(fsl_eval::simulation::model::ModelCheckInput::source(package)),
-        ),
+        fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(
+            fsl_eval::simulation::model::ModelCheckInput::source(package),
+        )),
         &request,
         &fsl_eval::simulation::model::NativeAdmission,
         &mut ctx,
@@ -1169,9 +1177,7 @@ mod tests {
 
     const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n";
 
-    fn fixture_packages<'a>(
-        documents: impl IntoIterator<Item = &'a [u8]>,
-    ) -> ModelPackageInput {
+    fn fixture_packages<'a>(documents: impl IntoIterator<Item = &'a [u8]>) -> ModelPackageInput {
         let context = fsl_replay_base::test_support::FixtureContext::new();
         fsl_model_intake::package_input(documents, context.bounds(), context.storage())
             .expect("the fixture model packages admit")
@@ -1186,8 +1192,8 @@ mod tests {
         let cancel = Cancel::new();
         let identity = SourceIdentity::new("agent-ix", "app");
         let limits = SpineLimits::default();
-        let context = fsl_replay_base::test_support::FixtureContext::new()
-            .with_cancel(cancel.clone());
+        let context =
+            fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
         let parsed = fsl_replay::spine::parse(
             &fsl_replay::spine::ParseRequest {
                 source: &identity,
@@ -1239,9 +1245,9 @@ mod tests {
         let mut context =
             fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         run_model_based_test(
-            fsl_eval::simulation::model::ModelBasedTestInput::Source(
-                Box::new(fsl_eval::simulation::model::ModelCheckInput::source(package)),
-            ),
+            fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(
+                fsl_eval::simulation::model::ModelCheckInput::source(package),
+            )),
             &ModelBasedTestRequest {
                 clause: Some(clause),
                 profile: filament_semantic_value::selection::DefinitionRef::new(
@@ -1277,10 +1283,8 @@ mod tests {
             fsl_replay_base::limits::default_value_limits(),
             &cancel,
         );
-        let ctx = fsl_replay_spine::route::route_ctx(
-            &bounds,
-            filament_eval::StorageLimits::default(),
-        );
+        let ctx =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         let record = result_record(result, "app", &ctx).expect("a record");
         let record = serde_json::to_value(record).expect("a record is JSON");
         let document = json!({"format": "native-model-based-test-result/1",

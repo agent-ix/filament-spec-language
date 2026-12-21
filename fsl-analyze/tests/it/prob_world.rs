@@ -939,11 +939,12 @@ impl World {
                 &mut budget,
             )
             .expect("the supply joins");
-        let owner = fsl_eval::simulation::model::PackageModelInput::of(
+        let owner = fsl_eval::simulation::model::PackageModelInput::of_bounded(
             &bare,
             &self.documents.packages,
             ModelNormalizationLimits::default(),
-            &mut budget,
+            budget.bounds(),
+            budget.storage(),
         )
         .unwrap_or_else(|pending| panic!("the package input admits: {pending}"));
         let package = fsl_replay::ProbabilityCheckSubject::from_package(

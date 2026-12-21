@@ -138,10 +138,12 @@ fn a_subject_with_no_initial_state_is_that_outcome_on_both_sides() {
     let records = {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let root = crate::route::TestRoot::new();
         analyze_items(
             &engines,
             vec![request],
-            &Cancel::new(),
+            root.bounds().cancel(),
+            &root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -178,10 +180,12 @@ fn an_en5_item_over_no_instances_settles_no_instance_without_proof_or_counterexa
     let records = {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let root = crate::route::TestRoot::new();
         analyze_items(
             &engines,
             vec![item],
-            &Cancel::new(),
+            root.bounds().cancel(),
+            &root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -263,10 +267,12 @@ fn an_unadmitted_form_over_no_initial_state_settles_no_initial_state() {
         let mut records = {
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            let root = crate::route::TestRoot::new();
             analyze_items(
                 &engines,
                 vec![item],
-                &Cancel::new(),
+                root.bounds().cancel(),
+                &root.exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )

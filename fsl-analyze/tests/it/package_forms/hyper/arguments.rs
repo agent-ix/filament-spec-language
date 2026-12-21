@@ -79,8 +79,14 @@ fn read<T>(
             &mut budget,
         )
         .expect("supply");
-    let input = PackageModelInput::of(&bare, &packages, ModelNormalizationLimits::default(), &mut budget)
-        .expect("model");
+    let input = PackageModelInput::of_bounded(
+        &bare,
+        &packages,
+        ModelNormalizationLimits::default(),
+        budget.bounds(),
+        budget.storage(),
+    )
+    .expect("model");
     check(&bare, &input)
 }
 

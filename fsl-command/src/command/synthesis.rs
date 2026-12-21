@@ -42,11 +42,10 @@ impl Default for SearchLimits {
 }
 
 impl SearchLimits {
-    fn cancellation(&self) -> Option<StopCause> {
+    fn cancellation(&self) -> Option<filament_exact::CancelCause> {
         self.cancel
             .as_ref()
             .and_then(filament_exact::Cancel::cause)
-            .map(StopCause::Cancelled)
     }
 
     /// The limit that stops the run once `work` units are spent, before any
@@ -61,7 +60,7 @@ impl SearchLimits {
     /// The limit that stops the search before the next candidate is evaluated.
     fn stop_before(&self, visited: u64, work: u64) -> Option<StopCause> {
         if let Some(cause) = self.cancellation() {
-            return Some(cause);
+            return Some(StopCause::Cancelled(cause));
         }
         if let Some(maximum) = self.max_candidates.filter(|maximum| visited >= *maximum) {
             return Some(StopCause::Candidates(maximum));
@@ -133,39 +132,27 @@ impl From<super::RunCause> for Halt {
     }
 }
 
-/// What a kernel stop does to the run: a cancellation or the deadline and
-/// every bound stop the run as `incomplete`, keeping the record `at` holds of
-/// where it stopped; a semantic refusal or a physical failure refuses it.
+/// Keep kernel Stops on the error path; only search caps produce incomplete
+/// synthesis outcomes.
 fn halt(ctx: &EvalContext<'_>, stop: Stop, at: Option<&filament_eval::StopRecord>) -> Halt {
     use filament_exact::PhysicalStop;
-    match stop {
-        Stop::Cancelled { cause } => Halt::Stop(StopCause::Cancelled(cause)),
-        other => match ctx.portable_stop(other, at) {
-            Ok(record) => match record.cause {
-                RecordCause::Cancelled => {
-                    Halt::Stop(StopCause::Cancelled(filament_exact::CancelCause::Requested))
-                }
-                RecordCause::Deadline => {
-                    Halt::Stop(StopCause::Cancelled(filament_exact::CancelCause::Deadline))
-                }
-                cause => Halt::Stop(StopCause::Bound {
-                    limit: cause.as_str(),
-                    value: record.bound.unwrap_or_default(),
-                    setting: record.setting.unwrap_or_default(),
-                }),
-            },
-            Err(fsl_foundation::stop_record::NotAStop(Stop::Physical(
-                PhysicalStop::Allocation { requested_bytes },
-            ))) => Halt::from(super::RunCause::NativeConstruction {
-                requested: requested_bytes,
-                location: None,
-            }),
-            Err(fsl_foundation::stop_record::NotAStop(refused_stop)) => Halt::from(refused(
-                "/request/synthesis",
-                format!("checked synthesis expression did not complete: {refused_stop:?}"),
-            )),
-        },
+    match ctx.portable_stop(stop.clone(), at) {
+        Ok(_) => Halt::from(super::ctx_stop(ctx, stop)),
+        Err(fsl_foundation::stop_record::NotAStop(Stop::Physical(
+            PhysicalStop::Allocation { requested_bytes },
+        ))) => Halt::from(super::RunCause::NativeConstruction {
+            requested: requested_bytes,
+            location: None,
+        }),
+        Err(fsl_foundation::stop_record::NotAStop(refused_stop)) => Halt::from(refused(
+            "/request/synthesis",
+            format!("checked synthesis expression did not complete: {refused_stop:?}"),
+        )),
     }
+}
+
+fn cancellation_failure(ctx: &EvalContext<'_>, cause: filament_exact::CancelCause) -> super::RunCause {
+    super::ctx_stop(ctx, Stop::Cancelled { cause })
 }
 
 /// What a candidate construction failure does to the run: a kernel stop as
@@ -421,20 +408,96 @@ pub(super) trait CandidateEvaluator {
     fn objective(&mut self, candidate: &ExactValue) -> Result<ExactValue, Halt>;
 }
 
-/// The domain values in ascending order.
+/// The domain values in ascending order, copying and advancing each integer
+/// under the evaluation's bounds and storage owner.
 fn ascending<'a>(
     domain: &IntegerInterval,
     ctx: &'a RefCell<EvalContext<'_>>,
-) -> CandidateOrder<'a> {
-    integer_domain_order(domain, ctx, true)
+) -> Result<CandidateOrder<'a>, Halt> {
+    let (first, upper) = {
+        let ctx = ctx.borrow();
+        (
+            domain
+                .lower()
+                .checked_copy(ctx.bounds(), ctx.builder())
+                .map_err(|stop| halt(&ctx, stop, None))?,
+            domain
+                .upper()
+                .checked_copy(ctx.bounds(), ctx.builder())
+                .map_err(|stop| halt(&ctx, stop, None))?,
+        )
+    };
+    let mut current = Some(first);
+    let mut pending_stop = None;
+    Ok(Box::new(std::iter::from_fn(move || {
+        if let Some(stop) = pending_stop.take() {
+            return Some(Err(stop));
+        }
+        let value = current.take()?;
+        if value > upper {
+            return None;
+        }
+        if value < upper {
+            let one = Integer::one();
+            let ctx = ctx.borrow();
+            match filament_exact::evaluate_integer_arithmetic(
+                IntegerArithmetic::Add(&value, &one),
+                None,
+                ctx.bounds(),
+                ctx.builder(),
+            ) {
+                Outcome::Completed(next) => current = Some(next),
+                Outcome::Stopped(stop) => pending_stop = Some(halt(&ctx, stop, None)),
+            }
+        }
+        Some(Ok((ExactValue::Integer(value), None)))
+    })))
 }
 
-/// The domain values in descending order.
+/// The domain values in descending order, copying and advancing each integer
+/// under the evaluation's bounds and storage owner.
 fn descending<'a>(
     domain: &IntegerInterval,
     ctx: &'a RefCell<EvalContext<'_>>,
-) -> CandidateOrder<'a> {
-    integer_domain_order(domain, ctx, false)
+) -> Result<CandidateOrder<'a>, Halt> {
+    let (first, lower) = {
+        let ctx = ctx.borrow();
+        (
+            domain
+                .upper()
+                .checked_copy(ctx.bounds(), ctx.builder())
+                .map_err(|stop| halt(&ctx, stop, None))?,
+            domain
+                .lower()
+                .checked_copy(ctx.bounds(), ctx.builder())
+                .map_err(|stop| halt(&ctx, stop, None))?,
+        )
+    };
+    let mut current = Some(first);
+    let mut pending_stop = None;
+    Ok(Box::new(std::iter::from_fn(move || {
+        if let Some(stop) = pending_stop.take() {
+            return Some(Err(stop));
+        }
+        let value = current.take()?;
+        if value < lower {
+            return None;
+        }
+        if value > lower {
+            let one = Integer::one();
+            let ctx = ctx.borrow();
+            match filament_exact::evaluate_integer_arithmetic(
+                IntegerArithmetic::Subtract(&value, &one),
+                None,
+                ctx.bounds(),
+                ctx.builder(),
+            ) {
+                Outcome::Completed(next) => current = Some(next),
+                Outcome::Stopped(stop) => pending_stop = Some(halt(&ctx, stop, None)),
+            }
+        }
+        Some(Ok((ExactValue::Integer(value), None)))
+    })))
 }
 
 /// Visit `order` and evaluate each value once, stopping at the first value the
@@ -523,7 +586,10 @@ fn search_domain(
         }
         let candidate = order.next();
         if let Some(cause) = limits.cancellation() {
-            return result(SearchDisposition::Incomplete(cause), visited);
+            return result(
+                SearchDisposition::Incomplete(StopCause::Cancelled(cause)),
+                visited,
+            );
         }
         let Some(candidate) = candidate else {
             break;
@@ -539,7 +605,10 @@ fn search_domain(
         visited = visited.saturating_add(1);
         let evaluated = satisfies(&candidate);
         if let Some(cause) = limits.cancellation() {
-            return result(SearchDisposition::Incomplete(cause), visited);
+            return result(
+                SearchDisposition::Incomplete(StopCause::Cancelled(cause)),
+                visited,
+            );
         }
         let accepted = match evaluated {
             Ok(accepted) => accepted,
@@ -588,7 +657,10 @@ fn rank_by_objective(
         }
         let candidate = domain.next();
         if let Some(cause) = limits.cancellation() {
-            return Ok(Ranking::Stopped { cause, work: done });
+            return Ok(Ranking::Stopped {
+                cause: StopCause::Cancelled(cause),
+                work: done,
+            });
         }
         let Some(candidate) = candidate else {
             break;
@@ -604,7 +676,7 @@ fn rank_by_objective(
         let evaluated = evaluator.objective(&candidate);
         if let Some(cause) = limits.cancellation() {
             return Ok(Ranking::Stopped {
-                cause,
+                cause: StopCause::Cancelled(cause),
                 work: done.saturating_add(1),
             });
         }
@@ -657,9 +729,9 @@ impl<'a> ValueRun<'a, '_> {
                 Some(objective)
                     if objective.is_candidate && objective.direction == Direction::Maximize =>
                 {
-                    Ok(descending(interval, self.ctx))
+                    descending(interval, self.ctx)
                 }
-                _ => Ok(ascending(interval, self.ctx)),
+                _ => ascending(interval, self.ctx),
             };
         }
         if !matches!(self.domain, ValueType::Composite(_)) {
@@ -741,13 +813,21 @@ fn run_value_synthesis(
         limits.max_work.unwrap_or(DEFAULT_MAX_WORK),
     );
     if let Some(cause) = limits.stop_before(0, 0) {
-        document.status = "incomplete".to_owned();
-        return Ok((document.with_cause(cause.into_value()), 22));
+        match cause {
+            StopCause::Cancelled(cause) => {
+                let ctx = run.ctx.borrow();
+                return Err(cancellation_failure(&ctx, cause));
+            }
+            cause => {
+                document.status = "incomplete".to_owned();
+                return Ok((document.with_cause(cause.into_value()), 22));
+            }
+        }
     }
     let candidates = run.candidates();
     if let Some(cause) = limits.cancellation() {
-        document.status = "incomplete".to_owned();
-        return Ok((document.with_cause(cause.into_value()), 22));
+        let ctx = run.ctx.borrow();
+        return Err(cancellation_failure(&ctx, cause));
     }
     let candidates = match candidates {
         Ok(candidates) => candidates,
@@ -767,12 +847,18 @@ fn run_value_synthesis(
                         .map(|entry| Ok((entry.candidate, Some(entry.key))));
                     (Box::new(order), spent)
                 }
-                Ranking::Stopped { cause, work } => {
-                    document.explored.work = work;
-                    document.status = "incomplete".to_owned();
-                    document = document.with_cause(cause.into_value());
-                    return Ok((document, 22));
-                }
+                Ranking::Stopped { cause, work } => match cause {
+                    StopCause::Cancelled(cause) => {
+                        let ctx = run.ctx.borrow();
+                        return Err(cancellation_failure(&ctx, cause));
+                    }
+                    cause => {
+                        document.explored.work = work;
+                        document.status = "incomplete".to_owned();
+                        document = document.with_cause(cause.into_value());
+                        return Ok((document, 22));
+                    }
+                },
             }
         }
         _ => (candidates, 0),
@@ -793,11 +879,17 @@ fn run_value_synthesis(
             document.status = "no-candidate".to_owned();
             return Ok((document, 10));
         }
-        SearchDisposition::Incomplete(cause) => {
-            document.status = "incomplete".to_owned();
-            document = document.with_cause(cause.into_value());
-            return Ok((document, 22));
-        }
+        SearchDisposition::Incomplete(cause) => match cause {
+            StopCause::Cancelled(cause) => {
+                let ctx = run.ctx.borrow();
+                return Err(cancellation_failure(&ctx, cause));
+            }
+            cause => {
+                document.status = "incomplete".to_owned();
+                document = document.with_cause(cause.into_value());
+                return Ok((document, 22));
+            }
+        },
         SearchDisposition::Candidate(value, ranked_key) => (value, ranked_key),
     };
     document.status = "candidate".to_owned();
@@ -840,14 +932,16 @@ fn run_value_synthesis(
         }));
     }
     if let Some(cause) = limits.cancellation() {
-        return Ok(unchecked(document, cause));
+        let ctx = run.ctx.borrow();
+        return Err(cancellation_failure(&ctx, cause));
     }
     let checked = {
         let ctx = run.ctx.borrow();
         check_candidate(checker, &value, searched_objective, &ctx)
     };
     if let Some(cause) = limits.cancellation() {
-        return Ok(unchecked(document, cause));
+        let ctx = run.ctx.borrow();
+        return Err(cancellation_failure(&ctx, cause));
     }
     let verdict = match checked {
         Ok(verdict) => verdict,
@@ -1060,11 +1154,6 @@ fn route_ctx(bounds: &filament_exact::Bounds) -> EvalContext<'_> {
     fsl_replay_spine::route::route_ctx(bounds, filament_eval::StorageLimits::default())
 }
 
-/// The value limits a value synthesis states for itself.
-fn value_limits(selection: &Selection) -> RequestLimits {
-    RequestLimits::default()
-}
-
 /// Run the native-run/1 synthesis selection when present.
 #[implements("FR-255-AC-32", "FR-255-AC-33")]
 #[implements("FR-755-AC-2", "FR-755-AC-4")]
@@ -1093,10 +1182,7 @@ pub(super) fn run_bytes(
         return Ok(None);
     };
     let request_bounds = fsl_replay_spine::route::route_bounds(
-        super::overrides::effective_value_limits(
-            fsl_replay_base::limits::default_value_limits(),
-            overrides,
-        ),
+        overrides.value_limits_over(fsl_replay_base::limits::default_value_limits()),
         settle.cancel,
     );
     let request_context = route_ctx(&request_bounds);
@@ -1365,7 +1451,7 @@ pub(super) fn run_bytes(
     let selection = requested.value(settle.cancel).map_err(after_package_read)?;
     let value = effective_limits(
         RunRoute::ValueSynthesis,
-        value_limits(&selection),
+        RequestLimits::default(),
         overrides,
     )?
     .value;
@@ -1560,6 +1646,7 @@ fn run_package_synthesis(
             &mut intake,
             overrides,
             cancel,
+            &mut ctx,
             #[cfg(feature = "test-support")]
             plan_fault,
         )?;
@@ -1576,7 +1663,7 @@ fn run_package_synthesis(
     let selection = requested.value(cancel).map_err(after_package_read)?;
     let value = effective_limits(
         RunRoute::PackageSynthesis,
-        value_limits(&selection),
+        RequestLimits::default(),
         overrides,
     )?
     .value;
@@ -2052,10 +2139,12 @@ mod tests {
         limits: SearchLimits,
         satisfies: impl FnMut(&ExactValue) -> Result<bool, Halt>,
     ) -> SearchResult {
-        let fixture = FixtureContext::new();
-        let context = RefCell::new(route_ctx(fixture.bounds()));
-        let order = integer_order(&digit_domain(), false, &context)
-            .expect("the bounded digit interval copies");
+        let order = (0_i128..=9).map(|value| {
+            Ok((
+                ExactValue::Integer(fixture_integer_value(value)),
+                None,
+            ))
+        });
         search_domain(order, limits, 0, satisfies).expect("the search is not refused")
     }
 

@@ -12,21 +12,18 @@
 
 use fsl_replay::plan_certificate::{PlanStep, RetainedPlanSemanticIncomplete, RuleStop};
 
-use filament_exact::{Cancel, CancelCause, Stop};
+use filament_exact::{Cancel, Stop};
 use fsl_analyze::analyze::document::{DocumentSelection, SubjectSelection};
 use fsl_analyze::plan_adapter::{
     PlanAdapterError, PlanExecutionError, PlanObjective, PlanRenderFailure,
 };
-use fsl_analyze::plan_search::{
-    PlanLengths, PlanResult, PlanSearchError, PlanStatus, PlanStopCause,
-};
+use fsl_analyze::plan_search::{PlanLengths, PlanResult, PlanSearchError, PlanStopCause};
 use fsl_eval::automaton::PolicyStateError;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     declaration_identity_text, typed_value_json, ExpansionLimits, ModelCheckInput, ModelSimState,
     ModelSimulationRequest, ModelSystem,
 };
-use fsl_foundation::stop_record::{StopCause, StopRecord};
 use fsl_foundation::Code;
 use fsl_package::CheckedPackage;
 use fsl_replay::plan_certificate::{CheckedPlanReader, PlanReaderError};
@@ -174,6 +171,7 @@ fn objective_failure(
                 reason: "the checked objective's quantity unit has no source name".to_owned(),
             }
         }
+        fsl_analyze::plan_adapter::PlanObjectiveError::Stopped(original) => stop(original),
     }
 }
 
@@ -281,11 +279,7 @@ pub(super) fn run(
             file: initial.to_owned(),
             record: Box::new(ambiguity.admission_record()),
         })?;
-    let effective = effective_limits(
-        RunRoute::PlanSynthesis,
-        RequestLimits::default(),
-        overrides,
-    )?;
+    let effective = effective_limits(RunRoute::PlanSynthesis, RequestLimits::default(), overrides)?;
     let limits = effective.value;
     let emit_output_bytes = match stated_emit(overrides) {
         Some(bound) => bound,
@@ -351,12 +345,7 @@ pub(super) fn run(
         let failure = match failure {
             PlanExecutionError::Search(PlanAdapterError::Search(PlanSearchError::RuleStopped(
                 stop,
-            ))) => {
-                let Some(cause) = rule_stop_cause(&ctx, &stop) else {
-                    return Err(plan_failure(PlanSearchError::RuleStopped(stop)));
-                };
-                return Ok((stopped_result(cause), None));
-            }
+            ))) => return Err(plan_failure(PlanSearchError::RuleStopped(stop))),
             other => other,
         };
         Err(match failure {
@@ -455,72 +444,6 @@ pub(super) fn run(
     Ok((plan_request::exit_code(result.status), document))
 }
 
-/// An `incomplete` plan result that stopped for `cause` before any plan.
-fn stopped_result(
-    cause: PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete>,
-) -> PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete> {
-    PlanResult {
-        status: PlanStatus::Incomplete,
-        plan: None,
-        objective: None,
-        bound: None,
-        certificate: None,
-        certified: false,
-        explored: Default::default(),
-        cause: Some(cause),
-        stopped_at: None,
-        negative_step: None,
-    }
-}
-
-/// The plan's stop cause for a stop a plan rule met: a cancellation or the
-/// deadline as `cancelled`, every bound as `limit-reached` naming its
-/// setting. `None` for a rule failure that is not a stop.
-#[implements("FR-262-AC-14")]
-fn rule_stop_cause(
-    ctx: &EvalContext<'_>,
-    stop: &RuleStop,
-) -> Option<PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete>> {
-    match stop {
-        RuleStop::Cancelled(cause) | RuleStop::NativePolicy(PolicyStateError::Cancelled(cause)) => {
-            Some(PlanStopCause::Cancelled(*cause))
-        }
-        RuleStop::Stopped(record) => Some(record_cause(record)),
-        RuleStop::Kernel(stop) | RuleStop::NativePolicy(PolicyStateError::Stopped(stop)) => {
-            kernel_cause(ctx, stop.clone())
-        }
-        _ => None,
-    }
-}
-
-/// The plan's stop cause for a kernel stop: `None` for a semantic or physical
-/// refusal, which is no stop.
-fn kernel_cause(
-    ctx: &EvalContext<'_>,
-    stop: Stop,
-) -> Option<PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete>> {
-    match stop {
-        Stop::Cancelled { cause } => Some(PlanStopCause::Cancelled(cause)),
-        other => ctx
-            .portable_stop(other, None)
-            .ok()
-            .map(|record| record_cause(&record)),
-    }
-}
-
-/// The plan's stop cause for a portable stop record.
-fn record_cause(record: &StopRecord) -> PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete> {
-    match record.cause {
-        StopCause::Cancelled => PlanStopCause::Cancelled(CancelCause::Requested),
-        StopCause::Deadline => PlanStopCause::Cancelled(CancelCause::Deadline),
-        other => PlanStopCause::LimitReached {
-            limit: other.as_str(),
-            value: record.bound.unwrap_or_default(),
-            setting: record.setting.unwrap_or_default().to_owned(),
-        },
-    }
-}
-
 #[implements("FR-1012-AC-13")]
 fn policy_population_failure(initial: &str, identity: String) -> RunCause {
     RunCause::SynthesisSnapshot {
@@ -548,6 +471,7 @@ pub(super) fn run_package(
     intake: &mut Intake<'_>,
     overrides: &super::RequestOverrides<'_>,
     cancel: &Cancel,
+    mut ctx: &mut EvalContext<'_>,
     #[cfg(feature = "test-support")] plan_fault: Option<&fsl_analyze::plan_search::PlanFault>,
 ) -> super::Result<(u8, Json)> {
     use fsl_analyze::plan_adapter::{
@@ -637,7 +561,7 @@ pub(super) fn run_package(
         )
         .map_err(|original| {
             super::analyze::package_input_refusal(original, package, |stop| {
-                super::ctx_stop(&ctx, stop)
+                super::package_run::route_stop(&ctx, stop)
             })
         })?
         .with_reference_budget(std::sync::Arc::new(std::sync::Mutex::new(budget)), identity);
@@ -645,7 +569,7 @@ pub(super) fn run_package(
             .project_plan(bare, &claim.declaration, &mut ctx)
             .map_err(|original| {
                 super::analyze::package_input_refusal(original, package, |stop| {
-                    super::ctx_stop(&ctx, stop)
+                    super::package_run::route_stop(&ctx, stop)
                 })
             })?;
         let objective = package_objective(
@@ -716,10 +640,7 @@ pub(super) fn run_package(
             PlanRenderFailure::Analysis(original) => Err(match *original {
                 PlanExecutionError::Search(PlanAdapterError::Search(
                     PlanSearchError::RuleStopped(stop),
-                )) => match rule_stop_cause(&ctx, &stop) {
-                    Some(cause) => return Ok((stopped_result(cause), None)),
-                    None => plan_failure(PlanSearchError::RuleStopped(stop)),
-                },
+                )) => plan_failure(PlanSearchError::RuleStopped(stop)),
                 PlanExecutionError::Policy {
                     position,
                     code,
@@ -740,7 +661,7 @@ pub(super) fn run_package(
                     super::analyze::package_input_refusal(
                         fsl_eval::simulation::model::PendingPackageForm::Model(original),
                         package,
-                        |stop| super::ctx_stop(&ctx, stop),
+                        |stop| super::package_run::route_stop(&ctx, stop),
                     )
                 }
                 PlanExecutionError::Model(PlanModelError::PopulationOutOfBound {
@@ -757,7 +678,7 @@ pub(super) fn run_package(
                 | PlanExecutionError::Search(PlanAdapterError::Search(
                     PlanSearchError::PackageInput(original),
                 )) => super::analyze::package_input_refusal(*original, package, |stop| {
-                    super::ctx_stop(&ctx, stop)
+                    super::package_run::route_stop(&ctx, stop)
                 }),
                 PlanExecutionError::Search(PlanAdapterError::Search(
                     PlanSearchError::PackagePolicy(original),
@@ -975,7 +896,7 @@ fn source_failure(
         PlanReaderError::Policy(policy) => {
             return plan_rule_failure(Box::new(RuleStop::NativePolicy(policy)));
         }
-        PlanReaderError::Stopped(stop) => return super::ctx_stop(ctx, stop.clone()),
+        PlanReaderError::Stopped(stop) => return super::ctx_stop(ctx, stop),
         error => error,
     };
     let location = match &error {
@@ -990,10 +911,10 @@ fn source_failure(
             };
         }
         PlanReaderError::Policy(fsl_eval::automaton::PolicyStateError::Stopped(stop)) => {
-            return RunCause::NativeStop(stop.clone());
+            return super::ctx_stop(ctx, stop.clone());
         }
         PlanReaderError::Policy(fsl_eval::automaton::PolicyStateError::Cancelled(cause)) => {
-            return RunCause::NativeStop(filament_exact::Stop::Cancelled { cause: *cause });
+            return super::ctx_stop(ctx, filament_exact::Stop::Cancelled { cause: *cause });
         }
         PlanReaderError::Policy(error) => return method_failure(&error.to_string()),
         PlanReaderError::UnsupportedForm { location, .. } => location,
@@ -1001,11 +922,9 @@ fn source_failure(
         PlanReaderError::NotAPlan(_)
         | PlanReaderError::UnknownOperation(_)
         | PlanReaderError::PackageInput(_)
-        | PlanReaderError::PackageUnsupported(_)
-        | PlanReaderError::Policy(_) => {
+        | PlanReaderError::PackageUnsupported(_) => {
             return method_failure(&error.to_string());
         }
-        PlanReaderError::Stopped(stop) => return super::ctx_stop(ctx, stop.clone()),
         PlanReaderError::ConflictingIdentity(conflict) => {
             return match conflict.admission_failure() {
                 fsl_semantics::model::observation::AdmissionFailure::Refused(record) => {
@@ -1016,11 +935,6 @@ fn source_failure(
                 }
                 _ => method_failure("a conflicting identity was not an admission refusal"),
             };
-        }
-        PlanReaderError::Policy(_) | PlanReaderError::Stopped(_) => {
-            return method_failure(
-                "a stopped or policy-rejected plan reader reached source mapping",
-            )
         }
     };
     let broken = || RunCause::SynthesisRequest {
@@ -1276,7 +1190,7 @@ fn render<'a, T: fsl_eval::value::PlanTerms<'a>>(
                 .zip(step.arguments())
                 .map(|((name, _), text)| {
                     let value = rendered_argument(text)?;
-                    Ok((name.clone(), value))
+                    Ok::<(String, Json), PlanRenderError>((name.clone(), value))
                 })
                 .collect::<Result<_, PlanRenderError>>()?;
             let delay = rules
@@ -1765,11 +1679,19 @@ mod tests {
         use fsl_eval::simulation::model::{ClauseOutcome, SharedClauseOutcome, TimedStop};
         use std::sync::Arc;
 
-        let key =
-            |name: &str| NodeKey::new("plan", vec![PathSegment::Text(name.to_owned())], 0).unwrap();
+        let fixture = FixtureContext::new();
+        let key = |name: &str| {
+            NodeKey::construct(
+                "plan".to_owned(),
+                vec![PathSegment::Text(name.to_owned())],
+                0,
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .expect("a bounded plan node key")
+        };
         let required = key("required");
         let supplied = key("supplied");
-        let fixture = FixtureContext::new();
         let required_text = fsl_foundation::node_wire::node_key_to_text(
             &required,
             fixture.bounds(),

@@ -2288,20 +2288,17 @@ impl RunError {
         match &self.cause {
             RunCause::ModelBasedPlan(error) => {
                 use filament_semantic_value::catalog::CatalogCoded;
-                let code = CatalogCoded::catalog_code(error);
-                let mut fields = CatalogCoded::catalog_fields(error)
+                let code = CatalogCoded::catalog_code(error.as_ref());
+                let mut fields = CatalogCoded::catalog_fields(error.as_ref())
                     .unwrap_or_default()
                     .into_iter()
-                    .map(|(key, value)| (key.to_owned(), serde_json::Value::String(value)))
-                    .collect::<serde_json::Map<String, serde_json::Value>>();
+                    .map(|(name, value)| (name.to_owned(), serde_json::Value::String(value)))
+                    .collect::<serde_json::Map<_, _>>();
                 fields.insert(
                     "original".to_owned(),
                     serde_json::Value::String(format!("{error:?}")),
                 );
-                let category = Code::from_code(code.code())
-                    .unwrap_or(Code::RuntimeInvariant)
-                    .category();
-                OutcomeDocument::new(operation, None, category).with_diagnostics(vec![
+                OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(
                         Some(code.cause()),
                         code.code(),
@@ -4659,6 +4656,8 @@ fn read_clause_run_request_bytes(
     cancel: &filament_exact::Cancel,
 ) -> Result<fsl_replay::spine::ClauseRunRequest> {
     let observation_override = overrides.observation_limits();
+    let value_limits =
+        overrides.value_limits_over(fsl_replay_base::limits::default_value_limits());
     overrides::admit(overrides::RunRoute::Clause, overrides)?;
     let request: wire::Request = request_with_overrides(bytes, overrides)?;
     // FR-1047: of the checks below, only a package's member refusals and the
@@ -4743,6 +4742,7 @@ fn read_clause_run_request_bytes(
             source,
             extracted,
             overrides.spine_limits(),
+            value_limits,
             observation_override,
         );
     } else {
@@ -4756,6 +4756,7 @@ fn read_clause_run_request_bytes(
         clause,
         source,
         overrides.spine_limits(),
+        value_limits,
         observation_override,
     )
 }
@@ -6608,11 +6609,11 @@ pub struct RequestOverrides<'a> {
     /// names it (FR-810). Only a compile reads it; a request that also carries
     /// `output` is refused `invalid-request` at stage `request`.
     pub output: Option<&'a Path>,
-    /// The stage and observation settings the caller names (FR-312, FR-869,
-    /// FR-961), each with its value. A named setting replaces the published
-    /// default and the request's value, also when it equals the default; a
-    /// setting not named keeps the request's. A run that compiles refuses an
-    /// observation setting given beside `clause.observation_limits`.
+    /// The stage, value and observation settings the caller names (FR-312,
+    /// FR-869, FR-961), each with its value. A named setting replaces the
+    /// published default and the request's value, also when it equals the
+    /// default; a setting not named keeps the request's. A run that compiles
+    /// refuses an observation setting given beside `clause.observation_limits`.
     pub limits: Option<&'a std::collections::BTreeMap<fsl_foundation::Setting, u64>>,
 }
 
@@ -6630,6 +6631,21 @@ impl RequestOverrides<'_> {
             fsl_foundation::SettingLimits::set_bound(&mut limits, *setting, *bound);
         }
         limits
+    }
+
+    /// `value` with each caller-named value setting replaced.
+    pub(super) fn value_limits_over(
+        &self,
+        mut value: filament_exact::ValueLimits,
+    ) -> filament_exact::ValueLimits {
+        for (setting, bound) in self.limits.into_iter().flatten() {
+            if fsl_foundation::VALUE_SETTINGS.contains(setting) {
+                if let Some(field) = fsl_foundation::value_limit_field(&mut value, *setting) {
+                    *field = *bound;
+                }
+            }
+        }
+        value
     }
 
     /// Only a target-tool run takes these settings, after route admission.
@@ -6933,21 +6949,18 @@ fn prepare_run_bytes_with_sources(
     }
     if let Some(member) = &request.model_based_test {
         let bounds = fsl_replay_spine::route::route_bounds(
-            overrides.accounting_over(fsl_replay_base::limits::default_value_limits()),
+            overrides::item_limits(overrides).value,
             cancel,
         );
-        let route = fsl_replay_spine::route::route_ctx(
+        let ctx = fsl_replay_spine::route::route_ctx(
             &bounds,
             filament_eval::StorageLimits::default(),
         );
-        model_based_test::decode(member, route.bounds(), route.builder()).map_err(|error| {
-            match error {
+        model_based_test::decode(member, ctx.bounds(), ctx.builder())
+            .map_err(|error| match error {
                 model_based_test::DecodeError::Request(cause) => cause,
-                model_based_test::DecodeError::Stop(stop) => {
-                    package_run::route_stop(&route, stop)
-                }
-            }
-        })?;
+                model_based_test::DecodeError::Stop(stop) => ctx_stop(&ctx, stop),
+            })?;
         overrides::refuse_request_clocks(overrides::RunRoute::ModelBasedTest, &request.clocks)?;
     }
     if request.tl_lowering.is_some() && request.model_based_test.is_some() {
@@ -7214,12 +7227,15 @@ fn prepare_lowering(
     let lowering = tl::decode(member)?;
     let mut clause: wire::ClauseRun = serde_json::from_value(tl::selection(&lowering))?;
     let text = source.source().text().to_owned();
+    let value_limits =
+        overrides.value_limits_over(fsl_replay_base::limits::default_value_limits());
     let run = clause::read(
         intake,
         request,
         &clause,
         source,
         stage_limits,
+        value_limits,
         observation_override,
     )?;
     let behaviours = match &lowering.cross {
@@ -7358,6 +7374,7 @@ fn prepare_complete_run(
             clause,
             source,
             stage_limits,
+            overrides.value_limits_over(fsl_replay_base::limits::default_value_limits()),
             observation_override,
         )?;
         let sources = crate::Sources::from_sources(intake.sources.iter().cloned());

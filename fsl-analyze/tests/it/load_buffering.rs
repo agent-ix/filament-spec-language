@@ -632,11 +632,12 @@ fn with_strict_package_input<Output>(
             &mut budget,
         )
         .expect("bare package supply");
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         &case.documents.packages,
         ModelNormalizationLimits::default(),
-        &mut budget,
+        budget.bounds(),
+        budget.storage(),
     )
     .expect("package model input");
     run(&input)
@@ -1395,12 +1396,7 @@ fn load_buffering_rejects_acquire_applications_before_their_effects() {
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     acquire_application_cases(|_, case, expected| {
-        assert_source_and_package_shapes(
-            case,
-            Ra,
-            expected,
-            &mut output_admission,
-        );
+        assert_source_and_package_shapes(case, Ra, expected, &mut output_admission);
     });
 }
 

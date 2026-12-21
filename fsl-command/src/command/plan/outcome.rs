@@ -374,13 +374,15 @@ fn result_value(
                 "pointer":error.pointer(), "message":error.to_string()}})
         }
         PlanResult::ModelBasedTest(record) => serde_json::to_value(
-            super::super::model_based_test::result_record(record, package, exec)
-                .map_err(|_| {
-                    <serde_json::Error as serde::ser::Error>::custom(
-                        "the run selected no clause node",
-                    )
-                })
-                .map_err(NativeRunResultError::from)?,
+            super::super::model_based_test::result_record(
+                record,
+                package,
+                exec,
+            )
+            .map_err(|_| {
+                <serde_json::Error as serde::ser::Error>::custom("the run selected no clause node")
+            })
+            .map_err(NativeRunResultError::from)?,
         )
         .map_err(NativeRunResultError::from)?,
         PlanResult::NotRun {

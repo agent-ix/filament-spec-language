@@ -340,11 +340,12 @@ fn on_both_routes(
             &mut preparation,
         )
         .unwrap();
-    let owner = fsl_eval::simulation::model::PackageModelInput::of(
+    let owner = fsl_eval::simulation::model::PackageModelInput::of_bounded(
         &bare,
         &world.documents.packages,
         Default::default(),
-        &mut preparation,
+        preparation.bounds(),
+        preparation.storage(),
     )
     .unwrap();
     for package in [

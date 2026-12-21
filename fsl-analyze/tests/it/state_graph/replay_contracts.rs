@@ -516,12 +516,12 @@ fn a_package_subject_reports_each_undefined_expression_at_its_locus() {
             config_replayable_kernel_world(extra, REACHES_TWO, keys, &[vec![0; keys.len()]]);
         let handoff = handoff_package(&world.package, world.packages());
         let bare = handoff.bare();
-        let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-        let input = PackageModelInput::of(
+        let input = PackageModelInput::of_bounded(
             &bare,
             world.packages(),
             ModelNormalizationLimits::default(),
-            &mut budget,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the package route reads the unit");
         let occurrence = world

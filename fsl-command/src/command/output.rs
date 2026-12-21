@@ -391,10 +391,27 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         | RunCause::PlanEncoding(_)
         | RunCause::PlanTransition(_)
         | RunCause::PlanTransitionIdentity(_)
-        | RunCause::PlanStorageCapacity { .. } => (
-            types::Stage::Native(fsl_foundation::Phase::Evaluate),
-            plan::details(&error.cause)?,
-        ),
+        | RunCause::PlanStorageCapacity { .. } => {
+            (types::Stage::Native(fsl_foundation::Phase::Evaluate), {
+                let cancel = filament_exact::Cancel::new();
+                let bounds = fsl_replay_spine::route::route_bounds(
+                    fsl_replay_base::limits::default_value_limits(),
+                    &cancel,
+                );
+                let route_ctx = fsl_replay_spine::route::route_ctx(
+                    &bounds,
+                    filament_eval::StorageLimits::default(),
+                );
+                plan::details(&error.cause, route_ctx.bounds(), route_ctx.builder()).map_err(
+                    |failure| match failure {
+                        plan::PlanDetailsError::Stopped(stop) => serde::ser::Error::custom(
+                            format!("bounded plan failure details stopped: {stop:?}"),
+                        ),
+                        plan::PlanDetailsError::Serialization(error) => error,
+                    },
+                )?
+            })
+        }
         RunCause::NativeConstruction {
             requested,
             location,
@@ -2828,9 +2845,20 @@ mod tests {
 
 #[cfg(test)]
 mod recording_origin_tests {
-    use super::NativeResult;
+    use super::{NativeResult, OriginalAnalyzeDocument};
     use ix_trace_rs::trace;
     use std::rc::Rc;
+
+    fn original_document(value: serde_json::Value) -> Rc<OriginalAnalyzeDocument> {
+        let (_, storage) = fsl_replay_base::shared_wire::serde_context();
+        let lease = storage
+            .reserve(0)
+            .expect("the test's protected document has a storage lease");
+        Rc::new(OriginalAnalyzeDocument {
+            value,
+            _lease: lease,
+        })
+    }
 
     #[test]
     #[trace("FR-621-AC-42")]
@@ -2839,7 +2867,7 @@ mod recording_origin_tests {
         let foreign = Rc::new(());
         let value = serde_json::json!({"format":"filament-outcome/1","items":[]});
         let result = NativeResult::analyze_document_bound(
-            Rc::new(super::OriginalAnalyzeDocument(value.clone())),
+            original_document(value.clone()),
             original.clone(),
         );
         assert!(result.is_original_analyze_result(&original));
@@ -2853,9 +2881,7 @@ mod recording_origin_tests {
     #[trace("FR-621-AC-42")]
     fn protected_result_and_original_session_share_one_immutable_document() {
         let original = Rc::new(());
-        let document = Rc::new(super::OriginalAnalyzeDocument(
-            serde_json::json!({"items":[]}),
-        ));
+        let document = original_document(serde_json::json!({"items":[]}));
         let result = NativeResult::analyze_document_bound(document.clone(), original.clone());
         assert!(std::ptr::eq(result.as_value(), document.value()));
         drop(result);

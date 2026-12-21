@@ -1256,11 +1256,12 @@ fn package_timed_preconditions_conjoin_their_clock_guards() {
             &mut budget,
         )
         .expect("the original package supply joins");
-    let retained = fsl_eval::simulation::model::PackageModelInput::of(
+    let retained = fsl_eval::simulation::model::PackageModelInput::of_bounded(
         &bare,
         request.packages,
         request.limits.normalization,
-        &mut budget,
+        budget.bounds(),
+        budget.storage(),
     )
     .expect("the timed input is admitted");
     let consumer = retained.input();

@@ -59,11 +59,12 @@ fn admitted_timed_clauses_compose_all_preconditions_and_postconditions() {
     );
     let handoff = admitted(&world);
     let bare = bare(&handoff);
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         world.request().packages,
         ModelNormalizationLimits::default(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("composed package clauses");
     let mut request = world.request();
@@ -110,11 +111,12 @@ fn admitted_urgencies_preserve_the_source_delay_boundary() {
         );
         let handoff = admitted(&world);
         let bare = bare(&handoff);
-        let input = PackageModelInput::of(
+        let input = PackageModelInput::of_bounded(
             &bare,
             world.request().packages,
             ModelNormalizationLimits::default(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("urgency input");
         let mut request = world.request();
@@ -152,11 +154,12 @@ fn admitted_bounded_slot_clocks_keep_their_places_and_valuations() {
     );
     let handoff = admitted(&world);
     let bare = bare(&handoff);
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         world.request().packages,
         ModelNormalizationLimits::default(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("slot clock input");
     let mut request = world.request();
@@ -219,11 +222,12 @@ fn admitted_tick_input_preserves_its_selected_operation_and_period() {
     );
     let handoff = admitted(&world);
     let bare = bare(&handoff);
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         world.request().packages,
         ModelNormalizationLimits::default(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("tick input");
     let source = ModelCheckInput::source(&world.package);

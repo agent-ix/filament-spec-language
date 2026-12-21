@@ -349,7 +349,7 @@ impl RunRoute {
 /// The limits a request states for itself.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct RequestLimits {
-    /// The request's value limits, with the defaults of the counters it
+    /// The request's value limits, with the defaults of the settings it
     /// does not name.
     pub(super) value_limits: filament_exact::ValueLimits,
     /// The request's `observation_limits` member, when it states one.
@@ -406,7 +406,11 @@ pub(super) fn refuse_request_clocks(route: RunRoute, clocks: &RequestClocks) -> 
 #[implements("FR-255-AC-59")]
 pub(super) fn admit(route: RunRoute, overrides: &RequestOverrides<'_>) -> Result<()> {
     // Every override member is named, so a new one is decided here.
-    let RequestOverrides { clocks, output, limits } = *overrides;
+    let RequestOverrides {
+        clocks,
+        output,
+        limits,
+    } = *overrides;
     let reads = route.reads();
     if output.is_some() && !reads.output {
         return Err(unapplied(route, "output"));
@@ -490,7 +494,7 @@ pub(super) fn analyze_limits(
 }
 
 /// The limits `route` runs under: each value limit the caller names
-/// replaces the request's, and every other counter keeps the request's.
+/// replaces the request's, and every other value setting keeps the request's.
 ///
 /// # Errors
 ///
