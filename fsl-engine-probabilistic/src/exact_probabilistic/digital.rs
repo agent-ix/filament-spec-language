@@ -4442,12 +4442,15 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         let urgent = match &self.caller_admission {
             Some(admission) => {
                 let mut admission = admission.borrow_mut();
-                let result = self.timed.is_urgent_with_steps_and_budget(
-                    model,
-                    &steps,
-                    IdentityLimits::default(),
-                    &mut self.item.ctx_mut(),
-                );
+                let result = {
+                    let mut item_ctx = self.item.ctx_mut();
+                    self.timed.is_urgent_with_steps_and_budget(
+                        model,
+                        &steps,
+                        IdentityLimits::default(),
+                        &mut item_ctx,
+                    )
+                };
                 let result =
                     result.map_err(|error| admission_error(admission.refusal(error)))?;
                 drop(admission);
@@ -4486,11 +4489,14 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         match &self.caller_admission {
             Some(admission) => {
                 let mut admission = admission.borrow_mut();
-                let result = self.timed.invariants_with_budget(
-                    model,
-                    IdentityLimits::default(),
-                    &mut self.item.ctx_mut(),
-                );
+                let result = {
+                    let mut item_ctx = self.item.ctx_mut();
+                    self.timed.invariants_with_budget(
+                        model,
+                        IdentityLimits::default(),
+                        &mut item_ctx,
+                    )
+                };
                 let result =
                     result.map_err(|error| admission_error(admission.refusal(error)))?;
                 drop(admission);
