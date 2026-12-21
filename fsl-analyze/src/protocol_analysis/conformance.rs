@@ -3105,7 +3105,18 @@ fn every_behavior_result(
                     max_live_instances: on_each
                         .then(|| live_instance_bound(form.max_live_instances)),
                 };
-                fsl_replay::protocol_temporal_wire(counterexample, &subject, None).ok()
+                match fsl_replay::protocol_temporal_wire(counterexample, &subject, None) {
+                    Ok(wire) => Some(wire),
+                    // A value bound reached while spelling the counterexample
+                    // is part of this item's bounded execution. Keep the Stop
+                    // instead of treating it as an absent wire value.
+                    Err(fsl_replay::CounterexampleWireError::Stopped(stop)) => {
+                        return Ok(crate::analyze::EngineReport::Refused(
+                            crate::analyze::items::kernel_stop_refusal(stop),
+                        ));
+                    }
+                    Err(_) => None,
+                }
             }
         },
     };
