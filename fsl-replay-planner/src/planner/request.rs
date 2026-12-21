@@ -12,9 +12,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_contract_model::CheckedNativeTraversalBudget;
-#[cfg(test)]
-use filament_contract_model::NativeJoinBudget;
 use filament_exact::{Bounds, NodeKey, StorageBudget};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -632,24 +629,23 @@ impl PlannerDeclaration {
                 Some(super::json::canonical_text(&request["temporal"]["subject"]));
         }
         let mut public = BTreeMap::new();
-        let traversal = CheckedNativeTraversalBudget::new(bounds, storage);
         for (&index, request) in &originals {
             let pointer = format!("/slots/{index}/result");
             let graph = original_component_graph(&self.slots[index], graphs, &pointer)?;
             charge_original_json(request, bounds, None)?;
             let wire = graph
-                .document_value_accounted(request, &traversal, identity_limits, bounds.cancel())
+                .document_value_with_identity_bounds(request, identity_limits, bounds, storage)
                 .map_err(|error| {
-                    super::accounting::AccountingContext::graph_error(
+                    AccountingContext::bounded_graph_error(
                         error,
                         &pointer,
                         identity_limits.input_bytes,
                     )
                 })?;
             let normalized = graph
-                .structural_value_accounted(&wire, &traversal, identity_limits, bounds.cancel())
+                .structural_value_with_identity_bounds(&wire, identity_limits, bounds, storage)
                 .map_err(|error| {
-                    super::accounting::AccountingContext::graph_error(
+                    AccountingContext::bounded_graph_error(
                         error,
                         &pointer,
                         identity_limits.input_bytes,
@@ -721,10 +717,9 @@ fn unbound_structural_value(
     pointer: &str,
 ) -> Result<Value, RequestRefusal> {
     let (bounds, storage, identity) = super::accounting::default_wire_context();
-    let traversal = CheckedNativeTraversalBudget::new(bounds, storage);
     graph
-        .structural_value_accounted(value, &traversal, identity, bounds.cancel())
-        .map_err(|error| AccountingContext::graph_error(error, pointer, identity.input_bytes))
+        .structural_value_with_identity_bounds(value, identity, bounds, storage)
+        .map_err(|error| AccountingContext::bounded_graph_error(error, pointer, identity.input_bytes))
 }
 
 #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-18")]
@@ -2303,7 +2298,8 @@ fn resolve_held_slots(
         context.json(slots, "planner_held_slot_copy")?;
     }
     use fsl_package_base::wire_id::{
-        check_component_key_package, component_key_structural_accounted, key_holds_index_segment,
+        check_component_key_package, component_key_structural_with_identity_bounds,
+        key_holds_index_segment,
     };
     let mut resolved = slots.to_vec();
     let mut assumed = scope.assumptions.iter();
@@ -2359,18 +2355,17 @@ fn resolve_held_slots(
                     )?,
                     None => {
                         let (bounds, storage, limits) = super::accounting::default_wire_context();
-                        let traversal = CheckedNativeTraversalBudget::new(bounds, storage);
-                        component_key_structural_accounted(
+                        component_key_structural_with_identity_bounds(
                             graph,
                             Some(package),
                             identity,
                             expected.map_or(&[], Vec::as_slice),
-                            &traversal,
                             limits,
-                            bounds.cancel(),
+                            bounds,
+                            storage,
                         )
                         .map_err(|error| {
-                            AccountingContext::graph_error(error, &pointer, limits.input_bytes)
+                            AccountingContext::bounded_graph_error(error, &pointer, limits.input_bytes)
                         })?
                     }
                 };
@@ -2390,19 +2385,23 @@ mod original_context_tests {
     use super::super::tests::proved_entry;
     use super::super::PlannerValue;
     use super::*;
+    use filament_exact::{Cancel, StorageClass};
     use filament_semantic_value::identity_limits::IdentityLimits;
+    use fsl_eval::simulation::model::ReferenceExecution;
     use fsl_replay_base::proof_result::CertificationPolicy;
     use ix_trace_rs::trace;
     use serde_json::json;
 
-    fn ledger() -> NativeJoinBudget {
-        NativeJoinBudget::new(100_000_000, 100_000_000)
+    pub(super) fn execution(storage_bytes: u64) -> ReferenceExecution {
+        let bounds = Bounds::new(fsl_replay_base::test_support::scalar_limits(), Cancel::new());
+        let storage = StorageBudget::new(StorageClass::Builder, storage_bytes);
+        ReferenceExecution::new(&bounds, &storage)
     }
 
     /// The fixture package's dependency graphs, read under a test root
     /// reference context.
     fn graphs_of(fixture: &AdmittedCompositionFixture) -> DependencyGraphs {
-        let native = ledger();
+        let native = execution(100_000_000);
         dependency_graphs(
             &fixture.source,
             fsl_package_base::EmitLimits::fixture(),
@@ -2496,7 +2495,7 @@ mod original_context_tests {
     fn source_and_admitted_settlement_retain_full_original_context_and_held_keys() {
         let fixture = AdmittedCompositionFixture::new(CompositionCase::Acyclic);
         let graphs = graphs_of(&fixture);
-        let mut native = ledger();
+        let native = execution(100_000_000);
         let mut source = source_declaration(&fixture);
         let originals = original_requests(&source);
         assert!(originals
@@ -2511,7 +2510,9 @@ mod original_context_tests {
                 IdentityLimits::default(),
             )
             .expect("original source binding");
-        let bare = fixture.bare(&mut native).expect("actual admitted owner");
+        let bare = fixture
+            .bare(native.bounds(), native.storage())
+            .expect("actual admitted owner");
         let mut admitted =
             PlannerDeclaration::from_admitted_node(&bare, source.node(), native.bounds(), native.storage())
                 .expect("actual admitted declaration");
@@ -2539,9 +2540,8 @@ mod original_context_tests {
         let request = full_request(&source);
         let structural = serde_json::to_vec(&request).expect("request bytes");
         let mut held = request.clone();
-        let held_native = NativeJoinBudget::new(10_000_000, 10_000_000);
+        let held_native = execution(10_000_000);
         let held_identity = IdentityLimits::default();
-        let held_cancel = filament_exact::Cancel::new();
         for (index, slot) in source.slots.iter().enumerate() {
             let SlotKey::Item(key) = &slot.key else {
                 continue;
@@ -2550,15 +2550,16 @@ mod original_context_tests {
                 .component_package
                 .as_ref()
                 .expect("checked component owner");
-            held["slots"][index]["identity"] = fsl_package_base::wire_id::component_key_held(
-                &graphs[package],
-                &key.to_wire().expect("key"),
-                &source_assumptions(key).expect("slot indices"),
-                &held_native,
-                held_identity,
-                &held_cancel,
-            )
-            .expect("held original component key");
+            held["slots"][index]["identity"] =
+                fsl_package_base::wire_id::component_key_held_with_identity_bounds(
+                    &graphs[package],
+                    &key.to_wire().expect("key"),
+                    &source_assumptions(key).expect("slot indices"),
+                    held_identity,
+                    held_native.bounds(),
+                    held_native.storage(),
+                )
+                .expect("held original component key");
             assert!(held["slots"][index]["identity"]["temporal"]["subject"]
                 .get("assumptions")
                 .is_none());
@@ -2607,7 +2608,7 @@ mod original_context_tests {
         let fixture = AdmittedCompositionFixture::new(CompositionCase::Acyclic);
         let graphs = graphs_of(&fixture);
         let mut declaration = source_declaration(&fixture);
-        let native = ledger();
+        let native = execution(100_000_000);
         let originals = original_requests(&declaration);
         declaration
             .bind_original_requests(
@@ -2769,7 +2770,7 @@ mod original_context_tests {
         let originals = original_requests(&declaration);
         // A cancelled original operation stops the binding with its cause,
         // and stays stopped on a second binding.
-        let cancelled = ledger();
+        let cancelled = execution(100_000_000);
         cancelled.bounds().cancel().cancel(filament_exact::CancelCause::Deadline);
         for _ in 0..2 {
             let error = declaration
@@ -2790,7 +2791,7 @@ mod original_context_tests {
                 "{error:?}"
             );
         }
-        let paid = ledger();
+        let paid = execution(100_000_000);
         let error = declaration
             .clone()
             .bind_original_requests(
@@ -2826,6 +2827,7 @@ mod held_slot_tests {
     //! slot identity is read in its structural form at step 3, after the
     //! step 1 shape checks.
 
+    use filament_contract_model::CheckedNativeTraversalBudget;
     use filament_semantic_value::{identity_limits::IdentityLimits, provenance::OccurrenceKey};
     use fsl_foundation::node_wire::node_key_from_json;
     use fsl_semantics::check::{
@@ -2836,6 +2838,7 @@ mod held_slot_tests {
 
     use super::super::key::{ClaimKind, ExtentClass, TemporalItemKind, TemporalKey};
     use super::super::tests::{item_json, proved_entry, slot as derived_slot, PACKAGE};
+    use super::original_context_tests::execution;
     use super::*;
 
     const PRODUCER: &str = "producer@1";
@@ -2961,9 +2964,9 @@ mod held_slot_tests {
     /// The request for `declaration`, each slot's identity held in its
     /// component's graph and its result proved.
     fn held_request(declaration: &PlannerDeclaration, graphs: &DependencyGraphs) -> Value {
-        let native = NativeJoinBudget::new(10_000_000, 10_000_000);
+        let native = execution(10_000_000);
+        let traversal = CheckedNativeTraversalBudget::new(native.bounds(), native.storage());
         let identity_limits = IdentityLimits::default();
-        let cancel = filament_exact::Cancel::new();
         let slots: Vec<Value> = declaration
             .slots
             .iter()
@@ -2977,7 +2980,9 @@ mod held_slot_tests {
                 json!({
                     "role": derived.role.as_str(),
                     "identity": graphs[package]
-                        .document_value_in_row(at, &identity, &native, identity_limits, &cancel)
+                        .document_value_in_row(
+                            at, &identity, &traversal, identity_limits, native.bounds().cancel(),
+                        )
                         .expect("held"),
                     "result": {"request": item_json(key, at), "result": proved_entry(key, at)},
                 })

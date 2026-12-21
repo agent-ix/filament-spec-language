@@ -656,7 +656,7 @@ fn reference_catalog_genuine_config_version_source_and_admitted_roundtrip() {
             &bounds,
             &storage,
         )
-        .expect("the actual emitted supply joins within the bounded execution context");
+        .expect("the actual emitted supply joins under the same live storage bound");
     let package_input = PackageModelInput::of_bounded(&bare, &packages, limits.model, &bounds, &storage)
         .expect("real admitted package model input");
     let package_system = ModelSystem::new(request(
@@ -1216,7 +1216,8 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
     let equality = fsl_package::equality_witness(&emission, read.admitted(), &bounds, &storage).unwrap();
     let identity_bytes = identities.to_bytes(read.admitted(), &bounds, &storage).unwrap();
     let equality_bytes = equality.to_bytes(read.admitted(), &bounds, &storage).unwrap();
-    let identities = ReadIdentityRows::read(&identity_bytes, read.admitted(), &bounds, &storage).unwrap();
+    let identities =
+        ReadIdentityRows::read(&identity_bytes, read.admitted(), &bounds, &storage).unwrap();
     let equality = ReadEqualityRows::read(&equality_bytes, read.admitted(), &bounds, &storage).unwrap();
     let bare = BarePackage::new(read.admitted())
         .with_canonical_bytes(read.canonical_bytes())

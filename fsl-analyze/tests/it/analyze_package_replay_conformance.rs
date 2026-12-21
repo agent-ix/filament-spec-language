@@ -393,17 +393,19 @@ fn assert_recording_predicate_parity(ws: &Workspace, bytes: &[u8], document: &Va
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(bytes, compiled.packages(), limits)
         .expect("the producer bytes admit");
-    let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = limits.execution_resources(witness_bounds.cancel());
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("identity rows"),
         &admitted,
-        &mut budget,
+        witness_bounds,
+        &witness_storage,
     )
     .expect("the producer identity rows join");
     let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json")))
         .ok()
         .map(|bytes| {
-            ReadEqualityRows::read(&bytes, &admitted, budget.bounds(), budget.storage())
+            ReadEqualityRows::read(&bytes, &admitted, witness_bounds, &witness_storage)
                 .expect("equality rows join")
         });
     let bare = BarePackage::new(&admitted)
@@ -412,19 +414,20 @@ fn assert_recording_predicate_parity(ws: &Workspace, bytes: &[u8], document: &Va
                 identities: &identities,
                 equality: equality.as_ref(),
             },
-            &mut budget,
+            witness_bounds,
+            &witness_storage,
         )
         .expect("the actual producer supply joins");
     let owner = PackageModelInput::of_bounded(
         &bare,
         compiled.packages(),
         ModelNormalizationLimits::default(),
-        budget.bounds(),
-        budget.storage(),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("native package input admits")
     .with_reference_budget(
-        Arc::new(Mutex::new(budget)),
+        std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(witness_bounds, &witness_storage)),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     let input = owner.input();

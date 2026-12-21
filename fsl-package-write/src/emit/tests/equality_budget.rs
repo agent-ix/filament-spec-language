@@ -4,7 +4,7 @@
 use super::*;
 use crate::equality_file::EqualityDecisionFailure;
 use crate::{BarePackage, BareSupply, ReadEqualityRows};
-use filament_exact::{PhysicalStop, Stop, StorageBudget, StorageClass};
+use filament_exact::{Cancel, PhysicalStop, Stop, StorageBudget, StorageClass};
 fn emission() -> Emission {
     converted_equality::emitted(
         "function same using v(a: Text[0, 8; nfc], b: Text[0, 8; nfc]): Boolean pure { a = b }",
@@ -157,6 +157,7 @@ fn source_evaluation_view_admits_the_equality_row() {
         crate::SourceWitnessSupplier::new(&emission),
     )
     .expect("public source reader admits");
-    read.evaluation_view()
-        .expect("the native allowance admits the public view");
+    let (bounds, storage) = read.effective_limits().execution_resources(&Cancel::new());
+    read.evaluation_view(&bounds, &storage)
+        .expect("the bounded reader admits the public view");
 }

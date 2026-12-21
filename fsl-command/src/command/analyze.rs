@@ -839,7 +839,10 @@ mod package_intake_tests {
         use fsl_package_base::{NativeJoinCause, NativeJoinFailure, NativeRowError};
 
         let fixture = fsl_replay_base::test_support::FixtureContext::new();
-        let ctx = fixture.exec();
+        let route_ctx = fsl_replay_spine::route::route_ctx(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+        );
         let storage = StorageBudget::new(StorageClass::Workspace, 7);
         let locus = NativeJoinLocus {
             source: NativeJoinLocusSource::AdapterRow(7),
@@ -861,9 +864,11 @@ mod package_intake_tests {
         assert_eq!(row.stop(), Some(&denied));
         assert_eq!(row.locus(), Some(locus));
         let cause = package_input_refusal(
-            PendingPackageForm::World(BareSelectionFailure::NativeJoin(Box::new(failure)).into()),
+            PendingPackageForm::World(
+                fsl_package::BareSelectionFailure::NativeJoin(Box::new(failure)).into(),
+            ),
             "test",
-            |stop| super::super::ctx_stop(&ctx, stop),
+            |stop| super::super::ctx_stop(&route_ctx, stop),
         );
         assert!(matches!(cause, RunCause::NativeStop(stop) if stop == denied));
     }
@@ -1121,17 +1126,14 @@ mod package_intake_tests {
             locus: None,
         };
         let cause = package_composition_cause(&node, refusal);
-        assert_eq!(cause.code().as_str(), "resource_exhausted");
-        assert_eq!(cause.category().exit_code(), 22);
-        let RunCause::AnalyzePackage { message, .. } = cause else {
-            panic!("a typed value-limit refusal");
-        };
-        assert!(message.contains("value.integer_bits"), "{message}");
-        assert!(!message.contains("CheckedNodeId"), "{message}");
-        assert!(
-            !message.contains('{') && !message.contains('}'),
-            "{message}"
-        );
+        assert!(matches!(
+            cause,
+            RunCause::NativeStop(Stop::ValueLimit {
+                limit: LimitKind::IntegerBits,
+                bound: 0,
+                needed: Needed::Exact(1),
+            })
+        ));
         // A cancellation of the projection is the run's cancellation.
         let cancelled = PackageCompositionRefusal::Stopped {
             stop: Stop::Cancelled {

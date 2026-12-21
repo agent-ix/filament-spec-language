@@ -353,10 +353,7 @@ fn requirements_stop(exec: &Exec<'_>, stop: Stop) -> Box<RunRefusal> {
         Stop::Cancelled { cause } => RunRefusal::Cancelled(cause),
         other => match exec.stop_record(other) {
             Ok(record) => RunRefusal::Stopped(record),
-            Err(_) => RunRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
-                "call-requirements",
-                "replay-context-builds-under-the-route-bounds",
-            )),
+            Err(fsl_foundation::stop_record::NotAStop(stop)) => RunRefusal::KernelStop(stop),
         },
     })
 }

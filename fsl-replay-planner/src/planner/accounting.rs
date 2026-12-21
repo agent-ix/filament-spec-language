@@ -12,9 +12,10 @@ use std::sync::{Arc, Mutex};
 
 use ix_trace_rs::implements;
 
-use filament_contract_model::{CheckedNativeTraversalBudget, NativeJoinLocus, NativeJoinLocusSource};
+use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
 use filament_exact::{Bounds, Needed, PhysicalStop, Stop, StorageBudget, StorageLease};
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_package_base::wire_id::BoundedWireGraphError;
 
 use super::RequestRefusal;
 
@@ -31,6 +32,17 @@ pub struct AccountingContext {
 }
 
 impl AccountingContext {
+    pub(super) fn bounded_graph_error(
+        error: BoundedWireGraphError,
+        pointer: &str,
+        identity_limit: u64,
+    ) -> RequestRefusal {
+        match error {
+            BoundedWireGraphError::Stop(stop) => RequestRefusal::stopped(stop, None),
+            BoundedWireGraphError::Graph(error) => Self::graph_error(error, pointer, identity_limit),
+        }
+    }
+
     /// Retain the original operation's storage owner and cancellation handle.
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub fn new(bounds: &Bounds, storage: &StorageBudget, identity_limits: IdentityLimits) -> Self {
@@ -186,14 +198,17 @@ impl AccountingContext {
         bytes: &[u8],
     ) -> Result<fsl_package_base::wire_id::WireGraph, RequestRefusal> {
         self.poll()?;
-        let traversal = CheckedNativeTraversalBudget::new(&self.bounds, &self.storage);
-        fsl_package_base::wire_id::WireGraph::read_package_bytes_accounted(
+        use fsl_package_base::wire_id::WireGraph;
+
+        WireGraph::read_package_bytes_with_identity_bounds(
             bytes,
-            &traversal,
             self.identity_limits,
-            self.bounds.cancel(),
+            &self.bounds,
+            &self.storage,
         )
-        .map_err(|error| Self::graph_error(error, "/item/node", self.identity_limits.input_bytes))
+        .map_err(|error| {
+            Self::bounded_graph_error(error, "/item/node", self.identity_limits.input_bytes)
+        })
     }
 
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
@@ -204,10 +219,16 @@ impl AccountingContext {
         pointer: &str,
     ) -> Result<serde_json::Value, RequestRefusal> {
         self.poll()?;
-        let traversal = CheckedNativeTraversalBudget::new(&self.bounds, &self.storage);
         graph
-            .structural_value_accounted(value, &traversal, self.identity_limits, self.bounds.cancel())
-            .map_err(|error| Self::graph_error(error, pointer, self.identity_limits.input_bytes))
+            .structural_value_with_identity_bounds(
+                value,
+                self.identity_limits,
+                &self.bounds,
+                &self.storage,
+            )
+            .map_err(|error| {
+                Self::bounded_graph_error(error, pointer, self.identity_limits.input_bytes)
+            })
     }
 }
 
@@ -222,16 +243,17 @@ impl AccountingContext {
         pointer: &str,
     ) -> Result<serde_json::Value, RequestRefusal> {
         self.poll()?;
-        let traversal = CheckedNativeTraversalBudget::new(&self.bounds, &self.storage);
-        fsl_package_base::wire_id::component_key_structural_accounted(
+        fsl_package_base::wire_id::component_key_structural_with_identity_bounds(
             graph,
             package,
             value,
             assumptions,
-            &traversal,
             self.identity_limits,
-            self.bounds.cancel(),
+            &self.bounds,
+            &self.storage,
         )
-        .map_err(|error| Self::graph_error(error, pointer, self.identity_limits.input_bytes))
+        .map_err(|error| {
+            Self::bounded_graph_error(error, pointer, self.identity_limits.input_bytes)
+        })
     }
 }
