@@ -29,6 +29,8 @@ unit sec : Period = rational(1, 1);\n";
 
 fn compile(source: &str) -> fsl_replay::EmittedUnit<fsl_replay::AdmittedContext> {
     let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let packages = Default::default();
+    let dependencies = DependencyInput::default();
     let request = fsl_replay::CompileRequest::new(
         CompileUnit {
             source: SourceIdentity::new("agent-ix", "qsl-2094-fr398-equivalence"),
@@ -36,8 +38,8 @@ fn compile(source: &str) -> fsl_replay::EmittedUnit<fsl_replay::AdmittedContext>
             path: "units.native",
             bytes: source.as_bytes(),
         },
-        &Default::default(),
-        &DependencyInput::default(),
+        &packages,
+        &dependencies,
         StageLimits::default(),
         ReplayLimits::default(),
     );
