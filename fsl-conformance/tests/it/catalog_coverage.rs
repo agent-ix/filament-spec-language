@@ -8,23 +8,27 @@ use filament_contract_model::{
     read_checked_package, CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackageV2,
     ClockConfiguration, ClockExactNumber,
 };
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Integer, Rational, Stop};
 use filament_verification_contracts::operation_catalog::CHECKED_OPERATION_CATALOG_V1;
-use fsl_analyze::monitor_root::{emit_plan_root, PlanRootRequest};
+use fsl_analyze::monitor_root::{emit_plan_root, PlanRootRefusal, PlanRootRequest};
+use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::SourceIdentity;
-use fsl_package::{EmitLimits, SourceWitnessSupplier, V2ReadLimits};
+use fsl_package::{
+    EmitLimits, EmitRefusal, ImportViewRefusal, SourceWitnessSupplier, V2ReadLimits,
+};
 use fsl_replay::spine::{
     self, DependencyInput, ParseRequest, ProfileCatalogInput, RequestClocks, SpineLimits,
     SuppliedLibrary,
 };
-use fsl_replay::{MonitorTarget, TimingObligationSettings};
+use fsl_replay::{MonitorTarget, ReplayRefusal, TimingObligationSettings};
+use fsl_replay_base::test_support::FixtureContext;
 use fsl_semantics::library::bundle::{
     Definition, DefinitionCatalog, DefinitionRole, ReaderAuthority, ResolvedPackageLimits,
 };
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::DomainPackageRecord;
-use fsl_semantics::model::intake::{admit, read_records, ModelPackageInput};
+use fsl_semantics::model::intake::{admit, read_records, ModelPackageInput, ReadFailure};
 use ix_trace_rs::{implements, trace};
 use serde_json::Value;
 
@@ -510,12 +514,13 @@ fn catalog_operations() -> BTreeMap<String, filament_contract_model::Application
         .collect()
 }
 
-/// A refusal of a source on the way to an admitted package, with the stage
-/// that refused it.
+/// Why a source failed to reach an admitted package, with the stage that
+/// refused or stopped it.
 #[derive(Debug)]
 struct Refusal {
     stage: &'static str,
     detail: String,
+    stop: Option<Stop>,
 }
 
 impl Refusal {
@@ -523,6 +528,53 @@ impl Refusal {
         Self {
             stage,
             detail: format!("{detail:?}"),
+            stop: None,
+        }
+    }
+
+    fn stopped(stage: &'static str, stop: Stop) -> Self {
+        Self {
+            stage,
+            detail: format!("{stop:?}"),
+            stop: Some(stop),
+        }
+    }
+
+    fn front_end(stage: &'static str, error: spine::FrontEndFailure) -> Self {
+        match error {
+            StageFailure::Stopped(stop) => Self::stopped(stage, stop),
+            StageFailure::Cancelled(cause) => Self::stopped(stage, Stop::Cancelled { cause }),
+            other => Self::new(stage, other),
+        }
+    }
+
+    fn emit(refusal: EmitRefusal) -> Self {
+        match refusal {
+            EmitRefusal::Stopped(stop) => Self::stopped("admit", *stop),
+            other => Self::new("admit", other),
+        }
+    }
+
+    fn read(refusal: ImportViewRefusal) -> Self {
+        let stop = match &refusal {
+            ImportViewRefusal::Read { refusal, .. } => match refusal.as_ref() {
+                StageFailure::Stopped(stop) => Some(stop.clone()),
+                StageFailure::Cancelled(cause) => Some(Stop::Cancelled { cause: *cause }),
+                _ => None,
+            },
+            ImportViewRefusal::RootEmission { refusal }
+            | ImportViewRefusal::Emission {
+                refusal: Some(refusal),
+                ..
+            } => match refusal.as_ref() {
+                EmitRefusal::Stopped(stop) => Some(stop.as_ref().clone()),
+                _ => None,
+            },
+            _ => None,
+        };
+        Self {
+            stop,
+            ..Self::new("admit", refusal)
         }
     }
 }
@@ -531,12 +583,16 @@ impl Refusal {
 /// declares. A document that is no domain package is skipped.
 fn declared_packages<'a>(
     documents: impl IntoIterator<Item = &'a [u8]>,
-) -> BTreeMap<String, BTreeSet<Vec<u8>>> {
+) -> Result<BTreeMap<String, BTreeSet<Vec<u8>>>, Stop> {
+    let fixture = FixtureContext::new();
     let mut declared = BTreeMap::<String, BTreeSet<Vec<u8>>>::new();
     for bytes in documents {
-        let Ok(one) = fsl_model_intake::package_input([bytes]) else {
-            continue;
-        };
+        let one =
+            match fsl_model_intake::package_input([bytes], fixture.bounds(), fixture.storage()) {
+                Ok(one) => one,
+                Err(ReadFailure::Refused(_)) => continue,
+                Err(ReadFailure::Stopped(stop)) => return Err(stop),
+            };
         for (identity, document) in &one {
             declared
                 .entry(identity.clone())
@@ -544,14 +600,16 @@ fn declared_packages<'a>(
                 .insert(document.to_json_bytes());
         }
     }
-    declared
+    Ok(declared)
 }
 
 /// Keys each domain package among `documents` by the identity it declares. An
 /// identity that two different documents declare is supplied by neither, so a
 /// source selecting it is refused whatever order the documents are read in.
-fn pool_of<'a>(documents: impl IntoIterator<Item = &'a [u8]>) -> ModelPackageInput {
-    let unique = declared_packages(documents)
+fn pool_of<'a>(
+    documents: impl IntoIterator<Item = &'a [u8]>,
+) -> Result<ModelPackageInput, ReadFailure> {
+    let unique = declared_packages(documents)?
         .into_iter()
         .filter_map(|(identity, mut documents)| {
             let document = documents.pop_first()?;
@@ -559,17 +617,23 @@ fn pool_of<'a>(documents: impl IntoIterator<Item = &'a [u8]>) -> ModelPackageInp
         })
         .map(|(_, document)| document)
         .collect::<Vec<_>>();
-    fsl_model_intake::package_input(unique.iter().map(Vec::as_slice))
-        .expect("the unique declared packages parse")
+    let fixture = FixtureContext::new();
+    fsl_model_intake::package_input(
+        unique.iter().map(Vec::as_slice),
+        fixture.bounds(),
+        fixture.storage(),
+    )
 }
 
 /// The pooled packages, with each of `documents` supplied under the identity
 /// it declares.
 fn pool_with(documents: &[&[u8]]) -> ModelPackageInput {
     let mut pool = model_pool().clone();
+    let fixture = FixtureContext::new();
     for bytes in documents {
         let replacement =
-            fsl_model_intake::package_input([*bytes]).expect("a case's domain package reads");
+            fsl_model_intake::package_input([*bytes], fixture.bounds(), fixture.storage())
+                .expect("a case's domain package reads");
         let identity = replacement
             .iter()
             .next()
@@ -611,6 +675,7 @@ fn inputs_for(
     source: &str,
     declared: &BTreeMap<String, BTreeSet<Vec<u8>>>,
 ) -> Vec<ModelPackageInput> {
+    let fixture = FixtureContext::new();
     declared
         .iter()
         .filter(|(identity, _)| source.contains(&format!("\"{identity}\"")))
@@ -621,9 +686,12 @@ fn inputs_for(
                     .iter()
                     .flat_map(|input| {
                         documents.iter().map(|document| {
-                            let replacement =
-                                fsl_model_intake::package_input([document.as_slice()])
-                                    .expect("the selected package parses");
+                            let replacement = fsl_model_intake::package_input(
+                                [document.as_slice()],
+                                fixture.bounds(),
+                                fixture.storage(),
+                            )
+                            .expect("the selected package parses");
                             replace_package(input, identity, replacement)
                         })
                     })
@@ -645,7 +713,7 @@ fn model_pool() -> &'static ModelPackageInput {
         .iter()
         .map(|path| std::fs::read(path).expect("a checked-in document reads"))
         .collect();
-        pool_of(documents.iter().map(Vec::as_slice))
+        pool_of(documents.iter().map(Vec::as_slice)).expect("the unique declared packages parse")
     })
 }
 
@@ -794,7 +862,10 @@ fn with_checked_emission<T>(
     ) -> Result<T, Refusal>,
 ) -> Result<T, Refusal> {
     let limits = SpineLimits::default();
-    let cancel = Cancel::new();
+    let fixture = FixtureContext::new();
+    let bounds = fixture.bounds();
+    let storage = fixture.storage();
+    let cancel = bounds.cancel();
     let identity = SourceIdentity::new("catalog-source", name);
     let request = ParseRequest {
         source: &identity,
@@ -802,7 +873,7 @@ fn with_checked_emission<T>(
         bytes: source.as_bytes(),
     };
     let parsed = if supplies.extensions.is_empty() {
-        spine::parse(&request, limits.source, &cancel)
+        spine::parse(&request, limits.source, cancel)
     } else {
         spine::parse_selecting_extensions(
             &request,
@@ -811,13 +882,13 @@ fn with_checked_emission<T>(
                 limits: ResolvedPackageLimits::default(),
             },
             limits.source,
-            &cancel,
+            cancel,
         )
     }
-    .map_err(|error| Refusal::new("parse", error))?
+    .map_err(|error| Refusal::front_end("parse", error))?
     .into_value();
-    let models = spine::select(&parsed, inputs, limits.model, &cancel)
-        .map_err(|error| Refusal::new("select", error))?
+    let models = spine::select(&parsed, inputs, limits.model, bounds, storage)
+        .map_err(|error| Refusal::front_end("select", error))?
         .into_value();
     let libraries = supplies
         .libraries
@@ -836,14 +907,15 @@ fn with_checked_emission<T>(
             &models,
             &dependencies,
             limits,
-            &cancel,
+            bounds,
+            storage,
         ),
     )
-    .map_err(|error| Refusal::new("check", error))?
+    .map_err(|error| Refusal::front_end("check", error))?
     .into_value();
     let emit_limits = || EmitLimits::new(16_777_216);
-    let mut source_operation = fsl_package::original_source_operation(checked.package())
-        .map_err(|error| Refusal::new("admit", error))?;
+    let mut source_operation =
+        fsl_package::original_source_operation(checked.package()).map_err(Refusal::emit)?;
     let emission = if supplies.clocks.is_empty() {
         source_operation.emit(&fsl_package::EmitRequest::new(emit_limits()))
     } else {
@@ -858,7 +930,7 @@ fn with_checked_emission<T>(
             ..fsl_package::EmitRequest::new(emit_limits())
         })
     }
-    .map_err(|error| Refusal::new("admit", error))?;
+    .map_err(Refusal::emit)?;
     let read = fsl_package::read_evaluation_emission(
         checked.package(),
         &emission,
@@ -868,7 +940,7 @@ fn with_checked_emission<T>(
         emit_limits(),
         SourceWitnessSupplier::new(&emission),
     )
-    .map_err(|error| Refusal::new("admit", error))?;
+    .map_err(Refusal::read)?;
     if !read.emission().omitted().is_empty() {
         return Err(Refusal::new("admit", "omitted source rows"));
     }
@@ -893,6 +965,7 @@ fn try_compile_plan_root(
     // uncovered. Give this handoff a bounded allowance; other cases keep the
     // default.
     limits.imports.work = 10_000_000;
+    let fixture = FixtureContext::new();
     let root = emit_plan_root(
         &PlanRootRequest {
             source: &identity,
@@ -904,10 +977,19 @@ fn try_compile_plan_root(
             clause,
             target,
             settings: &TimingObligationSettings::default(),
+            bounds: fixture.bounds(),
+            storage: fixture.storage(),
         },
-        &Cancel::new(),
+        fixture.bounds().cancel(),
     )
-    .map_err(|error| Refusal::new("plan-root", error))?;
+    .map_err(|error| match error {
+        PlanRootRefusal::Stopped(stop) => Refusal::stopped("plan-root", stop),
+        PlanRootRefusal::FrontEnd(refusal) => match *refusal {
+            ReplayRefusal::ValueMaterialization(stop) => Refusal::stopped("plan-root", stop),
+            other => Refusal::new("plan-root", PlanRootRefusal::FrontEnd(Box::new(other))),
+        },
+        other => Refusal::new("plan-root", other),
+    })?;
     let emission = root.emission();
     if !emission.omitted().is_empty() {
         return Err(Refusal::new("admit", "omitted plan-root rows"));
@@ -933,6 +1015,7 @@ fn try_compile_plan_root(
         CheckedPackageDispatchResult::AdmittedV2(admitted) => {
             inspect(&admitted, emission.package().bytes())
         }
+        CheckedPackageDispatchResult::Stopped(stop) => Err(Refusal::stopped("admit", stop)),
         other => Err(Refusal::new("admit", other)),
     }
 }
@@ -941,7 +1024,13 @@ fn try_compile_plan_root(
 /// with what its request supplies.
 fn try_compile_case(case: &Case) -> Result<Value, Refusal> {
     let inputs = if case.supplies.monitor_plan.is_some() {
-        pool_of(case.documents.iter().copied())
+        match pool_of(case.documents.iter().copied()) {
+            Ok(inputs) => inputs,
+            Err(ReadFailure::Stopped(stop)) => return Err(Refusal::stopped("intake", stop)),
+            Err(ReadFailure::Refused(refusal)) => {
+                panic!("the unique declared packages parse: {refusal:?}")
+            }
+        }
     } else {
         pool_with(case.documents)
     };
@@ -1128,7 +1217,8 @@ fn monitor_plan_source_handoff_has_one_root_and_four_entry_functions() {
         .iter()
         .find(|case| case.name == "monitor-plan")
         .unwrap();
-    let inputs = pool_of(case.documents.iter().copied());
+    let inputs =
+        pool_of(case.documents.iter().copied()).expect("the unique declared packages parse");
     let package = try_compile_supplied_inspecting(
         case.name,
         case.source,
@@ -1253,6 +1343,7 @@ fn implicit_reference_upcast_keeps_its_target_and_argument_through_the_strict_re
         ("unrelated", case.source.replace("self.child", "self.other")),
     ] {
         let refusal = try_compile_and_read(name, &source, &inputs).unwrap_err();
+        assert!(refusal.stop.is_none(), "{name}: {refusal:?}");
         assert_eq!(refusal.stage, "check", "{name}: {refusal:?}");
         assert!(
             refusal.detail.contains("IllTyped(TypeMismatch)"),
@@ -1688,7 +1779,7 @@ fn probe_verdict(entry: &Unproduced) -> Result<(), String> {
             Err("the pinned refusal is gone: the probe is now admitted".to_owned())
         }
         (Expect::Refused { stage, cause }, Err(refusal)) => {
-            if refusal.stage == *stage && refusal.detail.contains(cause) {
+            if refusal.stop.is_none() && refusal.stage == *stage && refusal.detail.contains(cause) {
                 Ok(())
             } else {
                 Err(format!(
@@ -1733,16 +1824,27 @@ fn model_unit_produced_forms() -> &'static BTreeSet<String> {
     static FORMS: std::sync::OnceLock<BTreeSet<String>> = std::sync::OnceLock::new();
     FORMS.get_or_init(|| {
         let source = include_str!("../../cases/catalog-source/model-forms-domain.native");
-        let packages =
-            fsl_model_intake::package_input([source.as_bytes()]).expect("the model unit compiles");
+        let fixture = FixtureContext::new();
+        let packages = fsl_model_intake::package_input(
+            [source.as_bytes()],
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the model unit compiles");
         let (_, document) = admit(
             "catalog/model-forms",
             &packages,
             ModelNormalizationLimits::default().intake,
         )
         .expect("FR-154 admits the compiled model unit");
-        let records = read_records("catalog/model-forms", &document)
-            .expect("the strict reader admits each compiled model form");
+        let records = read_records(
+            "catalog/model-forms",
+            &document,
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the strict reader completes within the fixture bounds")
+        .expect("the strict reader admits each compiled model form");
         let mut forms = BTreeSet::new();
         for record in records {
             match record {
@@ -1942,7 +2044,8 @@ fn corpus_packages() -> &'static [(String, Value)] {
             .iter()
             .map(|path| std::fs::read(path).expect("a checked-in document reads"))
             .collect();
-        let declared = declared_packages(documents.iter().map(Vec::as_slice));
+        let declared = declared_packages(documents.iter().map(Vec::as_slice))
+            .expect("domain-package inventory completes within the fixture bounds");
         let mut admitted = Vec::new();
         for file in checked_in_files(&[""], "native") {
             let source = std::fs::read_to_string(&file).expect("a checked-in source reads");
@@ -1954,8 +2057,16 @@ fn corpus_packages() -> &'static [(String, Value)] {
             for inputs in inputs_for(&source, &declared) {
                 let outcome =
                     std::panic::catch_unwind(|| try_compile_and_read(&name, &source, &inputs));
-                if let Ok(Ok(package)) = outcome {
-                    admitted.push((name.clone(), package));
+                match outcome {
+                    Ok(Ok(package)) => admitted.push((name.clone(), package)),
+                    Ok(Err(Refusal {
+                        stage,
+                        stop: Some(stop),
+                        ..
+                    })) => {
+                        panic!("catalog source {name} stopped at {stage}: {stop:?}")
+                    }
+                    Ok(Err(_)) | Err(_) => {}
                 }
             }
         }
@@ -2386,7 +2497,7 @@ fn an_identity_two_documents_declare_is_not_pooled() {
     assert_ne!(plain, related);
 
     for alone in [plain, related] {
-        let pool = pool_of([alone, alone]);
+        let pool = pool_of([alone, alone]).expect("the repeated package parses");
         assert_eq!(pool.keys().collect::<Vec<_>>(), ["acme/orders"]);
         let supplied = pool
             .get("acme/orders")
@@ -2395,8 +2506,16 @@ fn an_identity_two_documents_declare_is_not_pooled() {
         let original: Value = serde_json::from_slice(alone).expect("the source is JSON");
         assert_eq!(supplied, &original);
     }
-    assert!(pool_of([plain, related]).keys().next().is_none());
-    assert!(pool_of([related, plain, plain]).keys().next().is_none());
+    assert!(pool_of([plain, related])
+        .expect("the pool loads")
+        .keys()
+        .next()
+        .is_none());
+    assert!(pool_of([related, plain, plain])
+        .expect("the pool loads")
+        .keys()
+        .next()
+        .is_none());
     assert!(model_pool().get("acme/orders").is_none());
 }
 
