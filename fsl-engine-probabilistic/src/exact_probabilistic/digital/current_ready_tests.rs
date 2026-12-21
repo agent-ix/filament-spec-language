@@ -94,7 +94,7 @@ fn current_ready_zero_and_unit_keep_two_original_a_denominators_after_a_native_p
         let retained_before = item.storage().live();
         if admitted {
             let admission = scenario.operations().admission(item);
-            builder.caller_admission = Some(Rc::new(RefCell::new(admission)));
+            builder.owner = ItemOwner::Funded(Rc::new(RefCell::new(admission)));
             builder.working_bytes = None;
         }
         for name in ["Zero", "Unit"] {
@@ -321,7 +321,7 @@ fn current_ready_preserves_original_storage_work_and_first_cancel_prefixes<
             cancel.cancel(CancelCause::Requested);
         }
         let admission = scenario.operations().admission(item);
-        builder.caller_admission = Some(Rc::new(RefCell::new(admission)));
+        builder.owner = ItemOwner::Funded(Rc::new(RefCell::new(admission)));
         builder.working_bytes = None;
         let refusal = builder
             .current_ready_probabilities(workload, &original, &due, &enabled)

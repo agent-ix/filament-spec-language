@@ -193,8 +193,9 @@ fn native_ready_with_bound<'model, S: Scenario<'model>>(
             cancel.cancel(CancelCause::Deadline);
             cancel.cancel(CancelCause::Requested);
         }
-        builder.caller_admission =
-            Some(Rc::new(RefCell::new(scenario.operations().admission(item))));
+        builder.owner = ItemOwner::Funded(Rc::new(RefCell::new(
+            scenario.operations().admission(item),
+        )));
         builder.working_bytes = None;
     }
     consume(&mut builder, at, &ready, &trajectory, &windows);
