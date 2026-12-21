@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::{Integer, Value, ValueLimits};
+use filament_exact::{Value, ValueLimits};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::{
     call_site, replay_value_parity, CanonicalAssignment, DependencyInput, EnvelopeSource,
@@ -19,16 +19,9 @@ use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 use serde_json::json;
 
-const UNLIMITED: ValueLimits = ValueLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-};
+fn fixture_value_limits() -> ValueLimits {
+    fsl_replay_base::limits::default_value_limits()
+}
 
 fn source_identity() -> SourceIdentity {
     SourceIdentity::new("agent-ix", "test:value-parity-uc")
@@ -112,7 +105,7 @@ fn a_unit_whose_lock_selects_profiles_replays_with_an_empty_selection_list() {
         clause_node: Some(site.function.clone()),
         replay_target: ReplayTargetMembers::function(inc()),
         profile_selections: Some(Vec::<ProfileSelection>::new()),
-        run_limits: Some(UNLIMITED),
+        run_limits: Some(fixture_value_limits()),
         declared_domains: Some(Vec::new()),
         backend: Some("generator-under-test".to_owned()),
         trace_position: Some(None::<TracePosition>),

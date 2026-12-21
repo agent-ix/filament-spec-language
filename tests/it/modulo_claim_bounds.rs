@@ -3,7 +3,7 @@
 //! conversion occurrence through request construction and replay.
 
 use filament_checked::node::NodeKind;
-use filament_exact::{Cancel, Integer, IntegerInterval, NodeKey, ValueType};
+use filament_exact::{Integer, IntegerInterval, NodeKey, ValueType};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::{BackendId, SourceIdentity};
@@ -420,6 +420,7 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
                 },
             ],
             accounting: fsl_replay_base::limits::default_value_limits(),
+            storage: filament_eval::StorageLimits::default(),
             supplied: filament_semantic_value::supplied_stop::SuppliedLimits::default(),
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -434,6 +435,8 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
             &source_invocation,
             &observation,
         );
+        let fixture = FixtureContext::new();
+        let exec = fixture.exec();
         let run = run_with_replay_context(fsl_replay::ReplayContextRun {
             unit: fsl_replay::CompileUnit {
                 source: SourceIdentity::new("agent-ix", "test:modulo-claim-bounds"),
@@ -450,7 +453,7 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
             source_documents,
             call: &call,
             objects: &ObjectEnvironment::default(),
-            cancel: &Cancel::new(),
+            exec: &exec,
         })
         .expect("the selected function runs");
         let member = run
