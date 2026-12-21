@@ -24,7 +24,7 @@ fn tc_921_an_accounting_stage_limit_stops_execution_without_a_value() {
     wire.stage_limits
         .insert("value.integer_bits".to_owned(), 2);
     let request = fsl_replay_certificate_check::request::decoder::decode(
-        wire.clone(),
+        wire.fixture_copy(),
         ReplayLimits::default(),
     )
     .expect("decodes");
