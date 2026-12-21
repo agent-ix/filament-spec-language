@@ -316,13 +316,22 @@ pub fn produce(
         return Err(MonitorPlanRefusal::InvalidBufferInputs.into());
     }
 
-    let (node, facts) = package
+    let mut selected = None;
+    for (candidate, facts) in package
         .checked()
         .temporal_clauses()
         .iter()
         .zip(package.checker_record().temporal_clause_facts())
-        .find(|(node, _)| node.clause() == clause)
-        .ok_or(MonitorPlanRefusal::ClauseNotInPackage)?;
+    {
+        bounds.poll().map_err(MonitorPlanError::Stopped)?;
+        if candidate.clause() == clause {
+            selected = Some((candidate, facts));
+            break;
+        }
+    }
+    let Some((node, facts)) = selected else {
+        return Err(MonitorPlanRefusal::ClauseNotInPackage.into());
+    };
     let ticks = Ticks::of(package, (clause, facts), target, &exact)?;
     let rate_limit = match &ticks {
         Ticks::Time { target_scale, .. } => match target.max_event_rate.as_ref() {
