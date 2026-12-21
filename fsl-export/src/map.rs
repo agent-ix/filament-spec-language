@@ -1281,12 +1281,12 @@ mod tests {
             "ix://acme/orders/Gadget"
         );
         let mapped_for = |package: &CheckedPackageV2, name: &str| {
-            let clauses = package_clauses(package, exec).unwrap();
+            let clauses = package_clauses(package, &exec).unwrap();
             let names = vec![name.to_owned()];
             let selection = MapSelection::new(target, &names, &[], false);
             map_package(
                 package,
-                exec,
+                &exec,
                 "guard-families",
                 &clauses,
                 std::slice::from_ref(&document),
