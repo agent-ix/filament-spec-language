@@ -25,15 +25,7 @@ pub(super) fn original<'item: 'exec, 'exec>(
         for state in &source.dead {
             needed[state.index()] = true;
         }
-        refine_source_locks(
-            source,
-            timed,
-            claim,
-            grid,
-            &needed,
-            limits,
-            exec,
-        )?;
+        refine_source_locks(source, timed, claim, grid, &needed, limits, exec)?;
         if !source.dead.is_empty() {
             return Err(Failure::Unavailable);
         }
@@ -47,14 +39,7 @@ pub(super) fn original<'item: 'exec, 'exec>(
             _ => Failure::Unavailable,
         })?;
     complete_source_locks(
-        source,
-        &accepting,
-        timed,
-        claim,
-        grid,
-        limits,
-        candidate,
-        exec,
+        source, &accepting, timed, claim, grid, limits, candidate, exec,
     )?;
     candidate.reserve(source.product.states.len())?;
     let mut target = vec![false; source.product.states.len()];
@@ -71,15 +56,7 @@ pub(super) fn original<'item: 'exec, 'exec>(
         for covered in &mut domain {
             *covered = !*covered;
         }
-        if !refine_source_locks(
-            source,
-            timed,
-            claim,
-            grid,
-            &domain,
-            limits,
-            exec,
-        )? {
+        if !refine_source_locks(source, timed, claim, grid, &domain, limits, exec)? {
             return Err(Failure::Unavailable);
         }
         // The uncovered mask never includes a previously accepted core.

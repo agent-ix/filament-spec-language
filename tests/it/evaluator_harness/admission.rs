@@ -216,9 +216,7 @@ pub(crate) fn value_limits(case: &BTreeMap<LimitKind, u64>) -> ValueLimits {
             LimitKind::NormalizedScalars => Setting::ValueNormalizedScalars,
             LimitKind::UnitEdges => Setting::ValueUnitEdges,
             LimitKind::ValueOccurrences => Setting::ValueValueOccurrences,
-            // These are obsolete paid-work/result/projection counters and do
-            // not map onto the bounded value limits.
-            LimitKind::WorkUnits | LimitKind::ResultUnits | LimitKind::ProjectionBytes => continue,
+            // Session live occurrences are independent of scalar value limits.
             LimitKind::LiveOccurrences => continue,
         };
         let _ = limits.set_bound(setting, *amount);

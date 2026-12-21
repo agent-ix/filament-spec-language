@@ -88,8 +88,7 @@ pub(crate) fn cases() -> Vec<(CaseSpec, Expected)> {
             Expected::Integer("5"),
         ),
         (
-            // `pair(7 div 2, -3)` is `3 - (-3)`: the argument applications
-            // run left to right before `pair`'s own call charge.
+            // `pair(7 div 2, -3)` is `3 - (-3)` under truncating division.
             CaseSpec {
                 case_id: "fr262/ac5/two-arguments".to_owned(),
                 text: format!(

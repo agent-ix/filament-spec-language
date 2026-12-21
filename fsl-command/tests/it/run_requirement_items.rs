@@ -1150,9 +1150,9 @@ fn run_with_providers(request: &Path, scenario: Scenario) -> Option<ProviderRun>
         Scenario::UnreproducedRefutation => vec![recording_provider(
             &seen,
             ProviderVerdict::Refuted {
-                counterexample: vec![fsl_replay::Value::Integer(filament_exact::Integer::from(
-                    4_i64,
-                ))],
+                counterexample: vec![fsl_replay::Value::Integer(
+                    fsl_replay_base::test_support::fixture_integer_value(4),
+                )],
             },
         )],
         Scenario::FrameFailure => vec![recording_provider(

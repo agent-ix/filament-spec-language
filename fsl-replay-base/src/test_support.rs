@@ -183,6 +183,52 @@ pub fn fixture_integer_value(value: i128) -> Integer {
         .unwrap_or_else(|stop| panic!("fixture integer {value} is admissible: {stop:?}"))
 }
 
+/// Construct `2^exponent` with finite fixture bounds and bounded multiplication.
+///
+/// The integer-bit limit is exactly `exponent + 1`, so this helper also supports
+/// boundary fixtures one bit beyond the usual 65,536-bit test limit.
+///
+/// ```
+/// use fsl_replay_base::test_support::prelude::*;
+/// assert_eq!(fixture_integer_power_of_two(16).fixture_to_string(), "65536");
+/// ```
+#[track_caller]
+pub fn fixture_integer_power_of_two(exponent: u32) -> Integer {
+    let mut limits = scalar_limits();
+    limits.integer_bits = u64::from(exponent) + 1;
+    let context = FixtureContext::new().with_limits(limits);
+    let copy = |value: i64, name: &str| {
+        Integer::from(value)
+            .checked_copy(context.bounds(), context.storage())
+            .unwrap_or_else(|stop| panic!("fixture integer {name} is admissible: {stop:?}"))
+    };
+    let mut result = copy(1, "one");
+    if exponent == 0 {
+        return result;
+    }
+    let mut factor = copy(2, "two");
+    let mut remaining = exponent;
+
+    while remaining != 0 {
+        if remaining & 1 == 1 {
+            result = integer_operation_with_context(
+                IntegerArithmetic::Multiply(&result, &factor),
+                &context,
+                exponent,
+            );
+        }
+        remaining >>= 1;
+        if remaining != 0 {
+            factor = integer_operation_with_context(
+                IntegerArithmetic::Multiply(&factor, &factor),
+                &context,
+                exponent,
+            );
+        }
+    }
+    result
+}
+
 /// Add integers through the bounded kernel API.
 ///
 /// ```
@@ -503,8 +549,8 @@ pub fn fixture_less(left: &Rational, right: &Rational) -> bool {
 #[cfg(test)]
 mod fixture_helper_tests {
     use super::{
-        fixture_add, fixture_integer_value, fixture_less, fixture_rational, fixture_value_equal,
-        FixtureCheckedCopy, FixtureNumberExt,
+        fixture_add, fixture_integer_power_of_two, fixture_integer_value, fixture_less,
+        fixture_rational, fixture_value_equal, FixtureCheckedCopy, FixtureNumberExt,
     };
 
     #[test]
@@ -530,6 +576,12 @@ mod fixture_helper_tests {
             &filament_exact::Value::Boolean(true)
         ));
     }
+
+    #[test]
+    fn fixture_integer_power_of_two_uses_bounded_arithmetic() {
+        assert_eq!(fixture_integer_power_of_two(0).fixture_to_string(), "1");
+        assert_eq!(fixture_integer_power_of_two(5).fixture_to_string(), "32");
+    }
 }
 
 #[track_caller]
@@ -549,6 +601,15 @@ fn rational_operation(operation: RationalArithmetic<'_>, name: &str) -> Rational
 #[track_caller]
 fn integer_operation(operation: IntegerArithmetic<'_>, name: &str) -> Integer {
     let context = FixtureContext::new();
+    integer_operation_with_context(operation, &context, name)
+}
+
+#[track_caller]
+fn integer_operation_with_context(
+    operation: IntegerArithmetic<'_>,
+    context: &FixtureContext,
+    name: impl core::fmt::Display,
+) -> Integer {
     match filament_exact::evaluate_integer_arithmetic(
         operation,
         None,
@@ -585,9 +646,10 @@ fn number_less(operands: filament_exact::OrderedOperands<'_>) -> bool {
 pub mod prelude {
     pub use super::{
         fixture_add, fixture_integer, fixture_integer_add, fixture_integer_less,
-        fixture_integer_mul, fixture_integer_neg, fixture_integer_sub, fixture_integer_value,
-        fixture_less, fixture_mul, fixture_neg, fixture_path_equal, fixture_rational, fixture_sub,
-        fixture_value_equal, scalar_limits, FixtureCheckedCopy, FixtureContext, FixtureNumberExt,
+        fixture_integer_mul, fixture_integer_neg, fixture_integer_power_of_two,
+        fixture_integer_sub, fixture_integer_value, fixture_less, fixture_mul, fixture_neg,
+        fixture_path_equal, fixture_rational, fixture_sub, fixture_value_equal, scalar_limits,
+        FixtureCheckedCopy, FixtureContext, FixtureNumberExt,
     };
     pub use filament_exact::{Cancel, CancelCause, ValueLimits};
 }
