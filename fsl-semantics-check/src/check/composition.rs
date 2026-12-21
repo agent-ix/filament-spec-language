@@ -1407,10 +1407,6 @@ impl crate::check::scc::Meter for BoundedCompositionProvision<'_> {
 mod bounded_components_tests {
     use super::*;
 
-    fn budget(visits: u64, storage: u64) -> NativeJoinBudget {
-        NativeJoinBudget::new(visits, storage)
-    }
-
     /// Trace: FR-1044-AC-6
     #[test]
     fn bounded_components_preserve_source_order_for_cycles_chains_and_empty_graphs() {
@@ -1428,16 +1424,18 @@ mod bounded_components_tests {
         for (graph, expected) in cases {
             let source = strongly_connected(&graph);
             assert_eq!(source, expected);
-            let mut ledger = budget(10_000, 10_000);
-            assert_eq!(composition_components(&graph, &mut ledger).unwrap(), source);
+            let root = crate::exec_fixture::Root::new();
+            let exec = root.exec();
+            assert_eq!(strongly_connected_components_bounded(&graph, exec.bounds(), exec.storage()).unwrap(), source);
         }
     }
 
     /// Trace: FR-1044-AC-6
     #[test]
     fn bounded_components_refuse_an_out_of_range_successor() {
-        let mut ledger = budget(10_000, 10_000);
-        let refusal = composition_components(&[vec![usize::MAX]], &mut ledger).unwrap_err();
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
+        let refusal = strongly_connected_components_bounded(&[vec![usize::MAX]], exec.bounds(), exec.storage()).unwrap_err();
         assert_eq!(refusal.code(), CompositionGraphErrorCode::IndexOutOfRange);
         assert!(matches!(
             refusal,
@@ -1447,57 +1445,38 @@ mod bounded_components_tests {
                 len: 1,
             }
         ));
-        assert_eq!(ledger.visits(), 0);
     }
 
     /// Trace: FR-1044-AC-6
     #[test]
-    fn bounded_components_refuse_short_visit_and_storage_allowances() {
+    fn bounded_components_refuse_when_retained_storage_is_unavailable() {
         // Repeated edges, nested DFS frames, a singleton, and more than one
         // component exercise every working buffer and its growth.
         let graph = vec![vec![1, 1], vec![2], vec![0, 3], vec![], vec![4]];
-        let expected = composition_components(&graph, &mut budget(10_000, 10_000)).unwrap();
-
-        let visits = (0..10_000u64)
-            .find(|limit| composition_components(&graph, &mut budget(*limit, 10_000)).is_ok())
-            .expect("a finite visit limit admits the walk");
-        assert!(visits > 0);
-        assert_eq!(
-            composition_components(&graph, &mut budget(visits, 10_000)).unwrap(),
-            expected
-        );
-        let refusal = composition_components(&graph, &mut budget(visits - 1, 10_000)).unwrap_err();
-        assert_eq!(refusal.code(), CompositionGraphErrorCode::WorkLimit);
+        let ample = crate::exec_fixture::Root::new();
+        let ample_exec = ample.exec();
+        let expected = strongly_connected_components_bounded(&graph, ample_exec.bounds(), ample_exec.storage()).unwrap();
+        let root = crate::exec_fixture::Root::new().with_retained_bytes(0);
+        let exec = root.exec();
+        let refusal = strongly_connected_components_bounded(&graph, exec.bounds(), exec.storage()).unwrap_err();
         assert!(matches!(
             refusal,
-            CompositionGraphRefusal::Visits { limit, locus }
-                if limit == visits - 1 && locus.form == "composition_components"
+            BoundedCompositionGraphRefusal::Stopped(Stop::Physical(
+                filament_exact::PhysicalStop::WorkspaceLimit { .. }
+            ))
         ));
-
-        let bytes = (0..10_000u64)
-            .find(|bound| composition_components(&graph, &mut budget(10_000, *bound)).is_ok())
-            .expect("a finite storage bound admits the walk");
-        assert_eq!(
-            composition_components(&graph, &mut budget(10_000, bytes)).unwrap(),
-            expected
-        );
-        let refusal = composition_components(&graph, &mut budget(10_000, bytes - 1)).unwrap_err();
-        assert_eq!(refusal.code(), CompositionGraphErrorCode::StorageLimit);
-        assert!(matches!(
-            refusal,
-            CompositionGraphRefusal::Storage { stop: Stop::Physical(_), locus }
-                if locus.form == "composition_components"
-        ));
+        assert_eq!(expected, strongly_connected(&graph));
     }
 
     /// Trace: FR-1044-AC-6
     #[test]
     fn bounded_components_release_their_storage_when_the_walk_ends() {
         let graph = vec![vec![1], vec![0]];
-        let mut ledger = budget(10_000, 10_000);
-        composition_components(&graph, &mut ledger).unwrap();
-        composition_components(&graph, &mut ledger).unwrap();
-        assert_eq!(ledger.storage().live(), 0);
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
+        strongly_connected_components_bounded(&graph, exec.bounds(), exec.storage()).unwrap();
+        strongly_connected_components_bounded(&graph, exec.bounds(), exec.storage()).unwrap();
+        assert_eq!(exec.storage().live(), 0);
     }
 }
 

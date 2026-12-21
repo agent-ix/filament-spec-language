@@ -25,8 +25,7 @@ fn num(value: i64) -> Exp {
 
 fn output_owner() -> fsl_foundation::budget::OutputAdmission {
     fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: u64::MAX,
-        output_bytes: u64::MAX,
+        projected_nodes: u64::MAX,
     })
 }
 
@@ -808,9 +807,8 @@ fn cad_replay_step_bound_is_deterministic_and_both_provider_paths_settle_incompl
     };
     let provider =
         HybridSettlement::from_provider_counterexample(&unit, checked, claimed, bounds).unwrap();
-    let mut output_owner = output_owner();
     let solver = coupled_solver_result(&lasso)
-        .settle(&unit, checked, bounds, &mut output_owner)
+        .settle(&unit, checked, bounds)
         .unwrap();
     for settled in [provider, solver] {
         assert_eq!(settled.counterexample, None);
@@ -864,13 +862,11 @@ fn cad_actual_undefined_trace_settles_refuted_through_both_provider_paths() {
         super::super::check::OwnedBounds::unlimited().bounds(),
     )
     .unwrap();
-    let mut output_owner = output_owner();
     let solver = coupled_solver_result(&lasso)
         .settle(
             &unit,
             checked,
             super::super::check::OwnedBounds::unlimited().bounds(),
-            &mut output_owner,
         )
         .unwrap();
     for settled in [provider, solver] {

@@ -12,14 +12,8 @@ use ix_trace_rs::trace;
 #[test]
 fn certificate_rejections_keep_every_rule_and_complete_typed_locus() {
     use crate::certificate::QueryPart;
-
-    let mut owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 90,
-            output_bytes: u64::try_from(90 * SharedCertificateLocus::fixture_retained_bytes())
-                .expect("the ninety fixture points fit the budget"),
-        },
-    );
+    let root = crate::exec_fixture::Root::new();
+    let exec = root.exec();
     for rule in [
         CertificateRule::InitialMissing,
         CertificateRule::SuccessorMissing,
@@ -45,8 +39,8 @@ fn certificate_rejections_keep_every_rule_and_complete_typed_locus() {
                     index: u64::MAX,
                 },
             ] {
-                let at = SharedCertificateLocus::try_new(at, &mut owner)
-                    .expect("the same owner funds each fixture point");
+                let at = SharedCertificateLocus::try_new(at, exec.bounds(), exec.storage())
+                    .expect("the bounded fixture admits each certificate locus");
                 let original = at.clone();
                 let cause = InconclusiveCause::CertificateRejected { rule, at };
                 let input = source(vec![TerminalRecord::from_value(

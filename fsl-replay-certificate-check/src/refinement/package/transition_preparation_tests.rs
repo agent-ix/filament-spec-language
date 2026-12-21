@@ -142,9 +142,11 @@ fn two_emitted_boolean_transitions_are_covered_and_cancellation_is_preserved() {
         assert_eq!(admitted_bounds[0].maximum, 3);
     }
     let mut budget = limits.native_join_budget();
-    let identities = fsl_package_read::source_read::identity_rows(&emitted, admitted, &mut budget)
+    let fixture = crate::exec_fixture::Root::new();
+    let exec = fixture.exec();
+    let identities = fsl_package_read::source_read::identity_rows(&emitted, admitted, exec.bounds(), exec.storage())
         .expect("original identities");
-    let equality = fsl_package_read::source_read::equality_witness(&emitted, admitted, &mut budget)
+    let equality = fsl_package_read::source_read::equality_witness(&emitted, admitted, exec.bounds(), exec.storage())
         .expect("original equality");
     let bare = BarePackage::new(admitted)
         .with_supply(
@@ -178,10 +180,11 @@ fn two_emitted_boolean_transitions_are_covered_and_cancellation_is_preserved() {
     )
     .expect("original structural keys");
     assert!(bare
-        .first_unread_protocol_refinement_form(
+        .first_unread_protocol_refinement_form_bounded(
             &[view],
             Some((input.refinement_model(), &world, &graph)),
-            &budget,
+            exec.bounds(),
+            exec.storage(),
             false,
         )
         .expect("both transition clauses project")
@@ -193,7 +196,7 @@ fn two_emitted_boolean_transitions_are_covered_and_cancellation_is_preserved() {
         .cancel()
         .cancel(filament_exact::CancelCause::Requested);
     let Err(ImportedClauseFailure::Preparation(failure)) =
-        bare.first_unread_protocol_refinement_form(&[view], None, &interrupted, false)
+        bare.first_unread_protocol_refinement_form_bounded(&[view], None, interrupted.bounds(), interrupted.storage(), false)
     else {
         panic!("pre-cancelled preparation may not visit a transition");
     };
