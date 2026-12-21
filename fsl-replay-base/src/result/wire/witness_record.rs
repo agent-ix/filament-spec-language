@@ -220,8 +220,8 @@ impl RecordWire<Box<RawValue>> {
                 let value =
                     filament_canonical::read(self.deciding_element.get().as_bytes(), u64::MAX)
                         .map_err(|_| CauseCodecError::Shape("deciding_element"))?;
-                validate_boolean_element_shape(value.root())
-                    .map_err(|_| CauseCodecError::Shape("deciding_element"))?;
+                validate_boolean_element_shape(value.root(), w)
+                    .map_err(|error| shape_or_stop(error, "deciding_element"))?;
                 for operand in operands {
                     let value = filament_canonical::read(operand.get().as_bytes(), u64::MAX)
                         .map_err(|_| CauseCodecError::Shape("operands"))?;
