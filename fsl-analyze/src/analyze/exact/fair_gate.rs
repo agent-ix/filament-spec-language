@@ -74,11 +74,9 @@ pub(super) fn admit<'a>(
         let stop = |refusal| {
             *failure.borrow_mut() = Some(refusal);
         };
-        if cancel.poll() {
-            if let Some(cause) = cancel.tripped() {
-                stop(ProductRefusal::Stopped(ProductStop::Cancelled(cause)));
-                return Err(());
-            }
+        if let Err(record) = exec.poll() {
+            stop(ProductRefusal::Stopped(ProductStop::Record(record)));
+            return Err(());
         }
         let next = retained.saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX));
         if next > limits.document.storage_bytes {
@@ -108,15 +106,11 @@ pub(super) fn admit<'a>(
         .map_err(|()| stopped())?;
         let mut roots = Vec::with_capacity(source.states.len());
         for state in &source.states {
-            let readings = system
-                .state_predicates(
-                    &state.model,
-                    &[(until, reference.as_ref())],
-                    &mut exec.ctx_mut(),
-                )
-                .map_err(|error| {
-                    Box::new(build_refusal(ProductRefusal::Expansion(error), subject))
-                })?;
+            let readings = {
+                let context = exec.ctx_mut();
+                system.state_predicates(&state.model, &[(until, reference.as_ref())], context)
+            }
+            .map_err(|error| Box::new(build_refusal(ProductRefusal::Expansion(error), subject)))?;
             let target = match readings.first() {
                 Some(PredicateReading::True) => true,
                 Some(PredicateReading::False) => false,

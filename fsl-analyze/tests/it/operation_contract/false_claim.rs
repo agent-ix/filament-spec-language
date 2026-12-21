@@ -43,7 +43,8 @@ fn r62_a_counterexample_forged_for_a_preserved_invariant_is_not_reproduced() {
     );
     let subject = world.subject(&["a"]).simulation;
     let checked = fsl_replay::checked_subject(&subject, Vec::new()).expect("checked owner");
-    let system = ModelSystem::new(subject).expect("admits");
+    let system =
+        ModelSystem::new(subject, &mut crate::route::TestRoot::new().exec()).expect("admits");
     // Positive control: the same execution, recorded for the claim it does
     // violate, replays, so the guards on the claim, the binding and the
     // execution count all pass for it.

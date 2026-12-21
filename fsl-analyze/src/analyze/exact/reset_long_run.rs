@@ -26,10 +26,10 @@ use document::document;
 #[implements("FR-480-AC-22", "FR-940-AC-61")]
 #[implements("FR-621-AC-37")]
 #[implements("FR-940-AC-39")]
-pub(super) fn run(
+pub(super) fn run<'i>(
     request: ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &ItemExec<'_>,
+    exec: &'i ItemExec<'i>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
@@ -333,12 +333,40 @@ pub(super) fn run(
             exec,
         );
     }
-    let mut certificate = ExactProbabilityCertificate {
-        values: document.certificate.values.clone(),
+    let values = match document
+        .certificate
+        .values
+        .iter()
+        .map(|row| {
+            Ok(fsl_replay::ExactProbabilityValue {
+                state: row.state.clone(),
+                value: super::arithmetic::owned_copy(exec, &row.value)
+                    .map_err(candidate::arithmetic_error)?,
+            })
+        })
+        .collect::<Result<Vec<_>, ProbabilityDocumentError>>()
+    {
+        Ok(values) => values,
+        Err(error) => return document_failure(error, subject),
     };
+    let mut certificate = ExactProbabilityCertificate { values };
     if let Some(tamper) = tamper {
         tamper(&mut certificate);
-        document.certificate.values = certificate.values.clone();
+        document.certificate.values = match certificate
+            .values
+            .iter()
+            .map(|row| {
+                Ok(fsl_replay::ExactProbabilityValue {
+                    state: row.state.clone(),
+                    value: super::arithmetic::owned_copy(exec, &row.value)
+                        .map_err(candidate::arithmetic_error)?,
+                })
+            })
+            .collect::<Result<Vec<_>, ProbabilityDocumentError>>()
+        {
+            Ok(values) => values,
+            Err(error) => return document_failure(error, subject),
+        };
     }
     let bytes = match fsl_replay::write_reset_long_run_probability_certificate(
         &document,
@@ -419,10 +447,10 @@ pub(super) fn bindings(
 #[implements("FR-204-AC-45", "FSpec-FR-411-AC-12")]
 #[implements("FR-921-AC-33")]
 #[implements("FR-621-AC-37")]
-pub(super) fn outside_stage(
+pub(super) fn outside_stage<'i>(
     request: ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &ItemExec<'_>,
+    exec: &'i ItemExec<'i>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     subject: SubjectLimits<'_>,

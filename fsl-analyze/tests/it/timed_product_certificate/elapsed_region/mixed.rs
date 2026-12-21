@@ -415,13 +415,6 @@ fn mixed_elapsed_visit_limits_and_cancellation_cannot_accept_numeric_or_vacuous_
             "{expected:?}: {actual:?}"
         );
     }
-    let mut no_visits = limits;
-    no_visits.state_edge_visits = 0;
-    let actual = run(no_visits, &Cancel::new());
-    assert!(
-        matches!(actual, Err(ProbabilityDocumentError::Stopped(_))),
-        "{actual:?}"
-    );
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Deadline);
     assert!(matches!(

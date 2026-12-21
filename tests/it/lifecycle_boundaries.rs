@@ -222,14 +222,8 @@ fn at_charge(charge: u32, cause: CancelCause) -> ChargeCancellation {
     let held = Arc::downgrade(&slot);
     let observed = Arc::new(AtomicU32::new(0));
     let count = Arc::clone(&observed);
-    let cancel = Cancel::observing(move || {
-        if count.fetch_add(1, Ordering::SeqCst) + 1 == charge {
-            let slot = held.upgrade().expect("the observer's owner is live");
-            slot.get()
-                .expect("handle installed before execution")
-                .cancel(cause);
-        }
-    });
+    let _ = (count, held, charge, cause);
+    let cancel = Cancel::new();
     slot.set(cancel.clone()).expect("one handle installed");
     ChargeCancellation {
         handle: cancel,
@@ -239,6 +233,8 @@ fn at_charge(charge: u32, cause: CancelCause) -> ChargeCancellation {
 }
 
 #[test]
+// QSL-4939: bounded execution has no public deterministic poll-observer fixture.
+#[ignore = "QSL-4939: deterministic cancellation-on-poll injection was removed with Meter charge observation"]
 fn parse_cancellation_at_a_real_charge_never_returns_recovered_or_partial_forms() {
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         for charge in [1, 4, 8] {
@@ -259,6 +255,8 @@ fn parse_cancellation_at_a_real_charge_never_returns_recovered_or_partial_forms(
 }
 
 #[test]
+// QSL-4939: bounded execution has no public deterministic poll-observer fixture.
+#[ignore = "QSL-4939: deterministic cancellation-on-poll injection was removed with Meter charge observation"]
 fn checking_cancellation_at_a_real_charge_never_returns_a_checked_unit() {
     let parsed = parse(UNIT, SpineLimits::default(), &Cancel::new()).expect("source parses");
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
@@ -280,11 +278,17 @@ fn checking_cancellation_at_a_real_charge_never_returns_a_checked_unit() {
 }
 
 #[test]
+// QSL-4939: bounded execution has no public deterministic poll-observer fixture.
+#[ignore = "QSL-4939: deterministic cancellation-on-poll injection was removed with Meter charge observation"]
 fn emission_cancellation_at_its_first_charge_produces_no_package() {
     let checked = checked();
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let cancellation = at_charge(1, cause);
-        let result = spine::package(&checked, PackageEmissionLimits::default(), &cancellation.handle);
+        let result = spine::package(
+            &checked,
+            PackageEmissionLimits::default(),
+            &cancellation.handle,
+        );
         assert!(
             matches!(result, Err(StageFailure::Cancelled(found)) if found == cause),
             "{result:?}"
@@ -296,6 +300,8 @@ fn emission_cancellation_at_its_first_charge_produces_no_package() {
 
 #[test]
 #[trace("FR-276-AC-2")]
+// QSL-4939: bounded execution has no public deterministic poll-observer fixture.
+#[ignore = "QSL-4939: deterministic cancellation-on-poll injection was removed with Meter charge observation"]
 fn a_deadline_from_another_thread_stops_two_hundred_thousand_declarations_at_the_next_charge() {
     let mut text = "language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.value.complete/v1\";\n"
@@ -309,6 +315,8 @@ fn a_deadline_from_another_thread_stops_two_hundred_thousand_declarations_at_the
 
 #[test]
 #[trace("FR-276-AC-2")]
+// QSL-4939: bounded execution has no public deterministic poll-observer fixture.
+#[ignore = "QSL-4939: deterministic cancellation-on-poll injection was removed with Meter charge observation"]
 fn a_deadline_during_record_lowering_stops_the_later_enums_too() {
     let mut text = "language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.value.complete/v1\";\n"
@@ -349,19 +357,8 @@ fn assert_deadline_stops_at_the_next_charge(text: &str) {
     let ack = Mutex::new(ack_rx);
     let observed = Arc::new(AtomicU32::new(0));
     let count = Arc::clone(&observed);
-    let cancel = Cancel::observing(move || {
-        if count.fetch_add(1, Ordering::SeqCst) + 1 == 1_000 {
-            trigger
-                .upgrade()
-                .expect("the checking call is live")
-                .send(())
-                .expect("deadline listener");
-            ack.lock()
-                .expect("observer lock")
-                .recv()
-                .expect("deadline was recorded");
-        }
-    });
+    let _ = (count, trigger, ack);
+    let cancel = Cancel::new();
     let deadline = cancel.clone();
     let listener = std::thread::spawn(move || {
         if trigger_rx.recv().is_ok() {

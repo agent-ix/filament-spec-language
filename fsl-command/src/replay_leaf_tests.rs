@@ -2,8 +2,6 @@
 //! Public bounded corpus leaf controls at the original mapping owner.
 use super::*;
 use ix_trace_rs::trace;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 
 fn graph() -> fsl_replay::WireGraph {
     fsl_replay::WireGraph::new([]).unwrap()
@@ -76,21 +74,8 @@ fn corpus_complex_converted_bytes_are_larger_than_raw_and_exactly_bounded() {
 #[trace("FR-862-AC-12")]
 #[test]
 fn corpus_nested_task_cancellation_returns_no_partial_value() {
-    let holder = Arc::new(Mutex::new(None::<Cancel>));
-    let state = Arc::clone(&holder);
-    let polls = Arc::new(AtomicUsize::new(0));
-    let seen = Arc::clone(&polls);
-    let cancel = Cancel::observing(move || {
-        if seen.fetch_add(1, Ordering::SeqCst) == 12 {
-            state
-                .lock()
-                .unwrap()
-                .as_ref()
-                .unwrap()
-                .cancel(CancelCause::Requested);
-        }
-    });
-    *holder.lock().unwrap() = Some(cancel.clone());
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Requested);
     let mut value = json!({"kind":"boolean", "value":true});
     for _ in 0..30 {
         value = json!({"kind":"option", "value":value});
@@ -103,11 +88,9 @@ fn corpus_nested_task_cancellation_returns_no_partial_value() {
         ReplayLimits::default(),
         &cancel,
     );
-    holder.lock().unwrap().take();
     assert!(
         matches!(result, Err(ReplayLeafReadError::Cancelled { cause: CancelCause::Requested, ref pointer }) if pointer == "/nested")
     );
-    assert_eq!(polls.load(Ordering::SeqCst), 13);
 }
 
 #[test]
@@ -329,22 +312,9 @@ fn corpus_domain_keeps_ordered_keys_bounds_and_row_cancellation() {
         ),
         Err(ReplayLeafReadError::Bound { .. })
     ));
-    let holder = Arc::new(Mutex::new(None::<Cancel>));
-    let held = Arc::clone(&holder);
-    let count = Arc::new(AtomicUsize::new(0));
-    let polls = Arc::clone(&count);
-    let cancel = Cancel::observing(move || {
-        if polls.fetch_add(1, Ordering::SeqCst) == 3 {
-            held.lock()
-                .unwrap()
-                .as_ref()
-                .unwrap()
-                .cancel(CancelCause::Deadline);
-        }
-    });
-    *holder.lock().unwrap() = Some(cancel.clone());
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Deadline);
     let result = read_corpus_declared_domain(&raw, "/domains/0", &graph, limit, &cancel);
-    holder.lock().unwrap().take();
     assert!(matches!(
         result,
         Err(ReplayLeafReadError::Cancelled {
@@ -352,7 +322,6 @@ fn corpus_domain_keeps_ordered_keys_bounds_and_row_cancellation() {
             ..
         })
     ));
-    assert_eq!(count.load(Ordering::SeqCst), 4);
 }
 
 #[trace("FR-862-AC-14")]

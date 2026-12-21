@@ -3,7 +3,7 @@
 
 use crate::long_run_support::limits;
 use crate::prob_world::{self, Model, Operation, World};
-use filament_exact::{Cancel, CancelCause, Integer, Rational};
+use filament_exact::{Cancel, CancelCause, Rational};
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
 use fsl_analyze::analyze::{claim_binding, claim_identity};
 use crate::route::TestRoot;
@@ -19,7 +19,7 @@ use fsl_replay::{
 use ix_trace_rs::trace;
 
 fn ratio(n: i64, d: i64) -> Rational {
-    Rational::new(Integer::from(n), Integer::from(d)).unwrap()
+    fsl_replay_base::test_support::prelude::fixture_rational(n, d)
 }
 fn claim(name: &str, predicate: &str, bound: &str) -> String {
     format!("probabilistic {name} using inf on M over (s: M::Server) under Steady on origin {{ long_run_fraction holds({predicate}) {bound} }}\n")

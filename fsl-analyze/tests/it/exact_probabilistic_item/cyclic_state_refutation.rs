@@ -200,11 +200,15 @@ fn offered_for(
     let mut named = rows(&document(found))
         .into_iter()
         .map(|(key, value, rank)| {
-            let value = Rational::new(
-                value["numerator"].as_str().unwrap().parse().unwrap(),
-                value["denominator"].as_str().unwrap().parse().unwrap(),
+            let numerator = fixture_integer(value["numerator"].as_str().unwrap());
+            let denominator = fixture_integer(value["denominator"].as_str().unwrap());
+            let value = Rational::from_parts(
+                &numerator,
+                &denominator,
+                fixture_bounds(),
+                fixture_storage(),
             )
-            .unwrap();
+            .expect("fixture rational is admissible");
             (key, value, rank.as_u64().unwrap())
         })
         .collect::<Vec<_>>();
@@ -529,7 +533,11 @@ fn cyclic_always_over_every_scheduler_carries_its_witness_scheduler() {
             always("AtMost", "<= rational(1,2)"),
         ),
     ));
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let initial = &system
         .try_initial()
         .expect("the fixture native initial domain constructs")[0];
@@ -874,7 +882,11 @@ fn a_fair_minimum_ranking_over_the_repeatable_operation_cycle_is_malformed() {
 
     let checked_claim = world.claim("FairEmpty");
     let item_identity = claim_identity(checked_claim).unwrap();
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let binding = claim_binding(&system, checked_claim).unwrap().unwrap();
     let raw = system
         .state_key(

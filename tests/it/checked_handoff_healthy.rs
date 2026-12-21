@@ -16,6 +16,7 @@ use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
     self, CheckedUnit, DependencyInput, ParseRequest, SpineLimits, SuppliedLibrary,
 };
+use fsl_replay_base::test_support::prelude::fixture_rational;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{AdmittedObservations, DocumentRef, Observation, SelfKind};
 use ix_trace_rs::trace;
@@ -137,7 +138,7 @@ fn healthy(unit: &CheckedUnit, total: i64) -> bool {
     );
     let whole = |value: i64| Value::Integer(Integer::from(value));
     let amount = Value::Quantity(filament_exact::Quantity::new(
-        filament_exact::Rational::from_integer(Integer::from(total)),
+        fixture_rational(total, 1),
         first.unit().clone(),
     ));
     let closure = ObjectClosure::new(

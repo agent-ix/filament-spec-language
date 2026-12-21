@@ -111,7 +111,8 @@ fn admitted_atomic_each_and_some_keep_live_slot_and_empty_semantics() {
         assert!(owner.input().source_package().is_none());
         let mut request = world.request();
         request.input = owner.input();
-        let package_system = ModelSystem::new(request).expect("same admitted model");
+        let package_system = ModelSystem::new(request, &mut crate::route::TestRoot::new().exec())
+            .expect("same admitted model");
         let package = TimedSystem::new(&package_system, "test/timed").expect("package timed model");
         let state = live_state(&package, populated);
         assert_eq!(source.places(), package.places(), "original clock places");

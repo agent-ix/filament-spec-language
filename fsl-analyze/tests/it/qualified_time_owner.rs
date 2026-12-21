@@ -100,7 +100,7 @@ fn assert_pair_actions(mut world: timed_world::World) {
             keys: vec!["n1".into(), "n2".into()],
         },
     ];
-    let system = ModelSystem::new(request).unwrap();
+    let system = ModelSystem::new(request, &mut crate::route::TestRoot::new().exec()).unwrap();
     let states = system.initial_states().unwrap();
     let actions = system.actions(&states[0]).unwrap().unwrap();
     let mut identities = actions

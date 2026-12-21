@@ -574,14 +574,14 @@ fn equations_hold(
                     selected = Some(match (selected, optimization) {
                         (None, _) => owned_copy(sum, cx)?,
                         (Some(previous), ProbabilityObjective::Minimum) => {
-                            if compare(previous, sum, cx)? == std::cmp::Ordering::Greater {
+                            if compare(&previous, sum, cx)? == std::cmp::Ordering::Greater {
                                 owned_copy(sum, cx)?
                             } else {
                                 previous
                             }
                         }
                         (Some(previous), ProbabilityObjective::Maximum) => {
-                            if compare(previous, sum, cx)? == std::cmp::Ordering::Less {
+                            if compare(&previous, sum, cx)? == std::cmp::Ordering::Less {
                                 owned_copy(sum, cx)?
                             } else {
                                 previous
@@ -761,11 +761,19 @@ fn reward_ranks(
                         .and_then(|choices| choices.get(choice_index))
                         .and_then(|draws| draws.get(edge_index))
                         .ok_or(ProbabilityDocumentError::Malformed)?;
-                    sum = arithmetic(
-                        filament_exact::RationalArithmetic::Add(
-                            &sum,
-                            &edge.probability.mul(&cost.add(continuation)),
+                    let continuation_cost = arithmetic(
+                        filament_exact::RationalArithmetic::Add(cost, continuation),
+                        cx,
+                    )?;
+                    let weighted = arithmetic(
+                        filament_exact::RationalArithmetic::Multiply(
+                            &edge.probability,
+                            &continuation_cost,
                         ),
+                        cx,
+                    )?;
+                    sum = arithmetic(
+                        filament_exact::RationalArithmetic::Add(&sum, &weighted),
                         cx,
                     )?;
                     if !infinite.contains(&edge.target) {
@@ -938,7 +946,16 @@ fn fair_zero_states(
                 continue;
             }
             if !enabled.contains(&action.identity) {
-                enabled.push(action.identity.clone());
+                let copied = cx.with_context(|context| {
+                    system
+                        .clone_scheduled_identity_with_budget(
+                            &action.identity,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            context,
+                        )
+                        .map_err(|error| super::candidate::key_refusal(context, error))
+                })?;
+                enabled.push(copied);
             }
             rows.push((Some(action.identity), successors.into_iter().collect()));
         }
@@ -961,7 +978,16 @@ fn fair_zero_states(
             for node in &nodes {
                 for identity in &node.enabled {
                     if identity.operation == text && !identities.contains(identity) {
-                        identities.push(identity.clone());
+                        let copied = cx.with_context(|context| {
+                            system
+                                .clone_scheduled_identity_with_budget(
+                                    identity,
+                                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                                    context,
+                                )
+                                .map_err(|error| super::candidate::key_refusal(context, error))
+                        })?;
+                        identities.push(copied);
                     }
                 }
             }

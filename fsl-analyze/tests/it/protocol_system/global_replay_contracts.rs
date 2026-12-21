@@ -2,6 +2,7 @@
 //! The diagnostic wrapper retains the original global selection and denials.
 
 use super::*;
+use fsl_replay_base::test_support::prelude::*;
 use crate::route::TestRoot;
 use filament_checked::model::capability::Capability;
 use filament_semantic_value::catalog::CatalogCoded;
@@ -105,7 +106,7 @@ fn diagnostic_global_replay_binds_the_admitted_kind_owner_claim_and_instance_on_
                 let mut output = owner();
                 let payload = witness(&request, &mut output, &Cancel::new());
                 assert_eq!(payload.over_binding.as_ref(), Some(&route.over));
-                let evidence = ConformanceCounterexample::Protocol(payload.clone());
+                let evidence = ConformanceCounterexample::Protocol(Box::new(payload.fixture_copy()));
                 assert!(matches!(
                     replay_counterexample(
                         ConformanceReplaySelection::Protocol(&request),
@@ -173,8 +174,8 @@ fn diagnostic_global_replay_binds_the_admitted_kind_owner_claim_and_instance_on_
                         &mut TestRoot::new().exec(),
                 )
                 .is_err());
-                let mut other_instance = certificate.subject.clone();
-                other_instance.over.key = route
+                let mut other_native = crate::package_protocol_forms::copied_subject(route);
+                other_native.over.key = route
                     .model
                     .simulation
                     .universes
@@ -183,7 +184,17 @@ fn diagnostic_global_replay_binds_the_admitted_kind_owner_claim_and_instance_on_
                     .and_then(|universe| universe.keys.iter().find(|key| *key != &route.over.key))
                     .expect("the other instance is genuinely in the original admitted universe")
                     .clone();
-                request.subject = &other_instance;
+                let other_instance = fsl_analyze::model_check::protocol_certificate_request(
+                    other_native,
+                    &[],
+                    ModelCheckItem::DeadlockFreedom,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .expect("the other instance is admitted");
+                request.subject = &other_instance.subject;
                 assert!(replay_counterexample(
                     ConformanceReplaySelection::Protocol(&request),
                     &evidence,
@@ -262,15 +273,15 @@ fn diagnostic_global_replay_keeps_send_shape_and_untimed_delay_positions_on_both
                     .iter()
                     .position(|step| step.transition.kind() == StepKind::Send)
                     .expect("a genuine send");
-                let mut shape = original.clone();
+                let mut shape = Box::new(original.fixture_copy());
                 shape.prefix[send].transition =
                     shape.prefix[send].transition.clone().carrying(None);
-                let mut delay = original.clone();
+                let mut delay = Box::new(original.fixture_copy());
                 delay.prefix[send].delay =
-                    Some(filament_exact::Rational::from_integer(0_i64.into()));
+                    Some(fixture_rational(0, 1));
                 let mut final_delay = original;
                 final_delay.final_delay =
-                    Some(filament_exact::Rational::from_integer(0_i64.into()));
+                    Some(fixture_rational(0, 1));
                 for (payload, position) in [
                     (shape, Some(send)),
                     (delay, Some(send)),
@@ -699,7 +710,7 @@ fn diagnostic_global_replay_keeps_ordinary_deadlock_and_exact_blocked_comparison
                 assert!(matches!(
                     replay_counterexample(
                         ConformanceReplaySelection::Protocol(&request),
-                        &ConformanceCounterexample::Protocol(counterexample.clone()),
+                        &ConformanceCounterexample::Protocol(Box::new(counterexample.fixture_copy())),
                         &mut TestRoot::new().exec(),
                     ),
                     Ok(ConformanceReplay::Reproduced)
@@ -928,13 +939,13 @@ fn source_protocol_emission_denial_survives_both_settlement_entries_and_the_item
             certificate: &certificate,
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             replay: Ok(case.replay_data("Fill")),
-            cancel: &cancel,
-            exec: &mut TestRoot::with_cancel(&cancel).exec(),
         };
+        let root = TestRoot::with_cancel(&cancel);
+        let mut exec = root.exec();
         let error = if before_diagnostics {
-            fsl_replay::settle_protocol_verdict_before_diagnostics(outcome, request, &mut output)
+            fsl_replay::settle_protocol_verdict_before_diagnostics(outcome, request, &mut output, &mut exec)
         } else {
-            fsl_replay::settle_protocol_check(outcome, request, &mut output)
+            fsl_replay::settle_protocol_check(outcome, request, &mut output, &mut exec)
         }
         .expect_err("native emission failure is not reduced to a parity code");
         let Some(ReplayRefusal::Provision(original)) = error.replay_refusal() else {
@@ -990,6 +1001,7 @@ fn source_protocol_emission_denial_survives_both_settlement_entries_and_the_item
         certificate,
         replay: Ok(case.replay_data("Fill")),
         engines: Default::default(),
+        value: scalar_limits(),
     };
     let records = analyze_items(
         &Engines::fsl().unwrap(),

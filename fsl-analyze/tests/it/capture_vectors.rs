@@ -441,7 +441,7 @@ fn fr_338_ac_27_once_removed_lifetimes_have_identical_obligation_keys() {
     };
     use fsl_eval::model_subject::ModelLetters;
     use fsl_eval::simulation::protocol::StepKind;
-    use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
+    use fsl_eval::simulation::{InitialStream, SubjectSystem, TransitionSystem};
     let run = "sequence Main { send Snd via ch as (s: Boolean) { true }; \
         receive Rcv via ch of Main::Snd as (r: Boolean) { true }; }";
     let channel = "channel ch from w to w carries Boolean ordering fifo by (m: Boolean) \
@@ -490,7 +490,7 @@ fn fr_338_ac_27_once_removed_lifetimes_have_identical_obligation_keys() {
     let system = crate::fill::concrete_sc_system(&subject).with_max_live_instances(1);
     let mut state = system
         .initial_iter()
-        .next()
+        .next_with(&mut TestRoot::new().exec())
         .expect("initial")
         .expect("state");
     let mut removed_keys = Vec::new();

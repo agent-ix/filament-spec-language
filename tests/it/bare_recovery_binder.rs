@@ -7,6 +7,7 @@ use filament_exact::{FieldValue, NodeKey, Value, ValueType};
 use fsl_command::checked_handoff::Corpus;
 use fsl_eval::value::{CheckedPackageEvaluation, ProtocolSlot, ProtocolSupply, SuppliedValue};
 use fsl_package::{BarePackage, BareSupply, ProtocolSlotDescriptor};
+use fsl_replay_base::test_support::prelude::fixture_rational;
 use ix_trace_rs::trace;
 
 use super::checked_handoff::{admitted, request, tree};
@@ -110,10 +111,15 @@ impl Recipe {
                     })
             })
             .expect("compensation node");
-        fsl_package::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id))
-            .expect("wire ids")
-            .key(&node.node_id)
-            .expect("key")
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        fsl_package::wire_id::WireGraph::new(
+            nodes.iter().map(|node| &node.node_id),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("wire ids")
+        .key(&node.node_id)
+        .expect("key")
     }
 
     /// `value` of the quantity type `of`: R's amounts are `Money` in `U`.
@@ -122,7 +128,7 @@ impl Recipe {
             panic!("R's amounts are quantities, not {of:?}");
         };
         Value::Quantity(filament_exact::Quantity::new(
-            filament_exact::Rational::from_integer(value.into()),
+            fixture_rational(value, 1),
             unit.clone(),
         ))
     }
@@ -457,8 +463,13 @@ fn a_supply_for_an_introduced_binder_is_refused_as_unknown() {
         ))
         .expect("selects");
     let nodes = &recipe.package.resolved_graph().nodes;
-    let graph = fsl_package::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id))
-        .expect("wire ids");
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let graph = fsl_package::wire_id::WireGraph::new(
+        nodes.iter().map(|node| &node.node_id),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("wire ids");
     let introduced = nodes
         .iter()
         .filter(|node| &*node.semantic_form == "parameter")

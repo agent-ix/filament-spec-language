@@ -4,17 +4,19 @@
 //! instances the request supplies, never from the members the observations
 //! name.
 
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::protocol::{
     ProtocolState, ProtocolSystem, ProtocolTransition, Sc, StepKind,
 };
 use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::analyze_cli_support::{
-    analyze, analyze_under, litmus_request, package_selection, Run, Workspace, HANDOFF,
+    analyze, litmus_request, package_selection, Run, Workspace, HANDOFF,
 };
 
 /// FR-990-AC-7's fan-out fixture: replicated role `r` over `cells`, with a
@@ -133,18 +135,24 @@ fn assessed_root(name: &str, protocol: &str) -> Value {
         .expect("the original public compiler handoff");
     let documents = crate::litmus::Documents::new();
     let subject = documents.subject(compiled.checked(), "R", &[]);
-    let system = fsl_eval::simulation::model::ModelSystem::new(subject.model.simulation)
+    let fixture = FixtureContext::new();
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
+    let system = fsl_eval::simulation::model::ModelSystem::new(subject.model.simulation, &mut ctx)
         .expect("the original selected model owner");
     let declared = system
         .reference_model()
         .type_identity(&crate::litmus::key("Core"))
         .expect("the original checked model declares Core");
     let object = system
-        .written_reference(declared, &crate::litmus::core())
+        .written_reference(declared, &crate::litmus::core(), fixture.bounds(), fixture.storage())
+        .expect("the original model is within fixture bounds")
         .expect("the original model admits core");
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
+            work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             output_bytes: 16_777_216,
         },
     );
@@ -158,6 +166,7 @@ fn assessed_root(name: &str, protocol: &str) -> Value {
             steps: Vec::new(),
         },
         Some(&mut output_owner),
+        &fsl_foundation::identity_text::WireLimits::new(fixture.bounds(), fixture.storage()),
     )
     .expect("the original admitted root has a wire representation");
     root.as_object_mut()
@@ -244,9 +253,10 @@ fn raw_step(
     system: &ProtocolSystem<'_, Sc>,
     transition: &ProtocolTransition,
     next: &ProtocolState<Sc>,
+    ctx: &EvalContext<'_>,
 ) -> Value {
     let key = system
-        .encoded_state_key(next, system.identity_limits())
+        .encoded_state_key(next, system.identity_limits(), ctx)
         .expect("the original native post-state writer");
     let mut raw = json!({
         "transition": fsl_replay::shared_wire::protocol_transition_wire(transition)
@@ -269,6 +279,7 @@ fn advance_to(
     mut prefix: Vec<Value>,
     target: &str,
     mut select: impl FnMut(&ProtocolTransition) -> bool,
+    ctx: &mut EvalContext<'_>,
 ) -> (ProtocolState<Sc>, Vec<Value>, usize) {
     let mut queue = VecDeque::from([(initial, Vec::<Value>::new())]);
     let mut visited = 0usize;
@@ -278,7 +289,7 @@ fn advance_to(
         visited += 1;
         assert!(visited <= 10_000, "the finite fixture route is reachable");
         let expansion = system
-            .successors(&state)
+            .successors(&state, ctx)
             .expect("the original native fixture expands");
         for finding in &expansion.findings {
             findings.insert(format!("{finding:?}"));
@@ -286,7 +297,7 @@ fn advance_to(
         for (transition, next) in expansion.successors {
             available.insert(format!("{:?} {:?}", transition.kind(), transition.node()));
             let mut path = segment.clone();
-            path.push(raw_step(system, &transition, &next));
+            path.push(raw_step(system, &transition, &next, ctx));
             if select(&transition) {
                 let index = prefix.len() + path.len() - 1;
                 prefix.extend(path);
@@ -306,12 +317,17 @@ fn native_lifecycle(_name: &str, protocol: &str, recording: &Value) -> (Value, V
         role: "w".to_owned(),
         model: crate::litmus::PACKAGE.to_owned(),
     }];
-    let model = ModelSystem::new(subject.model.simulation.clone())
+    let fixture = FixtureContext::new();
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
+    let model = ModelSystem::new(subject.model.simulation.clone(), &mut ctx)
         .expect("the original model owner admits");
     let system =
-        ProtocolSystem::new(model, &subject, Sc).expect("the original protocol owner admits");
+        ProtocolSystem::new(model, &subject, Sc, &mut ctx).expect("the original protocol owner admits");
     let mut state = system
-        .try_initial()
+        .try_initial(&mut ctx)
         .expect("the original initial states settle")
         .into_iter()
         .next()
@@ -360,6 +376,7 @@ fn native_lifecycle(_name: &str, protocol: &str, recording: &Value) -> (Value, V
                     activation_ordinal = transition.started_instance();
                     true
                 },
+                &mut ctx,
             );
             state = next;
             prefix = next_prefix;
@@ -405,6 +422,7 @@ fn native_lifecycle(_name: &str, protocol: &str, recording: &Value) -> (Value, V
                     .expect("the original transition identity is JSON");
                     wire["object"]["identity"] == identity
                 },
+                &mut ctx,
             );
             state = next;
             prefix = next_prefix;
@@ -483,6 +501,7 @@ fn native_lifecycle(_name: &str, protocol: &str, recording: &Value) -> (Value, V
                 .expect("the original transition identity is JSON");
                 wire["actor"]["identity"] == expected
             },
+            &mut ctx,
         );
         state = next;
         prefix = next_prefix;
@@ -508,24 +527,7 @@ fn fanout_branch_for(node: &str) -> Option<&'static str> {
 }
 
 fn run_protocol(name: &str, protocol: &str, recording: &Value, population: Option<Value>) -> Run {
-    run_protocol_inner(name, protocol, recording, population, true, None)
-}
-
-fn run_protocol_with_i2_work_units(
-    name: &str,
-    protocol: &str,
-    recording: &Value,
-    population: Option<Value>,
-    work_units: u64,
-) -> Run {
-    run_protocol_inner(
-        name,
-        protocol,
-        recording,
-        population,
-        true,
-        Some(work_units),
-    )
+    run_protocol_inner(name, protocol, recording, population, true)
 }
 
 fn run_protocol_without_lifecycle(
@@ -534,7 +536,7 @@ fn run_protocol_without_lifecycle(
     recording: &Value,
     population: Option<Value>,
 ) -> Run {
-    run_protocol_inner(name, protocol, recording, population, false, None)
+    run_protocol_inner(name, protocol, recording, population, false)
 }
 
 fn run_protocol_inner(
@@ -543,7 +545,6 @@ fn run_protocol_inner(
     recording: &Value,
     population: Option<Value>,
     build_lifecycle: bool,
-    i2_work_units: Option<u64>,
 ) -> Run {
     let ws = Workspace::new(name);
     let on_each = protocol.contains("on each");
@@ -584,15 +585,7 @@ fn run_protocol_inner(
              "identity": {"authority": "test", "identity": "recording"}}
         ]}),
     );
-    let run = if let Some(work_units) = i2_work_units {
-        analyze_under(
-            &request,
-            &[(fsl_foundation::Setting::I2WorkUnits, work_units)],
-        )
-    } else {
-        analyze(&request)
-    };
-    run
+    analyze(&request)
 }
 
 fn member_control<'a>(item: &'a Value, node: &str, identity: &str) -> &'a Value {
@@ -612,12 +605,11 @@ fn member_control<'a>(item: &'a Value, node: &str, identity: &str) -> &'a Value 
 #[trace("TC-2955", "FR-990-AC-7")]
 #[test]
 fn every_supplied_member_observed_and_premised_proves_the_recording() {
-    let run = run_protocol_with_i2_work_units(
+    let run = run_protocol(
         "population-all-present",
         FANOUT,
         &recording(&["x", "y"], &["x", "y"], "closed"),
         Some(known()),
-        10_000_000,
     );
     let item = run.item(0);
     assert_eq!(label(&item), "proved", "{item}");
@@ -652,12 +644,11 @@ fn every_supplied_member_observed_and_premised_proves_the_recording() {
 #[trace("TC-2955", "FR-990-AC-8")]
 #[test]
 fn a_member_absent_from_the_recording_is_refused_or_refuted() {
-    let omitted = run_protocol_with_i2_work_units(
+    let omitted = run_protocol(
         "population-omitted-premise",
         FANOUT,
         &recording(&["x"], &["x"], "closed"),
         Some(known()),
-        10_000_000,
     );
     let item = omitted.item(0);
     assert_eq!(
@@ -668,12 +659,11 @@ fn a_member_absent_from_the_recording_is_refused_or_refuted() {
     assert!(detail.contains(LEFT) && detail.contains("y"), "{item}");
     assert!(item.get("obligations").is_none(), "{item}");
 
-    let premised = run_protocol_with_i2_work_units(
+    let premised = run_protocol(
         "population-unobserved-member",
         FANOUT,
         &recording(&["x"], &["x", "y"], "closed"),
         Some(known()),
-        10_000_000,
     );
     let item = premised.item(0);
     assert_eq!(label(&item), "refuted", "{item}");
@@ -683,12 +673,11 @@ fn a_member_absent_from_the_recording_is_refused_or_refuted() {
         assert_eq!(entry["cause"], "missing", "{item}");
     }
 
-    let open = run_protocol_with_i2_work_units(
+    let open = run_protocol(
         "population-unobserved-open",
         FANOUT,
         &recording(&["x"], &["x", "y"], "open"),
         Some(known()),
-        10_000_000,
     );
     let item = open.item(0);
     assert_eq!(label(&item), "inconclusive", "{item}");
@@ -701,12 +690,11 @@ fn a_member_absent_from_the_recording_is_refused_or_refuted() {
 #[trace("TC-2955", "FR-990-AC-9")]
 #[test]
 fn an_unknown_population_leaves_closure_scope_incomplete() {
-    let run = run_protocol_with_i2_work_units(
+    let run = run_protocol(
         "population-unknown",
         FANOUT,
         &recording(&["x", "y"], &["x", "y"], "closed"),
         None,
-        10_000_000,
     );
     let item = run.item(0);
     assert_eq!(label(&item), "inconclusive", "{item}");
@@ -727,12 +715,11 @@ fn an_unknown_population_leaves_closure_scope_incomplete() {
 #[trace("TC-2955", "FR-990-AC-9")]
 #[test]
 fn an_unknown_population_with_open_closure_keeps_scope_incomplete() {
-    let run = run_protocol_with_i2_work_units(
+    let run = run_protocol(
         "population-unknown-open",
         FANOUT,
         &recording(&["x", "y"], &["x", "y"], "open"),
         None,
-        10_000_000,
     );
     let item = run.item(0);
     assert_eq!(label(&item), "inconclusive", "{item}");
@@ -978,11 +965,7 @@ fn an_incremental_prefix_assesses_only_the_instances_it_has_begun() {
                                  {"file": "recording.json",
                                   "identity": {"authority": "test", "identity": "recording"}}]}),
         );
-        analyze_under(
-            &request,
-            &[(fsl_foundation::Setting::I2WorkUnits, 10_000_000)],
-        )
-        .item(0)
+        analyze(&request).item(0)
     };
     let batch = run(None);
     assert_eq!(label(&batch), "proved", "{batch}");

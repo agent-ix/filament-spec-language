@@ -24,7 +24,7 @@ use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::ProbScheduler;
 use filament_checked::model::probabilistic::Weighting;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::{Cancel, ObjectReference};
+use filament_exact::{Cancel, ObjectReference, Rational};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::probabilistic::key::{MeasureProductKey, RewardKey};
 use fsl_eval::probabilistic::ProbabilisticKeyBudget as _;
@@ -42,7 +42,7 @@ use ix_trace_rs::implements;
 
 use super::candidate::NativeProbabilityAdmission;
 use super::model_graph::poll;
-use crate::exact_probabilistic::{ItemExec, ProbProduct};
+use crate::exact_probabilistic::{ItemExec, ProbProduct, Q};
 
 test_support_public!(pub(super),
 /// The producer's reading of a measure claim: the terminal payoff it solves
@@ -145,7 +145,7 @@ fn measure_objective(
     let timed = if timed_profile {
         let (objective, horizon) =
             crate::exact_probabilistic::timed_measure_objective(system, claim, exec)
-                .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+                .map_err(timed_objective_error)?;
         window = horizon;
         Some(objective)
     } else {
@@ -153,7 +153,7 @@ fn measure_objective(
     };
     let reward = match reward_name {
         Some(name) => Some(reward_objective(
-            system, claim, name, limits, cancel, storage,
+            system, claim, name, limits, cancel, exec, storage,
         )?),
         None => None,
     };
@@ -171,13 +171,10 @@ fn measure_objective(
         Vec::new()
     } else {
         super::fairness_records::admit_fair_profile(claim)?;
-        super::fairness_records::fair_records(system, claim, limits, cancel, &exec.ctx(), storage)?
+        super::fairness_records::fair_records(system, claim, limits, cancel, exec)?
     };
-    let compared = || match (comparison, threshold.clone()) {
-        (Some(op), Some(value)) => Ok((op, exec.copy(value).map_err(|fail| match fail {
-            crate::exact_probabilistic::Fail::Stopped(record) => ProbabilityDocumentError::Stopped(record),
-            crate::exact_probabilistic::Fail::Kernel(_) => ProbabilityDocumentError::Malformed,
-        })?)),
+    let compared = || match (comparison, threshold) {
+        (Some(op), Some(value)) => Ok((op, copy_value(exec, value)?)),
         _ => Err(ProbabilityDocumentError::Malformed),
     };
     let terminal = match payoff {
@@ -195,15 +192,10 @@ fn measure_objective(
             MeasurePayoff::Shifted(
                 op,
                 value,
-                exec.copy(level.ok_or(ProbabilityDocumentError::Malformed)?)
-                    .map_err(|fail| match fail {
-                        crate::exact_probabilistic::Fail::Stopped(record) => {
-                            ProbabilityDocumentError::Stopped(record)
-                        }
-                        crate::exact_probabilistic::Fail::Kernel(_) => {
-                            ProbabilityDocumentError::Malformed
-                        }
-                    })?,
+                copy_value(
+                    exec,
+                    level.ok_or(ProbabilityDocumentError::Malformed)?,
+                )?,
             )
         }
         MeasurePayoffKind::Fraction => MeasurePayoff::Fraction,
@@ -229,8 +221,8 @@ fn measure_objective(
                     crate::exact_probabilistic::Fail::Stopped(record) => {
                         ProbabilityDocumentError::Stopped(record)
                     }
-                    crate::exact_probabilistic::Fail::Kernel(_) => {
-                        ProbabilityDocumentError::Malformed
+                    crate::exact_probabilistic::Fail::Kernel(stop) => {
+                        ProbabilityDocumentError::Kernel(stop)
                     }
                 })?,
             level: level
@@ -241,8 +233,8 @@ fn measure_objective(
                     crate::exact_probabilistic::Fail::Stopped(record) => {
                         ProbabilityDocumentError::Stopped(record)
                     }
-                    crate::exact_probabilistic::Fail::Kernel(_) => {
-                        ProbabilityDocumentError::Malformed
+                    crate::exact_probabilistic::Fail::Kernel(stop) => {
+                        ProbabilityDocumentError::Kernel(stop)
                     }
                 })?,
             optimization,
@@ -252,6 +244,43 @@ fn measure_objective(
     })
 }
 );
+
+fn copy_value(exec: &ItemExec<'_>, value: &Rational) -> Result<Q, ProbabilityDocumentError> {
+    exec.copy(value).map_err(|failure| match failure {
+        crate::exact_probabilistic::Fail::Stopped(record) => {
+            ProbabilityDocumentError::Stopped(record)
+        }
+        crate::exact_probabilistic::Fail::Kernel(stop) => ProbabilityDocumentError::Kernel(stop),
+    })
+}
+
+fn timed_objective_error(
+    refusal: crate::exact_probabilistic::ProductRefusal,
+) -> ProbabilityDocumentError {
+    use crate::exact_probabilistic::{ProductRefusal, ProductStop};
+    use fsl_replay::ExactProbBuildIssue;
+
+    match refusal {
+        ProductRefusal::Stopped(ProductStop::Record(record)) => {
+            ProbabilityDocumentError::Stopped(record)
+        }
+        ProductRefusal::Stopped(ProductStop::Cancelled(cause)) => {
+            ProbabilityDocumentError::Cancelled(cause)
+        }
+        ProductRefusal::Stopped(ProductStop::Limit { limit, value }) => {
+            ProbabilityDocumentError::Build(Box::new(ExactProbBuildIssue::Limit { limit, value }))
+        }
+        ProductRefusal::Stopped(ProductStop::NativeConstruction(stop))
+        | ProductRefusal::Expansion(stop) => {
+            ProbabilityDocumentError::Build(Box::new(ExactProbBuildIssue::Expansion(stop)))
+        }
+        ProductRefusal::Document(error) => *error,
+        ProductRefusal::Internal(_) => {
+            ProbabilityDocumentError::Build(Box::new(ExactProbBuildIssue::BrokenInvariant))
+        }
+        _ => ProbabilityDocumentError::Unsupported,
+    }
+}
 
 enum Measured<'a> {
     Bounded(&'a BoundedMeasure),
@@ -266,9 +295,10 @@ fn reward_objective(
     name: &filament_exact::Identifier,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
+    exec: &ItemExec<'_>,
     storage: &mut u64,
 ) -> Result<ProbabilityRewardObjective, ProbabilityDocumentError> {
-    super::reward_admission::reward_objective(system, claim, name, limits, cancel, storage)
+    super::reward_admission::reward_objective(system, claim, name, limits, cancel, exec, storage)
 }
 
 test_support_public!(pub(super),
@@ -297,7 +327,7 @@ fn measure_product_key(
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
     poll(cancel)?;
     let context = exec.ctx();
-    let mut admission = NativeProbabilityAdmission::new(&context, storage, limits.storage_bytes);
+    let mut admission = NativeProbabilityAdmission::new(exec);
     let mut key_budget_adapter = ProbabilisticKeyBudgetAdapter::new(&context);
     let result = {
         let budget = RefCell::new(&mut admission);
@@ -332,7 +362,8 @@ fn measure_product_key(
     };
     // An integer the key writer could not render under the route's bounds
     // reaches the encoder as a denied reservation; its stop is the refusal.
-    result.map_err(|error| match key_budget_adapter.take_stop() {
+    let key_stop = key_budget_adapter.take_stop();
+    result.map_err(|error| match key_stop {
         Some(stop) => super::candidate::stop_error(&context, stop),
         None => error,
     })
@@ -340,18 +371,23 @@ fn measure_product_key(
 );
 
 /// A reservation charged to the item's shared admission.
-struct Charged<'a, 'b, 'c>(&'a RefCell<&'b mut NativeProbabilityAdmission<'c>>);
+struct Charged<'a, 'b, 'c, 'd>(
+    &'a RefCell<&'b mut NativeProbabilityAdmission<'c, 'd>>,
+);
 
-impl Reservation for Charged<'_, '_, '_> {
+impl Reservation for Charged<'_, '_, '_, '_> {
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        self.0.borrow_mut().reserve(bytes)
+        self.0
+            .borrow_mut()
+            .reserve(bytes)
+            .map_err(|_| ReservationDenied)
     }
 }
 
 fn parse(
     bytes: &[u8],
     identity: IdentityLimits,
-    budget: &RefCell<&mut NativeProbabilityAdmission<'_>>,
+    budget: &RefCell<&mut NativeProbabilityAdmission<'_, '_>>,
 ) -> Result<filament_canonical::Document, ProbabilityDocumentError> {
     filament_canonical::read_with_reservation(bytes, identity.input_bytes, &mut Charged(budget))
         .map_err(|error| match error {
@@ -375,7 +411,7 @@ fn parse(
 fn encode(
     value: &impl filament_canonical::Encode,
     identity: IdentityLimits,
-    budget: &RefCell<&mut NativeProbabilityAdmission<'_>>,
+    budget: &RefCell<&mut NativeProbabilityAdmission<'_, '_>>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     super::keys::encode_charged(value, identity.input_bytes, &mut Charged(budget)).map_err(
         |error| match error {
@@ -455,7 +491,7 @@ pub(super) fn measure_document(
         payoff,
         certificate
             .checked_copy(exec.bounds(), exec.storage())
-            .map_err(ProbabilityDocumentError::Stopped)?
+            .map_err(|stop| ProbabilityDocumentError::Kernel(Box::new(stop)))?
             .values,
         ranking(product, certificate, cancel)?,
         selected.objective,

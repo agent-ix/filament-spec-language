@@ -170,7 +170,14 @@ pub(super) fn distributions(
         let steps = system
             .weighted_steps_with_budget(state, workload, identity, scope.exec)
             .map_err(|error| super::candidate::expansion_refusal(scope.exec, error))?
-            .map_err(|stop| unsteppable(system, stop, cancel))?;
+            .map_err(|stop| {
+                unsteppable(
+                    system,
+                    stop,
+                    scope.exec.bounds(),
+                    scope.exec.builder(),
+                )
+            })?;
         if steps.iter().any(|step| {
             matches!(
                 step.transition,
@@ -216,13 +223,14 @@ pub(super) fn distributions(
 pub(super) fn unsteppable(
     system: &ModelSystem<'_>,
     stop: Unsteppable,
-    cancel: &Cancel,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> ProbabilityDocumentError {
     ProbabilityDocumentError::Build(Box::new(match stop {
         Unsteppable::NotMarkov(cause) => ExactProbBuildIssue::NotMarkov(cause),
         Unsteppable::UndecidedSuccessor(_) => ExactProbBuildIssue::UndecidedSuccessor,
     }))
-    .retain_reference_output(system, cancel)
+    .retain_reference_output(system, bounds, storage)
 }
 
 fn sizes() -> (usize, usize, usize) {
