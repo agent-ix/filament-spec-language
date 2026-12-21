@@ -8164,8 +8164,14 @@ mod tests {
         let formal = filament_contract_model::SourceIdentity::new(document, revision);
         let sources = [FormalSource::new(source, formal)];
         let selections = [("acme/orders".to_owned(), PathBuf::from("orders.json"))];
-
-        let packages = package_input_from_formal_sources(&selections, &sources)
+        let directory = tempfile::tempdir().expect("a temporary intake root");
+        let intake = intake_with_bytes(
+            directory.path(),
+            FileCounts::default(),
+            bytes.len(),
+        )
+        .expect("the bounded input fixture is admitted");
+        let packages = package_input_from_formal_sources(&intake, &selections, &sources)
             .expect("command package inputs are assembled");
         let (_, _) = fsl_semantics::model::intake::admit(
             "acme/orders",
@@ -8480,62 +8486,24 @@ mod tests {
 }
 
 #[cfg(test)]
-mod host_allocation_tests {
+mod bounded_reader_stop_tests {
     use super::inspect_handoff_result;
     use crate::checked_handoff;
-    use filament_contract_model::{
-        CheckedPackageDispatchResult, CheckedPackageHostAllocationFailed, NativeJoinLocus,
-        NativeJoinLocusSource,
-    };
-    use filament_semantic_value::catalog::Category;
-    use ix_trace_rs::trace;
+    use filament_contract_model::CheckedPackageDispatchResult;
     use std::path::Path;
 
-    /// FSpec FR-330-AC-17 and FSL FR-096-AC-24: an injected reader host
-    /// allocation failure reaches the inspect command as an internal tool
-    /// failure with stage and requested size.
-    #[trace("FSpec-FR-330-AC-17", "FR-096-AC-24")]
     #[test]
-    fn inspect_preserves_an_injected_package_reader_host_allocation_failure() {
-        // Supplied native payloads: transport controls, not allocator injection.
-        for (stage, ordinal, form, requested, consumed, stage_name) in [
-            (
-                filament_contract_model::PackageReadStage::Envelope,
-                0,
-                "package_bytes",
-                32,
-                64,
-                "reading the package bytes:",
-            ),
-            (
-                filament_contract_model::PackageReadStage::Graph,
-                7,
-                "model_correspondence_node_ref_order",
-                128,
-                512,
-                "reading the package semantic graph:",
-            ),
-        ] {
-            let failure = CheckedPackageHostAllocationFailed {
-                stage,
-                locus: NativeJoinLocus {
-                    source: NativeJoinLocusSource::PackageRead(stage, ordinal),
-                    form,
-                },
-                requested,
-                consumed,
-            };
-            let error =
-                checked_handoff::admit(CheckedPackageDispatchResult::HostAllocationFailed(failure))
-                    .expect_err("injected reader failure must be surfaced");
-            let outcome = inspect_handoff_result(Err(error), Path::new("handoff"), "handoff");
+    fn inspect_preserves_a_bounded_reader_stop() {
+        let stop = filament_exact::Stop::Cancelled {
+            cause: filament_exact::CancelCause::Requested,
+        };
+        let error = checked_handoff::admit(CheckedPackageDispatchResult::Stopped(stop))
+            .expect_err("a stopped reader must be surfaced");
+        let outcome = inspect_handoff_result(Err(error), Path::new("handoff"), "handoff");
 
-            assert_eq!(outcome.category(), Category::InternalFailure);
-            let diagnostic = &outcome.diagnostics()[0];
-            assert_eq!(diagnostic.code(), "runtime_invariant");
-            assert!(diagnostic.message().contains(stage_name));
-            assert!(diagnostic.message().contains(&format!("{requested} bytes")));
-        }
+        let diagnostic = &outcome.diagnostics()[0];
+        assert_eq!(diagnostic.code(), "cancelled");
+        assert!(diagnostic.message().contains("Cancelled"));
     }
 }
 
