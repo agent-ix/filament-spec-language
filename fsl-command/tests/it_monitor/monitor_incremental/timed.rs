@@ -261,7 +261,11 @@ fn an_exhausted_timed_snapshot_reads_back_with_its_limit() {
         .expect("advances");
     assert!(matches!(
         advance.report.disposition,
-        spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Incomplete(_))
+        spine::ClauseDisposition::Temporal(spine::TemporalVerdict::WindowLimitReached {
+            limit: "max_window_values",
+            value: 0,
+            setting: "monitor.max_window_values",
+        })
     ));
 
     let bytes = state.to_bytes().expect("writes");

@@ -1192,9 +1192,26 @@ fn batch_and_carried_aggregates_preserve_the_callers_window_limit() {
                 "{name}: {:?}",
                 report.disposition
             );
-            let bytes = spine::write_clause_run_result_for(report, None).unwrap();
+            let fixture = FixtureContext::new();
+            let wire = fsl_foundation::identity_text::WireLimits::new(
+                fixture.bounds(),
+                fixture.storage(),
+            );
+            let mut output = fsl_foundation::budget::OutputAdmission::new(
+                fsl_foundation::budget::OutputAdmissionLimits {
+                    projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
+                },
+            );
+            let bytes = spine::write_clause_run_result_for_with_admission(
+                report,
+                None,
+                None,
+                &mut output,
+                &wire,
+            )
+            .unwrap();
             let spine::NativeRunResult::Clause(decoded) =
-                spine::read_native_run_result(&bytes).unwrap()
+                spine::read_native_run_result(bytes.as_ref()).unwrap()
             else {
                 panic!("a clause window-limit result")
             };
@@ -2546,10 +2563,26 @@ fn members(report: &ClauseRunReport) -> String {
 /// Owned and carried reports share the same wire meaning even when their
 /// in-memory `FiniteWindowReportView` variants differ.
 fn published_members(report: &ClauseRunReport) -> serde_json::Value {
-    let bytes = spine::write_clause_run_result_for(report, None)
-        .expect("the report has an admitted wire representation");
+    let fixture = FixtureContext::new();
+    let wire = fsl_foundation::identity_text::WireLimits::new(
+        fixture.bounds(),
+        fixture.storage(),
+    );
+    let mut output = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
+        },
+    );
+    let bytes = spine::write_clause_run_result_for_with_admission(
+        report,
+        None,
+        None,
+        &mut output,
+        &wire,
+    )
+    .expect("the report has an admitted wire representation");
     let mut document: serde_json::Value =
-        serde_json::from_slice(&bytes).expect("the clause result is canonical JSON");
+        serde_json::from_slice(bytes.as_ref()).expect("the clause result is canonical JSON");
     document
         .as_object_mut()
         .expect("the clause result is an object")
@@ -3248,12 +3281,11 @@ fn each_call_preserves_batch_report_and_session_order() {
     assert_eq!(outcome.records[0].verdict, MonitorVerdict::Violated);
 }
 
-/// FR-820 "Bytes": a state whose call reaches its per-call integer-bit
-/// value limit writes that stop into its bytes, and the state read back
-/// reports the same `incomplete` report.
+/// FR-820: a state call propagates its integer-bit stop instead of storing it
+/// as an incomplete report.
 #[test]
 #[trace("TC-2320", "FR-820-AC-3")]
-fn a_value_limited_state_reads_back_from_its_bytes() {
+fn a_value_limited_state_propagates_its_stop() {
     let world = world();
     for name in ["AtMostOne", "Bounded"] {
         let mut open = clause_open(
@@ -3278,39 +3310,17 @@ fn a_value_limited_state_reads_back_from_its_bytes() {
         let node = clause_node(&world, name);
         let mut state = ClauseStateApi::open(world.unit.package(), node, &open, &mut context)
             .expect("opens");
-        let mut exhausted = false;
-        for (index, level) in [0, 1, 1, 0].iter().enumerate() {
-            let observed = text(*level);
-            let advance = state
-                .advance(admitted(&world, name, &observed, index as u64), &mut context)
-                .expect("advances");
-            if matches!(
-                advance.report.disposition,
-                spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Incomplete(_))
-            ) {
-                exhausted = true;
-                break;
-            }
-        }
-        assert!(exhausted, "{name}: the value limit ends the evaluation");
-        let bytes = state.to_bytes(&mut context).expect("writes");
-        let document: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
-        assert!(
-            document["exhausted"]
-                .to_string()
-                .contains("value.integer_bits"),
-            "{name}: the bytes carry the value limit: {document}"
-        );
-        let resumed = ClauseStateApi::from_bytes(
-            world.unit.package(), node, &open, &bytes, &mut context,
-        )
-        .expect("reads back");
-        assert_eq!(
-            members(&resumed.report()),
-            members(&state.report()),
-            "{name}"
-        );
-        assert_eq!(resumed.to_bytes(&mut context).expect("writes"), bytes, "{name}");
+        let observed = text(0);
+        let before = members(&state.report());
+        let refusal = state
+            .advance(admitted(&world, name, &observed, 0), &mut context)
+            .expect_err("the integer-bit stop propagates from the call");
+        assert!(matches!(
+            refusal,
+            fsl_replay_clause::spine::clause::ClauseRefusal::Stopped(record)
+                if record.setting == Some("value.integer_bits")
+        ), "{name}: {refusal:?}");
+        assert_eq!(members(&state.report()), before, "{name}: stop leaves state unchanged");
     }
 }
 
