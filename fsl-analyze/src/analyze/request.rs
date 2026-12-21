@@ -389,7 +389,7 @@ pub struct TemporalItem {
 impl TemporalItem {
     /// Copy request settings while admitting every proof-bound value under
     /// the route's value and storage limits.
-    fn checked_copy(
+    pub(crate) fn checked_copy(
         &self,
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
@@ -1941,7 +1941,7 @@ fn work<'a>(
                     &default_form
                 }
             };
-            super::invariant_item::invariant_item(
+            match super::invariant_item::invariant_item(
                 analysis,
                 binding,
                 *limits,
@@ -1949,8 +1949,12 @@ fn work<'a>(
                 &item.claim,
                 item.request_index,
                 form,
-            )
-            .unwrap_or_else(absent)
+                &exec,
+            ) {
+                Ok(Some(item)) => item,
+                Ok(None) => absent(),
+                Err(stop) => stopped(stop, crate::model_check::manifest::BACKEND_ID),
+            }
         }
         None if let Some(backend) = negotiated.disposition.target().filter(|backend| {
             item.kind == Capability::OperationContract

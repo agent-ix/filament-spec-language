@@ -295,7 +295,11 @@ pub(crate) fn with_fixture_routes_and_unbound_subject_for(
         .input
         .clone()
         .with_reference_budget(Arc::clone(&source_budget.0), source_budget.1);
-    let source_model = ModelSystem::new(source.model.simulation.clone()).expect("source model");
+    let source_model = ModelSystem::new(
+        source.model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("source model");
     source_model.cancel_plan_with(&source_cancel);
     let source_system = ProtocolSystem::new(source_model, &source, Sc)
         .expect("source protocol")
@@ -365,7 +369,11 @@ pub(crate) fn with_fixture_routes_and_unbound_subject_for(
         .expect("remove original source before package execution");
     std::fs::remove_dir_all(ws.path("handoff/sources"))
         .expect("remove retained source before package execution");
-    let package_model = ModelSystem::new(package.model.simulation.clone()).expect("package model");
+    let package_model = ModelSystem::new(
+        package.model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("package model");
     package_model.cancel_plan_with(&package_cancel);
     let package_system = ProtocolSystem::new_package(package_model, &package, Sc)
         .expect("package protocol")

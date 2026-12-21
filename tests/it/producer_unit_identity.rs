@@ -13,6 +13,7 @@ use filament_semantic_value::semantic_node::IdentityRefusal;
 use filament_semantic_value::unit::{DimensionNode, NominalUnitForm, UnitGraph, UnitNode};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::{AdmittedContext, CompileUnit, EmittedUnit, ReplayLimits, StageLimits};
+use fsl_replay_base::test_support::prelude::fixture_rational;
 use ix_trace_rs::trace;
 
 const ROOTS: usize = 32;
@@ -116,7 +117,7 @@ fn graph(compiled: &EmittedUnit<AdmittedContext>) -> UnitGraph {
 }
 
 fn one() -> Rational {
-    Rational::new(Integer::one(), Integer::one()).expect("one is rational")
+    fixture_rational(1, 1)
 }
 
 #[trace("TC-411", "FR-088-AC-12")]

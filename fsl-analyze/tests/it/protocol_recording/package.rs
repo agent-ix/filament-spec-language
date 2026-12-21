@@ -329,9 +329,11 @@ fn selected_requirement_form_retains_its_typed_recording_refusal() {
         fsl_package::BareClauseFormRefusal::NativeAllocation { requested, source },
     ));
     assert_eq!(refusal.code(), ALLOCATION_FAILED);
-    assert!(matches!(refusal.native_prefix(), Some(NativeProtocolPrefixRefusal::Key(
+    assert!(
+        matches!(refusal.native_prefix(), Some(NativeProtocolPrefixRefusal::Key(
         ModelKeyError::Encoding(EncodingRefusal::Allocation { requested: actual })
-    )) if *actual == requested));
+    )) if *actual == requested)
+    );
 
     let horizon = LimitExceeded::new(Setting::S3WorkUnits, u64::MAX, u128::from(u64::MAX) + 1);
     let domain = LimitExceeded::new(Setting::S3Nodes, 64, 65);

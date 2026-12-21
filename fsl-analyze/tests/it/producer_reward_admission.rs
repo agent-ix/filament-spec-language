@@ -80,7 +80,11 @@ fn read(
     identity: IdentityLimits,
     cancel: &Cancel,
 ) -> Result<(), ProbabilityDocumentError> {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     admit_expected_reward_subject_with_identity(
         &system,
         world.claim("Cost"),
@@ -91,7 +95,11 @@ fn read(
 }
 
 fn admit(world: &World, limits: ProbabilityDocumentLimits) -> Result<(), ProbabilityDocumentError> {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     admit_expected_reward_subject(&system, world.claim("Cost"), limits, &Cancel::new())
 }
 

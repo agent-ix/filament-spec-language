@@ -2,13 +2,24 @@
 //! Component comparisons over genuine checked source facts. These tests do
 //! not issue an observation view or claim completed joint admission.
 
-use filament_exact::Cancel;
+use filament_exact::{Cancel, Integer, StorageBudget, StorageClass};
 use fsl_foundation::SourceIdentity;
 use fsl_model_intake::package_input;
 use fsl_replay::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
 use ix_trace_rs::trace;
 
 use super::*;
+
+fn integer_text(value: &Integer) -> String {
+    let root = crate::test_context::TestRoot::new();
+    let exec = root.exec();
+    let storage = StorageBudget::new(StorageClass::Builder, 1 << 20);
+    value
+        .to_decimal_text(exec.bounds(), &storage)
+        .expect("fixture integer text is bounded")
+        .as_str()
+        .to_owned()
+}
 
 fn checked_source(digital: bool) -> (ModelTimeSource, progress::ClaimOccurrence) {
     let packages = fsl_model_intake::package_input([include_bytes!(concat!(
@@ -101,8 +112,8 @@ fn row(source: &ModelTimeSource, claim: progress::ClaimOccurrence) -> progress::
                     filament_observation::authority::Limits::owner_max(),
                 )
                 .unwrap(),
-                period_numerator: period.numerator().to_string(),
-                period_denominator: period.denominator().to_string(),
+                period_numerator: integer_text(period.numerator()),
+                period_denominator: integer_text(period.denominator()),
             },
         },
         unit: source.unit.clone(),

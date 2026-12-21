@@ -171,7 +171,11 @@ fn terminal_policy_enabledness_is_rebuilt_and_stutter_is_not_randomized() {
         ProbabilityCertificateRule::Malformed,
         ProbabilityCertificateLocus::Member("policy"),
     );
-    let system = ModelSystem::new(running.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        running.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let state = system.try_initial().unwrap().remove(0);
     let action = system.actions(&state).unwrap().unwrap().remove(0);
     let identity = ProductAction::Identity(Schedule::of(&system, &action.identity).unwrap());

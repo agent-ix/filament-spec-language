@@ -8,3 +8,4 @@ description = "Compile fixture: the names and call a downstream SMT backend adap
 
 [dependencies]
 fsl-replay = { path = "../../../fsl-replay" }
+fsl-eval = { path = "../../../fsl-eval" }

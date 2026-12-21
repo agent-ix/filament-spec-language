@@ -77,10 +77,12 @@ fn admitted_clock_parameters_preserve_each_frame_scoped_instance() {
             ModelNormalizationLimits::default(),
         )
         .expect("admitted Clock parameter input");
-        let source = ModelSystem::new(world.request()).expect("original source model");
+        let source = ModelSystem::new(world.request(), &mut crate::route::TestRoot::new().exec())
+            .expect("original source model");
         let mut request = world.request();
         request.input = owner.input();
-        let package = ModelSystem::new(request).expect("same selected package model");
+        let package = ModelSystem::new(request, &mut crate::route::TestRoot::new().exec())
+            .expect("same selected package model");
         let source = TimedSystem::new(&source, "M").expect("source timed subject");
         let package = TimedSystem::new(&package, "test/timed").expect("package timed subject");
         let outcomes = [&source, &package].map(|timed| {

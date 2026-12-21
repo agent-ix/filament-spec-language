@@ -89,7 +89,7 @@ fn refute_symbolic(
                 request.cancel,
                 request.subject,
                 request.tamper_witness,
-                &mut exec.ctx_mut(),
+                exec,
                 accounting,
             )
         }

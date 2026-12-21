@@ -86,7 +86,8 @@ fn assert_bounded_family_keeps_held_two(body: &str) {
         });
     let mut request = world.request();
     request.input = owner.input();
-    let package_system = ModelSystem::new(request).expect("the same admitted model");
+    let package_system = ModelSystem::new(request, &mut crate::route::TestRoot::new().exec())
+        .expect("the same admitted model");
     let package = TimedSystem::new(&package_system, "test/timed").expect("package timed model");
     let package_state = third_clock(&package);
     assert_eq!(source.places().len(), package.places().len());

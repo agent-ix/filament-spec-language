@@ -2,9 +2,9 @@
 //! FR-172 (TC-597): the aliases, object parameters, instances and `match`
 //! conjuncts of ADR-023's checked clauses.
 
+use filament_checked::model::hyper::QuantifierKind;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::ModelSystem;
-use filament_checked::model::hyper::QuantifierKind;
 use fsl_semantics::check::{check_hyper_clauses, CheckedHyper};
 use ix_trace_rs::trace;
 
@@ -56,11 +56,12 @@ fn the_adr_clauses_check_with_their_aliases_instances_and_match_conjuncts() {
     let [parameter] = clause.parameters() else {
         panic!("one object parameter");
     };
-    assert_eq!(
-        (parameter.name(), parameter.alias()),
-        ("v", "V")
-    );
-    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+    assert_eq!((parameter.name(), parameter.alias()), ("v", "V"));
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the subject admits");
     assert_eq!(
         system
             .instances(&filament_exact::ValueType::Reference(
@@ -97,7 +98,13 @@ fn the_adr_clauses_check_with_their_aliases_instances_and_match_conjuncts() {
         Some(Ok(CheckedHyper::Behaviours(clause))) => *clause,
         other => panic!("the power comparison checks: {other:?}"),
     };
-    let aliases: Vec<&str> = power.0.identity().aliases().iter().map(|alias| alias.as_str()).collect();
+    let aliases: Vec<&str> = power
+        .0
+        .identity()
+        .aliases()
+        .iter()
+        .map(|alias| alias.as_str())
+        .collect();
     assert_eq!(aliases, ["S", "N"]);
 
     let world = World::new(Vault::Secure, false, &STARTS, &opaque(""));

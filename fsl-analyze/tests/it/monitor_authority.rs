@@ -8,7 +8,7 @@ mod agreement;
 pub(crate) mod observation;
 
 use filament_checked::model::temporal::TimeSourceKind;
-use filament_exact::{PhysicalStop, Stop};
+use filament_exact::{PhysicalStop, Stop, StorageBudget, StorageClass};
 use filament_observation::authority::{self, progress, SubjectSelection};
 use fsl_analyze::monitor_root::{
     AdmittedPlanAuthority, PlanAuthorityRefusal, PlanAuthorityRefusalCode, PlanAuthoritySelection,
@@ -25,6 +25,18 @@ use crate::monitor_root::{authored, root_of, target, LIMITS};
 /// A route with the fixture's finite reader and live storage bounds.
 fn native_budget() -> filament_contract_model::NativeJoinBudget {
     fsl_package_base::V2ReadLimits::fixture().native_join_budget()
+}
+
+fn bounded_model_step_order(
+    root: &PlanRoot,
+    limits: filament_canonical::Limits,
+) -> Result<
+    fsl_analyze::monitor_root::ModelStepOrder,
+    fsl_analyze::monitor_root::ModelStepOrderRefusal,
+> {
+    let route = crate::route::TestRoot::new();
+    let mut storage = StorageBudget::new(StorageClass::Builder, crate::route::STORAGE_BYTES);
+    root.model_step_order(limits, route.bounds(), &mut storage)
 }
 
 fn native_locus() -> filament_contract_model::NativeJoinLocus {
@@ -140,7 +152,7 @@ fn genuine_tick_authority_retains_complete_original_values_and_same_emission() {
     let (progress, subject) = observation::admitted(Some(vec![original_row.clone()]));
     let owner_progress_pointer = progress.association_canonical_bytes().unwrap().as_ptr();
     let expected_progress = progress.association_canonical_bytes().unwrap().to_vec();
-    let expected_order = root.model_step_order(limits().order).unwrap();
+    let expected_order = bounded_model_step_order(&root, limits().order).unwrap();
     let original_package_bytes = root.emission().package().bytes().to_vec();
     let original_plan = format!("{:?}", root.plan().id());
     let original_atoms = root.plan().program().atoms().as_ptr();
@@ -766,7 +778,10 @@ fn independent_source_subject_clock_and_foreign_emission_selections_refuse() {
 fn exact_canonical_bounds_succeed_and_one_short_preserves_owner_failures() {
     let root = tick_root();
     let (view, subject) = observation::admitted(Some(vec![row(&root)]));
-    let order_size = root.model_step_order(limits().order).unwrap().bytes().len() as u64;
+    let order_size = bounded_model_step_order(&root, limits().order)
+        .unwrap()
+        .bytes()
+        .len() as u64;
     let mut exact = limits();
     exact.order = filament_canonical::Limits::new(order_size);
     let context = admit(root, Some(view), &subject, exact).unwrap();

@@ -97,7 +97,11 @@ fn both_routes(case: &Case, shared_keys: &[&str], required: &[(&str, &str)], abs
             .expect("strict SB");
         subject.memory =
             ResolvedMemory::resolve_definition(&definition, &selected).expect("package RA");
-        let model = ModelSystem::new(subject.model.simulation.clone()).expect("strict model");
+        let model = ModelSystem::new(
+            subject.model.simulation.clone(),
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("strict model");
         check(
             ProtocolSystem::new_package(model, &subject, RaMemory::default())
                 .expect("strict protocol"),

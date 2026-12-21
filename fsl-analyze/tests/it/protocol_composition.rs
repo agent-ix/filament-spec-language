@@ -69,7 +69,11 @@ pub(crate) fn order_steps_for_protocol_with_roles_selecting(
             model: crate::litmus::PACKAGE.to_owned(),
         })
         .collect();
-    let model = ModelSystem::new(subject.model.simulation.clone()).expect("the subject admits");
+    let model = ModelSystem::new(
+        subject.model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the subject admits");
     let system = ProtocolSystem::new(model, &subject, Sc).expect("the protocol system builds");
     let mut state = system
         .try_initial()

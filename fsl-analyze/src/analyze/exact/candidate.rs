@@ -34,7 +34,7 @@ mod private_probability_scenarios;
 pub(super) struct NativeProbabilityOperations;
 
 impl crate::exact_probabilistic::route::ProbabilityOperations for NativeProbabilityOperations {
-    type Admission<'a> = NativeProbabilityAdmission<'a>;
+    type Admission<'a> = NativeProbabilityAdmission<'a, 'a>;
 
     #[implements("FR-204-AC-45")]
     fn admission<'a>(&self, item: &'a ItemExec<'a>) -> Self::Admission<'a> {
@@ -48,16 +48,16 @@ impl crate::exact_probabilistic::route::ProbabilityOperations for NativeProbabil
 /// `storage_bytes` bound. Recreating the view never resets the count or
 /// changes the context. A denial keeps the refusal behind it, so a stop is
 /// never read as a verdict.
-pub(super) struct NativeProbabilityAdmission<'a> {
-    item: &'a ItemExec<'a>,
+pub(super) struct NativeProbabilityAdmission<'item, 'exec> {
+    item: &'item ItemExec<'exec>,
     leases: Vec<filament_exact::StorageLease>,
     stopped: Option<ProbabilityDocumentError>,
 }
 
-impl<'a> NativeProbabilityAdmission<'a> {
+impl<'item, 'exec> NativeProbabilityAdmission<'item, 'exec> {
     /// Borrow the original item execution context.
     #[implements("FR-204-AC-45")]
-    pub(super) fn new(item: &'a ItemExec<'a>) -> Self {
+    pub(super) fn new(item: &'item ItemExec<'exec>) -> Self {
         Self {
             item,
             leases: Vec::new(),
@@ -87,7 +87,14 @@ impl<'a> NativeProbabilityAdmission<'a> {
     pub(super) fn reserve(&mut self, bytes: usize) -> Result<(), FundingDenied> {
         let bytes = u64::try_from(bytes)
             .map_err(|_| self.deny(ProbabilityDocumentError::KeySizeOverflow))?;
-        self.reserve_storage(bytes)
+        self.poll()?;
+        let lease = self
+            .item
+            .storage()
+            .reserve(bytes)
+            .map_err(|stop| self.deny(stop_error(&self.item.ctx(), stop)))?;
+        self.leases.push(lease);
+        Ok(())
     }
 
     /// Apply the route's integer bound before inspecting a constructed scalar.
@@ -202,7 +209,7 @@ pub(super) fn expansion_refusal(
     }
 }
 
-impl filament_canonical::Reservation for NativeProbabilityAdmission<'_> {
+impl filament_canonical::Reservation for NativeProbabilityAdmission<'_, '_> {
     #[implements("FR-204-AC-45")]
     fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
         NativeProbabilityAdmission::reserve(self, bytes)
@@ -211,7 +218,7 @@ impl filament_canonical::Reservation for NativeProbabilityAdmission<'_> {
 }
 
 impl<'a> crate::exact_probabilistic::route::ProbabilityFunding<'a>
-    for NativeProbabilityAdmission<'a>
+    for NativeProbabilityAdmission<'a, 'a>
 {
     fn item(&self) -> &'a ItemExec<'a> {
         self.item
@@ -351,7 +358,7 @@ impl<'a> crate::exact_probabilistic::route::ProbabilityFunding<'a>
 }
 
 impl<'a> crate::exact_probabilistic::route::FundedProbability<'a>
-    for NativeProbabilityAdmission<'a>
+    for NativeProbabilityAdmission<'a, 'a>
 {
     #[implements("FR-196-AC-28", "FR-204-AC-45")]
     fn encode_identity(
@@ -506,13 +513,13 @@ pub(super) fn values(
     bindings: &[fsl_replay::ClaimBinding],
     values: &[ExtRational],
     budget: &mut CandidateBudget<'_>,
-    exec: &EvalContext<'_>,
+    exec: &ItemExec<'_>,
 ) -> Result<ExactProbabilityCertificate, ProbabilityDocumentError> {
     if product.states.len() != values.len() {
         return Err(ProbabilityDocumentError::Malformed);
     }
     budget.reserve(
-        exec,
+        &exec.ctx(),
         values
             .len()
             .saturating_mul(std::mem::size_of::<ExactProbabilityValue>()),
@@ -523,10 +530,10 @@ pub(super) fn values(
             let ExtRational::Finite(value) = value else {
                 continue;
             };
-            budget.reserve(exec, rational_bytes(value))?;
+            budget.reserve(&exec.ctx(), rational_bytes(value))?;
             rows.push(ExactProbabilityValue {
-                state: budget.key(exec, None, &state.model)?,
-                value: value.clone(),
+                state: budget.key(&exec.ctx(), None, &state.model)?,
+                value: super::arithmetic::owned_copy(exec, value).map_err(arithmetic_error)?,
             });
         }
     } else {
@@ -565,10 +572,10 @@ pub(super) fn values(
                 let ExtRational::Finite(value) = value else {
                     continue;
                 };
-                budget.reserve(exec, rational_bytes(value))?;
+                budget.reserve(&exec.ctx(), rational_bytes(value))?;
                 rows.push(ExactProbabilityValue {
-                    state: budget.key(exec, Some(&binding.reference), &state.model)?,
-                    value: value.clone(),
+                    state: budget.key(&exec.ctx(), Some(&binding.reference), &state.model)?,
+                    value: super::arithmetic::owned_copy(exec, value).map_err(arithmetic_error)?,
                 });
             }
         }
@@ -597,7 +604,7 @@ pub(super) fn positive_infinity_values(
     bindings: &[fsl_replay::ClaimBinding],
     values: &[ExtRational],
     budget: &mut CandidateBudget<'_>,
-    exec: &EvalContext<'_>,
+    exec: &ItemExec<'_>,
 ) -> Result<Vec<fsl_replay::ProbabilityProductKey>, ProbabilityDocumentError> {
     if product.states.len() != values.len() {
         return Err(ProbabilityDocumentError::Malformed);
@@ -606,7 +613,7 @@ pub(super) fn positive_infinity_values(
     if bindings.is_empty() {
         for (state, value) in product.states.iter().zip(values) {
             if matches!(value, ExtRational::PlusInfinity) {
-                keys.push(budget.key(exec, None, &state.model)?);
+                keys.push(budget.key(&exec.ctx(), None, &state.model)?);
             }
         }
     } else {
@@ -637,7 +644,7 @@ pub(super) fn positive_infinity_values(
             }
             for (index, (state, value)) in product.states.iter().zip(values).enumerate() {
                 if reached.contains(&index) && matches!(value, ExtRational::PlusInfinity) {
-                    keys.push(budget.key(exec, Some(&binding.reference), &state.model)?);
+                    keys.push(budget.key(&exec.ctx(), Some(&binding.reference), &state.model)?);
                 }
             }
         }
@@ -652,7 +659,7 @@ pub(super) fn values_for_reference(
     binding: Option<&ObjectReference>,
     solved: &[ExtRational],
     budget: &mut CandidateBudget<'_>,
-    exec: &EvalContext<'_>,
+    exec: &ItemExec<'_>,
 ) -> Result<ExactProbabilityCertificate, ProbabilityDocumentError> {
     let bindings = match binding {
         None => Vec::new(),
@@ -861,7 +868,9 @@ fn witness_error(error: crate::exact_probabilistic::WitnessError) -> Probability
     }
 }
 
-fn arithmetic_error(error: crate::exact_probabilistic::Fail) -> ProbabilityDocumentError {
+pub(super) fn arithmetic_error(
+    error: crate::exact_probabilistic::Fail,
+) -> ProbabilityDocumentError {
     match error {
         crate::exact_probabilistic::Fail::Stopped(stop) => ProbabilityDocumentError::Stopped(stop),
         crate::exact_probabilistic::Fail::Kernel(stop) => ProbabilityDocumentError::Kernel(stop),

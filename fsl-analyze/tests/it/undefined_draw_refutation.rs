@@ -21,7 +21,11 @@ fn an_undefined_draw_with_multiple_post_states_refutes_the_item() {
          { probability >= 0.5 [ always[0,1] holds(c.v = 0) ] }\n",
     ));
 
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let initial = system
         .try_initial()
         .expect("the fixture native initial domain constructs")

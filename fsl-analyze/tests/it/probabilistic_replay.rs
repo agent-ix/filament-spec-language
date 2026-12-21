@@ -324,7 +324,11 @@ fn path_set_replay_selects_one_failing_initial() {
 fn multiple_over_bindings_remain_unsupported() {
     let model = prob_world::link(CLAIMS);
     let world = World::with_objects(&model, &["m", "n"]);
-    let system = ModelSystem::new(world.subject().simulation).expect("the model admits");
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the model admits");
     assert!(matches!(
         claim_binding(&system, world.claim("TooMuch")),
         Err(ExactProbabilityGraphError::UnsupportedBinding)
@@ -1328,7 +1332,11 @@ fn source_enum_draws_and_arguments_are_spelled_in_probabilistic_counterexamples(
     identity.arguments = vec![source_color(&world.package, "blue")];
     let at = StateKey::from_canonical_bytes(b"at".to_vec());
     let scheduler = [(at.clone(), identity)];
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let state_key = |state: &ModelSimState| {
         system
             .state_key(
