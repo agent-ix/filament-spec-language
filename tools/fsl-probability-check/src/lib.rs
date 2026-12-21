@@ -1174,9 +1174,21 @@ mod tests {
     #[trace("FSpec-FR-413-AC-17")]
     #[test]
     fn checker_derives_the_written_quantile_bound_from_its_typed_parts() {
-        let threshold = Rational::new(Integer::from(3_i64), Integer::from(4_i64)).unwrap();
-        let level = Rational::new(Integer::from(1_i64), Integer::from(2_i64)).unwrap();
         let context = FixtureContext::new();
+        let threshold = Rational::from_parts(
+            &Integer::from(3_i64),
+            &Integer::from(4_i64),
+            context.bounds(),
+            context.storage(),
+        )
+        .expect("the bounded threshold fixture is admitted");
+        let level = Rational::from_parts(
+            &Integer::from(1_i64),
+            &Integer::from(2_i64),
+            context.bounds(),
+            context.storage(),
+        )
+        .expect("the bounded level fixture is admitted");
         let bound = checker_bound_from_parts(
             "quantile",
             &Bound::AtMost(threshold),

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::Path;
 
-use filament_exact::{Bounds, Integer, Stop, StorageBudget};
+use filament_exact::Integer;
 use fsl_analyze::analyze::document::ResolvedClaim;
 use fsl_foundation::BackendId;
 use fsl_replay::spine::CheckedUnit;
@@ -15,9 +15,6 @@ use serde_json::{json, Value};
 
 use crate::error::{Error, Result};
 
-/// The output stage's own bound on the nodes it projects into one result:
-/// a count of the output stage, not a share of evaluation work.
-pub(crate) const OUTPUT_WORK_UNITS: u64 = 1_000_000;
 use crate::Outcome;
 
 #[path = "backend_agreement/driver.rs"]
@@ -194,22 +191,12 @@ fn definite(candidate: &mut CandidateRecord) -> Option<Definite> {
     }
 }
 
-fn parse_integer(
-    text: &str,
-    bounds: &Bounds,
-    storage: &StorageBudget,
-) -> std::result::Result<Integer, Stop> {
-    match Integer::parse_canonical(text, bounds, storage) {
-        result => result,
-    }
-}
-
 fn within_domain(
     proof: &CandidateRecord,
     refutation: &CandidateRecord,
-    bounds: &Bounds,
-    storage: &StorageBudget,
-) -> std::result::Result<bool, Stop> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> std::result::Result<bool, filament_exact::Stop> {
     let Some(domain) = &proof.declared_domain else {
         return Ok(true);
     };
@@ -222,7 +209,7 @@ fn within_domain(
         return Ok(false);
     };
     for bound in domain {
-        let Some(value) = values
+        let Some(spelling) = values
             .iter()
             .find(|value| value.get("parameter") == Some(&bound.parameter))
             .and_then(|value| value.pointer("/value/value"))
@@ -230,10 +217,10 @@ fn within_domain(
         else {
             return Ok(false);
         };
-        let integer = parse_integer(value, bounds, storage)?;
-        let lower = parse_integer(&bound.lower, bounds, storage)?;
-        let upper = parse_integer(&bound.upper, bounds, storage)?;
-        if !(lower <= integer && integer <= upper) {
+        let value = Integer::parse_canonical(spelling, bounds, storage)?;
+        let lower = Integer::parse_canonical(&bound.lower, bounds, storage)?;
+        let upper = Integer::parse_canonical(&bound.upper, bounds, storage)?;
+        if value < lower || value > upper {
             return Ok(false);
         }
     }
@@ -243,9 +230,9 @@ fn within_domain(
 /// Apply ADR-013 O-16 without choosing a preferred backend or repairing a verdict.
 pub fn compare(
     candidates: &mut [CandidateRecord],
-    bounds: &Bounds,
-    storage: &StorageBudget,
-) -> std::result::Result<Settlement, Stop> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> std::result::Result<Settlement, filament_exact::Stop> {
     let mut conflict = candidates
         .iter()
         .any(|candidate| matches!(candidate.replay, Some(Recheck::Inconclusive)));

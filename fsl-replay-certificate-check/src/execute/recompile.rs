@@ -480,7 +480,6 @@ pub fn recompile_with_temporal_selections_and_counter<W: SourceWriter, C: ParseC
         provide: &provide,
         encoded_input_bytes: request.encoded_input_bytes(),
         replay_limits: limits.replay,
-        preparation: false,
     };
     let (mut compiled, _) = recompile_input::<W, C>(
         &input,
@@ -664,15 +663,12 @@ fn recompile_input<W: SourceWriter, C: ParseCallCounter>(
     }
     check_recorded_modes(request.package().functions(), compiled.emitted.emission())?;
     crate::execute::recompile::poll(exec)?;
-    let proved = if request.preparation {
-        request
-            .package()
-            .admit_bounded(&evidence, limits.spine.imports)
-    } else {
-        request
-            .package()
-            .admit(&evidence, limits.spine.imports.for_ir())
-    }
+    let proved = request.package().admit_bounded(
+        &evidence,
+        limits.spine.imports,
+        exec.bounds(),
+        exec.storage().budget(),
+    )
     .map_err(|refusal| ReplayRefusal::PackageWithIdentity {
         refusal,
         identity: request.sources().first().and_then(|source| {
@@ -905,7 +901,6 @@ struct RecompileInput<'a> {
     provide: &'a dyn Fn(&DefinitionSourceRef) -> Option<&'a [u8]>,
     encoded_input_bytes: usize,
     replay_limits: ReplayLimits,
-    preparation: bool,
 }
 
 impl RecompileInput<'_> {

@@ -1028,12 +1028,22 @@ fn supplied_hyper(
     admitted: &filament_contract_model::CheckedPackageV2,
     run: impl FnOnce(crate::BarePackage<'_>),
 ) {
-    let mut budget = filament_contract_model::NativeJoinBudget::new(1_000_000, 1_000_000);
+    let (bounds, storage) = crate::emit::tests::execution();
     let identities =
-        crate::emit::identity_rows::identity_rows(&built.emission, admitted, &mut budget)
+        crate::emit::identity_rows::identity_rows(
+            &built.emission,
+            admitted,
+            &bounds,
+            &storage,
+        )
             .expect("the producer identity rows admit");
     let equality =
-        crate::emit::equality_reader::equality_witness(&built.emission, admitted, &mut budget)
+        crate::emit::equality_reader::equality_witness(
+            &built.emission,
+            admitted,
+            &bounds,
+            &storage,
+        )
             .expect("the producer equality rows admit");
     let bare = crate::BarePackage::new(admitted)
         .with_supply(
@@ -1041,7 +1051,8 @@ fn supplied_hyper(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            &bounds,
+            &storage,
         )
         .expect("identity supply joins");
     run(bare);

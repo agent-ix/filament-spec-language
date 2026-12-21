@@ -28,10 +28,11 @@ fn projected(names: [&str; 2]) -> Vec<ProjectedClause> {
         EmitLimits::fixture(),
     )
     .expect("strict package with two claims on one structural node");
-    let mut budget = V2ReadLimits::fixture().native_join_budget();
-    let identities = fsl_package::identity_rows(read.emission(), read.admitted(), &mut budget)
+    let (supply_bounds, supply_storage) = V2ReadLimits::fixture()
+        .execution_resources(&filament_exact::Cancel::new());
+    let identities = fsl_package::identity_rows(read.emission(), read.admitted(), &supply_bounds, &supply_storage)
         .expect("original identity rows");
-    let equality = fsl_package::equality_witness(read.emission(), read.admitted(), &mut budget)
+    let equality = fsl_package::equality_witness(read.emission(), read.admitted(), &supply_bounds, &supply_storage)
         .expect("original equality witness");
     let bare = BarePackage::new(read.admitted())
         .with_supply(
@@ -39,10 +40,10 @@ fn projected(names: [&str; 2]) -> Vec<ProjectedClause> {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            &supply_bounds,
+            &supply_storage,
         )
         .expect("admitted owner");
-    let (bounds, storage) = crate::test_support::context();
     let rows: Vec<_> = bare
         .state_clause_declarations(&bounds, &storage)
         .expect("claim rows")

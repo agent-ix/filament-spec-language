@@ -40,12 +40,6 @@ fn choice(name: &str) -> ChoicePremise {
     }
 }
 
-#[trace("FR-895-AC-56", "FR-895-AC-57")]
-#[test]
-#[ignore = "QSL-4939: section 7 removes native join work-charge accounting"]
-fn producer_recording_charge_uses_the_original_ledger_and_preserves_its_denial() {
-}
-
 fn projection() -> ProjectionKeyDraft {
     ProjectionKeyDraft {
         definition_key: Some("pkg/Def".to_owned()),

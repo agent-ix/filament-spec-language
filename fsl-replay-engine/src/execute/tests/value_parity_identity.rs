@@ -16,7 +16,6 @@ fn replay_value_parity_with_input(
     limits: fsl_replay_base::bounds::ReplayLimits,
 ) -> crate::execute::ValueParityReport {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
-    let mut owner = super::test_output_owner(&wire);
     let fixture = FixtureContext::new();
     crate::execute::replay_value_parity(
         wire,
@@ -24,7 +23,6 @@ fn replay_value_parity_with_input(
         claim,
         limits,
         fixture.bounds().cancel(),
-        &mut owner,
     )
 }
 

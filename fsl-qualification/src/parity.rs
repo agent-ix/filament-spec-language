@@ -3,7 +3,6 @@
 //! interpreter over selected corpus vectors and reproducible generated units.
 
 use std::path::{Component, Path, PathBuf};
-#[cfg(feature = "test-support")]
 use std::sync::Arc;
 
 use filament_eval::{
@@ -87,7 +86,7 @@ pub struct ParityClauseCase {
     /// The selected clause name.
     pub clause: String,
     /// Admitted observations for the selected clause.
-    pub observations: AdmittedObservations,
+    pub observations: Arc<AdmittedObservations>,
 }
 
 /// The value limits parity calls run under by default, and under which
@@ -474,7 +473,7 @@ struct ParityFunction {
 
 struct ParityClause<'a> {
     name: String,
-    observations: &'a AdmittedObservations,
+    observations: Arc<AdmittedObservations>,
 }
 
 enum UnitPackage {
@@ -555,7 +554,7 @@ fn run_with_reference(
         functions: Vec::new(),
         clauses: vec![ParityClause {
             name: clause.clause.clone(),
-            observations: &clause.observations,
+            observations: Arc::clone(&clause.observations),
         }],
     }));
     let mut reports = backends

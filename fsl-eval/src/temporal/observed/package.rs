@@ -31,7 +31,6 @@ pub fn evaluate_package_timed_for_use(
     timing: (Vec<Rational>, Option<(u64, Rational)>, Option<Rational>),
     ctx: &mut EvalContext<'_>,
     claim: &filament_semantic_value::provenance::OccurrenceKey,
-    native_budget: &std::sync::Mutex<filament_contract_model::NativeJoinBudget>,
 ) -> ObservedRun {
     evaluate_package_timed_with_context(
         evaluator,
@@ -40,10 +39,7 @@ pub fn evaluate_package_timed_for_use(
         positions,
         timing,
         ctx,
-        Some(PackageUseContext {
-            claim,
-            budget: native_budget,
-        }),
+        Some(PackageUseContext { claim }),
     )
 }
 
@@ -100,7 +96,6 @@ fn evaluate_package_timed_with_context(
 #[derive(Clone, Copy)]
 struct PackageUseContext<'a> {
     claim: &'a filament_semantic_value::provenance::OccurrenceKey,
-    budget: &'a std::sync::Mutex<filament_contract_model::NativeJoinBudget>,
 }
 
 fn package_reading(
@@ -179,12 +174,6 @@ impl PackageLetters<'_> {
         let captures = self.active_captures()?;
         let evaluated = match self.context {
             Some(context) => {
-                let mut budget = context.budget.lock().map_err(|_| {
-                    LetterStop::Fault(InternalFault::new(
-                        "temporal.observed",
-                        "native-join-budget-lock",
-                    ))
-                })?;
                 self.evaluator.evaluate_aggregate_component(
                     self.key,
                     &slot,
@@ -192,7 +181,7 @@ impl PackageLetters<'_> {
                     captures,
                     objects,
                     ctx,
-                    Some((context.claim, &mut budget)),
+                    Some(context.claim),
                 )
             }
             None => self
@@ -519,12 +508,6 @@ impl TemporalLetters for PackageLetters<'_> {
         };
         let captures = self.active_captures()?;
         let evaluation = if let Some(context) = self.context {
-            let mut budget = context.budget.lock().map_err(|_| {
-                LetterStop::Fault(InternalFault::new(
-                    "temporal.observed",
-                    "native-join-budget-lock",
-                ))
-            })?;
             match self.evaluator.evaluate_holds_for_use(
                 &named,
                 over,
@@ -532,7 +515,6 @@ impl TemporalLetters for PackageLetters<'_> {
                 objects,
                 ctx,
                 context.claim,
-                &mut budget,
             ) {
                 Ok(evaluation) => Ok(evaluation),
                 Err(crate::value::TemporalUseFailure::Call(failure)) => Err(failure),
@@ -578,19 +560,12 @@ impl TemporalLetters for PackageLetters<'_> {
         let (objects, over) = self.subject(position, &*ctx)?;
         let consuming_slot = filament_contract_model::CheckedUseLocationSlot::ActivationGuard;
         let evaluation = if let Some(context) = self.context {
-            let mut budget = context.budget.lock().map_err(|_| {
-                LetterStop::Fault(InternalFault::new(
-                    "temporal.observed",
-                    "native-join-budget-lock",
-                ))
-            })?;
             match self.evaluator.evaluate_guard_for_use(
                 self.key,
                 over,
                 objects,
                 ctx,
                 context.claim,
-                &mut budget,
             ) {
                 Ok(evaluation) => Ok(evaluation),
                 Err(crate::value::TemporalUseFailure::Call(failure)) => Err(failure),
@@ -648,12 +623,6 @@ impl TemporalLetters for PackageLetters<'_> {
                 })?,
             };
             let evaluation = if let Some(context) = self.context {
-                let mut budget = context.budget.lock().map_err(|_| {
-                    LetterStop::Fault(InternalFault::new(
-                        "temporal.observed",
-                        "native-join-budget-lock",
-                    ))
-                })?;
                 match self.evaluator.evaluate_package_capture_for_use(
                     self.key,
                     index,
@@ -662,7 +631,6 @@ impl TemporalLetters for PackageLetters<'_> {
                     objects,
                     ctx,
                     context.claim,
-                    &mut budget,
                 ) {
                     Ok(evaluation) => Ok(evaluation),
                     Err(crate::value::TemporalUseFailure::Call(failure)) => Err(failure),

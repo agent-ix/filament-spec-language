@@ -181,7 +181,8 @@ impl Handoff {
                     identities: &self.identities,
                     equality: Some(&self.equality),
                 },
-                &mut V2ReadLimits::fixture().native_join_budget(),
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
             )
             .expect("the supply joins")
     }

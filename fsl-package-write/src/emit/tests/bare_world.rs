@@ -16,7 +16,8 @@ fn ieee_flags(package: &CheckedPackage) -> (bool, bool) {
     let rows = crate::emit::identity_rows::identity_rows(
         &emission,
         &admitted,
-        &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+        &bounds,
+        &storage,
     )
     .expect("final identity rows");
     let world = BarePackage::new(&admitted)
@@ -25,7 +26,8 @@ fn ieee_flags(package: &CheckedPackage) -> (bool, bool) {
                 identities: &rows,
                 equality: None,
             },
-            &mut crate::V2ReadLimits::fixture().native_join_budget(),
+            &bounds,
+            &storage,
         )
         .expect("the fixture budget admits the supply")
         .world(&bounds, &storage)

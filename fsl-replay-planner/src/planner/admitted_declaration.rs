@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-530, FR-940: the planner declaration of an authenticated composition.
 
-use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
+use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
 use filament_exact::{Bounds, Stop, StorageBudget, StorageLease};
 use fsl_semantics::check::CompositionRule;
 use ix_trace_rs::implements;
@@ -65,7 +65,7 @@ fn reserve(
 
 impl PlannerDeclaration {
     /// Derive the actual admitted composition selected by its structural node,
-    /// using the invocation's original cumulative native ledger throughout.
+    /// using the invocation's bounds and storage throughout.
     ///
     /// # Errors
     /// The original bounded owner resolution or declaration refusal.
@@ -73,10 +73,11 @@ impl PlannerDeclaration {
     pub fn from_admitted_node(
         owner: &fsl_package::BarePackage<'_>,
         node: &filament_exact::NodeKey,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, AdmittedDeclarationRefusal> {
-        let composition = PackageComposition::from_node(owner, node, budget)?;
-        Self::from_admitted(composition, budget.bounds(), budget.storage())
+        let composition = PackageComposition::from_node(owner, node, bounds, storage)?;
+        Self::from_admitted(composition, bounds, storage)
     }
 
     /// Move authenticated package composition facts into their planner declaration.
@@ -200,6 +201,7 @@ fn component_contracts(
 
 #[cfg(test)]
 mod admitted_declaration_tests {
+    use filament_contract_model::NativeJoinBudget;
     use super::super::admitted_fixture::{AdmittedCompositionFixture, CompositionCase};
     use super::super::{DeclarationRefusal, EnvSupplies, MismatchReason};
     use super::*;
@@ -219,7 +221,7 @@ mod admitted_declaration_tests {
         let view = bare
             .composition(&named.declaration, budget.bounds(), budget.storage())
             .expect("bounded authenticated composition");
-        PackageComposition::from_view(bare, &view, budget).expect("actual paid projection")
+        PackageComposition::from_view(bare, &view, budget.bounds(), budget.storage()).expect("actual paid projection")
     }
 
     fn same_declaration(actual: &PlannerDeclaration, expected: &PlannerDeclaration) {

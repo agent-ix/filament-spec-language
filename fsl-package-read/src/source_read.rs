@@ -269,7 +269,7 @@ pub enum WitnessSupplyFailure {
 
 /// Where a reader-backed evaluation view gets its identity witness (FR-390).
 pub trait EvaluationWitnessSupplier {
-    /// The witnesses for `admitted`, charged to `budget`. Runs after the I2
+    /// The witnesses for `admitted` under the caller's bounds and storage. Runs after the I2
     /// read admitted the package.
     ///
     /// # Errors
@@ -278,7 +278,8 @@ pub trait EvaluationWitnessSupplier {
     fn supply(
         &self,
         admitted: &CheckedPackageV2,
-        budget: &mut filament_contract_model::NativeJoinBudget,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<EvaluationWitnesses, WitnessSupplyFailure>;
 }
 
@@ -302,7 +303,8 @@ impl EvaluationWitnessSupplier for SourceWitnessSupplier {
     fn supply(
         &self,
         admitted: &CheckedPackageV2,
-        budget: &mut filament_contract_model::NativeJoinBudget,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<EvaluationWitnesses, WitnessSupplyFailure> {
         let exhausted = |error: filament_contract_model::ExactTypeProjectionError| {
             if fsl_semantics::model::intake::is_native_budget_denial(&error) {
@@ -315,8 +317,8 @@ impl EvaluationWitnessSupplier for SourceWitnessSupplier {
             crate::source_read::identity_rows::identity_rows(
                 &self.emission,
                 admitted,
-                budget.bounds(),
-                budget.storage(),
+                bounds,
+                storage,
             )
                 .map_err(|refusal| match refusal {
                     crate::IdentityFileRefusal::Native(native) => exhausted(*native),
@@ -324,9 +326,8 @@ impl EvaluationWitnessSupplier for SourceWitnessSupplier {
                     _ => WitnessSupplyFailure::Fault,
                 })?;
         let identities = rows
-            .selected(admitted, budget)
+            .selected(admitted, bounds, storage)
             .map_err(|refusal| match refusal {
-                crate::IdentityJoinFailure::Exhausted(denial) => exhausted(*denial),
                 crate::IdentityJoinFailure::Witness(_) => WitnessSupplyFailure::Fault,
                 crate::IdentityJoinFailure::Rows(denial) => WitnessSupplyFailure::Rows(denial),
             })?;
@@ -338,8 +339,8 @@ impl EvaluationWitnessSupplier for SourceWitnessSupplier {
                 admitted,
                 self.emission.selected_tuple_declaration_rows(),
                 self.emission.selected_source_unit_rows(),
-                budget.bounds(),
-                budget.storage(),
+                bounds,
+                storage,
             )
             .map_err(|error| match error {
                 filament_contract_model::ExactTypeProjectionBoundedError::Refused(_) =>
@@ -587,8 +588,8 @@ impl AdmittedPackageRead<'_> {
             .nodes()
             .map(|node| node.key())
             .collect();
-        let limits = self.read.effective_limits;
-        let mut budget = limits.native_join_budget();
+        let (bounds, storage) = self.read.effective_limits
+            .execution_resources(&filament_exact::Cancel::new());
         let fault = || {
             ViewFailure::Fault(InternalFault::new(
                 "FR-390",
@@ -598,31 +599,16 @@ impl AdmittedPackageRead<'_> {
         let within = fsl_semantics::check::node_keys_within(
             &source_nodes,
             &self.reader_nodes,
-            budget.bounds(),
-            budget.storage(),
+            &bounds,
+            &storage,
         )
-        .map_err(|stop| {
-            let rows =
-                crate::row_ledger::stopped("reader-evaluation-view-source-nodes")(stop.clone());
-            match limits.native_join_limits().refusal(rows, &budget) {
-                Some(denial) => ViewFailure::Exhausted(Box::new(denial)),
-                None => ViewFailure::Stopped(stop),
-            }
-        })?;
+        .map_err(ViewFailure::Stopped)?;
         if !within {
             return Err(ViewFailure::ReaderSourceMismatch(InternalFault::new(
                 "FR-390",
                 "reader-evaluation-view-retains-source-nodes",
             )));
         }
-        let exhausted = |native: filament_contract_model::ExactTypeProjectionError,
-                         budget: &filament_contract_model::NativeJoinBudget| {
-            let stop = native.stop.clone();
-            match limits.native_join_limits().refusal(native, budget) {
-                Some(denial) => ViewFailure::Exhausted(Box::new(denial)),
-                None => stop.map_or_else(fault, ViewFailure::Stopped),
-            }
-        };
         let witness = |refusal: crate::bare::IdentityWitnessRefusal| {
             ViewFailure::Unsupported(Box::new(
                 crate::reader_protocol_projection::UnsupportedView::witness(
@@ -631,17 +617,13 @@ impl AdmittedPackageRead<'_> {
                 ),
             ))
         };
-        let supplied = match self.witnesses.supply(&self.read.admitted, &mut budget) {
+        let supplied = match self.witnesses.supply(&self.read.admitted, &bounds, &storage) {
             Ok(supplied) => supplied,
             Err(WitnessSupplyFailure::Exhausted(native)) => {
-                return Err(exhausted(*native, &budget));
+                return Err(native.stop.map_or_else(fault, ViewFailure::Stopped));
             }
             Err(WitnessSupplyFailure::Rows(rows)) => {
-                let stop = rows.stop().cloned();
-                return Err(match limits.native_join_limits().refusal(rows, &budget) {
-                    Some(denial) => ViewFailure::Exhausted(Box::new(denial)),
-                    None => stop.map_or_else(fault, ViewFailure::Stopped),
-                });
+                return Err(rows.into_stop().map_or_else(|_| fault(), ViewFailure::Stopped));
             }
             Err(WitnessSupplyFailure::Fault) => return Err(fault()),
         };
@@ -649,11 +631,16 @@ impl AdmittedPackageRead<'_> {
             return Err(witness(crate::bare::IdentityWitnessRefusal::Missing));
         };
         let identities = supplied
-            .validate_and_rebind(&self.read.admitted, &mut budget)
-            .map_err(|refusal| {
+            .validate_and_rebind_bounded(&self.read.admitted, &bounds, &storage)
+            .map_err(|failure| {
+                use filament_contract_model::ExactTypeProjectionBoundedError::{Refused, Stopped};
                 use filament_contract_model::ExactTypeProjectionErrorCode as Code;
+                let refusal = match failure {
+                    Refused(refusal) => refusal,
+                    Stopped(stop) => return ViewFailure::Stopped(stop),
+                };
                 match refusal.code {
-                    Code::ExhaustedWork | Code::Stopped => exhausted(refusal, &budget),
+                    Code::ExhaustedWork | Code::Stopped => fault(),
                     Code::ForeignNode
                     | Code::MismatchedIdentityWitness
                     | Code::ConflictingIdentityWitness => {
@@ -678,7 +665,7 @@ impl AdmittedPackageRead<'_> {
             })
             .collect::<Result<Vec<_>, ViewFailure>>()?;
         let requests = self
-            .slot_requests(budget.bounds(), budget.storage())
+            .slot_requests(&bounds, &storage)
             .map_err(ViewFailure::Stopped)?;
         let slots = project_package(
             &self.read.admitted,
@@ -687,17 +674,14 @@ impl AdmittedPackageRead<'_> {
             requests,
             identities,
             &dependencies,
-            &mut budget,
+            &bounds,
+            &storage,
         )
         .map_err(|refusal| match refusal {
             PackageRefusal::Unsupported(view) => ViewFailure::Unsupported(Box::new(view)),
             PackageRefusal::Fault(fault) => ViewFailure::Fault(fault),
-            PackageRefusal::Exhausted(native) => {
-                match limits.native_join_limits().refusal(native, &budget) {
-                    Some(denial) => ViewFailure::Exhausted(Box::new(denial)),
-                    None => fault(),
-                }
-            }
+            PackageRefusal::Exhausted(native) =>
+                native.into_stop().map_or_else(|_| fault(), ViewFailure::Stopped),
         })?;
         Ok(crate::evaluation_view::AdmittedEvaluationView::reader(
             self, slots,

@@ -1368,7 +1368,14 @@ mod tests {
                 .value(),
             TerminalValue::Refuted
         ));
-        let original = std::sync::Arc::new(proof(Certification::Uncertified));
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
+        let original = fsl_replay_base::proof_result::RetainedOutput::admit(
+            proof(Certification::Uncertified),
+            exec.bounds(),
+            exec.storage().budget(),
+        )
+        .expect("the shared fixture value fits the bounded route");
         let returned = result(TerminalValue::Shared(std::sync::Arc::clone(&original)))
             .for_provider_party(ThirdParty)
             .expect_err("the original phase precedes shared retention");

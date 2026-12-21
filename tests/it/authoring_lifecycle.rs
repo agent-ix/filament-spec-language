@@ -2451,7 +2451,7 @@ fn checked_query_failures(catalog: &ProfileCatalog) {
     let denied = position_inputs(
         &owner,
         StageLimits::default()
-            .with_named("emit.output_bytes", 0)
+            .with_named("output.projected_nodes", 0)
             .unwrap(),
         &cancel,
     );

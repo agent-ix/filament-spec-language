@@ -225,7 +225,8 @@ fn admitted_package_atom_uses_its_own_projection_and_component_slots() {
     let one = environment(&unit, &reference, 1);
     let read_limits =
         fsl_package_base::V2ReadLimits::bounded(16_777_216).with_artifact_bytes(1_048_576);
-    let mut joins = read_limits.native_join_budget();
+    let root = crate::exec_fixture::Root::new();
+    let mut context = root.ctx();
     let evidence = fsl_package_read::internal::package_admission::checked_package_evidence(
         &packages,
         &std::collections::BTreeMap::new(),
@@ -237,19 +238,24 @@ fn admitted_package_atom_uses_its_own_projection_and_component_slots() {
             &evidence,
             &fsl_semantics::library::bundle::DefinitionCatalog::default(),
             read_limits,
-            &mut joins,
+            context.bounds(),
+            context.builder(),
         )
         .expect("the genuine emitted package admits");
+    let root = crate::exec_fixture::Root::new();
+    let mut context = root.ctx();
     let identities = fsl_package_read::source_read::identity_rows(
         unit.emitted_unit.emission(),
         &admitted,
-        &mut joins,
+        context.bounds(),
+        context.builder(),
     )
     .expect("the actual emission identity rows join");
     let equality = fsl_package_read::source_read::equality_witness(
         unit.emitted_unit.emission(),
         &admitted,
-        &mut joins,
+        context.bounds(),
+        context.builder(),
     )
     .expect("the actual equality witness joins");
     let bare = BarePackage::new(&admitted)
@@ -259,16 +265,16 @@ fn admitted_package_atom_uses_its_own_projection_and_component_slots() {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut joins,
+            context.bounds(),
+            context.builder(),
         )
         .expect("the actual package supplies admit");
-    let root = crate::exec_fixture::Root::new();
-    let mut context = root.ctx();
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         &packages,
         ModelNormalizationLimits::default(),
-        &mut joins,
+        context.bounds(),
+        context.builder(),
     )
     .expect("the original package model metadata admits");
     let claim = source_clause

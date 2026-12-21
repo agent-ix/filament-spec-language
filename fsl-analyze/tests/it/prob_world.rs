@@ -926,9 +926,19 @@ impl World {
         )
         .expect("the emitted bytes admit");
         let mut budget = limits.native_join_limits().budget();
-        let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget)
+        let identities = fsl_package::identity_rows(
+            &emission,
+            &admitted,
+            budget.bounds(),
+            budget.storage(),
+        )
             .expect("the identity rows join the package");
-        let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
+        let equality = fsl_package::equality_witness(
+            &emission,
+            &admitted,
+            budget.bounds(),
+            budget.storage(),
+        )
             .expect("the equality rows join the package");
         let bare = fsl_package::BarePackage::new(&admitted)
             .with_supply(

@@ -125,7 +125,7 @@ fn fixture(c_has_three_arguments: bool) -> Fixture {
     let dependencies = DependencyInput::default();
     let p_key = key(&source, "p");
     let c_key = key(&source, "c");
-    let native = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
     let acquired = acquire_checked_closure(
         CompileUnit {
             source: identity(),
@@ -137,7 +137,7 @@ fn fixture(c_has_three_arguments: bool) -> Fixture {
         &dependencies,
         StageLimits::default(),
         ReplayLimits::default(),
-        &native,
+        &fixture.exec(),
     )
     .expect("checked closure is acquired");
     let handle = acquired.handle().clone();

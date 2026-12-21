@@ -429,6 +429,7 @@ fn a_rows_deleted_type_is_rooted() {
 #[trace("FR-496-AC-1", "FR-496-AC-2", "FR-496-AC-5", "TC-1286")]
 #[test]
 fn ledger_operation_effects_read_back_with_selected_type_projection() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let mut document = ledger_fixture::document();
     document["types"].as_array_mut().unwrap().retain(|ty| {
         ["Money", "TaxedMoney", "Ledger"]
@@ -504,7 +505,8 @@ fn ledger_operation_effects_read_back_with_selected_type_projection() {
         .selected_rows()
         .exact_identities(
             &admitted,
-            &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+            &bounds,
+            &storage,
         )
         .expect("selected declarations join the admitted model");
     let projected = admitted

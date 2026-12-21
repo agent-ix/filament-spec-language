@@ -14,36 +14,38 @@ mod tests {
     fn loop_proof_values_preserve_the_semantic_incomplete_snapshot() {
         use fsl_foundation::semantic_incomplete::IncompleteFields;
 
-        fn project_owned(
-            mut snapshot: crate::semantic_incomplete::SemanticIncomplete,
-        ) -> crate::semantic_incomplete::SemanticIncomplete {
+        fn assert_projects_empty(snapshot: &crate::semantic_incomplete::SemanticIncomplete) {
             assert!(matches!(snapshot.fields, IncompleteFields::Unprojected));
-            assert!(snapshot.source.is_some(), "the original cause is retained");
-            snapshot
-                .project_fields(
-                    &crate::test_support::context().0,
-                    &crate::test_support::context().1,
-                    &mut |_| Ok::<(), std::convert::Infallible>(()),
-                )
-                .expect("the owner funds the cause's projection");
-            assert!(matches!(snapshot.fields, IncompleteFields::Projected(None)));
+            let source = snapshot.source.as_deref().expect("the original cause is retained");
+            let (bounds, storage) = crate::test_support::context();
+            let fields = filament_semantic_value::catalog::projection::incomplete_fields(
+                source,
+                &bounds,
+                &storage,
+                &mut |_| Ok::<(), std::convert::Infallible>(()),
+            )
+            .expect("the owner funds the cause's projection")
+            .expect("the family supports field projection");
+            assert!(fields.is_none());
             assert!(snapshot.source_value_path().is_none());
-            snapshot
         }
 
         let cause = filament_semantic_value::incomplete::UnavailableObservation::new(7);
-        let result = loop_value_outcome(FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(
-            Box::new(cause),
-        )));
+        let result = crate::simulation::test_route::with_ctx(|ctx| {
+            loop_value_outcome(
+                FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(cause))),
+                ctx,
+            )
+        })
+        .expect("the original family outcome is retained under the route storage owner");
         let Err(ProtocolLoopProofFailure::FamilyIncomplete(actual)) = result else {
             panic!("the shared source/package conversion preserves the family incomplete")
         };
-        let actual = std::sync::Arc::into_inner(actual).expect("the failure owns its snapshot");
         assert_eq!(actual.code, "unavailable_observation");
         assert_eq!(actual.cause, "missing-required-valuation");
         assert_eq!(actual.occurrence_index, Some(7));
         assert!(actual.value_path.is_none());
-        let actual = project_owned(actual);
+        assert_projects_empty(&actual);
 
         let value = value_outcome(filament_eval::Evaluation {
             outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(
@@ -62,8 +64,7 @@ mod tests {
         assert_eq!(value.code, actual.code);
         assert_eq!(value.cause, actual.cause);
         assert_eq!(value.occurrence_index, actual.occurrence_index);
-        let value = project_owned(*value);
-        assert_eq!(value.fields, actual.fields);
+        assert_projects_empty(&value);
     }
 
     /// The same root fault is reported within budget and never constructed

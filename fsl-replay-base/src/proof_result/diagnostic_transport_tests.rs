@@ -266,14 +266,20 @@ fn zero_grant_inline_stream() -> crate::RecordedDiagnosticStream {
 }
 
 #[cfg(test)]
-fn recording_reference_budget(storage: u64) -> fsl_eval::simulation::model::ReferenceBudget {
-    use std::sync::{Arc, Mutex};
+fn recording_reference_budget(
+    storage: u64,
+    cancel: &filament_exact::Cancel,
+) -> fsl_eval::simulation::model::ReferenceBudget {
+    use std::sync::Arc;
 
+    use filament_exact::{Bounds, StorageBudget, StorageClass};
+    use fsl_eval::simulation::model::ReferenceExecution;
+
+    let limits = *crate::test_support::fixture_bounds().limits();
+    let bounds = Bounds::new(limits, cancel.clone());
+    let storage = StorageBudget::new(StorageClass::Builder, storage);
     (
-        Arc::new(Mutex::new(filament_contract_model::NativeJoinBudget::new(
-            u64::MAX,
-            storage,
-        ))),
+        Arc::new(ReferenceExecution::new(&bounds, &storage)),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     )
 }
@@ -286,7 +292,7 @@ fn zero_grant_inline_recording_observation_refuses_without_diagnostic_reservatio
         source: filament_contract_model::NativeJoinLocusSource::Package,
         form: "recording_result_observation",
     };
-    let original = recording_reference_budget(u64::MAX);
+    let original = recording_reference_budget(u64::MAX, &cancel);
     let prepared = RecordingObservationStorage::prepare(&original, &cancel, None, locus)
         .expect("the original read owner funds terminal observation metadata");
     let mut terminal = TerminalRecord::from_value(
@@ -321,7 +327,7 @@ fn diagnostic_budget_reservation_funds_one_shared_recording_observation() {
         source: filament_contract_model::NativeJoinLocusSource::Package,
         form: "recording_result_observation",
     };
-    let reference_budget = recording_reference_budget(u64::MAX);
+    let reference_budget = recording_reference_budget(u64::MAX, &cancel);
     let prepared = RecordingObservationStorage::prepare(&reference_budget, &cancel, None, locus)
         .expect("the original read owner funds terminal observation metadata");
 
@@ -385,27 +391,26 @@ fn native_stage_limit_pairs_preserve_output_input_and_logical_storage() {
     use serde_json::json;
 
     let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 10,
-        output_bytes: 5,
+        projected_nodes: 5,
     });
-    owner.admit_output_bytes(4).unwrap();
-    let output = owner.admit_output_bytes(2).unwrap_err();
+    owner.admit_projected_nodes(4).unwrap();
+    let output = owner.admit_projected_nodes(2).unwrap_err();
     assert!(matches!(
         output,
-        OutputAdmissionFailure::OutputBytes {
+        OutputAdmissionFailure::ProjectedNodes {
             limit: 5,
             consumed: 4,
             requested: 2
         }
     ));
-    assert_eq!(owner.output_bytes(), 4);
+    assert_eq!(owner.projected_nodes(), 4);
     let (code, cause) = crate::shared_wire::diagnostic::output_admission_catalog(&output);
     assert_eq!(code.as_str(), "stage_limit_exceeded");
-    assert_eq!(cause, "output-bytes-exceeded");
+    assert_eq!(cause, "node-count-exceeded");
     assert_eq!(code.category().exit_code(), 22);
     assert_eq!(
         output.to_string(),
-        "emit.output_bytes limit 5 reached (6). Raise it with --limit emit.output_bytes=<n>."
+        "output.projected_nodes limit 5 reached (6). Raise it with --limit output.projected_nodes=<n>."
     );
     let input = LimitExceeded::new(Setting::IdentityInputBytes, 5, 6);
     let storage = LimitExceeded::new(Setting::I2NativeJoinStorage, 5, 6);
@@ -413,8 +418,8 @@ fn native_stage_limit_pairs_preserve_output_input_and_logical_storage() {
         (
             output.catalog_code(),
             output.catalog_fields(),
-            "output-bytes-exceeded",
-            "emit.output_bytes",
+            "node-count-exceeded",
+            "output.projected_nodes",
         ),
         (
             input.catalog_code(),

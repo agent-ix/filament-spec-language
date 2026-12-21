@@ -299,12 +299,13 @@ pub use fsl_package_base::{DependencyJoinRefusal, NativeJoinCause, NativeJoinFai
 pub use fsl_package_read::dependency_artifact::{AdmittedDependencyPackage, DependencyArtifact};
 #[cfg(feature = "std")]
 pub use fsl_package_read::internal::package_admission::{
-    admit_checked_package_with_catalog, admit_checked_package_with_evidence,
-    admit_checked_package_with_evidence_bounded,
-    checked_package_evidence, incomplete_limit, read_checked_package_with_extensions,
-    read_checked_package_with_extensions_bounded, PackageAdmissionReaderFailure,
+    admit_checked_package_with_catalog, admit_checked_package_with_evidence_bounded,
+    checked_package_evidence, incomplete_limit, read_checked_package_with_extensions_bounded,
+    PackageAdmissionReaderFailure,
     PackageAdmissionRefusal,
 };
+#[cfg(all(feature = "std", feature = "test-support"))]
+pub use fsl_package_read::internal::package_admission::admit_checked_package_with_evidence;
 #[cfg(all(feature = "std", feature = "test-support"))]
 pub use fsl_package_read::internal::test_support::package_admission::{
     admit_checked_package, admit_checked_package_with_budget,

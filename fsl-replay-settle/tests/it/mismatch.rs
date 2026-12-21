@@ -21,9 +21,7 @@ fn component_refutation_requires_native_temporal_custody_on_both_routes() {
         settle_package_component_refutation, settle_source_component_refutation,
         ComponentRefutationRefusal,
     };
-    use fsl_replay_settle::settle::mismatch::{
-        settle_source_declared_mismatch, PackageMismatchRefusal,
-    };
+    use fsl_replay_settle::settle::mismatch::settle_source_declared_mismatch;
     use fsl_replay_settle::settle::premise::PremiseDecision;
 
     let fixture = AdmittedCompositionFixture::new(CompositionCase::Acyclic);
@@ -96,7 +94,6 @@ fn component_refutation_requires_native_temporal_custody_on_both_routes() {
                 0,
                 decision,
                 &binding,
-                &mut budget,
                 bounds,
                 storage,
             ),
@@ -127,7 +124,6 @@ fn component_refutation_requires_native_temporal_custody_on_both_routes() {
             0,
             decision,
             &binding,
-            &mut budget,
             bounds,
             storage,
         );
@@ -163,7 +159,6 @@ fn component_refutation_requires_native_temporal_custody_on_both_routes() {
             0,
             PremiseDecision::observed(&copy),
             &binding,
-            &mut budget,
             bounds,
             storage,
         ),
@@ -193,7 +188,6 @@ fn component_refutation_requires_native_temporal_custody_on_both_routes() {
             0,
             PremiseDecision::native(&closure),
             &binding,
-            &mut budget,
             bounds,
             storage,
         ),
@@ -205,7 +199,9 @@ fn component_refutation_requires_native_temporal_custody_on_both_routes() {
             ))
         ));
     }
-    budget.bounds().cancel().cancel(CancelCause::Deadline);
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Deadline);
+    let deadline_bounds = Bounds::new(*bounds.limits(), cancel);
     let retained = storage.live();
     for _ in 0..2 {
         let refused = settle_package_component_refutation(
@@ -216,17 +212,14 @@ fn component_refutation_requires_native_temporal_custody_on_both_routes() {
             0,
             PremiseDecision::observed(&observed),
             &binding,
-            &mut budget,
-            bounds,
+            &deadline_bounds,
             storage,
         );
         assert!(matches!(
             refused,
-            Err(ComponentRefutationRefusal::Package(
-                PackageMismatchRefusal::Stopped(Stop::Cancelled {
-                    cause: CancelCause::Deadline
-                })
-            ))
+            Err(ComponentRefutationRefusal::Stopped(Stop::Cancelled {
+                cause: CancelCause::Deadline
+            }))
         ));
         assert_eq!(storage.live(), retained);
     }

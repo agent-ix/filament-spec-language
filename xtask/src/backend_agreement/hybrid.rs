@@ -42,7 +42,9 @@ fn replay_stopped(stop: &StopRecord) -> Recheck {
 fn from_refusal(refusal: &HybridReplayRefusal) -> Recheck {
     match refusal {
         HybridReplayRefusal::Trace(_) => refused("invalid_runtime_input", "invalid-value"),
-        HybridReplayRefusal::CertificateRetention { failure, .. } => recheck_kernel_stop(failure.clone()),
+        HybridReplayRefusal::CertificateRetention { failure, .. } => {
+            recheck_kernel_stop(failure.clone())
+        }
         HybridReplayRefusal::Stopped { stop } => replay_stopped(stop),
         other => Recheck::Fault {
             detail: format!("{other:?}"),
@@ -135,7 +137,10 @@ pub(super) fn recheck_hybrid(item: &Item<'_>, record: &CandidateRecord) -> Reche
         claim,
         counterexample,
         certificate.as_ref(),
-        HybridBounds { replay: &replay, check: &check },
+        HybridBounds {
+            replay: &replay,
+            check: &check,
+        },
     ) {
         Ok(settled) => match settled.value() {
             TerminalValue::Refuted => {
@@ -161,7 +166,7 @@ pub(super) fn recheck_hybrid(item: &Item<'_>, record: &CandidateRecord) -> Reche
 
 #[cfg(test)]
 mod tests {
-    use filament_exact::Cancel;
+    use filament_exact::{Bounds, Cancel};
     use fsl_analyze::analyze::document::{
         resolve_items, ItemSelection, ResolvedItem, SubjectSelection,
     };
@@ -174,9 +179,17 @@ mod tests {
     use serde_json::{json, Map, Value};
     use std::path::Path;
 
-    use super::super::driver::Driver;
+    use super::super::driver::{agreement_context, Driver};
     use super::super::{CandidateRecord, Item, Negotiated, Provider, Recheck, Settlement};
     use super::recheck_hybrid;
+
+    fn compare(candidates: &mut [CandidateRecord]) -> Settlement {
+        let limits = fsl_replay::CallerLimits::default();
+        let bounds = filament_exact::Bounds::new(limits.value, Cancel::new());
+        let mut context = super::super::driver::agreement_context(&bounds, &limits);
+        super::super::compare(candidates, context.bounds(), context.builder())
+            .expect("test comparison stays within default bounds")
+    }
 
     const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
          profile p = \"filament.temporal.infinite-trace/v1\";\n";
@@ -284,12 +297,8 @@ mod tests {
         limits: fsl_replay::CallerLimits,
         test: impl FnOnce(&Item<'_>),
     ) {
-        let cancel = Cancel::new();
-        let bounds = Bounds::new(limits.value, cancel.clone());
-        let mut exec = fsl_replay_spine::route::route_ctx(
-            &bounds,
-            fsl_eval::StorageLimits::default(),
-        );
+        let bounds = Bounds::new(limits.value, Cancel::new());
+        let mut context = agreement_context(&bounds, &limits);
         let text = format!("{HEADER}{source}");
         let identity = SourceIdentity::new("agent-ix", "hybrid.native");
         let parsed = spine::parse(
@@ -299,14 +308,20 @@ mod tests {
                 bytes: text.as_bytes(),
             },
             limits.spine.source,
-            &cancel,
+            bounds.cancel(),
         )
         .unwrap()
         .into_value();
         let packages = ModelPackageInput::default();
-        let models = spine::select(&parsed, &packages, limits.spine.model, &bounds, exec.builder())
-            .unwrap()
-            .into_value();
+        let models = spine::select(
+            &parsed,
+            &packages,
+            limits.spine.model,
+            &bounds,
+            context.builder(),
+        )
+        .unwrap()
+        .into_value();
         let checked = spine::check(
             &parsed,
             fsl_replay::spine::UnitCheckOptions::new(
@@ -315,7 +330,7 @@ mod tests {
                 &DependencyInput::default(),
                 limits.spine,
                 &bounds,
-                exec.builder(),
+                context.builder(),
             ),
         )
         .unwrap()
@@ -337,7 +352,7 @@ mod tests {
             &[checked.source().reference().clone()],
             &binding,
             &AnalyzeLimits::published(DeadlineSupply::Unbounded),
-            &mut exec,
+            &mut context,
         );
         assert_eq!(resolved.len(), 1, "the request names one hybrid claim");
         let Some(ResolvedItem::Claim(resolved)) = resolved.pop() else {
@@ -386,13 +401,6 @@ mod tests {
         candidate
     }
 
-    fn compare(item: &Item<'_>, candidates: &mut [CandidateRecord]) -> Settlement {
-        let bounds = Bounds::new(item.limits.value, Cancel::new());
-        let storage = StorageBudget::new(StorageClass::Builder, item.limits.engines.storage[3]);
-        super::super::compare(candidates, &bounds, &storage)
-            .expect("bounded hybrid fixture comparison completes")
-    }
-
     #[test]
     #[trace("TC-1193", "FR-448-AC-1", "FR-448-AC-4")]
     fn a_hybrid_item_refuted_by_two_backends_is_reproduced_and_agrees() {
@@ -410,7 +418,7 @@ mod tests {
                         Some(Recheck::ReproducedWithEvaluatedWitness)
                     );
                 }
-                assert_eq!(compare(item, &mut backends), Settlement::Agree);
+                assert_eq!(compare(&mut backends), Settlement::Agree);
             },
         );
     }
@@ -428,7 +436,7 @@ mod tests {
                 assert_eq!(honest.replay, Some(Recheck::ReproducedWithEvaluatedWitness));
                 assert_eq!(forged.replay, Some(Recheck::Inconclusive));
                 let mut pair = [honest, forged];
-                assert_eq!(compare(item, &mut pair), Settlement::Conflict);
+                assert_eq!(compare(&mut pair), Settlement::Conflict);
             },
         );
     }
@@ -446,7 +454,7 @@ mod tests {
                     Some(Recheck::ReproducedWithValidatedWitness)
                 );
             }
-            assert_eq!(compare(item, &mut backends), Settlement::Agree);
+            assert_eq!(compare(&mut backends), Settlement::Agree);
         });
     }
 
@@ -462,7 +470,7 @@ mod tests {
             assert_eq!(stripped.replay, Some(Recheck::Inconclusive));
             assert_eq!(cut.replay, Some(Recheck::Inconclusive));
             let mut pair = [honest, stripped];
-            assert_eq!(compare(item, &mut pair), Settlement::Conflict);
+            assert_eq!(compare(&mut pair), Settlement::Conflict);
         });
     }
 
@@ -482,10 +490,7 @@ mod tests {
                     candidate.replay
                 );
             }
-            assert_eq!(
-                compare(item, &mut backends),
-                Settlement::NotCompared
-            );
+            assert_eq!(compare(&mut backends), Settlement::NotCompared);
         });
     }
 }

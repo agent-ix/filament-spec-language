@@ -474,7 +474,9 @@ fn native_acyclicity_probe_uses_native_counts_and_working_storage_without_transp
             ModelSystem::new(request, ctx)
         })
         .unwrap();
-        fsl_analyze::analyze::acyclic_model_graph(&system, &exact, cancel)
+        super::bounded::with_item_exec(cancel, exact.max_state_edge_visits, |exec| {
+            fsl_analyze::analyze::acyclic_model_graph(&system, &exact, cancel, exec)
+        })
     };
     let source = claim(
         &model(false),

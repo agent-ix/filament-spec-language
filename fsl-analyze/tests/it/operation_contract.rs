@@ -125,7 +125,7 @@ fn assert_proved(record: &AnalyzeRecord) {
 fn assert_same_terminal_record(
     actual: &fsl_replay::TerminalRecord,
     expected: &fsl_replay::TerminalRecord,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    _output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) {
     assert_eq!(actual.request_index(), expected.request_index());
     assert_eq!(actual.backend(), expected.backend());
@@ -172,8 +172,9 @@ fn assert_same_terminal_record(
     let actual_warnings: Vec<_> = actual.warnings().collect();
     let expected_warnings: Vec<_> = expected.warnings().collect();
     assert_eq!(actual_warnings.len(), expected_warnings.len());
+    let comparison_root = crate::route::TestRoot::new();
     for (actual, expected) in actual_warnings.iter().zip(&expected_warnings) {
-        assert!(actual.equal_using(expected, output_owner).unwrap());
+        assert!(actual.equal_using(expected, comparison_root.bounds()).unwrap());
     }
     match (actual.value(), expected.value()) {
         (
@@ -955,18 +956,11 @@ fn an_unbound_frame_item_is_unsupported_with_no_contract_level_reading() {
         claim,
         abstract_initial: Vec::new(),
     };
-    let mut output = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
-        },
-    );
     let native = fsl_engine_arms::contract_check::check_contract_record(
         &request,
         None,
         NonZeroU64::new(10).unwrap(),
         &mut crate::route::TestRoot::new().exec(),
-        &mut output,
     )
     .expect("the existing unsupported form wins before preparing a model subject");
     assert!(
@@ -974,8 +968,6 @@ fn an_unbound_frame_item_is_unsupported_with_no_contract_level_reading() {
         form, reason,
     )) if form.as_str() == "frame" && reason.as_str() == "no-contract-level-reading")
     );
-    assert_eq!(output.work_units(), 0);
-    assert_eq!(output.output_bytes(), 0);
 }
 
 /// The target of `name` over `world`'s system, and the counterexample the
