@@ -62,9 +62,17 @@ fn produce_under(
 ) {
     let document = config_version_domain_document_with_operations(Vec::new());
     let fixture = fsl_replay_base::test_support::FixtureContext::new();
-    let packages =
-        fsl_model_intake::package_input([document.as_slice()], fixture.bounds(), fixture.storage())
-            .unwrap();
+    let packages = match fsl_model_intake::package_input(
+        [document.as_slice()],
+        fixture.bounds(),
+        fixture.storage(),
+    ) {
+        Ok(packages) => packages,
+        Err(fsl_model_intake::ReadFailure::Refused(refusal)) => {
+            panic!("the one-source domain package is admitted: {refusal:?}")
+        }
+        Err(fsl_model_intake::ReadFailure::Stopped(stop)) => std::panic::panic_any(stop),
+    };
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -74,26 +82,30 @@ fn produce_under(
     );
     let cancel = Cancel::new();
     let identity = fsl_foundation::SourceIdentity::new("test", "tc-1026");
-    let parsed = parse(
-        &ParseRequest {
-            source: &identity,
-            path: "unit.native",
-            bytes: text.as_bytes(),
-        },
-        limits.source,
-        &cancel,
+    let parsed = super::expect_front_end(
+        parse(
+            &ParseRequest {
+                source: &identity,
+                path: "unit.native",
+                bytes: text.as_bytes(),
+            },
+            limits.source,
+            &cancel,
+        ),
+        "S1 and S2 read the unit",
     )
-    .expect("S1 and S2 read the unit")
     .into_value();
     let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
-    let models = select(
-        &parsed,
-        &packages,
-        limits.model,
-        fixture.bounds(),
-        fixture.storage(),
+    let models = super::expect_front_end(
+        select(
+            &parsed,
+            &packages,
+            limits.model,
+            fixture.bounds(),
+            fixture.storage(),
+        ),
+        "I1 admits the model",
     )
-    .expect("I1 admits the model")
     .into_value();
     let checked = check(
         &parsed,

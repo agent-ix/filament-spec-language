@@ -348,9 +348,7 @@ fn general_persistent_masks_keep_spent_storage_and_first_work_or_deadline<
                     }
                     (1, Err(error)) => assert!(interrupted(&error, StopCause::Cancelled)),
                     (2, Err(error)) => assert!(interrupted(&error, StopCause::Deadline)),
-                    (_, result) => {
-                        panic!("the native mask owner retains the first stop: {result:?}")
-                    }
+                    (_, result) => std::panic::panic_any(result),
                 }
                 drop(admission);
                 assert_eq!(view.storage().live(), paid);

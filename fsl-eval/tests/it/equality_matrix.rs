@@ -4078,7 +4078,9 @@ mod table_properties {
         let big = |n: i128| Integer::from(i64::try_from(n).expect("small reference values"));
         match ty {
             Ty::Integer | Ty::Int(..) => (q.d == 1).then(|| Value::Integer(big(q.n))),
-            Ty::Rat(..) => Some(Value::Rational(kernel::rational(big(q.n), big(q.d)).ok()?)),
+            Ty::Rat(..) => Some(Value::Rational(
+                kernel::rational(big(q.n), big(q.d)).expect("small reference rational admits"),
+            )),
             Ty::Dec(_, _, smin, _) => {
                 let (c, s) = decimal_form(q, *smin)?;
                 Some(Value::Decimal(kernel::decimal(big(c), s)))
@@ -4090,7 +4092,8 @@ mod table_properties {
                     _ => units.s.clone(),
                 };
                 Some(Value::Quantity(Quantity::new(
-                    kernel::rational(big(q.n), big(q.d)).ok()?,
+                    kernel::rational(big(q.n), big(q.d))
+                        .expect("small reference quantity magnitude admits"),
                     id,
                 )))
             }

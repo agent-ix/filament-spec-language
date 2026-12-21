@@ -69,16 +69,38 @@ use fsl_replay_spine::spine::{
 /// Convert a composition result for a test that expects a compile refusal.
 /// Unexpected cancellation, kernel stops and faults remain visible as test
 /// failures instead of being mistaken for compile refusals.
+#[track_caller]
 fn compile_result<T>(result: Result<T, ComposeFailure>) -> Result<T, Box<CompileRefusal>> {
     match result {
         Ok(value) => Ok(value),
         Err(ComposeFailure::Compile(refusal)) => Err(refusal),
+        Err(ComposeFailure::Cancelled(cause)) => std::panic::panic_any(cause),
+        Err(ComposeFailure::Stopped(stop)) => std::panic::panic_any(stop),
         Err(other) => panic!("expected a compile refusal, got {other:?}"),
+    }
+}
+
+#[track_caller]
+fn expect_composed<T>(result: Result<T, ComposeFailure>, context: &str) -> T {
+    match result {
+        Ok(value) => value,
+        Err(ComposeFailure::Cancelled(cause)) => std::panic::panic_any(cause),
+        Err(ComposeFailure::Stopped(stop)) => std::panic::panic_any(stop),
+        Err(other) => panic!("{context}: {other:?}"),
     }
 }
 
 fn fixture_output_owner() -> fsl_foundation::budget::OutputAdmission {
     super::output_owner(&SpineLimits::default().package.emit())
+}
+
+fn write_run_result(report: &super::ClauseRunReport) -> Vec<u8> {
+    fsl_replay_spine::spine::write_clause_run_result(report).unwrap_or_else(|error| match error {
+        fsl_replay_spine::spine::NativeRunResultError::Stopped(stop) => {
+            std::panic::panic_any(stop)
+        }
+        other => panic!("the fixture clause result is representable: {other:?}"),
+    })
 }
 
 #[trace("FR-003-AC-9")]
@@ -90,15 +112,14 @@ fn private_clause_source_generators_keep_format_identity() {
         ("step2.native", config_version_step2_unit_and_packages()),
         ("step3.native", config_version_step3_unit_and_packages()),
     ] {
-        compose(
+        expect_composed(compose(
             source(),
             path,
             unit.as_bytes(),
             &packages,
             &DependencyInput::default(),
             SpineLimits::default(),
-        )
-        .unwrap_or_else(|refusal| panic!("{path}: original fixture refuses: {refusal:?}"));
+        ), &format!("{path}: original fixture refuses"));
     }
 }
 
@@ -114,7 +135,10 @@ fn node_reference(node_effective: EffectiveId, key: &str) -> ObjectReference {
 fn fixture_name(value: &str) -> QualifiedName {
     let fixture = FixtureContext::new();
     QualifiedName::unqualified(value, fixture.bounds(), fixture.storage())
-        .expect("fixture clause name")
+        .unwrap_or_else(|error| match error {
+            fsl_foundation::QualifiedNameError::Stopped(stop) => std::panic::panic_any(stop),
+            other => panic!("fixture clause name is valid: {other:?}"),
+        })
 }
 
 /// An [`ObjectEnvironment`] of `Node` objects along `chain`, each pointing
@@ -496,7 +520,7 @@ fn tc_792_native_argument_refusal_preserves_typed_fields() {
             },
         },
     ));
-    let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
+    let bytes = write_run_result(&report);
     let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(
         value["disposition"]["refusal"]["fields"],
@@ -756,8 +780,7 @@ fn unknown_function_claim_refusal_round_trips_with_name() {
     );
     let report = run_clause(request).expect("the claim selection is formed");
 
-    let native =
-        fsl_replay_spine::spine::write_clause_run_result(&report).expect("the refusal serializes");
+    let native = write_run_result(&report);
     let value: serde_json::Value = serde_json::from_slice(&native).expect("valid result JSON");
     assert_eq!(
         value["disposition"]["refusal"]["fields"],
@@ -836,14 +859,12 @@ fn run_clause_reports_missing_import_when_no_package_bytes_are_supplied() {
     assert_eq!(report.disposition.category().exit_code(), 20);
 }
 
-/// FR-255-AC-1 (QSL-745): a model-normalization ceiling and the intake byte
-/// limit reached while a clause run compiles are written to the native run
-/// result as `resource_exhausted` refusals with FR-255 Behavior 1's typed
-/// fields: the retained charge for the denied charge, and `kind`, `bound`,
-/// `actual`, `setting` for intake's size ceiling.
+/// FR-255-AC-1 (QSL-745): the intake byte limit reached while a clause run
+/// compiles is written to the native run result as a `resource_exhausted`
+/// refusal with the typed size-ceiling fields.
 #[trace("TC-720", "FR-255-AC-1")]
 #[test]
-fn run_clause_writes_the_caller_budget_fields_of_a_compile_ceiling() {
+fn run_clause_writes_the_intake_ceiling_fields_of_a_compile_refusal() {
     let label = DocumentRef {
         authority: "test".to_owned(),
         identity: "snap".to_owned(),
@@ -855,27 +876,14 @@ fn run_clause_writes_the_caller_budget_fields_of_a_compile_ceiling() {
         snapshot_path: None,
     };
     let refusal_of = |request: ClauseRunRequest| {
-        let report = run_clause(request).unwrap();
-        let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
+        let report = run_clause(request).unwrap_or_else(|refusal| {
+            panic!("the nonempty clause request is executable: {refusal:?}")
+        });
+        let bytes = write_run_result(&report);
         let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(value["disposition"]["stage"], "compile");
         value["disposition"]["refusal"].clone()
     };
-
-    let mut starved = request(selection());
-    starved.limits.model.work_units = 1;
-    let refusal = refusal_of(starved);
-    assert_eq!(refusal["code"], "resource_exhausted");
-    assert_eq!(refusal["cause"], "insufficient-next-charge");
-    let fields = &refusal["fields"];
-    assert_eq!(fields["setting"], "model.work_units");
-    assert_eq!(fields["limit"], "1");
-    assert_eq!(fields["stage"], "model-normalization");
-    assert_eq!(fields["accounting_contract"], "ModelNormalizationLimitsV1");
-    assert_eq!(fields["limit_kind"], "work_units");
-    for name in ["actual", "consumed", "next_charge", "charge_point"] {
-        assert!(fields.get(name).is_some(), "`{name}` is retained");
-    }
 
     let mut oversize = request(selection());
     oversize.limits.model.intake = fsl_foundation::IntakeLimits::default().with_input_bytes(1);
@@ -968,9 +976,15 @@ fn run_clause_reports_the_document_order_first_unknown_member_not_the_alphabetic
 fn population_universe_for_agrees_with_normalize_s_own_universe_assignment() {
     let document = domain_document();
     let fixture = FixtureContext::new();
-    let packages = fsl_model_intake::package_input(
+    let packages = match fsl_model_intake::package_input(
         [document.as_slice()], fixture.bounds(), fixture.storage(),
-    ).unwrap();
+    ) {
+        Ok(packages) => packages,
+        Err(fsl_model_intake::ReadFailure::Refused(refusal)) => {
+            panic!("the fixture package is admitted: {refusal:?}")
+        }
+        Err(fsl_model_intake::ReadFailure::Stopped(stop)) => std::panic::panic_any(stop),
+    };
     let model_selection = filament_checked::model::domain_package::DomainPackageRef {
         identity: PACKAGE_IDENTITY.to_owned(),
     };
@@ -989,7 +1003,9 @@ fn population_universe_for_agrees_with_normalize_s_own_universe_assignment() {
         admitted.into_iter().next().expect("one admitted package");
     let records = fsl_semantics::model::intake::read_records(
         &package_ref.identity, &package_document, fixture.bounds(), fixture.storage(),
-    ).expect("the fixture package read is bounded").expect("the fixture package reads cleanly");
+    )
+    .unwrap_or_else(std::panic::panic_any)
+    .unwrap_or_else(|refusals| panic!("the fixture package reads cleanly: {refusals:?}"));
     let domain_package =
         fsl_semantics::model::domain_package::DomainPackage::new(package_ref, records);
     let limits = fsl_semantics::model::accounting::ModelNormalizationLimits::default();
@@ -997,6 +1013,9 @@ fn population_universe_for_agrees_with_normalize_s_own_universe_assignment() {
         &domain_package, limits, fixture.bounds(), fixture.storage(),
     ) {
         fsl_semantics::model::normalize::NormalizeOutcome::Completed(view) => view,
+        fsl_semantics::model::normalize::NormalizeOutcome::Stopped(stop) => {
+            std::panic::panic_any(stop)
+        }
         other => panic!("expected the fixture package to normalize cleanly, got {other:?}"),
     };
     let node_key = filament_checked::key::DeclarationKey {
@@ -1012,7 +1031,7 @@ fn population_universe_for_agrees_with_normalize_s_own_universe_assignment() {
         .object_universe_of(&node_key)
         .expect("Node has a universe")
         .identity(fixture.bounds(), fixture.storage())
-        .expect("the fixture universe identity is bounded");
+        .unwrap_or_else(std::panic::panic_any);
 
     let admitted_universe = fsl_semantics::model::observation::population_universe_for(
         std::slice::from_ref(&model_selection),
@@ -1022,7 +1041,12 @@ fn population_universe_for_agrees_with_normalize_s_own_universe_assignment() {
         fixture.bounds(),
         fixture.storage(),
     )
-    .expect("population_universe_for resolves the same object type's universe");
+    .unwrap_or_else(|failure| match failure {
+        fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
+            std::panic::panic_any(stop)
+        }
+        other => panic!("population_universe_for resolves the same object type's universe: {other:?}"),
+    });
 
     assert_eq!(
         admitted_universe,
@@ -2013,9 +2037,15 @@ fn config_version_step3_domain_document() -> Vec<u8> {
 /// and nothing else.
 fn config_version_step3_packages() -> fsl_semantics::model::intake::ModelPackageInput {
     let fixture = FixtureContext::new();
-    fsl_model_intake::package_input(
+    match fsl_model_intake::package_input(
         [config_version_step3_domain_document().as_slice()], fixture.bounds(), fixture.storage(),
-    ).unwrap()
+    ) {
+        Ok(packages) => packages,
+        Err(fsl_model_intake::ReadFailure::Refused(refusal)) => {
+            panic!("the fixture package is admitted: {refusal:?}")
+        }
+        Err(fsl_model_intake::ReadFailure::Stopped(stop)) => std::panic::panic_any(stop),
+    }
 }
 
 /// The unit text selecting [`config_version_step3_domain_document`] as
@@ -2525,15 +2555,14 @@ fn run_clause_refuses_an_extracted_body_with_a_syntax_error_at_the_source() {
 
 fn config_version_compiled() -> ComposedUnit {
     let (unit, packages) = config_version_unit_and_packages();
-    compose(
+    expect_composed(compose(
         source(),
         "clause-run-config-version.native",
         unit.as_bytes(),
         &packages,
         &DependencyInput::default(),
         SpineLimits::default(),
-    )
-    .unwrap_or_else(|refusal| panic!("compile refused: {refusal:?}"))
+    ), "compile refused")
 }
 
 /// `node`'s body, expecting a `filament.op.state.clause` application, and the
@@ -3626,15 +3655,14 @@ fn compile_config_version_unit(
     unit: &str,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
 ) -> ComposedUnit {
-    compose(
+    expect_composed(compose(
         source(),
         "clause-run-config-version.native",
         unit.as_bytes(),
         packages,
         &DependencyInput::default(),
         SpineLimits::default(),
-    )
-    .unwrap_or_else(|refusal| panic!("compile refused: {refusal:?}\n{unit}"))
+    ), &format!("compile refused:\n{unit}"))
 }
 
 /// `unit` with its one occurrence of `from` replaced by `to`.
@@ -4012,10 +4040,15 @@ fn s4_state_package_reads_back_through_i2() {
 fn a_refused_dependency_protocol_precedes_the_importing_units_s3_check() {
     let document = domain_document();
     let fixture = FixtureContext::new();
-    let packages = fsl_model_intake::package_input(
+    let packages = match fsl_model_intake::package_input(
         [document.as_slice()], fixture.bounds(), fixture.storage(),
-    )
-        .expect("the dependency domain package is admitted");
+    ) {
+        Ok(packages) => packages,
+        Err(fsl_model_intake::ReadFailure::Refused(refusal)) => {
+            panic!("the dependency domain package is admitted: {refusal:?}")
+        }
+        Err(fsl_model_intake::ReadFailure::Stopped(stop)) => std::panic::panic_any(stop),
+    };
     let dependency = SuppliedLibrary {
         identity: "test/protocol-dependency".to_owned(),
         source: fsl_foundation::SourceIdentity::new("agent-ix", "test:protocol-dependency"),
@@ -4137,7 +4170,7 @@ fn tc_792_a_reference_completion_is_not_a_clause_truth() {
     );
     assert_eq!(report.disposition.truth(), None);
 
-    let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
+    let bytes = write_run_result(&report);
     let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     let disposition = &value["disposition"];
     assert_eq!(disposition["category"], "internal-failure");

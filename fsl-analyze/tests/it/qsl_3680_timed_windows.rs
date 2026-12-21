@@ -195,7 +195,7 @@ fn settle(world: &timed_world::World) -> (AnalyzeRecord, fsl_foundation::budget:
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
-    .unwrap_or_else(std::panic::panic_any)
+    .unwrap_or_else(|error| std::panic::panic_any(error))
     .remove(0);
     (record, output_admission)
 }
@@ -222,7 +222,7 @@ fn subsystem_value(record: &AnalyzeRecord) -> Option<Rational> {
         fixture_storage(),
     )
     .map(Some)
-    .unwrap_or_else(std::panic::panic_any)
+    .unwrap_or_else(|error| std::panic::panic_any(error))
 }
 
 fn settled_record(
@@ -236,7 +236,7 @@ fn settled_record(
     let wire = fsl_foundation::identity_text::WireLimits::new(fixture_bounds(), fixture_storage());
     let outcome =
         fsl_replay::OutcomeItem::wire_from_terminal_using(terminal, output_admission, &wire)
-            .unwrap_or_else(std::panic::panic_any);
+            .unwrap_or_else(|error| std::panic::panic_any(error));
     let word = outcome["result"]
         .as_str()
         .expect("a result word")
@@ -419,7 +419,7 @@ fn exact_on_each_window_keeps_distinct_multi_instance_activation_values() {
     let wire = fsl_foundation::identity_text::WireLimits::new(fixture_bounds(), fixture_storage());
     let outcome =
         fsl_replay::OutcomeItem::wire_from_terminal_using(terminal, &mut output_admission, &wire)
-            .unwrap_or_else(std::panic::panic_any);
+            .unwrap_or_else(|error| std::panic::panic_any(error));
     assert_eq!(outcome["result"], "refuted", "{record:#?}");
     let document = record
         .probabilistic_counterexample
@@ -492,7 +492,7 @@ fn check_window_document(
         world.package.checker_record(),
         "Probe",
     ))
-    .unwrap_or_else(std::panic::panic_any);
+    .unwrap_or_else(|error| std::panic::panic_any(error));
     match world
         .checker()
         .check_document(claims, &identity, bytes, window_limits(), &Cancel::new())

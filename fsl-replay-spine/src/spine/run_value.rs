@@ -48,8 +48,7 @@ pub use crate::reference_codec::refusal::{
 };
 pub(crate) use crate::NormalizationReferenceBudget;
 pub(crate) use references::{
-    catalog_refusal, reference_helper_details, reference_refusal,
-    write_run_value, SuppliedReferenceAdmission,
+    catalog_refusal, reference_helper_details, reference_refusal, write_run_value,
 };
 
 /// The unit bound an argument's quantity violates (FSpec FR-154 "Unit
@@ -98,12 +97,11 @@ pub fn admit_canonical_value_form(
     declared: &ValueType,
     types: &TypeEnvironment,
     enums: &[CheckedEnumBinding],
-    run: &std::sync::Mutex<filament_semantic_value::supplied_stop::SuppliedRun>,
     exec: &Exec,
 ) -> Result<Json, CanonicalValueReadError> {
     let forms = Forms::new(types, enums, exec);
     forms
-        .read_canonical_with_form(form, declared, 0, run)
+        .read_canonical_with_form(form, declared)
         .map(|(_, normalized)| normalized)
         .map_err(|stop| match stop {
             ReadStop::Defect(defect) => CanonicalValueReadError::Defect(defect),
@@ -137,7 +135,7 @@ pub(crate) enum WriteStop {
 }
 
 type CanonicalValueWriter<'a> = dyn Fn(&Value) -> Result<Json, WriteStop> + 'a;
-type ReferenceRestorer<'a> = dyn Fn(&Json, usize, u64) -> Result<ObjectReference, ReadStop> + 'a;
+type ReferenceRestorer<'a> = dyn Fn(&Json) -> Result<ObjectReference, ReadStop> + 'a;
 
 /// Whether a checked enum binding admits exactly the kernel `ValueType::Enum`
 /// `shape` (ADR-013 O-14): its members are already in FR-141 canonical order.
@@ -764,7 +762,7 @@ impl<'a> fsl_foundation::walk::Fold for ReadValues<'a, '_, '_> {
 }
 
 impl<'a> Forms<'a> {
-    /// Canonical boundary membership borrows the invocation's original A.
+    /// Canonical boundary membership borrows the invocation's supplied run.
     /// Population membership remains the owned FSL binding check because the
     /// kernel intentionally has no generic Population admission.
     pub(crate) fn admit_supplied(

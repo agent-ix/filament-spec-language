@@ -38,8 +38,17 @@ pub(crate) fn deep_package(profiles: &str, body: String, levels: usize) -> Check
 /// The package of the whole `unit` text over the domain `document`, parsed
 /// and checked under limits raised to fit a `levels`-deep input.
 pub(crate) fn deep_unit(document: &[u8], unit: String, levels: usize) -> CheckedPackage {
-    let packages = fsl_model_intake::package_input([document], fixture_bounds(), fixture_storage())
-        .expect("the domain admits");
+    let packages = match fsl_model_intake::package_input(
+        [document],
+        fixture_bounds(),
+        fixture_storage(),
+    ) {
+        Ok(packages) => packages,
+        Err(fsl_model_intake::ReadFailure::Refused(refusal)) => {
+            panic!("the domain admits: {refusal:?}")
+        }
+        Err(fsl_model_intake::ReadFailure::Stopped(stop)) => std::panic::panic_any(stop),
+    };
     let limits = fsl_cst::SyntaxLimits {
         source_bytes: unit.len() + 1,
         tokens: 16 * levels + unit.len(),

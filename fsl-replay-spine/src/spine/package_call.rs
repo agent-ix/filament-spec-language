@@ -280,32 +280,22 @@ fn run_package_resolving(
         SuppliedRun::new(call.supplied, bounds.clone(), storage.clone())
             .map_err(|stop| Box::new(RunRefusal::Supplied(stop)))?,
     );
-    let restore = |value: &serde_json::Value, argument: usize, node: u64| {
-        let mut run = supplied_run.lock().expect("conversion does not unwind");
-        let admission = super::run_value::SuppliedReferenceAdmission::new(&mut run, argument, node);
-        let charge = |units| admission.charge(units);
-        let restored = references
+    let restore = |value: &serde_json::Value| {
+        references
             .as_ref()
             .ok_or(super::run_value::ReadStop::Fault(
                 "admitted-call-has-reference-catalog",
             ))?
             .restore_reference(
                 value,
-                crate::reference_budget::ReferenceResources::new(&bounds, &storage)
-                    .with_work(&charge),
+                crate::reference_budget::ReferenceResources::new(&bounds, &storage),
                 usize::MAX,
             )
             .map_err(|cause| {
                 super::run_value::ReadStop::Refusal(Box::new(RunRefusal::Reference(Box::new(
                     cause,
                 ))))
-            });
-        match admission.into_stopped() {
-            Some(stop) => Err(super::run_value::ReadStop::Refusal(Box::new(
-                RunRefusal::Supplied(stop),
-            ))),
-            None => restored,
-        }
+            })
     };
     let call_ctx = std::cell::RefCell::new(&mut ctx);
     let encode = |value: &Value| {
@@ -323,11 +313,7 @@ fn run_package_resolving(
         universe_of: &universe_of,
         restore_reference: references.as_ref().map(|_| {
             &restore
-                as &dyn Fn(
-                    &serde_json::Value,
-                    usize,
-                    u64,
-                )
+                as &dyn Fn(&serde_json::Value)
                     -> Result<filament_exact::ObjectReference, super::run_value::ReadStop>
         }),
     });
