@@ -95,7 +95,7 @@ impl EmitterProbeStats {
     }
 }
 
-fn unlimited_scalar_limits() -> filament_exact::ValueLimits {
+fn unlimited_value_limits() -> filament_exact::ValueLimits {
     filament_exact::ValueLimits {
         integer_bits: u64::MAX,
         decimal_digits: u64::MAX,
@@ -229,7 +229,7 @@ fn request_wire(
         obligation_identity: site.obligation_identity().clone(),
         backend: "kani-backend-1".to_owned(),
         state_environment: StateEnvironment::new(vec![]),
-        value_limits: unlimited_scalar_limits(),
+        value_limits: unlimited_value_limits(),
         stage_limits: [
             Setting::EmitOutputBytes,
             Setting::I2InputBytes,
@@ -393,7 +393,13 @@ fn assert_command_replay(wire: ReplayRequestWire) {
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
             work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-            output_bytes: u64::MAX,
+            output_bytes: wire
+                .stage_limits
+                .get(Setting::EmitOutputBytes.name())
+                .copied()
+                .unwrap_or_else(|| {
+                    fsl_replay::spine::PackageEmissionLimits::default().output_bytes
+                }),
         },
     );
     let in_process = fsl_replay::replay(fsl_replay::ReplayJob::new(

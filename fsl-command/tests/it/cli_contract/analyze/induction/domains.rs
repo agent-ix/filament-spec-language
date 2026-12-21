@@ -152,8 +152,19 @@ impl ExternalProvider for BaseWitness {
 }
 
 fn link_witness(link: &filament_exact::NodeKey) -> Scalar {
+    use fsl_replay_base::test_support::prelude::{fixture_integer_value, FixtureContext};
+
     let ty = ValueType::Composite(link.clone());
-    let head = ValueType::Int(IntegerInterval::new(0_i64.into(), 9_i64.into()).unwrap());
+    let fixture = FixtureContext::new();
+    let head = ValueType::Int(
+        IntegerInterval::construct(
+            fixture_integer_value(0),
+            fixture_integer_value(9),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the authored integer domain is non-empty"),
+    );
     let shape = CompositeShape::Record(vec![
         FieldDeclaration::new("head", head, Presence::Required),
         FieldDeclaration::new("tail", ValueType::option(ty.clone()), Presence::Required),
@@ -163,7 +174,12 @@ fn link_witness(link: &filament_exact::NodeKey) -> Scalar {
         .record(
             link.clone(),
             vec![
-                ("head", FieldValue::Present(Scalar::Integer(0_i64.into()))),
+                (
+                    "head",
+                    FieldValue::Present(Scalar::Integer(
+                        fsl_replay_base::test_support::fixture_integer_value(0),
+                    )),
+                ),
                 ("tail", FieldValue::Present(OptionValue::none(ty))),
             ],
         )

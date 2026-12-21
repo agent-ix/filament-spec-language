@@ -69,7 +69,12 @@ fn field(owner: &str, name: &str, value_type: ValueTypeRef) -> FieldMemberRecord
 }
 
 fn completed(input: &DomainPackage) -> EffectiveView {
-    match normalize::normalize(input, ModelNormalizationLimits::default()) {
+    match normalize::normalize(
+        input,
+        ModelNormalizationLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    ) {
         NormalizeOutcome::Completed(view) => view,
         other => panic!("valid model must normalize: {other:?}"),
     }
@@ -219,9 +224,12 @@ fn redefinition_requires_a_proper_ancestor_and_cycles_yield_no_view() {
         }
     }
     let cycle = package(vec![object("Base", &["Child"]), object("Child", &["Base"])]);
-    let NormalizeOutcome::Refused(refusals) =
-        normalize::normalize(&cycle, ModelNormalizationLimits::default())
-    else {
+    let NormalizeOutcome::Refused(refusals) = normalize::normalize(
+        &cycle,
+        ModelNormalizationLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    ) else {
         panic!("cyclic specialization must produce no completed effective view")
     };
     let declarations = refusals
@@ -319,7 +327,12 @@ fn normalization_size_ceilings_refuse_at_their_typed_charge_points() {
             NormalizationLimitKind::EffectiveDeclarations => limits.effective_declarations = 0,
             other => panic!("unexpected normalization ceiling: {other:?}"),
         }
-        let NormalizeOutcome::Incomplete(stop) = normalize::normalize(&input, limits) else {
+        let NormalizeOutcome::Incomplete(stop) = normalize::normalize(
+            &input,
+            limits,
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        ) else {
             panic!("{expected_setting} ceiling must refuse without an effective view")
         };
         assert_eq!(stop.limit_kind, expected_kind);
@@ -494,9 +507,12 @@ fn relationship_binding_preserves_declared_ends_and_refuses_each_missing_type() 
             object("Target", &[]),
             DomainPackageRecord::Relationship(altered),
         ]);
-        let NormalizeOutcome::Refused(refusals) =
-            normalize::normalize(&input, ModelNormalizationLimits::default())
-        else {
+        let NormalizeOutcome::Refused(refusals) = normalize::normalize(
+            &input,
+            ModelNormalizationLimits::default(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        ) else {
             panic!("missing {side} type must refuse the complete binding")
         };
         assert_eq!(refusals.len(), 1, "one missing end, one localized refusal");

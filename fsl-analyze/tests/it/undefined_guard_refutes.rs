@@ -135,9 +135,12 @@ fn zone_deadlock_freedom() {
 fn digital_safety() {
     let world = timed(&temporal("always holds(c.phase <= 3)"));
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("letters");
+    let letters = system
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
+        .expect("letters");
     let outcome = check_digital(
         &DigitalRequest {
             subject: &timed,
@@ -172,14 +175,21 @@ fn timed_fixture_control() {
     use fsl_eval::simulation::TransitionSystem;
     let world = timed(&temporal("always holds(c.phase <= 3)"));
     let system = world.system();
-    let initial = system.try_initial().expect("initial").remove(0);
-    let first = system.successors(&initial).expect("expands");
+    let initial = system
+        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .expect("initial")
+        .remove(0);
+    let first = system
+        .successors(&initial, &mut crate::route::TestRoot::new().exec())
+        .expect("expands");
     let (_, next) = first
         .successors
         .into_iter()
         .find(|(step, _)| format!("{step:?}").contains("Call/go"))
         .expect("go");
-    let second = system.successors(&next).expect("expands");
+    let second = system
+        .successors(&next, &mut crate::route::TestRoot::new().exec())
+        .expect("expands");
     let findings = format!("{:?}", second.findings);
     assert!(findings.contains("ContractUndetermined"), "{findings}");
 }
@@ -224,9 +234,12 @@ fn zone_refutation_settles_refuted_after_replay() {
 fn digital_refutation_replays() {
     let world = timed(&temporal("always holds(c.phase <= 3)"));
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("letters");
+    let letters = system
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
+        .expect("letters");
     let outcome = check_digital(
         &DigitalRequest {
             subject: &timed,

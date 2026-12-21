@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Temporal occurrence emission, row identity and clock-selection refusals.
 
-
 use std::sync::Arc;
 
 use filament_contract_model::ClockConfiguration;
@@ -81,6 +80,8 @@ fn declarations_named(
         &unit.selections().models,
         &model_packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the unit's model selection resolves");
     PackageDeclarations::assemble(
@@ -671,7 +672,8 @@ fn an_importer_keeps_the_library_emission_it_linked() {
          temporal Late using w over (r: Reading) clock \"lib-ms\" \
          on origin {{ eventually[0,1] holds(r.level > 0) }}\n"
     );
-    let model = include_bytes!("../../fixtures/package-facade/verification-plan-model.semantic-ir.json");
+    let model =
+        include_bytes!("../../fixtures/package-facade/verification-plan-model.semantic-ir.json");
     let checked = |source: &str, name: &str| {
         declarations_named(source, model, name)
             .check(
@@ -734,8 +736,8 @@ fn an_importer_keeps_the_library_emission_it_linked() {
         let bytes = fsl_package::emit(package, &fsl_package::EmitRequest::new(limits))
             .expect("the importer emits");
         assert_eq!(recorded(&bytes), "authority-first");
-        let held = fsl_package::dependency_emission(&package, &identity)
-            .expect("the linked library");
+        let held =
+            fsl_package::dependency_emission(&package, &identity).expect("the linked library");
         assert_eq!(authority(held), "authority-first");
         assert_eq!(held.package().bytes(), first.package().bytes());
         let handed = fsl_package::emit(

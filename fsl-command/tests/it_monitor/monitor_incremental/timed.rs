@@ -242,12 +242,9 @@ fn an_exhausted_timed_snapshot_reads_back_with_its_limit() {
         limits: CarriedClauseLimits {
             model: ModelNormalizationLimits::default(),
             observation: ObservationLimits::default(),
-            accounting: filament_exact::ScalarLimits {
-                work_units: 3,
-                ..UNLIMITED
-            },
+            accounting: UNLIMITED,
             max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
-            covered_positions: fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
+            covered_positions: 0,
         },
     };
     let cancel = Cancel::new();
