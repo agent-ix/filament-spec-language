@@ -158,8 +158,7 @@ fn a_paid_occurrence_is_established_at_most_once_over_charge() {
     ));
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let record = case.record("Charge", &letters, outcome, &mut output_owner);
