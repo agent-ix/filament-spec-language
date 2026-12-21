@@ -151,6 +151,12 @@ impl RunCause {
     #[implements("FR-259-AC-7")]
     pub fn code(&self) -> Code {
         match self {
+            Self::NativeStop(stop) => fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).0,
+            Self::ModelBasedPlan(error) => {
+                use filament_semantic_value::catalog::CatalogCoded;
+                Code::from_code(CatalogCoded::catalog_code(error).code())
+                    .unwrap_or(Code::RuntimeInvariant)
+            }
             Self::PlanTimedPredicate(_) => self
                 .plan_timed_predicate_catalog()
                 .and_then(|code| Code::from_code(code.code()))
@@ -322,6 +328,7 @@ impl RunCause {
     #[implements("FR-255-AC-68")]
     pub fn category(&self) -> filament_semantic_value::catalog::Category {
         match self {
+            Self::NativeStop(_) => filament_semantic_value::catalog::Category::Incomplete,
             Self::ClauseOutput(_) if let Some(original) = self.codec_failure() => {
                 original.catalog().0.category()
             }
@@ -356,7 +363,7 @@ impl RunCause {
 impl RunError {
     #[implements("FR-286-AC-43", "FR-1012-AC-19")]
     pub(super) fn native_refusal_document(&self) -> fsl_replay::OutcomeDocument {
-        use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus};
+        use fsl_replay::{OutcomeDiagnostic, OutcomeDocument};
 
         let operation = self.operation;
         match &self.cause {
@@ -411,11 +418,37 @@ impl RunError {
                 ])
             }
             RunCause::PlanEncoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(limit)) => {
+                let locus = match limit.locus().map(super::outcome_locus).transpose() {
+                    Ok(locus) => locus,
+                    Err(RunCause::SpineRun(refusal)) => {
+                        return OutcomeDocument::from_run_refusal(operation, &refusal);
+                    }
+                    Err(RunCause::NativeConstruction { requested, location }) => {
+                        return OutcomeDocument::native_allocation(
+                            operation,
+                            requested,
+                            location.as_ref(),
+                        );
+                    }
+                    Err(cause) => {
+                        return OutcomeDocument::new(
+                            operation,
+                            None,
+                            filament_semantic_value::catalog::Category::InternalFailure,
+                        )
+                        .with_diagnostics(vec![OutcomeDiagnostic::new(
+                            Some("established-invariant-broken"),
+                            Code::RuntimeInvariant.as_str(),
+                            None,
+                            cause.to_string(),
+                        )]);
+                    }
+                };
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(
                         Some(limit.kind().catalog_cause()),
                         Code::StageLimitExceeded.as_str(),
-                        limit.locus().map(OutcomeLocus::from),
+                        locus,
                         self.outcome_message(),
                     )
                     .with_details(Some(package_read_limit_details(limit, None))),

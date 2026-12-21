@@ -16,7 +16,7 @@ use fsl_eval::simulation::model::{
     ModelBasedTestDiscardReason, ModelBasedTestEvidence, ModelBoundaryKind,
     ModelOperationCoverageEntry,
 };
-use fsl_foundation::node_wire::node_key_to_json;
+use fsl_foundation::node_wire::{node_key_from_json, node_key_to_json};
 pub use fsl_foundation::node_wire::WireNodeId;
 use fsl_foundation::serde_object::{omitted_not_null, required_nullable as nullable};
 use fsl_foundation::wire_format::WireFormat;
@@ -26,6 +26,7 @@ use fsl_replay::spine::{
     RouteResult,
 };
 use ix_trace_rs::implements;
+use serde::de::IntoDeserializer;
 use serde::{Deserialize, Serialize};
 
 /// The marker of [`WireFormat::ModelBasedTestResult`].
@@ -52,7 +53,7 @@ pub struct ModelBasedTestDocument {
 pub enum BoundedModelResultWriteError {
     /// A node-key projection stopped under the supplied execution context.
     #[error("bounded result projection stopped")]
-    Stopped(#[source] filament_exact::Stop),
+    Stopped(filament_exact::Stop),
     /// A plain JSON member could not be encoded.
     #[error("result member could not be encoded: {0}")]
     Json(#[from] serde_json::Error),
@@ -208,7 +209,7 @@ fn contract_counterexample_json(
             value.insert(
                 "operation".to_owned(),
                 match &execution.operation {
-                    Some(node) => node_key_to_json(node, bounds, storage)
+                    Some(node) => node_key_to_json(&node.0, bounds, storage)
                         .map_err(BoundedModelResultWriteError::Stopped)?,
                     None => serde_json::Value::Null,
                 },
@@ -454,8 +455,36 @@ pub enum Cause {
 #[serde(deny_unknown_fields)]
 pub struct UndefinedWhere {
     /// The innermost undefined expression.
-    #[serde(deserialize_with = "document_locus")]
+    #[serde(deserialize_with = "read_document_locus")]
     pub locus: DocumentLocus,
+}
+
+fn read_wire_node_id<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<WireNodeId, D::Error> {
+    let value = serde_json::Value::deserialize(decoder)?;
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    node_key_from_json(&value, bounds, storage)
+        .map(WireNodeId)
+        .map_err(|stop| serde::de::Error::custom(format!("{stop:?}")))
+}
+
+fn read_document_locus<'de, D: serde::Deserializer<'de>>(
+    decoder: D,
+) -> Result<DocumentLocus, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Wire {
+        node: serde_json::Value,
+        occurrence: fsl_replay::contract_check::DocumentOccurrence,
+    }
+    let wire = Wire::deserialize(decoder)?;
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    let node = node_key_from_json(&wire.node, bounds, storage)
+        .map(WireNodeId)
+        .map_err(|stop| serde::de::Error::custom(format!("{stop:?}")))?;
+    Ok(DocumentLocus {
+        node,
+        occurrence: wire.occurrence,
+    })
 }
 
 /// A native-oracle consistency failure.
@@ -576,7 +605,7 @@ pub struct ModelBasedTestRequestLimits {
 #[serde(deny_unknown_fields)]
 pub struct Root {
     /// The declaration node the root is under.
-    #[serde(deserialize_with = "wire_node_id")]
+    #[serde(deserialize_with = "read_wire_node_id")]
     pub node: WireNodeId,
     /// The root's path.
     pub path: Vec<u32>,
@@ -812,7 +841,7 @@ pub enum AssignmentsTag {
 #[serde(deny_unknown_fields)]
 pub struct AssignedValue {
     /// The parameter's node.
-    #[serde(deserialize_with = "wire_node_id")]
+    #[serde(deserialize_with = "read_wire_node_id")]
     pub parameter: WireNodeId,
     /// The value in FR-181 typed form.
     pub value: serde_json::Value,
@@ -830,8 +859,7 @@ pub struct AssignmentsCounterexample {
 }
 
 /// The retained counterexample.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-#[serde(untagged)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Counterexample {
     /// FR-331 assignments of a value clause.
     Assignments(AssignmentsCounterexample),
@@ -839,117 +867,40 @@ pub enum Counterexample {
     Trace(TraceCounterexample),
     /// An FR-485 contract counterexample of an operation contract clause.
     Contract(ContractCounterexampleDocument),
+    /// A contract counterexample as read from a result document. The replay
+    /// document is intentionally serialize-only; retain its wire value here.
+    ContractWire(serde_json::Value),
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ContractExecutionWire {
-    #[serde(deserialize_with = "nullable")]
-    operation: Option<serde_json::Value>,
-    #[serde(deserialize_with = "nullable")]
-    context_object: Option<serde_json::Value>,
-    pre_state: serde_json::Value,
-    arguments: Vec<fsl_replay::contract_check::DocumentArgument>,
-    #[serde(deserialize_with = "nullable")]
-    result: Option<serde_json::Value>,
-    #[serde(deserialize_with = "nullable")]
-    post_state: Option<serde_json::Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    concrete: Option<Box<fsl_replay::contract_check::ConcreteContractExecutionDocument>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    abstract_arguments: Option<Vec<fsl_replay::contract_check::DocumentArgument>>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ContractCounterexampleWire {
-    #[serde(rename = "type")]
-    kind: fsl_replay::contract_check::ContractCounterexampleTag,
-    obligation: fsl_replay::contract_check::ContractObligation,
-    #[serde(deserialize_with = "document_locus")]
-    violated: DocumentLocus,
-    bound: bool,
-    executions: Vec<ContractExecutionWire>,
+impl Serialize for Counterexample {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Assignments(value) => value.serialize(serializer),
+            Self::Trace(value) => value.serialize(serializer),
+            Self::Contract(value) => value.serialize(serializer),
+            Self::ContractWire(value) => value.serialize(serializer),
+        }
+    }
 }
 
 impl<'de> Deserialize<'de> for Counterexample {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        use serde::de::{Error as _, IntoDeserializer as _};
         let value = serde_json::Value::deserialize(deserializer)?;
-        if value.get("type").and_then(serde_json::Value::as_str)
-            == Some("contract-counterexample")
+        if value.get("type").and_then(serde_json::Value::as_str) == Some("contract-counterexample")
         {
-            let wire: ContractCounterexampleWire =
-                serde_json::from_value(value).map_err(D::Error::custom)?;
-            let executions = wire
-                .executions
-                .into_iter()
-                .map(|execution| {
-                    let operation = execution
-                        .operation
-                        .as_ref()
-                        .map(|value| read_wire_node(value).map_err(D::Error::custom))
-                        .transpose()?;
-                    Ok(fsl_replay::contract_check::ContractExecutionDocument {
-                        operation,
-                        context_object: execution.context_object,
-                        pre_state: execution.pre_state,
-                        arguments: execution.arguments,
-                        result: execution.result,
-                        post_state: execution.post_state,
-                        concrete: execution.concrete,
-                        abstract_arguments: execution.abstract_arguments,
-                    })
-                })
-                .collect::<Result<Vec<_>, D::Error>>()?;
-            return Ok(Self::Contract(ContractCounterexampleDocument {
-                kind: wire.kind,
-                obligation: wire.obligation,
-                violated: wire.violated,
-                bound: wire.bound,
-                executions,
-            }));
+            return Ok(Self::ContractWire(value));
         }
-
         #[derive(Deserialize)]
         #[serde(untagged)]
-        enum NonContract {
+        enum Typed {
             Assignments(AssignmentsCounterexample),
             Trace(TraceCounterexample),
         }
-        match NonContract::deserialize(value.into_deserializer()).map_err(D::Error::custom)? {
-            NonContract::Assignments(value) => Ok(Self::Assignments(value)),
-            NonContract::Trace(value) => Ok(Self::Trace(value)),
+        match Typed::deserialize(value.into_deserializer()).map_err(serde::de::Error::custom)? {
+            Typed::Assignments(value) => Ok(Self::Assignments(value)),
+            Typed::Trace(value) => Ok(Self::Trace(value)),
         }
     }
-}
-
-fn read_wire_node(value: &serde_json::Value) -> Result<WireNodeId, String> {
-    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
-    fsl_foundation::node_wire::node_key_from_json(value, bounds, storage)
-        .map(WireNodeId)
-        .map_err(|stop| format!("{stop:?}"))
-}
-
-fn wire_node_id<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<WireNodeId, D::Error> {
-    use serde::de::Error as _;
-    let value = serde_json::Value::deserialize(deserializer)?;
-    read_wire_node(&value).map_err(D::Error::custom)
-}
-
-fn document_locus<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<DocumentLocus, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Wire {
-        node: serde_json::Value,
-        occurrence: fsl_replay::contract_check::DocumentOccurrence,
-    }
-    use serde::de::Error as _;
-    let wire = Wire::deserialize(deserializer)?;
-    Ok(DocumentLocus {
-        node: read_wire_node(&wire.node).map_err(D::Error::custom)?,
-        occurrence: wire.occurrence,
-    })
 }
 
 /// A member that is `null` when the exploration did not run and omitted for a
@@ -973,7 +924,7 @@ pub struct ModelBasedTestResultRecord {
     /// The package the run is over.
     pub package: String,
     /// The selected clause.
-    #[serde(deserialize_with = "wire_node_id")]
+    #[serde(deserialize_with = "read_wire_node_id")]
     pub clause: WireNodeId,
     /// The generator profile.
     pub profile: Profile,

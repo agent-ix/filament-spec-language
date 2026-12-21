@@ -21,7 +21,6 @@ use fsl_foundation::diagnostic::{LimitExceeded, Locus};
 use fsl_foundation::{value_limit_field, Setting, SettingLimits, VALUE_SETTINGS};
 use fsl_replay::spine::SpineLimits;
 use fsl_replay::CallerLimits;
-use fsl_replay_base::limits::ValueLimitsExt as _;
 use ix_trace_rs::implements;
 
 /// The command entry point a [`CommandLimits`] configures.
@@ -448,7 +447,7 @@ impl CommandLimits {
     /// [`SettingUnavailable`] when the operation does not expose the
     /// setting; nothing changes.
     pub fn set(&mut self, setting: Setting, bound: u64) -> Result<(), SettingUnavailable> {
-        if VALUE_SETTINGS.contains(&setting) {
+        if fsl_foundation::VALUE_SETTINGS.contains(&setting) {
             self.value.insert(setting, bound);
             Ok(())
         } else if self.set_bound(setting, bound) {
@@ -623,7 +622,11 @@ impl CommandLimits {
                 stage_limits.insert(setting.name().to_owned(), *bound);
             }
         }
-        *value = filament_exact::ValueLimits::with_entries(*value, self.value_entries());
+        for (setting, bound) in &self.value {
+            if let Some(field) = value_limit_field(value, *setting) {
+                *field = *bound;
+            }
+        }
     }
 
     /// The value limits the caller set, as `(setting, bound)`.
@@ -635,8 +638,11 @@ impl CommandLimits {
         for (setting, bound) in &self.stage {
             caller.set_bound(*setting, *bound);
         }
-        caller.value =
-            filament_exact::ValueLimits::with_entries(caller.value, self.value_entries());
+        for (setting, bound) in &self.value {
+            if let Some(field) = value_limit_field(&mut caller.value, *setting) {
+                *field = *bound;
+            }
+        }
     }
 
     fn resolved(&self) -> CallerLimits {
@@ -1096,6 +1102,28 @@ mod tests {
             .bounds()
             .iter()
             .any(|(setting, _)| *setting == Setting::MonitorMaxActivations));
+    }
+
+    /// TC-721 step 11, for the settings exposed today: every operation takes each accounting counter, and a
+    /// counter changes only its own bound.
+    #[trace("TC-721")]
+    #[test]
+    fn every_operation_takes_each_accounting_counter() {
+        for fresh in [CommandLimits::analyze(), monitor(), CommandLimits::replay()] {
+            for counter in fsl_foundation::VALUE_SETTINGS {
+                let mut limits = fresh.clone();
+                limits.set(counter, 99).unwrap();
+                let mut accounting = AccountingLimits::default();
+                let mut stage = BTreeMap::new();
+                let mut scalar = accounting.0;
+                limits.apply_to_replay(&mut stage, &mut scalar);
+                if let Some(field) = fsl_foundation::value_limit_field(&mut accounting.0, counter) {
+                    *field = 99;
+                }
+                assert_eq!(scalar, accounting.0, "{counter}");
+                assert!(stage.is_empty());
+            }
+        }
     }
 
     /// TC-721 step 11, for the value settings exposed today: every operation takes each value bound, and a

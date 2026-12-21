@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-754: bounded candidate enumeration for value synthesis.
 
-use filament_exact::{Integer, IntegerInterval, NodeKey, Stop, Value as ExactValue, ValueType};
+use filament_exact::{
+    Integer, IntegerArithmetic, IntegerInterval, NodeKey, Outcome, Stop, Value as ExactValue,
+    ValueType,
+};
 use filament_semantic_value::{declaration::TypeEnvironment, enumeration::EnumMemberIndex};
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::ModelKeyExpansionError;
@@ -974,7 +977,6 @@ fn completed(
 
 struct Selection {
     limits: SearchLimits,
-    accounting: super::wire::Accounting,
 }
 
 /// The `synthesis` member as the caller sent it. Only the declaration is
@@ -1009,19 +1011,24 @@ impl Requested {
                 limits.remove("max_candidates");
             }
         }
-        let read = super::plan_request::PlanRequest::read(&early, "/request/synthesis", ctx)
-            .map_err(|error| match error {
-                super::plan_request::PlanRequestError::Refusal(refusal) => {
-                    super::RunCause::SynthesisRequest {
-                        last_stage: None,
-                        reason: refusal.to_string(),
-                        path: refusal.pointer,
-                        code: Code::InvalidRuntimeInput,
-                        cause: refusal.cause.name(),
-                    }
+        let read = super::plan_request::PlanRequest::read(
+            &early,
+            "/request/synthesis",
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .map_err(|error| match error {
+            super::plan_request::PlanRequestReadError::Refused(refusal) => {
+                super::RunCause::SynthesisRequest {
+                    last_stage: None,
+                    reason: refusal.to_string(),
+                    path: refusal.pointer,
+                    code: Code::InvalidRuntimeInput,
+                    cause: refusal.cause.name(),
                 }
-                super::plan_request::PlanRequestError::Stopped(stop) => super::ctx_stop(ctx, stop),
-            })?;
+            }
+            super::plan_request::PlanRequestReadError::Stopped(stop) => super::ctx_stop(ctx, stop),
+        })?;
         requested.i2_work_units = read.i2_work_units;
         Ok(requested)
     }
@@ -1056,7 +1063,6 @@ fn route_ctx(bounds: &filament_exact::Bounds) -> EvalContext<'_> {
 /// The value limits a value synthesis states for itself.
 fn value_limits(selection: &Selection) -> RequestLimits {
     RequestLimits {
-        accounting: super::call_accounting(&selection.accounting),
         observation: None,
     }
 }
@@ -1076,11 +1082,6 @@ pub(super) fn run_bytes(
     deadline: &super::analyze::deadline::RouteDeadline<'_>,
     #[cfg(feature = "test-support")] plan_fault: Option<&fsl_analyze::plan_search::PlanFault>,
 ) -> super::Result<Option<super::RunResult>> {
-    let bounds = fsl_replay_spine::route::route_bounds(
-        fsl_replay_base::limits::default_value_limits(),
-        settle.cancel,
-    );
-    let mut ctx = route_ctx(&bounds);
     let mut document: Value = serde_json::from_slice(bytes).map_err(super::RunCause::Json)?;
     if document.get("format").and_then(Value::as_str)
         != Some(fsl_foundation::wire_format::WireFormat::RunRequest.as_str())
@@ -1093,7 +1094,12 @@ pub(super) fn run_bytes(
     let Some(member) = body.remove("synthesis") else {
         return Ok(None);
     };
-    let requested = Requested::read(member, &ctx)?;
+    let request_bounds = fsl_replay_spine::route::route_bounds(
+        overrides.accounting_over(fsl_replay_base::limits::default_value_limits()),
+        settle.cancel,
+    );
+    let request_context = route_ctx(&request_bounds);
+    let requested = Requested::read(member, &request_context)?;
     let request_bytes = serde_json::to_vec(&document).map_err(super::RunCause::Output)?;
     // The synthesis member is removed above, so this reads the rest of the
     // request, refusing clocks given by both before any file is read.
@@ -1111,7 +1117,7 @@ pub(super) fn run_bytes(
             run_limits.dependent_bytes,
             overrides,
             settle.cancel,
-            ctx,
+            request_context,
             #[cfg(feature = "test-support")]
             plan_fault,
         )
@@ -1203,6 +1209,7 @@ pub(super) fn run_bytes(
         settle.cancel,
     )
     .map_err(|error| match error {
+        crate::package_inputs::Error::Stopped(stop) => super::RunCause::NativeStop(stop),
         crate::package_inputs::Error::Producer(producer) => match *producer {
             fsl_replay::ReplayRefusal::Stopped(record) => super::stopped(record),
             fsl_replay::ReplayRefusal::Recompile { refusal, .. } => {
@@ -1301,12 +1308,12 @@ pub(super) fn run_bytes(
     if checked.plan().is_some() {
         let wire = fsl_package_base::wire_id::WireGraph::read_package_bytes_bounded(
             compiled.emitted.package().bytes(),
-            ctx.bounds(),
-            ctx.builder(),
+            request_context.bounds(),
+            request_context.builder(),
         )
         .map_err(|failure| match failure {
             fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
-                super::ctx_stop(&ctx, stop)
+                super::ctx_stop(&request_context, stop)
             }
             fsl_package_base::wire_id::BoundedWireGraphError::Graph(_) => refused(
                 "/request/synthesis",
@@ -1388,11 +1395,12 @@ pub(super) fn run_bytes(
                 format!("package admission: {failure:?}"),
             )
         })?;
-    let (check_world, check_projected) = read_value_synthesis(&bare, &claim.declaration, &ctx)?;
+    let (check_world, check_projected) =
+        read_value_synthesis(&bare, &claim.declaration, &request_context)?;
     let objective = ObjectiveSpec::read(&check_projected)?;
     // The search and the independent check are each a route root over the
     // request's value limits and the run's cancellation handle.
-    let ctx = RefCell::new(ctx);
+    let ctx = RefCell::new(request_context);
     let check_ctx = &ctx;
     let mut searcher = SourceEvaluator {
         package: compiled.checked.package(),
@@ -1551,7 +1559,6 @@ fn run_package_synthesis(
             &mut intake,
             overrides,
             cancel,
-            &mut ctx,
             #[cfg(feature = "test-support")]
             plan_fault,
         )?;
@@ -1714,7 +1721,7 @@ fn read_selection(member: Value) -> super::Result<(Selection, Option<u64>)> {
     };
     if let Some(key) = object
         .keys()
-        .find(|key| !["declaration", "limits", "accounting", "deadline_ms"].contains(&key.as_str()))
+        .find(|key| !["declaration", "limits", "deadline_ms"].contains(&key.as_str()))
     {
         return Err(unknown_member(&format!("/request/synthesis/{key}")));
     }
@@ -1737,18 +1744,6 @@ fn read_selection(member: Value) -> super::Result<(Selection, Option<u64>)> {
         )?);
         limits.max_work = Some(read_limit(object, "max_work", DEFAULT_MAX_WORK)?);
     }
-    let accounting = object
-        .get("accounting")
-        .cloned()
-        .map(serde_json::from_value)
-        .transpose()
-        .map_err(|error| {
-            invalid_value(
-                "/request/synthesis/accounting",
-                format!("invalid accounting object: {error}"),
-            )
-        })?
-        .unwrap_or_default();
     let deadline_ms = match object.get("deadline_ms") {
         None => None,
         Some(value) => Some(
@@ -1763,7 +1758,7 @@ fn read_selection(member: Value) -> super::Result<(Selection, Option<u64>)> {
                 })?,
         ),
     };
-    Ok((Selection { limits, accounting }, deadline_ms))
+    Ok((Selection { limits }, deadline_ms))
 }
 
 fn read_limit(
@@ -2000,10 +1995,7 @@ mod tests {
         let fault = filament_semantic_value::catalog::InternalFault::new("S3", "synthesis-fixture");
         let expected = format!("checked synthesis expression fault: {fault:?}");
         let shown = super::ExpressionFault(fault).to_string();
-        assert_eq!(
-            shown,
-            expected
-        );
+        assert_eq!(shown, expected);
     }
 
     fn digit_domain() -> IntegerInterval {
@@ -2059,7 +2051,10 @@ mod tests {
         limits: SearchLimits,
         satisfies: impl FnMut(&ExactValue) -> Result<bool, Halt>,
     ) -> SearchResult {
-        let order = ascending(&digit_domain()).map(|value| Ok((value, None)));
+        let fixture = FixtureContext::new();
+        let context = RefCell::new(route_ctx(fixture.bounds()));
+        let order = integer_order(&digit_domain(), false, &context)
+            .expect("the bounded digit interval copies");
         search_domain(order, limits, 0, satisfies).expect("the search is not refused")
     }
 
@@ -2495,10 +2490,7 @@ mod tests {
             ]
         );
         assert_eq!(outcome["format"], "filament.synthesis-outcome/v1");
-        assert_eq!(
-            outcome["explored"],
-            serde_json::json!({"visited": 8})
-        );
+        assert_eq!(outcome["explored"], serde_json::json!({"visited": 8}));
         assert_eq!(
             outcome["limits"],
             serde_json::json!({"synthesis.max_candidates": 10_000_000})
