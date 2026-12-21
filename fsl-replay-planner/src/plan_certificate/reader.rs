@@ -31,8 +31,9 @@ use filament_checked::node::{Arithmetic, NodeKind};
 use filament_checked::CheckedBody;
 use filament_exact::{
     form_collection, from_admitted_slots, CollectionKind, CollectionType, EnumMember, FieldValue,
-    Integer, IntegerArithmetic, Outcome, Rational, RationalArithmetic, SemanticStop, Stop,
-    UnionValue, Value, ValueType,
+    EffectiveId, Integer, IntegerArithmetic, ObjectId, ObjectReference, OriginalDeclarationKey,
+    Outcome, Rational, RationalArithmetic, SemanticStop, Stop, UnionValue, UniverseId, Value,
+    ValueType,
 };
 use filament_semantic_value::declaration::CompositeShape;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -157,6 +158,75 @@ impl ArgumentKey {
             _ => return Ok(None),
         }))
     }
+
+    fn checked_copy(&self, exec: &EvalContext<'_>) -> Result<Self, Stop> {
+        Ok(match self {
+            Self::Boolean(value) => Self::Boolean(*value),
+            Self::Integer(value) => Self::Integer(exact_ops::copy_integer(value, exec)?),
+            Self::Reference(value) => Self::Reference(copy_object_reference(value, exec)?),
+            Self::Enum(value) => Self::Enum(*value),
+        })
+    }
+}
+
+/// The canonical FR-804 key of an admitted step. The key deliberately has no
+/// `Clone` implementation: callers that retain another copy use
+/// [`PlanRules::copy_step_key`] with their route context.
+#[derive(Debug, Eq, PartialEq)]
+pub struct CheckedPlanStepKey {
+    delay: Option<Rational>,
+    operation: usize,
+    receiver: ObjectReference,
+    arguments: Vec<ArgumentKey>,
+}
+
+fn copy_text(
+    value: &str,
+    exec: &EvalContext<'_>,
+) -> Result<(String, filament_exact::StorageLease), Stop> {
+    exec.bounds().poll()?;
+    let bytes = u64::try_from(value.len()).map_err(|_| {
+        Stop::Physical(filament_exact::PhysicalStop::Capacity {
+            requested: filament_exact::Needed::Unrepresentable,
+        })
+    })?;
+    exec.bounds()
+        .check(filament_exact::LimitKind::TextInputBytes, bytes)?;
+    let lease = exec.builder().reserve(bytes)?;
+    let mut copied = String::new();
+    copied.try_reserve_exact(value.len()).map_err(|_| {
+        Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes: value.len(),
+        })
+    })?;
+    copied.push_str(value);
+    Ok((copied, lease))
+}
+
+fn copy_object_reference(
+    value: &ObjectReference,
+    exec: &EvalContext<'_>,
+) -> Result<ObjectReference, Stop> {
+    let bounds = exec.bounds();
+    let storage = exec.builder();
+    let universe = UniverseId::construct(value.universe().root_type().clone(), bounds, storage)?;
+    let mut object_type = None;
+    for part in value.object_type().owner_chain() {
+        bounds.poll()?;
+        let (package, _package_storage) = copy_text(part.package(), exec)?;
+        let (node, _node_storage) = copy_text(part.node(), exec)?;
+        let declaration = OriginalDeclarationKey::construct(package, node, bounds, storage)?;
+        object_type = Some(EffectiveId::construct(
+            object_type.as_ref(),
+            declaration,
+            bounds,
+            storage,
+        )?);
+    }
+    let object_type = object_type.expect("an effective id has at least one owner-chain entry");
+    let (object, _object_storage) = copy_text(value.object().as_str(), exec)?;
+    let object = ObjectId::construct(object, bounds, storage)?;
+    ObjectReference::construct(universe, object_type, object, bounds, storage)
 }
 
 /// What one checked body evaluated to.
@@ -2369,14 +2439,7 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
         }.into())
     }
 
-    type StepKey = (
-        Option<Rational>,
-        (
-            usize,
-            Option<filament_exact::ObjectReference>,
-            Vec<ArgumentKey>,
-        ),
-    );
+    type StepKey = CheckedPlanStepKey;
 
     #[implements("FR-1012-AC-20")]
     fn compare_step_keys(
@@ -2385,12 +2448,15 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
         right: &Self::StepKey,
         exec: &mut EvalContext<'_>,
     ) -> Result<std::cmp::Ordering, RuleStop> {
-        let delay = match (&left.0, &right.0) {
+        let delay = match (&left.delay, &right.delay) {
             (Some(left), Some(right)) => exact_ops::order(left, right, &*exec)
                 .map_err(|stop| RuleStop::from_stop(exec, stop))?,
             (left, right) => left.is_some().cmp(&right.is_some()),
         };
-        Ok(delay.then_with(|| left.1.cmp(&right.1)))
+        Ok(delay
+            .then_with(|| left.operation.cmp(&right.operation))
+            .then_with(|| left.receiver.cmp(&right.receiver))
+            .then_with(|| left.arguments.cmp(&right.arguments)))
     }
 
     fn direction(&self) -> Direction {
@@ -2439,7 +2505,13 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
                 }
             }
             if keys.len() == arguments.len() {
-                key = Some((delay, (operation, Some(receiver.clone()), keys)));
+                key = Some(CheckedPlanStepKey {
+                    delay,
+                    operation,
+                    receiver: copy_object_reference(receiver, exec)
+                        .map_err(|stop| RuleStop::from_stop(exec, stop))?,
+                    arguments: keys,
+                });
             }
         }
         key.ok_or_else(|| {
@@ -2447,6 +2519,37 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
                 "a native plan step has no admitted typed invocation values".to_owned()
             });
             RuleStop::Cancelled(filament_exact::CancelCause::Requested)
+        })
+    }
+
+    fn copy_step_key(
+        &self,
+        key: &Self::StepKey,
+        exec: &EvalContext<'_>,
+    ) -> Result<Self::StepKey, RuleStop> {
+        let delay = key
+            .delay
+            .as_ref()
+            .map(|delay| exact_ops::copy_rational(delay, exec))
+            .transpose()
+            .map_err(|stop| RuleStop::from_stop(exec, stop))?;
+        let receiver = copy_object_reference(&key.receiver, exec)
+            .map_err(|stop| RuleStop::from_stop(exec, stop))?;
+        let mut arguments = Vec::new();
+        exact_ops::growth(&mut arguments, key.arguments.len(), exec)
+            .map_err(|stop| RuleStop::from_stop(exec, stop))?;
+        for argument in &key.arguments {
+            arguments.push(
+                argument
+                    .checked_copy(exec)
+                    .map_err(|stop| RuleStop::from_stop(exec, stop))?,
+            );
+        }
+        Ok(CheckedPlanStepKey {
+            delay,
+            operation: key.operation,
+            receiver,
+            arguments,
         })
     }
 

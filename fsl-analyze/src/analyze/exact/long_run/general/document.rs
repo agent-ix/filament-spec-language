@@ -39,7 +39,8 @@ pub(super) fn value_row(
     exec: &EvalContext<'_>,
 ) -> Result<ExactProbabilityValue, ProbabilityDocumentError> {
     let key = key(product, state)?;
-    candidate.reserve(exec,
+    candidate.reserve(
+        exec,
         std::mem::size_of::<ExactProbabilityValue>()
             .saturating_add(key.as_bytes().len())
             .saturating_add(rational_bytes(value)),
@@ -88,11 +89,14 @@ pub(super) fn document(
         {
             return Err(ProbabilityDocumentError::Malformed);
         }
-        candidate.reserve(exec, product.states.len().saturating_mul(
-            std::mem::size_of::<ExactProbabilityValue>()
-                + std::mem::size_of::<ProbabilityProductKey>()
-                + std::mem::size_of::<bool>(),
-        ))?;
+        candidate.reserve(
+            exec,
+            product.states.len().saturating_mul(
+                std::mem::size_of::<ExactProbabilityValue>()
+                    + std::mem::size_of::<ProbabilityProductKey>()
+                    + std::mem::size_of::<bool>(),
+            ),
+        )?;
         let mut committed = vec![false; product.states.len()];
         for state in product.ids() {
             let ExtRational::Finite(value) = &solution.values[state.index()] else {
@@ -144,7 +148,8 @@ pub(super) fn document(
                 let choice = policy_action(product, *state, selected)
                     .ok_or(ProbabilityDocumentError::Malformed)?;
                 let state_key = key(product, *state)?;
-                candidate.reserve(exec,
+                candidate.reserve(
+                    exec,
                     std::mem::size_of::<LongRunPolicyRow>() + state_key.as_bytes().len(),
                 )?;
                 core.push(LongRunPolicyRow {
@@ -178,7 +183,8 @@ pub(super) fn document(
             let choice = policy_action(product, state, selected)
                 .ok_or(ProbabilityDocumentError::Malformed)?;
             let state_key = key(product, state)?;
-            candidate.reserve(exec,
+            candidate.reserve(
+                exec,
                 std::mem::size_of::<LongRunPolicyRow>()
                     + std::mem::size_of::<(ProbabilityProductKey, u64)>()
                     + 2 * state_key.as_bytes().len(),

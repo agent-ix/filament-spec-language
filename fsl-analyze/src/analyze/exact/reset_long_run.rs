@@ -157,8 +157,11 @@ pub(super) fn run(
     for (instance, reference) in bindings {
         let mut held = Vec::new();
         for state in &source.states {
-            let reading =
-                system.state_predicates(&state.model, &[(predicate, reference.as_ref())], exec);
+            let reading = system.state_predicates(
+                &state.model,
+                &[(predicate, reference.as_ref())],
+                &mut exec.ctx_mut(),
+            );
             match reading {
                 Ok(readings) => match readings.first() {
                     Some(PredicateReading::True) => held.push(true),
@@ -187,7 +190,6 @@ pub(super) fn run(
             }
         }
         // The key closure and the expansion share the route context.
-        let ctx = exec.ctx();
         let expanded = kernel::expand(
             &source,
             &held,
@@ -201,12 +203,11 @@ pub(super) fn run(
                     state,
                     stage,
                     &mut candidate,
-                    ctx,
+                    exec,
                 )
             },
             &limits,
-            cancel,
-            ctx,
+            exec,
         );
         let expanded = match expanded {
             Ok(expanded) => expanded,
@@ -222,9 +223,8 @@ pub(super) fn run(
             &expanded.product,
             &predicate,
             objective,
-            accounting::solver(accounting, &limits),
-            cancel,
-            &mut *exec,
+            &limits,
+            exec,
         ) {
             Ok(solution) => solution,
             Err(error) => return unbounded_failure(error, &limits, subject),
@@ -313,7 +313,7 @@ pub(super) fn run(
             &limits,
             subject,
             cancel,
-            &exec.ctx(),
+            exec,
         );
     }
     let mut certificate = ExactProbabilityCertificate {
@@ -392,7 +392,7 @@ pub(super) fn bindings(
 pub(super) fn outside_stage(
     request: ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &mut EvalContext<'_>,
+    exec: &ItemExec<'_>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     subject: SubjectLimits<'_>,
@@ -434,7 +434,7 @@ pub(super) fn outside_stage(
     };
     match crate::exact_probabilistic::build_retaining_monitor_in_scope(
         accounting::product(accounting, probe),
-        &mut *exec,
+        exec,
         cancel,
         candidate::NativeProbabilityOperations,
     ) {
@@ -515,12 +515,12 @@ fn product_key(
     state: usize,
     stage: Stage<'_>,
     candidate: &mut CandidateBudget<'_>,
-    exec: &EvalContext<'_>,
+    exec: &ItemExec<'_>,
 ) -> Result<ProbabilityProductKey, BuildError> {
     let root = &source.states[state];
     let mut pending = None;
-    let (control, time, approach) = match stage {
-        Stage::Reset { held } => (ResetLongRunControl::Reset { held }, zero(), 0_i8),
+    let (control, time, approach): (ResetLongRunControl, Option<&Rational>, i8) = match stage {
+        Stage::Reset { held } => (ResetLongRunControl::Reset { held }, None, 0_i8),
         Stage::Lock {
             held,
             source: root_key,
@@ -530,7 +530,7 @@ fn product_key(
                 held,
                 source: root_key.clone(),
             },
-            delay.clone(),
+            Some(&**delay),
             0,
         ),
         Stage::Endpoint {
@@ -552,10 +552,10 @@ fn product_key(
                         &choice.scheduled,
                         &draw.random,
                         candidate.identity,
-                        exec,
+                        &mut exec.ctx_mut(),
                     )
-                    .map_err(|error| candidate::key_refusal(exec, error))?;
-                candidate.reserve(exec, bytes.len())?;
+                    .map_err(|error| candidate::key_refusal(&exec.ctx(), error))?;
+                candidate.reserve(&exec.ctx(), bytes.len())?;
                 pending = Some(
                     serde_json::from_slice(&bytes)
                         .map_err(|_| ProbabilityDocumentError::Malformed)?,
@@ -577,9 +577,9 @@ fn product_key(
                 ),
             };
             let interval = ResetLongRunInterval {
-                lower: ticks(&choice.interval.lower, source.scale)?,
+                lower: ticks(&choice.interval.lower, source.scale, exec)?,
                 lower_closed: choice.interval.lower_closed,
-                upper: ticks(&choice.interval.upper, source.scale)?,
+                upper: ticks(&choice.interval.upper, source.scale, exec)?,
                 upper_closed: choice.interval.upper_closed,
             };
             (
@@ -590,12 +590,15 @@ fn product_key(
                     interval,
                     side: wire_side,
                 },
-                endpoint.clone(),
+                Some(endpoint),
                 if closed { 0 } else { direction },
             )
         }
     };
-    let point = ticks(&time, source.scale)?;
+    let point = match time {
+        Some(time) => ticks(time, source.scale, exec)?,
+        None => 0,
+    };
     let mut clocks = Vec::new();
     let mut coordinates = Vec::new();
     for (index, place) in timed.places().iter().enumerate() {
@@ -701,13 +704,20 @@ fn product_key(
     }
     .encode()
     .map_err(ProbabilityDocumentError::Graph)?;
-    candidate.reserve(exec, key.as_bytes().len())?;
+    candidate.reserve(&exec.ctx(), key.as_bytes().len())?;
     Ok(key)
 }
 
-fn ticks(value: &Rational, scale: u64) -> Result<u64, ProbabilityDocumentError> {
-    let scaled = value.mul(&Rational::from_integer(Integer::from(scale)));
-    if scaled.denominator().as_big() != &BigInt::from(1_u8) {
+fn ticks(
+    value: &Rational,
+    scale: u64,
+    exec: &ItemExec<'_>,
+) -> Result<u64, ProbabilityDocumentError> {
+    let scale = super::arithmetic::from_integer(exec, &Integer::from(scale))
+        .map_err(|error| numeric_error(exec, error))?;
+    let scaled =
+        super::arithmetic::mul(exec, value, &scale).map_err(|error| numeric_error(exec, error))?;
+    if !scaled.is_integer() {
         return Err(ProbabilityDocumentError::Malformed);
     }
     scaled
@@ -716,8 +726,18 @@ fn ticks(value: &Rational, scale: u64) -> Result<u64, ProbabilityDocumentError> 
         .ok_or(ProbabilityDocumentError::Malformed)
 }
 
-fn zero() -> Rational {
-    Rational::from_integer(Integer::zero())
+fn numeric_error(
+    exec: &ItemExec<'_>,
+    error: crate::exact_probabilistic::Fail,
+) -> ProbabilityDocumentError {
+    match error {
+        crate::exact_probabilistic::Fail::Stopped(record) => {
+            ProbabilityDocumentError::Stopped(record)
+        }
+        crate::exact_probabilistic::Fail::Kernel(stop) => {
+            super::candidate::stop_error(&exec.ctx(), *stop)
+        }
+    }
 }
 
 #[implements("FR-196-AC-25")]

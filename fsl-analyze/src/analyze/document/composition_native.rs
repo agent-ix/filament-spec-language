@@ -158,6 +158,7 @@ pub(super) fn settle_natives(
         &fsl_replay_base::certificate::subject::vocabulary::SubjectBinding<'_>,
     )>,
     original: Option<&fsl_eval::simulation::model::ReferenceBudget>,
+    exec: Option<&fsl_eval::context::EvalContext<'_>>,
     output: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<BTreeMap<RequestIndex, NativeMembers>, AnalyzeDocumentError> {
     let mut written = BTreeMap::new();
@@ -230,6 +231,7 @@ pub(super) fn settle_natives(
                     echoes,
                     subject.ok_or(AnalyzeDocumentError::Fault)?,
                     original,
+                    exec,
                     output,
                     plan,
                     records,
@@ -402,6 +404,7 @@ fn native_record(
         &fsl_replay_base::certificate::subject::vocabulary::SubjectBinding<'_>,
     ),
     original: Option<&fsl_eval::simulation::model::ReferenceBudget>,
+    exec: Option<&fsl_eval::context::EvalContext<'_>>,
     output: &mut fsl_foundation::budget::OutputAdmission,
     plan: &NativePlan,
     records: &[TerminalRecord],
@@ -604,11 +607,16 @@ fn native_record(
             else {
                 return Err(AnalyzeDocumentError::Fault);
             };
+            let exec = exec.ok_or(AnalyzeDocumentError::Fault)?;
             let copy = ItemCounterexample {
                 request_index: index,
                 backend: found.backend.clone(),
                 counterexample: Counterexample::Temporal {
-                    counterexample: counterexample.clone(),
+                    counterexample: Box::new(
+                        counterexample
+                            .copy_within(exec.bounds(), exec.builder())
+                            .map_err(|stop| super::stopped(exec, stop))?,
+                    ),
                     over: over.clone(),
                 },
                 wire: found.wire.clone().map(|mut wire| {
@@ -639,7 +647,12 @@ fn native_record(
             TerminalRecord::inconclusive(index, backend, cause)
         }
         PlannerValue::Unsupported | PlannerValue::Incomplete => {
-            kept_cause(index, backend, deciding)
+            kept_cause(
+                index,
+                backend,
+                deciding,
+                exec.ok_or(AnalyzeDocumentError::Fault)?,
+            )?
         }
     };
     Ok((record, members))
@@ -674,7 +687,8 @@ fn kept_cause(
     index: RequestIndex,
     backend: BackendId,
     record: Option<&TerminalRecord>,
-) -> TerminalRecord {
+    exec: &fsl_eval::context::EvalContext<'_>,
+) -> Result<TerminalRecord, AnalyzeDocumentError> {
     let unrestated = || {
         TerminalRecord::disposition_failed(
             index,
@@ -686,18 +700,18 @@ fn kept_cause(
         )
     };
     let Some(record) = record else {
-        return unrestated();
+        return Ok(unrestated());
     };
     match record.value() {
-        TerminalValue::Unsupported(cause) => {
+        TerminalValue::Unsupported(_) => {
             match (record.diagnostic(), record.disposition_detail()) {
-                (Some(diagnostic), detail) => TerminalRecord::disposition_unsupported_by(
+                (Some(diagnostic), detail) => Ok(TerminalRecord::disposition_unsupported_by(
                     index,
                     Some(backend),
                     diagnostic,
                     detail.cloned().unwrap_or_default(),
-                ),
-                (None, _) => TerminalRecord::unsupported(index, backend, cause.clone()),
+                )),
+                (None, _) => return Ok(unrestated()),
             }
         }
         TerminalValue::Incomplete(cause) => {
@@ -714,18 +728,22 @@ fn kept_cause(
                 } => IncompleteCause::LimitReached {
                     limit: *limit,
                     value: *value,
-                    required: required.clone(),
+                    required: required
+                        .as_ref()
+                        .map(|value| value.checked_copy(exec.bounds(), exec.builder()))
+                        .transpose()
+                        .map_err(|stop| super::stopped(exec, stop))?,
                 },
                 IncompleteCause::UnresolvedDynamics => IncompleteCause::UnresolvedDynamics,
                 IncompleteCause::CertificateUnchecked => IncompleteCause::CertificateUnchecked,
                 IncompleteCause::RouteUnavailableRegionMdp => {
                     IncompleteCause::RouteUnavailableRegionMdp
                 }
-                _ => return unrestated(),
+                _ => return Ok(unrestated()),
             };
-            TerminalRecord::incomplete(index, backend, copied)
+            Ok(TerminalRecord::incomplete(index, backend, copied))
         }
-        _ => unrestated(),
+        _ => Ok(unrestated()),
     }
 }
 

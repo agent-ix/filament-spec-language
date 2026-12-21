@@ -8,8 +8,8 @@ use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::ModelSimState;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::setting::Setting;
-use fsl_replay_base::certificate::subject::vocabulary::CheckedSubject;
 use fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateSelection;
+use fsl_replay_base::certificate::subject::vocabulary::CheckedSubject;
 use fsl_replay_base::plan_certificate_transport::CertificateKind;
 use ix_trace_rs::implements;
 
@@ -17,8 +17,8 @@ use crate::copy;
 use crate::plan_source::PlanOperations;
 
 use super::{
-    certificate_outcome, kernel_stop_cause, limit_reached, zero, NodeKey, ObjectiveKind, PlanCertificateChecker,
-    PlanLengths, PlanLimit, PlanSearchLimits, PlanStopCause, Search,
+    certificate_outcome, kernel_stop_cause, limit_reached, zero, NodeKey, ObjectiveKind,
+    PlanCertificateChecker, PlanLengths, PlanLimit, PlanSearchLimits, PlanStopCause, Search,
 };
 
 type CertificateResult<S, E, T> = Result<Certificate<S>, PlanStopCause<E, T>>;
@@ -32,8 +32,9 @@ pub struct CheckedPackagePlanCertificateChecker<'a, E: std::fmt::Debug, T> {
     map_stop: fn(
         fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateCheckStop,
     ) -> PlanStopCause<E, T>,
-    checker: for<'r> fn(
+    checker: for<'r, 'c> fn(
         fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateCheckRequest<'r>,
+        &mut EvalContext<'c>,
     ) -> Result<
         fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateOutcome,
         fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateCheckStop,
@@ -49,8 +50,9 @@ impl<'a, E: std::fmt::Debug, T> CheckedPackagePlanCertificateChecker<'a, E, T> {
         map_stop: fn(
             fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateCheckStop,
         ) -> PlanStopCause<E, T>,
-        checker: for<'r> fn(
+        checker: for<'r, 'c> fn(
             fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateCheckRequest<'r>,
+            &mut EvalContext<'c>,
         ) -> Result<
             fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateOutcome,
             fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateCheckStop,
@@ -74,6 +76,7 @@ impl<E: std::fmt::Debug, T> super::PlanCertificateChecker<E, T>
         transport: fsl_replay_base::plan_certificate_transport::PlanCertificateTransport,
         budget: Budget,
         plan_value: Option<&Rational>,
+        exec: &mut EvalContext<'_>,
     ) -> Result<CertificateOutcome, PlanStopCause<E, T>> {
         (self.checker)(
             fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateCheckRequest {
@@ -83,6 +86,7 @@ impl<E: std::fmt::Debug, T> super::PlanCertificateChecker<E, T>
                 budget,
                 plan_value,
             },
+            exec,
         )
         .map(certificate_outcome)
         .map_err(self.map_stop)
@@ -326,9 +330,7 @@ pub(crate) fn write<R, O: PlanOperations<R>>(
         let mut layer: Vec<usize> = (0..search.nodes.len())
             .filter(|index| search.nodes[*index].depth == depth)
             .collect();
-        search
-            .order_layer(&mut layer)
-            .map_err(|stop| kernel_cause(search.ctx, stop))?;
+        search.order_layer(&mut layer)?;
         order.extend(layer);
     }
     let bound = search.request.limits.get(PlanLimit::MaxCertificateEntries);

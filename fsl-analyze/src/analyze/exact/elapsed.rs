@@ -57,7 +57,7 @@ fn refute_symbolic(
     solution: &crate::exact_probabilistic::elapsed_region::Solution,
     region: bool,
     scale: u64,
-    exec: &mut EvalContext<'_>,
+    exec: &ItemExec<'_>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     if solution.initial != request.start {
@@ -66,7 +66,7 @@ fn refute_symbolic(
     let finite = if crate::exact_probabilistic::every_delay_given(request.system, request.claim) {
         Ok(None)
     } else {
-        solution.finite_paths(request.product, request.limits, request.cancel, &mut *exec)
+        solution.finite_paths(request.product, request.limits, exec)
     };
     match finite {
         Ok(Some(produced)) => {
@@ -140,7 +140,7 @@ fn refute_symbolic(
     let timed = match fsl_eval::simulation::model::TimedSystem::for_subject(
         request.system,
         request.claim.subject(),
-        exec,
+        &exec.ctx(),
     ) {
         Ok(timed) => timed,
         Err(error) => return EngineReport::Refused(subject_refusal(&error)),
@@ -311,8 +311,7 @@ pub(super) fn run(
         edges: limits.model.limits.max_transitions,
         scalar_bits: limits.max_rational_bits,
     };
-    let admitted =
-        crate::exact_probabilistic::admit_in_scope(simulation.clone(), &mut *exec, cancel);
+    let admitted = crate::exact_probabilistic::admit_in_scope(simulation.clone(), exec, cancel);
     let checker = check_subject(&simulation, exec);
     if let Some(cause) = cancel.tripped() {
         return settled(ExactProbBuildIssue::Cancelled(cause), subject);
@@ -338,7 +337,7 @@ pub(super) fn run(
         return not_yet(NOT_YET);
     }
     let (route, region_route, exact_kernel) =
-        match route_configuration(&system, &timed, claim, &limits, cancel, subject) {
+        match route_configuration(&system, &timed, claim, &limits, exec, subject) {
             Ok(configuration) => configuration,
             Err(report) => return report,
         };
@@ -369,10 +368,10 @@ pub(super) fn run(
             &system,
             build_timed,
             claim,
-            accounting::timed_model(accounting, &limits),
-            cancel,
+            &limits,
             region_route,
             candidate::NativeProbabilityOperations,
+            exec,
         ) {
             Ok((built, analysis)) => (built, None, analysis),
             Err(refusal) => return build_refusal(refusal, subject),
@@ -380,7 +379,7 @@ pub(super) fn run(
     } else {
         match build_retaining_monitor_routed(
             accounting::timed_product(accounting, product_request),
-            &mut *exec,
+            exec,
             region_route,
             cancel,
             candidate::NativeProbabilityOperations,
@@ -494,8 +493,7 @@ pub(super) fn run(
         q,
         at_least,
         region_analysis.as_ref(),
-        accounting::solver(accounting, &limits),
-        cancel,
+        &limits,
         exec,
     ) {
         Ok(solution) => solution,
@@ -543,8 +541,7 @@ pub(super) fn run(
                     q,
                     at_least,
                     region_analysis.as_ref(),
-                    accounting::solver(accounting, &limits),
-                    cancel,
+                    &limits,
                     exec,
                 ) {
                     Ok(solution) => solution,
@@ -566,8 +563,7 @@ pub(super) fn run(
             q,
             at_least,
             region_analysis.as_ref(),
-            accounting::solver(accounting, &limits),
-            cancel,
+            &limits,
             exec,
         ) {
             Ok(solution) => solution,
@@ -710,10 +706,10 @@ fn route_configuration(
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
     limits: &fsl_replay::ExactProbLimits,
-    cancel: &Cancel,
+    exec: &ItemExec<'_>,
     subject: SubjectLimits<'_>,
 ) -> Result<(Option<super::timed_route::TimedRoute>, bool, bool), EngineReport> {
-    let route = super::timed_route::timed_route(system, timed, claim, limits, cancel);
+    let route = super::timed_route::timed_route(system, timed, claim, limits, exec);
     match route {
         Some(super::timed_route::TimedRoute::Stopped(ProductStop::NativeConstruction(stop))) => {
             return Err(EngineReport::Refused(

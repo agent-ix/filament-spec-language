@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Analyze presentation of settlement-owned per-step refinement records.
 
-use filament_exact::Cancel;
+use fsl_eval::context::EvalContext;
 use fsl_replay::settle::model_check::step_records as native;
 pub use native::{
     StepRecordResult, StepSimulationItem, StepSimulationRecord, StepSimulationRefusal,
@@ -55,7 +55,7 @@ impl StepSimulationRecords {
 /// the higher-layer item-wire presentation.
 pub fn settle_step_simulations(
     item: StepSimulationItem<'_>,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<StepSimulationRecords, StepSimulationRefusal> {
-    native::settle_step_simulations(item, cancel).map(|inner| StepSimulationRecords { inner })
+    native::settle_step_simulations(item, ctx).map(|inner| StepSimulationRecords { inner })
 }

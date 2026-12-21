@@ -163,7 +163,7 @@ fn required_preparation_refusal(error: &fsl_replay::NativeProtocolPrefixRefusal)
         );
     }
     match error {
-        Stop::Stopped { stop, .. } => crate::analyze::items::kernel_stop_refusal(*stop),
+        Stop::Stopped { stop, .. } => kernel_stop_refusal_borrowed(stop),
         Stop::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
             fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
         )) => Refusal::Allocation {
@@ -171,6 +171,34 @@ fn required_preparation_refusal(error: &fsl_replay::NativeProtocolPrefixRefusal)
             location: None,
         },
         _ => Refusal::Failed(RecordingRefusal::native_prefix_code(error)),
+    }
+}
+
+/// Project a borrowed native stop without cloning its non-Clone kernel payload.
+fn kernel_stop_refusal_borrowed(stop: &filament_exact::Stop) -> Refusal {
+    use filament_exact::{PhysicalStop, Stop};
+    use fsl_replay::IncompleteCause;
+
+    match stop {
+        Stop::Cancelled {
+            cause: filament_exact::CancelCause::Deadline,
+        } => Refusal::Incomplete(IncompleteCause::TimedOut),
+        Stop::Cancelled { cause } => {
+            Refusal::Incomplete(IncompleteCause::Cancelled { source: *cause })
+        }
+        Stop::ValueLimit { .. } | Stop::Physical(PhysicalStop::WorkspaceLimit { .. }) => {
+            Refusal::Incomplete(IncompleteCause::ResourceExhausted)
+        }
+        Stop::Physical(PhysicalStop::Allocation { requested_bytes }) => Refusal::Allocation {
+            requested: *requested_bytes,
+            location: None,
+        },
+        Stop::Physical(PhysicalStop::Capacity { .. }) | Stop::Semantic(_) => {
+            Refusal::Failed(CatalogCode::new(
+                "runtime_invariant",
+                "established-invariant-broken",
+            ))
+        }
     }
 }
 
@@ -208,7 +236,10 @@ fn package_clause_failure(error: fsl_eval::simulation::model::PendingClauseForm)
             ))
         }
         PendingClauseForm::Read(fsl_package::BareClauseRefusal::Stopped(stop))
-        | PendingClauseForm::Build(PackageClauseRefusal::Stopped(stop)) => {
+        | PendingClauseForm::Build(PackageClauseRefusal::Stopped(stop))
+        | PendingClauseForm::Build(PackageClauseRefusal::Domains(
+            fsl_semantics::family::ClassifyFailure::Stopped(stop),
+        )) => {
             EngineReport::Refused(crate::analyze::items::kernel_stop_refusal(stop))
         }
         PendingClauseForm::Build(
@@ -320,9 +351,9 @@ pub(crate) fn finite_replay_item<'a>(
             let engine_limits = match finite_replay_limits(limits, exec.bounds(), exec.builder()) {
                 Ok(limits) => limits,
                 Err(stop) => {
-                    return finite_replay_report_fault(super::finite_replay::ReplayFault::Kernel(
-                        stop,
-                    ))
+                    return Ok(finite_replay_report_fault(
+                        super::finite_replay::ReplayFault::Kernel(stop),
+                    ));
                 }
             };
             let materializer = FiniteReplayMaterializer {

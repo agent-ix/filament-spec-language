@@ -8,6 +8,8 @@
 
 use super::candidate::{rational_bytes, sort, CandidateBudget};
 use super::*;
+use crate::exact_probabilistic::Fail;
+use crate::exact_probabilistic::ItemExec;
 use crate::exact_probabilistic::{
     avoiding_policy, bottom_components, decide_reachability, decide_until, induced_chain,
     policy_action, ExactProbLimits, ProbStateId, ProductAction,
@@ -48,13 +50,13 @@ pub(super) fn refute(
     cancel: &Cancel,
     subject: SubjectLimits<'_>,
     budget: &mut CandidateBudget<'_>,
-    exec: &mut EvalContext<'_>,
+    exec: &ItemExec<'_>,
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     // The candidate's charges read the route context; the witness replay
     // below evaluates under it again.
-    let ctx: &EvalContext<'_> = exec;
+    let ctx = exec.ctx();
     let label = |state: usize, at: usize| {
         product
             .labels
@@ -160,12 +162,19 @@ pub(super) fn refute(
     // undecided bottom component it reaches realizes the extreme. Under a
     // fairness set the caller's policy is already the checked fair one
     // (FR-200), and another value-preserving action may be unfair.
-    let region = |extreme: i64| {
-        let extreme = Rational::from_integer(filament_exact::Integer::from(extreme));
+    let region = |extreme: i64| -> Result<Vec<bool>, Fail> {
+        let extreme =
+            super::arithmetic::from_integer(exec, &filament_exact::Integer::from(extreme))?;
         values
             .iter()
-            .map(|value| !matches!(value, ExtRational::Finite(value) if *value == extreme))
-            .collect::<Vec<_>>()
+            .map(|value| match value {
+                ExtRational::Finite(value) => {
+                    Ok(super::arithmetic::compare(exec, value, &extreme)?
+                        != std::cmp::Ordering::Equal)
+                }
+                ExtRational::PlusInfinity => Ok(true),
+            })
+            .collect()
     };
     let stopped = |stop: Stop| match stop {
         Stop::Solver(error) => unbounded_failure(error, limits, subject),
@@ -177,16 +186,17 @@ pub(super) fn refute(
                 && claim.fairness().is_empty()
                 && boundary.accepting == boundary.undecided_accepts =>
         {
-            avoiding_policy(
-                product,
-                &region(i64::from(boundary.accepting)),
-                policy,
-                false,
-                &mut || step(budget, ctx).map_err(Stop::from),
-            )
+            let region = match region(i64::from(boundary.accepting)) {
+                Ok(region) => region,
+                Err(Fail::Stopped(record)) => return stopped(&record),
+                Err(Fail::Kernel(_)) => return broken(),
+            };
+            avoiding_policy(product, &region, policy, false, &mut || {
+                step(budget, &ctx).map_err(Stop::from)
+            })
         }
         Role::RewardLower if every => avoiding_policy(product, &target, policy, true, &mut || {
-            step(budget, ctx).map_err(Stop::from)
+            step(budget, &ctx).map_err(Stop::from)
         }),
         _ => Ok(policy.to_vec()),
     };
@@ -195,13 +205,13 @@ pub(super) fn refute(
         Err(stop) => return stopped(stop),
     };
     let chain = induced_chain(product, &selected);
-    let reached = match reached(&chain, start, &stop, budget, ctx) {
+    let reached = match reached(&chain, start, &stop, budget, &ctx) {
         Ok(reached) => reached,
         Err(error) => return document_failure(error, subject),
     };
     let evidence = match &role {
         Role::Avoidance(boundary) => avoidance(
-            &chain, start, boundary, &reached, threshold, limits, cancel, budget, ctx,
+            &chain, start, boundary, &reached, threshold, limits, cancel, budget, &ctx,
         ),
         Role::RewardLower | Role::RewardUpper => {
             let ProbForm::ExpectedReward { reward, .. } = &claim.form() else {
@@ -218,7 +228,7 @@ pub(super) fn refute(
                 limits,
                 cancel,
                 budget,
-                ctx,
+                &ctx,
             )
         }
     };
@@ -248,14 +258,14 @@ pub(super) fn refute(
         budget.key(ctx, binding, model)
     }
     let key = |budget: &mut CandidateBudget<'_>, state: usize| {
-        state_key(product, binding, budget, ctx, state)
+        state_key(product, binding, budget, &ctx, state)
     };
     let mut values = Vec::new();
     for (state, value) in &evidence.values {
         if !reached.get(*state).copied().unwrap_or(false) {
             continue;
         }
-        if let Err(error) = budget.reserve(ctx, rational_bytes(value)) {
+        if let Err(error) = budget.reserve(&ctx, rational_bytes(value)) {
             return document_failure(error, subject);
         }
         match key(budget, *state) {
@@ -346,7 +356,7 @@ pub(super) fn refute(
         &stutters,
         document_limits,
         budget,
-        ctx,
+        &ctx,
         &mut |budget, state| key(budget, state),
     ) {
         Ok(base) => base,
@@ -545,7 +555,10 @@ fn subsystem_base(
 }
 
 /// Poll the route's cancellation and deadline between graph steps.
-fn step(budget: &CandidateBudget<'_>, ctx: &EvalContext<'_>) -> Result<(), ProbabilityDocumentError> {
+fn step(
+    budget: &CandidateBudget<'_>,
+    ctx: &EvalContext<'_>,
+) -> Result<(), ProbabilityDocumentError> {
     budget.poll(ctx)
 }
 
