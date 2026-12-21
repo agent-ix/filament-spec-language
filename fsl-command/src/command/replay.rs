@@ -52,7 +52,7 @@ mod tests {
             &deadline,
         );
         assert!(
-            matches!(failure, Err(RunCause::Replay(failure)) if matches!(failure.refusal, fsl_replay::ReplayRefusal::Cancelled(CancelCause::Deadline)))
+            matches!(failure, Err(RunCause::NativeStop(filament_exact::Stop::Cancelled { cause: CancelCause::Deadline })))
         );
     }
 }
@@ -71,23 +71,6 @@ impl ReplayFailure {
     #[implements("FSpec-FR-461-AC-1")]
     pub(super) fn refusal_document(&self) -> fsl_replay::OutcomeDocument {
         use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus, ReplayRefusal};
-
-        if matches!(self.refusal, ReplayRefusal::Cancelled(_))
-            && matches!(
-                self.outcome
-                    .diagnostics()
-                    .first()
-                    .and_then(OutcomeDiagnostic::locus),
-                Some(OutcomeLocus::Input { .. })
-            )
-        {
-            return OutcomeDocument::new(
-                fsl_replay::Operation::Replay,
-                None,
-                self.refusal.code().category(),
-            )
-            .with_diagnostics(self.outcome.diagnostics().to_vec());
-        }
 
         // Only the original command document knows which request the wire
         // pointer belongs to. Keep its path when replaying the E4 projection.
@@ -244,14 +227,11 @@ pub(super) fn run_bytes(
     cancel: &Cancel,
     deadline: &super::analyze::deadline::RouteDeadline<'_>,
 ) -> Result<RunResult> {
-    let cancelled = |cause| {
-        let refusal = fsl_replay::ReplayRefusal::Cancelled(cause);
-        let outcome = fsl_replay::OutcomeDocument::from_replay_refusal_at(&refusal, request_path);
-        RunCause::Replay(Box::new(ReplayFailure { refusal, outcome }))
-    };
     let poll = || {
         deadline.poll();
-        cancel.cause().map_or(Ok(()), |cause| Err(cancelled(cause)))
+        cancel.cause().map_or(Ok(()), |cause| {
+            Err(RunCause::NativeStop(filament_exact::Stop::Cancelled { cause }))
+        })
     };
     poll()?;
     let Object(envelope): Object<wire::Envelope<'_>> = serde_json::from_slice(bytes)?;
@@ -262,28 +242,10 @@ pub(super) fn run_bytes(
     let mut request = crate::replay_request::read(
         envelope.request.get().as_bytes(),
         limits.input_bytes,
-        |path, pointer| {
+        |path, _pointer| {
             deadline.poll_at(DeadlineCheckpoint::ReplayInput(files));
             if let Some(cause) = cancel.cause() {
-                let refusal = fsl_replay::ReplayRefusal::Cancelled(cause);
-                let outcome =
-                    fsl_replay::OutcomeDocument::from_replay_refusal_at(&refusal, request_path);
-                let diagnostics = outcome
-                    .diagnostics()
-                    .iter()
-                    .cloned()
-                    .map(|diagnostic| {
-                        diagnostic.with_locus(Some(fsl_replay::OutcomeLocus::Input {
-                            operand: request_path.unwrap_or(path).to_owned(),
-                            member: Some(path.to_owned()),
-                            pointer: Some(pointer.to_owned()),
-                        }))
-                    })
-                    .collect();
-                return Err(RunCause::Replay(Box::new(ReplayFailure {
-                    refusal,
-                    outcome: outcome.with_last_stage(None).with_diagnostics(diagnostics),
-                })));
+                return Err(RunCause::NativeStop(filament_exact::Stop::Cancelled { cause }));
             }
             files = files.saturating_add(1);
             let read = check_file_count(FileCounts {
@@ -302,7 +264,7 @@ pub(super) fn run_bytes(
         Vec::new(),
     )?;
     poll()?;
-    caller.apply_to_replay(&mut request.stage_limits);
+    caller.apply_to_replay(&mut request.stage_limits, &mut request.value_limits);
     let mut output_owner = super::package_run::output_owner(caller.emit_output_bytes());
     let request = fsl_replay::decode_replay_request(request, limits);
     poll()?;
@@ -333,9 +295,10 @@ pub(super) fn run_bytes(
                 requirements: None,
                 sources: crate::Sources::default(),
             };
-            deadline
-                .commit_at(DeadlineCheckpoint::RunPublication)
-                .map_or(Ok(published), |cause| Err(cancelled(cause)))
+            deadline.commit_at(DeadlineCheckpoint::RunPublication).map_or(
+                Ok(published),
+                |cause| Err(RunCause::NativeStop(filament_exact::Stop::Cancelled { cause })),
+            )
         }
         Err(refusal) => {
             let outcome =
