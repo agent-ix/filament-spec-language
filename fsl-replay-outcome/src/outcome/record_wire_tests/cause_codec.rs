@@ -10,17 +10,17 @@ use fsl_foundation::value_wire::ValueWireError;
 use fsl_foundation::Code;
 use ix_trace_rs::trace;
 
-/// Owner-denied rows publish no partial result and retain native counters.
+/// Owner-denied rows publish no partial result and retain the native denial.
 #[test]
 #[trace("FR-286-AC-21")]
 fn codec_diagnostic_keeps_direct_and_nested_owner_denials() {
     for error in [
-        CauseCodecError::OutputAdmission(OutputAdmissionFailure::Work {
+        CauseCodecError::OutputAdmission(OutputAdmissionFailure::ProjectedNodes {
             limit: 19,
             consumed: 17,
             requested: 3,
         }),
-        CauseCodecError::IncompleteProjectionAdmission(OutputAdmissionFailure::OutputBytes {
+        CauseCodecError::IncompleteProjectionAdmission(OutputAdmissionFailure::ProjectedNodes {
             limit: u64::MAX,
             consumed: u64::MAX - 1,
             requested: 2,
@@ -30,18 +30,12 @@ fn codec_diagnostic_keeps_direct_and_nested_owner_denials() {
             .output_admission_failure()
             .expect("original typed denial");
         let pointer = std::ptr::from_ref(original);
-        let (setting, limit, consumed, requested) = match original {
-            OutputAdmissionFailure::Work {
-                limit,
-                consumed,
-                requested,
-            } => ("accounting.work_units", limit, consumed, requested),
-            OutputAdmissionFailure::OutputBytes {
-                limit,
-                consumed,
-                requested,
-            } => ("emit.output_bytes", limit, consumed, requested),
-        };
+        let setting = fsl_foundation::Setting::OutputProjectedNodes.name();
+        let OutputAdmissionFailure::ProjectedNodes {
+            limit,
+            consumed,
+            requested,
+        } = original;
         let (code, cause) = fsl_replay_base::shared_wire::diagnostic::output_admission_catalog(original);
         let diagnostic = fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic::from_cause_codec_error(&error);
         let wire = serde_json::to_value(&diagnostic).expect("canonical diagnostic");
@@ -63,10 +57,10 @@ fn codec_diagnostic_keeps_direct_and_nested_owner_denials() {
                 .collect::<Vec<_>>(),
             ["actual", "bound", "kind", "setting"]
         );
-        assert!(matches!(error.output_admission_failure().unwrap(),
-            OutputAdmissionFailure::Work { requested: actual, .. }
-            | OutputAdmissionFailure::OutputBytes { requested: actual, .. }
-            if actual == requested
+        assert!(matches!(
+            error.output_admission_failure().unwrap(),
+            OutputAdmissionFailure::ProjectedNodes { requested: actual, .. }
+                if actual == requested
         ));
         let row = crate::outcome::OutcomeDocument::from_replay_output_failure(4, &error);
         assert_eq!(row.category(), code.category());

@@ -24,8 +24,7 @@ use ix_trace_rs::trace;
 #[test]
 fn tc_191_round_trips_the_fr351_record_and_compares_structurally() {
     let mut owner = OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 1_000_000,
-        output_bytes: 1_000_000,
+        projected_nodes: 1_000_000,
     });
     let bounds = fsl_replay_spine::route::test_bounds();
     let ctx = fsl_replay_spine::route::route_ctx(
@@ -74,7 +73,7 @@ fn tc_191_round_trips_the_fr351_record_and_compares_structurally() {
             ctx.builder(),
             &mut owner,
         )
-        .is_ok_and(|equal| equal)
+        .expect("the round-tripped path compares under the fixture bounds")
     );
     assert_eq!(
         round_tripped.record().unwrap().trace_position,
@@ -106,7 +105,7 @@ fn tc_191_round_trips_the_fr351_record_and_compares_structurally() {
             ctx.builder(),
             &mut owner,
         )
-        .is_ok_and(|equal| equal)
+        .expect("the distinct paths compare under the fixture bounds")
     );
 
     // FR-072-AC-5: an oversized encoding refuses. B3: `read_bounded`
