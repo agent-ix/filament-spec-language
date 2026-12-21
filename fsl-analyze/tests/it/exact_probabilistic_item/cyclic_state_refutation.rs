@@ -905,7 +905,12 @@ fn a_fair_minimum_ranking_over_the_repeatable_operation_cycle_is_malformed() {
     let initial = fsl_replay::model_state_product_key(Some(&binding.reference), &raw).unwrap();
     let malformed = json!({
         "identity": {
-            "node_id": fsl_foundation::node_wire::node_key_to_json(item_identity.node()).unwrap(),
+            "node_id": fsl_foundation::node_wire::node_key_to_json(
+                item_identity.node(),
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .unwrap(),
             "model": item_identity.model().map(|model| model.as_str()),
             "ordinal": item_identity.ordinal(),
         },
