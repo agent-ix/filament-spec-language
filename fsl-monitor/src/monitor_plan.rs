@@ -676,6 +676,39 @@ mod tests {
     }
 
     #[test]
+    #[trace("FR-277-AC-4", "FR-276-AC-5")]
+    fn buffer_capacity_preserves_physical_and_cancellation_stops() {
+        use filament_exact::{Cancel, CancelCause, PhysicalStop, Stop, StorageBudget, StorageClass};
+
+        let storage = StorageBudget::new(StorageClass::Workspace, 0);
+        let exact = ExactContext::new(fixture_bounds(), &storage);
+        assert!(matches!(
+            buffer_capacity(&ratio(2, 1), &ratio(10, 1), &exact),
+            Err(MonitorPlanError::Stopped(Stop::Physical(
+                PhysicalStop::WorkspaceLimit {
+                    class: StorageClass::Workspace,
+                    bound: 0,
+                    ..
+                }
+            )))
+        ));
+
+        let cancel = Cancel::new();
+        cancel.cancel(CancelCause::Deadline);
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_foundation::default_value_limits(),
+            &cancel,
+        );
+        let exact = ExactContext::new(&bounds, fixture_storage());
+        assert!(matches!(
+            buffer_capacity(&ratio(2, 1), &ratio(10, 1), &exact),
+            Err(MonitorPlanError::Stopped(Stop::Cancelled {
+                cause: CancelCause::Deadline
+            }))
+        ));
+    }
+
+    #[test]
     fn counter_gap_must_be_decidable_from_the_counter_width() {
         assert_eq!(validate_reading_gap(100, 16), Ok(()));
         assert_eq!(

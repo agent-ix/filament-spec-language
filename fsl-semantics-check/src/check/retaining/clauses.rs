@@ -296,6 +296,13 @@ fn type_state_clauses(
                 Err(StageFailure::Cancelled(_)) => {
                     stopped_at.get_or_insert(index);
                 }
+                Err(StageFailure::Stopped(stop)) => {
+                    refusals.push(SemanticCheckRefusal {
+                        location: location.clone(),
+                        cause: Box::new(CheckCause::Stopped(stop)),
+                    });
+                    stopped_at = stopped_at_or(stopped_at, index);
+                }
                 Err(StageFailure::Fault(fault)) => {
                     refusals.push(SemanticCheckRefusal {
                         location: location.clone(),

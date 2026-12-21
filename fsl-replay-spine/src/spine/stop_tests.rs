@@ -39,6 +39,38 @@ fn refusal(stop: ReadStop) -> RunRefusal {
     }
 }
 
+/// A front-end stage failure keeps cancellation, a raw kernel stop and a
+/// fault in distinct typed outcomes instead of inventing compile refusals.
+#[trace("FR-276-AC-5", "FR-285-AC-3")]
+#[test]
+fn front_end_refusal_or_fault_preserves_each_stop_kind() {
+    use super::{refusal_or_fault, FrontEndFailure, FrontEndStop};
+    use fsl_foundation::diagnostic::StageFailure;
+    use filament_exact::{CancelCause, PhysicalStop, Stop};
+
+    let cancelled: FrontEndFailure = StageFailure::Cancelled(CancelCause::Deadline);
+    assert!(matches!(
+        refusal_or_fault(cancelled),
+        Err(FrontEndStop::Cancelled(CancelCause::Deadline))
+    ));
+
+    let kernel_stop = Stop::Physical(PhysicalStop::Allocation {
+        requested_bytes: 17,
+    });
+    let stopped: FrontEndFailure = StageFailure::Stopped(kernel_stop.clone());
+    assert!(matches!(
+        refusal_or_fault(stopped),
+        Err(FrontEndStop::Kernel(actual)) if actual == kernel_stop
+    ));
+
+    let fault = filament_semantic_value::catalog::InternalFault::new("S2", "fixture-fault");
+    let failed: FrontEndFailure = StageFailure::Fault(fault.clone());
+    assert!(matches!(
+        refusal_or_fault(failed),
+        Err(FrontEndStop::Fault(actual)) if actual == fault
+    ));
+}
+
 /// An integer at the digit limit reads; one digit more stops the read with the
 /// value limit, the bound and the size needed.
 #[trace("FR-286-AC-5")]

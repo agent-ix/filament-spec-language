@@ -477,8 +477,7 @@ fn ignored_memory_diagnostic_has_no_certificate_and_full_fairness_still_checks()
 
     let request = certificate_request(&documents, &package, &selection);
     let mut output_owner = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 10_000_000,
-        output_bytes: 10_000_000,
+        projected_nodes: 10_000_000,
     });
     let record = settle_protocol_check(
         diagnostic,

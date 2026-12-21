@@ -1042,9 +1042,14 @@ pub(crate) fn run_reading_with_policy<W: super::SourceWriter, T>(
     let mut ctx = crate::route::route_ctx(&bounds, call.storage);
     let refusal = |failure| match failure {
         StageFailure::Cancelled(cause) => Box::new(RunRefusal::Cancelled(cause)),
+        StageFailure::Stopped(stop) => Box::new(RunRefusal::KernelStop(stop)),
         other => match front_end::refusal_or_fault(other) {
             Ok(refusal) => Box::new(RunRefusal::Compile(refusal)),
-            Err(fault) => Box::new(RunRefusal::Fault(fault)),
+            Err(front_end::FrontEndStop::Cancelled(cause)) => {
+                Box::new(RunRefusal::Cancelled(cause))
+            }
+            Err(front_end::FrontEndStop::Kernel(stop)) => Box::new(RunRefusal::KernelStop(stop)),
+            Err(front_end::FrontEndStop::Fault(fault)) => Box::new(RunRefusal::Fault(fault)),
         },
     };
     let parse_request = front_end::ParseRequest {

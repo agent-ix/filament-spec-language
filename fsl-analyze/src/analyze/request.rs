@@ -779,11 +779,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
             )));
         }
         Err(crate::provider::NotAdmitted::Stopped(stop)) => {
-            return Err(StageFailure::Refused(
-                super::AnalyzeRefusal::Binding(
-                    fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
-                ),
-            ));
+            return Err(StageFailure::Stopped(stop));
         }
         Err(crate::provider::NotAdmitted::Other(refusal)) => {
             own_refusal = refusal;
@@ -837,11 +833,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
             Err(BoundedWireGraphError::Graph(error)) => {
                 Ok(Err(super::GraphUnavailable::Unreadable(error.to_string())))
             }
-            Err(BoundedWireGraphError::Stop(stop)) => Err(StageFailure::Refused(
-                super::AnalyzeRefusal::Binding(
-                    fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
-                ),
-            )),
+            Err(BoundedWireGraphError::Stop(stop)) => Err(StageFailure::Stopped(stop)),
         }
     };
     let mut unavailable_nodes = BTreeMap::new();
@@ -883,11 +875,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
                 )));
             }
             Err(crate::provider::NotAdmitted::Stopped(stop)) => {
-                return Err(StageFailure::Refused(
-                    super::AnalyzeRefusal::Binding(
-                        fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
-                    ),
-                ));
+                return Err(StageFailure::Stopped(stop));
             }
             Err(crate::provider::NotAdmitted::Other(refusal)) => match retained {
                 Some(retained) => {
