@@ -3,6 +3,20 @@
 
 pub use fsl_command::render_sources;
 
+/// Read a wire graph through its bounded native-join account for integration
+/// fixtures that inspect checked package identities.
+pub(crate) fn read_wire_graph(bytes: &[u8]) -> fsl_replay::WireGraph {
+    let native = filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX)
+        .with_read_storage_limit(u64::MAX);
+    fsl_replay::WireGraph::read_package_bytes_accounted(
+        bytes,
+        &native,
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &filament_exact::Cancel::new(),
+    )
+    .expect("the package wire graph is admitted under the fixture bounds")
+}
+
 mod certification_default_sites;
 mod check_imports;
 mod check_source_identity;

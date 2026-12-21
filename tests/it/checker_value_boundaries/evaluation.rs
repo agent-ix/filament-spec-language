@@ -93,11 +93,6 @@ fn recursive_evaluation_completes_with_the_expected_value() {
 }
 
 #[test]
-#[ignore = "QSL-4939: paid-work ledger and injected work-unit denial were removed from bounded execution"]
-// QSL-4939: bounded execution no longer exposes paid-work fuel exactness.
-fn recursive_paid_work_fuel_exactness_is_removed() {}
-
-#[test]
 fn nested_value_type_clone_compare_hash_debug_and_drop_use_bounded_stack() {
     std::thread::Builder::new()
         .stack_size(512 * 1024)

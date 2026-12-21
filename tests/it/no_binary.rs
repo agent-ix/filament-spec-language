@@ -107,10 +107,8 @@ fn only_developer_tool_packages_list_a_bin_target() {
 }
 
 /// FR-287-AC-2: `command` called in process with FR-027's compile request over
-/// the fixture succeeds with exit code 0, and with FR-100-AC-6's zero
-/// `work_units` run request is incomplete with exit code 22. The calls return
-/// their outcomes; they hold no handle on stdout or stderr, so none receives
-/// a byte.
+/// the fixture succeeds with exit code 0. The call returns its outcome and
+/// holds no handle on stdout or stderr, so neither receives a byte.
 #[trace("TC-771", "FR-287-AC-2")]
 #[test]
 fn command_returns_typed_outcomes_without_stream_writes() {
@@ -126,21 +124,4 @@ fn command_returns_typed_outcomes_without_stream_writes() {
     assert_eq!(compiled.status.code(), Some(0));
     assert!(!compiled.stdout.is_empty());
     assert!(compiled.stderr.is_empty());
-
-    let run = json!({"format":"native-run/1","request":{
-        "models":[],"program":{"source":source},
-        "call":{"function":"seven","arguments":[],"accounting":{"work_units":0}}}});
-    let run_path = directory.path().join("run.json");
-    std::fs::write(&run_path, serde_json::to_vec(&run).unwrap()).unwrap();
-    let ran = run_file(&run_path);
-    assert_eq!(ran.status.code(), Some(22));
-    let document: Value = serde_json::from_slice(&ran.stdout).unwrap();
-    assert_eq!(
-        document["outcome"],
-        json!({
-            "kind": "incomplete", "limit": "work_units", "value": "0",
-            "setting": "accounting.work_units"
-        })
-    );
-    assert!(ran.stderr.is_empty());
 }

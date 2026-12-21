@@ -296,11 +296,6 @@ fn t11_text_value_bounds_are_exact_and_refuse_normalized_overflow() {
     );
 }
 
-#[test]
-#[ignore = "QSL-4939: section 7 removes text paid-work ledger and injected denial hooks"]
-// QSL-4939: live text length and value cases cover the surviving semantics.
-fn t11_text_paid_work_ledger_and_denials_are_removed() {}
-
 #[trace("FSpec-TC-186", "FSpec-FR-141-AC-4")]
 #[test]
 fn t12_lexicographic_order_is_selected_by_the_profile() {
@@ -578,11 +573,6 @@ fn enum_accounting_exact_bounds_and_named_denials() {
     );
 }
 
-#[test]
-#[ignore = "QSL-4939: section 7 removes enum paid-work ledger and injected denial hooks"]
-// QSL-4939: enum membership and value semantics remain covered by live cases.
-fn enum_paid_work_ledger_and_denials_are_removed() {}
-
 // ---- generated vectors -----------------------------------------------------
 
 const ALPHABET: [char; 12] = [
@@ -698,11 +688,6 @@ fn generated_text_profiles_match_the_unicode_17_oracle() {
         }
     }
 }
-
-#[test]
-#[ignore = "QSL-4939: section 7 removes text paid-work injected denial checks"]
-// QSL-4939: the generated text values remain checked by the live oracle.
-fn generated_text_paid_work_denial_checks_are_removed() {}
 
 #[trace(
     "FSpec-TC-186",
@@ -907,11 +892,6 @@ fn t16_length_refusal_uses_profile_specific_value_limits() {
     ));
 }
 
-#[test]
-#[ignore = "QSL-4939: section 7 removes T16 text paid-work ordering checks"]
-// QSL-4939: only removed paid-work ordering telemetry was asserted here.
-fn t16_text_paid_work_order_is_removed() {}
-
 const T14: ValueLimits = ValueLimits {
     integer_bits: 0,
     decimal_digits: 0,
@@ -935,11 +915,6 @@ fn t14_non_normalizing_profiles_charge_no_normalization() {
         );
     }
 }
-
-#[test]
-#[ignore = "QSL-4939: section 7 removes text normalization paid-work telemetry"]
-// QSL-4939: normalized text values remain covered by retained semantic checks.
-fn t14_text_paid_work_ledger_is_removed() {}
 
 #[trace("FSpec-TC-186", "FSpec-FR-141-AC-3", "FSpec-FR-141-AC-5")]
 #[test]

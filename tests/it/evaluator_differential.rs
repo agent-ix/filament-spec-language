@@ -7,11 +7,11 @@
 use std::fs;
 
 use filament_eval_corpus::{
-    Bundle, CaseEvaluator, CaseKey, CaseRecord, ComparedRecord, DivergenceKind, NoRecord, Pair,
+    Bundle, CaseEvaluator, CaseKey, CaseRecord, ComparedRecord, DivergenceKind, Pair,
 };
 use ix_trace_rs::trace;
 
-use super::evaluator_harness::fixed::{self, count_work_units, Expected};
+use super::evaluator_harness::fixed::{self, Expected};
 use super::evaluator_harness::runner::{
     completed_integer, run_bundles, AdmittedSet, NoStdSide, StdSide,
 };
@@ -121,57 +121,6 @@ fn fixed_cases_have_their_hand_derived_outcomes() {
     }
 }
 
-/// `-short` and `-exact` limits are the hand-derived spend `w` and `w - 1`:
-/// both sides spend exactly `w` on the unlimited `count`, `-exact` completes
-/// and `-short` stops at `work_units`.
-#[test]
-#[ignore = "QSL-4939: fixed work-unit boundary cases have no bounded corpus representation"]
-// QSL-4939: exact/short paid-work fuel assertions were removed by bounded execution.
-#[trace("FR-262-AC-1", "FR-402-AC-6")]
-fn fixed_case_limits() {
-    assert_eq!(count_work_units(3), 42);
-    assert_eq!(count_work_units(100_000), 1_200_006);
-    let bundle = Bundle::load("checked-in", &checked_in_dir()).expect("the bundle loads");
-    let admitted = AdmittedSet::admit(std::slice::from_ref(&bundle)).expect("admits");
-    let std_side = StdSide::new(&admitted);
-    let no_std_side = NoStdSide {
-        admitted: &admitted,
-    };
-    let consumed = |id: &str, evaluator: &dyn CaseEvaluator| -> String {
-        let case = bundle
-            .cases
-            .iter()
-            .find(|case| case.case_id() == id)
-            .expect("a fixed case");
-        let record = evaluator
-            .evaluate(
-                CaseKey {
-                    bundle: "checked-in",
-                    case_id: id,
-                },
-                case,
-            )
-            .expect("a record");
-        record.as_value()["consumed"]["work_units"]
-            .as_str()
-            .expect("a decimal string")
-            .to_owned()
-    };
-    for evaluator in [&std_side as &dyn CaseEvaluator, &no_std_side] {
-        // `-exact` runs at exactly `w` and completes having spent it all.
-        assert_eq!(consumed("fr402/count-3", evaluator), "42");
-        assert_eq!(
-            consumed("fr262/ac1/count-100000-exact", evaluator),
-            "1200006"
-        );
-        // `-short` spends everything below the denied charge and keeps it.
-        let short = consumed("fr402/count-3-short", evaluator)
-            .parse::<u64>()
-            .unwrap();
-        assert!(short <= 41, "{short}");
-    }
-}
-
 /// FR-402's pass criterion over the checked-in bundle: every case runs on both
 /// sides and the compared records, outcome and charge log, are equal. The
 /// records of `fr402/count-3` carry the charge log.
@@ -251,10 +200,11 @@ fn admission_scopes_case_identity_to_its_bundle() {
     assert_eq!(checked.arguments(), external.arguments());
 }
 
-/// The same case id in two named bundles remains two distinct run entries.
+/// The same case id in two named bundles remains two distinct run entries,
+/// with the external bundle's distinct semantic expected result checked.
 #[test]
-#[ignore = "QSL-4939: expected records encode removed Meter work counters"]
-// QSL-4939: external expected/std divergence still depends on Meter records.
+#[ignore = "QSL-4939: filament-eval-corpus compared-record API still requires Meter telemetry"]
+// QSL-4939: external expected/std divergence awaits its bounded record API.
 #[trace("FR-402-AC-8")]
 fn an_external_bundle_can_reuse_a_case_id() {
     let checked_in = Bundle::load("checked-in", &checked_in_dir()).expect("the checked-in bundle");
@@ -272,7 +222,8 @@ fn an_external_bundle_can_reuse_a_case_id() {
         .evaluate(key, case)
         .expect("the std record");
     let mut wrong_expected = expected.as_value().clone();
-    wrong_expected["consumed"]["work_units"] = serde_json::Value::String("0".to_owned());
+    wrong_expected["result"]["outcome"]["value"]["integer"] =
+        serde_json::Value::String("0".to_owned());
     let wrong_expected = ComparedRecord::from_value(wrong_expected)
         .expect("the changed expected record remains well formed");
 
@@ -352,71 +303,4 @@ fn generated_packages_are_deterministic_and_admit() {
         usize::try_from(generator::COUNT).unwrap()
     );
     AdmittedSet::admit(&[bundle]).expect("every generated unit admits");
-}
-
-#[test]
-#[ignore = "QSL-4939: generated evaluator parity depends on Meter-based compared records"]
-// QSL-4939: outcome parity can be restored when the external record API accepts bounded contexts.
-fn generated_packages_give_equal_outcome_and_charge_log() {}
-
-/// A `CaseEvaluator` wrapping the real `no_std` side that changes one
-/// `charges[0].sizes` entry of each record that has a charge log.
-struct WrongCharge<'a>(NoStdSide<'a>);
-
-impl CaseEvaluator for WrongCharge<'_> {
-    fn evaluate(&self, key: CaseKey<'_>, case: &CaseRecord) -> Result<ComparedRecord, NoRecord> {
-        let record = self.0.evaluate(key, case)?;
-        let mut value = record.as_value().clone();
-        if let Some(sizes) = value["charges"]
-            .get_mut(0)
-            .and_then(|charge| charge.get_mut("sizes"))
-            .and_then(serde_json::Value::as_object_mut)
-        {
-            sizes.insert("integer_bits".to_owned(), "4242".into());
-        }
-        ComparedRecord::from_value(value).ok_or(NoRecord {
-            reason: "the stub's record left the form".to_owned(),
-        })
-    }
-}
-
-fn wrong_no_std<'a>(admitted: &'a AdmittedSet) -> Box<dyn CaseEvaluator + 'a> {
-    Box::new(WrongCharge(NoStdSide { admitted }))
-}
-
-/// A wrong `no_std` side changes real records: the runner pairs `std/no_std`,
-/// names the first differing case and the first differing JSON pointer, and
-/// still runs every other case. This is the real loader, runner and comparator.
-#[test]
-#[ignore = "QSL-4939: the wrong-evaluator check edits removed charge-log observations"]
-// QSL-4939: the external comparison schema still requires a Meter charge log.
-#[trace("FR-402-AC-7")]
-fn wrong_evaluator_stub_names_the_first_differing_case() {
-    let report = run_bundles(&[("checked-in", checked_in_dir().as_path())], &wrong_no_std)
-        .expect("the checked-in bundle loads and admits");
-    assert_eq!(
-        report.cases_run, 22,
-        "no case is skipped after a divergence"
-    );
-    assert!(!report.passed());
-    let first = report.first_divergence().expect("a divergence");
-    // `count-100000`, `-short` and `-exact` carry no charge log (it truncates
-    // at 4096 charges), so the first case the stub changes is the next one.
-    assert_eq!(first.case_id, "fr262/ac5/literal");
-    let DivergenceKind::Differs { pair, difference } = &first.kind else {
-        panic!("expected a differing record, got {first:?}");
-    };
-    assert_eq!(*pair, Pair::StdNoStd);
-    assert!(
-        difference.pointer.starts_with("/charges/0/sizes"),
-        "{}",
-        difference.pointer
-    );
-    // Every case whose log has an entry diverges, and only those: the three
-    // `count-100000` cases keep no log and `count-3-boolean` makes no charge.
-    assert!(report
-        .divergences
-        .iter()
-        .all(|divergence| divergence.case_id != "fr262/ac1/count-100000"));
-    assert_eq!(report.divergences.len(), 18);
 }

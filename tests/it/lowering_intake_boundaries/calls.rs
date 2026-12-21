@@ -14,7 +14,6 @@ const PROGRAM: &str = "function difference using v(left: Int[0, 9], right: Int[0
 fn call(
     function: &str,
     arguments: Vec<CallArgument>,
-    work: u64,
 ) -> Result<CallOutcome, Box<RunRefusal>> {
     let text = source(PROGRAM);
     spine::run(fsl_replay::RunRequest::new(
@@ -53,7 +52,7 @@ fn the_named_call_binds_by_parameter_identity_instead_of_request_position() {
         (vec![integer("right", 3), integer("left", 8)], "5"),
         (vec![integer("left", 3), integer("right", 8)], "-5"),
     ] {
-        let CallOutcome::Completed(value) = call("difference", arguments, 1000).unwrap() else {
+        let CallOutcome::Completed(value) = call("difference", arguments).unwrap() else {
             panic!("call must complete");
         };
         assert_eq!(value.form(), json!({"integer":expected}));
@@ -63,7 +62,7 @@ fn the_named_call_binds_by_parameter_identity_instead_of_request_position() {
 #[test]
 #[trace("FR-100-AC-4", "FR-100-AC-7")]
 fn missing_duplicate_and_foreign_argument_names_keep_the_offending_parameter() {
-    let missing = call("difference", vec![integer("right", 3)], 1000).unwrap_err();
+    let missing = call("difference", vec![integer("right", 3)]).unwrap_err();
     assert!(
         matches!(&*missing, RunRefusal::UnboundParameter { parameter } if parameter == "left"),
         "{missing:?}"
@@ -71,7 +70,6 @@ fn missing_duplicate_and_foreign_argument_names_keep_the_offending_parameter() {
     let duplicate = call(
         "difference",
         vec![integer("left", 3), integer("left", 4), integer("right", 1)],
-        1000,
     )
     .unwrap_err();
     assert!(
@@ -81,7 +79,6 @@ fn missing_duplicate_and_foreign_argument_names_keep_the_offending_parameter() {
     let foreign = call(
         "difference",
         vec![integer("left", 3), integer("right", 4), integer("other", 1)],
-        1000,
     )
     .unwrap_err();
     assert!(
@@ -100,7 +97,7 @@ fn malformed_and_unknown_function_selections_are_typed_call_refusals() {
         "difference.",
         "7difference",
     ] {
-        let refusal = call(function, vec![], 1000).unwrap_err();
+        let refusal = call(function, vec![]).unwrap_err();
         assert!(
             matches!(&*refusal, RunRefusal::MissingDeclaration { function: found } if found == function),
             "{function}: {refusal:?}"
@@ -112,19 +109,14 @@ fn malformed_and_unknown_function_selections_are_typed_call_refusals() {
 
 #[test]
 #[trace("FR-100-AC-6", "FR-100-AC-7")]
-fn zero_evaluation_work_is_incomplete_while_the_same_call_with_work_completes() {
+fn a_named_boolean_call_completes_under_bounded_execution() {
     let arguments = || {
         vec![CallArgument {
             parameter: "flag".to_owned(),
             value: Value::Boolean(false),
         }]
     };
-    let outcome = call("negateFlag", arguments(), 0).unwrap();
-    let CallOutcome::Incomplete(incomplete) = outcome else {
-        panic!("zero work must stop: {outcome:?}");
-    };
-    assert_eq!(incomplete.setting_name(), "accounting.work_units");
-    let CallOutcome::Completed(value) = call("negateFlag", arguments(), 1000).unwrap() else {
+    let CallOutcome::Completed(value) = call("negateFlag", arguments()).unwrap() else {
         panic!("sufficient work must complete");
     };
     assert_eq!(value.form(), json!({"boolean":true}));

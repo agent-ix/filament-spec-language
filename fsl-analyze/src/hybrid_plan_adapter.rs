@@ -396,7 +396,7 @@ pub fn search_candidates<T, E>(
                                     })
                                 }
                             };
-                        let Some(candidate) = crate::hybrid_plan_rendering::candidate_source(
+                        let candidate = crate::hybrid_plan_rendering::candidate_source(
                             source,
                             model,
                             checked_model,
@@ -405,8 +405,18 @@ pub fn search_candidates<T, E>(
                             &schedule,
                             &horizon,
                             synthesis.goal(),
-                        ) else {
-                            continue;
+                            exec.bounds(),
+                            exec.builder(),
+                        );
+                        let candidate = match candidate {
+                            Ok(Some(candidate)) => candidate,
+                            Ok(None) => continue,
+                            Err(stop) => {
+                                return Ok(HybridCandidateSearch::Stopped {
+                                    counts: meter.counts,
+                                    cause: stop.into(),
+                                })
+                            }
                         };
                         let claim = fresh_claim_name(source, synthesis.name());
                         let value = settle(&candidate, &claim, &schedule)?;
@@ -1260,21 +1270,38 @@ pub fn fresh_claim_name(source: &str, synthesis_name: &str) -> String {
 
 /// Render an exact rational as a canonical source literal.
 #[implements("FSpec-FR-819-AC-1")]
-pub(crate) fn rational_text(value: &Rational) -> String {
-    if value.denominator().to_string() == "1" {
-        value.numerator().to_string()
+pub(crate) fn rational_text(
+    value: &Rational,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<String, Stop> {
+    let text = fsl_foundation::identity_text::WireLimits::new(bounds, storage);
+    if text.integer_text(value.denominator())? == "1" {
+        text.integer_text(value.numerator())
     } else {
-        format!("rational({}, {})", value.numerator(), value.denominator())
+        Ok(format!(
+            "rational({}, {})",
+            text.integer_text(value.numerator())?,
+            text.integer_text(value.denominator())?
+        ))
     }
 }
 
 /// Render a rational as the temporal interval bound used by generated plans.
 #[implements("FSpec-FR-819-AC-1")]
-pub(crate) fn temporal_interval_bounds(value: &Rational) -> String {
-    if value.denominator().to_string() == "1" {
-        format!("0, {}", rational_text(value))
+pub(crate) fn temporal_interval_bounds(
+    value: &Rational,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<String, Stop> {
+    let text = fsl_foundation::identity_text::WireLimits::new(bounds, storage);
+    if text.integer_text(value.denominator())? == "1" {
+        Ok(format!("0, {}", rational_text(value, bounds, storage)?))
     } else {
-        format!("rational(0, 1) s, {} s", rational_text(value))
+        Ok(format!(
+            "rational(0, 1) s, {} s",
+            rational_text(value, bounds, storage)?
+        ))
     }
 }
 

@@ -2992,7 +2992,7 @@ fn every_behavior_result(
         Ok(outcome) => outcome,
         Err(refusal) => {
             return Ok(crate::analyze::EngineReport::Refused(
-                crate::analyze::items::protocol_refusal(refusal),
+                crate::analyze::items::protocol_refusal(refusal, exec),
             ))
         }
     };
