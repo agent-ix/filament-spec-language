@@ -154,11 +154,11 @@ fn offered(
     bytes: &[u8],
     edit: impl FnOnce(&mut fsl_replay::ProbabilityCertificateDocument),
 ) -> Vec<u8> {
-    let mut document = read_probability_proof_document(bytes, limits(), &mut TestRoot::new().exec()).unwrap();
+    let mut document = read_probability_proof_document(bytes, limits(), &Cancel::new()).unwrap();
     let inner = document.document_mut();
     inner.identity = claim_identity(world.claim(name)).unwrap();
     edit(inner);
-    write_probability_proof_document(&document, limits(), &mut TestRoot::new().exec()).unwrap()
+    write_probability_proof_document(&document, limits(), &Cancel::new()).unwrap()
 }
 
 /// Edit the canonical document's objective and value rows as JSON.
@@ -249,10 +249,10 @@ fn cyclic_until_and_always_claims_prove_with_their_closed_profile_at_equality() 
         assert!(objective.get("failures").is_none());
         assert_eq!(objective["fairness"], serde_json::json!([]));
         assert_eq!(objective["targets"].as_array().unwrap().len(), case.targets);
-        let parsed = read_probability_proof_document(&bytes, limits(), &mut TestRoot::new().exec()).unwrap();
+        let parsed = read_probability_proof_document(&bytes, limits(), &Cancel::new()).unwrap();
         assert_eq!(parsed.is_cyclic_mdp(), case.with_b);
         assert_eq!(
-            write_probability_proof_document(&parsed, limits(), &mut TestRoot::new().exec()).unwrap(),
+            write_probability_proof_document(&parsed, limits(), &Cancel::new()).unwrap(),
             bytes,
             "byte for byte"
         );
@@ -313,7 +313,7 @@ fn a_stricter_threshold_misses_at_the_initial_state_and_wrong_ranks_break() {
         let Locus::ProductState(at) = locus else {
             panic!("a product state locus")
         };
-        let document = read_probability_proof_document(&bytes, limits(), &mut TestRoot::new().exec()).unwrap();
+        let document = read_probability_proof_document(&bytes, limits(), &Cancel::new()).unwrap();
         let row = document
             .document()
             .values
@@ -905,15 +905,18 @@ fn cancellation_and_limits_keep_their_cause_across_every_cyclic_state_stage() {
                 ..
             })
         ));
-        let tight = TestRoot::with_limits(
-            filament_exact::ValueLimits {
-                integer_bits: 1,
-                ..crate::route::value_limits()
-            },
-            &Cancel::new(),
-        );
+        let cancel = Cancel::new();
+        let mut tight = limits();
+        tight.scalar_bits = 1;
+        let bounds =
+            fsl_replay_certificate_check::probability_certificate::ProbabilityBounds::new(&tight, &cancel);
+        let check =
+            fsl_replay_certificate_check::probability_certificate::ProbabilityCheck::start(&bounds);
         assert!(matches!(
-            subject.check_document(claims, &item, &bytes, limits(), &mut tight.exec()),
+            subject.check_document_as_with_work_scope(
+                claims, &item, &bytes, fsl_replay::CertificateRole::Claim,
+                limits(), &cancel, &check,
+            ),
             Err(ProbabilityDocumentError::Stopped(_))
         ));
     }
@@ -936,7 +939,7 @@ fn an_undefined_state_predicate_is_not_read_as_false() {
             )
         };
         let bytes = produce(&valid, "Likely", ModelCheckLimits::default());
-        let mut document = read_probability_proof_document(&bytes, limits(), &mut TestRoot::new().exec()).unwrap();
+        let mut document = read_probability_proof_document(&bytes, limits(), &Cancel::new()).unwrap();
         let certificate = fsl_replay::ExactProbabilityCertificate {
             values: std::mem::take(&mut document.document_mut().values),
         };
@@ -1105,7 +1108,7 @@ fn key_at(
 
 /// The targets, then the value rows with their ranks, by phase.
 fn shape(bytes: &[u8]) -> (Vec<i64>, Vec<Row>) {
-    let parsed = read_probability_proof_document(bytes, limits(), &mut TestRoot::new().exec()).unwrap();
+    let parsed = read_probability_proof_document(bytes, limits(), &Cancel::new()).unwrap();
     let document = parsed.document();
     let targets = document.targets.iter().map(phase_of).collect();
     let rows = document
@@ -1747,9 +1750,9 @@ fn every_mutation_of_a_cyclic_document_keeps_its_existing_rule_and_locus() {
         let run = |_: &str, mutated: Vec<u8>| describe(&check(&world, "Ge", &mutated));
         let other = |bytes: &[u8]| {
             let mut document =
-                read_probability_proof_document(bytes, limits(), &mut TestRoot::new().exec()).unwrap();
+                read_probability_proof_document(bytes, limits(), &Cancel::new()).unwrap();
             document.document_mut().identity = claim_identity(world.claim("Other")).unwrap();
-            write_probability_proof_document(&document, limits(), &mut TestRoot::new().exec()).unwrap()
+            write_probability_proof_document(&document, limits(), &Cancel::new()).unwrap()
         };
         let kind = |kind: &str| {
             let mut document = json(&bytes);
@@ -2270,11 +2273,12 @@ fn refuted_witness(world: &World) -> fsl_replay::ProbabilisticCounterexample {
         },
         output_limits.value,
     );
+    let root = TestRoot::new();
     analyze_items(
         &Engines::fsl().unwrap(),
         vec![item],
-        &Cancel::new(),
-        &crate::route::TestRoot::new().exec(),
+        root.bounds().cancel(),
+        &root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -2287,7 +2291,7 @@ fn assert_reproduced(world: &World, witness: &fsl_replay::ProbabilisticCounterex
         &witness.item,
         witness,
         &fsl_replay::ExactProbLimits::default(),
-        &mut TestRoot::new().exec(),
+        &Cancel::new(),
     );
     assert!(
         matches!(
@@ -2392,14 +2396,14 @@ fn a_cyclic_witness_with_only_another_roots_objective_is_not_reproduced() {
         assert!(witness.paths.is_empty(), "a subsystem has no path set");
         let mut forged = witness;
         forged.subsystem = Some(Box::new(
-            fsl_replay::subsystem_from_bytes(&bytes, limits(), &mut TestRoot::new().exec()).unwrap(),
+            fsl_replay::subsystem_from_bytes(&bytes, limits(), &Cancel::new()).unwrap(),
         ));
         assert!(forged.paths.is_empty(), "the path set remains empty");
         let replay = world.checker().replay_witness(
             &forged.item,
             &forged,
             &fsl_replay::ExactProbLimits::default(),
-            &mut TestRoot::new().exec(),
+            &Cancel::new(),
         );
         assert!(
             matches!(replay, Err(fsl_replay::ProbabilityWitnessError::Refused)),
@@ -2422,11 +2426,11 @@ fn a_reachable_noninitial_state_cannot_be_a_cyclic_witness_root() {
         let witness = refuted_witness(&world);
         assert_reproduced(&world, &witness);
         let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).unwrap();
-        let actions = system
+        let mut actions = system
             .actions(&witness.initial, &mut crate::route::TestRoot::new().exec())
             .unwrap()
             .unwrap();
-        let reached = actions[0].draws[0].successors[0].1.clone();
+        let (_, reached) = actions.remove(0).draws.remove(0).successors.remove(0);
         let raw = system
             .state_key(
                 &reached,
@@ -2458,7 +2462,7 @@ fn a_reachable_noninitial_state_cannot_be_a_cyclic_witness_root() {
             &forged.item,
             &forged,
             &fsl_replay::ExactProbLimits::default(),
-            &mut TestRoot::new().exec(),
+            &Cancel::new(),
         );
         assert!(
             matches!(replay, Err(fsl_replay::ProbabilityWitnessError::Refused)),

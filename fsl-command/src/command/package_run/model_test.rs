@@ -89,9 +89,8 @@ pub(super) fn prepare(
         packages: admitted.packages,
         model_limits: stage.model,
         read_limits: stage.imports,
-        emit_output_bytes: super::super::overrides::stated_emit(overrides).unwrap_or_else(|| {
-            fsl_replay::spine::PackageEmissionLimits::default().output_bytes
-        }),
+        emit_output_bytes: super::super::overrides::stated_emit(overrides)
+            .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes),
         work: super::Work::ModelTest(Box::new(Work {
             selection,
             directory: directory.to_owned(),
@@ -330,8 +329,8 @@ pub(super) fn execute(
                 format: fsl_replay::spine::Label::new(),
                 model_based_test: result,
             },
-        )
-        .map_err(RunCause::Output)?,
+            &ctx,
+        )?,
         outcome: None,
         requirements: None,
         sources: crate::Sources::default(),

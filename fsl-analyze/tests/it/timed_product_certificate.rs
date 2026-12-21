@@ -1415,7 +1415,7 @@ fn a_timed_witness_with_another_binding_is_refused() {
     let source = world.checker();
     let root = crate::route::TestRoot::new();
     let from_source = |witness: &fsl_replay::ProbabilisticCounterexample| {
-        source.replay_witness(&witness.item, witness, &limits, &mut root.exec())
+        source.replay_witness(&witness.item, witness, &limits, root.bounds().cancel())
     };
     let record = settle_witness_tampered(&world, "Max", |witness| {
         let replayed = from_source(witness);
@@ -1580,16 +1580,25 @@ fn transplant_witness(world: &World, donor_claim: &str, target_claim: &str) -> A
     let source = world.checker();
     let limits = ExactProbLimits::default();
     let root = crate::route::TestRoot::new();
+    let system = world.system();
+    let exec = root.exec();
     let _ = settle_witness_tampered(world, donor_claim, |witness| {
         assert!(matches!(
-            source.replay_witness(&witness.item, witness, &limits, &mut root.exec()),
+            source.replay_witness(&witness.item, witness, &limits, root.bounds().cancel()),
             Ok(ProbabilityWitnessReplay::Reproduced(_))
         ));
         let donor = ProbabilisticCounterexample {
             item: witness.item.clone(),
             binding: witness.binding.take(),
             instance: witness.instance.take(),
-            initial: witness.initial.clone(),
+            initial: system
+                .clone_state_within(
+                    &witness.initial,
+                    limits.model.identity,
+                    exec.bounds(),
+                    exec.builder(),
+                )
+                .expect("the donor's original initial state fits"),
             initial_key: witness.initial_key.clone(),
             scheduler: std::mem::take(&mut witness.scheduler),
             paths: std::mem::take(&mut witness.paths),

@@ -2089,6 +2089,10 @@ fn execute_inner(
         }
     };
     let output_bounds = route_bounds(call.accounting, execution_cancel);
+    let route_ctx = fsl_replay_spine::route::route_ctx(
+        &output_bounds,
+        filament_eval::StorageLimits::default(),
+    );
     let output_exec = fsl_replay_spine::route::route_exec(&output_bounds);
     let (objects, snapshot_views, admission_usage) = if let Some(snapshot) = &call.snapshot {
         let provision = std::collections::BTreeMap::from([(

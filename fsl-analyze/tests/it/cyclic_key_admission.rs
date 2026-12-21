@@ -7,7 +7,7 @@ use filament_exact::{Cancel, CancelCause, ValueLimits};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_analyze::analyze::{
     acyclic_model_graph, acyclic_model_graph_with_identity,
-    admit_cyclic_eventual_subject_with_identity, claim_binding,
+    admit_cyclic_eventual_subject_with_identity,
 };
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
@@ -163,8 +163,7 @@ fn cyclic_and_native_preserve_raw_post_and_full_key_identity_causes() {
         bound,
     );
     let binding_exec = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(root.exec(), native.max_state_edge_visits);
-    let binding = claim_binding(&system, world.claim("Growth"), &binding_exec)
-        .unwrap()
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("Growth"))
         .unwrap();
     let full = fsl_replay::model_product_key_with_budget(
         Some(&binding.reference),
@@ -261,8 +260,7 @@ fn real_owner_route_preserves_storage_bounds_and_caller_cancellation() {
             &item.ctx(),
         )
         .unwrap();
-    let binding = claim_binding(&system, world.claim("Growth"), &item)
-        .unwrap()
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("Growth"))
         .unwrap();
     let full = fsl_replay::model_product_key_with_budget(
         Some(&binding.reference),

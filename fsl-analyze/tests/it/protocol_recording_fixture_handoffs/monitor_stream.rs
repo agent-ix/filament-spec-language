@@ -13,7 +13,6 @@ use std::io::BufRead as _;
 
 fn raised(mut limits: CommandLimits) -> CommandLimits {
     for setting in [
-        fsl_foundation::Setting::I2WorkUnits,
         fsl_foundation::Setting::I2NativeJoinStorage,
         fsl_foundation::Setting::I2ReadStorageBytes,
     ] {

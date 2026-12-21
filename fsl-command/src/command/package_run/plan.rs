@@ -38,10 +38,8 @@ pub(super) fn prepare(
         ),
         cancel,
     );
-    let route_ctx = fsl_replay_spine::route::route_ctx(
-        &route_bounds,
-        filament_eval::StorageLimits::default(),
-    );
+    let route_ctx =
+        fsl_replay_spine::route::route_ctx(&route_bounds, filament_eval::StorageLimits::default());
     let selected = read(
         request.verification_plan.as_ref().expect("selected plan"),
         Route::Package,
