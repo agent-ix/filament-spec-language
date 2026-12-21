@@ -4,8 +4,8 @@
 use filament_checked::key::DeclarationKey;
 use filament_contract_model::{
     CheckedNodeId, CheckedNodeOwner, CheckedNodePathSegment, CheckedPackageV2,
-    ExactTypeProjectionError, SelectedExactDeclarationForm,
-    SelectedExactDeclarationRow, SelectedExactFieldRow, SelectedExactIdentities, SelectedExactIdentity,
+    ExactTypeProjectionError, SelectedExactDeclarationForm, SelectedExactDeclarationRow,
+    SelectedExactFieldRow, SelectedExactIdentities, SelectedExactIdentity,
 };
 use filament_exact::{EffectiveId, StorageLease};
 use fsl_semantics::model::domain_package::DomainPackageRecord;
@@ -218,10 +218,7 @@ fn admit(
         .map_err(ReferenceCatalogError::Denied)
 }
 
-fn work_len(
-    budget: &mut dyn CatalogBudget,
-    amount: usize,
-) -> Result<(), ReferenceCatalogError> {
+fn work_len(budget: &mut dyn CatalogBudget, amount: usize) -> Result<(), ReferenceCatalogError> {
     work(budget, amount as u64)
 }
 
@@ -235,7 +232,9 @@ fn reserve(
 }
 
 fn work(budget: &mut dyn CatalogBudget, amount: u64) -> Result<(), ReferenceCatalogError> {
-    budget.charge(NativeChargeKind::Work, u128::from(amount)).map(drop)
+    budget
+        .charge(NativeChargeKind::Work, u128::from(amount))
+        .map(drop)
 }
 
 fn join_catalog_rows<'a>(
@@ -251,18 +250,66 @@ fn join_catalog_rows<'a>(
     };
 
     let nodes = &package.resolved_graph().nodes;
-    SelectedExactIdentities::from_stage_rows_bounded(
+    let mut declaration_rows = Vec::new();
+    let mut field_rows = Vec::new();
+    let mut leases = Vec::new();
+    for row in declarations {
+        bounds.poll().map_err(ReferenceCatalogError::Denied)?;
+        let mut matched = false;
+        for node in nodes {
+            bounds.poll().map_err(ReferenceCatalogError::Denied)?;
+            if selected_exact_declaration_row_matches_node(row, node) {
+                matched = true;
+                break;
+            }
+        }
+        if matched {
+            let lease = storage
+                .reserve(std::mem::size_of::<&SelectedExactDeclarationRow>())
+                .map_err(ReferenceCatalogError::Denied)?;
+            declaration_rows
+                .try_reserve_exact(1)
+                .map_err(|_| ReferenceCatalogError::Allocation)?;
+            leases
+                .try_reserve_exact(1)
+                .map_err(|_| ReferenceCatalogError::Allocation)?;
+            declaration_rows.push(row);
+            leases.push(lease);
+        }
+    }
+    for row in fields {
+        bounds.poll().map_err(ReferenceCatalogError::Denied)?;
+        let mut matched = false;
+        for node in nodes {
+            bounds.poll().map_err(ReferenceCatalogError::Denied)?;
+            if selected_exact_field_row_matches_node(row, node) {
+                matched = true;
+                break;
+            }
+        }
+        if matched {
+            let lease = storage
+                .reserve(std::mem::size_of::<&SelectedExactFieldRow>())
+                .map_err(ReferenceCatalogError::Denied)?;
+            field_rows
+                .try_reserve_exact(1)
+                .map_err(|_| ReferenceCatalogError::Allocation)?;
+            leases
+                .try_reserve_exact(1)
+                .map_err(|_| ReferenceCatalogError::Allocation)?;
+            field_rows.push(row);
+            leases.push(lease);
+        }
+    }
+    let projected = SelectedExactIdentities::from_stage_rows_bounded(
         package,
-        declarations
-            .filter(|row| nodes.iter().any(|node| selected_exact_declaration_row_matches_node(row, node)))
-            .cloned(),
-        fields
-            .filter(|row| nodes.iter().any(|node| selected_exact_field_row_matches_node(row, node)))
-            .cloned(),
+        declaration_rows.iter().copied(),
+        field_rows.iter().copied(),
         bounds,
         storage,
-    )
-    .map_err(|error| match error {
+    );
+    drop(leases);
+    projected.map_err(|error| match error {
         ExactTypeProjectionBoundedError::Refused(error) => ReferenceCatalogError::Projection(error),
         ExactTypeProjectionBoundedError::Stopped(stop) => ReferenceCatalogError::Denied(stop),
     })
@@ -817,7 +864,9 @@ impl<'a> ReferenceCatalog<'a> {
         }
         let identities = join_catalog_rows(
             package,
-            models.iter().flat_map(|model| model.exact_declaration_rows()),
+            models
+                .iter()
+                .flat_map(|model| model.exact_declaration_rows()),
             models.iter().flat_map(|model| model.exact_field_rows()),
             bounds,
             storage,
@@ -948,7 +997,13 @@ impl<'a> ReferenceCatalog<'a> {
     ) -> Result<Self, ReferenceCatalogError> {
         let source = read.source();
         let rows = source.selected_rows();
-        join_catalog_rows(read.admitted(), rows.declarations().iter(), rows.fields().iter(), bounds, storage)?;
+        join_catalog_rows(
+            read.admitted(),
+            rows.declarations().iter(),
+            rows.fields().iter(),
+            bounds,
+            storage,
+        )?;
         if model.normalized_models().is_some() {
             let mut catalog = Self::from_checked_model(read.source(), model, bounds, storage)?;
             catalog.package = Some(read.admitted());
@@ -976,8 +1031,11 @@ impl<'a> ReferenceCatalog<'a> {
         storage: &filament_exact::StorageBudget,
     ) -> Result<Self, ReferenceCatalogError> {
         join_catalog_rows(
-            package, models.exact_declaration_rows().iter(), models.exact_field_rows().iter(),
-            bounds, storage,
+            package,
+            models.exact_declaration_rows().iter(),
+            models.exact_field_rows().iter(),
+            bounds,
+            storage,
         )?;
         if model.normalized_models().is_some() {
             return Self::from_admitted_model(package, model, bounds, storage);
