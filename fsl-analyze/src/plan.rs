@@ -509,6 +509,9 @@ pub fn plan_consumers(
                             fsl_eval::simulation::model::ModelBasedTestError::Fault(fault) => {
                                 StageFailure::Fault(fault)
                             }
+                            fsl_eval::simulation::model::ModelBasedTestError::Stopped(stop) => {
+                                StageFailure::Stopped(*stop)
+                            }
                             failure => StageFailure::Refused(PlanRefusal::ModelBasedTest(
                                 Box::new(failure),
                             )),
@@ -1438,6 +1441,9 @@ fn types_consume_value_bits(
     .map_err(|failure| match failure {
         fsl_eval::simulation::model::ModelBasedTestError::Fault(fault) => {
             StageFailure::Fault(fault)
+        }
+        fsl_eval::simulation::model::ModelBasedTestError::Stopped(stop) => {
+            StageFailure::Stopped(*stop)
         }
         failure => StageFailure::Refused(PlanRefusal::ModelBasedTest(Box::new(failure))),
     })
