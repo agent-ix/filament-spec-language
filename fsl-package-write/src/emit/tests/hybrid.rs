@@ -887,7 +887,6 @@ fn read_back_hybrids(emission: &Emission, wire: &Value) -> HybridRead {
     .unwrap_or_else(|failure| panic!("the I2 read admits the package: {failure:?}"));
     read_hybrids(
         &read.into_value().admitted,
-        100_000,
         &execution().0,
         &execution().1,
     )

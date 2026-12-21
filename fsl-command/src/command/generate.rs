@@ -412,7 +412,6 @@ impl GeneratePackageInputs {
         row_index: usize,
         request_index: usize,
         subject: &fsl_analyze::analyze::document::SubjectSelection,
-        hybrid_work_limit: u64,
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<
@@ -428,7 +427,7 @@ impl GeneratePackageInputs {
             .requires_hybrid_read(row_index)?;
         if needs_hybrid_read && self.hybrid_read.is_none() {
             self.hybrid_read = Some(
-                fsl_package::read_hybrids(&self.package, hybrid_work_limit, bounds, storage)
+                fsl_package::read_hybrids(&self.package, bounds, storage)
                     .map_err(|error| match error {
                         fsl_package::HybridReadError::Stopped(stop) => {
                             GeneratePackageItemError::Stopped(stop)
@@ -492,7 +491,6 @@ impl GeneratePackageInputs {
         route: &ClaimRoute,
         request_index: usize,
         subject: &fsl_analyze::analyze::document::SubjectSelection,
-        hybrid_work_limit: u64,
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<
@@ -508,7 +506,6 @@ impl GeneratePackageInputs {
                 *row_index,
                 request_index,
                 subject,
-                hybrid_work_limit,
                 bounds,
                 storage,
             ),
@@ -5301,7 +5298,7 @@ mod tests {
             let subject = package.subject().clone();
             for index in [7, 3] {
                 let (requirements, evidence, parts) = package
-                    .route_context(row, index, &subject, 1048576, &bounds, &storage)
+                    .route_context(row, index, &subject, &bounds, &storage)
                     .unwrap();
                 assert_eq!(requirements.kind(), kind);
                 assert_eq!(evidence, None);
@@ -5894,11 +5891,10 @@ mod tests {
                 .expect("the fixture has an admitted occurrence");
             assert!(!rows.requires_hybrid_read(row).unwrap());
             let subject = package.subject().clone();
-            let read_limit = package.limits().read.work;
             let _reserved = storage
                 .reserve(storage.bound() - storage.live())
                 .expect("the test can reserve the remaining projection storage");
-            let Err(error) = package.route_context(row, 0, &subject, read_limit, &bounds, &storage)
+            let Err(error) = package.route_context(row, 0, &subject, &bounds, &storage)
             else {
                 panic!("exhausted live storage must stop the projection");
             };
