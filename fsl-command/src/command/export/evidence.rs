@@ -326,7 +326,7 @@ mod tests {
             overrides: &RequestOverrides<'_>,
         ) -> Result<RunResult> {
             let cancel = filament_exact::Cancel::new();
-            let deadline = super::RouteDeadline::start(
+            let deadline = super::super::RouteDeadline::start(
                 &cancel,
                 std::time::Duration::from_secs(30),
             );
