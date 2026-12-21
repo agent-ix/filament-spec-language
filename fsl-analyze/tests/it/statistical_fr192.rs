@@ -234,9 +234,12 @@ fn fr192_ac9_fixed_n_preflight_settles_required_count_without_partial_basis() {
             RequestIndex::new(0),
             BackendId::new("en-4"),
         );
-        let wire =
-            fsl_replay::OutcomeItem::wire_from_terminal_using(&terminal, &mut output_admission)
-                .expect("terminal result serializes");
+        let wire = fsl_replay::OutcomeItem::wire_from_terminal_using(
+            &terminal,
+            &mut output_admission,
+            &fsl_foundation::identity_text::WireLimits::new(fixture_bounds(), fixture_storage()),
+        )
+        .expect("terminal result serializes");
         assert_eq!(wire["result"], "incomplete");
         assert_eq!(wire["cause"]["kind"], "limit-reached");
         assert_eq!(wire["cause"]["limit"], "max_samples");
