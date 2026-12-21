@@ -137,11 +137,11 @@ fn bindings(context: &Value, model: &[u8], snapshot: &[u8]) -> SubjectBindings {
 }
 
 fn execute(context: &Value, case: &Value) -> Value {
-    let source = case["protocol_source"].as_str().expect("authored source");
+    let protocol_source = case["protocol_source"].as_str().expect("authored source");
     let model = published(context, "model");
     let snapshot = published(context, "initial_snapshot");
     let source = format!(
-        "{}{source}",
+        "{}{protocol_source}",
         std::str::from_utf8(published(context, "prelude")).expect("native prelude")
     );
     let fixture = Fixture::from_published(

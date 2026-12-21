@@ -183,7 +183,6 @@ fn compile_seed(
     let documents = fsl_model_intake::package_input(documents.iter().copied(), &bounds, &storage)
         .map_err(|error| format!("{name}: {error:?}"))?;
     let source_identity = SourceIdentity::new("fsl-bench", name);
-    let cancel = Cancel::new();
     let limits = SpineLimits::default();
     let parsed = spine::parse(
         &ParseRequest {
@@ -192,7 +191,7 @@ fn compile_seed(
             bytes: source.as_bytes(),
         },
         limits.source,
-        &cancel,
+        bounds.cancel(),
     )
     .map_err(|error| format!("{name}: parse {error:?}"))?
     .into_value();
@@ -212,9 +211,13 @@ fn compile_seed(
     )
     .map_err(|error| format!("{name}: check {error:?}"))?
     .into_value();
-    let emitted = spine::package(&checked, PackageEmissionLimits::default(), &cancel)
-        .map_err(|error| format!("{name}: emit {error:?}"))?
-        .into_value();
+    let emitted = spine::package(
+        &checked,
+        PackageEmissionLimits::default(),
+        bounds.cancel(),
+    )
+    .map_err(|error| format!("{name}: emit {error:?}"))?
+    .into_value();
     Ok(Seed {
         name,
         function,

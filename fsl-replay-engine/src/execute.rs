@@ -745,6 +745,7 @@ impl<'job, 'ctx> ReplayJob<'job, 'ctx> {
 /// every argument. A pre-call limit (those two, or the occurrence count
 /// against `value_occurrences`) makes no call and settles
 /// `inconclusive`/`NoValue` carrying [`ReplayResult::pre_call_limit`].
+#[implements("FR-100-AC-18")]
 pub fn replay(job: ReplayJob<'_, '_>) -> Result<ReplayResult, ReplayRefusal> {
     let ReplayJob {
         request,
@@ -758,6 +759,7 @@ pub fn replay(job: ReplayJob<'_, '_>) -> Result<ReplayResult, ReplayRefusal> {
         #[cfg(feature = "bench-counters")]
         parse_counts,
     } = job;
+    ctx.poll().map_err(ReplayRefusal::Stopped)?;
     let request = request.map_err(ReplayRefusal::Request)?;
     let route_job = RouteJob {
         packages,

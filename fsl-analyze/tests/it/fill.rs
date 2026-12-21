@@ -543,7 +543,7 @@ pub(crate) fn package_source_over_local(
             &context,
             clause,
             fsl_cst::SyntaxLimits::default(),
-            &Cancel::new(),
+            fixture.bounds().cancel(),
         )
     })
     .expect("the operation clauses parse");
