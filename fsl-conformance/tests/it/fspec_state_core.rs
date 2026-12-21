@@ -27,12 +27,11 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::{Cancel, CancelCause};
+use filament_exact::{Cancel, CancelCause, Stop};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
-    self, CallOutcome, ClauseArgument, ClauseArgumentValue, ClauseDisposition,
-    ClauseRunRequest, ClauseRunSource, DependencyInput, ParseRequest,
-    RunRefusal, SpineLimits, SuppliedObservation,
+    self, CallOutcome, ClauseArgument, ClauseArgumentValue, ClauseDisposition, ClauseRunRequest,
+    ClauseRunSource, DependencyInput, ParseRequest, RunRefusal, SpineLimits, SuppliedObservation,
 };
 use fsl_replay_base::limits::spine_limits::default_accounting;
 use fsl_replay_base::test_support::FixtureContext;
@@ -106,18 +105,21 @@ enum Observed {
     Other(String),
 }
 
-fn code_of(failure: &AdmissionFailure) -> (bool, String) {
+fn observe_admission(failure: &AdmissionFailure) -> Observed {
     match failure {
-        AdmissionFailure::Refused(record) => (false, record.catalog.code().to_owned()),
-        AdmissionFailure::Incomplete(record) => (true, record.catalog.code().to_owned()),
-        AdmissionFailure::Fault(fault) => (
-            false,
-            format!(
-                "InternalFault stage={} invariant={}",
-                fault.stage(),
-                fault.invariant()
-            ),
-        ),
+        AdmissionFailure::Refused(record) => Observed::Refused(record.catalog.code().to_owned()),
+        AdmissionFailure::Incomplete(record) => {
+            Observed::Incomplete(record.catalog.code().to_owned())
+        }
+        AdmissionFailure::Fault(fault) => Observed::Refused(format!(
+            "InternalFault stage={} invariant={}",
+            fault.stage(),
+            fault.invariant()
+        )),
+        AdmissionFailure::Stopped(Stop::Cancelled { .. }) => {
+            Observed::Incomplete("cancelled".to_owned())
+        }
+        AdmissionFailure::Stopped(stop) => Observed::Other(format!("admission stopped: {stop:?}")),
     }
 }
 
@@ -127,10 +129,7 @@ fn observe(disposition: &ClauseDisposition) -> Observed {
             Observed::Refused(refusal.code().as_str().to_owned())
         }
         ClauseDisposition::Admit(failure)
-        | ClauseDisposition::SnapshotAdmission { failure, .. } => match code_of(failure) {
-            (true, code) => Observed::Incomplete(code),
-            (false, code) => Observed::Refused(code),
-        },
+        | ClauseDisposition::SnapshotAdmission { failure, .. } => observe_admission(failure),
         // The compiler's own outcome document (`fsl-replay` outcome.rs, the
         // `filament-outcome/1` classification) reports every incomplete
         // evaluation, whichever accounting limit it hit, as the code
@@ -626,7 +625,7 @@ fn artifact(reference: &Value) -> DocumentRef {
     )
 }
 
-fn run_invocation(case: &Value, input: &str) -> Result<Settled, String> {
+fn run_invocation(case: &Value, input_name: &str) -> Result<Settled, String> {
     let id = id_of(case)?;
     let path = case["input"]["path"]
         .as_str()
@@ -698,7 +697,7 @@ fn run_invocation(case: &Value, input: &str) -> Result<Settled, String> {
         .as_str()
         .unwrap_or("VersionUnchanged");
     let actual = run(Run {
-        input: input.to_owned(),
+        input: input_name.to_owned(),
         unit: modern(&text("version-update.native")?),
         model: Some(model(&changed, !deleted.is_empty())?),
         snapshots,

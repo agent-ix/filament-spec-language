@@ -460,7 +460,7 @@ pub fn assert_same_item(
             assert_eq!(left.outcome_locus(), right.outcome_locus(), "{label}");
             for (left, right) in [(left.lower(), right.lower()), (left.upper(), right.upper())] {
                 match (left, right) {
-                    (Some(left), Some(right)) => assert_rational(left, right, wire, label),
+                    (Some(left), Some(right)) => assert_eq!(left, right, "{label}"),
                     _ => assert_eq!(left.is_some(), right.is_some(), "{label}"),
                 }
             }
@@ -596,9 +596,13 @@ pub fn assert_same_item(
 fn assert_same_number(operands: OrderedOperands<'_>, wire: &WireLimits<'_>, label: &str) {
     for operator in [OrderingOperator::LessOrEqual, OrderingOperator::GreaterOrEqual] {
         assert!(
-            order_numbers(operator, operands, wire.bounds, wire.storage)
-                .into_stop()
-                .expect("fixture number comparison completes"),
+            fsl_eval::value::stop::into_stop(order_numbers(
+                operator,
+                operands,
+                wire.bounds,
+                wire.storage,
+            ))
+            .expect("fixture number comparison completes"),
             "{label}"
         );
     }

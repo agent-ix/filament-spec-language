@@ -55,6 +55,8 @@ invariant Both using v on M::Order at current {{
     );
     let inputs = two_populations();
     with_checked_emission(case.name, &source, &inputs, case.supplies, |checked, emission, admitted| {
+        let fixture = FixtureContext::new();
+        let (bounds, storage) = (fixture.bounds(), fixture.storage());
         let limits = V2ReadLimits::bounded(16_777_216);
         let mut wire: Value = serde_json::from_slice(emission.package().bytes()).unwrap();
         let mut reversed = false;
@@ -76,12 +78,11 @@ invariant Both using v on M::Order at current {{
         let CheckedPackageDispatchResult::AdmittedV2(reordered) = read_checked_package(&bytes, limits.for_ir(), &evidence) else {
             panic!("the same bounds must admit in reversed carrier order");
         };
-        let mut supply_budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
-        let identities = fsl_package::identity_rows(emission, admitted, &mut supply_budget).unwrap();
-        let equality = fsl_package::equality_witness(emission, admitted, &mut supply_budget).unwrap();
+        let identities = fsl_package::identity_rows(emission, admitted, bounds, storage).unwrap();
+        let equality = fsl_package::equality_witness(emission, admitted, bounds, storage).unwrap();
         let supply = || BareSupply { identities: &identities, equality: Some(&equality) };
-        let bare = BarePackage::new(admitted).with_supply(supply(), &mut supply_budget).unwrap();
-        let reverse_bare = BarePackage::new(&reordered).with_supply(supply(), &mut supply_budget).unwrap();
+        let bare = BarePackage::new(admitted).with_supply(supply(), bounds, storage).unwrap();
+        let reverse_bare = BarePackage::new(&reordered).with_supply(supply(), bounds, storage).unwrap();
         let orders = model_key("orders");
         let people = model_key("people");
         let stored = checked.checked().state_clause("Both").unwrap();
@@ -93,12 +94,13 @@ invariant Both using v on M::Order at current {{
                 .collect::<Vec<_>>(),
             [&people, &orders]
         );
-        let a = reference(checked, "Both", "M::Order", "a");
+        let a = reference(checked, "Both", "M::Order", "a", &fixture);
         let types = checked.checked().scope().types();
         let fields = vec![("trail", FieldValue::Present(Scalar::Reference(a.clone())))];
-        let closure = ObjectClosure::new(types, [(a.clone(), fields)], &[]).unwrap();
+        let closure = ObjectClosure::new(types, [(a.clone(), fields)], &[], bounds, storage).unwrap();
+        let environment = ObjectEnvironment::new(closure);
         let observed = |n| {
-            ObjectEnvironment::new(closure.clone()).with_population_sizes(BTreeMap::from([
+            environment.clone().with_population_sizes(BTreeMap::from([
                 (PopulationKey::from_declaration(&orders), n),
                 (PopulationKey::from_declaration(&people), 5),
             ]))
@@ -107,7 +109,7 @@ invariant Both using v on M::Order at current {{
         let mut post = facts.current.clone().unwrap();
         post.environment = observed(3);
         facts.post = Some(post);
-        let clause = QualifiedName::unqualified("Both").unwrap();
+        let clause = QualifiedName::unqualified("Both", bounds, storage).unwrap();
         let source = fsl_eval::simulation::test_route::with_ctx(|ctx| {
             checked.evaluate_clause(&clause, &facts, ctx).unwrap()
         });
@@ -118,8 +120,7 @@ invariant Both using v on M::Order at current {{
             reverse_bare.evaluate_clause(&clause, &facts, ctx).unwrap()
         });
         let (term, funded) = fsl_eval::simulation::test_route::with_ctx(|ctx| {
-            let route = (ctx.bounds(), ctx.builder());
-            fsl_eval::value::evaluate_funded_state_clause(&bare, "Both", &facts, route, ctx)
+            fsl_eval::value::evaluate_funded_state_clause(&bare, "Both", &facts, (bounds, storage), ctx)
                 .unwrap()
         });
         let projection = term.projection();
@@ -131,10 +132,12 @@ invariant Both using v on M::Order at current {{
         for evaluation in [source.evaluation, package.evaluation, reverse.evaluation, funded] {
             assert!(
                 matches!(&evaluation.outcome,
-                    FamilyOutcome::Evaluated(Outcome::Refused(filament_exact::Refusal::CardinalityOutOfBound {
-                        violation: filament_exact::BoundViolation::AboveMaximum,
-                        kind: filament_exact::CollectionKind::Set, count: 3, bound,
-                    })) if *bound == filament_exact::CardinalityBound::new(0, 2).unwrap()
+                    FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                        filament_exact::Refusal::CardinalityOutOfBound {
+                            violation: filament_exact::BoundViolation::AboveMaximum,
+                            kind: filament_exact::CollectionKind::Set, count: 3, bound,
+                        },
+                    )))) if *bound == filament_exact::CardinalityBound::new(0, 2).unwrap()
                 ),
                 "{:?}",
                 evaluation.outcome

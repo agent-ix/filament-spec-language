@@ -9,7 +9,7 @@
 use std::collections::BTreeSet;
 use fsl_eval::temporal::evidence::TraceBinding;
 
-use filament_exact::{compare_bytes, Cancel, ValueLimits};
+use filament_exact::{compare_bytes, Cancel, Stop, ValueLimits};
 use fsl_eval::context::EvalContext;
 use fsl_eval::temporal::{ClockCover, Containment};
 use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
@@ -21,7 +21,9 @@ use fsl_replay::spine::{
     TemporalTraceRefusal, TemporalVerdict, TimestampedCover, TimestampedMissingValuation,
     TimestampedObservation, TimestampedOrderKey,
 };
-use fsl_replay_spine::spine::{TimestampedWindow, TraceInput};
+use fsl_replay_spine::spine::{
+    IdentityEncodingRefusal, NativeConstructionFailure, RunRefusal, TimestampedWindow, TraceInput,
+};
 use fsl_replay_spine::route::{route_bounds, route_ctx};
 use fsl_replay_clause::spine::clause::PackageTemporalRequest;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -433,6 +435,12 @@ fn run(scenario: &Scenario) -> Result<fsl_replay_clause::spine::clause::ClauseRu
         },
         &mut ctx,
     );
+    if disposition_stopped(&report.disposition) {
+        return Err(format!(
+            "{id}: temporal run stopped: {:?}",
+            report.disposition
+        ));
+    }
     let elapsed_ns = started.elapsed().as_nanos();
     println!(
         "QSL4938 route=finite_window_conformance input={} classification={} value_size_cap={} timing_scope=compile_plus_temporal_route_root elapsed_ns={elapsed_ns}",
@@ -441,6 +449,42 @@ fn run(scenario: &Scenario) -> Result<fsl_replay_clause::spine::clause::ClauseRu
         VALUE_LIMITS.integer_bits,
     );
     Ok(report)
+}
+
+fn disposition_stopped(mut disposition: &ClauseDisposition) -> bool {
+    while let ClauseDisposition::ConsumingSlot { original, .. } = disposition {
+        disposition = original;
+    }
+    match disposition {
+        ClauseDisposition::Temporal(
+            TemporalVerdict::Incomplete(_)
+            | TemporalVerdict::Cancelled(_)
+            | TemporalVerdict::WindowLimitReached { .. }
+            | TemporalVerdict::ProgressLimitReached(_)
+            | TemporalVerdict::ExpansionLimitReached(_),
+        )
+        | ClauseDisposition::TemporalRefusal(
+            TemporalTraceRefusal::Stopped(_)
+            | TemporalTraceRefusal::NativeConstruction(
+                NativeConstructionFailure::Allocation { .. }
+                | NativeConstructionFailure::KernelStop(_),
+            )
+            | TemporalTraceRefusal::Encoding(
+                IdentityEncodingRefusal::Limit(_) | IdentityEncodingRefusal::Allocation { .. },
+            ),
+        )
+        | ClauseDisposition::Admit(AdmissionFailure::Stopped(_))
+        | ClauseDisposition::SnapshotAdmission {
+            failure: AdmissionFailure::Stopped(_),
+            ..
+        } => true,
+        ClauseDisposition::ArgumentRefusal(refusal) => matches!(
+            refusal.as_ref(),
+            RunRefusal::Stopped(_) | RunRefusal::Cancelled(_) | RunRefusal::KernelStop(_)
+        ),
+        ClauseDisposition::UseSource { failure, .. } => failure.stop().is_some(),
+        _ => false,
+    }
 }
 
 fn window_scenario(case: &Window) -> Result<Scenario, String> {
@@ -501,8 +545,23 @@ fn run_window(case: &Window) -> Result<fsl_replay_clause::spine::clause::ClauseR
     run(&window_scenario(case)?)
 }
 
+#[derive(Debug, thiserror::Error)]
+enum ComparisonFailure {
+    #[error("{0}")]
+    Mismatch(String),
+    #[error("{case}: {field} comparison stopped: {stop:?}")]
+    Stopped {
+        case: String,
+        field: &'static str,
+        stop: Stop,
+    },
+}
+
 #[implements("FR-350-AC-20")]
-fn compare(case: &Window, report: &fsl_replay_clause::spine::clause::ClauseRunReport) -> Result<(), String> {
+fn compare(
+    case: &Window,
+    report: &fsl_replay_clause::spine::clause::ClauseRunReport,
+) -> Result<(), ComparisonFailure> {
     let expected = &case.expected;
     let (outcome, at, deadline, reason, position) = match &report.disposition {
         ClauseDisposition::Temporal(TemporalVerdict::Holds) => ("true", None, None, None, None),
@@ -516,19 +575,19 @@ fn compare(case: &Window, report: &fsl_replay_clause::spine::clause::ClauseRunRe
             let (name, position) = match reason {
                 TemporalIndeterminateReason::MissingValuation { position, atom, .. } => {
                     if atom != "holds(r.p)" {
-                        return Err(format!(
+                        return Err(ComparisonFailure::Mismatch(format!(
                             "{}: missing valuation names {atom:?}, expected holds(r.p)",
                             case.id
-                        ));
+                        )));
                     }
                     ("MissingValuation", Some(*position))
                 }
                 TemporalIndeterminateReason::ConflictingValuation { position, atom } => {
                     if atom != "holds(r.p)" {
-                        return Err(format!(
+                        return Err(ComparisonFailure::Mismatch(format!(
                             "{}: conflicting valuation names {atom:?}, expected holds(r.p)",
                             case.id
-                        ));
+                        )));
                     }
                     ("ConflictingValuation", Some(*position))
                 }
@@ -539,17 +598,17 @@ fn compare(case: &Window, report: &fsl_replay_clause::spine::clause::ClauseRunRe
             ("indeterminate", Some(*at), None, Some(name), position)
         }
         other => {
-            return Err(format!(
+            return Err(ComparisonFailure::Mismatch(format!(
                 "{}: expected {}, actual {other:?}",
                 case.id, expected.outcome
-            ))
+            )))
         }
     };
     let mismatch = |field: &str, wanted: &dyn std::fmt::Debug, actual: &dyn std::fmt::Debug| {
-        Err(format!(
+        Err(ComparisonFailure::Mismatch(format!(
             "{}: {field}: expected {wanted:?}, actual {actual:?}",
             case.id
-        ))
+        )))
     };
     if outcome != expected.outcome {
         return mismatch("outcome", &expected.outcome, &outcome);
@@ -566,10 +625,9 @@ fn compare(case: &Window, report: &fsl_replay_clause::spine::clause::ClauseRunRe
     if position != expected.position {
         return mismatch("position", &expected.position, &position);
     }
-    let window = report
-        .finite_window
-        .as_ref()
-        .ok_or_else(|| format!("{}: missing finite-window report", case.id))?;
+    let window = report.finite_window.as_ref().ok_or_else(|| {
+        ComparisonFailure::Mismatch(format!("{}: missing finite-window report", case.id))
+    })?;
     let fixture = fsl_replay_base::test_support::FixtureContext::new();
     if let Some(expected) = &expected.basis {
         let actual = window.basis().as_str();
@@ -579,7 +637,11 @@ fn compare(case: &Window, report: &fsl_replay_clause::spine::clause::ClauseRunRe
             fixture.bounds(),
             fixture.storage(),
         )
-        .map_err(|stop| format!("{}: basis comparison stopped: {stop:?}", case.id))?;
+        .map_err(|stop| ComparisonFailure::Stopped {
+            case: case.id.clone(),
+            field: "basis",
+            stop,
+        })?;
         if ordering != std::cmp::Ordering::Equal {
             return mismatch("basis", expected, &actual);
         }
@@ -596,10 +658,10 @@ fn compare(case: &Window, report: &fsl_replay_clause::spine::clause::ClauseRunRe
         }
         for (index, (expected_position, expected_atom)) in expected.iter().enumerate() {
             if expected_atom != "p" {
-                return Err(format!(
+                return Err(ComparisonFailure::Mismatch(format!(
                     "{}: unsupported expected atom {expected_atom}",
                     case.id
-                ));
+                )));
             }
             let (actual_position, actual_atom) = match window {
                 spine::FiniteWindowReportView::Owned(window) => {
@@ -616,7 +678,10 @@ fn compare(case: &Window, report: &fsl_replay_clause::spine::clause::ClauseRunRe
                         atom_index,
                     );
                     let name = window.atom_names.get(&atom).ok_or_else(|| {
-                        format!("{}: support {index} has no resolved atom name", case.id)
+                        ComparisonFailure::Mismatch(format!(
+                            "{}: support {index} has no resolved atom name",
+                            case.id
+                        ))
                     })?;
                     (position, name.as_str())
                 }
@@ -630,20 +695,17 @@ fn compare(case: &Window, report: &fsl_replay_clause::spine::clause::ClauseRunRe
                 fixture.bounds(),
                 fixture.storage(),
             )
-            .map_err(|stop| format!("{}: support comparison stopped: {stop:?}", case.id))?;
+            .map_err(|stop| ComparisonFailure::Stopped {
+                case: case.id.clone(),
+                field: "support",
+                stop,
+            })?;
             if ordering != std::cmp::Ordering::Equal {
                 return mismatch("support atom", &"holds(r.p)", &actual_atom);
             }
         }
     }
     Ok(())
-}
-
-fn settled(result: Result<(), String>) -> Settled {
-    match result {
-        Ok(()) => Settled::Matched,
-        Err(error) => Settled::Mismatch(error),
-    }
 }
 
 /// The verdict word of a counter, covered or admit run, in the fixture's
@@ -1069,7 +1131,11 @@ fn settle_tick_cover(case: &Value) -> (String, Settled, bool) {
 /// unequal result is a mismatch.
 fn settle_window(case: &Window) -> Settled {
     match run_window(case) {
-        Ok(report) => settled(compare(case, &report)),
+        Ok(report) => match compare(case, &report) {
+            Ok(()) => Settled::Matched,
+            Err(ComparisonFailure::Mismatch(error)) => Settled::Mismatch(error),
+            Err(error @ ComparisonFailure::Stopped { .. }) => Settled::Error(error.to_string()),
+        },
         Err(error) => Settled::Error(error),
     }
 }
@@ -1290,7 +1356,9 @@ fn an_altered_finite_window_expectation_reports_expected_and_actual() {
     case.expected.outcome = "true".to_owned();
     let error = compare(case, &actual).expect_err("an altered oracle fails");
     assert!(
-        error.contains("FWV-01: outcome: expected \"true\", actual \"false\""),
+        error
+            .to_string()
+            .contains("FWV-01: outcome: expected \"true\", actual \"false\""),
         "{error}"
     );
     let altered = Counter {

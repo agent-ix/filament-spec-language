@@ -8,7 +8,10 @@ use fsl_analyze::exact_probabilistic::{
     ItemExec,
 };
 use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
-use fsl_replay::{GeneralLongRunControl, ProbabilityDocumentError, RegionKey};
+use fsl_replay::{
+    GeneralLongRunControl, NativeGeneralLongRunControl, NativeRegionKey, ProbabilityDocumentError,
+    RegionKey,
+};
 use fsl_replay_base::product_action::key_scope::ModelKeyScope;
 use ix_trace_rs::implements;
 
@@ -69,6 +72,73 @@ fn stop_error(item: &ItemExec<'_>, stop: Stop) -> ProbabilityDocumentError {
         Err(fsl_foundation::stop_record::NotAStop(stop)) => {
             ProbabilityDocumentError::Kernel(Box::new(stop))
         }
+    }
+}
+
+fn key_refusal(item: &ItemExec<'_>, error: ModelKeyError) -> ProbabilityDocumentError {
+    use fsl_semantics::model::object_environment::ReferenceOriginProjectionError as OriginError;
+
+    let allocation = |requested| {
+        ProbabilityDocumentError::KeyEncoding(
+            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
+        )
+    };
+    let input_bytes = |bound, required| {
+        ProbabilityDocumentError::KeyEncoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(
+            fsl_foundation::diagnostic::LimitExceeded::new(
+                fsl_foundation::Setting::IdentityInputBytes,
+                bound,
+                u128::from(required),
+            ),
+        ))
+    };
+
+    match error {
+        ModelKeyError::Stopped(stop) | ModelKeyError::Origins(OriginError::Stopped(stop)) => {
+            stop_error(item, stop)
+        }
+        ModelKeyError::Encoding(error) => ProbabilityDocumentError::KeyEncoding(error),
+        ModelKeyError::Unsupported(_) => ProbabilityDocumentError::Unsupported,
+        ModelKeyError::Fault(_) => ProbabilityDocumentError::Build(Box::new(
+            fsl_replay_base::exact_probabilistic::ExactProbBuildIssue::BrokenInvariant,
+        )),
+        ModelKeyError::SizeOverflow | ModelKeyError::Origins(OriginError::SizeOverflow) => {
+            ProbabilityDocumentError::KeySizeOverflow
+        }
+        ModelKeyError::Origins(OriginError::Allocation { requested }) => allocation(requested),
+        ModelKeyError::Origins(OriginError::Unavailable { .. }) => ProbabilityDocumentError::Graph(
+            fsl_replay::ExactProbabilityGraphError::ExpansionRefused,
+        ),
+        ModelKeyError::Origins(OriginError::InvalidPrefix { .. }) => {
+            ProbabilityDocumentError::Build(Box::new(
+                fsl_replay_base::exact_probabilistic::ExactProbBuildIssue::BrokenInvariant,
+            ))
+        }
+        ModelKeyError::Transition(error) => match *error.cause() {
+            filament_semantic_value::model_transition::TransitionCause::NotCanonicalJson
+            | filament_semantic_value::model_transition::TransitionCause::NullReceiver => {
+                ProbabilityDocumentError::Malformed
+            }
+            filament_semantic_value::model_transition::TransitionCause::InputBytes {
+                bound,
+                required,
+            } => input_bytes(bound, required),
+            filament_semantic_value::model_transition::TransitionCause::Allocation {
+                requested,
+            } => allocation(requested),
+        },
+        ModelKeyError::TransitionIdentity(error) => match error {
+            filament_semantic_value::semantic_node::IdentityRefusal::NonCanonical => {
+                ProbabilityDocumentError::Malformed
+            }
+            filament_semantic_value::semantic_node::IdentityRefusal::InputBytes {
+                bound,
+                required,
+            } => input_bytes(bound, required),
+            filament_semantic_value::semantic_node::IdentityRefusal::Allocation { requested } => {
+                allocation(requested)
+            }
+        },
     }
 }
 
@@ -189,10 +259,7 @@ impl<'a> ProbabilityFunding<'a> for NativeProbabilityAdmission<'a> {
         if let Some(error) = self.take_denial() {
             return error;
         }
-        fsl_analyze::exact_probabilistic::route::key_refusal(
-            self,
-            fsl_analyze::exact_probabilistic::route::KeyFailure::Key(error),
-        )
+        key_refusal(self.item, error)
     }
 
     fn expansion_refusal(&mut self, error: ModelKeyExpansionError) -> ProbabilityDocumentError {

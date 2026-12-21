@@ -11,6 +11,7 @@ use fsl_eval::temporal::{
 };
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::runtime_value_path::semantic_incomplete_equal;
+use fsl_foundation::stop_record::StopCause;
 use ix_trace_rs::trace;
 
 use crate::temporal_trace::{counters, fixture, Fixture, Forced, Letters, EVENT, INFINITE};
@@ -204,7 +205,8 @@ fn a_cancelled_position_preserves_its_stop_and_leaves_the_stream_unchanged() {
     let mut meter = crate::ctx();
     let mut stream = ClauseStream::open(&fixture.clause, &mut meter)
         .expect("a position profile")
-        .expect("an unlimited meter");
+        .expect("the live context opens the stream");
+    let before = stream.to_state().expect("the initial stream has a state form");
     let mut letters = Letters::new(&fixture, counters(&[0]));
     let cancelled = crate::support::route::cancelled(filament_exact::CancelCause::Requested);
     let stopped = stream.push(
@@ -216,10 +218,8 @@ fn a_cancelled_position_preserves_its_stop_and_leaves_the_stream_unchanged() {
     let Err(StreamStop::Incomplete(incomplete)) = stopped else {
         panic!("expected cancellation stop, got {stopped:?}");
     };
-    assert_eq!(
-        incomplete.cause,
-        fsl_foundation::stop_record::StopCause::Cancelled
-    );
+    assert_eq!(incomplete.cause, StopCause::Cancelled);
+    assert_eq!(stream.to_state().as_deref(), Some(before.as_slice()));
     stream
         .push(
             &fixture.clause,
@@ -227,7 +227,7 @@ fn a_cancelled_position_preserves_its_stop_and_leaves_the_stream_unchanged() {
             TemporalPosition::new(0),
             &mut crate::ctx(),
         )
-        .expect("an unlimited meter");
+        .expect("the live context accepts the same position");
 }
 
 /// FR-820-AC-1, "Equality": `once` and its dual `historically`, closed
@@ -351,6 +351,7 @@ fn a_stream_restored_from_its_state_form_reads_on_as_the_original() {
                 if index == 2 {
                     let state = resumed.to_state().expect("a state form");
                     resumed = ClauseStream::from_state(&fixture.clause, &state, &mut meter)
+                        .expect("opening the stream completes")
                         .expect("the state form reads back");
                 }
                 resumed
@@ -386,4 +387,27 @@ fn a_stream_restored_from_its_state_form_reads_on_as_the_original() {
             }
         }
     }
+}
+
+#[test]
+#[trace("FR-820-AC-3", "TC-2320")]
+fn restoring_a_stream_preserves_a_deadline_during_open() {
+    let fixture = fixture(EVENT, "c: Counter", ORIGIN, "once[1,2] holds(c.level = 0)");
+    let stream = ClauseStream::open(&fixture.clause, &mut crate::ctx())
+        .expect("a supported position profile")
+        .expect("the live context reads the pre-origin positions");
+    let state = stream.to_state().expect("the stream has a state form");
+    let cancelled = crate::support::route::cancelled(filament_exact::CancelCause::Deadline);
+    let mut ctx = crate::support::route::root(&cancelled);
+
+    assert!(matches!(
+        ClauseStream::from_state(&fixture.clause, b"{", &mut ctx),
+        Ok(None)
+    ));
+    let Err(StreamStop::Incomplete(record)) =
+        ClauseStream::from_state(&fixture.clause, &state, &mut ctx)
+    else {
+        panic!("restoring the valid stream must report the deadline");
+    };
+    assert_eq!(record.cause, StopCause::Deadline);
 }

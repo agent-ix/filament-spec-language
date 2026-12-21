@@ -322,11 +322,12 @@ impl TemporalLetters for Letters<'_> {
         &mut self,
         atom: FormulaNodeId,
         position: TemporalPosition,
-        _meter: &mut fsl_eval::context::EvalContext<'_>,
+        ctx: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<Valuation, LetterStop> {
         if let Some((at, cancel)) = &self.cancel_at {
             if *at == position {
                 cancel.cancel(CancelCause::Deadline);
+                ctx.poll()?;
             }
         }
         let name = self.name(atom).to_owned();
@@ -1275,8 +1276,9 @@ fn a_settled_sibling_keeps_its_verdict_when_a_later_activation_stops() {
     let cancel = filament_exact::Cancel::new();
     let bounds = filament_exact::Bounds::new(crate::support::route::LIMITS, cancel.clone());
     let trace = request.admit(&each).expect("the trace admits");
-    let mut letters = Letters::new(&each, &request, &trace).cancelling_at(at(1), cancel);
+    let mut letters = Letters::new(&each, &request, &trace).cancelling_at(at(1), cancel.clone());
     let stopped = run_over(&each, &trace, &mut letters, Some(&bounds));
+    assert_eq!(cancel.tripped(), Some(CancelCause::Deadline));
     {
         let actual = &(stopped.expect("readable").verdict);
         let WindowVerdict::Violated { at: actual_at } = actual else {
@@ -1292,10 +1294,12 @@ fn a_settled_sibling_keeps_its_verdict_when_a_later_activation_stops() {
         &self::request(vec![p(0, "T")], 0, Some(0)),
         Some(&cancelled),
     );
-    assert!(matches!(
-        denied.expect("readable").verdict,
-        WindowVerdict::Incomplete(_)
-    ));
+    let denied = denied.expect("readable");
+    assert!(
+        matches!(&denied.verdict, WindowVerdict::Incomplete(record) if record.cause == StopCause::Deadline),
+        "{:?}",
+        denied.verdict
+    );
 }
 
 /// FR-501-AC-13 (row 27): the margin 2u holds a counter-cover activation
@@ -1443,8 +1447,13 @@ fn the_four_dimensions_stay_independent() {
     };
     assert_eq!(closed.premises.assessment, Assessment::Completed);
     let cancelled = crate::support::route::cancelled(CancelCause::Deadline);
-    let stopped = run_with(&always, &base, Some(&cancelled));
-    assert_eq!(stopped.expect("r").premises.assessment, Assessment::Failed);
+    let stopped = run_with(&always, &base, Some(&cancelled)).expect("readable");
+    assert!(
+        matches!(&stopped.verdict, WindowVerdict::Incomplete(record) if record.cause == StopCause::Deadline),
+        "{:?}",
+        stopped.verdict
+    );
+    assert_eq!(stopped.premises.assessment, Assessment::Failed);
     let incomplete = run_with(
         &always,
         &request(rows(&[0, 2, 5], &["T", "T", "T"]), 5, None),

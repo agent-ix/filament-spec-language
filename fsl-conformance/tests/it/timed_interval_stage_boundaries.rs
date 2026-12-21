@@ -185,11 +185,14 @@ fn decimal_timed_magnitude_builds_and_invalid_meanings_refuse_only_at_s3() {
     let [checked_interval] = intervals.as_slice() else {
         panic!("one checked timed interval: {intervals:?}");
     };
-    let expected = filament_exact::Rational::new(
-        filament_exact::Integer::from(3_u64),
-        filament_exact::Integer::from(1_u64),
+    let fixture = FixtureContext::new();
+    let expected = filament_exact::Rational::from_parts(
+        &filament_exact::Integer::from(3_u64),
+        &filament_exact::Integer::from(1_u64),
+        fixture.bounds(),
+        fixture.storage(),
     )
-    .expect("the denominator is nonzero");
+    .expect("3/1 is admitted under the fixture bounds");
     assert_eq!(checked_interval.upper(), Some(&expected));
 
     for (formula, expected_reason) in [

@@ -3,7 +3,9 @@
 
 use std::collections::BTreeMap;
 
+use filament_contract_model::CheckedNativeTraversalBudget;
 use filament_exact::Cancel;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_package::{
     read_import_view, AdmittedPackages, CheckedNodeId, ClockConfiguration, ClockExactNumber,
     ClockSelectionCause, EmitLimits, EmitRefusal, V2ReadLimits,
@@ -210,8 +212,14 @@ fn timestamped_role_readback_identity_and_selection_refusals_are_exact() {
     .expect("the temporal formula read fits the fixture bounds")
     .expect("the temporal formula reader resolves the clause");
     let mut resolved = wire.clone();
-    fsl_package::wire_id::resolve_operand_slots(&mut resolved)
-        .expect("every operand slot names its emitted node");
+    let traversal = CheckedNativeTraversalBudget::new(fixture.bounds(), fixture.storage());
+    fsl_package::wire_id::resolve_operand_slots(
+        &mut resolved,
+        &traversal,
+        IdentityLimits::default(),
+        fixture.bounds().cancel(),
+    )
+    .expect("every operand slot names its emitted node");
     let clause = wire_node(
         &resolved,
         &resolved["temporal_clause_names"][0]["declaration"],

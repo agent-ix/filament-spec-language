@@ -16,6 +16,7 @@ use fsl_package::CheckedPackage;
 use fsl_qualification::{lifecycle_matrix, run_case_with, MatrixCell};
 use fsl_replay::value_check::ValueTarget;
 use fsl_replay::{Certification, ProofBasis, TerminalValue};
+use fsl_replay_base::test_support::FixtureContext;
 use fsl_route::{
     descriptor_from_manifest, BackendDescriptor, Candidate, CandidateOutcome, ManifestMembers,
     ProviderOrigin, Registry,
@@ -168,6 +169,7 @@ const GUARDED: &str = "language \"ix:native\" edition \"1-draft\";\n\
     function q using v(a: Integer, b: Integer): Integer pure { if b != 0 then a div b else 0 }\n";
 
 fn guarded_package() -> CheckedPackage {
+    let fixture = FixtureContext::new();
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
@@ -184,6 +186,8 @@ fn guarded_package() -> CheckedPackage {
         unit,
         SelectedModels::default(),
         Vec::new(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the assembler builds the declarations");
     declarations.integer_division = Some(

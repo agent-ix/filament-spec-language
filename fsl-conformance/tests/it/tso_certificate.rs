@@ -206,8 +206,13 @@ impl Documents {
         let bytes = snapshot.to_string().into_bytes();
         let initial = fsl_semantics::model::observation::document_reference(&bytes)
             .expect("snapshot names itself");
-        let packages =
-            fsl_model_intake::package_input([document().as_slice()]).expect("the model admits");
+        let fixture = FixtureContext::new();
+        let packages = fsl_model_intake::package_input(
+            [document().as_slice()],
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the model admits");
         let snapshots = BTreeMap::from([(initial.clone(), bytes)]);
         let universes = [("cells", vec!["x"]), ("cores", vec!["core"])]
             .into_iter()
@@ -275,9 +280,14 @@ impl Documents {
 }
 
 fn checked_package() -> CheckedPackage {
+    let fixture = FixtureContext::new();
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let models =
-        fsl_model_intake::package_input([document().as_slice()]).expect("model package input");
+    let models = fsl_model_intake::package_input(
+        [document().as_slice()],
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("model package input");
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "test:tso-certificate"),
@@ -292,6 +302,8 @@ fn checked_package() -> CheckedPackage {
         &unit.selections().models,
         &models,
         ModelNormalizationLimits::default(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("model selected");
     let declarations = PackageDeclarations::assemble(
@@ -300,6 +312,8 @@ fn checked_package() -> CheckedPackage {
         unit,
         admitted,
         Vec::new(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("I1 assembles");
     let graph = declarations
@@ -331,7 +345,7 @@ impl ModelLetters for ReadOne {
             .ok_or_else(|| {
                 AtomStop::Fault(InternalFault::new("tso-certificate", "missing-core-r1"))
             })?;
-        let Value::Integer(value) = value else {
+        let Value::Integer(value) = value.as_ref() else {
             return Err(AtomStop::Fault(InternalFault::new(
                 "tso-certificate",
                 "core-r1-is-not-an-integer",
