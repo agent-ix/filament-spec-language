@@ -352,15 +352,17 @@ pub(super) fn rational(
     value: i64,
     cx: &mut Cx<'_, '_>,
 ) -> Result<Rational, ProbabilityDocumentError> {
-    let numerator = filament_exact::Integer::from(value);
-    let denominator = filament_exact::Integer::from(1_i64);
-    filament_exact::Rational::from_parts(
-        &numerator,
-        &denominator,
-        cx.exec.bounds(),
-        cx.exec.storage(),
+    let retained = super::arithmetic::from_integer(
+        cx.exec,
+        &filament_exact::Integer::from(value),
     )
-    .map_err(|stop| match cx.exec.fail(stop) {
+    .map_err(|fail| match fail {
+        crate::exact_probabilistic::Fail::Stopped(record) => {
+            ProbabilityDocumentError::Stopped(record)
+        }
+        crate::exact_probabilistic::Fail::Kernel(stop) => ProbabilityDocumentError::Kernel(stop),
+    })?;
+    super::arithmetic::owned_copy(cx.exec, &retained).map_err(|fail| match fail {
         crate::exact_probabilistic::Fail::Stopped(record) => {
             ProbabilityDocumentError::Stopped(record)
         }
@@ -385,13 +387,7 @@ fn copy_rational(
     value: &Rational,
     cx: &Cx<'_, '_>,
 ) -> Result<Rational, ProbabilityDocumentError> {
-    Rational::from_parts(
-        value.numerator(),
-        value.denominator(),
-        cx.exec.bounds(),
-        cx.exec.storage(),
-    )
-    .map_err(|stop| match cx.exec.fail(stop) {
+    super::arithmetic::owned_copy(cx.exec, value).map_err(|fail| match fail {
         crate::exact_probabilistic::Fail::Stopped(record) => {
             ProbabilityDocumentError::Stopped(record)
         }
