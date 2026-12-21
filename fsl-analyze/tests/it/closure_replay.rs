@@ -31,6 +31,33 @@ use crate::model_settle_support::{envelope_at, request};
 const FORMULA: &str = "always eventually holds(c.value = 3)";
 const ZERO: &str = "always eventually holds(c.value = 0)";
 
+fn copy_occurrence(
+    occurrence: &filament_semantic_value::provenance::OccurrenceKey,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> filament_semantic_value::provenance::OccurrenceKey {
+    let role = filament_exact::Role::construct(
+        occurrence.origin().role().as_str().to_owned(),
+        bounds,
+        storage,
+    )
+    .expect("fixture claim role copies within bounds");
+    let origin = filament_exact::Origin::construct(
+        role,
+        occurrence.origin().ordinal(),
+        bounds,
+        storage,
+    )
+    .expect("fixture claim origin copies within bounds");
+    filament_semantic_value::provenance::OccurrenceKey::new(
+        occurrence
+            .node()
+            .checked_copy(bounds, storage)
+            .expect("fixture claim identity copies within bounds"),
+        origin,
+    )
+}
+
 #[test]
 #[trace("FSpec-FR-362-AC-3", "FSpec-FR-362-AC-9")]
 fn alternating_enabled_identities_are_weak_each_fair_but_not_weak_whole_fair() {
@@ -604,6 +631,12 @@ fn a_closure_lasso_the_evaluator_does_not_refute_disagrees() {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let fixture = FixtureContext::new();
+    let claim = copy_occurrence(&partial.claims[0], fixture.bounds(), fixture.storage());
+    let claim_node = claim
+        .node()
+        .checked_copy(fixture.bounds(), fixture.storage())
+        .expect("fixture claim identity copies within bounds");
     let root = TestRoot::new();
     let settled = settle_model_check_over_stutter_closure(
         ModelCheckOutcome::Violated {
@@ -620,8 +653,8 @@ fn a_closure_lasso_the_evaluator_does_not_refute_disagrees() {
             replay: Ok(crate::model_settle_support::source_trace_data(
                 &partial.package,
                 &partial.unit,
-                partial.claims[0].node().clone(),
-                partial.claims[0].clone(),
+                claim_node,
+                claim,
                 &partial.temporal_clock_selections,
             )),
         },
