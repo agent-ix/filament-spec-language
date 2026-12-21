@@ -27,6 +27,7 @@ use fsl_eval::temporal::{
     evaluate, evaluate_timed_at, AtomReading, LetterStop, PositionRefusal, TemporalLetters,
     TemporalOutcome, TemporalPosition, TemporalRefusal, TemporalTrace, TimedTrace, UndefinedCause,
 };
+use fsl_foundation::stop_record::StopCause;
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::{check_clauses, ModelTimeSource, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -736,7 +737,7 @@ fn a_timed_lasso_stops_on_a_cancelled_handle() {
     )
     .expect("the lasso is readable");
     assert!(
-        matches!(&outcome, TemporalOutcome::Incomplete(_)),
+        matches!(&outcome, TemporalOutcome::Incomplete(record) if record.cause == StopCause::Deadline),
         "{outcome:?}"
     );
 }

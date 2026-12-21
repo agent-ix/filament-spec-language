@@ -306,8 +306,7 @@ fn admit_handoff_package_with_reader(
         if !seen.insert(artifact.identity.as_str()) {
             return Err(malformed());
         }
-        let package =
-            read(&artifact.bytes, &evidence, limits).map_err(admission_refusal)?;
+        let package = read(&artifact.bytes, &evidence, limits).map_err(admission_refusal)?;
         if package.name() != artifact.identity {
             return Err(malformed());
         }
@@ -318,10 +317,14 @@ fn admit_handoff_package_with_reader(
             storage,
         )
         .map_err(|refusal| match refusal {
-            fsl_package_read::bare::IdentityFileRefusal::Native(error) if error.stop.is_some() =>
-                handoff_identities_refusal(fsl_package_read::bare::IdentityFileRefusal::Native(error)),
-            fsl_package_read::bare::IdentityFileRefusal::Rows(error) if error.stop().is_some() =>
-                handoff_identities_refusal(fsl_package_read::bare::IdentityFileRefusal::Rows(error)),
+            fsl_package_read::bare::IdentityFileRefusal::Native(error) if error.stop.is_some() => {
+                handoff_identities_refusal(fsl_package_read::bare::IdentityFileRefusal::Native(
+                    error,
+                ))
+            }
+            fsl_package_read::bare::IdentityFileRefusal::Rows(error) if error.stop().is_some() => {
+                handoff_identities_refusal(fsl_package_read::bare::IdentityFileRefusal::Rows(error))
+            }
             _ => malformed(),
         })?;
         let equality = fsl_package_read::equality_file::ReadEqualityRows::read(
@@ -331,8 +334,9 @@ fn admit_handoff_package_with_reader(
             storage,
         )
         .map_err(|refusal| match refusal {
-            fsl_package_read::equality_file::EqualityFileRefusal::Stopped(stop) =>
-                ReplayRefusal::ValueMaterialization(stop),
+            fsl_package_read::equality_file::EqualityFileRefusal::Stopped(stop) => {
+                ReplayRefusal::ValueMaterialization(stop)
+            }
             _ => malformed(),
         })?;
         let package = std::sync::Arc::new(package);
@@ -463,50 +467,51 @@ pub(crate) fn package_model_input<'p>(
     use fsl_eval::simulation::model::{PackageModelInput, PendingPackageForm};
     use fsl_package_read::BareSelectionFailure;
 
-    let storage = reference_budget
-        .map_or_else(|| ctx.builder(), |(shared, _)| shared.storage());
+    let storage = reference_budget.map_or_else(|| ctx.builder(), |(shared, _)| shared.storage());
     PackageModelInput::of_bounded(bare, packages, normalization, ctx.bounds(), storage).map_err(
         |failure| match failure.into_stop() {
             Ok(stop) => stop_refusal(ctx, stop),
             Err(failure) => match failure {
-            PendingPackageForm::ImportedUse(failure) => ReplayRefusal::ConsumingUse { failure },
-            PendingPackageForm::Model(original) => ReplayRefusal::Admission(original),
-            PendingPackageForm::Operations(original) => match &original.errors()[0].cause {
-                fsl_semantics::check::AssemblyCause::TypeLimit(limit) => {
-                    // Native type admission reports cancellation as a type limit;
-                    // only an observed poll of this original handle distinguishes it.
-                    match ctx.bounds().cancel().tripped() {
-                        Some(cause) => cancelled(ctx, cause),
-                        None => ReplayRefusal::Recompile {
-                            refusal: Box::new(crate::spine::CompileRefusal::Limit(limit.clone())),
-                            pointer: None,
-                        },
+                PendingPackageForm::ImportedUse(failure) => ReplayRefusal::ConsumingUse { failure },
+                PendingPackageForm::Model(original) => ReplayRefusal::Admission(original),
+                PendingPackageForm::Operations(original) => match &original.errors()[0].cause {
+                    fsl_semantics::check::AssemblyCause::TypeLimit(limit) => {
+                        // Native type admission reports cancellation as a type limit;
+                        // only an observed poll of this original handle distinguishes it.
+                        match ctx.bounds().cancel().tripped() {
+                            Some(cause) => cancelled(ctx, cause),
+                            None => ReplayRefusal::Recompile {
+                                refusal: Box::new(crate::spine::CompileRefusal::Limit(
+                                    limit.clone(),
+                                )),
+                                pointer: None,
+                            },
+                        }
                     }
-                }
-                fsl_semantics::check::AssemblyCause::Stopped(stop) => {
-                    stop_refusal(ctx, stop.clone())
-                }
-                _ => fault("package-route-input"),
-            },
-            PendingPackageForm::World(failure) | PendingPackageForm::Reward(failure) => {
-                let BareSelectionFailure::NativeJoin(original) = *failure else {
-                    return fault("package-route-input");
-                };
-                match original.limit() {
+                    fsl_semantics::check::AssemblyCause::Stopped(stop) => {
+                        stop_refusal(ctx, stop.clone())
+                    }
+                    _ => fault("package-route-input"),
+                },
+                PendingPackageForm::World(failure) | PendingPackageForm::Reward(failure) => {
+                    let BareSelectionFailure::NativeJoin(original) = *failure else {
+                        return fault("package-route-input");
+                    };
+                    match original.limit() {
                         Some(limit) => ReplayRefusal::Recompile {
                             refusal: Box::new(crate::spine::CompileRefusal::Limit(limit.clone())),
                             pointer: None,
                         },
                         None => fault("package-route-input"),
+                    }
                 }
-            }
-            PendingPackageForm::Preparation(failure) => match *failure {
-                fsl_package_read::input_preparation::InputPreparationFailure::Stop(stop) => {
-                    stop_refusal(ctx, stop)
-                }
+                PendingPackageForm::Preparation(failure) => match *failure {
+                    fsl_package_read::input_preparation::InputPreparationFailure::Stop(stop) => {
+                        stop_refusal(ctx, stop)
+                    }
+                    _ => fault("package-route-input"),
+                },
                 _ => fault("package-route-input"),
-            },
-            _ => fault("package-route-input"),
             },
         },
     )
@@ -873,7 +878,8 @@ fn replay_model_trace_from_package_with_target<
             Some((budget, identity)) => input.with_reference_budget(budget, identity),
             None => input.with_reference_budget(
                 std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
-                    ctx.bounds(), ctx.builder(),
+                    ctx.bounds(),
+                    ctx.builder(),
                 )),
                 limits.spine.assembly.identity,
             ),
@@ -1567,7 +1573,7 @@ pub fn replay_timed_counterexample<P: FamilyPayload + Borrow<TemporalCounterexam
         )
         .map_err(ReplayRefusal::Admission)?
         .with_proof_bounds(&subject.proof_bounds, ctx.bounds(), ctx.builder())
-        .map_err(|stop| stop_refusal(ctx, stop))?;
+        .map_err(native_construction)?;
         poll_cancel(ctx)?;
         let letters = clause
             .map(|clause| own_clause_letters(&system, clause, envelope.occurrence_key(), ctx))
@@ -1996,9 +2002,13 @@ fn replay_protocol_trace_from_package_with_target<
         ctx.bounds(),
         ctx.builder(),
     )?;
-    let identities =
-        fsl_package_read::bare::ReadIdentityRows::read(supply.identities, &admitted, ctx.bounds(), ctx.builder())
-            .map_err(handoff_identities_refusal)?;
+    let identities = fsl_package_read::bare::ReadIdentityRows::read(
+        supply.identities,
+        &admitted,
+        ctx.bounds(),
+        ctx.builder(),
+    )
+    .map_err(handoff_identities_refusal)?;
     let equality = supply
         .equality
         .map(|bytes| {
@@ -2913,7 +2923,7 @@ fn invariant(
         let value = match system.constraint_value(&position.state, name, ctx) {
             Ok(value) => value,
             Err(stop) if stop.is_internal_failure() => return Err(fault("invariant-letter")),
-            Err(_) => return Ok(no_value()),
+            Err(stop) => return Err(native_construction(stop)),
         };
         let at_last = index == last;
         match (value, &payload.kind) {
@@ -3272,7 +3282,10 @@ pub(super) fn replay_prefix<S: SubjectSystem>(
     rules: &StepRules<S::TransitionId>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Option<Replayed<S>>, ReplayRefusal> {
-    Ok(replay_prefix_stopped(system, payload, rules, ctx)?.ok())
+    match replay_prefix_stopped(system, payload, rules, ctx)? {
+        Ok(replayed) => Ok(Some(replayed)),
+        Err(stop) => Err(native_construction(stop)),
+    }
 }
 
 /// A subject-specific explanation of a transition that is not enabled at its
@@ -3294,14 +3307,16 @@ fn replay_prefix_with_mismatch_explanation<S: SubjectSystem>(
     explain_mismatch: &mut ExplainMismatch<'_, S>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Option<Replayed<S>>, ReplayRefusal> {
-    Ok(replay_prefix_stopped_with_mismatch_explanation(
+    match replay_prefix_stopped_with_mismatch_explanation(
         system,
         payload,
         rules,
         explain_mismatch,
         ctx,
-    )?
-    .ok())
+    )? {
+        Ok(replayed) => Ok(Some(replayed)),
+        Err(stop) => Err(native_construction(stop)),
+    }
 }
 
 /// [`replay_prefix`], naming the stop an expansion returned.
@@ -3854,7 +3869,10 @@ pub(super) fn loop_states_of<S: SubjectSystem>(
     lasso: &Lasso,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Option<LoopStates<S::TransitionId>>, ReplayRefusal> {
-    Ok(loop_states_stopped(system, payload, positions, lasso, ctx)?.ok())
+    match loop_states_stopped(system, payload, positions, lasso, ctx)? {
+        Ok(states) => Ok(Some(states)),
+        Err(stop) => Err(native_construction(stop)),
+    }
 }
 
 /// [`loop_states_of`], naming the stop an expansion returned.
@@ -4340,12 +4358,12 @@ fn first_undefined<S: SubjectSystem>(
                     ));
                 }
                 Err(stop) if stop.is_internal_failure() => return Err(fault("state-constraint")),
-                Err(_) => return Ok(FirstUndefined::Settled(no_value())),
+                Err(stop) => return Err(native_construction(stop)),
             }
         }
         let (expansion, cut) = match expand_bounded(system, &position.state, ctx)? {
             Ok(bounded) => bounded,
-            Err(_) => return Ok(FirstUndefined::Settled(no_value())),
+            Err(stop) => return Err(native_construction(stop)),
         };
         let found = if let Some((locus, guard_of, cause)) =
             undefined::first_undefined(&expansion.findings)
@@ -4362,7 +4380,7 @@ fn first_undefined<S: SubjectSystem>(
                 }),
                 Ok(_) => None,
                 Err(stop) if stop.is_internal_failure() => return Err(fault("terminal-predicate")),
-                Err(_) => return Ok(FirstUndefined::Settled(no_value())),
+                Err(stop) => return Err(native_construction(stop)),
             }
         } else {
             None
@@ -4524,10 +4542,15 @@ pub(super) fn reserve_scratch(
     held: &mut filament_exact::StorageLease,
     bytes: usize,
 ) -> Result<(), ReplayRefusal> {
-    ctx.bounds().poll().map_err(|stop| stop_refusal(ctx, stop))?;
-    let requested = held.bytes().checked_add(filament_exact::length_amount(bytes))
+    ctx.bounds()
+        .poll()
+        .map_err(|stop| stop_refusal(ctx, stop))?;
+    let requested = held
+        .bytes()
+        .checked_add(filament_exact::length_amount(bytes))
         .ok_or(ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
-    held.resize(requested).map_err(|stop| stop_refusal(ctx, stop))
+    held.resize(requested)
+        .map_err(|stop| stop_refusal(ctx, stop))
 }
 
 /// The occurrence origin `role`/`ordinal`, retained under the route.

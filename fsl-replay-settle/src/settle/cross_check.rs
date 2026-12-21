@@ -23,11 +23,16 @@ pub trait TerminalRecordCrossCheck: Sized {
     ///
     /// A record is produced only from the matching certified settlement;
     /// callers cannot label an uncertified result as an accepted SMT proof.
+    ///
+    /// # Errors
+    ///
+    /// [`CrossCheckRefused`] retains the original terminal record when the
+    /// settlement is not a certified SMT proof or its cross-check is refused.
     fn proved_by_smt_proof(
         request_index: RequestIndex,
         backend: BackendId,
         settlement: SmtProofSettlement,
-    ) -> Option<Self>;
+    ) -> Result<Self, Box<CrossCheckRefused>>;
 
     /// The record of the SMT backend's proof settlement: its value, with the
     /// certification FR-314's check alone gave it, under `backend`.
@@ -68,27 +73,24 @@ impl TerminalRecordCrossCheck for TerminalRecord {
         request_index: RequestIndex,
         backend: BackendId,
         settlement: SmtProofSettlement,
-    ) -> Option<Self> {
-        if settlement.checker()
-            != Some(fsl_replay_base::proof_result::verdict_label::CertificateChecker::SmtProof)
-            || !matches!(
+    ) -> Result<Self, Box<CrossCheckRefused>> {
+        let certified = settlement.checker()
+            == Some(fsl_replay_base::proof_result::verdict_label::CertificateChecker::SmtProof)
+            && matches!(
                 settlement.value(),
                 TerminalValue::Proved {
                     certification: Certification::Certified,
                     ..
                 }
-            )
-        {
-            return None;
+            );
+        if certified {
+            return Self::from_smt_settlement(request_index, backend, settlement);
         }
-        // A cross-check the table refuses yields no record: the caller faults
-        // rather than settling a proof whose cross-check was lost.
-        let (value, _, _, cross_check) = settlement.into_parts();
-        settled_beside_handed_cross_check(
-            settled_record(request_index, backend, value, SettledEvidence::default()),
-            cross_check,
-        )
-        .ok()
+        let (value, _, _, _) = settlement.into_parts();
+        Err(Box::new(CrossCheckRefused {
+            refusal: CrossCheckRefusal::NotAnSmtProof,
+            record: settled_record(request_index, backend, value, SettledEvidence::default()),
+        }))
     }
 
     #[implements("FR-290-AC-16", "FR-290-AC-17")]
@@ -251,7 +253,7 @@ mod shared_value_tests {
             let TerminalValue::Shared(original) = original else {
                 panic!("the fixture must exercise admitted shared native storage");
             };
-            let live = storage.live();
+            let retained_bytes = storage.live();
             let record = settled_record(
                 RequestIndex::new(7),
                 BackendId::new("cvc5"),
@@ -275,7 +277,7 @@ mod shared_value_tests {
             assert_eq!(record.request_index(), RequestIndex::new(7));
             assert_eq!(record.backend(), Some(&BackendId::new("cvc5")));
             assert!(record.cross_check().is_none());
-            assert_eq!(storage.live(), live);
+            assert_eq!(storage.live(), retained_bytes);
         }
     }
 
@@ -298,7 +300,7 @@ mod shared_value_tests {
         else {
             panic!("the fixture retains a native parity disagreement");
         };
-        let live = storage.live();
+        let retained_bytes = storage.live();
         let refused = TerminalRecord::from_plugin_inconclusive(
             RequestIndex::new(7),
             BackendId::new("plugin"),
@@ -345,7 +347,7 @@ mod shared_value_tests {
             assert_eq!(record.request_index(), RequestIndex::new(7));
             assert_eq!(record.backend(), Some(&BackendId::new("cvc5")));
             assert!(record.cross_check().is_none());
-            assert_eq!(storage.live(), live);
+            assert_eq!(storage.live(), retained_bytes);
         }
     }
 
@@ -371,10 +373,11 @@ mod shared_value_tests {
                 rule: CertificateRule::ShapeMismatch,
                 at,
             });
-            // Exercise shared storage for a rejection whose locus already has its own lease.
+            // The locus already has a shared handle, so splitting can keep
+            // the row inline. Retain the entire row to test shared settlement.
             let original = RetainedOutput::admit(native, bounds, &storage).unwrap();
             let value = TerminalValue::Shared(Arc::clone(&original));
-            let live = storage.live();
+            let retained_bytes = storage.live();
             let record = settled_record(
                 RequestIndex::new(9),
                 BackendId::new("cvc5"),
@@ -397,7 +400,7 @@ mod shared_value_tests {
                 record.cross_check().map(|check| check.verdict),
                 (verdict != CrossCheckVerdict::Proved).then_some(verdict)
             );
-            assert_eq!(storage.live(), live);
+            assert_eq!(storage.live(), retained_bytes);
         }
     }
 }
@@ -433,7 +436,7 @@ mod proof_view_tests {
                 original.proof_basis(),
                 Some(ProofBasis::BoundedComplete { depth: 5 })
             ));
-            let live = storage.live();
+            let retained_bytes = storage.live();
             let record = settled_record(
                 RequestIndex::new(7),
                 BackendId::new("cvc5"),
@@ -464,7 +467,7 @@ mod proof_view_tests {
                 }) if *cross_check == verdict && tool == "z3")
                 );
             }
-            assert_eq!(storage.live(), live);
+            assert_eq!(storage.live(), retained_bytes);
         }
     }
 }

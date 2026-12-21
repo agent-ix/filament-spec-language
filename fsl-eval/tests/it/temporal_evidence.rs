@@ -895,10 +895,14 @@ fn a_cancelled_context_stops_the_call_before_any_counter_is_charged() {
         TemporalEvidenceLimits::default().with_ceiling(EvidenceCounter::EvaluationSteps, steps - 1);
     for limits in [TemporalEvidenceLimits::default(), below] {
         let (result, _) = run(limits, &mut crate::support::route::root(&cancelled));
-        let Err(EvidenceStop::Stopped { instance, .. }) = result else {
+        let Err(EvidenceStop::Stopped { record, instance }) = result else {
             panic!("the cancelled context must stop the call: {result:?}");
         };
         assert_eq!(instance.as_deref(), Some(b"t1".as_slice()));
+        assert_eq!(
+            record.cause,
+            fsl_foundation::stop_record::StopCause::Deadline
+        );
     }
 
     let (unbounded, _) = run(below, &mut crate::ctx());
@@ -925,10 +929,14 @@ fn a_context_stop_leaves_every_counter_at_its_last_value() {
     assert_eq!(admitted.get(EvidenceCounter::EvaluationSteps), 1);
     assert_eq!(admitted.get(EvidenceCounter::Visited), 1);
     bounds.cancel().cancel(CancelCause::Requested);
-    let Err(EvidenceStop::Stopped { instance, .. }) = call.visit(Visit::Scan) else {
+    let Err(EvidenceStop::Stopped { record, instance }) = call.visit(Visit::Scan) else {
         panic!("the cancelled context must refuse the second visit");
     };
     assert_eq!(instance.as_deref(), Some(b"t1".as_slice()));
+    assert_eq!(
+        record.cause,
+        fsl_foundation::stop_record::StopCause::Cancelled
+    );
     assert_eq!(call.usage(), admitted);
 }
 

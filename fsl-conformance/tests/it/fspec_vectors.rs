@@ -5,7 +5,10 @@
 //! operation anchor carrying an `execution_point` binding validates against
 //! the published checked-package V2 schema (FSpec FR-342-AC-12).
 //!
+use filament_exact::Stop;
 use fsl_foundation::{Code, IntakeLimits};
+use fsl_model_intake::ReadFailure;
+use fsl_replay_base::test_support::FixtureContext;
 use fsl_semantics::model::intake::{admit, read_records};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -17,20 +20,26 @@ fn orders() -> Value {
 
 /// The admission or record-reader refusals of a domain package document,
 /// empty when every node reads.
-fn refusal_codes(document: &Value) -> Vec<Code> {
+fn refusal_codes(document: &Value) -> Result<Vec<Code>, Stop> {
+    let fixture = FixtureContext::new();
     let bytes = serde_json::to_vec(document).expect("JSON");
-    let input = match fsl_model_intake::package_input([bytes.as_slice()]) {
+    let input = match fsl_model_intake::package_input(
+        [bytes.as_slice()],
+        fixture.bounds(),
+        fixture.storage(),
+    ) {
         Ok(input) => input,
-        Err(refusal) => return vec![refusal.code],
+        Err(ReadFailure::Refused(refusal)) => return Ok(vec![refusal.code]),
+        Err(ReadFailure::Stopped(stop)) => return Err(stop),
     };
     let (_, parsed) = match admit("acme/orders", &input, IntakeLimits::default()) {
         Ok(admitted) => admitted,
-        Err(refusal) => return vec![refusal.code],
+        Err(refusal) => return Ok(vec![refusal.code]),
     };
-    match read_records("acme/orders", &parsed) {
+    Ok(match read_records("acme/orders", &parsed, fixture.bounds(), fixture.storage())? {
         Ok(_) => Vec::new(),
         Err(refusals) => refusals.into_iter().map(|refusal| refusal.code).collect(),
-    }
+    })
 }
 
 /// FSpec FR-154-AC-50: the published orders document types `Order.clock` by
@@ -43,7 +52,7 @@ fn the_published_orders_document_names_its_clock_map_and_reads() {
         document["types"][8]["fields"][18]["typeRef"],
         json!("ix://acme/orders/ClockMap")
     );
-    assert_eq!(refusal_codes(&document), Vec::<Code>::new());
+    assert!(refusal_codes(&document).expect("bounded read completes").is_empty());
 }
 
 /// FSpec FR-154-AC-50: the same field typed by the rendered type text
@@ -58,7 +67,7 @@ fn a_rendered_type_text_type_ref_refuses() {
     ] {
         let mut document = orders();
         document["types"][8]["fields"][18]["typeRef"] = json!(rendered);
-        let codes = refusal_codes(&document);
+        let codes = refusal_codes(&document).expect("bounded read completes");
         assert!(
             codes.contains(&Code::InvalidModelBinding),
             "{rendered}: expected invalid_model_binding, got {codes:?}"

@@ -18,7 +18,7 @@ use fsl_replay::{
     CallArgument, CallOutcome, CallSiteUnit, CallerLimits, CanonicalAssignment, DependencyInput,
     DomainKey, DomainKind, FiniteBound, InconclusiveCause, Integer, InvocationDocumentRef, NodeKey,
     ObjectEnvironment, PluginReplayContext, PluginReplayRefusal, ProofBound, QualifiedName,
-    ReplayLimits, ReplayRequestWire, RequestIndex, RunRefusal, RunWithReplayContext,
+    ReplayLimits, ReplayRefusal, ReplayRequestWire, RequestIndex, RunRefusal, RunWithReplayContext,
     SourceIdentity, SpineLimits, TerminalRecord, TerminalValue, Value, WitnessValue,
 };
 use fsl_replay_base::test_support::{
@@ -448,7 +448,7 @@ fn member_request(
     ours
 }
 
-fn settle(wire: ReplayRequestWire) -> TerminalRecord {
+fn settle(wire: ReplayRequestWire) -> Result<TerminalRecord, ReplayRefusal> {
     crate::settle_plugin_request(
         wire,
         RequestIndex::new(0),
@@ -463,7 +463,8 @@ fn settle(wire: ReplayRequestWire) -> TerminalRecord {
 /// naming another function's parameter settles with replay-refused.
 #[trace("TC-774", "FR-290-AC-2")]
 #[test]
-fn provider_counterexamples_settle_contract_application_parity_and_refusal() {
+fn provider_counterexamples_settle_contract_application_parity_and_refusal(
+) -> Result<(), ReplayRefusal> {
     let source = format!(
         "{}function other using v(y: Int[0, 9]): Integer pure {{ y + 1 }}\n",
         unit("")
@@ -498,7 +499,7 @@ fn provider_counterexamples_settle_contract_application_parity_and_refusal() {
                 &exec,
             )
             .expect("the function contract has a replay request"),
-    );
+    )?;
     assert!(matches!(
         refuted.value().native_value(),
         TerminalValue::Refuted
@@ -524,7 +525,7 @@ fn provider_counterexamples_settle_contract_application_parity_and_refusal() {
                 &exec,
             )
             .expect("the application claim has a replay request"),
-    );
+    )?;
     assert!(matches!(
         parity.value(),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
@@ -541,7 +542,7 @@ fn provider_counterexamples_settle_contract_application_parity_and_refusal() {
                 &exec,
             )
             .expect("the function contract has a replay request"),
-    );
+    )?;
     assert!(matches!(
         contract_parity.value(),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
@@ -563,7 +564,7 @@ fn provider_counterexamples_settle_contract_application_parity_and_refusal() {
                 &exec,
             )
             .expect("the provider request is formed before replay refusal"),
-    );
+    )?;
     // FR-290-AC-2 requires the `replay_refused` cause; this fixture's
     // particular invalid parameter is reported as `invalid_runtime_input`.
     assert!(matches!(
@@ -574,6 +575,7 @@ fn provider_counterexamples_settle_contract_application_parity_and_refusal() {
     ));
     assert!(wrong_parameter.replay_result().is_none());
     assert_eq!(wrong_parameter.backend(), Some(&plugin()));
+    Ok(())
 }
 
 /// FR-404-AC-2: `q`'s member builds the oracle's request, and its replay
@@ -583,15 +585,16 @@ fn provider_counterexamples_settle_contract_application_parity_and_refusal() {
 /// replay result carries the claim's Boolean, FR-098.)
 #[trace("TC-1173", "FR-404-AC-2")]
 #[test]
-fn a_completed_members_request_settles_replay_parity() {
+fn a_completed_members_request_settles_replay_parity() -> Result<(), ReplayRefusal> {
     let source = unit("");
     let result = run_q(&source);
-    let record = settle(member_request(&source, &result, "q", 9));
+    let record = settle(member_request(&source, &result, "q", 9))?;
     assert!(matches!(
         record.value(),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
     ));
     assert_eq!(record.backend(), Some(&plugin()));
+    Ok(())
 }
 
 /// A retained pairing key cannot match a later run after its original
@@ -836,7 +839,9 @@ fn an_index_that_is_no_members_is_not_a_call_item() {
         let diagnostic = refusal.diagnostic(0);
         assert_eq!(diagnostic.code(), "missing_declaration");
         assert_eq!(diagnostic.cause(), Some("missing-name"));
-        let record = refusal.record(index, plugin());
+        let record = refusal
+            .record(index, plugin())
+            .expect("an unknown call item settles a failed record");
         assert!(matches!(
             record.value().native_value(),
             TerminalValue::Failed
