@@ -462,7 +462,7 @@ impl World {
             keys,
             ReplayLimits::default(),
         )
-        .expect("the state-graph witness replays")
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal))
     }
 
     /// Recompile and replay returned graph evidence, preserving typed refusals
@@ -526,7 +526,7 @@ impl World {
                         fixture_bounds(),
                         fixture_storage(),
                     )
-                    .expect("fixture identity fits"),
+                    .unwrap_or_else(|stop| std::panic::panic_any(stop)),
                     kind: fsl_route::deadlock::ObligationKind::StateGraphAuthored(
                         occurrence.clone(),
                     ),
@@ -635,7 +635,7 @@ impl World {
                                     WitnessPath::Path(
                                         path.path
                                             .copy_within(fixture_bounds(), fixture_storage())
-                                            .expect("the fixture path fits"),
+                                            .unwrap_or_else(|stop| std::panic::panic_any(stop)),
                                     ),
                                     path.source.clone(),
                                 )
@@ -646,7 +646,7 @@ impl World {
                     fsl_replay::StateGraphOutcome::Trapped { stem } => Some(GraphEvidence::Trap {
                         stem: stem
                             .copy_within(fixture_bounds(), fixture_storage())
-                            .expect("the fixture stem fits"),
+                            .unwrap_or_else(|stop| std::panic::panic_any(stop)),
                         closure: fsl_replay::TrapClosure::StateGraph,
                         over,
                     }),
@@ -657,19 +657,19 @@ impl World {
                     } => Some(GraphEvidence::PathPair {
                         stem: stem
                             .copy_within(fixture_bounds(), fixture_storage())
-                            .expect("the fixture stem fits"),
+                            .unwrap_or_else(|stop| std::panic::panic_any(stop)),
                         first: first
                             .iter()
                             .map(|step| {
                                 step.copy_within(fixture_bounds(), fixture_storage())
-                                    .expect("the fixture step fits")
+                                    .unwrap_or_else(|stop| std::panic::panic_any(stop))
                             })
                             .collect(),
                         second: second
                             .iter()
                             .map(|step| {
                                 step.copy_within(fixture_bounds(), fixture_storage())
-                                    .expect("the fixture step fits")
+                                    .unwrap_or_else(|stop| std::panic::panic_any(stop))
                             })
                             .collect(),
                         over,
@@ -678,7 +678,7 @@ impl World {
                         Some(GraphEvidence::Undefined {
                             stem: stem
                                 .copy_within(fixture_bounds(), fixture_storage())
-                                .expect("the fixture stem fits"),
+                                .unwrap_or_else(|stop| std::panic::panic_any(stop)),
                             undefined: undefined.clone(),
                             over,
                         })
@@ -836,14 +836,14 @@ impl World {
                 ..fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
             },
         )
-        .unwrap_or_else(|error| panic!("the original checked graph package emits: {error:?}"));
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         let package_provision = fsl_package::provide_package(
             &self.package,
             &temporal_clock_selections,
             fsl_package::EmitLimits::fixture(),
             &filament_exact::Cancel::new(),
         )
-        .expect("the fixture package provision emits under its clock selections");
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
         match &package_provision.emission {
             fsl_package_base::AnalysisEmission::Complete(_) => {}
             fsl_package_base::AnalysisEmission::GraphOnly { refusal, .. }
@@ -857,7 +857,7 @@ impl World {
                 emission.package().bytes(),
                 limits.input_bytes,
             )
-            .expect("the emitted package is bounded JSON"),
+            .unwrap_or_else(|refusal| std::panic::panic_any(refusal)),
             profile_selections: Vec::new(),
             dependencies: Vec::new(),
             replay_target: RequestTargetWire::default(),

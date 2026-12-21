@@ -206,19 +206,25 @@ fn check(source: &Source, dependencies: &[Dependency]) -> Result<CheckedUnit, Fr
 
 /// One FR-071 `WitnessValue` argument as a kernel value. Version 1 of the
 /// corpus carries `Boolean` and `Integer` arguments only.
-fn argument(wire: &serde_json::Value) -> Option<Value> {
-    let bytes = serde_json::to_vec(wire).ok()?;
+fn argument(wire: &serde_json::Value) -> Result<Option<Value>, filament_exact::Stop> {
+    let Ok(bytes) = serde_json::to_vec(wire) else {
+        return Ok(None);
+    };
     let decoded = WitnessValue::from_wire_bytes(
         &bytes,
         fsl_replay_base::test_support::fixture_bounds(),
         fsl_replay_base::test_support::fixture_storage(),
-    )
-    .ok()?;
+    );
+    let decoded = match decoded {
+        Ok(decoded) => decoded,
+        Err(fsl_replay_base::witness::EntryReadError::Fault(_)) => return Ok(None),
+        Err(fsl_replay_base::witness::EntryReadError::Stopped(stop)) => return Err(stop),
+    };
     match &decoded {
-        WitnessValue::Boolean(value) => Some(Value::Boolean(*value)),
-        WitnessValue::Integer(value) => Some(Value::Integer(fixture_integer_value(*value))),
-        WitnessValue::ExactInteger(value) => Some(Value::Integer(value.fixture_copy())),
-        _ => None,
+        WitnessValue::Boolean(value) => Ok(Some(Value::Boolean(*value))),
+        WitnessValue::Integer(value) => Ok(Some(Value::Integer(fixture_integer_value(*value)))),
+        WitnessValue::ExactInteger(value) => Ok(Some(Value::Integer(value.fixture_copy()))),
+        _ => Ok(None),
     }
 }
 
@@ -345,7 +351,8 @@ impl CaseAdmission for StdAdmission {
         }
         let mut arguments = Vec::with_capacity(members.arguments.len());
         for (index, wire) in members.arguments.iter().enumerate() {
-            arguments.push(argument(wire).ok_or_else(|| {
+            let value = argument(wire).unwrap_or_else(std::panic::panic_any);
+            arguments.push(value.ok_or_else(|| {
                 refusal(
                     bundle,
                     case,

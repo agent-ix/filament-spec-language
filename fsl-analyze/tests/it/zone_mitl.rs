@@ -709,12 +709,19 @@ temporal Projection using inf over (c: M::Call) clock \"model-steps\" on origin 
             .expect("source read");
             assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
             let built = fsl_forms::build_unit(&parsed).expect("interval syntax builds");
-            let packages = fsl_model_intake::package_input(
+            let packages = match fsl_model_intake::package_input(
                 [model.as_slice()],
                 fixture_bounds(),
                 fixture_storage(),
-            )
-            .expect("model input");
+            ) {
+                Ok(packages) => packages,
+                Err(fsl_model_intake::ReadFailure::Refused(refusal)) => {
+                    panic!("model input admits: {refusal:?}")
+                }
+                Err(fsl_model_intake::ReadFailure::Stopped(stop)) => {
+                    std::panic::panic_any(stop)
+                }
+            };
             let models = admit_unit(
                 &built.selections().models,
                 &packages,

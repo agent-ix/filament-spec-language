@@ -958,7 +958,8 @@ fn listed(world: &World) -> SimulationCertificate {
             .verdict
             {
                 StepVerdict::Passes { taken, .. } => *taken,
-                _ => Taken::Stutter,
+                StepVerdict::Fails(_) | StepVerdict::Undefined(_) => Taken::Stutter,
+                stopped => panic!("the fixture step must not stop or fault: {stopped:?}"),
             };
             row.push(CertifiedEdge {
                 transition,
@@ -1369,9 +1370,8 @@ fn a_cancelled_check_stops() {
     .expect("the certificate is checked");
     assert!(matches!(
         check,
-        TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled {
-            source: CancelCause::Requested
-        })
+        TemporalCertificateCheck::Stopped(IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
     ));
 }
 

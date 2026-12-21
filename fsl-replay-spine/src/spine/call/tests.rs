@@ -617,12 +617,8 @@ fn tc_792_typed_call_contract_is_not_an_integer_only_facade() {
     );
     let result = run::<fsl_package::UseEmissionBudget>(crate::RunRequest::new(
         fixture_unit("spine-model.native", &crate::spine::spine_model::unit()),
-        &fsl_model_intake::package_input(
-            [crate::spine::spine_model::DOCUMENT],
-            &bounds,
-            &storage,
-        )
-        .unwrap(),
+        &fsl_model_intake::package_input([crate::spine::spine_model::DOCUMENT], &bounds, &storage)
+            .unwrap(),
         &DependencyInput::default(),
         SpineLimits::default(),
         &call,
@@ -679,12 +675,9 @@ fn tc_792_driver_returns_the_admitted_reference_identity() {
         filament_exact::StorageClass::Builder,
         crate::route::DEFAULT_BUILDER_BYTES,
     );
-    let packages = fsl_model_intake::package_input(
-        [crate::spine::spine_model::DOCUMENT],
-        &bounds,
-        &storage,
-    )
-    .unwrap();
+    let packages =
+        fsl_model_intake::package_input([crate::spine::spine_model::DOCUMENT], &bounds, &storage)
+            .unwrap();
     let cancel = Cancel::new();
     let identity = source();
     let parsed = crate::spine::parse(
@@ -705,8 +698,8 @@ fn tc_792_driver_returns_the_admitted_reference_identity() {
         &bounds,
         &storage,
     )
-        .unwrap()
-        .into_value();
+    .unwrap()
+    .into_value();
     let checked = crate::spine::check::<fsl_package::UseEmissionBudget>(
         &parsed,
         crate::spine::UnitCheckOptions::new(
@@ -834,8 +827,7 @@ fn synthetic_model(
         ModelNormalizationLimits::UNLIMITED,
         &bounds,
         &storage,
-    )
-    else {
+    ) else {
         panic!("synthetic model normalizes");
     };
     (view, object, population)
@@ -904,8 +896,7 @@ fn synthetic_reference_hierarchy(
         ModelNormalizationLimits::UNLIMITED,
         &bounds,
         &storage,
-    )
-    else {
+    ) else {
         panic!("synthetic reference hierarchy normalizes");
     };
     (view, target, subtype, unrelated, root)
@@ -1044,18 +1035,20 @@ fn tc_792_reference_foreign_model_precedes_universe_and_type_checks() {
     };
     let declared = selected_view.type_identities()[&selected_type].clone();
     let supplied = foreign_view.type_identities()[&foreign_type].clone();
-    let reference = Value::Reference(filament_exact::ObjectReference::construct(
-        foreign_view
-            .object_universe_of(&foreign_type)
-            .unwrap()
-            .identity(&bounds, &storage)
-            .expect("a universe identity"),
-        supplied,
-        filament_exact::ObjectId::construct("f1".to_owned(), &bounds, &storage).unwrap(),
-        &bounds,
-        &storage,
-    )
-    .unwrap());
+    let reference = Value::Reference(
+        filament_exact::ObjectReference::construct(
+            foreign_view
+                .object_universe_of(&foreign_type)
+                .unwrap()
+                .identity(&bounds, &storage)
+                .expect("a universe identity"),
+            supplied,
+            filament_exact::ObjectId::construct("f1".to_owned(), &bounds, &storage).unwrap(),
+            &bounds,
+            &storage,
+        )
+        .unwrap(),
+    );
     let types = TypeEnvironment::bounded(
         [],
         [],
@@ -1110,18 +1103,20 @@ fn tc_792_foreign_type_maximum_and_dangling_controls_keep_admission_causes() {
         crate::route::DEFAULT_BUILDER_BYTES,
     );
     let exec = crate::route::route_exec(&bounds);
-    let foreign_reference = Value::Reference(filament_exact::ObjectReference::construct(
-        foreign_view
-            .object_universe_of(&foreign_type)
-            .unwrap()
-            .identity(&bounds, &storage)
-            .expect("a universe identity"),
-        foreign_view.type_identities()[&foreign_type].clone(),
-        filament_exact::ObjectId::construct("foreign".to_owned(), &bounds, &storage).unwrap(),
-        &bounds,
-        &storage,
-    )
-    .unwrap());
+    let foreign_reference = Value::Reference(
+        filament_exact::ObjectReference::construct(
+            foreign_view
+                .object_universe_of(&foreign_type)
+                .unwrap()
+                .identity(&bounds, &storage)
+                .expect("a universe identity"),
+            foreign_view.type_identities()[&foreign_type].clone(),
+            filament_exact::ObjectId::construct("foreign".to_owned(), &bounds, &storage).unwrap(),
+            &bounds,
+            &storage,
+        )
+        .unwrap(),
+    );
     let unknown_type = crate::spine::fixture_ids::effective(7);
     let foreign_type_refusal = admit_model_arguments(
         &models,
@@ -1146,18 +1141,20 @@ fn tc_792_foreign_type_maximum_and_dangling_controls_keep_admission_causes() {
     ));
 
     let selected_identity = selected_view.type_identities()[&selected_type].clone();
-    let selected_reference = Value::Reference(filament_exact::ObjectReference::construct(
-        selected_view
-            .object_universe_of(&selected_type)
-            .unwrap()
-            .identity(&bounds, &storage)
-            .expect("a universe identity"),
-        selected_identity.clone(),
-        filament_exact::ObjectId::construct("dangling".to_owned(), &bounds, &storage).unwrap(),
-        &bounds,
-        &storage,
-    )
-    .unwrap());
+    let selected_reference = Value::Reference(
+        filament_exact::ObjectReference::construct(
+            selected_view
+                .object_universe_of(&selected_type)
+                .unwrap()
+                .identity(&bounds, &storage)
+                .expect("a universe identity"),
+            selected_identity.clone(),
+            filament_exact::ObjectId::construct("dangling".to_owned(), &bounds, &storage).unwrap(),
+            &bounds,
+            &storage,
+        )
+        .unwrap(),
+    );
     let types = TypeEnvironment::bounded(
         [],
         [ObjectTypeDeclaration::new(
@@ -1267,8 +1264,8 @@ fn tc_792_reference_exact_subtype_and_unrelated_vectors_use_model_conformance() 
                 (unrelated_ref.clone(), Vec::new()),
             ],
             &[],
-        &bounds,
-        &storage,
+            &bounds,
+            &storage,
         )
         .unwrap(),
     );
@@ -1829,13 +1826,15 @@ fn convert_outcome_returns_typed_projection_exhaustion() {
     let projection = snapshot.project_fields(&bounds, &denied, &mut |_| Ok::<_, ()>(()));
     assert!(matches!(
         projection,
-        Err(fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Projection(
-            filament_semantic_value::catalog::projection::ProjectionError::Stopped(
-                filament_exact::Stop::Physical(
-                    filament_exact::PhysicalStop::WorkspaceLimit { .. }
+        Err(
+            fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Projection(
+                filament_semantic_value::catalog::projection::ProjectionError::Stopped(
+                    filament_exact::Stop::Physical(
+                        filament_exact::PhysicalStop::WorkspaceLimit { .. }
+                    )
                 )
             )
-        ))
+        )
     ));
     assert!(matches!(
         snapshot.fields,
@@ -1901,12 +1900,8 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
             other => panic!("{other:?}"),
         }
     }
-    let big = Integer::parse_canonical(
-        "1180591620717411303424",
-        &bounds,
-        exec.storage().budget(),
-    )
-    .expect("large integer parses under execution bounds");
+    let big = Integer::parse_canonical("1180591620717411303424", &bounds, exec.storage().budget())
+        .expect("large integer parses under execution bounds");
     match convert(FamilyOutcome::Evaluated(Outcome::Completed(
         Value::Integer(big),
     )))
@@ -2485,13 +2480,8 @@ fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
     let exec = crate::route::route_exec(&bounds);
     let pos = || {
         ValueType::Int(
-            IntegerInterval::construct(
-                Integer::one(),
-                Integer::from(9_i64),
-                &bounds,
-                &storage,
-            )
-            .expect("Pos interval is admitted"),
+            IntegerInterval::construct(Integer::one(), Integer::from(9_i64), &bounds, &storage)
+                .expect("Pos interval is admitted"),
         )
     };
     let mut declarations = PackageDeclarations::new(
@@ -2525,11 +2515,15 @@ fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
         .unwrap();
     let package = CheckedPackage::link(graph);
 
-    let q_type = ValueType::collection(CollectionType::new(
-        CollectionKind::Sequence,
-        pos(),
-        Some(CardinalityBound::new(0, 2).unwrap()),
-    ), &bounds, &storage)
+    let q_type = ValueType::collection(
+        CollectionType::new(
+            CollectionKind::Sequence,
+            pos(),
+            Some(CardinalityBound::new(0, 2).unwrap()),
+        ),
+        &bounds,
+        &storage,
+    )
     .expect("q descriptor is admitted");
     let expression = Expression::sum(
         fsl_forms::DeclaredName {
@@ -2543,7 +2537,10 @@ fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
     let checked = package
         .checker_record()
         .check_expression(
-            vec![("q".to_owned(), q_type.checked_copy(&bounds, &storage).unwrap())],
+            vec![(
+                "q".to_owned(),
+                q_type.checked_copy(&bounds, &storage).unwrap(),
+            )],
             &expression,
             None,
             CheckMode::Kernel,
@@ -2632,16 +2629,18 @@ fn convert_call_failure_maps_wrong_value_kind_and_forwards_faults() {
     let bounds = crate::route::test_bounds();
     let exec = crate::route::route_exec(&bounds);
 
-    match *convert_call_failure(CallFailure::Input(InputRefusal::WrongValueKind {
-        parameter: 2,
-    }), &exec) {
+    match *convert_call_failure(
+        CallFailure::Input(InputRefusal::WrongValueKind { parameter: 2 }),
+        &exec,
+    ) {
         RunRefusal::WrongValueKind { position } => assert_eq!(position, 2),
         other => panic!("{other:?}"),
     }
 
-    match *convert_call_failure(CallFailure::Input(InputRefusal::UnknownFunction(
-        "ghost".to_owned(),
-    )), &exec) {
+    match *convert_call_failure(
+        CallFailure::Input(InputRefusal::UnknownFunction("ghost".to_owned())),
+        &exec,
+    ) {
         RunRefusal::Fault(fault) => {
             assert_eq!(fault.stage(), "call");
             assert_eq!(
@@ -2652,10 +2651,10 @@ fn convert_call_failure_maps_wrong_value_kind_and_forwards_faults() {
         other => panic!("{other:?}"),
     }
 
-    match *convert_call_failure(CallFailure::Fault(InternalFault::new(
-        "S6a",
-        "checked-program-invariant",
-    )), &exec) {
+    match *convert_call_failure(
+        CallFailure::Fault(InternalFault::new("S6a", "checked-program-invariant")),
+        &exec,
+    ) {
         RunRefusal::Fault(fault) => {
             assert_eq!(fault.stage(), "S6a");
             assert_eq!(fault.invariant(), "checked-program-invariant");
@@ -2728,15 +2727,18 @@ fn an_object_environment_entry_refusal_is_a_typed_run_refusal() {
         )
         .expect("the caller's closure admits"),
     );
-    let mut run = SuppliedRun::new(
-        SuppliedLimits::default(),
-        bounds.clone(),
-        storage.clone(),
+    let mut run =
+        SuppliedRun::new(SuppliedLimits::default(), bounds.clone(), storage.clone()).unwrap();
+    let failure = fsl_eval::value::admit_arguments(
+        &[],
+        &[],
+        &objects,
+        &types(ValueType::Boolean),
+        &mut run,
+        &bounds,
+        &storage,
     )
-    .unwrap();
-    let failure =
-        fsl_eval::value::admit_arguments(&[], &[], &objects, &types(ValueType::Boolean), &mut run, &bounds, &storage)
-            .expect_err("an ill-typed object environment refuses at entry");
+    .expect_err("an ill-typed object environment refuses at entry");
     let refusal = convert_call_failure(failure, &exec);
     let RunRefusal::ObjectEnvironment(record) = refusal.as_ref() else {
         panic!("a typed object-environment refusal, not {refusal:?}");
@@ -2821,14 +2823,17 @@ fn storage_failure_converts_to_the_resource_exhausted_run_refusal() {
     use filament_exact::{Needed, PhysicalStop, Stop};
     let bounds = crate::route::test_bounds();
     let exec = crate::route::route_exec(&bounds);
-    let refusal = convert_call_failure(filament_eval::CallFailure::Storage {
-        parameter: 2,
-        stop: Stop::Physical(PhysicalStop::WorkspaceLimit {
-            class: filament_exact::StorageClass::Builder,
-            bound: 0,
-            requested: Needed::Exact(6),
-        }),
-    }, &exec);
+    let refusal = convert_call_failure(
+        filament_eval::CallFailure::Storage {
+            parameter: 2,
+            stop: Stop::Physical(PhysicalStop::WorkspaceLimit {
+                class: filament_exact::StorageClass::Builder,
+                bound: 0,
+                requested: Needed::Exact(6),
+            }),
+        },
+        &exec,
+    );
     assert_eq!(refusal.code(), Code::ResourceExhausted);
     assert_eq!(refusal.category(), Category::Incomplete);
     let RunRefusal::Stopped(record) = *refusal else {
@@ -2912,7 +2917,10 @@ fn argument_value_binds_native_uuid_and_timestamp_values() {
     for (value, value_type) in [
         (Value::Timestamp(stamp), ValueType::Uuid),
         (Value::Uuid(uuid), ValueType::Timestamp),
-        (Value::string("5", &bounds, &storage).unwrap(), ValueType::Timestamp),
+        (
+            Value::string("5", &bounds, &storage).unwrap(),
+            ValueType::Timestamp,
+        ),
     ] {
         assert!(matches!(
             argument_value(2, value, &value_type).map_err(|refusal| *refusal),
@@ -2950,8 +2958,7 @@ fn argument_value_refuses_map_and_bounded_quantity_parameters() {
     .expect("bounded quantity descriptor is admitted");
     for value_type in [map, bounded] {
         assert!(matches!(
-            argument_value(1, Value::Boolean(true), &value_type)
-                .map_err(|refusal| *refusal),
+            argument_value(1, Value::Boolean(true), &value_type).map_err(|refusal| *refusal),
             Err(RunRefusal::WrongValueKind { position: 1 })
         ));
     }

@@ -2,6 +2,17 @@
 //! The Driver's actual before/after state, arguments and result.
 
 use super::*;
+
+fn operation_eval_stop_limits() -> filament_exact::ValueLimits {
+    let mut limits = crate::counter::ZERO;
+    // Contract selection must construct the checked operation identifier
+    // before the value evaluator reaches the deliberately exhausted limits.
+    limits.text_input_bytes = 128;
+    limits.text_scalars = 128;
+    limits.normalized_scalars = 128;
+    limits
+}
+
 fn implementation_document(
     system: &ModelSystem<'_>,
     request: &fsl_replay::contract_check::ContractReplayRequest<'_>,
@@ -246,7 +257,7 @@ fn implementation_replay_checks_bound_invariant_preservation_on_both_routes() {
             "profile m = \"filament.model.complete/v1\";\n",
             "post ForeignPost using v on Foreign::ForeignContext::mutate { self.versionNumber > 0 }\n\
              abstraction ForeignBinding using v {\n\
-             type Foreign::ForeignContext to \"foreign::Context\" { versionNumber to \"value\"; };\n\
+             type Foreign::ForeignContext to \"foreign::Context\" { versionNumber to \"value\" means Int[0, 3]; };\n\
              population Foreign::foreign_contexts to \"foreign::contexts\";\n\
              operation Foreign::ForeignContext::mutate to \"foreign::mutate\" receiver \"self\" ();\n\
              }\n",
@@ -743,7 +754,8 @@ fn implementation_replay_preserves_evaluation_stops_and_cancellation_during_rest
         let result = read_implementation_contract(
             request,
             DriverContractReplay::from_authenticated_execution(document.clone()),
-            &mut crate::route::TestRoot::with_limits(crate::counter::ZERO, &Cancel::new()).exec(),
+            &mut crate::route::TestRoot::with_limits(operation_eval_stop_limits(), &Cancel::new())
+                .exec(),
         );
         assert!(
             matches!(&result, Err(ImplementationContractRefusal::EvaluationUndecided(outcome))
@@ -812,7 +824,8 @@ fn implementation_replay_preserves_invariant_stops_and_completed_false_premises(
         let result = read_implementation_contract(
             request,
             DriverContractReplay::from_authenticated_execution(document.clone()),
-            &mut crate::route::TestRoot::with_limits(crate::counter::ZERO, &Cancel::new()).exec(),
+            &mut crate::route::TestRoot::with_limits(operation_eval_stop_limits(), &Cancel::new())
+                .exec(),
         );
         assert!(
             matches!(&result, Err(ImplementationContractRefusal::EvaluationUndecided(outcome))

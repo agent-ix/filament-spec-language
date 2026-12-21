@@ -166,7 +166,16 @@ pub(crate) fn claim_occurrence(world: &World) -> OccurrenceKey {
 
 /// The first clause of `world`, decided by EN-6 under `limits`.
 pub(crate) fn claim(world: &World, limits: ZoneCheckLimits, cancel: &Cancel) -> Outcome {
-    claim_with(world, limits, cancel, &Reductions::default())
+    claim_result(world, limits, cancel).unwrap_or_else(panic_zone_refusal)
+}
+
+/// [`claim`] with its typed setup or exploration refusal.
+pub(crate) fn claim_result(
+    world: &World,
+    limits: ZoneCheckLimits,
+    cancel: &Cancel,
+) -> Result<Outcome, ZoneCheckRefusal> {
+    claim_with_result(world, limits, cancel, &Reductions::default())
 }
 
 /// [`claim`] selecting `reductions`.
@@ -176,6 +185,16 @@ pub(crate) fn claim_with(
     cancel: &Cancel,
     reductions: &Reductions,
 ) -> Outcome {
+    claim_with_result(world, limits, cancel, reductions).unwrap_or_else(panic_zone_refusal)
+}
+
+/// [`claim_with`] retaining the typed refusal rather than requiring a verdict.
+pub(crate) fn claim_with_result(
+    world: &World,
+    limits: ZoneCheckLimits,
+    cancel: &Cancel,
+    reductions: &Reductions,
+) -> Result<Outcome, ZoneCheckRefusal> {
     let system = world.system();
     let setup = TestRoot::new();
     let timed = TimedSystem::new(&system, "M", &setup.exec()).expect("a timed subject");
@@ -198,16 +217,23 @@ pub(crate) fn claim_with(
         },
         &mut TestRoot::with_cancel(cancel).exec(),
     )
-    .expect("EN-6 takes the claim")
 }
 
 pub(crate) fn deadlock(world: &World) -> Outcome {
-    deadlock_with(world, &Reductions::default())
+    deadlock_result(world, &Reductions::default()).unwrap_or_else(panic_zone_refusal)
 }
 
 /// [`deadlock`] selecting `reductions`.
 pub(crate) fn deadlock_with(world: &World, reductions: &Reductions) -> Outcome {
-    deadlock_result(world, reductions).expect("EN-6 takes the item")
+    deadlock_result(world, reductions).unwrap_or_else(panic_zone_refusal)
+}
+
+fn panic_zone_refusal(refusal: ZoneCheckRefusal) -> Outcome {
+    match refusal {
+        ZoneCheckRefusal::Stopped(stop) => std::panic::panic_any(stop),
+        ZoneCheckRefusal::NativeConstruction(stop) => std::panic::panic_any(stop),
+        refusal => panic!("zone fixture setup failed: {refusal:?}"),
+    }
 }
 
 /// [`deadlock_with`], or EN-6's refusal.

@@ -231,12 +231,11 @@ const SOURCE: UnitSource<'static> = UnitSource {
 
 fn declarations_from_text(document: &[u8], text: String) -> PackageDeclarations {
     let context = FixtureContext::new();
-    let packages = fsl_model_intake::package_input(
+    let packages = crate::shared_world::package_input_or_panic(fsl_model_intake::package_input(
         [document],
         context.bounds(),
         context.storage(),
-    )
-    .unwrap();
+    ));
     shared_world::declarations(
         &text,
         &SOURCE,

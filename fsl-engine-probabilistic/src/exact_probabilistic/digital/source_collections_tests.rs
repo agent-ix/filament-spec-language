@@ -71,7 +71,7 @@ pub(super) fn run_scenario<'model, S: Scenario<'model>>(name: &str, scenario: &m
 
 fn unexpected<T>(halt: Halt) -> T {
     match halt {
-        Halt::Refusal(error) => panic!("unexpected collection refusal: {error:?}"),
+        Halt::Refusal(error) => std::panic::panic_any(error),
         Halt::Undefined(_) => panic!("a collection operation evaluated no predicate"),
     }
 }
@@ -366,7 +366,7 @@ fn direct_context_map_exact_short_growth_and_storage_exhausted_removal_use_origi
         match (short, direct_insert(&mut map, 3, value, &mut admission)) {
             (false, Ok(None)) => {}
             (true, Err(error)) if is_storage_limit(&error) => {}
-            (_, other) => panic!("actual slot request changed: {other:?}"),
+            (_, other) => std::panic::panic_any(other),
         }
         if !short {
             let SourceMap::Admitted(values) = &map else {
@@ -444,7 +444,7 @@ fn direct_context_remove_retains_first_work_shift_and_zero_shift_deadline_stops<
         );
         match (case, result) {
             (2, Err(error)) if is_deadline(&error) => {}
-            (_, other) => panic!("original removal first stop changed: {other:?}"),
+            (_, other) => std::panic::panic_any(other),
         }
         drop(admission);
         assert_eq!(map.keys().copied().collect::<Vec<_>>(), before);
