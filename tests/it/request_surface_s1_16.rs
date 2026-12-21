@@ -4964,8 +4964,12 @@ fn package_window_adapter_controls(
     }
     // This explicit legacy key-only control supplies no claim/use context.
     let first_atom = holds[0];
+    let legacy_key = view
+        .declaration_key(fixture.bounds(), fixture.storage())
+        .expect("the bounded temporal key lookup does not stop")
+        .expect("the admitted temporal declaration has a key");
     let projected = bare
-        .project_holds(&key, first_atom, fixture.bounds(), fixture.storage())
+        .project_holds(&legacy_key, first_atom, fixture.bounds(), fixture.storage())
         .unwrap();
     let projection = projected.projection();
     let location = projection.location(projection.root()).unwrap();
@@ -5029,6 +5033,10 @@ fn package_window_adapter_controls(
         }
     };
     let accounting = fsl_replay_base::limits::default_value_limits();
+    let sampled_key = view
+        .declaration_key(fixture.bounds(), fixture.storage())
+        .expect("the bounded temporal key lookup does not stop")
+        .expect("the admitted temporal declaration has a key");
     let run = |sources: &[Source], ledger, capacity, accounting| {
         let fixture = fsl_replay_base::test_support::FixtureContext::new().with_limits(accounting);
         let mut exec = fsl_replay_spine::route::route_ctx(
@@ -5043,7 +5051,7 @@ fn package_window_adapter_controls(
                 progress_capacity: capacity,
                 evaluator: (&bare).into(),
                 name: "StampedPulse",
-                clause: Some((&source_clause, &key)),
+                clause: Some((&source_clause, &sampled_key)),
                 types: model.input().types,
                 trace: &trace,
                 authenticated: Some(package),
@@ -5078,7 +5086,7 @@ fn package_window_adapter_controls(
             progress_capacity: limits.progress.covered_positions,
             evaluator: (&bare).into(),
             name: "StampedPulse",
-            clause: Some((&source_clause, &key)),
+            clause: Some((&source_clause, &sampled_key)),
             types: model.input().types,
             trace: &trace,
             authenticated: Some(package),
