@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::test_context::TestRoot;
-use filament_exact::Integer;
 use ix_trace_rs::trace;
 
 #[trace("FR-196-AC-15", "FR-196-AC-16", "FSpec-FR-421-AC-19")]
@@ -26,16 +25,17 @@ fn general_workload_initial_lock_preparation_preserves_activation_and_zero_value
                 .probability_worker(&mut exec)
                 .expect("one original model worker scope");
             let timed = TimedSystem::for_subject(&system, &original.subject(), &exec).unwrap();
+            let item = crate::exact_probabilistic::ItemExec::new(root.exec(), u64::MAX);
             let limits = ExactProbLimits::default();
             let document_limits = ProbabilityDocumentLimits::for_exact(&limits);
-            let mut candidate = CandidateBudget::new(document_limits, &exec);
+            let mut candidate = CandidateBudget::new(document_limits, &item);
             let mut accounting: accounting::Capture =
                 fsl_replay::outcome::accounting::AccountingRecord::new(
                     fsl_foundation::RequestIndex::new(0),
                     fsl_replay::outcome::accounting::AccountingSettlement::Result,
                 );
             let grid =
-                kernel::derive_grid(&timed, original, &limits, &cancel, candidate.admission())
+                kernel::derive_grid(&timed, original, &limits, candidate.admission())
                     .unwrap();
             let (parts, document) = prepare(
                 (&system, &timed),
@@ -45,7 +45,7 @@ fn general_workload_initial_lock_preparation_preserves_activation_and_zero_value
                 &cancel,
                 document_limits,
                 &mut candidate,
-                &exec,
+                &item,
                 &mut accounting,
             )
             .expect("retain the typed original preparation cause before terminal conversion");
@@ -53,7 +53,10 @@ fn general_workload_initial_lock_preparation_preserves_activation_and_zero_value
             let part = &parts[0];
             assert_eq!(part.roots.len(), 1);
             let (root, value) = &part.roots[0];
-            assert_eq!(*value, Rational::from_integer(Integer::from(0_u64)));
+            assert_eq!(
+                *value,
+                fsl_replay_base::test_support::fixture_rational(0_u64, 1_u64)
+            );
             assert_eq!(part.source.active(*root), phase == 3);
             assert!(!document.certificate.values.is_empty());
             assert!(document
@@ -96,13 +99,14 @@ fn general_source_lock_cover_mask_keeps_exact_prefix_and_document_first_stops() 
         let mut exec = root.exec();
         let system = base.probability_worker(&mut exec).unwrap();
         let timed = TimedSystem::for_subject(&system, &claim.subject(), &exec).unwrap();
+        let item = crate::exact_probabilistic::ItemExec::new(root.exec(), u64::MAX);
         let limits = ExactProbLimits::default();
         let document_limits = ProbabilityDocumentLimits::for_exact(&limits);
-        let mut candidate = CandidateBudget::new(document_limits, &exec);
+        let mut candidate = CandidateBudget::new(document_limits, &item);
         let grid =
-            kernel::derive_grid(&timed, claim, &limits, &cancel, candidate.admission()).unwrap();
+            kernel::derive_grid(&timed, claim, &limits, candidate.admission()).unwrap();
         let instance = system
-            .claim_bindings(&claim.over().unwrap().1)
+            .claim_bindings(&claim.over().unwrap().1, item.bounds(), item.storage())
             .unwrap()
             .into_instances()
             .pop()
@@ -132,7 +136,7 @@ fn general_source_lock_cover_mask_keeps_exact_prefix_and_document_first_stops() 
             .checked_sub(available)
             .unwrap();
         candidate
-            .reserve(&exec, usize::try_from(fill).unwrap())
+            .reserve(usize::try_from(fill).unwrap())
             .unwrap();
         let paid = candidate.retained;
         if case == 2 {
@@ -147,10 +151,8 @@ fn general_source_lock_cover_mask_keeps_exact_prefix_and_document_first_stops() 
             claim,
             &grid,
             &limits,
-            document_limits.storage_bytes,
             &mut candidate,
-            &mut exec,
-            &cancel,
+            &item,
         );
         match (case, result) {
             (

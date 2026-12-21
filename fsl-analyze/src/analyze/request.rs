@@ -2578,8 +2578,14 @@ mod tests {
         let model = include_bytes!(
             "../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json"
         );
-        let packages =
-            fsl_model_intake::package_input([model.as_slice()]).expect("the Link model admits");
+        let root = crate::test_context::TestRoot::new();
+        let mut context = root.exec();
+        let packages = fsl_model_intake::package_input(
+            [model.as_slice()],
+            context.bounds(),
+            context.builder(),
+        )
+        .expect("the Link model admits");
         let text = format!(
             "{}\nprobabilistic Delivered using ev on M over (m: M::Msg) under Even on origin \
              with alpha 0.01, beta 0.01, indifference 0.05 \
@@ -2605,7 +2611,13 @@ mod tests {
         )
         .expect("the Link claim parses")
         .into_value();
-        let models = select(&parsed, &packages, spine.model, &cancel)
+        let models = select(
+            &parsed,
+            &packages,
+            spine.model,
+            context.bounds(),
+            context.builder(),
+        )
             .expect("the Link model is selected")
             .into_value();
         let checked = check(
@@ -2615,7 +2627,8 @@ mod tests {
                 &models,
                 &DependencyInput::default(),
                 spine,
-                &cancel,
+                context.bounds(),
+                context.builder(),
             ),
         )
         .expect("the Link claim checks")
@@ -2633,9 +2646,7 @@ mod tests {
             super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
         let preflight = super::simulation(&analysis.model, &binding, &limits);
         assert_eq!(preflight.limits.expansion.max_candidates, 200_000);
-        let root = crate::test_context::TestRoot::new();
-        let mut exec = root.exec();
-        fsl_eval::simulation::model::ModelSystem::new(preflight, &mut exec)
+        fsl_eval::simulation::model::ModelSystem::new(preflight, &mut context)
             .expect("the real native Link subject admits");
         let mut named = limits;
         named
@@ -2711,8 +2722,14 @@ mod tests {
         let model = include_bytes!(
             "../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json"
         );
-        let packages =
-            fsl_model_intake::package_input([model.as_slice()]).expect("the Link model admits");
+        let root = crate::test_context::TestRoot::new();
+        let mut context = root.exec();
+        let packages = fsl_model_intake::package_input(
+            [model.as_slice()],
+            context.bounds(),
+            context.builder(),
+        )
+        .expect("the Link model admits");
         let text = format!(
             "{}\nprobabilistic Delivered using ev on M over (m: M::Msg) under Even on origin \
              with alpha 0.01, beta 0.01, indifference 0.05 \
@@ -2738,7 +2755,13 @@ mod tests {
         )
         .expect("the Link source parses")
         .into_value();
-        let models = select(&parsed, &packages, spine.model, &cancel)
+        let models = select(
+            &parsed,
+            &packages,
+            spine.model,
+            context.bounds(),
+            context.builder(),
+        )
             .expect("the Link model is selected")
             .into_value();
         let checked = check(
@@ -2748,7 +2771,8 @@ mod tests {
                 &models,
                 &DependencyInput::default(),
                 spine,
-                &cancel,
+                context.bounds(),
+                context.builder(),
             ),
         )
         .expect("the Link package checks")
@@ -3067,10 +3091,20 @@ mod dependency_walk_tests {
         )
         .expect("S1 reads the library");
         let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the library");
+        let root = crate::test_context::TestRoot::new();
+        let context = root.exec();
+        let no_packages = fsl_model_intake::package_input(
+            Vec::<&[u8]>::new(),
+            context.bounds(),
+            context.builder(),
+        )
+        .expect("no model packages admit");
         let models = admit_unit(
             &unit.selections().models,
-            &fsl_model_intake::package_input(Vec::<&[u8]>::new()).expect("no model packages admit"),
+            &no_packages,
             ModelNormalizationLimits::default(),
+            context.bounds(),
+            context.builder(),
         )
         .expect("the library selects no model");
         let graph = PackageDeclarations::assemble(
@@ -3079,6 +3113,8 @@ mod dependency_walk_tests {
             unit,
             models,
             Vec::new(),
+            context.bounds(),
+            context.builder(),
         )
         .expect("the library assembles")
         .check(
