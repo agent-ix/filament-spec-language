@@ -470,14 +470,28 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             fixture_storage(),
         )
         .expect("the same genuine admitted payload");
-        assert!(matches!(unfunded.temporal_clause_with_source(&claim, 1000, fixture_bounds(), fixture_storage()),
-            Err(fsl_eval::simulation::model::PendingClauseForm::BudgetUnavailable)),
-            "timed model-class admission requires the original ledger before reading interval provenance");
+        let timed_form = unfunded.temporal_clause_with_source(
+            &claim,
+            1000,
+            fixture_bounds(),
+            fixture_storage(),
+        );
         assert!(
-            unfunded
-                .temporal_run_clause_with_source(&claim, 1000, fixture_bounds(), fixture_storage())
-                .is_ok(),
-            "the existing trace-run form keeps its distinct legacy contract"
+            matches!(
+                &timed_form,
+                Err(fsl_eval::simulation::model::PendingClauseForm::ReferenceExecutionUnavailable)
+            ),
+            "timed model-class admission requires the original bounded reference execution before reading interval provenance: {timed_form:?}"
+        );
+        let run_form = unfunded.temporal_run_clause_with_source(
+            &claim,
+            1000,
+            fixture_bounds(),
+            fixture_storage(),
+        );
+        assert!(
+            run_form.is_ok(),
+            "the existing trace-run form keeps its distinct legacy contract: {run_form:?}"
         );
         let source = world.package.checked().temporal_clauses()[0].clause();
         let source_facts = &world.package.checker_record().temporal_clause_facts()[0];

@@ -1034,7 +1034,9 @@ pub(super) fn clause_form_not_read(
         PendingClauseForm::Use(refusal) => {
             fsl_replay::ReferenceOutputError::UseForm(Box::new(refusal))
         }
-        PendingClauseForm::BudgetUnavailable => fsl_replay::ReferenceOutputError::BudgetUnavailable,
+        PendingClauseForm::ReferenceExecutionUnavailable => {
+            fsl_replay::ReferenceOutputError::BudgetUnavailable
+        }
         other => return invalid("clause.selection", other.to_string()),
     };
     let code = error.catalog_code();
