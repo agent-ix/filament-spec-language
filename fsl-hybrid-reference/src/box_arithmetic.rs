@@ -1,73 +1,46 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Producer-owned exact enclosure arithmetic for FR-1019's Picard steps.
 
-use crate::model_kernel::{Resources, Stop};
 use filament_exact::{Integer, OrderingOperator, Rational};
 use fsl_replay::{HybridBox, HybridInterval};
 use ix_trace_rs::implements;
+use crate::model_kernel::{Resources, Stop};
 
 /// Enclose each paired coordinate of `bx + [0, h] * rates`.
 #[implements("FSpec-FR-652-AC-10")]
-pub(crate) fn box_tube(
-    bx: &HybridBox,
-    h: &Rational,
-    rates: &[HybridInterval],
-    resources: &Resources<'_>,
-) -> Result<HybridBox, Stop> {
+pub(crate) fn box_tube(bx: &HybridBox, h: &Rational, rates: &[HybridInterval], resources: &Resources<'_>) -> Result<HybridBox, Stop> {
     let numbers = resources.numbers();
     let elapsed = HybridInterval {
         lower: Some(numbers.from_integer(&Integer::zero())?),
         upper: Some(numbers.copy(h)?),
     };
-    let mut result = Vec::with_capacity(bx.len().min(rates.len()));
-    for (value, rate) in bx.iter().zip(rates) {
-        resources.poll()?;
-        result.push(add(
-            value,
-            &multiply(&elapsed, rate, resources)?,
-            resources,
-        )?);
-    }
-    Ok(result)
+    bx.iter()
+        .zip(rates)
+        .map(|(value, rate)| add(value, &multiply(&elapsed, rate, resources)?, resources))
+        .collect()
 }
 
 /// Advance each paired coordinate by the exact interval `h * rates`.
 #[implements("FSpec-FR-652-AC-10")]
-pub(crate) fn box_advance(
-    bx: &HybridBox,
-    h: &Rational,
-    rates: &[HybridInterval],
-    resources: &Resources<'_>,
-) -> Result<HybridBox, Stop> {
+pub(crate) fn box_advance(bx: &HybridBox, h: &Rational, rates: &[HybridInterval], resources: &Resources<'_>) -> Result<HybridBox, Stop> {
     let numbers = resources.numbers();
     let elapsed = HybridInterval {
         lower: Some(numbers.copy(h)?),
         upper: Some(numbers.copy(h)?),
     };
-    let mut result = Vec::with_capacity(bx.len().min(rates.len()));
-    for (value, rate) in bx.iter().zip(rates) {
-        resources.poll()?;
-        result.push(add(
-            value,
-            &multiply(&elapsed, rate, resources)?,
-            resources,
-        )?);
-    }
-    Ok(result)
+    bx.iter()
+        .zip(rates)
+        .map(|(value, rate)| add(value, &multiply(&elapsed, rate, resources)?, resources))
+        .collect()
 }
 
 /// The coordinate-wise hull over the coordinates both boxes carry.
 #[implements("FSpec-FR-652-AC-8")]
-pub(crate) fn box_hull(
-    a: &[HybridInterval],
-    b: &[HybridInterval],
-    resources: &Resources<'_>,
-) -> Result<HybridBox, Stop> {
+pub(crate) fn box_hull(a: &[HybridInterval], b: &[HybridInterval], resources: &Resources<'_>) -> Result<HybridBox, Stop> {
     let numbers = resources.numbers();
-    let mut result = Vec::with_capacity(a.len().min(b.len()));
-    for (left, right) in a.iter().zip(b) {
-        resources.poll()?;
-        result.push(HybridInterval {
+    a.iter()
+        .zip(b)
+        .map(|(left, right)| -> Result<HybridInterval, Stop> { Ok(HybridInterval {
             lower: left
                 .lower
                 .as_ref()
@@ -78,8 +51,7 @@ pub(crate) fn box_hull(
                     } else {
                         Ok(numbers.copy(right)?)
                     }
-                })
-                .transpose()?,
+                }).transpose()?,
             upper: left
                 .upper
                 .as_ref()
@@ -90,23 +62,16 @@ pub(crate) fn box_hull(
                     } else {
                         Ok(numbers.copy(right)?)
                     }
-                })
-                .transpose()?,
-        });
-    }
-    Ok(result)
+                }).transpose()?,
+        }) })
+        .collect::<Result<HybridBox, Stop>>()
 }
 
 /// Whether every paired coordinate of `a` lies within that coordinate of `b`.
 #[implements("FSpec-FR-652-AC-8")]
-pub(crate) fn box_within(
-    a: &[HybridInterval],
-    b: &[HybridInterval],
-    resources: &Resources<'_>,
-) -> Result<bool, Stop> {
+pub(crate) fn box_within(a: &[HybridInterval], b: &[HybridInterval], resources: &Resources<'_>) -> Result<bool, Stop> {
     let numbers = resources.numbers();
     for (value, bound) in a.iter().zip(b) {
-        resources.poll()?;
         let lower = match &bound.lower {
             Some(lower) => match value.lower.as_ref() {
                 Some(value) => numbers.compare(value, lower, OrderingOperator::GreaterOrEqual)?,
@@ -121,33 +86,25 @@ pub(crate) fn box_within(
             },
             None => true,
         };
-        if !(lower && upper) {
-            return Ok(false);
-        }
+        if !(lower && upper) { return Ok(false); }
     }
     Ok(true)
 }
 
 #[implements("FSpec-FR-652-AC-10")]
-pub(crate) fn add(
-    left: &HybridInterval,
-    right: &HybridInterval,
-    resources: &Resources<'_>,
-) -> Result<HybridInterval, Stop> {
+pub(crate) fn add(left: &HybridInterval, right: &HybridInterval, resources: &Resources<'_>) -> Result<HybridInterval, Stop> {
     let numbers = resources.numbers();
     Ok(HybridInterval {
         lower: left
             .lower
             .as_ref()
             .zip(right.lower.as_ref())
-            .map(|(left, right)| numbers.add(left, right))
-            .transpose()?,
+            .map(|(left, right)| numbers.add(left, right)).transpose()?,
         upper: left
             .upper
             .as_ref()
             .zip(right.upper.as_ref())
-            .map(|(left, right)| numbers.add(left, right))
-            .transpose()?,
+            .map(|(left, right)| numbers.add(left, right)).transpose()?,
     })
 }
 
@@ -155,20 +112,14 @@ pub(crate) fn add(
 /// infinity and an absent upper end denotes positive infinity; either times
 /// a finite zero contributes exactly zero.
 #[implements("FSpec-FR-652-AC-10")]
-pub(crate) fn multiply(
-    left: &HybridInterval,
-    right: &HybridInterval,
-    resources: &Resources<'_>,
-) -> Result<HybridInterval, Stop> {
+pub(crate) fn multiply(left: &HybridInterval, right: &HybridInterval, resources: &Resources<'_>) -> Result<HybridInterval, Stop> {
     let numbers = resources.numbers();
     let mut minimum: Option<Rational> = None;
     let mut maximum: Option<Rational> = None;
     let mut unbounded_below = false;
     let mut unbounded_above = false;
     for (a, a_negative) in [(&left.lower, true), (&left.upper, false)] {
-        resources.poll()?;
         for (b, b_negative) in [(&right.lower, true), (&right.upper, false)] {
-            resources.poll()?;
             let finite = match (a, b) {
                 (Some(a), Some(b)) => Some(numbers.mul(a, b)?),
                 (Some(value), None) | (None, Some(value)) if value.is_zero() => {
@@ -263,14 +214,8 @@ mod tests {
             lower: None,
             upper: None,
         };
-        assert_eq!(
-            multiply(&whole, &interval(0, 0), &resources).expect("zero times whole"),
-            interval(0, 0)
-        );
-        assert_eq!(
-            multiply(&interval(0, 0), &whole, &resources).expect("whole times zero"),
-            interval(0, 0)
-        );
+        assert_eq!(multiply(&whole, &interval(0, 0), &resources).expect("zero times whole"), interval(0, 0));
+        assert_eq!(multiply(&interval(0, 0), &whole, &resources).expect("whole times zero"), interval(0, 0));
         assert_eq!(
             multiply(
                 &HybridInterval {
@@ -279,8 +224,7 @@ mod tests {
                 },
                 &interval(-2, -1),
                 &resources
-            )
-            .expect("unbounded product"),
+            ).expect("unbounded product"),
             HybridInterval {
                 lower: None,
                 upper: Some(number(0, 1))
@@ -294,37 +238,18 @@ mod tests {
                 },
                 &interval(-2, -1),
                 &resources
-            )
-            .expect("unbounded negative product"),
+            ).expect("unbounded negative product"),
             HybridInterval {
                 lower: Some(number(1, 1)),
                 upper: None
             }
         );
-        assert_eq!(
-            multiply(&whole, &interval(-2, 3), &resources).expect("unbounded product"),
-            whole
-        );
+        assert_eq!(multiply(&whole, &interval(-2, 3), &resources).expect("unbounded product"), whole);
 
-        assert!(box_tube(&Vec::new(), &elapsed, &rates, &resources)
-            .expect("empty tube")
-            .is_empty());
-        assert_eq!(
-            box_tube(&start, &elapsed, &rates[..1], &resources)
-                .expect("paired tube")
-                .len(),
-            1
-        );
-        let partial_start = vec![resources
-            .numbers()
-            .copy_interval(&start[0])
-            .expect("checked interval copy")];
-        assert_eq!(
-            box_advance(&partial_start, &elapsed, &rates, &resources)
-                .expect("paired advance")
-                .len(),
-            1
-        );
+        assert!(box_tube(&Vec::new(), &elapsed, &rates, &resources).expect("empty tube").is_empty());
+        assert_eq!(box_tube(&start, &elapsed, &rates[..1], &resources).expect("paired tube").len(), 1);
+        let partial_start = vec![resources.numbers().copy_interval(&start[0]).expect("checked interval copy")];
+        assert_eq!(box_advance(&partial_start, &elapsed, &rates, &resources).expect("paired advance").len(), 1);
     }
 
     #[trace("FSpec-FR-652-AC-8")]
@@ -342,10 +267,7 @@ mod tests {
         ];
         assert!(!box_within(&image, &narrowed, &resources).expect("containment"));
         assert!(box_within(&narrowed, &image, &resources).expect("containment"));
-        assert_eq!(
-            box_hull(&narrowed, &image, &resources).expect("hull"),
-            image
-        );
+        assert_eq!(box_hull(&narrowed, &image, &resources).expect("hull"), image);
 
         let half_line = [HybridInterval {
             lower: None,
@@ -362,15 +284,8 @@ mod tests {
         );
         assert!(box_within(&[], &image, &resources).expect("empty containment"));
         assert!(box_within(&image, &[], &resources).expect("empty containment"));
-        assert!(box_hull(&image, &[], &resources)
-            .expect("empty hull")
-            .is_empty());
-        assert_eq!(
-            box_hull(&image, &narrowed[..1], &resources)
-                .expect("short hull")
-                .len(),
-            1
-        );
+        assert!(box_hull(&image, &[], &resources).expect("empty hull").is_empty());
+        assert_eq!(box_hull(&image, &narrowed[..1], &resources).expect("short hull").len(), 1);
     }
 
     #[trace("FR-1019-AC-7")]
@@ -400,9 +315,6 @@ mod tests {
             }]
         );
         assert!(box_within(&exact, &rounded, &resources).expect("rounded enclosure"));
-        assert_eq!(
-            crate::arith::round_interval(&exact[0], 8, &resources).expect("rounded interval"),
-            rounded[0]
-        );
+        assert_eq!(crate::arith::round_interval(&exact[0], 8, &resources).expect("rounded interval"), rounded[0]);
     }
 }

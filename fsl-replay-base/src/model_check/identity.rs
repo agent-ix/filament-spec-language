@@ -99,17 +99,15 @@ impl ClauseIdentity {
         let undeclared = || ClauseRootRefusal::Undeclared {
             name: clause.name().to_owned(),
         };
-        let mut row = None;
-        for candidate in package.temporal_clause_names().unwrap_or_default() {
-            bounds.poll()?;
-            if &*candidate.name == clause.name() {
-                if row.is_some() {
-                    return Err(undeclared());
-                }
-                row = Some(candidate);
-            }
+        let mut rows = package
+            .temporal_clause_names()
+            .unwrap_or_default()
+            .iter()
+            .filter(|row| &*row.name == clause.name());
+        let row = rows.next().ok_or_else(undeclared)?;
+        if rows.next().is_some() {
+            return Err(undeclared());
         }
-        let row = row.ok_or_else(undeclared)?;
         let key = fsl_package_read::checked_views::temporal_subject(
             package,
             &row.declaration,
@@ -244,17 +242,14 @@ impl ClauseIdentity {
         storage: &StorageBudget,
         read: impl FnOnce() -> Result<IdentityRead<'a>, ClauseRootRefusal>,
     ) -> Result<Self, ClauseRootRefusal> {
-        let mut found = None;
-        for candidate in package.checked().temporal_clauses() {
-            bounds.poll()?;
-            if candidate.clause() == clause {
-                found = Some(candidate);
-                break;
-            }
-        }
-        let node = found.ok_or_else(|| ClauseRootRefusal::Undeclared {
-            name: clause.name().to_owned(),
-        })?;
+        let node = package
+            .checked()
+            .temporal_clauses()
+            .iter()
+            .find(|node| node.clause() == clause)
+            .ok_or_else(|| ClauseRootRefusal::Undeclared {
+                name: clause.name().to_owned(),
+            })?;
         let facts = package
             .checker_record()
             .temporal_clause_facts_of(node)
@@ -267,7 +262,7 @@ impl ClauseIdentity {
         // This identity and `over` are already in the immutable S3-checked
         // package, so resolve them directly when this clause contains that
         // node instead of round-tripping a representation I2 cannot express.
-        if temporal_clause_has_reference_literal(package.checker_record(), node, bounds)? {
+        if temporal_clause_has_reference_literal(package.checker_record(), node) {
             return Ok(Self {
                 occurrence: triple,
                 over: Some(node.over().clone()),
@@ -656,17 +651,16 @@ impl ClauseHyperIdentity {
         storage: &StorageBudget,
         read: impl FnOnce() -> Result<IdentityRead<'a>, ClauseRootRefusal>,
     ) -> Result<Self, ClauseRootRefusal> {
-        let mut found = None;
-        for candidate in package.checked().hyper_clauses() {
-            bounds.poll()?;
-            if candidate.name() == clause.name() && candidate.occurrence() == clause.occurrence() {
-                found = Some(candidate);
-                break;
-            }
-        }
-        let assembled = found.ok_or_else(|| ClauseRootRefusal::Undeclared {
-            name: clause.name().to_owned(),
-        })?;
+        let assembled = package
+            .checked()
+            .hyper_clauses()
+            .iter()
+            .find(|candidate| {
+                candidate.name() == clause.name() && candidate.occurrence() == clause.occurrence()
+            })
+            .ok_or_else(|| ClauseRootRefusal::Undeclared {
+                name: clause.name().to_owned(),
+            })?;
         let occurrence =
             assembled
                 .occurrence()
@@ -678,7 +672,7 @@ impl ClauseHyperIdentity {
         // reference literal in its checked representation. The checked
         // assembled occurrence is package-owned and does not come from the
         // replay request.
-        if hyper_clause_has_reference_literal(package.checker_record(), clause, bounds)? {
+        if hyper_clause_has_reference_literal(package.checker_record(), clause) {
             return Ok(Self { occurrence });
         }
         let read = read()?;
@@ -701,12 +695,10 @@ impl ClauseHyperIdentity {
 fn node_has_reference_literal(
     graph: &fsl_semantics::check::SourceCheckedGraph,
     root: filament_checked::CheckedNode<'_>,
-    bounds: &Bounds,
-) -> Result<bool, Stop> {
+) -> bool {
     let mut visited_functions = std::collections::BTreeSet::new();
     let mut pending = vec![root];
     while let Some(node) = pending.pop() {
-        bounds.poll()?;
         if let filament_checked::NodeKind::Call { function, .. } = node.kind() {
             if visited_functions.insert(*function) {
                 if let Some(function) = graph.checked().functions().function_state(*function) {
@@ -718,104 +710,62 @@ fn node_has_reference_literal(
             node.kind(),
             filament_checked::NodeKind::ReferenceLiteral { .. }
         ) {
-            return Ok(true);
+            return true;
         }
-        for child in node.children() {
-            bounds.poll()?;
-            pending.push(child);
-        }
+        pending.extend(node.children());
     }
-    Ok(false)
+    false
 }
 
 fn temporal_clause_has_reference_literal(
     graph: &fsl_semantics::check::SourceCheckedGraph,
     node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
-    bounds: &Bounds,
-) -> Result<bool, Stop> {
+) -> bool {
     let clause = node.clause();
     let formula = clause.formula();
-    let mut atom_has_literal = false;
-    for index in 0..formula.nodes().len() {
-        bounds.poll()?;
+    let atom_has_literal = (0..formula.nodes().len()).any(|index| {
         let Some(atom) = formula.node_id(index) else {
-            continue;
+            return false;
         };
-        let body_has_literal = node.conditions()
+        node.conditions()
             .get(&atom.index())
             .map(|(body, slots)| (body.root(), *slots))
-            .map(|(root, _)| node_has_reference_literal(graph, root, bounds))
-            .transpose()?
-            .unwrap_or(false);
-        let aggregate_has_literal = if body_has_literal {
-            false
-        } else if let Some(conditions) = node
+            .is_some_and(|(root, _)| node_has_reference_literal(graph, root))
+            || node
                 .aggregates()
                 .get(&atom.index())
                 .map(|aggregate| aggregate.read())
-        {
-            let conditions = [
-                conditions.value,
-                conditions.filter,
-                conditions.predicate,
-            ]
-            .into_iter()
-            .flatten()
-            .chain([conditions.threshold]);
-            let mut found = false;
-            for (root, _) in conditions {
-                bounds.poll()?;
-                if node_has_reference_literal(graph, root, bounds)? {
-                    found = true;
-                    break;
-                }
-            }
-            found
-        } else {
-            false
-        };
-        atom_has_literal = body_has_literal || aggregate_has_literal;
-        if atom_has_literal {
-            break;
-        }
-    }
-    if atom_has_literal {
-        return Ok(true);
-    }
-    if let Some((root, _)) = node.guard() {
-        if node_has_reference_literal(graph, root.root(), bounds)? {
-            return Ok(true);
-        }
-    }
-    for index in 0..clause.captures().len() {
-        bounds.poll()?;
-        let Some((body, _)) = node.captures().get(index) else {
-            continue;
-        };
-        if node_has_reference_literal(graph, body.root(), bounds)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+                .is_some_and(|conditions| {
+                    [conditions.value, conditions.filter, conditions.predicate]
+                        .into_iter()
+                        .flatten()
+                        .chain([conditions.threshold])
+                        .any(|(root, _)| node_has_reference_literal(graph, root))
+                })
+    });
+    atom_has_literal
+        || node
+            .guard()
+            .is_some_and(|(root, _)| node_has_reference_literal(graph, root.root()))
+        || (0..clause.captures().len()).any(|index| {
+            node.captures()
+                .get(index)
+                .map(|(body, slots)| (body.root(), *slots))
+                .is_some_and(|(root, _)| node_has_reference_literal(graph, root))
+        })
 }
 
 fn hyper_clause_has_reference_literal(
     graph: &fsl_semantics::check::SourceCheckedGraph,
     clause: &CheckedHyperClause,
-    bounds: &Bounds,
-) -> Result<bool, Stop> {
-    for index in 0..clause.formula().nodes().len() {
-        bounds.poll()?;
-        let Some(atom) = clause.formula().node_id(index) else {
-            continue;
-        };
-        if let Some(condition) = clause.condition(atom) {
-            if node_has_reference_literal(graph, condition.body().root(), bounds)? {
-                return Ok(true);
-            }
-        }
-    }
-    Ok(false)
+) -> bool {
+    (0..clause.formula().nodes().len()).any(|index| {
+        clause
+            .formula()
+            .node_id(index)
+            .and_then(|atom| clause.condition(atom))
+            .is_some_and(|condition| node_has_reference_literal(graph, condition.body().root()))
+    })
 }
 
 /// `clause-root-unresolved` (FR-337 "Behavior", FR-338): the request's
