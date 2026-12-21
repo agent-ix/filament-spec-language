@@ -14,8 +14,9 @@ use ix_trace_rs::trace;
 use serde_json::Value;
 
 use super::{
-    compose, CompileRefusal, ComposedUnit, DependencyInput, DependencyInputRefusal,
-    DependencyLimits, ImportRefusal, SourceHolder, SpineLimits, SpineStage, SuppliedLibrary,
+    compose, CompileRefusal, ComposedUnit, ComposeFailure, DependencyInput,
+    DependencyInputRefusal, DependencyLimits, ImportRefusal, SourceHolder, SpineLimits,
+    SpineStage, SuppliedLibrary,
 };
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -81,14 +82,18 @@ fn compile_as(
     source: &str,
     dependencies: &DependencyInput,
 ) -> Result<ComposedUnit, Box<CompileRefusal>> {
-    compose(
+    match compose(
         SourceIdentity::new("a", identity),
         &format!("{identity}.native"),
         source.as_bytes(),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         dependencies,
         SpineLimits::default(),
-    )
+    ) {
+        Ok(unit) => Ok(unit),
+        Err(ComposeFailure::Compile(refusal)) => Err(refusal),
+        Err(failure) => panic!("compile fixture failed outside compilation: {failure:?}"),
+    }
 }
 
 /// The importing unit `u`: the header, then `body`.
@@ -481,7 +486,7 @@ fn compile_under(
     libraries: Vec<SuppliedLibrary>,
     dependencies: DependencyLimits,
 ) -> Result<ComposedUnit, Box<CompileRefusal>> {
-    compose(
+    match compose(
         SourceIdentity::new("a", "u"),
         "u.native",
         source.as_bytes(),
@@ -491,7 +496,11 @@ fn compile_under(
             dependencies,
             ..SpineLimits::default()
         },
-    )
+    ) {
+        Ok(unit) => Ok(unit),
+        Err(ComposeFailure::Compile(refusal)) => Err(refusal),
+        Err(failure) => panic!("compile fixture failed outside compilation: {failure:?}"),
+    }
 }
 
 /// The dependency limit a compile stopped at, and the identity of the

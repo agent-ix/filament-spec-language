@@ -1342,6 +1342,9 @@ mod tests {
             SpineLimits::default(),
         )
         .expect_err("the claim names nothing");
+        let ComposeFailure::Compile(refusal) = refusal else {
+            panic!("composition stopped outside compilation: {refusal:?}");
+        };
         assert_eq!(refusal.code(), Code::MissingDeclaration, "{refusal:?}");
         let region = refusal.region().expect("the refusal is located");
         let start = usize::try_from(region.start()).unwrap();

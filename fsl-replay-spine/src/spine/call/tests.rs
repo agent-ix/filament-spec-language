@@ -2853,7 +2853,7 @@ fn an_unrecordable_kernel_allocation_stop_is_preserved_by_outcome_mapping() {
         .expect_err("an unrecordable kernel stop remains a typed refusal");
 
     assert!(
-        matches!(*refusal, RunRefusal::KernelStop(actual) if actual == stop),
+        matches!(refusal.as_ref(), RunRefusal::KernelStop(actual) if actual == &stop),
         "the original physical Stop is retained: {refusal:?}"
     );
     assert_eq!(refusal.category(), Category::Incomplete);
