@@ -12,7 +12,11 @@ pub(super) fn value_clause_occurrence(
     storage: &filament_exact::StorageBudget,
 ) -> Result<Option<OccurrenceKey>, filament_exact::Stop> {
     let graph = package.checker_record();
-    let Some(body) = graph.semantic_graph().node(node.clone()).and_then(|node| node.function_body()) else {
+    let Some(body) = graph
+        .semantic_graph()
+        .node(node.clone())
+        .and_then(|node| node.function_body())
+    else {
         return Ok(None);
     };
     Ok(graph

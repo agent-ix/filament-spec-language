@@ -274,14 +274,12 @@ mod tests {
             fsl_package::admit_checked_package(emission.package().bytes(), &packages, read_limits)
                 .expect("the emitted fixture admits");
         let mut budget = read_limits.native_join_limits().budget();
-        let identities = fsl_package::identity_rows(
-            &emission, &admitted, budget.bounds(), budget.storage(),
-        )
-            .expect("identity rows join");
-        let equality = fsl_package::equality_witness(
-            &emission, &admitted, budget.bounds(), budget.storage(),
-        )
-            .expect("equality rows join");
+        let identities =
+            fsl_package::identity_rows(&emission, &admitted, budget.bounds(), budget.storage())
+                .expect("identity rows join");
+        let equality =
+            fsl_package::equality_witness(&emission, &admitted, budget.bounds(), budget.storage())
+                .expect("equality rows join");
         let bare = fsl_package::BarePackage::new(&admitted)
             .with_supply(
                 fsl_package::BareSupply {
