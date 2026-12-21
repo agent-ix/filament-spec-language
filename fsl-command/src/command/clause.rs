@@ -34,6 +34,7 @@ pub(super) fn read(
     clause: &wire::ClauseRun,
     source: FormalSource,
     limits: SpineLimits,
+    value_limits: filament_exact::ValueLimits,
     observation_override: Option<fsl_semantics::model::observation::ObservationLimits>,
 ) -> Result<ClauseRunRequest> {
     let source_identity = source.source().identity().clone();
@@ -49,6 +50,7 @@ pub(super) fn read(
         source_identity,
         run_source,
         limits,
+        value_limits,
         observation_override,
     )
 }
@@ -61,6 +63,7 @@ pub(super) fn read_extracted(
     source: FormalSource,
     extracted: fsl_source::ExtractedSource,
     limits: SpineLimits,
+    value_limits: filament_exact::ValueLimits,
     observation_override: Option<fsl_semantics::model::observation::ObservationLimits>,
 ) -> Result<ClauseRunRequest> {
     let source_identity = source.source().identity().clone();
@@ -71,6 +74,7 @@ pub(super) fn read_extracted(
         source_identity,
         ClauseRunSource::Extracted(extracted),
         limits,
+        value_limits,
         observation_override,
     )
 }
@@ -166,6 +170,7 @@ fn read_with_source(
     source_identity: SourceIdentity,
     source: ClauseRunSource,
     limits: SpineLimits,
+    value_limits: filament_exact::ValueLimits,
     observation_override: Option<fsl_semantics::model::observation::ObservationLimits>,
 ) -> Result<ClauseRunRequest> {
     let ObservationInputs {
@@ -216,7 +221,6 @@ fn read_with_source(
     {
         timestamped.late.evidence_ledger = evidence_ledger;
     }
-    let value_limits = limits.value;
     fsl_replay::spine::read_canonical_clause_run_request(
         ClauseRequestParts {
             package_name: super::package_name(&source_identity),

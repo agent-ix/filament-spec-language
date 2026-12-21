@@ -1142,13 +1142,6 @@ mod message_tests {
             loci: vec![],
             cause: Some(CheckedPackageRefusalCause::StaleNodeKey),
             locus: None,
-            contract_version: None,
-            document_pointer: None,
-            extension_detail: None,
-            protocol_detail: None,
-            type_argument_detail: None,
-            selected_function_name: None,
-            clause_occurrence: None,
         }))
         .to_string();
         assert_eq!(

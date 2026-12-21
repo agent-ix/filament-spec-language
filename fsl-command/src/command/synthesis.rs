@@ -42,11 +42,10 @@ impl Default for SearchLimits {
 }
 
 impl SearchLimits {
-    fn cancellation(&self) -> Option<StopCause> {
+    fn cancellation(&self) -> Option<filament_exact::CancelCause> {
         self.cancel
             .as_ref()
             .and_then(filament_exact::Cancel::cause)
-            .map(StopCause::Cancelled)
     }
 
     /// The limit that stops the run once `work` units are spent, before any
@@ -61,7 +60,7 @@ impl SearchLimits {
     /// The limit that stops the search before the next candidate is evaluated.
     fn stop_before(&self, visited: u64, work: u64) -> Option<StopCause> {
         if let Some(cause) = self.cancellation() {
-            return Some(cause);
+            return Some(StopCause::Cancelled(cause));
         }
         if let Some(maximum) = self.max_candidates.filter(|maximum| visited >= *maximum) {
             return Some(StopCause::Candidates(maximum));
@@ -587,7 +586,10 @@ fn search_domain(
         }
         let candidate = order.next();
         if let Some(cause) = limits.cancellation() {
-            return result(SearchDisposition::Incomplete(cause), visited);
+            return result(
+                SearchDisposition::Incomplete(StopCause::Cancelled(cause)),
+                visited,
+            );
         }
         let Some(candidate) = candidate else {
             break;
@@ -603,7 +605,10 @@ fn search_domain(
         visited = visited.saturating_add(1);
         let evaluated = satisfies(&candidate);
         if let Some(cause) = limits.cancellation() {
-            return result(SearchDisposition::Incomplete(cause), visited);
+            return result(
+                SearchDisposition::Incomplete(StopCause::Cancelled(cause)),
+                visited,
+            );
         }
         let accepted = match evaluated {
             Ok(accepted) => accepted,
@@ -652,7 +657,10 @@ fn rank_by_objective(
         }
         let candidate = domain.next();
         if let Some(cause) = limits.cancellation() {
-            return Ok(Ranking::Stopped { cause, work: done });
+            return Ok(Ranking::Stopped {
+                cause: StopCause::Cancelled(cause),
+                work: done,
+            });
         }
         let Some(candidate) = candidate else {
             break;
@@ -668,7 +676,7 @@ fn rank_by_objective(
         let evaluated = evaluator.objective(&candidate);
         if let Some(cause) = limits.cancellation() {
             return Ok(Ranking::Stopped {
-                cause,
+                cause: StopCause::Cancelled(cause),
                 work: done.saturating_add(1),
             });
         }
@@ -924,14 +932,16 @@ fn run_value_synthesis(
         }));
     }
     if let Some(cause) = limits.cancellation() {
-        return Ok(unchecked(document, cause));
+        let ctx = run.ctx.borrow();
+        return Err(cancellation_failure(&ctx, cause));
     }
     let checked = {
         let ctx = run.ctx.borrow();
         check_candidate(checker, &value, searched_objective, &ctx)
     };
     if let Some(cause) = limits.cancellation() {
-        return Ok(unchecked(document, cause));
+        let ctx = run.ctx.borrow();
+        return Err(cancellation_failure(&ctx, cause));
     }
     let verdict = match checked {
         Ok(verdict) => verdict,
@@ -1647,6 +1657,7 @@ fn run_package_synthesis(
             &mut intake,
             overrides,
             cancel,
+            &mut ctx,
             #[cfg(feature = "test-support")]
             plan_fault,
         )?;
