@@ -46,30 +46,34 @@ fn without_ensure(refinement: &str) -> String {
 /// The operations of `counterexample`'s prefix, by name.
 fn operations(
     counterexample: &TemporalCounterexample<fsl_replay::ConcreteTransition>,
-) -> Vec<&'static str> {
+) -> Result<Vec<&'static str>, fsl_eval::simulation::ExpansionStop> {
     let names = [
         "beginA", "beginB", "commitA", "commitB", "retryA", "retryB", "peek",
     ];
-    counterexample
+    let identities = names
+        .iter()
+        .map(|name| {
+            operation_identity_text(&key(CAS, &format!("Counter/{name}")))
+                .map(|identity| (*name, identity))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(counterexample
         .prefix
         .iter()
         .map(|step| {
-            *names
+            identities
                 .iter()
-                .find(|name| {
-                    operation_identity_text(&key(CAS, &format!("Counter/{name}"))).is_ok_and(
-                        |text| {
-                            text == step
-                                .transition
-                                .application()
-                                .expect("model step")
-                                .operation()
-                        },
-                    )
+                .find(|(_, identity)| {
+                    identity.as_str() == step
+                        .transition
+                        .application()
+                        .expect("model step")
+                        .operation()
                 })
+                .map(|(name, _)| *name)
                 .expect("a step of the concrete model")
         })
-        .collect()
+        .collect())
 }
 
 /// FR-143-AC-1 (TC-548 step 1): `CasRefinesCounter` holds both halves; its
@@ -91,7 +95,11 @@ fn the_compare_and_set_counter_holds_and_its_divergence_is_a_peek_loop() {
             .map(|lasso| (lasso.entry, lasso.terminal_stutter)),
         Some((0, false))
     );
-    assert_eq!(operations(&counterexample), ["peek"]);
+    assert_eq!(
+        operations(&counterexample)
+            .unwrap_or_else(|stop| panic!("operation identity text stopped: {stop:?}")),
+        ["peek"]
+    );
     let Some(RefinementFailure::Divergence { constraint, .. }) = &counterexample.refinement else {
         panic!(
             "the failure is a divergence: {:?}",
