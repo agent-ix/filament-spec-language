@@ -8629,5 +8629,58 @@ mod funded_projection_error_tests {
 }
 
 #[cfg(test)]
+mod front_end_stop_adapter_tests {
+    use super::{analysis_failure, AnalyzeDocumentError};
+    use filament_exact::{CancelCause, PhysicalStop, Stop};
+    use fsl_foundation::diagnostic::StageFailure;
+    use fsl_foundation::stop_record::StopCause;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-276-AC-5", "FR-286-AC-5")]
+    fn cancelled_front_end_failure_keeps_its_interruption_cause() {
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
+        let error = analysis_failure(
+            &exec,
+            StageFailure::Cancelled(CancelCause::Deadline),
+        );
+
+        assert!(matches!(
+            error,
+            AnalyzeDocumentError::Stopped(record) if record.cause == StopCause::Deadline
+        ));
+    }
+
+    #[test]
+    #[trace("FR-277-AC-4")]
+    fn unrecordable_physical_stop_remains_the_exact_kernel_stop() {
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
+        let stop = Stop::Physical(PhysicalStop::Allocation {
+            requested_bytes: 19,
+        });
+        let error = analysis_failure(&exec, StageFailure::Stopped(stop.clone()));
+
+        assert!(matches!(error, AnalyzeDocumentError::Kernel(actual) if actual == stop));
+    }
+
+    #[test]
+    fn front_end_fault_remains_a_fault() {
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
+        let error = analysis_failure(
+            &exec,
+            StageFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
+                "analyze-test",
+                "front-end-fault",
+            )),
+        );
+
+        assert!(matches!(error, AnalyzeDocumentError::Fault));
+    }
+}
+
+#[cfg(test)]
 #[path = "document/probabilistic_input_tests.rs"]
 mod probabilistic_input_tests;
