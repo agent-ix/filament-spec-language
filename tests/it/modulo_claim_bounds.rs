@@ -53,12 +53,15 @@ const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
     function letargif using v(a: Int[0, 100], b: Int[1, 12]): Boolean pure { let r = if a > 0 then a mod b else 0 in accw(r) }\n";
 
 fn interval(lower: i64, upper: i64) -> ValueType {
+    let fixture = FixtureContext::new();
     ValueType::Int(
-        IntegerInterval::new(
+        IntegerInterval::construct(
             fixture_integer_value(i128::from(lower)),
             fixture_integer_value(i128::from(upper)),
+            fixture.bounds(),
+            fixture.storage(),
         )
-        .expect("valid interval"),
+        .expect("fixture integer interval admits"),
     )
 }
 
@@ -99,10 +102,13 @@ fn graph_type(graph: &SourceCheckedGraph, key: NodeKey) -> ValueType {
                 })
                 .collect::<BTreeMap<_, _>>();
             assert_eq!(endpoints.len(), 2);
+            let fixture = FixtureContext::new();
             ValueType::Int(
-                IntegerInterval::new(
+                IntegerInterval::construct(
                     endpoints["min"].fixture_copy(),
                     endpoints["max"].fixture_copy(),
+                    fixture.bounds(),
+                    fixture.storage(),
                 )
                     .expect("nonempty integer range"),
             )

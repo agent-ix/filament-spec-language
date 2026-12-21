@@ -120,12 +120,15 @@ fn candidates(item: &RequirementItem) -> &[Candidate] {
 }
 
 fn int(lower: i64, upper: i64) -> ValueType {
+    let fixture = FixtureContext::new();
     ValueType::Int(
-        IntegerInterval::new(
+        IntegerInterval::construct(
             fixture_integer_value(i128::from(lower)),
             fixture_integer_value(i128::from(upper)),
+            fixture.bounds(),
+            fixture.storage(),
         )
-        .unwrap(),
+        .expect("fixture integer interval admits"),
     )
 }
 
