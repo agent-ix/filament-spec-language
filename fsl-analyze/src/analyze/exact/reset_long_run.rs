@@ -81,14 +81,13 @@ where
         scalar_bits: limits.max_rational_bits,
         state_edge_visits: limits.max_state_edge_visits,
     };
-    let mut candidate =
-        CandidateBudget::new(accounting::candidate(accounting, document_limits), exec);
+    let mut candidate = CandidateBudget::new(accounting::candidate(accounting, document_limits));
     let source = match kernel::source(
         &system,
         &timed,
         claim.subject(),
         accounting::timed_model(accounting, &limits),
-        candidate.admission(),
+        &mut candidate.admission(exec),
         candidate::NativeProbabilityOperations,
     ) {
         Ok(source) => source,
@@ -113,7 +112,7 @@ where
         Err(error) => return build_refusal(error, subject, exec),
     };
     if let Err(error) =
-        candidate.reserve(usize::try_from(source.retained_bytes).unwrap_or(usize::MAX))
+        candidate.reserve(exec, usize::try_from(source.retained_bytes).unwrap_or(usize::MAX))
     {
         return document_failure(error, subject, exec);
     }
@@ -198,6 +197,8 @@ where
             }
         }
         // The key closure and the expansion share the route context.
+        let identity = candidate.identity;
+        let mut funding = candidate.admission(exec);
         let expanded = kernel::expand(
             &source,
             &held,
@@ -210,11 +211,12 @@ where
                     reference.as_ref(),
                     state,
                     stage,
+                    identity,
                     funding,
                 )
             },
             &limits,
-            &mut candidate,
+            &mut funding,
         );
         let expanded = match expanded {
             Ok(expanded) => expanded,
@@ -610,7 +612,8 @@ fn product_key(
     binding: Option<&ObjectReference>,
     state: usize,
     stage: Stage<'_>,
-    candidate: &mut CandidateBudget<'_, '_>,
+    identity: IdentityLimits,
+    funding: &mut candidate::NativeProbabilityAdmission<'_, '_, '_>,
 ) -> Result<ProbabilityProductKey, BuildError> {
     let root = &source.states[state];
     let mut pending = None;
@@ -645,12 +648,14 @@ fn product_key(
                 let pending_key = system.pending_transition_key_bytes_with_budget(
                     &choice.scheduled,
                     &draw.random,
-                    candidate.identity,
-                    candidate.item_mut().ctx_mut(),
+                    identity,
+                    funding.item_mut().ctx_mut(),
                 );
-                let bytes =
-                    pending_key.map_err(|error| candidate::key_refusal(&candidate.item().ctx(), error))?;
-                candidate.reserve(bytes.len())?;
+                let bytes = pending_key
+                    .map_err(|error| candidate::key_refusal(&funding.item().ctx(), error))?;
+                funding
+                    .reserve(bytes.len())
+                    .map_err(|_| funding.denied())?;
                 pending = Some(
                     serde_json::from_slice(&bytes)
                         .map_err(|_| ProbabilityDocumentError::Malformed)?,
@@ -672,9 +677,9 @@ fn product_key(
                 ),
             };
             let interval = ResetLongRunInterval {
-                lower: ticks(&choice.interval.lower, source.scale, candidate.item())?,
+                lower: ticks(&choice.interval.lower, source.scale, funding.item())?,
                 lower_closed: choice.interval.lower_closed,
-                upper: ticks(&choice.interval.upper, source.scale, candidate.item())?,
+                upper: ticks(&choice.interval.upper, source.scale, funding.item())?,
                 upper_closed: choice.interval.upper_closed,
             };
             (
@@ -691,7 +696,7 @@ fn product_key(
         }
     };
     let point = match time {
-        Some(time) => ticks(time, source.scale, candidate.item())?,
+        Some(time) => ticks(time, source.scale, funding.item())?,
         None => 0,
     };
     let mut clocks = Vec::new();
@@ -717,17 +722,17 @@ fn product_key(
             "model",
             "object_type",
             owner.node(),
-            candidate.item().bounds(),
-            candidate.item().storage(),
+            funding.item().bounds(),
+            funding.item().storage(),
         )
-        .map_err(|stop| candidate::stop_error(&candidate.item().ctx(), stop))?;
+        .map_err(|stop| candidate::stop_error(&funding.item().ctx(), stop))?;
         let declaring =
             fsl_foundation::node_wire::node_key_to_json(
                 &declaring,
-                candidate.item().bounds(),
-                candidate.item().storage(),
+                funding.item().bounds(),
+                funding.item().storage(),
             )
-            .map_err(|stop| candidate::stop_error(&candidate.item().ctx(), stop))?;
+            .map_err(|stop| candidate::stop_error(&funding.item().ctx(), stop))?;
         let receiver = fsl_eval::simulation::model::reference_canonical_text(place.object())
             .map_err(|_| ProbabilityDocumentError::Malformed)?;
         let receiver: JsonValue =
@@ -744,7 +749,7 @@ fn product_key(
         }
         let cap = source.caps[index];
         let live = timed
-            .live(place, &root.model, &candidate.item().ctx())
+            .live(place, &root.model, &funding.item().ctx())
             .map_err(|error| BuildError::Refused(ProductRefusal::Expansion(error)))?;
         let (position, corner) = if !live {
             (fsl_replay::ClockPlace::Integer(0), 0)
@@ -793,10 +798,10 @@ fn product_key(
             "declared",
             fsl_foundation::node_wire::node_key_to_json(
                 timed.source().unit_node(),
-                candidate.item().bounds(),
-                candidate.item().storage(),
+                funding.item().bounds(),
+                funding.item().storage(),
             )
-            .map_err(|stop| candidate::stop_error(&candidate.item().ctx(), stop))?
+            .map_err(|stop| candidate::stop_error(&funding.item().ctx(), stop))?
         ]),
         scale: source.scale,
         clocks,
@@ -812,7 +817,9 @@ fn product_key(
     }
     .encode()
     .map_err(ProbabilityDocumentError::Graph)?;
-    candidate.reserve(key.as_bytes().len())?;
+    funding
+        .reserve(key.as_bytes().len())
+        .map_err(|_| funding.denied())?;
     Ok(key)
 }
 
