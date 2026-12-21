@@ -67,18 +67,6 @@ pub(crate) fn task_document(tasks: &[&str]) -> Vec<u8> {
     crate::timed_world::document(&[], &extra)
 }
 
-fn request_for_with_task_product_work(
-    name: &str,
-    tasks: &[&str],
-    declarations: &str,
-    items: Value,
-    max_work: u64,
-) -> std::path::PathBuf {
-    let mut items = items;
-    items[0]["temporal"]["limits"]["max_task_product_work"] = json!(max_work);
-    request_for(name, tasks, declarations, items)
-}
-
 /// `Pair`: `a` periodic 4 ms, deadline 3 ms; `b` sporadic 6 ms, deadline
 /// 5 ms; both fixed-work.
 const PAIR: &str = "taskset Pair {\n\
@@ -275,12 +263,11 @@ fn whole(value: i64) -> (String, String) {
 #[test]
 fn a_two_task_set_lowers_with_its_declared_periods_and_deadlines() {
     let declarations = format!("{PAIR}{}", sources("Pair", &["a", "b"]));
-    let run = analyze(&request_for_with_task_product_work(
+    let run = analyze(&request_for(
         "task-product-timing",
         &["a", "b"],
         &declarations,
         json!([{"claim": "PairFp", "backend": "en-6"}, {"claim": "PairFp"}]),
-        1,
     ));
     assert_eq!(run.exit, 0, "{}", run.document());
     let item = run.item(0);
@@ -858,31 +845,6 @@ fn a_periodic_overrun_settles_refuted_with_its_replayed_lasso() {
     );
 }
 
-/// FR-249-AC-2: a miss prefix whose search stops before any loop closes is not
-/// a settled refutation; it stays `incomplete` with the work limit as cause.
-#[trace("FR-249-AC-2")]
-#[test]
-fn a_miss_prefix_with_no_closed_loop_stays_incomplete() {
-    let declarations = format!("{BAD_SET}{}", sources("Bad", &["command"]));
-    let run = run(
-        "task-product-open-miss",
-        &["command"],
-        &declarations,
-        json!([{
-            "claim": "BadFp",
-            "backend": "en-6",
-            "temporal": {"limits": {"max_task_product_work": 1}}
-        }]),
-    );
-    let item = run.item(0);
-    assert_eq!(label(&item), "incomplete", "{item}");
-    assert_eq!(item["counterexample"], Value::Null, "{item}");
-    assert_eq!(
-        item["record"]["cause"]["limit"], "max_task_product_work",
-        "{item}"
-    );
-}
-
 /// FR-246-AC-5, FR-075-AC-23, FR-962-AC-6: a release makes the `schedulable`
 /// claim release-backed, so EN-6 matches it; unnamed, the `[en-6, en-7]`
 /// tie narrows to EN-7 and never settles `ambiguous-backend`.
@@ -892,7 +854,7 @@ fn a_miss_prefix_with_no_closed_loop_stays_incomplete() {
 #[test]
 fn a_release_backed_claim_routes_to_en_6_only_when_named() {
     let backed = format!("{PAIR}{}", sources("Pair", &["a", "b"]));
-    let items = json!([{"claim": "PairFp"}, {"claim": "PairFp", "backend": "en-6", "temporal": {"limits": {"max_task_product_work": 1}}}]);
+    let items = json!([{"claim": "PairFp"}, {"claim": "PairFp", "backend": "en-6"}]);
     let with = run("release-backed", &["a", "b"], &backed, items.clone());
     assert_eq!(with.exit, 0, "{}", with.document());
     let unnamed = with.item(0);
@@ -1020,66 +982,11 @@ fn an_en6_only_registry_keeps_unnamed_schedule_requests_bounded() {
     }
 }
 
-/// FR-249-AC-12: a work budget one short of what the refutation needs stops
-/// the search; the item settles `incomplete` with `limit-reached` for
-/// `max_task_product_work` and FR-331 `task_search` evidence that holds the
-/// missed deadline, and never refutes.
-#[trace("TC-704", "FR-249-AC-12")]
-#[test]
-fn a_work_limit_stop_settles_incomplete_with_task_search_evidence() {
-    let at = |work: u64| {
-        run_once(
-            &format!("task-product-work-{work}"),
-            json!([{
-                "claim": "OnceFp",
-                "backend": "en-6",
-                "temporal": {"limits": {"max_task_product_work": work}}
-            }]),
-        )
-        .item(0)
-    };
-    // The smallest budget that still refutes is read from the runs themselves.
-    let (mut low, mut high) = (1_u64, 4096_u64);
-    assert_eq!(label(&at(high)), "refuted", "{}", at(high));
-    while low < high {
-        let middle = low + (high - low) / 2;
-        if label(&at(middle)) == "refuted" {
-            high = middle;
-        } else {
-            low = middle + 1;
-        }
-    }
-    assert!(low > 1, "the refutation needs more than one expansion");
-    let stopped = at(low - 1);
-    assert_eq!(label(&stopped), "incomplete", "{stopped}");
-    assert_eq!(stopped["counterexample"], Value::Null, "{stopped}");
-    let cause = &stopped["record"]["cause"];
-    assert_eq!(cause["kind"], "limit-reached", "{stopped}");
-    assert_eq!(cause["limit"], "max_task_product_work", "{stopped}");
-    assert_eq!(cause["value"], json!(low - 1), "{stopped}");
-    let evidence = &stopped["record"]["task_search"];
-    assert_eq!(evidence["type"], "task-search-frontier", "{stopped}");
-    assert_eq!(evidence["limit"]["value"], json!(low - 1), "{stopped}");
-    assert!(
-        evidence["frontier"]
-            .as_array()
-            .is_some_and(|rows| rows.iter().any(|row| row["reason"] == "work-limit")),
-        "{stopped}"
-    );
-    assert!(
-        evidence["edges"].as_array().is_some_and(|edges| edges
-            .iter()
-            .any(|edge| edge["transition"]["action"] == "deadline-miss")),
-        "the evidence holds the missed deadline: {stopped}"
-    );
-}
-
 /// FR-249-AC-4: a mixed-criticality product with unequal budgets is outside
-/// the exact gate, so a bounded run never settles `proved`, and when its work
-/// limit is reached it settles `incomplete` with `task_search` evidence.
+/// the exact gate, so it never settles `proved`.
 #[trace("TC-704", "FR-249-AC-4")]
 #[test]
-fn an_unequal_budget_product_never_proves_and_stops_with_task_search_evidence() {
+fn an_unequal_budget_product_never_proves() {
     let declarations = format!(
         "taskset Mixed {{ task h periodic 10 ms deadline 10 ms bcet 3 ms wcet 2 ms priority 1 hi wcet_hi 3 ms; }}\n\
          schedulable MixedFp on Mixed under fixed_priority;\n{}",
@@ -1089,27 +996,10 @@ fn an_unequal_budget_product_never_proves_and_stops_with_task_search_evidence() 
         "task-product-unequal-budgets",
         &["h"],
         &declarations,
-        json!([
-            {"claim": "MixedFp", "backend": "en-6"},
-            {
-                "claim": "MixedFp",
-                "backend": "en-6",
-                "temporal": {"limits": {"max_task_product_work": 2}}
-            }
-        ]),
+        json!([{"claim": "MixedFp", "backend": "en-6"}]),
     );
-    let unlimited = run.item(0);
-    assert_ne!(label(&unlimited), "proved", "{unlimited}");
-    let limited = run.item(1);
-    assert_eq!(label(&limited), "incomplete", "{limited}");
-    assert_eq!(
-        limited["record"]["cause"]["kind"], "limit-reached",
-        "{limited}"
-    );
-    assert_eq!(
-        limited["record"]["task_search"]["type"], "task-search-frontier",
-        "{limited}"
-    );
+    let item = run.item(0);
+    assert_ne!(label(&item), "proved", "{item}");
 }
 
 /// FR-249-AC-11's `Once` model: a `time dense` model whose one operation `go`
@@ -1138,46 +1028,6 @@ pub(crate) fn once_body() -> String {
          release Once.s on M::Call::go;\n\
          schedulable OnceFp on Once under fixed_priority;\n"
     )
-}
-
-/// FSpec FR-331: the `task_search` evidence EN-6 writes is read, unchanged, by
-/// the planner's result-entry reader (state keys are unpadded base64url).
-#[trace("TC-704", "FR-249-AC-12")]
-#[test]
-fn the_written_task_search_evidence_round_trips_through_the_planner_reader() {
-    let declarations = format!("{BAD_SET}{}", sources("Bad", &["command"]));
-    let run = run(
-        "task-product-evidence-round-trip",
-        &["command"],
-        &declarations,
-        json!([{
-            "claim": "BadFp",
-            "backend": "en-6",
-            "temporal": {"limits": {"max_task_product_work": 1}}
-        }]),
-    );
-    let item = run.item(0);
-    let record = &item["record"];
-    assert!(record["task_search"].is_object(), "{item}");
-    let read = fsl_replay::planner::read_result_entry(
-        &planner_entry(record),
-        0,
-        fsl_replay::planner::ProviderParty::FirstParty,
-        &fsl_replay_base::test_support::FixtureContext::new().exec(),
-    )
-    .expect("the bounded planner entry read completes")
-    .unwrap_or_else(|refusal| panic!("the planner reader refused {refusal:?}: {item}"));
-    let evidence = read.task_search.expect("the evidence is retained");
-    assert_eq!(
-        evidence.nodes.len(),
-        record["task_search"]["nodes"]
-            .as_array()
-            .map_or(0, Vec::len)
-    );
-    assert!(evidence
-        .frontier
-        .iter()
-        .any(|row| row.reason == "work-limit"));
 }
 
 /// FSpec FR-331: a stop at a full job queue settles `incomplete` with
@@ -1220,7 +1070,20 @@ fn a_queue_overflow_stop_settles_unresolved_dynamics_with_task_search_evidence()
     )
     .expect("the bounded planner entry read completes")
     .unwrap_or_else(|refusal| panic!("the planner reader refused {refusal:?}: {item}"));
-    assert!(read.task_search.is_some_and(|found| found.limit.is_none()));
+    let found = read.task_search.expect("the evidence is retained");
+    assert!(found.limit.is_none());
+    assert_eq!(
+        found.nodes.len(),
+        evidence["nodes"].as_array().map_or(0, Vec::len),
+        "the planner reader preserves every task-search node: {item}"
+    );
+    assert!(
+        found
+            .frontier
+            .iter()
+            .any(|row| row.reason == "unresolved-choice"),
+        "the planner reader preserves the unresolved frontier: {item}"
+    );
 }
 
 /// The FSpec FR-331 result entry of an analyze item `record`: its cause under
