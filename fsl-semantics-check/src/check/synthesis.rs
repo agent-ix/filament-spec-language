@@ -449,10 +449,13 @@ pub(crate) fn check_forms(
                 drop(sealing);
                 facts
                     .scope
-                    .seal_plan_union(handle, settled, sealing_exec.bounds(), sealing_exec.storage())
-                    .map_err(|stop| {
-                        vec![super::stage_exec::stop_refusal(&location, &stop)]
-                    })?
+                    .seal_plan_union(
+                        handle,
+                        settled,
+                        sealing_exec.bounds(),
+                        sealing_exec.storage(),
+                    )
+                    .map_err(|stop| vec![super::stage_exec::stop_refusal(&location, &stop)])?
                     .ok_or_else(|| {
                         vec![SemanticCheckRefusal {
                             location: location.clone(),
@@ -730,9 +733,11 @@ mod tests {
     #[trace("TC-2104", "FR-754-AC-2")]
     fn bounded_scalar_domains_are_finite_and_integer_is_not() {
         let types = TypeEnvironment::default();
-        assert_eq!(first_unbounded_component(&types, &ValueType::Boolean, exact())
+        assert_eq!(
+            first_unbounded_component(&types, &ValueType::Boolean, exact())
                 .expect("within the fixture limits"),
-            None);
+            None
+        );
         assert_eq!(
             first_unbounded_component(&types, &ValueType::Integer, exact())
                 .expect("within the fixture limits"),
@@ -761,9 +766,7 @@ mod tests {
                     "Recursive",
                     CompositeShape::Union(vec![UnionMemberDeclaration::resolved(
                         identifier("Next"),
-                        vec![option_of(ValueType::Composite(
-                            recursive_key.clone(),
-                        ))],
+                        vec![option_of(ValueType::Composite(recursive_key.clone()))],
                     )]),
                 ),
             ],

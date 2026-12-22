@@ -973,10 +973,8 @@ impl ReferenceFiniteState {
             for state in states {
                 for value in &values {
                     let mut next = state.try_copy()?;
-                    next.fields.insert(
-                        (object.clone(), field.clone()),
-                        exact().copy_value(value)?,
-                    );
+                    next.fields
+                        .insert((object.clone(), field.clone()), exact().copy_value(value)?);
                     expanded.push(next);
                 }
             }
@@ -1325,7 +1323,9 @@ mod tests {
             "a".to_owned(),
             "rational".to_owned(),
             vec![Value::Rational(
-                exact().of_integer(&Integer::one()).expect("within the reference limits"),
+                exact()
+                    .of_integer(&Integer::one())
+                    .expect("within the reference limits"),
             )],
         )])
         .is_err());

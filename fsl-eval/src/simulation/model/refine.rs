@@ -970,7 +970,7 @@ impl<'a> ModelSystem<'a> {
             {
                 let value = value
                     .checked_copy(ctx.bounds(), ctx.builder())
-                    .map_err(ExpansionFailure::from_stop)?;
+                    .map_err(|stop| InitialStateRefusal::Expansion(ExpansionFailure::from(stop)))?;
                 overrides
                     .entry(factor.population.clone())
                     .or_default()
@@ -1349,12 +1349,22 @@ impl<'a> ModelSystem<'a> {
     ) -> Result<BoundedDomain, ExpansionFailure> {
         let domain = self
             .domain_with_clocks(value_type, objects, ctx)?
-            .ok_or_else(|| exhausted(ExpansionLimit::MaxCandidates))?;
+            .ok_or_else(|| {
+                exhausted(
+                    ExpansionLimit::MaxCandidates,
+                    self.limits.max_candidates,
+                    self.limits.max_candidates.saturating_add(1),
+                )
+            })?;
         let cardinality = domain
             .len(ctx)
             .map_err(super::clock_domain::construction_stop)?;
         if cardinality > u128::from(self.limits.max_candidates) {
-            return Err(exhausted(ExpansionLimit::MaxCandidates));
+            return Err(exhausted(
+                ExpansionLimit::MaxCandidates,
+                self.limits.max_candidates,
+                u64::try_from(cardinality).unwrap_or(u64::MAX),
+            ));
         }
         Ok(BoundedDomain {
             domain,
@@ -1412,7 +1422,7 @@ impl<'a> ModelSystem<'a> {
 fn initial_key_refusal(error: super::ModelKeyError) -> InitialStateRefusal {
     match error {
         super::ModelKeyError::Stopped(stopped) => {
-            InitialStateRefusal::Expansion(ExpansionFailure::from_stop(stopped))
+            InitialStateRefusal::Expansion(ExpansionFailure::Stopped(stopped))
         }
         super::ModelKeyError::Encoding(refusal) => InitialStateRefusal::Encoding(refusal),
         _ => InitialStateRefusal::Expansion(stop(BROKEN)),
@@ -1447,6 +1457,7 @@ fn reading(
                 RowReading::Undetermined(ClauseOutcome::from_kernel_stop(stop, location.cloned()))
             }
         }),
+        FamilyOutcome::Stopped(record) => return Err(ExpansionFailure::Stopped(record)),
         FamilyOutcome::FamilyEvaluated(family) => Ok(match family {
             FamilyResult::Refused(cause) => {
                 RowReading::Undetermined(ClauseOutcome::family_refusal(cause.as_ref(), location))
@@ -1561,7 +1572,13 @@ impl<'a> ModelSystem<'a> {
                 .ok_or_else(|| stop(BROKEN))?;
             let domain = self
                 .domain_with_clocks(&declared.value_type, &references, ctx)?
-                .ok_or_else(|| exhausted(ExpansionLimit::MaxCandidates))?;
+                .ok_or_else(|| {
+                    exhausted(
+                        ExpansionLimit::MaxCandidates,
+                        *budget,
+                        (*budget).saturating_add(1),
+                    )
+                })?;
             domains.push((domain, declared.optional));
         }
         let radices = domains
@@ -1578,7 +1595,13 @@ impl<'a> ModelSystem<'a> {
             .try_fold(1u128, |total, radix| total.checked_mul(*radix));
         match total {
             Some(total) if total <= *budget => *budget -= total,
-            _ => return Err(exhausted(ExpansionLimit::MaxCandidates)),
+            _ => {
+                return Err(exhausted(
+                    ExpansionLimit::MaxCandidates,
+                    *budget,
+                    total.map_or(u64::MAX, |needed| u64::try_from(needed).unwrap_or(u64::MAX)),
+                ));
+            }
         }
         let mut completed = Vec::new();
         let mut assignments = Odometer::new(radices);

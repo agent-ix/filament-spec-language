@@ -10,7 +10,9 @@
 use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use filament_exact::{Bounds, Integer, NodeKey, PathSegment, Rational, Stop, StorageBox, StorageBudget};
+use filament_exact::{
+    Bounds, Integer, NodeKey, PathSegment, Rational, Stop, StorageBox, StorageBudget,
+};
 use fsl_forms::{DimensionEquivalenceForm, NameForm, RatioNumberForm, RatioNumberKind};
 use fsl_foundation::diagnostic::LimitExceeded;
 use fsl_foundation::{Setting, Span};
@@ -504,7 +506,10 @@ impl Resolved<'_> {
     /// The two dimensions' keys as the emitted node relates them.
     fn emitted_keys(&self, exact: Exact<'_>) -> Result<Option<[NodeKey; 2]>, Stop> {
         let [first, second] = &self.dimensions;
-        Ok(first.node_key(exact)?.zip(second.node_key(exact)?).map(|(first, second)| [first, second]))
+        Ok(first
+            .node_key(exact)?
+            .zip(second.node_key(exact)?)
+            .map(|(first, second)| [first, second]))
     }
 }
 
@@ -779,25 +784,26 @@ fn decide(
     // root has against the product of those representatives' roots; `None`
     // for a dimension whose map is not fixed.
     #[allow(clippy::type_complexity)]
-    let over_classes = |dimension: &Dimension| -> Result<Option<(BTreeMap<NodeKey, Integer>, Rational)>, Stop> {
-        let Some(dimension_map) = dimension.map.as_ref() else {
-            return Ok(None);
-        };
-        let mut map: BTreeMap<NodeKey, Integer> = BTreeMap::new();
-        let mut size = exact.rational_one()?;
-        for (base, exponent) in dimension_map {
-            let (representative, ratio) = class_of(base.clone());
-            let total = match map.get(&representative) {
-                Some(entry) => exact.add(entry, exponent)?,
-                None => exact.copy(exponent)?,
+    let over_classes =
+        |dimension: &Dimension| -> Result<Option<(BTreeMap<NodeKey, Integer>, Rational)>, Stop> {
+            let Some(dimension_map) = dimension.map.as_ref() else {
+                return Ok(None);
             };
-            map.insert(representative, total);
-            let power = ratio.pow(exponent, exact.bounds(), exact.storage())?;
-            size = exact.rational_mul(&size, &power)?;
-        }
-        map.retain(|_, exponent| !exponent.is_zero());
-        Ok(Some((map, size)))
-    };
+            let mut map: BTreeMap<NodeKey, Integer> = BTreeMap::new();
+            let mut size = exact.rational_one()?;
+            for (base, exponent) in dimension_map {
+                let (representative, ratio) = class_of(base.clone());
+                let total = match map.get(&representative) {
+                    Some(entry) => exact.add(entry, exponent)?,
+                    None => exact.copy(exponent)?,
+                };
+                map.insert(representative, total);
+                let power = ratio.pow(exponent, exact.bounds(), exact.storage())?;
+                size = exact.rational_mul(&size, &power)?;
+            }
+            map.retain(|_, exponent| !exponent.is_zero());
+            Ok(Some((map, size)))
+        };
 
     // Phase two: every other pair, steps 3 to 6 in source order.
     let mut kept: Vec<(&Resolved<'_>, StorageBox<Rational>)> = consistent;
@@ -976,7 +982,10 @@ fn steps_three_to_five(
             Ok(number) => {
                 errors.push(refused(
                     EquivalenceFault::InvalidValue,
-                    vec![resolved.retained(), EquivalenceRetained::Value(exact.retain(number)?)],
+                    vec![
+                        resolved.retained(),
+                        EquivalenceRetained::Value(exact.retain(number)?),
+                    ],
                     span,
                 ));
                 return Ok(None);

@@ -7,10 +7,10 @@ use filament_exact::{IntegerInterval, Stop};
 use fsl_forms::{BinaryOperator, ExprId, ExprNode, Expression, HybridForm, SynthesisForm};
 use ix_trace_rs::implements;
 
+use super::exact_ops::Exact;
 use super::hybrid::{
     CheckedHybridModel, HybridDeclaration, HybridModelIndex, HybridTerm, ModeIndex,
 };
-use super::exact_ops::Exact;
 use super::refusal::{CheckingLimitKind, CheckingStage, StageLimitCause};
 use super::{CheckCause, Scope, SemanticCheckRefusal};
 
@@ -275,10 +275,10 @@ fn check_goal(
         return Ok(None);
     };
     let continuous = || -> Result<Option<HybridPlanGoal>, Stop> {
-        Ok(
-            continuous_goal(expression, *left, *right, *operator, candidate, model, exact)?
-                .map(HybridPlanGoal::Continuous),
-        )
+        Ok(continuous_goal(
+            expression, *left, *right, *operator, candidate, model, exact,
+        )?
+        .map(HybridPlanGoal::Continuous))
     };
     let equal = match operator {
         BinaryOperator::Equal => true,
@@ -398,7 +398,9 @@ fn real_term(
                 .position(|declared| declared.name.as_str() == *variable)
                 .map(|index| HybridTerm::Variable(super::hybrid::VariableIndex::new(index)))
         }
-        ExprNode::Negate(operand) => term(*operand)?.map(|operand| HybridTerm::Negate(Box::new(operand))),
+        ExprNode::Negate(operand) => {
+            term(*operand)?.map(|operand| HybridTerm::Negate(Box::new(operand)))
+        }
         ExprNode::Binary {
             operator,
             left,
@@ -414,7 +416,11 @@ fn real_term(
             let (Some(left), Some(right)) = (term(*left)?, term(*right)?) else {
                 return Ok(None);
             };
-            Some(HybridTerm::Arithmetic(operator, Box::new(left), Box::new(right)))
+            Some(HybridTerm::Arithmetic(
+                operator,
+                Box::new(left),
+                Box::new(right),
+            ))
         }
         _ => None,
     })

@@ -145,12 +145,20 @@ mod tests {
                 original: None,
             })
             .collect();
-        let declarations = SourceDeclarations::from_facts(facts, crate::check::test_exact::bounds(), crate::check::test_exact::storage())
-            .expect("within the fixture limits")
-            .expect("two authenticated units");
+        let declarations = SourceDeclarations::from_facts(
+            facts,
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
+        )
+        .expect("within the fixture limits")
+        .expect("two authenticated units");
         assert_eq!(
             declarations
-                .row_scope("W", crate::check::test_exact::bounds(), crate::check::test_exact::storage())
+                .row_scope(
+                    "W",
+                    crate::check::test_exact::bounds(),
+                    crate::check::test_exact::storage()
+                )
                 .expect("no global short-name lookup"),
             None
         );

@@ -79,10 +79,7 @@ fn quantity(
                 TemporalUpper::Finite(upper)
                     if upper == *horizon
             );
-            if !from_zero
-                || !to_horizon
-                || !matches!(nodes[operand.index()], FormulaNode::Holds)
-            {
+            if !from_zero || !to_horizon || !matches!(nodes[operand.index()], FormulaNode::Holds) {
                 return Err(refuse(WINDOW));
             }
             let target = formula

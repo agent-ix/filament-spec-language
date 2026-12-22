@@ -170,7 +170,10 @@ pub(crate) fn check(
         }
         if !checked.iter().any(|seen| seen.temporal() == clause) {
             checked.push(construct::checked_requirement(clause));
-            sites.push(RequirementSite { span: name.span, position });
+            sites.push(RequirementSite {
+                span: name.span,
+                position,
+            });
         }
     }
     if refusals.is_empty() {

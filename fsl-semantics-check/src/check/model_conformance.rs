@@ -213,7 +213,12 @@ pub(crate) fn check(
                             append(
                                 selection,
                                 conformance::check_field_redefinition(
-                                    index, &field.key, parent, meter, exact.bounds(), exact.storage()
+                                    index,
+                                    &field.key,
+                                    parent,
+                                    meter,
+                                    exact.bounds(),
+                                    exact.storage(),
                                 ),
                                 &field.key,
                                 parent,
@@ -235,7 +240,14 @@ pub(crate) fn check(
                     for parent in &field.subsets {
                         append(
                             selection,
-                            conformance::check_subsetting(index, &field.key, parent, meter, exact.bounds(), exact.storage()),
+                            conformance::check_subsetting(
+                                index,
+                                &field.key,
+                                parent,
+                                meter,
+                                exact.bounds(),
+                                exact.storage(),
+                            ),
                             &field.key,
                             parent,
                             &mut failures,
@@ -250,7 +262,9 @@ pub(crate) fn check(
                                 index,
                                 &operation.key,
                                 parent,
-                                meter, exact.bounds(), exact.storage()
+                                meter,
+                                exact.bounds(),
+                                exact.storage(),
                             ),
                             &operation.key,
                             parent,
@@ -366,9 +380,15 @@ mod tests {
     #[trace("TC-196")]
     fn completed_stage_retains_each_axis_and_member_pair_after_checked_clauses() {
         let (selected, mut meter, models) = admitted(ModelNormalizationLimits::UNLIMITED);
-        let Err(StageDenial::Refused(failures)) =
-            check(&selected, &mut meter, &models, &[], &[], None, crate::check::test_exact::exact())
-        else {
+        let Err(StageDenial::Refused(failures)) = check(
+            &selected,
+            &mut meter,
+            &models,
+            &[],
+            &[],
+            None,
+            crate::check::test_exact::exact(),
+        ) else {
             panic!("both actual fields fail both static axes");
         };
         assert_eq!(
@@ -403,5 +423,4 @@ mod tests {
             .iter()
             .all(|failure| failure.writer.is_none() && failure.obligation.is_none()));
     }
-
 }

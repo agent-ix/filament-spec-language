@@ -547,7 +547,10 @@ impl ValueSink for Retained<'_, '_> {
                 names,
             } => {
                 let (bounds, storage) = self.kernel();
-                match names.reference(model, object_type, object, bounds, storage)? {
+                match names
+                    .reference(model, object_type, object, bounds, storage)
+                    .map_err(ModelKeyError::Stopped)?
+                {
                     Some(named) => return self.push_named(named),
                     None => Enc::Unencodable("an object whose reference does not resolve"),
                 }

@@ -2695,9 +2695,7 @@ fn predicate_and_enum_nodes_lower_to_their_fr_092_forms() {
             &crate::check::test_support::ZeroRewardEvaluator,
         )
         .expect("the package checks");
-    fn node_of(
-        graph: &crate::check::SourceCheckedGraph,
-    ) -> &crate::check::lowering::SemanticNode {
+    fn node_of(graph: &crate::check::SourceCheckedGraph) -> &crate::check::lowering::SemanticNode {
         let key = graph
             .function_identity("Positive")
             .expect("Positive is checked");

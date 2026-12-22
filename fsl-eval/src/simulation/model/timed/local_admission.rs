@@ -40,7 +40,7 @@ pub(super) fn component<'v>(
     policy.poll()?;
     typing
         .component(value, name, policy.bounds(), policy.storage())
-        .map_err(|stop| policy.fail(ModelKeyError::Stopped(stop)))
+        .map_err(|stop| policy.fail(ModelKeyError::from(stop)))
 }
 
 #[implements("FR-204-AC-45")]

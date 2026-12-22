@@ -632,15 +632,17 @@ fn conjunction_outcome(
                     walk.system
                         .check_replay_evaluation(&entry.evaluation.outcome)?;
                 }
-                if let FamilyOutcome::Evaluated(Outcome::Stopped(original)) =
-                    entry.evaluation.outcome
-                {
-                    if !matches!(
-                        original,
-                        Stop::Semantic(SemanticStop::Undefined(_) | SemanticStop::Refused(_))
-                    ) {
-                        return Err(contract_stop(walk, original));
+                match entry.evaluation.outcome {
+                    FamilyOutcome::Stopped(record) => return Err(contract_stop(walk, record)),
+                    FamilyOutcome::Evaluated(Outcome::Stopped(original))
+                        if !matches!(
+                            original,
+                            Stop::Semantic(SemanticStop::Undefined(_) | SemanticStop::Refused(_))
+                        ) =>
+                    {
+                        return Err(ExpansionFailure::from_stop(original));
                     }
+                    _ => {}
                 }
             }
             Err(stop(BROKEN))

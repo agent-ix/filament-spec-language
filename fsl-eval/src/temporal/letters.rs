@@ -377,6 +377,7 @@ pub(super) fn classify(ctx: &EvalContext<'_>, evaluation: filament_eval::Evaluat
         FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => {
             Classified::FamilyIncomplete(Box::new(crate::semantic_incomplete::snapshot(cause)))
         }
+        FamilyOutcome::Stopped(record) => Classified::Stopped(record),
         refused @ FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => rebuilt(refused),
         #[cfg(seam_probe_eval_downstream)]
         FamilyOutcome::__SeamProbe => unreachable!("never constructed outside the probe build"),

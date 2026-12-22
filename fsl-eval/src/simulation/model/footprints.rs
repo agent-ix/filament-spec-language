@@ -97,6 +97,12 @@ impl From<Stop> for FootprintError {
     }
 }
 
+impl From<StopRecord> for FootprintError {
+    fn from(stop: StopRecord) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
 /// A native static-footprint failure or the original diagnostic expansion stop.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum DiagnosticFootprintError {
@@ -1103,7 +1109,7 @@ impl<'a> ModelSystem<'a> {
         }: BodyReads,
         over: Option<&ObjectReference>,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<BTreeSet<Location>>, Stop> {
+    ) -> Result<Option<BTreeSet<Location>>, StopRecord> {
         self.add_literal_memberships(&literals, &mut symbolic);
         if over.is_none() && !symbolic.is_empty() {
             return Ok(None);

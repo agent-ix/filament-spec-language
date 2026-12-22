@@ -140,6 +140,12 @@ impl From<Stop> for AtomStop {
     }
 }
 
+impl From<fsl_foundation::stop_record::StopRecord> for AtomStop {
+    fn from(record: fsl_foundation::stop_record::StopRecord) -> Self {
+        Self::Stopped(record)
+    }
+}
+
 /// The invariant a refused `holds` atom breaks where the atom may not be
 /// refused, named by the kind of outcome so that the diagnostic keeps it.
 #[implements("FR-090-AC-27")]

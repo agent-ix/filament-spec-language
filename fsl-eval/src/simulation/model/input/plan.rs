@@ -8,7 +8,6 @@ use super::{
 use crate::context::EvalContext;
 use crate::simulation::model::ModelSystem;
 use filament_exact::{Bounds, StorageBudget};
-use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::implements;
 
 impl PackageModelInput<'_> {
@@ -65,14 +64,15 @@ impl PackageModelInput<'_> {
         synthesis: &fsl_package_read::BareSynthesis,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<Option<&CheckedTimeSourceRef>, StopRecord> {
+    ) -> Result<Option<&CheckedTimeSourceRef>, crate::simulation::ExpansionFailure> {
         let Some(grammar) = synthesis.grammar() else {
             return Ok(None);
         };
         for source in &self.time_sources {
             if self
                 .model
-                .direct_dense_model_context(source.model_node(), bounds, storage)?
+                .direct_dense_model_context(source.model_node(), bounds, storage)
+                .map_err(crate::simulation::ExpansionFailure::from_stop)?
                 .as_ref()
                 == Some(grammar)
             {

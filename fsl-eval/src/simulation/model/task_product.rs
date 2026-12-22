@@ -2022,15 +2022,15 @@ pub(super) fn source_clock_maxima(
     ctx: &EvalContext<'_>,
 ) -> Result<Vec<StorageBox<Rational>>, ModelKeyError> {
     let numbers = Numbers::of(ctx);
-    let zero = held_zero(ctx).map_err(ModelKeyError::Stopped)?;
+    let zero = held_zero(ctx).map_err(ModelKeyError::from)?;
     let mut maxima = vec![zero; source.model().clocks().len()];
     for constraint in source.compared_constraints_with_budget(ctx)? {
         if let Some(maximum) = maxima.get_mut(constraint.clock().index()) {
             let order = numbers.order(constraint.bound(), maximum);
-            if order.map_err(ModelKeyError::Stopped)? == Ordering::Greater {
+            if order.map_err(ModelKeyError::from)? == Ordering::Greater {
                 let bound = numbers.copy(constraint.bound());
-                *maximum = held(bound.map_err(ModelKeyError::Stopped)?, ctx)
-                    .map_err(ModelKeyError::Stopped)?;
+                *maximum =
+                    held(bound.map_err(ModelKeyError::from)?, ctx).map_err(ModelKeyError::from)?;
             }
         }
     }

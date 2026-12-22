@@ -152,12 +152,12 @@ impl StateModelAssembly for StateModel {
                         "dense-data-types-need-retained-owners",
                     ))
                 })?;
-            owner
-                .visit_normalization(
-                    NormalizationStage::NormalizeDeclaration,
-                    u64::try_from(dense_declaration_count(view)).unwrap_or(u64::MAX)
-                        .saturating_add(original_union_key_work(types)),
-                )?;
+            owner.visit_normalization(
+                NormalizationStage::NormalizeDeclaration,
+                u64::try_from(dense_declaration_count(view))
+                    .unwrap_or(u64::MAX)
+                    .saturating_add(original_union_key_work(types)),
+            )?;
             let environment = filament_semantic_value::declaration::TypeEnvironmentLimits {
                 ancestor_steps: owner.normalization_limits().ancestor_steps,
             };
@@ -217,12 +217,12 @@ impl StateModelAssembly for StateModel {
             if declarations == 0 {
                 continue;
             }
-            owner
-                .visit_normalization(
-                    NormalizationStage::NormalizeDeclaration,
-                    u64::try_from(declarations).unwrap_or(u64::MAX)
-                        .saturating_add(original_union_key_work(types)),
-                )?;
+            owner.visit_normalization(
+                NormalizationStage::NormalizeDeclaration,
+                u64::try_from(declarations)
+                    .unwrap_or(u64::MAX)
+                    .saturating_add(original_union_key_work(types)),
+            )?;
             let environment = filament_semantic_value::declaration::TypeEnvironmentLimits {
                 ancestor_steps: owner.normalization_limits().ancestor_steps,
             };
@@ -417,7 +417,8 @@ fn original_union_key_work(types: &TypeEnvironment) -> u64 {
         }
         work = work.saturating_add(1);
         for member in members {
-            work = work.saturating_add(1)
+            work = work
+                .saturating_add(1)
                 .saturating_add(u64::try_from(member.positions().len()).unwrap_or(u64::MAX));
         }
         work

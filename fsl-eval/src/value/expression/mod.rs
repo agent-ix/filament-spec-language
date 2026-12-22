@@ -330,7 +330,10 @@ impl fsl_semantics::model::reward::RewardEvaluator for S6aRewardEvaluator {
         arguments: Vec<Value>,
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
-    ) -> Result<Result<Value, fsl_semantics::model::reward::RewardEvaluationFailure>, Stop> {
+    ) -> Result<
+        Result<Value, fsl_semantics::model::reward::RewardEvaluationFailure>,
+        filament_exact::StopRecord,
+    > {
         use filament_eval::{FamilyOutcome, FamilyResult, StorageLimits};
         use filament_semantic_value::catalog::CatalogCode;
         use fsl_foundation::diagnostic::{kernel_refusal_record, refusal_record, Code};
@@ -412,7 +415,17 @@ impl fsl_semantics::model::reward::RewardEvaluator for S6aRewardEvaluator {
                         .map(|(key, value)| (*key, value.clone())),
                 ))
             }
-            FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => return Err(stop),
+            FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => {
+                if let Some(record) = ctx.stop_record(stop, None) {
+                    return Err(record);
+                }
+                return Ok(Err(failure(
+                    Code::RuntimeInvariant,
+                    CatalogCode::new("runtime_invariant", "established-invariant-broken"),
+                    std::iter::empty::<(&'static str, String)>(),
+                )));
+            }
+            FamilyOutcome::Stopped(record) => return Err(record),
             FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause)) => {
                 let record = cause.undefined_record();
                 Err(failure(

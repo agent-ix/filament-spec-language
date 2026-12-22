@@ -551,11 +551,11 @@ fn enumerate(
 
 /// Room for `extra` more entries of `values`, or the allocator's stop.
 fn reserve<T>(values: &mut Vec<T>, extra: usize) -> Result<(), SmtEncodingRefusal> {
-    values.try_reserve(extra).map_err(|_| {
-        SmtEncodingRefusal::Stopped(Stop::Physical(filament_exact::PhysicalStop::Allocation {
-            requested_bytes: extra.saturating_mul(size_of::<T>()),
-        }))
-    })
+    values
+        .try_reserve(extra)
+        .map_err(|_| SmtEncodingRefusal::Allocation {
+            requested: extra.saturating_mul(size_of::<T>()),
+        })
 }
 
 /// A model construction stop met while reading the subject: a kernel stop

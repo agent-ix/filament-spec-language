@@ -175,8 +175,18 @@ where
         } else {
             (Integer::zero(), ops.sub(&current, &one)?)
         };
-        include(ops, &mut result_lower, run_result_lower, OrderingOperator::Less)?;
-        include(ops, &mut result_upper, run_result_upper, OrderingOperator::Greater)?;
+        include(
+            ops,
+            &mut result_lower,
+            run_result_lower,
+            OrderingOperator::Less,
+        )?;
+        include(
+            ops,
+            &mut result_upper,
+            run_result_upper,
+            OrderingOperator::Greater,
+        )?;
 
         if result_lower.as_ref().is_some_and(Integer::is_zero)
             && result_upper.as_ref() == Some(&full_upper)

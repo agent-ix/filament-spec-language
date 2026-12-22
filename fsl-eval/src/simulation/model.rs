@@ -3634,7 +3634,7 @@ impl<'a> ModelSystem<'a> {
     pub fn packed_layout(
         &self,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<std::sync::Arc<PackedLayout>>, Stop> {
+    ) -> Result<Option<std::sync::Arc<PackedLayout>>, fsl_foundation::stop_record::StopRecord> {
         if let Some(layout) = self.packed_layout.get() {
             return Ok(layout.clone());
         }
@@ -6210,7 +6210,7 @@ impl<'a> ModelSystem<'a> {
         field: &DeclarationKey,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<Option<Vec<ObjectReference>>, Stop> {
+    ) -> Result<Option<Vec<ObjectReference>>, fsl_foundation::stop_record::StopRecord> {
         let mut objects = Vec::new();
         for (type_key, fields) in &self.fields {
             if !fields.iter().any(|declared| &declared.key == field) {
@@ -6679,6 +6679,10 @@ impl TransitionSystem for ModelSystem<'_> {
         Some(
             ModelSystem::footprint(self, transition, ctx).map_err(|error| match error {
                 FootprintError::Stopped(stop) => ExpansionFailure::Stopped(stop),
+                FootprintError::Allocation { requested_bytes } => {
+                    ExpansionFailure::Allocation { requested_bytes }
+                }
+                FootprintError::Fault(code) => ExpansionFailure::Fault(code),
                 FootprintError::Refused(_)
                 | FootprintError::UnknownTransition
                 | FootprintError::UnknownConstraint => ExpansionFailure::Fault(BROKEN),

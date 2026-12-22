@@ -61,6 +61,7 @@ pub(super) fn evaluation(
             }
             Outcome::Stopped(stop) => DiagnosticStop::from(stop),
         },
+        FamilyOutcome::Stopped(record) => DiagnosticStop::Stopped(record),
         FamilyOutcome::FamilyEvaluated(family) => match family {
             FamilyResult::Refused(cause) => {
                 return DiagnosticEvaluation::FamilyRefused {

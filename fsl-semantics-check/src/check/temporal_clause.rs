@@ -70,7 +70,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::check::fault::temporal_clause as fault;
 use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
-use filament_exact::{Bounds, Integer, Needed, NodeKey, Rational, Stop, StorageBudget, StorageLease, ValueType};
+use filament_exact::{
+    Bounds, Integer, Needed, NodeKey, Rational, Stop, StorageBudget, StorageLease, ValueType,
+};
 use filament_semantic_value::bound::{
     DomainKey, TemporalInterval, TemporalUpper, TimedInterval, TimedIntervalError,
 };
@@ -2429,12 +2431,13 @@ impl BoundedProperty<'_> {
 
     fn reserve(&mut self, bytes: u128, row: Option<usize>) -> Result<(), PackagePropertyRefusal> {
         let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
-        let lease = self.storage.reserve(bytes).map_err(|stop| {
-            PackagePropertyRefusal::Storage {
-                stop,
-                locus: Self::locus(row),
-            }
-        })?;
+        let lease =
+            self.storage
+                .reserve(bytes)
+                .map_err(|stop| PackagePropertyRefusal::Storage {
+                    stop,
+                    locus: Self::locus(row),
+                })?;
         match &mut self.held {
             Some(held) => held
                 .merge(lease)
@@ -2443,17 +2446,18 @@ impl BoundedProperty<'_> {
         }
         Ok(())
     }
-
 }
 
 impl PropertyProvision for BoundedProperty<'_> {
     type Error = PackagePropertyRefusal;
 
     fn work(&mut self, row: Option<usize>) -> Result<(), Self::Error> {
-        self.bounds.poll().map_err(|stop| PackagePropertyRefusal::Stopped {
-            stop,
-            locus: Self::locus(row),
-        })
+        self.bounds
+            .poll()
+            .map_err(|stop| PackagePropertyRefusal::Stopped {
+                stop,
+                locus: Self::locus(row),
+            })
     }
     fn room<T>(
         &mut self,
@@ -2574,7 +2578,11 @@ mod package_property_budget_tests {
             package_name: "property-test".into(),
             over: (
                 "subject".into(),
-                ValueType::Reference(crate::check::test_exact::effective_id(None, "property-test", "Subject")),
+                ValueType::Reference(crate::check::test_exact::effective_id(
+                    None,
+                    "property-test",
+                    "Subject",
+                )),
             ),
             clock: "model-steps".into(),
             activation: Activation::Origin,
@@ -2650,7 +2658,9 @@ mod package_property_budget_tests {
             Some(PropertyForm::Safety)
         );
         assert_eq!(
-            package::package_formula(&nested().formula, crate::check::test_exact::exact()).unwrap().0,
+            package::package_formula(&nested().formula, crate::check::test_exact::exact())
+                .unwrap()
+                .0,
             source
         );
 
@@ -2721,11 +2731,9 @@ mod package_property_budget_tests {
             ),
         ];
         for (form, expected) in cases {
-            assert_eq!(
-                property(&form).unwrap(),
-                Some(expected)
-            );
-            let (checked, _) = package::package_formula(&form.formula, crate::check::test_exact::exact()).unwrap();
+            assert_eq!(property(&form).unwrap(), Some(expected));
+            let (checked, _) =
+                package::package_formula(&form.formula, crate::check::test_exact::exact()).unwrap();
             assert_eq!(property_form(form.profile, true, &checked), Some(expected));
         }
     }
@@ -2740,15 +2748,12 @@ mod package_property_budget_tests {
         ] {
             let mut form = nested();
             form.profile = profile;
-            assert_eq!(
-                property(&form).unwrap(),
-                None
-            );
-            let (checked, _) = package::package_formula(&form.formula, crate::check::test_exact::exact()).unwrap();
+            assert_eq!(property(&form).unwrap(), None);
+            let (checked, _) =
+                package::package_formula(&form.formula, crate::check::test_exact::exact()).unwrap();
             assert_eq!(property_form(profile, true, &checked), None);
             if profile == TemporalProfile::Timed {
-                let types =
-                    crate::check::test_exact::type_environment([], []);
+                let types = crate::check::test_exact::type_environment([], []);
                 assert_eq!(
                     package_clause(
                         form,
@@ -2768,10 +2773,7 @@ mod package_property_budget_tests {
         non_model
             .captures
             .push(("captured".into(), ValueType::Integer));
-        assert_eq!(
-            property(&non_model).unwrap(),
-            None
-        );
+        assert_eq!(property(&non_model).unwrap(), None);
     }
 
     /// Trace: FR-940-AC-1
@@ -2819,10 +2821,8 @@ mod package_property_budget_tests {
             TemporalProfile::TimestampedEventFiniteWindow,
         ] {
             form.profile = profile;
-            assert!(
-                matches!(property(&form),
-                Err(PackagePropertyRefusal::Form(PackageClauseRefusal::Profile(actual))) if actual == profile)
-            );
+            assert!(matches!(property(&form),
+                Err(PackagePropertyRefusal::Form(PackageClauseRefusal::Profile(actual))) if actual == profile));
             assert_eq!(
                 package_run_clause(
                     fresh(form.profile),
@@ -2841,19 +2841,16 @@ mod package_property_budget_tests {
         ));
         assert_eq!(
             package_run_clause(
-                    fresh(form.profile),
-                    &types,
-                    10_000,
-                    crate::check::test_exact::bounds(),
-                    crate::check::test_exact::storage(),
-                ),
+                fresh(form.profile),
+                &types,
+                10_000,
+                crate::check::test_exact::bounds(),
+                crate::check::test_exact::storage(),
+            ),
             Err(PackageClauseRefusal::Arena)
         );
         form.formula = nested().formula;
-        assert_eq!(
-            property(&form).unwrap(),
-            Some(PropertyForm::Safety)
-        );
+        assert_eq!(property(&form).unwrap(), Some(PropertyForm::Safety));
     }
 
     /// Trace: FR-940-AC-1
@@ -2899,25 +2896,23 @@ mod package_property_budget_tests {
         );
         // A second large interval reserves its own copies again: the
         // difference grows with each copy.
-        let small_two = least_storage_limit(
-            &form(vec![
-                eventually(Some(timed(&Integer::one())), 1),
-                eventually(Some(timed(&Integer::one())), 2),
-                holds(),
-            ]),
-        );
-        let big_two = least_storage_limit(
-            &form(vec![
-                eventually(Some(timed(&large)), 1),
-                eventually(Some(timed(&large)), 2),
-                holds(),
-            ]),
-        );
+        let small_two = least_storage_limit(&form(vec![
+            eventually(Some(timed(&Integer::one())), 1),
+            eventually(Some(timed(&Integer::one())), 2),
+            holds(),
+        ]));
+        let big_two = least_storage_limit(&form(vec![
+            eventually(Some(timed(&large)), 1),
+            eventually(Some(timed(&large)), 2),
+            holds(),
+        ]));
         assert!(
             big_two - small_two >= 2 * copies && big_two - small_two > big - small,
             "two large intervals: {big_two} - {small_two} >= 2 * {copies} and > {big} - {small}"
         );
-        let (checked, operators) = package::package_formula(&large_form.formula, crate::check::test_exact::exact()).unwrap();
+        let (checked, operators) =
+            package::package_formula(&large_form.formula, crate::check::test_exact::exact())
+                .unwrap();
         assert_eq!(
             operators[0].interval,
             match &checked.nodes()[0] {

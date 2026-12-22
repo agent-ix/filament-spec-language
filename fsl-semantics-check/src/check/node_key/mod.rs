@@ -14,8 +14,7 @@ use ix_trace_rs::implements;
 use filament_semantic_value::semantic_node::IdentityRefusal;
 
 use filament_exact::{
-    Decimal, Identifier, Integer, Rational, RoundingMode, StorageBox, TextProfile, Timestamp,
-    Uuid,
+    Decimal, Identifier, Integer, Rational, RoundingMode, StorageBox, TextProfile, Timestamp, Uuid,
 };
 use filament_semantic_value::absence::AbsenceMode;
 

@@ -104,7 +104,8 @@ pub(crate) fn resolve_with_import<'a, V>(
     };
     typer.check_domain_qualifier(name, location)?;
     let scope = typer.scope();
-    let declared = unions(typer, qualifier, member).map_err(|stop| typer.stopped(location, &stop))?;
+    let declared =
+        unions(typer, qualifier, member).map_err(|stop| typer.stopped(location, &stop))?;
     let enums: Vec<NodeKey> = if typer.is_domain_clause() {
         Vec::new()
     } else {

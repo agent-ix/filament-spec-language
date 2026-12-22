@@ -804,7 +804,7 @@ pub(in crate::simulation::model) trait ReferenceProvision<Input> {
 }
 
 impl ReferenceProvision<EffectiveId> for Legacy<'_> {
-    type Error = Stop;
+    type Error = filament_exact::StopRecord;
     type Query<'query> = (filament_exact::UniverseId, String);
     #[implements("FR-125-AC-9")]
     fn query<'query>(

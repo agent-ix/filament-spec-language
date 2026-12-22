@@ -24,11 +24,11 @@ use fsl_forms::{ActivationForm, ClauseKind, TemporalNodeForm};
 use super::CheckedTemporalClause;
 use crate::check::check::{bind_parameters, Scope, StateContext, Typer};
 use crate::check::exact_ops::Exact;
-use crate::check::stage_exec::stop_refusal;
 use crate::check::facts::Definedness;
 use crate::check::lowering::{temporal_location, AggregatePart, TemporalSite};
 use crate::check::observations_of;
 use crate::check::refusal::{CheckCause, SemanticCheckRefusal};
+use crate::check::stage_exec::stop_refusal;
 use crate::check::state_clause::ClauseDeclarations;
 use crate::family::CheckContext;
 use filament_checked::model::observation::Observation;
@@ -173,15 +173,19 @@ fn check_conditions_into(
     cx: &mut CheckContext<'_, Scope>,
     refused: &mut Vec<SemanticCheckRefusal>,
 ) -> Result<(TypedConditions, u64), SemanticCheckRefusal> {
-    if let Some(query) = input.scope.authoring.as_ref().filter(|query|
-        input.unit.is_none_or(|owner| owner == query.source().reference())
-    ) {
+    if let Some(query) = input.scope.authoring.as_ref().filter(|query| {
+        input
+            .unit
+            .is_none_or(|owner| owner == query.source().reference())
+    }) {
         let mut slot = 0;
         let mut definition = |parameter: &fsl_forms::ParameterForm, site| {
             if query.admit_source_work() {
                 let at = temporal_location(clause, site);
                 query.definition_with(parameter.name.span, || {
-                    crate::check::authoring::Target::Binder(crate::check::authoring::binding_site(&at, slot))
+                    crate::check::authoring::Target::Binder(crate::check::authoring::binding_site(
+                        &at, slot,
+                    ))
                 });
             }
             slot += 1;
@@ -238,7 +242,9 @@ fn check_conditions_into(
     if let Some((trigger_name, trigger_type)) = trigger {
         visible.push(copy_binder(trigger_name, trigger_type, &trigger_at, cx)?);
     }
-    for (index, ((name, declared), written)) in checked.captures().iter().zip(&form.captures).enumerate() {
+    for (index, ((name, declared), written)) in
+        checked.captures().iter().zip(&form.captures).enumerate()
+    {
         let location = temporal_location(clause, TemporalSite::CaptureValue(index));
         let typed = type_condition(
             Goal::Declared(declared),
@@ -282,25 +288,24 @@ fn check_conditions_into(
             TemporalNodeForm::AggregateAtom(atom) => {
                 let at =
                     |part| temporal_location(clause, TemporalSite::Aggregate(id.index(), part));
-                let mut typed =
-                    |goal,
-                     expression,
-                     part,
-                     refused: &mut Vec<SemanticCheckRefusal>,
-                     cx: &mut CheckContext<'_, Scope>| {
-                        type_condition(
-                            goal,
-                            expression,
-                            &bound,
-                            &at(part),
-                            input,
-                            step_targets,
-                            &named,
-                            &mut nodes,
-                            cx,
-                            refused,
-                        )
-                    };
+                let mut typed = |goal,
+                                 expression,
+                                 part,
+                                 refused: &mut Vec<SemanticCheckRefusal>,
+                                 cx: &mut CheckContext<'_, Scope>| {
+                    type_condition(
+                        goal,
+                        expression,
+                        &bound,
+                        &at(part),
+                        input,
+                        step_targets,
+                        &named,
+                        &mut nodes,
+                        cx,
+                        refused,
+                    )
+                };
                 let value = atom
                     .term
                     .value
@@ -322,20 +327,20 @@ fn check_conditions_into(
                             filament_exact::IllTypedCause::TypeMismatch,
                         )),
                     });
-                let carried_unit = value.as_ref().and_then(|value| {
-                    match value.body.root().value_type() {
-                        ValueType::CarriedQuantity(carried) => {
-                            Some(ValueType::Quantity(carried.unit().clone()))
-                        }
-                        _ => None,
-                    }
-                });
+                let carried_unit =
+                    value
+                        .as_ref()
+                        .and_then(|value| match value.body.root().value_type() {
+                            ValueType::CarriedQuantity(carried) => {
+                                Some(ValueType::Quantity(carried.unit().clone()))
+                            }
+                            _ => None,
+                        });
                 let aggregate_value_type: Option<&ValueType> = carried_unit
                     .as_ref()
                     .or_else(|| value.as_ref().map(|value| value.body.root().value_type()));
                 if let Some(refusal) = value_refusal {
-                    if aggregate_value_type.is_none_or(|value_type| family(value_type).is_none())
-                    {
+                    if aggregate_value_type.is_none_or(|value_type| family(value_type).is_none()) {
                         return Err(refusal);
                     }
                     refused.push(refusal);
@@ -585,9 +590,8 @@ fn exact_fraction(
     let value =
         crate::check::probabilistic::quantity_magnitude(&written, ceiling, location, exact)?;
     let stopped = |stop: filament_exact::Stop| stop_refusal(location, &stop);
-    let point = |value: &filament_exact::Integer| {
-        exact.interval(exact.copy(value)?, exact.copy(value)?)
-    };
+    let point =
+        |value: &filament_exact::Integer| exact.interval(exact.copy(value)?, exact.copy(value)?);
     let numerators = point(value.numerator()).map_err(stopped)?;
     let denominators = point(value.denominator()).map_err(stopped)?;
     let domain = filament_exact::RationalDomain::construct(

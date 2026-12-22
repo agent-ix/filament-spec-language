@@ -401,7 +401,7 @@ impl TimedSystem<'_, '_> {
     ) -> Result<Vec<TimedReading>, ExpansionFailure> {
         let mut readings = Vec::with_capacity(predicates.len());
         for (predicate, over, arguments) in predicates {
-            ctx.bounds().poll().map_err(super::super::walk::stopped)?;
+            ctx.bounds().poll().map_err(ExpansionFailure::from)?;
             let Some(parts) = predicate.clock_parts() else {
                 let reading = self
                     .system

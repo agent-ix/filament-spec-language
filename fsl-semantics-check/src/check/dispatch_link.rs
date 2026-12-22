@@ -40,9 +40,7 @@ use super::checked_dispatch::{
 use super::lowering::ModelClause;
 use super::refusal::{DispatchLinkCause, DispatchSubtypeFailure};
 use super::{CheckCause, PackageDeclarations, SemanticCheckRefusal};
-use crate::model::accounting::{
-    ModelNormalizationLimits, NormalizationSteps,
-};
+use crate::model::accounting::{ModelNormalizationLimits, NormalizationSteps};
 use crate::model::dispatch::{DispatchLinkOutcome, GeneralizationClosure, LinkCheckOutcome};
 use crate::model::domain_package::DomainPackageRecord;
 use crate::model::intake::member_identity_name;
@@ -416,9 +414,8 @@ impl PackageDeclarations {
             {
                 continue;
             }
-            let copied = state.observe_native(|_, exact| {
-                rows[0].checked_copy(exact.bounds(), exact.storage())
-            });
+            let copied = state
+                .observe_native(|_, exact| rows[0].checked_copy(exact.bounds(), exact.storage()));
             let Ok(mut row) = copied else {
                 return false;
             };
@@ -653,9 +650,7 @@ impl PackageDeclarations {
             clauses.member.insert(key.clone(), name.to_owned());
             let mut signature: Vec<(String, ValueType)> =
                 vec![("self".to_owned(), ValueType::Reference(owner))];
-            signature.extend(
-                copy_parameters(declaration.parameters(), exact)?,
-            );
+            signature.extend(copy_parameters(declaration.parameters(), exact)?);
             clauses
                 .required_arity
                 .insert(key.clone(), declaration.required_arity());
@@ -857,11 +852,7 @@ impl PackageDeclarations {
                     self.dispatch_operations.push(DispatchOperation {
                         receiver_type,
                         member: call.member.clone(),
-                        parameters: call
-                            .parameters
-                            .iter()
-                            .map(copy)
-                            .collect::<Result<_, _>>()?,
+                        parameters: call.parameters.iter().map(copy).collect::<Result<_, _>>()?,
                         required_arity: call.required_arity,
                         result: copy(&call.result)?,
                         selected_operation_owner: selected_operation_owner.clone(),
@@ -1092,7 +1083,8 @@ impl CallSite {
         ) else {
             return Ok(None);
         };
-        let copy = |value_type: &ValueType| value_type.checked_copy(exact.bounds(), exact.storage());
+        let copy =
+            |value_type: &ValueType| value_type.checked_copy(exact.bounds(), exact.storage());
         Ok(Some(Self {
             owner: owner.clone(),
             member: member.clone(),
@@ -1111,7 +1103,10 @@ impl CallSite {
     }
 
     /// The declaring type of `root`, the receiver its signature names first.
-    fn owner_of<'c>(root: &DeclarationKey, clauses: &'c OperationClauses) -> Option<&'c EffectiveId> {
+    fn owner_of<'c>(
+        root: &DeclarationKey,
+        clauses: &'c OperationClauses,
+    ) -> Option<&'c EffectiveId> {
         let (_, ValueType::Reference(owner)) = clauses.parameters.get(root)?.first()? else {
             return None;
         };
@@ -1179,7 +1174,8 @@ fn link_causes(
                     operation,
                     code: Code::StageLimitExceeded,
                     catalog: filament_semantic_value::catalog::CatalogCode::new(
-                        Code::StageLimitExceeded.as_str(), "search-limit",
+                        Code::StageLimitExceeded.as_str(),
+                        "search-limit",
                     ),
                     stop: Some(stop.clone()),
                     subtype: None,

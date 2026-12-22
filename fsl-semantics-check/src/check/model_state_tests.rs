@@ -3,6 +3,7 @@
 
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod retained_owner_tests {
+    use crate::check::test_exact::{bounds, effective_id, storage};
     use crate::model::accounting::ModelNormalizationLimits;
     use crate::model::intake::NormalizedModel;
     use crate::model::observation::admit_current_snapshot_with_provenance;
@@ -10,7 +11,6 @@ mod retained_owner_tests {
     use filament_checked::key::DeclarationKey;
     use filament_checked::model::domain_package::DomainPackageRef;
     use filament_exact::CancelCause;
-    use crate::check::test_exact::{bounds, effective_id, storage};
     use filament_semantic_value::declaration::TypeEnvironment;
     use fsl_semantics_model::model::state::*;
     use ix_trace_rs::trace;
@@ -41,10 +41,14 @@ mod retained_owner_tests {
             fsl_foundation::IntakeLimits::default(),
         )
         .unwrap();
-        let package =
-            crate::model::intake::read_domain_package(model_selection, &document, bounds(), storage())
-            .unwrap()
-            .unwrap();
+        let package = crate::model::intake::read_domain_package(
+            model_selection,
+            &document,
+            bounds(),
+            storage(),
+        )
+        .unwrap()
+        .unwrap();
         let crate::model::normalize::NormalizeOutcome::Completed(view) =
             crate::model::normalize::normalize(
                 &package,
@@ -55,8 +59,8 @@ mod retained_owner_tests {
         else {
             panic!("fixture view normalizes for its checked type environment")
         };
-        let types =
-            crate::check::model_type_environment("M", &view, bounds(), storage()).expect("fixture types assemble");
+        let types = crate::check::model_type_environment("M", &view, bounds(), storage())
+            .expect("fixture types assemble");
         let selected = DocumentRef {
             authority: "test".into(),
             identity: "current".into(),
@@ -141,16 +145,18 @@ mod retained_owner_tests {
             fsl_foundation::IntakeLimits::default(),
         )
         .unwrap();
-        let package = crate::model::intake::read_domain_package(reference, &document, bounds(), storage())
-            .unwrap()
-            .unwrap();
+        let package =
+            crate::model::intake::read_domain_package(reference, &document, bounds(), storage())
+                .unwrap()
+                .unwrap();
         let limits = ModelNormalizationLimits::default().with_ancestor_steps(7);
         let crate::model::normalize::NormalizeOutcome::Completed(checked_view) =
             crate::model::normalize::normalize(&package, limits, bounds(), storage())
         else {
             panic!("genuine fixture's compile-time view normalizes")
         };
-        let types = crate::check::model_type_environment("M", &checked_view, bounds(), storage()).unwrap();
+        let types =
+            crate::check::model_type_environment("M", &checked_view, bounds(), storage()).unwrap();
         let selected = [selection("example/config-version")];
         let first = StateModel::new_retaining(
             &selected,
@@ -159,12 +165,14 @@ mod retained_owner_tests {
             limits,
             bounds(),
             storage(),
-        ).unwrap();
+        )
+        .unwrap();
         let owners = first.shared_normalized_models().unwrap();
         let original = &owners[0];
         let rows = original.exact_declaration_rows().as_ptr();
         let payload = original.view().domain_package().records.as_ptr();
-        let second = StateModel::from_prepared_models(&selected, copy_types(&types), owners).unwrap();
+        let second =
+            StateModel::from_prepared_models(&selected, copy_types(&types), owners).unwrap();
         assert!(Arc::ptr_eq(
             owners,
             second.shared_normalized_models().unwrap()
@@ -203,10 +211,13 @@ mod retained_owner_tests {
             owner("test/first", ModelNormalizationLimits::default()),
             owner("test/second", ModelNormalizationLimits::default()),
         ];
-        let types = crate::check::model_type_environment("M", models[1].view(), bounds(), storage()).unwrap();
+        let types =
+            crate::check::model_type_environment("M", models[1].view(), bounds(), storage())
+                .unwrap();
         let owners = Arc::new(models);
         let selected = [selection("test/second")];
-        let scoped = StateModel::from_prepared_models(&selected, copy_types(&types), &owners).unwrap();
+        let scoped =
+            StateModel::from_prepared_models(&selected, copy_types(&types), &owners).unwrap();
         assert_eq!(scoped.views.len(), 1);
         assert!(Arc::ptr_eq(
             &owners,
@@ -239,7 +250,10 @@ mod retained_owner_tests {
         let records = models[1].view().domain_package().records.as_ptr();
         let exact_rows = models[1].exact_declaration_rows().as_ptr();
         let owners = Arc::new(models);
-        let types = Arc::new(crate::check::model_type_environment("M", owners[0].view(), bounds(), storage()).unwrap());
+        let types = Arc::new(
+            crate::check::model_type_environment("M", owners[0].view(), bounds(), storage())
+                .unwrap(),
+        );
         let selected = [selection("test/second"), selection("test/first")];
         let first = StateModel::from_normalized_models_shared_types(
             &selected,
@@ -294,15 +308,15 @@ mod retained_owner_tests {
     #[test]
     fn retained_owner_structural_policy_refuses_mixed_original_bounds_exactly() {
         let owners = Arc::new(vec![
-                owner(
-                    "test/first",
-                    ModelNormalizationLimits::default().with_ancestor_steps(4),
-                ),
-                owner(
-                    "test/second",
-                    ModelNormalizationLimits::default().with_ancestor_steps(2),
-                ),
-            ]);
+            owner(
+                "test/first",
+                ModelNormalizationLimits::default().with_ancestor_steps(4),
+            ),
+            owner(
+                "test/second",
+                ModelNormalizationLimits::default().with_ancestor_steps(2),
+            ),
+        ]);
         let result = StateModel::from_normalized_models(
             &[selection("test/second"), selection("test/first")],
             TypeEnvironment::default(),
@@ -330,7 +344,10 @@ mod retained_owner_tests {
     #[trace("FR-940-AC-10")]
     #[test]
     fn retained_owner_selection_refuses_missing_repeated_and_ambiguous_owners() {
-        let owners = Arc::new(vec![owner("test/model", ModelNormalizationLimits::default())]);
+        let owners = Arc::new(vec![owner(
+            "test/model",
+            ModelNormalizationLimits::default(),
+        )]);
         for selected in [
             vec![selection("test/missing")],
             vec![selection("test/model"), selection("test/model")],
@@ -347,9 +364,9 @@ mod retained_owner_tests {
             ));
         }
         let ambiguous = Arc::new(vec![
-                owner("test/model", ModelNormalizationLimits::default()),
-                owner("test/model", ModelNormalizationLimits::default()),
-            ]);
+            owner("test/model", ModelNormalizationLimits::default()),
+            owner("test/model", ModelNormalizationLimits::default()),
+        ]);
         assert!(matches!(
             StateModel::from_normalized_models(
                 &[selection("test/model")],
@@ -369,10 +386,7 @@ mod retained_owner_tests {
             "test/model",
             ModelNormalizationLimits::default(),
         )]);
-        let starved = filament_exact::StorageBudget::new(
-            filament_exact::StorageClass::Builder,
-            0,
-        );
+        let starved = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 0);
         let result = StateModel::from_normalized_models(
             &[selection("test/missing")],
             TypeEnvironment::default(),
@@ -382,14 +396,14 @@ mod retained_owner_tests {
         );
         assert!(matches!(
             result,
-            Err(RetainedModelFailure::Stopped(filament_exact::Stop::Physical(
-                filament_exact::PhysicalStop::WorkspaceLimit { .. }
-            )))
+            Err(RetainedModelFailure::Stopped(
+                filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit { .. })
+            ))
         ));
         let cancelled = filament_exact::Cancel::new();
         cancelled.cancel(CancelCause::Requested);
-        let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new()
-            .with_cancel(cancelled);
+        let fixture =
+            fsl_replay_base::test_support::prelude::FixtureContext::new().with_cancel(cancelled);
         let result = StateModel::from_normalized_models(
             &[selection("test/missing")],
             TypeEnvironment::default(),
@@ -406,5 +420,4 @@ mod retained_owner_tests {
             ))
         ));
     }
-
 }

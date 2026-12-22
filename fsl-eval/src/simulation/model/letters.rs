@@ -127,10 +127,16 @@ impl From<Stop> for LettersRefusal {
     }
 }
 
+impl From<fsl_foundation::stop_record::StopRecord> for LettersRefusal {
+    fn from(record: fsl_foundation::stop_record::StopRecord) -> Self {
+        Self::Stopped(record)
+    }
+}
+
 impl From<fsl_package_read::BareUseProjectionRefusal> for LettersRefusal {
     fn from(failure: fsl_package_read::BareUseProjectionRefusal) -> Self {
         match failure.stop() {
-            Some(stop) => Self::Stopped(stop.clone()),
+            Some(stop) => Self::from(stop.clone()),
             None => Self::PackagePlanProjection(failure),
         }
     }
@@ -973,7 +979,7 @@ impl ClauseLetters<'_, '_> {
                         instance.population.node.clone(),
                         ctx,
                     )
-                    .map_err(AtomStop::Fault)?,
+                    .map_err(AtomStop::from)?,
             }
         };
         reading(evaluation.outcome, evaluation.location.as_ref())
@@ -1545,6 +1551,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
                             bound,
                             ctx,
                         )
+                        .map_err(filament_eval::CallFailure::Fault)
                 }
             }
             None => {
@@ -1570,6 +1577,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
                             instance.population.node.clone(),
                             ctx,
                         )
+                        .map_err(filament_eval::CallFailure::Fault)
                 }
             }
         }

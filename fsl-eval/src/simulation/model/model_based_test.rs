@@ -1333,6 +1333,12 @@ pub enum ModelBasedTestError {
     NotSimulated(#[from] crate::simulation::NotSimulated),
 }
 
+impl From<StopRecord> for ModelBasedTestError {
+    fn from(record: StopRecord) -> Self {
+        Self::Expansion(ExpansionFailure::Stopped(record))
+    }
+}
+
 impl From<ExpansionFailure> for ModelBasedTestError {
     fn from(stop: ExpansionFailure) -> Self {
         Self::Expansion(stop)

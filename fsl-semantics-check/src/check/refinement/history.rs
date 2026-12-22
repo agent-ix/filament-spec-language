@@ -28,8 +28,8 @@ use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
 use super::{copy_parameters, Checker, RefinementCause, RowContext, RowDraft};
-use crate::check::exact_ops::{completed, Exact};
 use crate::check::check::ScopedHistory;
+use crate::check::exact_ops::{completed, Exact};
 use crate::check::refusal::CheckCause;
 use crate::check::state_clause::ClauseDeclarations;
 use crate::check::type_form::resolve_type_form;
@@ -339,8 +339,12 @@ impl<'c, 'a> Checker<'c, 'a> {
                         .map_err(literal_stop)
                 }
                 (HistoryLiteralForm::Text(text), ValueType::Text(text_type)) => {
-                    let payload =
-                        TextPayload::construct(text.text(), Some(text.spelling()), bounds, storage)?;
+                    let payload = TextPayload::construct(
+                        text.text(),
+                        Some(text.spelling()),
+                        bounds,
+                        storage,
+                    )?;
                     completed(admit_text(&payload, text_type, bounds, storage))
                         .map(Value::Text)
                         .map_err(literal_stop)
@@ -773,14 +777,16 @@ mod stack_safe_history_tests {
                 .interval(Integer::from(low), Integer::from(high))
                 .expect("ordered")
         };
-        let declaration = node_key_of("p", vec![PathSegment::Text("Colour".to_owned())], 0)
-            .expect("a node key");
+        let declaration =
+            node_key_of("p", vec![PathSegment::Text("Colour".to_owned())], 0).expect("a node key");
         let shape = EnumShape::construct(
             false,
-            ["Red", "Green"].map(|case| {
-                VariantId::construct(declaration.clone(), case.to_owned(), bounds(), storage())
-                    .expect("a case")
-            }).into(),
+            ["Red", "Green"]
+                .map(|case| {
+                    VariantId::construct(declaration.clone(), case.to_owned(), bounds(), storage())
+                        .expect("a case")
+                })
+                .into(),
             bounds(),
             storage(),
         )
@@ -880,7 +886,7 @@ mod stack_safe_history_tests {
                 None,
                 crate::check::test_exact::exact(),
             )
-                .expect("the literal is a value of the deep option");
+            .expect("the literal is a value of the deep option");
             let mut nodes = 0;
             let mut cursor = &value;
             loop {

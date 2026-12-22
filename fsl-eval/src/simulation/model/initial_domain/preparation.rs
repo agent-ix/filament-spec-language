@@ -3,7 +3,6 @@
 
 use super::super::clock_domain::construction_stop;
 use super::super::domain::values::Values;
-use super::super::walk;
 use super::{assignment, required, Field, ModelSimState, ModelSystem};
 use crate::context::EvalContext;
 use crate::simulation::expansion::ExpansionFailure;
@@ -51,9 +50,9 @@ pub(super) fn prepared(
                     let payload = field
                         .value_type
                         .checked_copy(ctx.bounds(), ctx.builder())
-                        .map_err(walk::stopped)?;
+                        .map_err(ExpansionFailure::from_stop)?;
                     optional = ValueType::option(payload, ctx.bounds(), ctx.builder())
-                        .map_err(walk::stopped)?;
+                        .map_err(ExpansionFailure::from_stop)?;
                     &optional
                 } else {
                     &*field.value_type

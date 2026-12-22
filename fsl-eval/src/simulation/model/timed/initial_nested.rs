@@ -25,7 +25,7 @@ pub(in crate::simulation::model) fn funded<T>(
             requested,
         })) => ExpansionFailure::allocation(requested),
         ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop)) => {
-            ExpansionFailure::from_stop(stop)
+            ExpansionFailure::Stopped(stop)
         }
         ModelKeyExpansionError::Key(_) => stop(BROKEN),
     })
@@ -156,7 +156,7 @@ fn materialize(
     let numbers = Numbers::of(ctx);
     let clocks =
         ClockValuation::from_fn(dimension, ctx.bounds(), ctx.builder(), |_| numbers.zero())
-            .map_err(super::super::walk::stopped)?;
+            .map_err(ExpansionFailure::from)?;
     Ok(TimedState::new(next, clocks))
 }
 
@@ -364,7 +364,11 @@ impl TimedSystem<'_, '_> {
                 if u64::try_from(result.len()).unwrap_or(u64::MAX)
                     >= self.system.limits.max_candidates
                 {
-                    return Err(Some(exhausted(ExpansionLimit::MaxCandidates)));
+                    return Err(Some(exhausted(
+                        ExpansionLimit::MaxCandidates,
+                        self.system.limits.max_candidates,
+                        self.system.limits.max_candidates.saturating_add(1),
+                    )));
                 }
                 if let Err(error) = reserve(Some(policy), &mut result, 1) {
                     return Err(Some(error));

@@ -4971,7 +4971,10 @@ mod tests {
             name: name.clone(),
             actual: Box::new(
                 actual
-                    .checked_copy(crate::check::test_exact::bounds(), crate::check::test_exact::storage())
+                    .checked_copy(
+                        crate::check::test_exact::bounds(),
+                        crate::check::test_exact::storage(),
+                    )
                     .expect("within the fixture limits"),
             ),
         };

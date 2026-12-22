@@ -463,7 +463,10 @@ pub(in crate::check) fn build(
     let exact = crate::check::exact_ops::Exact::new(exec.bounds(), exec.storage());
     let stop_location = root(Origin::Expression);
     let stopped = |stop: filament_exact::Stop| {
-        vec![crate::check::stage_exec::stop_refusal(&stop_location, &stop)]
+        vec![crate::check::stage_exec::stop_refusal(
+            &stop_location,
+            &stop,
+        )]
     };
     let operation_effects = operation_frame_facts(&models, &source, exact).map_err(&stopped)?;
     let model_inputs = declarations.model_inputs.take();
@@ -1023,7 +1026,10 @@ fn signatures(
                 exact.storage(),
             )
             .and_then(|parameters| {
-                Ok((parameters, result.checked_copy(exact.bounds(), exact.storage())?))
+                Ok((
+                    parameters,
+                    result.checked_copy(exact.bounds(), exact.storage())?,
+                ))
             })
             .map_err(|stop| vec![crate::check::stage_exec::stop_refusal(&location, &stop)]),
             None => resolve_signature(&scope, function, &location, exact),

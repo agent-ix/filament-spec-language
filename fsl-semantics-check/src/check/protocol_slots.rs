@@ -400,10 +400,7 @@ impl Checker<'_, '_> {
                 let bound = std::mem::take(&mut self.bound);
                 let role_binders = std::mem::take(&mut self.role_binders);
                 let copied = self.copy_bound(
-                    bound
-                        .iter()
-                        .take(self.roots)
-                        .chain(role_binders.get(&role)),
+                    bound.iter().take(self.roots).chain(role_binders.get(&role)),
                     cx.exact(),
                 );
                 self.bound = bound;

@@ -1149,8 +1149,8 @@ impl<'a, 'b> CallerFunding<'a, 'b> {
     const fn new(ctx: &'a EvalContext<'b>) -> Self {
         Self { ctx, lease: None }
     }
-    const fn stopped(stop: Stop) -> ModelKeyError {
-        ModelKeyError::Stopped(stop)
+    fn stopped(stop: Stop) -> ModelKeyError {
+        ModelKeyError::from(stop)
     }
     fn poll(&self) -> Result<(), ModelKeyError> {
         self.ctx.bounds().poll().map_err(Self::stopped)
@@ -1299,7 +1299,7 @@ fn raise_caps<T: Clone>(
             let (Some(after), Some(before)) = (largest.get(into), largest.get(from)) else {
                 continue;
             };
-            if above(after, before).map_err(ModelKeyError::Stopped)? {
+            if above(after, before).map_err(ModelKeyError::from)? {
                 funding.work(1)?;
                 let after = after.clone();
                 if let Some(entry) = largest.get_mut(from) {

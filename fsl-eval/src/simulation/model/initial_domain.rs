@@ -119,7 +119,7 @@ impl Recipe {
     ) -> Result<Option<encode::InitialOverrides>, ExpansionFailure> {
         let mut overrides = encode::InitialOverrides::new();
         for (field, value) in self.fields.iter().zip(&self.values) {
-            ctx.bounds().poll().map_err(walk::stopped)?;
+            ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
             let value = if field.optional {
                 let Value::Option(value) = value else {
                     return Ok(None);
@@ -142,7 +142,7 @@ impl Recipe {
             }
             let value = value
                 .checked_copy(ctx.bounds(), ctx.builder())
-                .map_err(walk::stopped)?;
+                .map_err(ExpansionFailure::from_stop)?;
             overrides
                 .entry(field.population.clone())
                 .or_default()
@@ -254,7 +254,7 @@ impl Recipes<'_, '_> {
         else {
             return Ok(None);
         };
-        ctx.bounds().poll().map_err(walk::stopped)?;
+        ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         let Some(digits) = assignments.next_digits() else {
             return Ok(None);
         };
@@ -375,8 +375,8 @@ pub(super) fn draw(
         let product = admission.integer_mul(&total, count);
         total = required(&mut admission, product)?;
     }
-    let Some((mut index, _)) =
-        choose_integer(point, &total, ctx.bounds(), ctx.builder()).map_err(walk::stopped)?
+    let Some((mut index, _)) = choose_integer(point, &total, ctx.bounds(), ctx.builder())
+        .map_err(ExpansionFailure::from_stop)?
     else {
         return Ok(None);
     };

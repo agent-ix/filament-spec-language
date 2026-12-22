@@ -822,6 +822,12 @@ impl From<ExpansionFailure> for TimedStop {
     }
 }
 
+impl From<fsl_foundation::stop_record::StopRecord> for TimedStop {
+    fn from(record: fsl_foundation::stop_record::StopRecord) -> Self {
+        Self::Expansion(ExpansionFailure::Stopped(record))
+    }
+}
+
 impl From<Stop> for TimedStop {
     fn from(stop: Stop) -> Self {
         Self::Expansion(ExpansionFailure::from_stop(stop))
