@@ -249,12 +249,54 @@ pub fn run(
             }
         }
         Err(failure) => {
+            let stopped_before_item_run = match &failure {
+                StageFailure::Stopped(stop)
+                | StageFailure::Refused(
+                    AnalyzeRefusal::Binding(
+                        fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
+                    )
+                    | AnalyzeRefusal::Document(
+                        fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
+                    ),
+                ) => Some(stop.clone()),
+                _ => None,
+            };
+            if let Some(stop) = stopped_before_item_run {
+                let records = items
+                    .iter()
+                    .map(|item| match item.item.backend.clone() {
+                        Some(backend) => TerminalRecord::incomplete(
+                            item.item.request_index,
+                            backend,
+                            incomplete_stop(stop.clone()),
+                        ),
+                        None => TerminalRecord::disposition_declined(
+                            item.item.request_index,
+                            ProofRefusalCause::IncompleteInput,
+                            DeclineCode::Fsl(
+                                Code::from_code(stop_catalog(&stop).code())
+                                    .unwrap_or(Code::RuntimeInvariant),
+                            ),
+                            stop_catalog(&stop),
+                        ),
+                    })
+                    .collect();
+                return ProviderResults {
+                    records,
+                    counterexamples: Vec::new(),
+                    diagnostics: Vec::new(),
+                    stopped: Some(stop),
+                    output_admission: std::cell::RefCell::new(
+                        fsl_foundation::budget::OutputAdmission::new(
+                            fsl_foundation::budget::OutputAdmissionLimits {
+                                projected_nodes: limits.subject.emit.projected_nodes,
+                            },
+                        ),
+                    ),
+                    route_root,
+                };
+            }
             let (cause, diagnostic, stopped) = match failure {
-                StageFailure::Stopped(stop) => (
-                    Some(ProofRefusalCause::IncompleteInput),
-                    stop_catalog(&stop),
-                    Some(stop),
-                ),
                 StageFailure::Refused(AnalyzeRefusal::EffectDecision(refusal)) => (
                     Some(ProofRefusalCause::InvalidInput),
                     CatalogCode::new("invalid_runtime_input", refusal.cause().as_str()),
