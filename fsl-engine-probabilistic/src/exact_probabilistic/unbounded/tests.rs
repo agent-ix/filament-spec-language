@@ -725,11 +725,12 @@ fn accounted_dense_solve_stops_on_cancel_or_deadline() {
     }
 }
 
-/// Inputs and the final solution all fit in two bits. Elimination forms
-/// larger coefficients, so an output-only bit check would wrongly accept.
+/// Every normalized rational operation and the final solution fit in three
+/// bits. Operand-size estimates may be larger, but FR-203 V1 bounds each
+/// operand and result value rather than rejecting the predicted scratch size.
 #[trace("FR-203-AC-29", "FR-204-AC-45")]
 #[test]
-fn accounted_dense_solve_bounds_intermediates_before_forming_them() {
+fn dense_solve_admits_normalized_intermediates_within_the_value_bound() {
     let matrix = || {
         vec![
             vec![ratio(3, 1), ratio(2, 1), ratio(3, 1)],
@@ -738,8 +739,8 @@ fn accounted_dense_solve_bounds_intermediates_before_forming_them() {
     };
     let item = item();
     assert_eq!(
-        solve_linear(matrix(), dense_bits(3), &item),
-        Err(UnboundedError::MaxRationalBits)
+        solve_linear(matrix(), dense_bits(3), &item).unwrap(),
+        vec![one(), zero()]
     );
     assert_eq!(
         solve_linear(matrix(), dense_bits(128), &item).unwrap(),

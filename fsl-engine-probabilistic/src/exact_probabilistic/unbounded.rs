@@ -2252,36 +2252,10 @@ fn poll(item: &ItemExec<'_>) -> Result<(), UnboundedError> {
         .map_err(|record| UnboundedError::Stopped(record.into()))
 }
 
-/// The bits of the larger part of the unreduced result of one rational
-/// product, quotient, sum or difference of `left` and `right`, from the
-/// operand sizes alone: the size admitted before the operation forms it.
-fn operand_bits(left: &Rational, right: &Rational) -> u64 {
-    let (a, b) = (
-        left.numerator().magnitude_bits(),
-        left.denominator().magnitude_bits(),
-    );
-    let (c, d) = (
-        right.numerator().magnitude_bits(),
-        right.denominator().magnitude_bits(),
-    );
-    a.saturating_add(c)
-        .max(b.saturating_add(d))
-        .max(a.saturating_add(d))
-        .max(b.saturating_add(c))
-}
-
-/// [`UnboundedError::MaxRationalBits`] when an operation on `left` and `right`
-/// could form a part longer than `dense` allows.
-fn admit_operands(dense: Dense, left: &Rational, right: &Rational) -> Result<(), UnboundedError> {
-    if operand_bits(left, right) > dense.max_rational_bits {
-        return Err(UnboundedError::MaxRationalBits);
-    }
-    Ok(())
-}
-
-/// Solve the augmented system `matrix` by rational Gaussian elimination, each
-/// operation admitted against `dense`'s bit bound before it forms and
-/// charged to `item`, which is polled once per eliminated row.
+/// Solve the augmented system `matrix` by rational Gaussian elimination. Each
+/// exact operation applies the caller's value and storage bounds. The dense
+/// ceiling is checked on each normalized result, and the item is polled once
+/// per eliminated row.
 #[implements("FR-203-AC-28", "FR-203-AC-29", "FR-204-AC-45")]
 fn solve_linear(
     mut matrix: Vec<Vec<Q>>,
@@ -2291,6 +2265,13 @@ fn solve_linear(
     let size = matrix.len();
     if matrix.iter().any(|row| row.len() != size + 1) {
         return Err(UnboundedError::Singular);
+    }
+    if matrix
+        .iter()
+        .flatten()
+        .any(|value| value.max_part_bits() > dense.max_rational_bits)
+    {
+        return Err(UnboundedError::MaxRationalBits);
     }
     let zero = item.zero()?;
     for column in 0..size {
@@ -2305,18 +2286,18 @@ fn solve_linear(
             if matrix[row][column].is_zero() {
                 continue;
             }
-            admit_operands(dense, &matrix[row][column], &matrix[column][column])?;
-            let factor = item
-                .div(&matrix[row][column], &matrix[column][column])?
-                .ok_or(UnboundedError::Singular)?;
+            let factor = check_dense_result(
+                dense,
+                item.div(&matrix[row][column], &matrix[column][column])?
+                    .ok_or(UnboundedError::Singular)?,
+            )?;
             for entry in column + 1..=size {
                 if matrix[column][entry].is_zero() {
                     continue;
                 }
-                admit_operands(dense, &factor, &matrix[column][entry])?;
-                let scaled = item.mul(&factor, &matrix[column][entry])?;
-                admit_operands(dense, &matrix[row][entry], &scaled)?;
-                matrix[row][entry] = item.sub(&matrix[row][entry], &scaled)?;
+                let scaled = check_dense_result(dense, item.mul(&factor, &matrix[column][entry])?)?;
+                matrix[row][entry] =
+                    check_dense_result(dense, item.sub(&matrix[row][entry], &scaled)?)?;
             }
             matrix[row][column] = zero.clone();
         }
@@ -2329,17 +2310,25 @@ fn solve_linear(
             if matrix[row][column].is_zero() {
                 continue;
             }
-            admit_operands(dense, &matrix[row][column], &solution[column])?;
-            let product = item.mul(&matrix[row][column], &solution[column])?;
-            admit_operands(dense, &value, &product)?;
-            value = item.sub(&value, &product)?;
+            let product =
+                check_dense_result(dense, item.mul(&matrix[row][column], &solution[column])?)?;
+            value = check_dense_result(dense, item.sub(&value, &product)?)?;
         }
-        admit_operands(dense, &value, &matrix[row][row])?;
-        solution[row] = item
-            .div(&value, &matrix[row][row])?
-            .ok_or(UnboundedError::Singular)?;
+        solution[row] = check_dense_result(
+            dense,
+            item.div(&value, &matrix[row][row])?
+                .ok_or(UnboundedError::Singular)?,
+        )?;
     }
     Ok(solution)
+}
+
+fn check_dense_result(dense: Dense, value: Q) -> Result<Q, UnboundedError> {
+    if value.max_part_bits() > dense.max_rational_bits {
+        Err(UnboundedError::MaxRationalBits)
+    } else {
+        Ok(value)
+    }
 }
 
 #[cfg(feature = "test-support")]
