@@ -228,8 +228,8 @@ fn semantic_halt<O>(stop: SemanticStop, work: &Work<'_>) -> Halt<O> {
 /// Why the exploration stopped.
 #[derive(Debug)]
 pub enum QuotientStop {
-    /// A cooperative route poll stopped it.
-    Stopped,
+    /// A cooperative visit poll stopped it before the route stop was unwrapped.
+    WorkStopped,
     /// An allocator refused the bounded working storage.
     Resource,
     /// A constant of the model is not an integer at the certificate's scale.
@@ -511,7 +511,7 @@ impl Explorer<'_, '_, '_, '_> {
             &mut || self.work.visit(),
             self.work.exec,
         )?
-        .ok_or(QuotientStop::Stopped)
+        .ok_or(QuotientStop::WorkStopped)
     }
 
     #[implements("FR-249-AC-3")]
@@ -595,7 +595,7 @@ impl Explorer<'_, '_, '_, '_> {
         let mut queue = VecDeque::new();
         for (location, valuation) in self.automaton.initial()? {
             if !self.work.visit() {
-                return Err(QuotientStop::Stopped);
+                return Err(QuotientStop::WorkStopped);
             }
             let (key, data) = self.data(&location)?;
             let mut zone = Zone::zero(self.dim, self.work.exec)?;
@@ -628,7 +628,7 @@ impl Explorer<'_, '_, '_, '_> {
 
     fn expand(&mut self, at: usize, queue: &mut VecDeque<usize>) -> Explored<()> {
         if !self.work.visit() {
-            return Err(QuotientStop::Stopped);
+            return Err(QuotientStop::WorkStopped);
         }
         let location = self.locations[at].clone();
         let zone = self.quotient.vertices[at].zone.copy(self.work.exec)?;
@@ -642,7 +642,7 @@ impl Explorer<'_, '_, '_, '_> {
             let identity = self.identity(identity_of(edge));
             for alternative in edge.guard.alternatives() {
                 if !self.work.visit() {
-                    return Err(QuotientStop::Stopped);
+                    return Err(QuotientStop::WorkStopped);
                 }
                 let mut post = zone.copy(self.work.exec)?;
                 self.atoms(&mut post, alternative)?;
@@ -763,7 +763,7 @@ impl Explorer<'_, '_, '_, '_> {
     fn rows(&mut self, edge: &TaskEdge) -> Explored<()> {
         for subtraction in &edge.subtractions {
             if !self.work.visit() {
-                return Err(QuotientStop::Stopped);
+                return Err(QuotientStop::WorkStopped);
             }
             let row = TaskSubtraction {
                 transition: template_of(&subtraction.template),
@@ -808,7 +808,7 @@ impl Explorer<'_, '_, '_, '_> {
             let mut rest = Vec::new();
             for piece in &free {
                 if !self.work.visit() {
-                    return Err(QuotientStop::Stopped);
+                    return Err(QuotientStop::WorkStopped);
                 }
                 rest.extend(piece.minus(&urgent, self.work.exec)?);
             }
@@ -947,7 +947,7 @@ fn expected_clock_metadata(
 
 fn quotient_halt<O>(stop: QuotientStop, work: &Work<'_>) -> Halt<O> {
     match stop {
-        QuotientStop::Stopped => work.stop(),
+        QuotientStop::WorkStopped => work.stop(),
         QuotientStop::Resource => Halt::Verdict(ZoneCertificateVerdict::Stopped(
             IncompleteCause::ResourceExhausted,
         )),
