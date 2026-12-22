@@ -2011,20 +2011,15 @@ fn exhausting_a_ceiling_stops_with_its_own_typed_cause_at_every_observable_stage
         }
     };
     // Admission-time ceilings stop before the first stage or in original
-    // admission; the cumulative ceilings stop in every later stage that
-    // allocates or sums.
+    // admission; cumulative ceilings can stop in each later stage that
+    // allocates or sums. FR-201-AC-63 requires the typed cause at every stop.
     has("bytes", &["None"]);
     has("states", &["None"]);
     has("edges", &["OriginalAdmission"]);
-    has(
-        "storage",
-        &[
-            "OriginalAdmission",
-            "Components",
-            "CertificateGraph",
-            "Rows",
-            "ActionSums",
-        ],
+    assert_eq!(
+        observed["storage"],
+        vec![String::from("None")],
+        "certificate document storage can exhaust before a model phase begins"
     );
     has("scalar bits", &["OriginalAdmission"]);
 }
