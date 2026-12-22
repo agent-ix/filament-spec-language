@@ -487,7 +487,7 @@ pub enum RunRefusal {
 #[implements("FR-286-AC-45")]
 fn prepare_setting(setting: filament_eval::PrepareSetting) -> fsl_foundation::Setting {
     match setting {
-        filament_eval::PrepareSetting::CompileSteps => {
+        filament_eval::PrepareSetting::CompileWorkUnits => {
             fsl_foundation::Setting::PrepareCompileSteps
         }
         filament_eval::PrepareSetting::CodeBytes => fsl_foundation::Setting::PrepareCodeBytes,
