@@ -97,8 +97,7 @@ impl GuardedMemo {
                 state,
                 steps,
                 ctx,
-            )
-            .map_err(crate::simulation::ExpansionFailure::Stopped)?
+            )?
         };
         let Some(mut admitted) = base else {
             return Ok(());
@@ -135,8 +134,7 @@ impl GuardedMemo {
             state,
             steps,
             ctx,
-        )
-        .map_err(crate::simulation::ExpansionFailure::Stopped)?
+        )?
         else {
             return Ok(());
         };
