@@ -4,7 +4,7 @@
 use crate::certificate::closure::CertificateRejection;
 use crate::execute::refusal::{ReplayAllocation as _, ReplayRefusal};
 use filament_exact::Stop;
-use fsl_eval::simulation::ExpansionStop;
+use fsl_eval::simulation::ExpansionFailure;
 use fsl_foundation::budget::OutputAdmissionFailure;
 use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
 use ix_trace_rs::implements;
@@ -15,7 +15,7 @@ use ix_trace_rs::implements;
 pub enum ModelCheckSettlementError {
     /// Native certificate construction stopped before the terminal record.
     #[error("native certificate construction stopped: {0:?}")]
-    NativeConstruction(ExpansionStop),
+    NativeConstruction(ExpansionFailure),
     /// The original rejection, including its rule and typed locus, could not
     /// be retained under the request's output owner.
     #[error("request output admission refused certificate locus retention: {failure:?}")]
@@ -89,8 +89,8 @@ impl ModelCheckSettlementError {
     }
 }
 
-impl From<ExpansionStop> for ModelCheckSettlementError {
-    fn from(stop: ExpansionStop) -> Self {
+impl From<ExpansionFailure> for ModelCheckSettlementError {
+    fn from(stop: ExpansionFailure) -> Self {
         Self::NativeConstruction(stop)
     }
 }

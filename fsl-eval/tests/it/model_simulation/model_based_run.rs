@@ -21,7 +21,7 @@ use fsl_eval::simulation::model::{
 /// Every state `stream` generates under a fresh test route, in order.
 fn generated_states(
     mut stream: fsl_eval::simulation::model::GeneratedInitial<'_, '_>,
-) -> Vec<Result<fsl_eval::simulation::model::ModelSimState, fsl_eval::simulation::ExpansionStop>> {
+) -> Vec<Result<fsl_eval::simulation::model::ModelSimState, fsl_eval::simulation::ExpansionFailure>> {
     let bounds = route::bounds();
     let ctx = route::root(&bounds);
     std::iter::from_fn(|| stream.pull(&ctx)).collect()

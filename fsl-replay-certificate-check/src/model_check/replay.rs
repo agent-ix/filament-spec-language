@@ -60,7 +60,7 @@ use fsl_eval::simulation::protocol::{
     ProtocolTransition, Sc, StepKind, SubjectMemory,
 };
 use fsl_eval::simulation::{
-    ConstraintValue, Cut, Expansion, ExpansionStop, SubjectSystem, SubjectTransition,
+    ConstraintValue, Cut, Expansion, ExpansionFailure, SubjectSystem, SubjectTransition,
     TransitionSystem,
 };
 use fsl_eval::temporal::{
@@ -2592,7 +2592,7 @@ pub(super) fn refused(refusal: ModelTraceRefusal) -> ReplayRefusal {
 
 /// Preserve the native constructor's original typed resource failure.
 #[implements("FR-1051-AC-43", "FR-1051-AC-44")]
-pub(super) fn native_construction(stop: ExpansionStop) -> ReplayRefusal {
+pub(super) fn native_construction(stop: ExpansionFailure) -> ReplayRefusal {
     ReplayRefusal::NativeExpansion(stop)
 }
 
@@ -3002,7 +3002,7 @@ pub(super) fn expand<S: SubjectSystem>(
     system: &S,
     state: &S::State,
     ctx: &mut EvalContext<'_>,
-) -> Result<Result<SubjectExpansion<S>, ExpansionStop>, ReplayRefusal> {
+) -> Result<Result<SubjectExpansion<S>, ExpansionFailure>, ReplayRefusal> {
     match system.successors(state, ctx) {
         Ok(expansion) => Ok(Ok(expansion)),
         Err(stop) if stop.is_internal_failure() => Err(fault("model-expansion")),
@@ -3020,7 +3020,7 @@ pub(super) fn expand_bounded<S: SubjectSystem>(
     system: &S,
     state: &S::State,
     ctx: &mut EvalContext<'_>,
-) -> Result<Result<(SubjectExpansion<S>, Cut), ExpansionStop>, ReplayRefusal> {
+) -> Result<Result<(SubjectExpansion<S>, Cut), ExpansionFailure>, ReplayRefusal> {
     match system.successors_bounded(state, ctx) {
         Ok(bounded) => Ok(Ok(bounded)),
         Err(stop) if stop.is_internal_failure() => Err(fault("model-expansion")),
@@ -3337,7 +3337,7 @@ fn replay_prefix_stopped<S: SubjectSystem>(
     payload: &TemporalCounterexample<S::TransitionId>,
     rules: &StepRules<S::TransitionId>,
     ctx: &mut EvalContext<'_>,
-) -> Result<Result<Replayed<S>, ExpansionStop>, ReplayRefusal> {
+) -> Result<Result<Replayed<S>, ExpansionFailure>, ReplayRefusal> {
     replay_prefix_stopped_with_mismatch_explanation(
         system,
         payload,
@@ -3357,7 +3357,7 @@ fn replay_prefix_stopped_with_mismatch_explanation<S: SubjectSystem>(
     rules: &StepRules<S::TransitionId>,
     explain_mismatch: &mut ExplainMismatch<'_, S>,
     ctx: &mut EvalContext<'_>,
-) -> Result<Result<Replayed<S>, ExpansionStop>, ReplayRefusal> {
+) -> Result<Result<Replayed<S>, ExpansionFailure>, ReplayRefusal> {
     replay_prefix_with_key(
         system,
         payload,
@@ -3388,7 +3388,7 @@ pub(super) fn replay_prefix_with_key<S: SubjectSystem>(
     explain_mismatch: &mut ExplainMismatch<'_, S>,
     key: &mut ReplayKey<'_, S>,
     ctx: &mut EvalContext<'_>,
-) -> Result<Result<Replayed<S>, ExpansionStop>, ReplayRefusal> {
+) -> Result<Result<Replayed<S>, ExpansionFailure>, ReplayRefusal> {
     if let Some(step) = payload.prefix.iter().position(|step| step.delay.is_some()) {
         return Err(refused(ModelTraceRefusal::UntimedDelay {
             step: Some(step),
@@ -3697,7 +3697,7 @@ pub enum ModelTraceEnd {
     Evaluated(Box<ModelTraceRun>),
     /// An expansion stopped before the behaviour was replayed: the run
     /// completes no value (FR-203, FR-126).
-    Stopped(ExpansionStop),
+    Stopped(ExpansionFailure),
 }
 
 /// FR-931 "Cross-evaluation" from a snapshot: the native valuation of every
@@ -3721,7 +3721,7 @@ pub enum BehaviourValuationEnd {
     /// far are kept.
     Halted(Box<fsl_foundation::stop_record::StopRecord>),
     /// An expansion stopped; the traces read so far are kept.
-    Stopped(ExpansionStop),
+    Stopped(ExpansionFailure),
 }
 
 /// FR-128: refuse, before any step is re-executed, an `over_binding` that is
@@ -3894,7 +3894,7 @@ pub(super) fn loop_states_stopped<S: SubjectSystem>(
     positions: &[Position<S::State>],
     lasso: &Lasso,
     ctx: &mut EvalContext<'_>,
-) -> Result<Result<LoopStates<S::TransitionId>, ExpansionStop>, ReplayRefusal> {
+) -> Result<Result<LoopStates<S::TransitionId>, ExpansionFailure>, ReplayRefusal> {
     let mut states = Vec::new();
     if lasso.terminal_stutter {
         return Ok(Ok(states));
@@ -4409,7 +4409,7 @@ trait Constraints<State> {
         state: &State,
         name: &str,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<ConstraintValue, ExpansionStop>;
+    ) -> Result<ConstraintValue, ExpansionFailure>;
 }
 
 impl Constraints<ModelSimState> for ModelSystem<'_> {
@@ -4422,7 +4422,7 @@ impl Constraints<ModelSimState> for ModelSystem<'_> {
         state: &ModelSimState,
         name: &str,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<ConstraintValue, ExpansionStop> {
+    ) -> Result<ConstraintValue, ExpansionFailure> {
         ModelSystem::constraint_value(self, state, name, ctx)
     }
 }
@@ -4440,7 +4440,7 @@ impl<State> Constraints<State> for NoConstraints {
         _state: &State,
         _name: &str,
         _ctx: &mut EvalContext<'_>,
-    ) -> Result<ConstraintValue, ExpansionStop> {
+    ) -> Result<ConstraintValue, ExpansionFailure> {
         Ok(ConstraintValue::Holds)
     }
 }

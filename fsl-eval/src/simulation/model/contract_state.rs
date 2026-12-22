@@ -510,7 +510,7 @@ fn canonical_text(value: &Json) -> Result<Vec<u8>, ContractStateError> {
 
 /// A kernel stop met while reading a record, kept as the restore's stop.
 fn stopped(stop: filament_exact::Stop) -> ModelRestoreError {
-    super::ModelKeyError::Stopped(stop).into()
+    super::ModelKeyError::from(stop).into()
 }
 
 /// An admission failure met while restoring a record: a stop stays the stop;

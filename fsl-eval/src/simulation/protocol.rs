@@ -67,6 +67,7 @@ use filament_exact::{
     Bounds, Integer, NodeKey, ObjectReference, Outcome, SemanticStop, Stop, StorageBox,
     StorageBudget, Value, ValueType,
 };
+use fsl_foundation::stop_record::{StopCause, StopRecord};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::memory::MemoryModelName;
@@ -76,7 +77,7 @@ use fsl_semantics::family::{ClaimExtent, ClassifyFailure};
 
 use crate::fairness::{Constraint, Identity};
 use crate::model_subject::{CapacityBinding, ModelInstance, ProtocolSubject};
-use crate::simulation::expansion::{Expansion, ExpansionStop};
+use crate::simulation::expansion::{Expansion, ExpansionFailure};
 use crate::simulation::explore::{InitialStream, TransitionSystem};
 use crate::simulation::footprint::Location;
 use crate::simulation::key;
@@ -269,11 +270,9 @@ pub enum ProtocolRefusal {
         /// Why its reads have no footprint.
         refusal: fsl_semantics::model::footprint::FootprintRefusal,
     },
-    /// Building over an initial state stopped: settling it, or EN-1's
-    /// classification of its attempts, ran out of a budget (FR-120
-    /// "Post-states"), or a guard's evaluation broke while settling.
-    #[error("{}/{}: building over an initial state", .0.cause.code(), .0.cause.cause())]
-    InitialStop(ExpansionStop),
+    /// The typed stop from a protocol construction boundary.
+    #[error("{}/{}: package protocol construction stopped", .0.cause.code(), .0.cause.cause())]
+    Stopped(StopRecord),
     /// An invariant of the checked protocol broke.
     #[error("the protocol system broke invariant {0:?}")]
     Fault(InternalFault),
@@ -304,8 +303,15 @@ impl ProtocolRefusal {
             Self::Unsupported(_) | Self::NodeFootprint { .. } | Self::WeakAccessShape(_) => {
                 Code::UnsupportedConstruct
             }
-            Self::InitialStop(stop) => {
-                Code::from_code(stop.cause.code()).unwrap_or(Code::RuntimeInvariant)
+            Self::Stopped(stop) => {
+                match stop.cause {
+                    StopCause::Deadline | StopCause::Cancelled => Code::Cancelled,
+                    StopCause::ValueLimit
+                    | StopCause::StorageLimit
+                    | StopCause::SearchLimit
+                    | StopCause::LiveFrames
+                    | StopCause::InputLimit => Code::ResourceExhausted,
+                }
             }
             Self::Fault(_) => Code::RuntimeInvariant,
         }
@@ -330,7 +336,7 @@ impl ProtocolRefusal {
             Self::Capacity(refusal) => refusal.cause(),
             Self::Unsupported(_) | Self::NodeFootprint { .. } => "not-yet-implemented",
             Self::WeakAccessShape(_) => "weak-access-shape",
-            Self::InitialStop(stop) => stop.cause.cause(),
+            Self::Stopped(stop) => stop.cause.as_str(),
             Self::Fault(_) => "established-invariant-broken",
         }
     }
@@ -342,17 +348,9 @@ impl From<std::convert::Infallible> for ProtocolRefusal {
     }
 }
 
-impl From<ExpansionStop> for ProtocolRefusal {
-    fn from(stop: ExpansionStop) -> Self {
-        Self::InitialStop(stop)
-    }
-}
-
-impl From<Stop> for ProtocolRefusal {
-    /// A kernel stop while building over a protocol state is that build's
-    /// stop.
-    fn from(stop: Stop) -> Self {
-        Self::InitialStop(ExpansionStop::from_stop(stop))
+impl From<StopRecord> for ProtocolRefusal {
+    fn from(stop: StopRecord) -> Self {
+        Self::Stopped(stop)
     }
 }
 
@@ -361,7 +359,7 @@ impl From<ModelKeyExpansionError> for ProtocolRefusal {
     /// is the refusal itself.
     fn from(error: ModelKeyExpansionError) -> Self {
         match error {
-            ModelKeyExpansionError::Expansion(stop) => Self::InitialStop(stop),
+            ModelKeyExpansionError::Expansion(stop) => Self::Stopped(stop),
             ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop)) => stop.into(),
             ModelKeyExpansionError::Key(ModelKeyError::Encoding(refusal)) => {
                 Self::Encoding(refusal)
@@ -1859,7 +1857,7 @@ fn over_values(
     }
     if !model
         .enumerates(input.value_type(), ctx)
-        .map_err(ProtocolRefusal::InitialStop)?
+        .map_err(ProtocolRefusal::Stopped)?
     {
         return Err(ProtocolRefusal::Unsupported(
             Unsupported::UnenumerableRecord,
@@ -1867,7 +1865,7 @@ fn over_values(
     }
     model
         .bounded_domain(input.value_type(), &[], ctx)
-        .map_err(ProtocolRefusal::InitialStop)
+        .map_err(ProtocolRefusal::Stopped)
 }
 
 /// Use the same admitted subject binding for candidate selection and execution.
@@ -1896,7 +1894,7 @@ fn package_over_values(
     }
     if !model
         .enumerates(&package.over_type, ctx)
-        .map_err(ProtocolRefusal::InitialStop)?
+        .map_err(ProtocolRefusal::Stopped)?
     {
         return Err(ProtocolRefusal::Unsupported(
             Unsupported::UnenumerableRecord,
@@ -1904,7 +1902,7 @@ fn package_over_values(
     }
     model
         .bounded_domain(&package.over_type, &[], ctx)
-        .map_err(ProtocolRefusal::InitialStop)
+        .map_err(ProtocolRefusal::Stopped)
 }
 
 /// Retain the actual declared population selected by the ORIGINAL admitted
@@ -2112,7 +2110,7 @@ pub fn package_load_buffering_shapes(
         None => {
             let domain = model
                 .bounded_domain(&program.over_type, &[], ctx)
-                .map_err(ProtocolRefusal::InitialStop)?;
+                .map_err(ProtocolRefusal::Stopped)?;
             for index in 0..domain.len() {
                 let Some(over) = domain.nth(index, ctx)? else {
                     break;
@@ -3214,7 +3212,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 .start(0, None, model, over, ctx)
                 .map_err(|error| match error {
                     settle::SettleError::Refused(refusal) => refusal,
-                    settle::SettleError::Stopped(stop) => ProtocolRefusal::InitialStop(stop),
+                    settle::SettleError::Stopped(stop) => ProtocolRefusal::Stopped(stop),
                 })?;
             match started {
                 roles::Started::Instance(instance) => {
@@ -3656,7 +3654,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         &self,
         state: &ProtocolState<M>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<EnabledObservations, ExpansionStop> {
+    ) -> Result<EnabledObservations, ExpansionFailure> {
         let accesses = self.state_accesses(state, &mut self.model.budget(), ctx)?;
         let observations = accesses
             .attempts
@@ -3675,13 +3673,13 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     ///
     /// # Errors
     ///
-    /// [`ExpansionStop`] when the state-specific application classification
+    /// [`ExpansionFailure`] when the state-specific application classification
     /// cannot complete within its evaluation budget.
     pub fn has_non_atomic_access_at(
         &self,
         state: &ProtocolState<M>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<bool, ExpansionStop> {
+    ) -> Result<bool, ExpansionFailure> {
         let mut budget = self.model.budget();
         self.state_accesses(state, &mut budget, ctx)
             .map(|accesses| accesses.has_non_atomic_access())
@@ -3741,13 +3739,13 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     ///
     /// # Errors
     ///
-    /// An [`ExpansionStop`] when an instance holds a different number of
+    /// An [`ExpansionFailure`] when an instance holds a different number of
     /// captures than the protocol declares, or a capture value has no typed
     /// canonical representation.
     pub fn capture_bytes(
         &self,
         state: &ProtocolState<M>,
-    ) -> Result<Vec<(u64, Vec<u8>)>, ExpansionStop> {
+    ) -> Result<Vec<(u64, Vec<u8>)>, ExpansionFailure> {
         if self.program.captures.is_empty() {
             return Ok(Vec::new());
         }
@@ -3858,7 +3856,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         frame: Vec<Option<Value>>,
         observed: &ModelSimState,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<ClauseEvaluationVerdict, ExpansionStop> {
+    ) -> Result<ClauseEvaluationVerdict, ExpansionFailure> {
         let observation = self.model.observation_of(observed, ctx)?;
         self.evaluate_in(body, frame, &observation, ctx)
     }
@@ -3876,7 +3874,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         frame: Vec<Option<Value>>,
         observed: &ModelSimState,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Result<Value, ProtocolLoopProofFailure>, ExpansionStop> {
+    ) -> Result<Result<Value, ProtocolLoopProofFailure>, ExpansionFailure> {
         let observation = self.model.observation_of(observed, ctx)?;
         let evaluation = self
             .evaluator
@@ -3897,7 +3895,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         frame: Vec<Option<Value>>,
         state: &ModelSimState,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Result<Value, ProtocolLoopProofFailure>, ExpansionStop> {
+    ) -> Result<Result<Value, ProtocolLoopProofFailure>, ExpansionFailure> {
         let package = self.package_program.as_ref().ok_or_else(broken)?;
         let observation = self.package_observation(state, ctx)?;
         let required: BTreeSet<_> = proof
@@ -3935,7 +3933,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         frame: Vec<Option<Value>>,
         state: &ModelSimState,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<filament_eval::Evaluation, ExpansionStop> {
+    ) -> Result<filament_eval::Evaluation, ExpansionFailure> {
         let evaluation = match expression {
             program::Expression::Source(body) => {
                 let observation = self.model.observation_of(state, ctx)?;
@@ -3976,7 +3974,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         frame: Vec<Option<Value>>,
         observed: &Observed<'_>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<ClauseEvaluationVerdict, ExpansionStop> {
+    ) -> Result<ClauseEvaluationVerdict, ExpansionFailure> {
         let observation = self.model.observation_at(observed, ctx)?;
         self.evaluate_in(body, frame, observation, ctx)
     }
@@ -3990,7 +3988,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         frame: Vec<Option<Value>>,
         observation: &Observation,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<ClauseEvaluationVerdict, ExpansionStop> {
+    ) -> Result<ClauseEvaluationVerdict, ExpansionFailure> {
         let evaluation = self
             .evaluator
             .evaluate_protocol_slot(body, frame, &observation.environment, &mut *ctx)
@@ -4008,7 +4006,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         frame: Vec<Option<Value>>,
         observation: &Observation,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Result<Value, ClauseOutcome>, ExpansionStop> {
+    ) -> Result<Result<Value, ClauseOutcome>, ExpansionFailure> {
         let evaluation = self
             .evaluator
             .evaluate_protocol_slot(body, frame, &observation.environment, &mut *ctx)
@@ -4026,7 +4024,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         frame: Vec<Option<Value>>,
         state: &ModelSimState,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Result<Value, ClauseOutcome>, ExpansionStop> {
+    ) -> Result<Result<Value, ClauseOutcome>, ExpansionFailure> {
         let package = self.package_program.as_ref().ok_or_else(broken)?;
         let observation = self.package_observation(state, ctx)?;
         let binders = self.package_binder_values(frame, &observation, slot, ctx)?;
@@ -4052,7 +4050,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         frame: Vec<Option<Value>>,
         state: &ModelSimState,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<[Result<Value, ClauseOutcome>; 2], ExpansionStop> {
+    ) -> Result<[Result<Value, ClauseOutcome>; 2], ExpansionFailure> {
         match ends {
             program::RelatedEnds::Source(ends) => {
                 let observation = self.model.observation_of(state, ctx)?;
@@ -4077,7 +4075,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         frame: Vec<Option<Value>>,
         state: &ModelSimState,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Option<ClauseEvaluationVerdict>, ExpansionStop> {
+    ) -> Result<Option<ClauseEvaluationVerdict>, ExpansionFailure> {
         let Some(package) = self.package_program.as_ref() else {
             return Ok(None);
         };
@@ -4100,7 +4098,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         frame: Vec<Option<Value>>,
         state: &ModelSimState,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<ClauseEvaluationVerdict, ExpansionStop> {
+    ) -> Result<ClauseEvaluationVerdict, ExpansionFailure> {
         let package = self.package_program.as_ref().ok_or_else(broken)?;
         let observation = self.package_observation(state, ctx)?;
         let binders = self.package_binder_values(frame, &observation, slot, ctx)?;
@@ -4121,7 +4119,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         frame: Vec<Option<Value>>,
         state: &ModelSimState,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Option<ClauseEvaluationVerdict>, ExpansionStop> {
+    ) -> Result<Option<ClauseEvaluationVerdict>, ExpansionFailure> {
         let Some(package) = self.package_program.as_ref() else {
             return Ok(None);
         };
@@ -4151,7 +4149,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         filament_semantic_value::admission::ObservationAdmission<
             fsl_package_read::evaluation_view::AdmittedProtocolObservation<'static>,
         >,
-        ExpansionStop,
+        ExpansionFailure,
     > {
         let subject = self.package_subject.ok_or_else(broken)?;
         let request = &subject.model.simulation;
@@ -4196,7 +4194,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             filament_contract_model::CheckedNodeId,
             crate::value::ProtocolSuppliedValue,
         )>,
-        ExpansionStop,
+        ExpansionFailure,
     > {
         let binders = self
             .program
@@ -4230,7 +4228,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             filament_contract_model::CheckedNodeId,
             crate::value::ProtocolSuppliedValue,
         )>,
-        ExpansionStop,
+        ExpansionFailure,
     > {
         let package = self.package_program.as_ref().ok_or_else(broken)?;
         let required = package
@@ -4265,7 +4263,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             filament_contract_model::CheckedNodeId,
             crate::value::ProtocolSuppliedValue,
         )>,
-        ExpansionStop,
+        ExpansionFailure,
     > {
         let filament_semantic_value::admission::ObservationAdmission::Admitted(_) = observation
         else {
@@ -4318,7 +4316,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         expansion: &ProtocolExpansion<M>,
         cut: Cut,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<TerminalClass, ExpansionStop> {
+    ) -> Result<TerminalClass, ExpansionFailure> {
         let has_successor = !expansion.successors.is_empty();
         if self.program.activation.is_some() {
             // ADR-027 PB-4, PD-2, PD-5: under `on each`, a state at the
@@ -4393,7 +4391,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                                 cause,
                             }
                         } else if let ClauseOutcome::KernelStopped(stop) = outcome {
-                            return Err(ExpansionStop::from_stop(stop));
+                            return Err(ExpansionFailure::from_stop(stop));
                         } else {
                             TerminalClass::Undecided {
                                 model: super::model::TerminalModel::named(
@@ -4414,7 +4412,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
 fn loop_value_outcome(
     outcome: FamilyOutcome<Value>,
     ctx: &EvalContext<'_>,
-) -> Result<Result<Value, ProtocolLoopProofFailure>, ExpansionStop> {
+) -> Result<Result<Value, ProtocolLoopProofFailure>, ExpansionFailure> {
     Ok(match outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(value)) => Ok(value),
         FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(_))))
@@ -4433,7 +4431,7 @@ fn loop_value_outcome(
                 ctx.bounds(),
                 ctx.builder(),
             )
-            .map_err(|(_, stop)| ExpansionStop::from_stop(stop))?;
+            .map_err(|(_, stop)| ExpansionFailure::from_stop(stop))?;
             Err(ProtocolLoopProofFailure::FamilyIncomplete(cause))
         }
         // FR-063: the probe arm is only in builds of downstream crates.
@@ -4447,7 +4445,7 @@ fn loop_value_outcome(
 #[implements("FR-063-AC-7")]
 fn value_outcome(
     evaluation: filament_eval::Evaluation,
-) -> Result<Result<Value, ClauseOutcome>, ExpansionStop> {
+) -> Result<Result<Value, ClauseOutcome>, ExpansionFailure> {
     let location = evaluation.location;
     let result = match evaluation.outcome {
         filament_eval::FamilyOutcome::Evaluated(outcome) => match outcome {
@@ -4489,7 +4487,7 @@ fn value_outcome(
 fn package_slot_verdict(
     model: &ModelSystem<'_>,
     result: Option<crate::value::ProtocolSlotEvaluation>,
-) -> Result<ClauseEvaluationVerdict, ExpansionStop> {
+) -> Result<ClauseEvaluationVerdict, ExpansionFailure> {
     match result {
         None => Ok(ClauseEvaluationVerdict::True),
         Some(crate::value::ProtocolSlotEvaluation::Evaluated(evaluation)) => {
@@ -4503,7 +4501,7 @@ fn package_slot_verdict(
 fn evaluation_verdict(
     model: &ModelSystem<'_>,
     evaluation: filament_eval::Evaluation,
-) -> Result<ClauseEvaluationVerdict, ExpansionStop> {
+) -> Result<ClauseEvaluationVerdict, ExpansionFailure> {
     model.check_replay_evaluation(&evaluation.outcome)?;
     let verdict = verdict(evaluation.outcome, evaluation.location.as_ref());
     if let ClauseEvaluationVerdict::Undecided(outcome) = &verdict {
@@ -4514,8 +4512,8 @@ fn evaluation_verdict(
     Ok(verdict)
 }
 
-fn broken() -> ExpansionStop {
-    ExpansionStop {
+fn broken() -> ExpansionFailure {
+    ExpansionFailure {
         allocation_requested: None,
         cause: BROKEN,
         limit: None,
@@ -4572,24 +4570,6 @@ pub(super) fn footprint_refusal(
 
 /// A package program refusal met while stepping an admitted program: the
 /// caller's stop stays the stop; any other refusal is a broken invariant.
-pub(super) fn program_stop(refusal: PackageProgramRefusal) -> ExpansionStop {
-    match refusal {
-        PackageProgramRefusal::Stopped(stop) => ExpansionStop::from_stop(stop),
-        _ => broken(),
-    }
-}
-
-/// The stop a refusal of the checked protocol is during an expansion: an
-/// established invariant broke.
-impl From<ProtocolRefusal> for ExpansionStop {
-    fn from(refusal: ProtocolRefusal) -> Self {
-        match refusal {
-            ProtocolRefusal::InitialStop(stop) => stop,
-            _ => broken(),
-        }
-    }
-}
-
 impl<'a, M: MemoryModel> TransitionSystem for ProtocolSystem<'a, M> {
     type State = ProtocolState<M>;
     type TransitionId = ProtocolTransition;
@@ -4603,7 +4583,7 @@ impl<'a, M: MemoryModel> TransitionSystem for ProtocolSystem<'a, M> {
     ) -> impl crate::simulation::explore::InitialStream<Self::State, Self::InitialError> + '_ {
         RootStream {
             roots: self.model_roots(),
-            build: move |root: Result<_, ExpansionStop>, ctx: &mut EvalContext<'_>| {
+            build: move |root: Result<_, ExpansionFailure>, ctx: &mut EvalContext<'_>| {
                 let (model, index): (Rc<ModelSimState>, u128) = root?;
                 let over = self.over_at(index, ctx)?;
                 self.initial_state(&model, &over, ctx)
@@ -4645,7 +4625,7 @@ impl<'a, M: MemoryModel> TransitionSystem for ProtocolSystem<'a, M> {
         &self,
         state: &Self::State,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop> {
+    ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionFailure> {
         let mut expansion = self.expand_bounded(state, ctx)?.0;
         self.canonical_successors(&mut expansion)?;
         Ok(expansion)
@@ -4663,7 +4643,7 @@ impl<'a, M: MemoryModel> TransitionSystem for ProtocolSystem<'a, M> {
         &self,
         transition: &Self::TransitionId,
         ctx: &EvalContext<'_>,
-    ) -> Option<Result<crate::simulation::footprint::Footprint, ExpansionStop>> {
+    ) -> Option<Result<crate::simulation::footprint::Footprint, ExpansionFailure>> {
         Some(
             self.por_footprint(transition, ctx)
                 .map_err(|original| match original {
@@ -4671,7 +4651,7 @@ impl<'a, M: MemoryModel> TransitionSystem for ProtocolSystem<'a, M> {
                     ProtocolFootprintError::Model(_)
                     | ProtocolFootprintError::PackageExpression(_)
                     | ProtocolFootprintError::Refused(_)
-                    | ProtocolFootprintError::UnknownStep => ExpansionStop {
+                    | ProtocolFootprintError::UnknownStep => ExpansionFailure {
                         cause: BROKEN,
                         limit: None,
                         allocation_requested: None,
@@ -4815,7 +4795,7 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
         transition: &Self::TransitionId,
         target: &Self::State,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Option<(Self::TransitionId, Self::State)>, ExpansionStop> {
+    ) -> Result<Option<(Self::TransitionId, Self::State)>, ExpansionFailure> {
         ProtocolSystem::concrete_cycle_step(self, source, transition, target, ctx)
     }
 
@@ -4897,7 +4877,7 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
         expansion: &ProtocolExpansion<M>,
         cut: Cut,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<TerminalClass, ExpansionStop> {
+    ) -> Result<TerminalClass, ExpansionFailure> {
         self.classify(state, expansion, cut, ctx)
     }
 
@@ -4931,7 +4911,7 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
         state: &Self::State,
         prefix: &[&ProtocolTransition],
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<BlockedThread>, ExpansionStop> {
+    ) -> Result<Vec<BlockedThread>, ExpansionFailure> {
         self.blocked_threads(state, prefix, ctx)
     }
 
@@ -4939,7 +4919,7 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
         &self,
         state: &Self::State,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Bounded<Self::TransitionId, Self::State>, ExpansionStop> {
+    ) -> Result<Bounded<Self::TransitionId, Self::State>, ExpansionFailure> {
         let (mut expansion, cut) = self.expand_bounded(state, ctx)?;
         self.canonical_successors(&mut expansion)?;
         Ok((expansion, cut))
@@ -4951,7 +4931,7 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
         &self,
         transition: ProtocolTransition,
         post: &Self::State,
-    ) -> Result<ProtocolTransition, ExpansionStop> {
+    ) -> Result<ProtocolTransition, ExpansionFailure> {
         if self.governing.values().any(|model| model.is_weak()) {
             Ok(transition.with_memory(CarriedComponent::of(&post.memory)?))
         } else {
@@ -4990,7 +4970,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         let mut admitted = BTreeMap::new();
         RootStream {
             roots: self.model_roots(),
-            build: move |root: Result<_, ExpansionStop>, ctx: &mut EvalContext<'_>| {
+            build: move |root: Result<_, ExpansionFailure>, ctx: &mut EvalContext<'_>| {
                 let (model, index): (Rc<ModelSimState>, u128) =
                     root.map_err(InitialStateRefusal::Expansion)?;
                 let over = self
@@ -6004,7 +5984,7 @@ fn package_binder_value(
     over_binder: &filament_contract_model::CheckedNodeId,
     over: &ModelInstance,
     ctx: &EvalContext<'_>,
-) -> Result<crate::value::ProtocolSuppliedValue, ExpansionStop> {
+) -> Result<crate::value::ProtocolSuppliedValue, ExpansionFailure> {
     let mut references = Vec::new();
     if binder == over_binder && matches!(&value, Some(Value::Reference(_))) {
         references.push(crate::value::ProtocolReferenceOccurrence {
@@ -6060,9 +6040,8 @@ impl PackageProgramRefusal {
                 node,
                 failure,
             },
-            PackageProgramRefusal::Stopped(stop) => {
-                ProtocolRefusal::InitialStop(ExpansionStop::from_stop(stop))
-            }
+            PackageProgramRefusal::Fault(fault) => ProtocolRefusal::Fault(fault),
+            PackageProgramRefusal::Stopped(stop) => ProtocolRefusal::Stopped(stop),
             _ => ProtocolRefusal::fault("a-selected-package-protocol-builds"),
         }
     }
@@ -6354,7 +6333,7 @@ impl ModelRoots<'_, '_> {
     fn pull(
         &mut self,
         ctx: &EvalContext<'_>,
-    ) -> Option<Result<(Rc<ModelSimState>, u128), ExpansionStop>> {
+    ) -> Option<Result<(Rc<ModelSimState>, u128), ExpansionFailure>> {
         loop {
             if let Some(model) = &self.current {
                 if self.index < self.over {
@@ -6384,7 +6363,7 @@ struct RootStream<'s, 'a, F> {
 impl<S, E, F> crate::simulation::explore::InitialStream<S, E> for RootStream<'_, '_, F>
 where
     F: FnMut(
-        Result<(Rc<ModelSimState>, u128), ExpansionStop>,
+        Result<(Rc<ModelSimState>, u128), ExpansionFailure>,
         &mut EvalContext<'_>,
     ) -> Result<S, E>,
 {

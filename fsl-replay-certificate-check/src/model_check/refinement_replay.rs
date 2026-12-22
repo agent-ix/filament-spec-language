@@ -720,7 +720,7 @@ fn grow<T>(values: &mut Vec<T>, extra: usize, ctx: &EvalContext<'_>) -> Result<(
 fn kernel_verdict(
     ctx: &EvalContext<'_>,
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
-    stop: fsl_eval::simulation::ExpansionStop,
+    stop: fsl_eval::simulation::ExpansionFailure,
 ) -> Result<StepVerdict, ReplayRefusal> {
     if stop
         .kernel
@@ -740,7 +740,7 @@ fn kernel_verdict(
 /// carried; any other leaves the mapping unread.
 fn mapping_stop(
     ctx: &EvalContext<'_>,
-    stop: fsl_eval::simulation::ExpansionStop,
+    stop: fsl_eval::simulation::ExpansionFailure,
 ) -> Result<(), ReplayRefusal> {
     match stop.kernel {
         Some(kernel) if !matches!(*kernel, filament_exact::Stop::Semantic(_)) => {
@@ -2884,7 +2884,7 @@ fn replay_protocol_divergence(
 #[implements("FR-145-AC-10")]
 fn expansion_stop(
     protocol: &crate::refinement::protocol_system::vocabulary::AbstractProtocolSystem<'_>,
-    stop: fsl_eval::simulation::ExpansionStop,
+    stop: fsl_eval::simulation::ExpansionFailure,
     ctx: &EvalContext<'_>,
 ) -> Result<Found, ReplayRefusal> {
     // A kernel stop other than a semantic one is carried, never read as a

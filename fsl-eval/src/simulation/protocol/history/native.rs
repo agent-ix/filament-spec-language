@@ -26,7 +26,7 @@ use super::frame::Frame;
 use super::producer::Producers;
 use super::source::{Source, SourceStop};
 use super::{topology, witness};
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::ExpansionFailure;
 use crate::simulation::footprint::{Footprint, Location};
 use crate::simulation::model::{CandidateCount, ModelSimState, ModelSystem};
 use crate::simulation::protocol::identity::{PathStep, ThreadPath};
@@ -70,7 +70,7 @@ impl Effect {
 pub(super) enum Stop {
     Projection(ProjectionStop),
     Source(SourceStop),
-    Expansion(ExpansionStop),
+    Expansion(ExpansionFailure),
     Invariant(ProtocolRefusal),
     Evaluation(Box<DiagnosticEvaluation<ReferenceOrigins>>),
     Package(super::package::Stop),
@@ -174,7 +174,7 @@ pub(super) fn prepare_precheck_observation(
                     if failed.borrow().is_none() {
                         *failed.borrow_mut() = Some(original);
                     }
-                    Err(ExpansionStop {
+                    Err(ExpansionFailure {
                         cause: crate::simulation::model::EXHAUSTED,
                         limit: None,
                         allocation_requested: None,
@@ -320,7 +320,7 @@ impl Native<'_, '_, '_> {
                     if failed.borrow().is_none() {
                         *failed.borrow_mut() = Some(original);
                     }
-                    Err(ExpansionStop {
+                    Err(ExpansionFailure {
                         cause: crate::simulation::model::EXHAUSTED,
                         limit: None,
                         allocation_requested: None,
@@ -814,7 +814,7 @@ impl Native<'_, '_, '_> {
                         if failed.borrow().is_none() {
                             *failed.borrow_mut() = Some(stop);
                         }
-                        Err(ExpansionStop {
+                        Err(ExpansionFailure {
                             cause: crate::simulation::model::EXHAUSTED,
                             limit: None,
                             allocation_requested: None,

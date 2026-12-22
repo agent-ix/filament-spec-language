@@ -2410,11 +2410,9 @@ fn timed_dense_working_bytes_limit_settles_incomplete() {
         assert!(
             matches!(
                 terminal.value(),
-                TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::CertificateMaxWorkingBytes,
-                    value: 1,
-                    required: None,
-                })
+                TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                    if stop.setting == Some(ModelCheckLimit::CertificateMaxWorkingBytes.setting())
+                        && stop.bound == Some(1)
             ),
             "{claim}"
         );
@@ -2961,11 +2959,9 @@ fn a_chain_search_over_an_endless_grid_stops_at_the_iteration_limit() {
     assert!(
         matches!(
             record.terminal().expect("a terminal record").value(),
-            TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::ExactProbMaxIterations,
-                value: 10_000,
-                required: None,
-            })
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.setting == Some(ModelCheckLimit::ExactProbMaxIterations.setting())
+                    && stop.bound == Some(10_000)
         ),
         "{record:#?}"
     );
@@ -3156,11 +3152,9 @@ fn a_timed_deadline_past_the_rational_budget_settles_incomplete_naming_the_limit
     assert!(
         matches!(
             record.terminal().expect("a terminal record").value(),
-            TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
-                limit: fsl_replay::ModelCheckLimit::ExactProbMaxRationalBits,
-                value: 4,
-                required: None,
-            })
+            TerminalValue::Incomplete(fsl_replay::IncompleteCause::Stopped { stop })
+                if stop.setting == Some(fsl_replay::ModelCheckLimit::ExactProbMaxRationalBits.setting())
+                    && stop.bound == Some(4)
         ),
         "{record:#?}"
     );
@@ -3596,11 +3590,8 @@ fn a_region_subject_over_a_region_limit_settles_limit_reached_naming_the_setting
             assert!(
                 matches!(
                     refused.terminal().expect("a terminal record").value(),
-                    TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
-                        limit: actual_limit,
-                        value: actual_value,
-                        required: None,
-                    }) if *actual_limit == limit && *actual_value == admitted - 1
+                    TerminalValue::Incomplete(fsl_replay::IncompleteCause::Stopped { stop })
+                        if stop.setting == Some(limit.setting()) && stop.bound == Some(admitted - 1)
                 ),
                 "{limit:?} one below {admitted}: {refused:#?}"
             );
@@ -4522,11 +4513,9 @@ fn limits_and_cancellation_keep_their_own_cause() {
     .remove(0);
     assert!(matches!(
         record.terminal().expect("terminal").value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::CertificateMaxWorkingBytes,
-            value: 1,
-            required: None,
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::CertificateMaxWorkingBytes.setting())
+                && stop.bound == Some(1)
     ));
     assert_eq!(record.region_cause, None);
     let cancel = Cancel::new();

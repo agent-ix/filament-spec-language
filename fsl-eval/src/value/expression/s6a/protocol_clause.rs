@@ -69,7 +69,7 @@ pub(crate) struct ProtocolClauseEnv<'a> {
     pub(crate) losses: Vec<filament_semantic_value::loss::LocatedLoss>,
     /// The last hook call's stop record, recorded alongside its location;
     /// `None` when the call completed.
-    pub(crate) stop: Option<Box<filament_eval::StopRecord>>,
+    pub(crate) stop: Option<Box<filament_exact::StopRecord>>,
     /// FR-115: the evaluated frame witness of the last frame call that
     /// found a change outside the frame. Set exactly when that call's
     /// outcome is `Completed(false)`.

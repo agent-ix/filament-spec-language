@@ -1124,9 +1124,9 @@ fn key_stop(error: ModelKeyError) -> TimedStop {
     match error {
         ModelKeyError::Stopped(stop) => TimedStop::from(stop),
         ModelKeyError::Encoding(EncodingRefusal::Allocation { requested }) => {
-            TimedStop::Expansion(crate::simulation::ExpansionStop::allocation(requested))
+            TimedStop::Expansion(crate::simulation::ExpansionFailure::allocation(requested))
         }
-        _ => TimedStop::Expansion(crate::simulation::ExpansionStop::allocation(usize::MAX)),
+        _ => TimedStop::Expansion(crate::simulation::ExpansionFailure::allocation(usize::MAX)),
     }
 }
 

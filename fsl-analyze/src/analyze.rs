@@ -1648,7 +1648,8 @@ impl SettledProjection {
         if !values.any(|value| {
             matches!(
                 value.incomplete_cause(),
-                Some(IncompleteCause::Cancelled { source: recorded }) if *recorded == source
+                Some(IncompleteCause::Stopped { stop })
+                    if stop.cause == fsl_foundation::stop_record::StopCause::from(source)
             )
         }) {
             return None;
@@ -2377,7 +2378,7 @@ pub enum AnalyzeRefusal {
     #[error("protocol obligation selection stopped: {stop:?}, bound: {bound:?}")]
     ProtocolSelection {
         /// The original candidate or evaluation stop.
-        stop: fsl_eval::simulation::ExpansionStop,
+        stop: fsl_eval::simulation::ExpansionFailure,
         /// The bound of the exhausted limit, when one was reached.
         bound: Option<u64>,
     },
@@ -2428,7 +2429,7 @@ pub enum AnalyzeRefusal {
     RecordingStop(filament_exact::Stop),
     /// The original contract stop has no portable result record.
     #[error("native contract execution stopped: {0:?}")]
-    ContractNativeStop(fsl_eval::simulation::ExpansionStop),
+    ContractNativeStop(fsl_eval::simulation::ExpansionFailure),
     /// Preserve the native completion when its terminal context cannot be retained.
     #[error("native contract terminal retention refused: {failure:?}")]
     ContractTerminalRetention {
@@ -3543,7 +3544,8 @@ fn analyze_document_routed_with_precomputed<'a, A>(
     let cancelled = records.iter().any(|record| {
         matches!(
             record.value().incomplete_cause(),
-            Some(IncompleteCause::Cancelled { .. })
+            Some(IncompleteCause::Stopped { stop })
+                if matches!(stop.cause, fsl_foundation::stop_record::StopCause::Cancelled | fsl_foundation::stop_record::StopCause::Deadline)
         )
     });
     Ok(OutcomeDocument::settled(
@@ -4284,7 +4286,7 @@ pub(crate) enum Refusal {
     /// A physical graph construction refusal and its original failing native instance.
     NativeGraphConstruction {
         original: fsl_replay::StateGraphInstanceOutcome,
-        stop: fsl_eval::simulation::ExpansionStop,
+        stop: fsl_eval::simulation::ExpansionFailure,
     },
     /// A graph replay allocation diagnostic and its original failing native instance.
     NativeGraphAllocation {
@@ -6640,7 +6642,7 @@ fn run(
         return record(terminal(TerminalRecord::incomplete(
             index,
             backend,
-            IncompleteCause::Cancelled { source },
+            interrupted_cause(source),
         )));
     }
     let report = match work {
@@ -6704,7 +6706,7 @@ pub(crate) fn is_replay_materialization_failure(error: &fsl_replay::ReplayRefusa
     )
 }
 
-fn is_nonportable_contract_stop(stop: &fsl_eval::simulation::ExpansionStop) -> bool {
+fn is_nonportable_contract_stop(stop: &fsl_eval::simulation::ExpansionFailure) -> bool {
     matches!(
         stop.kernel_stop(),
         Some(
@@ -6791,7 +6793,7 @@ fn settle_finished_report(
         let (terminal_record, owner) = if matches!(report, EngineReport::Provider(_)) {
             let ran = settle(index, kind, engine, report, output_admission, exec)?;
             (
-                TerminalRecord::incomplete(index, backend, IncompleteCause::Cancelled { source }),
+                TerminalRecord::incomplete(index, backend, interrupted_cause(source)),
                 Some(*ran.accounting),
             )
         } else {
@@ -6909,7 +6911,7 @@ fn cancelled_terminal(
                     None => TerminalRecord::incomplete(
                         index,
                         backend,
-                        IncompleteCause::Cancelled { source },
+                        interrupted_cause(source),
                     ),
                 },
                 FiniteReplayReport::UndefinedStep { refuted, .. } => {
@@ -6919,13 +6921,13 @@ fn cancelled_terminal(
                     TerminalRecord::incomplete(
                         index,
                         backend,
-                        IncompleteCause::Cancelled { source },
+                        interrupted_cause(source),
                     )
                 }
             }
         }
         EngineReport::GlobalConformance(report) => report.terminal.into_cancelled(source),
-        _ => TerminalRecord::incomplete(index, backend, IncompleteCause::Cancelled { source }),
+        _ => TerminalRecord::incomplete(index, backend, interrupted_cause(source)),
     }
 }
 
@@ -7054,13 +7056,25 @@ fn protocol_retention_refusal(error: NativeModelRetention<ProtocolTransition>) -
 /// cancel is `Cancelled`, and every bound stop is `ResourceExhausted`. None of
 /// them is a verdict.
 pub(crate) fn stop_cause(record: &fsl_foundation::stop_record::StopRecord) -> IncompleteCause {
-    use fsl_foundation::stop_record::StopCause;
-    match record.cause {
-        StopCause::Deadline => IncompleteCause::TimedOut,
-        StopCause::Cancelled => IncompleteCause::Cancelled {
-            source: filament_exact::CancelCause::Requested,
-        },
-        _ => IncompleteCause::ResourceExhausted,
+    IncompleteCause::Stopped { stop: Box::new(record.clone()) }
+}
+
+pub(crate) fn interrupted_cause(cause: filament_exact::CancelCause) -> IncompleteCause {
+    IncompleteCause::Stopped {
+        stop: Box::new(fsl_foundation::stop_record::StopRecord::from_kernel(
+            filament_exact::Stop::Cancelled { cause },
+            fsl_foundation::Setting::ModelCheckSpillMemoryCeilingBytes.name(),
+        ).expect("a cancellation is a common stop")),
+    }
+}
+
+pub(crate) fn kernel_incomplete(stop: filament_exact::Stop) -> IncompleteCause {
+    match fsl_foundation::stop_record::StopRecord::from_kernel(
+        stop,
+        fsl_foundation::Setting::ModelCheckSpillMemoryCeilingBytes.name(),
+    ) {
+        Ok(stop) => IncompleteCause::Stopped { stop: Box::new(stop) },
+        Err(_) => IncompleteCause::ResourceExhausted,
     }
 }
 
@@ -8315,9 +8329,7 @@ mod proof_value_tests {
     fn a_pass_stop_or_fault_settles_only_when_the_search_closed() {
         let route = crate::test_context::TestRoot::new();
         let ctx = route.exec();
-        let causes: [fn() -> IncompleteCause; 2] = [limit, || IncompleteCause::Cancelled {
-            source: CancelCause::Requested,
-        }];
+        let causes: [fn() -> IncompleteCause; 2] = [limit, || interrupted_cause(CancelCause::Requested)];
         for make in causes {
             let settled = proof_value(proof(ProofVerdict::Stopped(make())), &outcome(true), &ctx)
                 .expect("a pass stop settles only after closure");
@@ -8328,11 +8340,9 @@ mod proof_value_tests {
                         if stop.setting == Some(ModelCheckLimit::ZoneMaxCheckWork.setting())
                             && stop.bound == Some(7)
                 )),
-                IncompleteCause::Cancelled { .. } => assert!(matches!(
+                IncompleteCause::Stopped { stop } if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled => assert!(matches!(
                     settled.incomplete_cause(),
-                    Some(IncompleteCause::Cancelled {
-                        source: CancelCause::Requested
-                    })
+                    Some(IncompleteCause::Stopped { stop }) if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
                 )),
                 other => panic!("unexpected fixture stop: {other:?}"),
             }

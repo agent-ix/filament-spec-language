@@ -8,7 +8,7 @@ use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::model::{
     operation_identity_text, ModelSystem, RowReading, StateObservation,
 };
-use fsl_eval::simulation::ExpansionStop;
+use fsl_eval::simulation::ExpansionFailure;
 use fsl_semantics::source::SourceRefinement;
 
 use crate::refinement::package::vocabulary::{PackageHistory, PackageHistoryUpdate};
@@ -154,12 +154,12 @@ impl<'a> HistoryUpdate<'a> {
         states: (&StateObservation, &StateObservation),
         bindings: &[Value],
         ctx: &mut fsl_eval::context::EvalContext<'_>,
-    ) -> Result<RowReading, ExpansionStop> {
+    ) -> Result<RowReading, ExpansionFailure> {
         match self.0 {
             Update::Source(update) => {
                 let mut owned = Vec::new();
                 owned.try_reserve_exact(bindings.len()).map_err(|_| {
-                    ExpansionStop::allocation(
+                    ExpansionFailure::allocation(
                         bindings.len().saturating_mul(std::mem::size_of::<Value>()),
                     )
                 })?;

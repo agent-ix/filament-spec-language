@@ -238,7 +238,7 @@ pub fn route_conditions(
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
     item: &ItemExec<'_>,
-) -> Result<Option<fsl_eval::simulation::model::RouteConditions>, fsl_eval::simulation::ExpansionStop>
+) -> Result<Option<fsl_eval::simulation::model::RouteConditions>, fsl_eval::simulation::ExpansionFailure>
 {
     route::conditions(system, timed, claim, item)
 }
@@ -409,7 +409,7 @@ use fsl_eval::model_subject::{ModelInstance, ModelSubject};
 use fsl_eval::simulation::model::ClauseOutcome;
 use fsl_eval::simulation::model::{NotMarkov, UndecidedSuccessor};
 use fsl_eval::simulation::StateKey;
-use fsl_eval::simulation::{ExpansionStop, NotSimulated};
+use fsl_eval::simulation::{ExpansionFailure, NotSimulated};
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::Span;
 pub use fsl_replay_base::limits::model_check_limits::ExactProbLimits;
@@ -1050,7 +1050,7 @@ pub enum ProbBuild {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProductStop {
     /// The original native construction failed physically.
-    NativeConstruction(fsl_eval::simulation::ExpansionStop),
+    NativeConstruction(fsl_eval::simulation::ExpansionFailure),
     /// An EN-5 product budget (FR-203): `max_states`, `max_transitions` or
     /// `max_automaton_states`, named by its `ExactProb*` limit, with the
     /// value that was reached.
@@ -1078,7 +1078,7 @@ pub enum ProductRefusal {
     NotSimulated(NotSimulated),
     /// A state's expansion stopped (FR-120).
     #[error("expansion stopped: {0:?}")]
-    Expansion(ExpansionStop),
+    Expansion(ExpansionFailure),
     /// A drawn vector has no post-state, or several under a workload
     /// (ADR-024 PM-3).
     #[error("not a Markov chain: {0:?}")]

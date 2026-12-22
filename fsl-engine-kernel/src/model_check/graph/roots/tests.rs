@@ -29,7 +29,7 @@ impl TransitionSystem for Repeated {
         state.0
     }
 
-    fn successors(&self, _: &Root, _: &mut EvalContext<'_>) -> Result<Expansion<u8, Root, ()>, ExpansionStop> {
+    fn successors(&self, _: &Root, _: &mut EvalContext<'_>) -> Result<Expansion<u8, Root, ()>, ExpansionFailure> {
         Ok(Expansion {
             successors: Vec::new(),
             findings: Vec::new(),
@@ -276,7 +276,7 @@ impl TransitionSystem for Distinct {
         *state
     }
 
-    fn successors(&self, _: &u32, _: &mut EvalContext<'_>) -> Result<Expansion<u8, u32, ()>, ExpansionStop> {
+    fn successors(&self, _: &u32, _: &mut EvalContext<'_>) -> Result<Expansion<u8, u32, ()>, ExpansionFailure> {
         Ok(Expansion {
             successors: Vec::new(),
             findings: Vec::new(),

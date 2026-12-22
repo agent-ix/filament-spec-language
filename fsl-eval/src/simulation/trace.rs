@@ -7,7 +7,7 @@ use filament_semantic_value::selection::DefinitionRef;
 use ix_trace_rs::implements;
 
 use crate::context::EvalContext;
-use crate::simulation::expansion::{ExpansionStop, StateFindings};
+use crate::simulation::expansion::{ExpansionFailure, StateFindings};
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::StateKey;
 use fsl_foundation::diagnostic::EncodingRefusal;
@@ -36,7 +36,7 @@ pub enum StopReason {
     StepLimit,
     /// The current state had no successors to draw from.
     NoSuccessors,
-    /// The system returned an `ExpansionStop` with this cause at the
+    /// The system returned an `ExpansionFailure` with this cause at the
     /// trace's last state (FR-101-AC-14).
     Stopped(CatalogCode),
     /// The caller's end condition held at the trace's last state, which the
@@ -246,7 +246,7 @@ where
                 successors,
                 findings,
             } => (successors, findings),
-            Expanded::Stopped(ExpansionStop {
+            Expanded::Stopped(ExpansionFailure {
                 allocation_requested: Some(requested),
                 ..
             }) => {
@@ -257,7 +257,7 @@ where
             Expanded::Stopped(stop) if recorded == Some(stop.cause) => {
                 let findings = match system.findings_at_stop(&current, ctx) {
                     Ok(findings) => findings,
-                    Err(ExpansionStop {
+                    Err(ExpansionFailure {
                         allocation_requested: Some(requested),
                         ..
                     }) => {

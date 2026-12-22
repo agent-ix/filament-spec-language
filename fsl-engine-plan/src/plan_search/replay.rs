@@ -849,7 +849,7 @@ fn selected_outcome<R, O: PlanOperations<R>>(
 
 fn native_failure<R, O: PlanOperations<R>>(
     ops: &O,
-    stop: fsl_eval::simulation::ExpansionStop,
+    stop: fsl_eval::simulation::ExpansionFailure,
     ctx: &EvalContext<'_>,
 ) -> PlanSearchError<O::Stop> {
     match stop.into_kernel_stop() {

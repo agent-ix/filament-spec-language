@@ -671,17 +671,13 @@ fn assert_task_verdict(
             use fsl_replay::IncompleteCause;
             match (a, b) {
                 (
-                    IncompleteCause::LimitReached {
-                        limit: a,
-                        value: av,
-                        required: ar,
-                    },
-                    IncompleteCause::LimitReached {
-                        limit: b,
-                        value: bv,
-                        required: br,
-                    },
-                ) => assert_eq!((a, av, ar), (b, bv, br), "{context}"),
+                    IncompleteCause::Stopped { stop: a },
+                    IncompleteCause::Stopped { stop: b },
+                ) => {
+                    assert_eq!(a.setting, b.setting, "{context}");
+                    assert_eq!(a.bound, b.bound, "{context}");
+                    assert_eq!(a.needed, b.needed, "{context}");
+                }
                 (
                     IncompleteCause::Cancelled { source: a },
                     IncompleteCause::Cancelled { source: b },
@@ -1960,10 +1956,8 @@ fn the_certificate_budgets_and_cancellation_stop_the_task_product_check() {
     assert_task_verdict(
         verdict(&world, "SFp", &built.certificate, edges),
         Ok(ZoneCertificateVerdict::Stopped(
-            fsl_replay::IncompleteCause::LimitReached {
-                limit: fsl_replay::ModelCheckLimit::CertificateMaxEdges,
-                value: 1,
-                required: None,
+            fsl_replay::IncompleteCause::Stopped {
+                stop: fsl_replay::ModelCheckLimit::CertificateMaxEdges.stop_record(1, None),
             },
         )),
         format_args!("task-product certificate"),
@@ -1975,10 +1969,8 @@ fn the_certificate_budgets_and_cancellation_stop_the_task_product_check() {
     assert_task_verdict(
         verdict(&world, "SFp", &built.certificate, bytes),
         Ok(ZoneCertificateVerdict::Stopped(
-            fsl_replay::IncompleteCause::LimitReached {
-                limit: fsl_replay::ModelCheckLimit::CertificateMaxBytes,
-                value: 1,
-                required: None,
+            fsl_replay::IncompleteCause::Stopped {
+                stop: fsl_replay::ModelCheckLimit::CertificateMaxBytes.stop_record(1, None),
             },
         )),
         format_args!("task-product certificate"),

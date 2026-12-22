@@ -241,8 +241,7 @@ impl<'p> PackageModelInput<'p> {
             }
             let mut first = None;
             for release in sets.releases() {
-                context
-                    .poll()?;
+                context.poll()?;
                 if release.task_set() != task_set.name() {
                     continue;
                 }

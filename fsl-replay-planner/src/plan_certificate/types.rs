@@ -8,7 +8,7 @@ use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     Action, Draw, ModelSimState, ModelSystem, ScheduledIdentity, SharedClauseOutcome,
 };
-use fsl_eval::simulation::ExpansionStop;
+use fsl_eval::simulation::ExpansionFailure;
 use fsl_foundation::stop_record::{StopCause, StopRecord};
 use ix_trace_rs::implements;
 
@@ -416,7 +416,7 @@ pub enum RuleStop {
     /// The original evaluator contract fault, distinct from cancellation.
     Fault(filament_semantic_value::catalog::InternalFault),
     /// The original native model constructor stopped before a state existed.
-    NativeConstruction(Box<ExpansionStop>),
+    NativeConstruction(Box<ExpansionFailure>),
     /// A value, storage, search, live-frame or input bound stopped the
     /// evaluation. It establishes nothing about the plan.
     Stopped(Box<StopRecord>),
@@ -454,7 +454,7 @@ impl RuleStop {
             Ok(record) => record.into(),
             Err(fsl_foundation::stop_record::NotAStop(Stop::Physical(
                 filament_exact::PhysicalStop::Allocation { requested_bytes },
-            ))) => Self::NativeConstruction(Box::new(ExpansionStop::allocation(requested_bytes))),
+            ))) => Self::NativeConstruction(Box::new(ExpansionFailure::allocation(requested_bytes))),
             Err(fsl_foundation::stop_record::NotAStop(other)) => Self::Kernel(other),
         }
     }

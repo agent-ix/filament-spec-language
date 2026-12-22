@@ -379,12 +379,12 @@ pub(super) fn item<'a>(
                             Err(failure) => {
                                 let cause = match failure {
                                     filament_eval::CallFailure::Cancelled(source) => {
-                                        fsl_replay::IncompleteCause::Cancelled { source }
+                                        crate::analyze::interrupted_cause(source)
                                     }
                                     filament_eval::CallFailure::Supplied(stop) => {
                                         match stop.cause {
                                             filament_semantic_value::supplied_stop::SuppliedCause::Cancelled(source) => {
-                                                fsl_replay::IncompleteCause::Cancelled { source }
+                                                crate::analyze::interrupted_cause(source)
                                             }
                                             _ => fsl_replay::IncompleteCause::ResourceExhausted,
                                         }
@@ -548,7 +548,7 @@ fn canonical_read_refusal(refusal: fsl_replay::spine::RunRefusal) -> Refusal {
     use fsl_replay::{DeclineCode, IncompleteCause, ProofRefusalCause};
 
     if let Some(source) = refusal.cancel_cause() {
-        return Refusal::Incomplete(IncompleteCause::Cancelled { source });
+        return Refusal::Incomplete(crate::analyze::interrupted_cause(source));
     }
     let refusal = match refusal {
         fsl_replay::spine::RunRefusal::Stopped(stop) => {
@@ -610,9 +610,8 @@ mod refusal_tests {
         ));
         assert!(matches!(
             report,
-            Refusal::Incomplete(fsl_replay::IncompleteCause::Cancelled {
-                source: filament_exact::CancelCause::Requested
-            })
+            Refusal::Incomplete(fsl_replay::IncompleteCause::Stopped { stop })
+                if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ));
     }
 }

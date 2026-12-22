@@ -5,7 +5,7 @@ use filament_exact::{CancelCause, Integer};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::simulation::model::{ClauseOutcome, NotMarkov};
-use fsl_eval::simulation::{ExpansionStop, RequiresBound};
+use fsl_eval::simulation::{ExpansionFailure, RequiresBound};
 use fsl_semantics::model::observation::AdmissionFailure;
 
 use crate::probability_certificate::document::vocabulary::ProbabilityDocumentError;
@@ -26,7 +26,7 @@ pub enum StatisticalStop {
     Stopped(fsl_foundation::stop_record::StopRecord),
     /// A sample's expansion stopped (ADR-024 ST-10), for example on the
     /// clause meter.
-    Expansion(ExpansionStop),
+    Expansion(ExpansionFailure),
     /// A semantic family stopped independently of the meter.
     FamilyIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The original shared semantic-family stop, retained without copying its cause.
@@ -109,7 +109,7 @@ pub enum OnEachRead {
 pub enum StatisticalRefusal {
     /// The original native model constructor stopped before a value existed.
     #[error("native model construction stopped: {0:?}")]
-    NativeConstruction(fsl_eval::simulation::ExpansionStop),
+    NativeConstruction(fsl_eval::simulation::ExpansionFailure),
     /// A claim predicate's read was refused with no value undefined: its
     /// truth at the state is not known (FR-196's `PredicateRefused`, which
     /// EN-5 returns for the same read).

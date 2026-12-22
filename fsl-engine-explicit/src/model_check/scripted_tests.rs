@@ -11,7 +11,7 @@ use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ClauseOutcome, ModelFinding, ModelSimState, ModelSystem};
 use fsl_eval::simulation::test_route::with_ctx;
-use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, TransitionSystem};
+use fsl_eval::simulation::{ExpansionLimit, ExpansionFailure, TransitionSystem};
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::model_check::counterexample::{
@@ -279,7 +279,7 @@ fn a_tp4_binding_that_ends_on_max_candidates_does_not_end_the_item() {
     let versions = versions_of(&world);
     let _script = Scripted::install(move |state| {
         (versions(state) == (1, 1)).then(|| {
-            Script::Stop(ExpansionStop {
+            Script::Stop(ExpansionFailure {
                 allocation_requested: None,
                 cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
                 limit: Some(ExpansionLimit::MaxCandidates),
@@ -301,7 +301,7 @@ fn a_tp4_binding_that_ends_on_max_candidates_does_not_end_the_item_in_either_ord
     let versions = versions_of(&world);
     let _script = Scripted::install(move |state| {
         (versions(state) == (1, 1)).then(|| {
-            Script::Stop(ExpansionStop {
+            Script::Stop(ExpansionFailure {
                 allocation_requested: None,
                 cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
                 limit: Some(ExpansionLimit::MaxCandidates),
@@ -330,11 +330,9 @@ fn a_cancellation_when_binding_b_is_read_overrides_binding_a() {
     assert!(
         matches!(
             outcome,
-            Ok(ModelCheckOutcome::Stopped {
-                cause: fsl_replay_base::result::terminal_data::IncompleteCause::Cancelled { .. },
-                limit: None,
+            Ok(ModelCheckOutcome::Stopped { stop,
                 ..
-            })
+            }) if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ),
         "{outcome:?}"
     );

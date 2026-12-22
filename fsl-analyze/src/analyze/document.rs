@@ -1789,7 +1789,7 @@ fn decoded_probabilistic_input<'a>(
 pub enum ResolvedItem {
     /// Request-wide selection failed before negotiation. This is returned
     /// alone, with the original expansion stop and its bound, never as a claim.
-    SelectionStopped(fsl_eval::simulation::ExpansionStop, Option<u64>),
+    SelectionStopped(fsl_eval::simulation::ExpansionFailure, Option<u64>),
     /// An item `analyze` runs once it is negotiated.
     Claim(Box<ResolvedClaim>),
     /// A claim settled before negotiation, retaining its request and required flag.

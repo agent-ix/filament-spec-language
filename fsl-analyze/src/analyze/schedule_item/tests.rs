@@ -203,11 +203,12 @@ fn retaining_shares_one_original_cause_and_reuses_owner() {
 #[trace("FSpec-FR-331-AC-87")]
 fn retaining_fixed_stops_stay_inline_without_storage() {
     with_storage(0, |exec| {
-        let (terminal, retained) = TerminalValue::Incomplete(IncompleteCause::TimedOut)
+        let stopped = crate::analyze::interrupted_cause(filament_exact::CancelCause::Deadline);
+        let (terminal, retained) = TerminalValue::Incomplete(stopped)
             .try_split_for_retention(exec.bounds(), exec.builder())
             .unwrap_or_else(|error| std::panic::panic_any(error));
-        assert!(matches!(terminal, TerminalValue::Incomplete(IncompleteCause::TimedOut)));
-        assert!(matches!(retained, TerminalValue::Incomplete(IncompleteCause::TimedOut)));
+        assert!(matches!(terminal, TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) if stop.cause == fsl_foundation::stop_record::StopCause::Deadline));
+        assert!(matches!(retained, TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) if stop.cause == fsl_foundation::stop_record::StopCause::Deadline));
     });
 }
 

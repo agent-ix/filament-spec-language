@@ -2,7 +2,7 @@
 //! EN-6 outcomes and refusal data consumed by replay-side settlement.
 
 use fsl_eval::simulation::model::ModelKeyError;
-use fsl_eval::simulation::{ExpansionStop, RequiresBound};
+use fsl_eval::simulation::{ExpansionFailure, RequiresBound};
 use fsl_foundation::Code;
 use fsl_semantics::family::ClassifyFailure;
 
@@ -76,7 +76,7 @@ pub enum ZoneCheckOutcome<S> {
 pub enum ZoneCheckRefusal {
     /// The original native constructor stopped before a value existed.
     #[error("native construction stopped: {0:?}")]
-    NativeConstruction(ExpansionStop),
+    NativeConstruction(ExpansionFailure),
     /// A checked source key could not be constructed.
     #[error("zone certificate source key refused ({code:?}): {original:?}")]
     SourceKey {
@@ -123,8 +123,8 @@ pub enum ZoneCheckRefusal {
     Fault(&'static str),
 }
 
-impl From<ExpansionStop> for ZoneCheckRefusal {
-    fn from(stop: ExpansionStop) -> Self {
+impl From<ExpansionFailure> for ZoneCheckRefusal {
+    fn from(stop: ExpansionFailure) -> Self {
         Self::NativeConstruction(stop)
     }
 }
@@ -142,7 +142,7 @@ impl From<fsl_eval::automaton::WindowRefusal> for ZoneCheckRefusal {
             ) => Self::Automaton(error),
             fsl_eval::automaton::WindowRefusal::Stopped(
                 fsl_eval::automaton::TimedClaimError::Stopped(stop),
-            ) => Self::NativeConstruction(ExpansionStop::from(stop)),
+            ) => Self::NativeConstruction(ExpansionFailure::from(stop)),
         }
     }
 }

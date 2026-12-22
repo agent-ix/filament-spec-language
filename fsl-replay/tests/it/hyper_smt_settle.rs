@@ -9,7 +9,7 @@ use fsl_eval::smt::{Measure, Refusal as SmtRefusal};
 use fsl_replay::{
     settle_hyper_smt, BoundCovers, Certification, Code, HyperProductIdentity, HyperQueryRequest,
     HyperSettleRefusal, HyperSmtOutcome, HyperSmtResult, IncompleteCause, InconclusiveCause,
-    ModelCheckLimit, ModelCheckLimits, ProductMember, ProofBasis, ReachedLimit, SettlementBasis,
+    ModelCheckLimit, ModelCheckLimits, ProductMember, ProofBasis, SettlementBasis,
     SmtEncodingLimits, SmtMethod, TerminalValue,
 };
 use ix_trace_rs::trace;
@@ -393,7 +393,7 @@ fn solver_unknown_timeout_cancellation_and_fault_keep_their_distinct_rows() {
     .unwrap();
     assert!(matches!(
         (timed_out.value()).native_value(),
-        TerminalValue::Incomplete(IncompleteCause::TimedOut)
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
     ));
     assert_eq!(timed_out.method(), "smt-unrolling");
 
@@ -409,9 +409,7 @@ fn solver_unknown_timeout_cancellation_and_fault_keep_their_distinct_rows() {
     .unwrap();
     assert!(matches!(
         (cancelled.value()).native_value(),
-        TerminalValue::Incomplete(IncompleteCause::Cancelled {
-            source: CancelCause::Requested
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
     ));
 
     let fault = settle(
@@ -440,28 +438,18 @@ fn smt_limit_stops_are_named_and_non_smt_limits_refuse() {
         "v",
         "v",
         HyperSmtResult::LimitStopped {
-            limit: ReachedLimit {
-                limit: ModelCheckLimit::SmtMaxSolverSteps,
-                value: 1000,
-            },
+            limit: ModelCheckLimit::SmtMaxSolverSteps.stop_record(1000, None),
             method: SmtMethod::KInduction,
         },
     )
     .unwrap();
     assert!(matches!(
         (record.value()).native_value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::SmtMaxSolverSteps,
-            value: 1000,
-            required: None,
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) if stop.setting == Some(ModelCheckLimit::SmtMaxSolverSteps.setting()) && stop.bound == Some(1000)
     ));
     assert_eq!(
-        record.limit_reached(),
-        Some(ReachedLimit {
-            limit: ModelCheckLimit::SmtMaxSolverSteps,
-            value: 1000,
-        })
+        record.stop().map(|stop| (stop.setting, stop.bound)),
+        Some((Some(ModelCheckLimit::SmtMaxSolverSteps.setting()), Some(1000)))
     );
 
     let time_record = settle(
@@ -469,10 +457,7 @@ fn smt_limit_stops_are_named_and_non_smt_limits_refuse() {
         "v",
         "v",
         HyperSmtResult::LimitStopped {
-            limit: ReachedLimit {
-                limit: ModelCheckLimit::SmtMaxSolverTime,
-                value: 5,
-            },
+            limit: ModelCheckLimit::SmtMaxSolverTime.stop_record(5, None),
             method: SmtMethod::SmtUnrolling,
         },
     )
@@ -480,11 +465,7 @@ fn smt_limit_stops_are_named_and_non_smt_limits_refuse() {
     assert_eq!(time_record.method(), "smt-unrolling");
     assert!(matches!(
         (time_record.value()).native_value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::SmtMaxSolverTime,
-            value: 5,
-            required: None,
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) if stop.setting == Some(ModelCheckLimit::SmtMaxSolverTime.setting()) && stop.bound == Some(5)
     ));
 
     assert!(matches!(
@@ -493,16 +474,13 @@ fn smt_limit_stops_are_named_and_non_smt_limits_refuse() {
             "v",
             "v",
             HyperSmtResult::LimitStopped {
-                limit: ReachedLimit {
-                    limit: ModelCheckLimit::MaxStates,
-                    value: 5
-                },
+                limit: ModelCheckLimit::MaxStates.stop_record(5, None),
                 method: SmtMethod::KInduction,
             }
         )
         .unwrap_err(),
         HyperSettleRefusal::LimitNotApplicable {
-            limit: ModelCheckLimit::MaxStates
+            limit: stop if stop.setting == Some(ModelCheckLimit::MaxStates.setting())
         }
     ));
     assert!(matches!(
@@ -511,16 +489,13 @@ fn smt_limit_stops_are_named_and_non_smt_limits_refuse() {
             "v",
             "v",
             HyperSmtResult::LimitStopped {
-                limit: ReachedLimit {
-                    limit: ModelCheckLimit::SmtEncodingMaxConstants,
-                    value: 7,
-                },
+                limit: ModelCheckLimit::SmtEncodingMaxConstants.stop_record(7, None),
                 method: SmtMethod::KInduction,
             },
         )
         .unwrap_err(),
         HyperSettleRefusal::LimitNotApplicable {
-            limit: ModelCheckLimit::SmtEncodingMaxConstants
+            limit: stop if stop.setting == Some(ModelCheckLimit::SmtEncodingMaxConstants.setting())
         }
     ));
 }
@@ -568,11 +543,7 @@ fn encoding_refusals_keep_their_distinct_rows() {
     .unwrap();
     assert!(matches!(
         (too_large.value()).native_value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::SmtEncodingMaxConstants,
-            value: 7,
-            required: None,
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) if stop.setting == Some(ModelCheckLimit::SmtEncodingMaxConstants.setting()) && stop.bound == Some(7)
     ));
 
     assert!(matches!(

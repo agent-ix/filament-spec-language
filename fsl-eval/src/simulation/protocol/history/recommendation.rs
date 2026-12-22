@@ -14,7 +14,7 @@ use super::values::ValueConstructionStop;
 use crate::simulation::model::{
     CandidateCount, DiagnosticRecommendation, DiagnosticValueBuild, OperationRef,
 };
-use crate::simulation::ExpansionStop;
+use crate::simulation::ExpansionFailure;
 
 /// The native recommendation loop enumerates the actual receiver/arguments
 /// and selected preconditions. It never constructs a result or checks a post
@@ -159,8 +159,8 @@ pub(super) fn produce(
     }
 }
 
-fn unwind() -> ExpansionStop {
-    ExpansionStop {
+fn unwind() -> ExpansionFailure {
+    ExpansionFailure {
         cause: crate::simulation::model::EXHAUSTED,
         limit: None,
         allocation_requested: None,

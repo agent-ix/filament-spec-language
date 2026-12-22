@@ -14,7 +14,7 @@ use super::memory::MemoryModel;
 use super::{Entry, ProtocolRefusal, ProtocolState, ProtocolSystem};
 use crate::simulation::model::encode::{value_enc, Enc, Typing};
 use crate::simulation::model::ModelKeyExpansionError;
-use crate::simulation::{Bounded, ExpansionStop, StateKey, TransitionSystem};
+use crate::simulation::{Bounded, ExpansionFailure, StateKey, TransitionSystem};
 use fsl_foundation::diagnostic::EncodingRefusal;
 
 /// Which business-effect identities a checked item reads (FR-205 "Read
@@ -806,7 +806,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         &self,
         state: &ProtocolState<M>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<super::steps::Keyed<M>, ExpansionStop> {
+    ) -> Result<super::steps::Keyed<M>, ExpansionFailure> {
         let (mut expansion, cut) = self
             .expand_keyed(state, super::identity_limits(), ctx)
             .map_err(super::steps::default_expansion_stop)?;
@@ -821,7 +821,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             ProtocolState<M>,
             crate::simulation::model::ModelFinding,
         >,
-    ) -> Result<(), super::ExpansionStop> {
+    ) -> Result<(), super::ExpansionFailure> {
         self.canonical_successors_with_identity(expansion, super::identity_limits())
             .map_err(|_| super::broken())
     }
@@ -857,7 +857,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         transition: &ProtocolTransition,
         target: &ProtocolState<M>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Option<(ProtocolTransition, ProtocolState<M>)>, super::ExpansionStop> {
+    ) -> Result<Option<(ProtocolTransition, ProtocolState<M>)>, super::ExpansionFailure> {
         self.concrete_cycle_step_with_identity(
             source,
             transition,
@@ -925,7 +925,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 return Ok(Some((candidate, state)));
             }
         }
-        Err(super::ExpansionStop::from(ProtocolRefusal::fault(
+        Err(super::ExpansionFailure::from(ProtocolRefusal::fault(
             "a-cycle-edge-has-a-concrete-successor",
         ))
         .into())

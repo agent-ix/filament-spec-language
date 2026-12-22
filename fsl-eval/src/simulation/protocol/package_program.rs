@@ -12,8 +12,10 @@ use std::collections::BTreeMap;
 use crate::context::EvalContext;
 use filament_checked::model::protocol::{EdgeKind, Port, ProtocolNodeId};
 use filament_eval::CallFailure;
-use filament_exact::{NodeKey, Stop, StorageBox};
+use filament_exact::{NodeKey, StorageBox};
+use fsl_foundation::stop_record::StopRecord;
 use filament_semantic_value::memory::MemoryModelName;
+use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::protocol::{ChannelCapacity, ChannelDelivery, ChannelOverflow};
 use fsl_package_read::protocol_view::{
     self, ChannelOrdering, ControlBody, ControlOperation, Delivery, Overflow, ParallelJoinPolicy,
@@ -291,10 +293,17 @@ fn literal_value<'t>(
     term: &'t filament_contract_model::CheckedTerm,
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
-) -> Result<Option<filament_contract_model::CheckedLiteralValue<'t>>, Stop> {
-    Ok(term
-        .literal_read(bounds, storage)?
-        .map(|literal| literal.value))
+) -> Result<Option<filament_contract_model::CheckedLiteralValue<'t>>, PackageProgramRefusal> {
+    let literal = term.literal_read(bounds, storage).map_err(|stop| {
+        match StopRecord::from_kernel(stop, fsl_foundation::Setting::StorageBuilderBytes.name()) {
+            Ok(stop) => PackageProgramRefusal::Stopped(stop),
+            Err(_) => PackageProgramRefusal::Fault(InternalFault::new(
+                "package-protocol",
+                "literal-read-refusal-is-a-stop-or-typed-package-error",
+            )),
+        }
+    })?;
+    Ok(literal.map(|literal| literal.value))
 }
 
 fn channels(
@@ -438,17 +447,22 @@ pub enum PackageProgramRefusal {
     /// The caller's bounds, storage or cancellation stopped reading the
     /// package form: a stop, never a refusal of the protocol.
     #[error("package protocol construction stopped: {0:?}")]
-    Stopped(Stop),
+    Stopped(StopRecord),
+    /// A non-stop kernel failure while reading the package's admitted form.
+    #[error("package protocol construction fault: {0}")]
+    Fault(InternalFault),
 }
 
-impl From<Stop> for PackageProgramRefusal {
-    fn from(stop: Stop) -> Self {
+impl From<StopRecord> for PackageProgramRefusal {
+    fn from(stop: StopRecord) -> Self {
         Self::Stopped(stop)
     }
 }
 
 /// The caller's stop a selection failure carries when its read stopped.
-pub(super) fn selection_stop(failure: &fsl_package_read::BareSelectionFailure) -> Option<Stop> {
+pub(super) fn selection_stop(
+    failure: &fsl_package_read::BareSelectionFailure,
+) -> Option<StopRecord> {
     match failure {
         fsl_package_read::BareSelectionFailure::Slot(
             fsl_package_read::SlotSelectionFailure::Stopped(stop),
@@ -1408,7 +1422,7 @@ impl<'a> PackageProtocolProgram<'a> {
                         let Some(term) = member(replication, name) else {
                             return Ok(None);
                         };
-                        Ok::<_, Stop>(match literal_value(term, bounds, storage)? {
+                        Ok::<_, PackageProgramRefusal>(match literal_value(term, bounds, storage)? {
                             Some(filament_contract_model::CheckedLiteralValue::Text(text)) => {
                                 Some(text)
                             }

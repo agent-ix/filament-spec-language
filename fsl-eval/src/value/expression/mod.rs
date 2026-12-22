@@ -2668,11 +2668,7 @@ fn evaluate_declaration(
     };
     let outcome: FamilyOutcome<Value> = outcome;
     // A family-owned result that took no dispatch of its own still stopped here.
-    let stop = match (stop, &outcome) {
-        (None, FamilyOutcome::Evaluated(Outcome::Completed(_))) => None,
-        (None, _) => Some(Box::new(ctx.stop_record(None))),
-        (recorded, _) => recorded,
-    };
+    let stop = stop;
     Ok(Evaluation {
         outcome,
         location,
@@ -2987,7 +2983,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        ) -> Result<Evaluation, TemporalUseFailure> {
+    ) -> Result<Evaluation, TemporalUseFailure> {
         let _ = claim;
         self.evaluate_holds(atom, over, captures, objects, ctx)
             .map_err(TemporalUseFailure::Call)
@@ -3005,7 +3001,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        ) -> Result<Evaluation, TemporalUseFailure> {
+    ) -> Result<Evaluation, TemporalUseFailure> {
         let _ = claim;
         self.evaluate_package_capture(clause, index, over, captures, objects, ctx)
             .map_err(TemporalUseFailure::Call)
@@ -3024,7 +3020,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        ) -> Result<Evaluation, TemporalUseFailure> {
+    ) -> Result<Evaluation, TemporalUseFailure> {
         let _ = claim;
         self.evaluate_model_holds(
             atom,
@@ -3049,7 +3045,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         observation: ObservationIdentity,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        ) -> Result<ClauseEvaluation, TemporalUseFailure> {
+    ) -> Result<ClauseEvaluation, TemporalUseFailure> {
         let _ = claim;
         self.evaluate_holds_traced(atom, binders, objects, observation, ctx)
             .map_err(TemporalUseFailure::Call)
@@ -3065,7 +3061,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        ) -> Result<Evaluation, TemporalUseFailure> {
+    ) -> Result<Evaluation, TemporalUseFailure> {
         let _ = claim;
         self.evaluate_guard(clause, over, objects, ctx)
             .map_err(TemporalUseFailure::Call)
@@ -3083,7 +3079,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        ) -> Result<Evaluation, TemporalUseFailure> {
+    ) -> Result<Evaluation, TemporalUseFailure> {
         let _ = claim;
         self.evaluate_model_guard(
             clause,
@@ -4233,15 +4229,16 @@ impl CheckedPackageEvaluation for CheckedPackage {
             )?;
             if options.function_case_limit == 0 {
                 function_case_limit_reached = true;
+                let stop = Stop::ValueLimit {
+                    limit: filament_exact::LimitKind::LiveOccurrences,
+                    bound: 0,
+                    needed: filament_exact::Needed::Exact(1),
+                };
                 return Ok(Evaluation {
-                    outcome: FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
-                        limit: filament_exact::LimitKind::LiveOccurrences,
-                        bound: 0,
-                        needed: filament_exact::Needed::Exact(1),
-                    })),
+                    outcome: FamilyOutcome::Evaluated(Outcome::Stopped(stop.clone())),
                     location: Some(state.body().location().clone()),
                     losses: Vec::new(),
-                    stop: Some(Box::new(ctx.stop_record(None))),
+                    stop: ctx.stop_record(stop, None).map(Box::new),
                     peak_live_occurrences: 0,
                 });
             }
@@ -4696,7 +4693,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        ) -> Result<Evaluation, TemporalUseFailure> {
+    ) -> Result<Evaluation, TemporalUseFailure> {
         evaluate_holds_at_claim(self, atom, over, captures, objects, ctx, claim)
             .map_err(TemporalUseFailure::Call)
     }
@@ -4713,7 +4710,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        ) -> Result<Evaluation, TemporalUseFailure> {
+    ) -> Result<Evaluation, TemporalUseFailure> {
         evaluate_model_holds_at_claim(
             self,
             atom,
@@ -4738,7 +4735,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         observation: ObservationIdentity,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        ) -> Result<ClauseEvaluation, TemporalUseFailure> {
+    ) -> Result<ClauseEvaluation, TemporalUseFailure> {
         evaluate_holds_traced_at_claim(self, atom, binders, objects, observation, ctx, claim)
             .map_err(TemporalUseFailure::Call)
     }
@@ -4752,7 +4749,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        ) -> Result<Evaluation, TemporalUseFailure> {
+    ) -> Result<Evaluation, TemporalUseFailure> {
         evaluate_guard_at_claim(self, clause, over, objects, ctx, claim)
             .map_err(TemporalUseFailure::Call)
     }
@@ -4768,7 +4765,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        ) -> Result<Evaluation, TemporalUseFailure> {
+    ) -> Result<Evaluation, TemporalUseFailure> {
         evaluate_model_guard_at_claim(
             self,
             clause,

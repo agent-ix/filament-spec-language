@@ -556,11 +556,7 @@ fn public_handoff_stops_at_its_own_exact_stage_limits_and_cancellation() {
             };
             assert!(matches!(
                 request.assemble_smt_certificate(&bytes, &short, &Cancel::new()),
-                Err(Error::Stopped(IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::CertificateMaxBytes,
-                    value: _bound,
-                    required: None,
-                }))
+                Err(Error::Stopped(IncompleteCause::Stopped { stop })) if stop.setting == Some(ModelCheckLimit::CertificateMaxBytes.setting())
             ));
         }
         for bound in [0, 7] {
@@ -570,24 +566,18 @@ fn public_handoff_stops_at_its_own_exact_stage_limits_and_cancellation() {
             };
             assert!(matches!(
                 request.assemble_smt_certificate(&bytes, &short, &Cancel::new()),
-                Err(Error::Stopped(IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::CertificateMaxEdges,
-                    value: _bound,
-                    required: None,
-                }))
+                Err(Error::Stopped(IncompleteCause::Stopped { stop })) if stop.setting == Some(ModelCheckLimit::CertificateMaxEdges.setting())
             ));
         }
         let cancel = Cancel::new();
         cancel.cancel(CancelCause::Requested);
         assert!(matches!(
             request.assemble_smt_certificate(&bytes, &limits, &cancel),
-            Err(Error::Stopped(IncompleteCause::Cancelled {
-                source: CancelCause::Requested
-            }))
+            Err(Error::Stopped(IncompleteCause::Stopped { stop })) if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ));
         assert!(matches!(
             request.check_smt_proof(&certificate, &limits, &mut ctx),
-            Ok(SmtProofCheck::Stopped(IncompleteCause::LimitReached { .. }))
+            Ok(SmtProofCheck::Stopped(IncompleteCause::Stopped { .. }))
         ));
         assert!(matches!(
             request.check_smt_proof(&certificate, &CertificateCheckLimits::default(), &mut ctx),

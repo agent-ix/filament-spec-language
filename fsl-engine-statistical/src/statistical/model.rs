@@ -50,7 +50,7 @@ use fsl_eval::simulation::model::{
     TimedSampleStop, TimedState, TimedStop, TimedSystem, TransitionId, UndefinedContract,
 };
 use fsl_eval::simulation::{
-    ExpansionStop, NotSimulated, Permutation, ProbabilisticSampler, SampleStop,
+    ExpansionFailure, NotSimulated, Permutation, ProbabilisticSampler, SampleStop,
     SampledDisagreement, SampledPosition, SampledReplayRefusal, SampledStep, StepAt, SymmetryGroup,
     TimedRecord, TotalAboveDrawRange, TransitionSystem,
 };
@@ -1540,7 +1540,7 @@ impl From<SampleHalt> for Ended {
 /// `runtime_invariant`/`established-invariant-broken`: a stop of a broken
 /// invariant, which settles `failed` (FR-192).
 fn broken() -> SampleHalt {
-    SampleHalt::Expansion(fsl_eval::simulation::ExpansionStop {
+    SampleHalt::Expansion(fsl_eval::simulation::ExpansionFailure {
         allocation_requested: None,
         cause: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
         limit: None,
@@ -1555,15 +1555,15 @@ impl From<Stop> for SampleHalt {
     fn from(stop: Stop) -> Self {
         match stop {
             Stop::Cancelled { cause } => Self::Cancelled(cause),
-            other => Self::Expansion(ExpansionStop::from_stop(other)),
+            other => Self::Expansion(ExpansionFailure::from_stop(other)),
         }
     }
 }
 
-impl From<ExpansionStop> for SampleHalt {
+impl From<ExpansionFailure> for SampleHalt {
     /// An expansion stopped by a cancellation or deadline is the run's
     /// cancellation; any other expansion stop is that stop.
-    fn from(stop: ExpansionStop) -> Self {
+    fn from(stop: ExpansionFailure) -> Self {
         match stop.kernel_stop() {
             Some(Stop::Cancelled { cause }) => Self::Cancelled(*cause),
             _ => Self::Expansion(stop),
@@ -1588,7 +1588,7 @@ fn record_halt(record: &StopRecord) -> SampleHalt {
         | StopCause::StorageLimit
         | StopCause::SearchLimit
         | StopCause::LiveFrames
-        | StopCause::InputLimit => SampleHalt::Expansion(ExpansionStop {
+        | StopCause::InputLimit => SampleHalt::Expansion(ExpansionFailure {
             allocation_requested: None,
             cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
             limit: None,
@@ -1604,7 +1604,7 @@ fn refusal_halt(refusal: fsl_eval::temporal::TemporalRefusal) -> SampleHalt {
     use fsl_eval::temporal::TemporalRefusal;
     match refusal {
         TemporalRefusal::Stopped(record) => record_halt(&record),
-        TemporalRefusal::NativeConstruction(_) => SampleHalt::Expansion(ExpansionStop {
+        TemporalRefusal::NativeConstruction(_) => SampleHalt::Expansion(ExpansionFailure {
             allocation_requested: None,
             cause: fsl_foundation::diagnostic::ALLOCATION_FAILED,
             limit: None,
@@ -2835,7 +2835,7 @@ impl From<SampleHalt> for WitnessReadStop {
             | SampleHalt::NotStochasticIdleTail { .. }
             | SampleHalt::IdleTailUndecided(_)
             | SampleHalt::MaxSampleSteps { .. } => {
-                return Self::Sample(Box::new(SampleStop::Expansion(ExpansionStop {
+                return Self::Sample(Box::new(SampleStop::Expansion(ExpansionFailure {
                     allocation_requested: None,
                     cause: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
                     limit: None,

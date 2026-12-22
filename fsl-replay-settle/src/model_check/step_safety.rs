@@ -93,7 +93,7 @@ pub enum StepCertificationError {
     /// The native refinement does not emit Initial and its exact ordered rows.
     Selection,
     /// Native query construction stopped.
-    NativeConstruction(fsl_eval::simulation::ExpansionStop),
+    NativeConstruction(fsl_eval::simulation::ExpansionFailure),
     /// Retaining the check's original stopped cause stopped.
     StoppedCauseRetention {
         /// The original stopped check result.
@@ -380,7 +380,7 @@ fn fold_selected_records(
         .checked_mul(std::mem::size_of::<StepRowSettlement>())
         .ok_or_else(|| {
             StepSimulationRefusal::NativeConstruction(
-                fsl_eval::simulation::ExpansionStop::allocation(usize::MAX),
+                fsl_eval::simulation::ExpansionFailure::allocation(usize::MAX),
             )
         })?;
     let storage = ctx.bounds().poll()
@@ -388,7 +388,7 @@ fn fold_selected_records(
         .map_err(native_stop)?;
     let mut records = Vec::new();
     records.try_reserve_exact(verdicts.len()).map_err(|_| {
-        StepSimulationRefusal::NativeConstruction(fsl_eval::simulation::ExpansionStop::allocation(
+        StepSimulationRefusal::NativeConstruction(fsl_eval::simulation::ExpansionFailure::allocation(
             bytes,
         ))
     })?;

@@ -101,11 +101,9 @@ fn policy_iteration_stop(world: &World, name: &str, record: &AnalyzeRecord) {
     assert!(
         matches!(
             record.terminal().map(|terminal| terminal.value()),
-            Some(TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::ExactProbMaxPolicyIterations,
-                value,
-                ..
-            })) if *value == limit
+            Some(TerminalValue::Incomplete(IncompleteCause::Stopped { stop }))
+                if stop.setting == Some(ModelCheckLimit::ExactProbMaxPolicyIterations.setting())
+                    && stop.bound == Some(limit)
         ),
         "{record:#?}"
     );
@@ -377,8 +375,8 @@ fn fractional_residence_keeps_physical_bias_units_and_clock_limits() {
         .expect("the explicit analysis request admits its output")
         .remove(0);
         assert!(matches!(record.terminal().unwrap().value(),
-            TerminalValue::Incomplete(IncompleteCause::LimitReached { limit, .. })
-                if *limit == expected));
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.setting == Some(expected.setting())));
         assert!(record.exact_probabilistic.is_none());
         assert!(record.probabilistic_counterexample.is_none());
     }
@@ -1415,7 +1413,8 @@ fn reset_ratio_limits_stop_at_the_actual_source_or_expansion_phase() {
         .remove(0);
         assert!(
             matches!(record.terminal().expect("terminal").value(),
-            TerminalValue::Incomplete(IncompleteCause::LimitReached { limit, .. }) if *limit == expected),
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.setting == Some(expected.setting())),
             "setting {setting}: {record:#?}"
         );
         assert!(record.exact_probabilistic.is_none());

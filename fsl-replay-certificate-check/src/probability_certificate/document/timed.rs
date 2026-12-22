@@ -9507,7 +9507,7 @@ fn append_checker_edge(
 /// a verdict or an unsupported row.
 pub(super) fn expansion_stop(
     meter: &ProbabilityCheck<'_>,
-    mut stop: fsl_eval::simulation::ExpansionStop,
+    mut stop: fsl_eval::simulation::ExpansionFailure,
 ) -> ProbabilityDocumentError {
     match stop.kernel.take() {
         Some(kernel) => meter.stop_error(*kernel),

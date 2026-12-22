@@ -8,7 +8,7 @@ use super::source_tests::{assert_values_equal, LIMITS, SESSION};
 use super::values::ValueConstructionStop;
 use crate::simulation::model::{DiagnosticValueBuild, ExpansionLimits};
 use crate::simulation::protocol::{ProtocolSystem, Sc};
-use crate::simulation::ExpansionStop;
+use crate::simulation::ExpansionFailure;
 use filament_exact::{Cancel, CancelCause, Value};
 use fsl_foundation::budget::{BudgetStop, DiagnosticBudget, DiagnosticStop, DiagnosticUsage};
 use fsl_semantics::model::object_environment::ReferenceOrigins;
@@ -16,15 +16,15 @@ use ix_trace_rs::trace;
 use std::cell::RefCell;
 
 struct Attempt {
-    result: Result<(), ExpansionStop>,
+    result: Result<(), ExpansionFailure>,
     first: Option<ValueConstructionStop>,
     native: Option<DiagnosticStop>,
     values: Vec<Value>,
     expected: Vec<Value>,
     usage: DiagnosticUsage,
 }
-fn unwind() -> ExpansionStop {
-    crate::simulation::ExpansionStop {
+fn unwind() -> ExpansionFailure {
+    crate::simulation::ExpansionFailure {
         cause: crate::simulation::model::EXHAUSTED,
         limit: None,
         allocation_requested: None,

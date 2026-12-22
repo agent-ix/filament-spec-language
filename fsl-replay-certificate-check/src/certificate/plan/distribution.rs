@@ -10,7 +10,7 @@ use fsl_eval::simulation::model::{
     Action, ClauseOutcome, Draw, ModelKeyError, ModelSimState, ModelSystem, ScheduledIdentity,
     SharedClauseOutcome,
 };
-use fsl_eval::simulation::{ExpansionStop, StateKeyError};
+use fsl_eval::simulation::{ExpansionFailure, StateKeyError};
 use ix_trace_rs::implements;
 
 use super::types::{copy_monitors, PlanOutcome, PlanScenario, RetainedPlanSemanticIncomplete};
@@ -41,7 +41,7 @@ impl From<StateKeyError> for DistributionKeyError {
 
 #[derive(Debug)]
 pub(crate) enum AdvanceError {
-    Expansion(ExpansionStop),
+    Expansion(ExpansionFailure),
     Invocation(PolicyStateError),
     Preparation(fsl_eval::simulation::model::PendingPackageForm),
     RetainedNativeEvaluation(SharedClauseOutcome),
@@ -233,7 +233,7 @@ pub(crate) fn actions_at_with_guards(
             match grouped {
                 Ok(true) => Control::Continue,
                 Ok(false) => {
-                    failure = Some(AdvanceError::Expansion(ExpansionStop {
+                    failure = Some(AdvanceError::Expansion(ExpansionFailure {
                         cause: CatalogCode::new(
                             "runtime_invariant",
                             "established-invariant-broken",
@@ -261,7 +261,7 @@ pub(crate) fn actions_at_with_guards(
                     None
                 }
                 ClauseOutcome::KernelStopped(stop) => Some(stop.clone().into()),
-                ClauseOutcome::Stopped(cause) => Some(AdvanceError::Expansion(ExpansionStop {
+                ClauseOutcome::Stopped(cause) => Some(AdvanceError::Expansion(ExpansionFailure {
                     cause: *cause,
                     limit: None,
                     allocation_requested: None,

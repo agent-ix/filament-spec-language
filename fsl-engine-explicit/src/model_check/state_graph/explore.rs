@@ -42,7 +42,7 @@ use fsl_eval::simulation::model::{
     guard_stop, GuardSite, GuardStop, ModelSimState, ModelSystem, TerminalClass, UndefinedContract,
 };
 use fsl_eval::simulation::{
-    ConstraintValue, ExpansionStop, InitialStateRefusal, StateKey, SubjectSystem, SymmetryGroup,
+    ConstraintValue, ExpansionFailure, InitialStateRefusal, StateKey, SubjectSystem, SymmetryGroup,
     TransitionSystem,
 };
 use fsl_eval::temporal::UndefinedCause;
@@ -108,7 +108,7 @@ fn por_c3_freshness_preflight<'a>(
 /// Why keying one initial state failed.
 enum Keying {
     /// Canonicalising it stopped.
-    Stop(ExpansionStop),
+    Stop(ExpansionFailure),
     /// Its key has no encoding.
     Refused(ModelCheckRefusal),
 }
@@ -301,7 +301,7 @@ impl RetainedModelState {
         system: &ModelSystem<'_>,
         state: ModelSimState,
         ctx: &EvalContext<'_>,
-    ) -> Result<Self, ExpansionStop> {
+    ) -> Result<Self, ExpansionFailure> {
         Ok(
             match TransitionSystem::packed_state(system, &state, ctx)? {
                 Some(packed) => Self::Packed(packed),
@@ -315,11 +315,11 @@ impl RetainedModelState {
         self,
         system: &ModelSystem<'_>,
         ctx: &EvalContext<'_>,
-    ) -> Result<ModelSimState, ExpansionStop> {
+    ) -> Result<ModelSimState, ExpansionFailure> {
         match self {
             Self::Packed(payload) => TransitionSystem::restore_packed_state(system, &payload, ctx)
                 .unwrap_or_else(|| {
-                    Err(ExpansionStop {
+                    Err(ExpansionFailure {
                         allocation_requested: None,
                         cause: CatalogCode::new(
                             "runtime_invariant",
@@ -418,7 +418,7 @@ impl StateReplay {
 
 /// The refusal of a replay step that stopped: a kernel stop is carried
 /// unchanged, any other stop breaks the replay's `invariant`.
-fn replay_refusal(stop: ExpansionStop, invariant: &'static str) -> ModelCheckRefusal {
+fn replay_refusal(stop: ExpansionFailure, invariant: &'static str) -> ModelCheckRefusal {
     match stop.into_kernel_stop() {
         Ok(stop) => stopped_refusal(stop),
         Err(_) => fault(invariant),

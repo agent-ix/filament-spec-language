@@ -983,7 +983,7 @@ pub(super) fn replay_stop(stop: filament_exact::Stop, exec: &EvalContext<'_>) ->
     match exec.portable_stop(stop, None) {
         Ok(record) => ReplayRefusal::Stopped(record),
         Err(fsl_foundation::stop_record::NotAStop(stop)) => {
-            ReplayRefusal::NativeExpansion(fsl_eval::simulation::ExpansionStop::from_stop(stop))
+            ReplayRefusal::NativeExpansion(fsl_eval::simulation::ExpansionFailure::from_stop(stop))
         }
     }
 }

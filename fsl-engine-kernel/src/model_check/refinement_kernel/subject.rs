@@ -14,7 +14,7 @@ use fsl_eval::simulation::model::{
     ModelCheckInput, ModelSimState, ModelSimulationRequest, ModelSystem, PopulationUniverse,
 };
 use fsl_eval::simulation::{
-    ExpansionStop, InitialStateRefusal, InitialStream, StateKeyError, SubjectSystem,
+    ExpansionFailure, InitialStateRefusal, InitialStream, StateKeyError, SubjectSystem,
 };
 use fsl_semantics::model::observation::AdmissionFailure;
 use fsl_replay_base::refinement::read::vocabulary::{RefinementRead, RefinementWorld};
@@ -58,7 +58,7 @@ pub fn open_systems<'a>(
 /// A system admission failure as the subject's refusal; a stop stays a stop.
 fn admit(failure: AdmissionFailure) -> SubjectRefusal {
     match failure {
-        AdmissionFailure::Stopped(stop) => SubjectRefusal::Stopped(ExpansionStop::from_stop(stop)),
+        AdmissionFailure::Stopped(stop) => SubjectRefusal::Stopped(ExpansionFailure::from_stop(stop)),
         other => SubjectRefusal::Admission(Box::new(other)),
     }
 }
@@ -66,7 +66,7 @@ fn admit(failure: AdmissionFailure) -> SubjectRefusal {
 /// The initial states of a concrete system as a stream of refusable states.
 struct Refusable<S>(S);
 
-impl<S: InitialStream<ModelSimState, ExpansionStop>> InitialStream<ModelSimState, InitialStateRefusal>
+impl<S: InitialStream<ModelSimState, ExpansionFailure>> InitialStream<ModelSimState, InitialStateRefusal>
     for Refusable<S>
 {
     fn next_with(
@@ -237,7 +237,7 @@ fn mapped_initial(
                 .map_err(|error| match error {
                     StateKeyError::Encoding(_) => SubjectRefusal::InitialEncoding,
                     StateKeyError::Stopped(stop) => {
-                        SubjectRefusal::Stopped(ExpansionStop::from_stop(stop))
+                        SubjectRefusal::Stopped(ExpansionFailure::from_stop(stop))
                     }
                 })?;
             if !admitted_roots.insert(key) {
@@ -245,7 +245,7 @@ fn mapped_initial(
             }
         }
         let history = initial_history(refinement, concrete, initial.state(), ctx)
-            .map_err(|stop| SubjectRefusal::Stopped(ExpansionStop::from_stop(stop)))?;
+            .map_err(|stop| SubjectRefusal::Stopped(ExpansionFailure::from_stop(stop)))?;
         let mapped = match map_state(
             refinement,
             concrete,

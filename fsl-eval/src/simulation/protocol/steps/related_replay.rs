@@ -2,7 +2,7 @@
 //! Recover a rejected observation without offering it to exploration.
 
 use super::{
-    default_expansion_stop, Cursor, Cut, ExpansionStop, Gathered, MemoryModel, ObservedIdentities,
+    default_expansion_stop, Cursor, Cut, ExpansionFailure, Gathered, MemoryModel, ObservedIdentities,
     ProtocolState, ProtocolSystem, ProtocolThreadDisposition, ProtocolTransition, Rest, ThreadStep,
 };
 use crate::context::EvalContext;
@@ -25,7 +25,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         mut begin: impl FnMut() -> Result<(), E>,
         mut matches: impl FnMut(&ProtocolTransition, &ProtocolState<M>) -> Result<bool, E>,
         (stopped, denied): (
-            impl Fn(ExpansionStop, Option<filament_exact::CancelCause>) -> E,
+            impl Fn(ExpansionFailure, Option<filament_exact::CancelCause>) -> E,
             impl Fn(filament_exact::Stop) -> E,
         ),
         ctx: &mut EvalContext<'_>,
@@ -41,7 +41,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         let awaited = self
                             .program
                             .awaited(wait)
-                            .map_err(ExpansionStop::from)
+                            .map_err(ExpansionFailure::from)
                             .map_err(|stop| stopped(stop, None))?;
                         (awaited.event, Cursor::Enter(awaited.then))
                     }
@@ -53,7 +53,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 let text = self
                     .program
                     .text(node)
-                    .map_err(ExpansionStop::from)
+                    .map_err(ExpansionFailure::from)
                     .map_err(|stop| stopped(stop, None))?;
                 if text != requested {
                     continue;

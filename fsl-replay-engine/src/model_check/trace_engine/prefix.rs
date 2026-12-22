@@ -10,7 +10,7 @@ use fsl_eval::simulation::model::ModelSimState;
 use fsl_eval::simulation::protocol::{
     MemoryModel, ProtocolRefusal, ProtocolState, ProtocolSystem, ProtocolTransition,
 };
-use fsl_eval::simulation::{Expansion, ExpansionStop, StateKey, SubjectSystem, TransitionSystem};
+use fsl_eval::simulation::{Expansion, ExpansionFailure, StateKey, SubjectSystem, TransitionSystem};
 use fsl_replay_base::model_check::counterexample::TemporalCounterexample;
 use fsl_replay_certificate_check::model_check::replay::ModelTraceRefusal;
 use ix_trace_rs::implements;
@@ -37,7 +37,7 @@ pub(super) fn expand<S: SubjectSystem>(
     system: &S,
     state: &S::State,
     ctx: &mut EvalContext<'_>,
-) -> Result<Result<SubjectExpansion<S>, ExpansionStop>, ReplayRefusal> {
+) -> Result<Result<SubjectExpansion<S>, ExpansionFailure>, ReplayRefusal> {
     match system.successors(state, ctx) {
         Ok(expansion) => Ok(Ok(expansion)),
         Err(stop) if stop.is_internal_failure() => Err(fault("model-expansion")),
@@ -45,7 +45,7 @@ pub(super) fn expand<S: SubjectSystem>(
     }
 }
 
-pub(super) struct StepRules<T, Stop = ExpansionStop> {
+pub(super) struct StepRules<T, Stop = ExpansionFailure> {
     finding_stop: fn(&[fsl_eval::simulation::model::ModelFinding]) -> Option<Stop>,
     same_identity: fn(&T, &T) -> bool,
     not_enabled: fn(usize, &T) -> ModelTraceRefusal,
@@ -63,13 +63,13 @@ pub(super) const MODEL_STEPS: StepRules<ModelTransition> = StepRules {
 /// Only a producer protocol prefix checks value or storage stops carried as
 /// findings, and reserves its retained positions.
 pub(super) enum ProtocolStop {
-    Expansion(ExpansionStop),
+    Expansion(ExpansionFailure),
     Stopped(filament_exact::Stop),
 }
 
-impl From<ExpansionStop> for ProtocolStop {
+impl From<ExpansionFailure> for ProtocolStop {
     #[implements("FR-941-AC-16")]
-    fn from(stop: ExpansionStop) -> Self {
+    fn from(stop: ExpansionFailure) -> Self {
         Self::Expansion(stop)
     }
 }
@@ -108,7 +108,7 @@ pub(super) fn model_initial<S: SubjectSystem>(
     system: &S,
     index: usize,
     ctx: &mut EvalContext<'_>,
-) -> Result<Result<S::State, ExpansionStop>, ReplayRefusal> {
+) -> Result<Result<S::State, ExpansionFailure>, ReplayRefusal> {
     let initial = system
         .try_initial(ctx)
         .map_err(|error| refused(ModelTraceRefusal::Protocol(error.into())))?;
@@ -189,7 +189,7 @@ fn key_bytes(key: &StateKey) -> usize {
     reason = "a replay or the stop of an expansion, or a refusal"
 )]
 #[implements("FR-941-AC-16")]
-pub(super) fn replay_prefix_stopped<S: SubjectSystem, Stop: From<ExpansionStop>>(
+pub(super) fn replay_prefix_stopped<S: SubjectSystem, Stop: From<ExpansionFailure>>(
     system: &S,
     payload: &TemporalCounterexample<S::TransitionId>,
     rules: &StepRules<S::TransitionId, Stop>,

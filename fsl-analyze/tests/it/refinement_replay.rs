@@ -21,7 +21,7 @@ use fsl_replay::{
     settle_refinement_safety, Certification, ClosureRule, ClosureStutter, ConcreteTransition,
     CounterexampleKind, Execution, IncompleteCause, InconclusiveCause, Lasso, LivenessHalf,
     ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelCheckRecord, ModelStep,
-    ModelTraceRefusal, ProofBasis, ReachedLimit, RefinementFailure, RefinementOutcome,
+    ModelTraceRefusal, ProofBasis, RefinementFailure, RefinementOutcome,
     RefinementRecord, RefinementTraceSettlement, ReplayRefusal, ResultLabel, RunStats,
     SafetyOutcome, SafetyUndecided, SettlementBasis, SimulationCertificateRequest, StepSite,
     TemporalCounterexample, TerminalValue, UnavailabilityCause, UndecidedCause,
@@ -1685,43 +1685,30 @@ fn a_stopped_or_undecided_liveness_half_settles_by_its_cause() {
         safety: outcome(&subject).safety,
         liveness: Some(LivenessHalf::Checked(half)),
     };
-    let reached = ReachedLimit {
-        limit: ModelCheckLimit::MaxTransitions,
-        value: 7,
-    };
+    let reached = ModelCheckLimit::MaxTransitions.stop_record(7, None);
     let settled = settle_item(
         &subject,
         with(ModelCheckOutcome::Stopped {
-            cause: IncompleteCause::ResourceExhausted,
-            limit: Some(reached),
+            stop: reached.clone(),
             stats: RunStats::default(),
         }),
     );
     assert!(matches!(
         settled.record.value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxTransitions,
-            value: 7,
-            required: None,
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::MaxTransitions.setting()) && stop.bound == Some(7)
     ));
     assert_eq!(settled.record.label(), ResultLabel::Failed);
     assert_eq!(settled.record.execution(), Execution::ResourceIncomplete);
-    assert_eq!(settled.record.limit_reached(), Some(reached));
+    assert_eq!(settled.record.stop(), Some(&reached));
     assert!(matches!(
         (settled.liveness(), settled.record.value()),
         (
-            Some(TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::MaxTransitions,
-                value: 7,
-                required: None,
-            })),
-            TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::MaxTransitions,
-                value: 7,
-                required: None,
-            })
+            Some(TerminalValue::Incomplete(IncompleteCause::Stopped { stop: liveness_stop })),
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop: record_stop })
         )
+            if liveness_stop.setting == Some(ModelCheckLimit::MaxTransitions.setting())
+                && record_stop.setting == Some(ModelCheckLimit::MaxTransitions.setting())
     ));
 
     let settled = settle_item(

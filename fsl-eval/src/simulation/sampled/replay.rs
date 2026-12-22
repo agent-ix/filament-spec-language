@@ -191,8 +191,8 @@ impl From<SampleStop> for Departs {
     }
 }
 
-impl From<crate::simulation::expansion::ExpansionStop> for Departs {
-    fn from(stop: crate::simulation::expansion::ExpansionStop) -> Self {
+impl From<crate::simulation::expansion::ExpansionFailure> for Departs {
+    fn from(stop: crate::simulation::expansion::ExpansionFailure) -> Self {
         Self::Refused(SampleStop::Expansion(stop).into())
     }
 }
@@ -214,7 +214,7 @@ fn broken() -> Departs {
 fn key_departs(error: crate::simulation::StateKeyError) -> Departs {
     match error {
         crate::simulation::StateKeyError::Stopped(stop) => {
-            crate::simulation::expansion::ExpansionStop::from(stop).into()
+            crate::simulation::expansion::ExpansionFailure::from(stop).into()
         }
         crate::simulation::StateKeyError::Encoding(_) => broken(),
     }

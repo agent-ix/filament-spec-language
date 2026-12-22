@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The replay adapter for CG's existing refinement run-record byte format.
 
-use filament_exact::Cancel;
+use filament_exact::{Cancel, Stop, CancelCause};
 use fsl_foundation::diagnostic::FaultEnvelope;
+use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::implements;
 
 use fsl_replay_base::fault;
@@ -24,9 +25,12 @@ pub enum RefinementHandoffRefusal {
     /// Missing, duplicate or out-of-range Base/Step record or absent byte field.
     #[error("refinement SMT handoff does not match the selected rows")]
     Shape,
-    /// The assembly stage stopped at a configured resource or caller cancellation.
+    /// The assembly stage stopped at a configured bound or caller interruption.
     #[error("refinement SMT handoff stopped: {0:?}")]
-    Stopped(IncompleteCause),
+    Stopped(StopRecord),
+    /// The assembly stage could not complete for a semantic reason.
+    #[error("refinement SMT handoff incomplete: {0:?}")]
+    Incomplete(IncompleteCause),
     /// The retained request broke an established invariant.
     #[error("internal fault in {}: {}", .0.stage(), .0.invariant())]
     Fault(FaultEnvelope),
@@ -45,9 +49,12 @@ impl Budget<'_> {
                     "a cancelled handle has a cause",
                 ))
             })?;
-            return Err(RefinementHandoffRefusal::Stopped(
-                IncompleteCause::Cancelled { source },
-            ));
+            let stop = StopRecord::from_kernel(
+                Stop::Cancelled { cause: source },
+                fsl_foundation::setting::Setting::StorageBuilderBytes.name(),
+            )
+            .expect("cancellation is an FR-286 stop");
+            return Err(RefinementHandoffRefusal::Stopped(stop));
         }
         Ok(())
     }
@@ -60,20 +67,18 @@ impl Budget<'_> {
     ) -> Result<(), RefinementHandoffRefusal> {
         self.poll()?;
         if count > bound {
-            return Err(RefinementHandoffRefusal::Stopped(
-                IncompleteCause::LimitReached {
-                    limit,
-                    value: bound,
-                    required: None,
-                },
-            ));
+            return Err(RefinementHandoffRefusal::Stopped(StopRecord::search_limit(
+                limit.setting(),
+                bound,
+                u128::from(count),
+            )));
         }
         Ok(())
     }
 }
 
 fn exhausted() -> RefinementHandoffRefusal {
-    RefinementHandoffRefusal::Stopped(IncompleteCause::ResourceExhausted)
+    RefinementHandoffRefusal::Incomplete(IncompleteCause::ResourceExhausted)
 }
 
 struct Cursor<'a> {

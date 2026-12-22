@@ -275,20 +275,15 @@ fn a_one_byte_retention_allowance_stops_a_protocol_refinement_at_its_first_closu
     };
     let (stopped, retained) = run(Some(1));
     assert_eq!(retained.consumed(Setting::AnalysisRetainedBytes), Some(0));
-    let SafetyOutcome::Stopped { cause, limit, .. } = &stopped else {
+    let SafetyOutcome::Stopped { stop, .. } = &stopped else {
         panic!("expected a stop, got {stopped:?}");
     };
     assert!(matches!(
-        cause,
-        fsl_replay::IncompleteCause::ResourceExhausted
+        stop.cause,
+        fsl_foundation::stop_record::StopCause::StorageLimit
     ));
-    assert_eq!(
-        *limit,
-        Some(fsl_replay::ReachedLimit {
-            limit: fsl_replay::ModelCheckLimit::AnalysisRetainedBytes,
-            value: 1,
-        })
-    );
+    assert_eq!(stop.setting, Some(fsl_replay::ModelCheckLimit::AnalysisRetainedBytes.setting()));
+    assert_eq!(stop.bound, Some(1));
     assert_eq!(format!("{stopped:?}"), format!("{:?}", run(Some(1)).0));
     let (published, _) = run(None);
     assert!(
@@ -662,10 +657,7 @@ fn a_direct_protocol_check_stops_at_the_retained_allowance() {
     )
     .expect("the assumption lasso replays over its admitted systems");
     let protocol = systems.abstract_protocol.as_ref().expect("a protocol side");
-    let reached = fsl_replay::ReachedLimit {
-        limit: fsl_replay::ModelCheckLimit::AnalysisRetainedBytes,
-        value: 1,
-    };
+    let reached = fsl_replay::ModelCheckLimit::AnalysisRetainedBytes.stop_record(1, None);
     assert_eq!(
         fsl_replay::refinement::protocol_replay_transitions(protocol),
         (100_000_000, 0)
@@ -814,10 +806,7 @@ fn a_witness_replay_over_a_non_empty_initial_closure_stops_at_the_retained_allow
             + key.len() as u64
             + std::mem::size_of::<fsl_eval::simulation::protocol::ProtocolTransition>() as u64
     };
-    let reached = |bound| fsl_replay::ReachedLimit {
-        limit: fsl_replay::ModelCheckLimit::AnalysisRetainedBytes,
-        value: bound,
-    };
+    let reached = |bound| fsl_replay::ModelCheckLimit::AnalysisRetainedBytes.stop_record(bound, None);
     // The root alone is more than one byte.
     fsl_replay::refinement::protocol_bound_replay_retained(protocol, 1, &Cancel::new());
     let retained = fsl_replay::refinement::protocol_replay_retained(protocol);
@@ -1154,15 +1143,10 @@ fn a_protocol_product_limit_stops_assumption_decision_incomplete() {
     assert!(
         matches!(
             outcome.safety,
-            SafetyOutcome::Stopped {
-                cause: fsl_replay::IncompleteCause::ResourceExhausted,
-                limit: Some(fsl_replay::ReachedLimit {
-                    limit: fsl_replay::ModelCheckLimit::MaxTransitions,
-                    value: 1
-                }),
+            SafetyOutcome::Stopped { stop,
                 ..
             }
-        ),
+        ) if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxTransitions.setting()) && stop.bound == Some(1),
         "a product limit is incomplete, never proved: {:?}",
         outcome.safety
     );
@@ -1440,11 +1424,9 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
     .expect("the fixture native construction succeeds");
     assert!(matches!(
         incomplete.value(),
-        TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
-            limit: fsl_replay::ModelCheckLimit::MaxTransitions,
-            value: 1,
-            ..
-        })
+        TerminalValue::Incomplete(fsl_replay::IncompleteCause::Stopped { stop })
+            if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxTransitions.setting())
+                && stop.bound == Some(1)
     ));
     // FR-127 V-7: a limit stop settles `resource-incomplete` with basis
     // `unavailable`; only an inconclusive verdict is `unsettled`.
@@ -1991,11 +1973,9 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
     .expect("the fixture native construction succeeds");
     assert!(matches!(
         incomplete.value(),
-        TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
-            limit: fsl_replay::ModelCheckLimit::MaxTransitions,
-            value: 1,
-            ..
-        })
+        TerminalValue::Incomplete(fsl_replay::IncompleteCause::Stopped { stop })
+            if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxTransitions.setting())
+                && stop.bound == Some(1)
     ));
 }
 
@@ -2267,12 +2247,10 @@ fn an_item_retained_allowance_bounds_the_check_and_the_counterexample_replay() {
         panic!("the replay stops at the item's allowance");
     };
     assert_eq!(
-        reached,
-        fsl_replay::ReachedLimit {
-            limit: fsl_replay::ModelCheckLimit::AnalysisRetainedBytes,
-            value: bound
-        }
+        reached.setting,
+        Some(fsl_replay::ModelCheckLimit::AnalysisRetainedBytes.setting())
     );
+    assert_eq!(reached.bound, Some(bound));
 }
 
 /// FR-255-AC-30: a replay bounded to two protocol transitions stops at the
@@ -2301,13 +2279,10 @@ fn a_replay_with_a_two_transition_allowance_stops_a_protocol_refinement_step() {
         panic!("two transitions stop the replay");
     };
     assert_eq!(
-        reached,
-        fsl_replay::ReachedLimit {
-            limit: fsl_replay::ModelCheckLimit::MaxTransitions,
-            value: 2
-        }
+        reached.setting,
+        Some(fsl_replay::ModelCheckLimit::MaxTransitions.setting())
     );
-    assert_eq!(reached.limit.setting(), "model_check.max_transitions");
+    assert_eq!(reached.bound, Some(2));
     // The closures expanded no third transition.
     assert!(expanded <= 2, "{expanded} transitions expanded");
     let (reproduced, needed) = at(usize::MAX);
@@ -2385,10 +2360,9 @@ fn protocol_closure_preserves_the_failure_with_fingerprints_and_spill() {
     };
     let minimum = Resident::minimum() + Resident::nested_index_bytes();
     let denied = run(Some(selected), Some(minimum - 1));
-    assert!(matches!(denied.unwrap(), SafetyOutcome::Stopped {
-        cause: fsl_replay::IncompleteCause::ResourceExhausted,
-        limit: Some(fsl_replay::ReachedLimit {limit: fsl_replay::ModelCheckLimit::SpillMemoryBytes, value}), ..
-    } if value == minimum - 1));
+    assert!(matches!(denied.unwrap(), SafetyOutcome::Stopped { stop, .. }
+        if stop.setting == Some(fsl_replay::ModelCheckLimit::SpillMemoryBytes.setting())
+            && stop.bound == Some(minimum - 1)));
     let Ok(SafetyOutcome::Violated {
             counterexample,
             stats,
@@ -4567,15 +4541,10 @@ fn a_loop_of_failed_compensation_attempts_leaves_the_operation_unfair() {
     assert!(
         matches!(
             outcome.safety,
-            SafetyOutcome::Stopped {
-                cause: fsl_replay::IncompleteCause::ResourceExhausted,
-                limit: Some(fsl_replay::ReachedLimit {
-                    limit: fsl_replay::ModelCheckLimit::MaxTransitions,
-                    value: 1
-                }),
+            SafetyOutcome::Stopped { stop,
                 ..
             }
-        ),
+        ) if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxTransitions.setting()) && stop.bound == Some(1),
         "the tight closure budget stops as incomplete: {:?}",
         outcome.safety
     );
@@ -4623,14 +4592,9 @@ fn protocol_initial_closures_share_the_product_transition_budget() {
     assert!(
         matches!(
             outcome.safety,
-            SafetyOutcome::Stopped {
-                cause: fsl_replay::IncompleteCause::ResourceExhausted,
-                limit: Some(fsl_replay::ReachedLimit {
-                    limit: fsl_replay::ModelCheckLimit::MaxTransitions,
-                    value
-                }),
+            SafetyOutcome::Stopped { stop,
                 ..
-            } if value == 1
+            } if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxTransitions.setting()) && stop.bound == Some(1)
         ),
         "the second initial closure exceeds the shared budget: {:?}",
         outcome.safety

@@ -6137,7 +6137,7 @@ pub(super) fn model_initial_state(
     product: &ProbProduct,
     start: crate::exact_probabilistic::ProbStateId,
     exec: &ItemExec<'_>,
-) -> Result<Option<fsl_eval::simulation::model::ModelSimState>, fsl_eval::simulation::ExpansionStop>
+) -> Result<Option<fsl_eval::simulation::model::ModelSimState>, fsl_eval::simulation::ExpansionFailure>
 {
     let Some((index, _, _)) = product
         .initial
@@ -9442,7 +9442,7 @@ mod stop_tests {
     fn a_cancelled_context_settles_cancelled() {
         assert!(matches!(
             polled(CancelCause::Requested),
-            EngineReport::Refused(Refusal::Incomplete(IncompleteCause::Cancelled { .. }))
+            EngineReport::Refused(Refusal::Incomplete(IncompleteCause::Stopped { stop })) if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ));
     }
 
@@ -9451,7 +9451,7 @@ mod stop_tests {
     fn an_expired_deadline_settles_timed_out() {
         assert!(matches!(
             polled(CancelCause::Deadline),
-            EngineReport::Refused(Refusal::Incomplete(IncompleteCause::TimedOut))
+            EngineReport::Refused(Refusal::Incomplete(IncompleteCause::Stopped { stop })) if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
         ));
     }
 }

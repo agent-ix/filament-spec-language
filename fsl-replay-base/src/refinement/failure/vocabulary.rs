@@ -30,7 +30,7 @@ pub struct StepResult {
 pub enum StepVerdict {
     /// Original physical native construction failure, with its requested
     /// bytes and no configured limit or refinement verdict.
-    NativeConstruction(fsl_eval::simulation::ExpansionStop),
+    NativeConstruction(fsl_eval::simulation::ExpansionFailure),
     /// The initial state or step is an abstract one.
     Passes {
         /// The position after it.

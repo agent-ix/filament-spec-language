@@ -12,7 +12,7 @@
 use filament_exact::Stop;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::model::ClauseOutcome;
-use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
+use fsl_eval::simulation::{ExpansionLimit, ExpansionFailure};
 use fsl_foundation::exec::Exec;
 use fsl_foundation::{BackendId, RequestIndex};
 use ix_trace_rs::implements;
@@ -130,7 +130,7 @@ pub fn settle_statistical(
 /// `runtime_invariant`/`established-invariant-broken` for an internal
 /// failure and the stop's own cause otherwise.
 fn expansion_stop(
-    stop: ExpansionStop,
+    stop: ExpansionFailure,
     subject: SubjectLimits<'_>,
     exec: &Exec<'_>,
 ) -> Result<StatisticalRecord, UnsettledRefusal> {
@@ -173,7 +173,7 @@ fn kernel_stopped(exec: &Exec<'_>, stop: Stop) -> Result<StatisticalRecord, Stop
 }
 
 fn native_construction(
-    stop: ExpansionStop,
+    stop: ExpansionFailure,
     exec: &Exec<'_>,
 ) -> Result<StatisticalRecord, UnsettledRefusal> {
     match stop.kernel_stop() {

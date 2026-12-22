@@ -18,7 +18,7 @@ use fsl_eval::simulation::protocol::ProtocolRefusal;
 use fsl_eval::simulation::protocol::ProtocolSystem;
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
-    ExpansionStop, ExplorationLimits, InitialStream, Limit, Outcome, Permutation, Stats,
+    ExpansionFailure, ExplorationLimits, InitialStream, Limit, Outcome, Permutation, Stats,
     SymmetryGroup, TransitionSystem,
 };
 use fsl_foundation::diagnostic::EncodingRefusal;
@@ -51,14 +51,14 @@ pub trait Ample<S: TransitionSystem> {
     ///
     /// # Errors
     ///
-    /// The [`ExpansionStop`] that ends the run when no choice can be made.
+    /// The [`ExpansionFailure`] that ends the run when no choice can be made.
     fn choose(
         &self,
         state: &S::State,
         findings: &[S::Finding],
         successors: &[(&S::TransitionId, bool)],
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Choice<S::TransitionId>, ExpansionStop>;
+    ) -> Result<Choice<S::TransitionId>, ExpansionFailure>;
 }
 
 /// A state handle in one retained graph, assigned in discovery order.
@@ -155,7 +155,7 @@ pub enum ReconstructionError {
     Encoding(#[from] filament_canonical::Error),
     /// Capturing the state stopped under the route's bounds.
     #[error("capturing a retained state stopped: {0:?}")]
-    Stopped(ExpansionStop),
+    Stopped(ExpansionFailure),
 }
 
 /// The reductions a retained exploration runs under: the symmetry group it
@@ -626,7 +626,7 @@ pub enum StateRebuildError {
     Initial(ProtocolRefusal),
     /// Replaying an edge stopped during expansion.
     #[error("replaying a retained edge stopped: {0:?}")]
-    Expansion(ExpansionStop),
+    Expansion(ExpansionFailure),
     /// Canonicalizing the replayed state stopped.
     #[error("canonicalizing a replayed state stopped: {0}")]
     Canonicalization(CatalogCode),
@@ -658,7 +658,7 @@ pub fn model_restore_error(
             StateRebuildError::KeyEncoding(error)
         }
         ModelRestoreError::Key(ModelKeyError::Stopped(stop)) => {
-            StateRebuildError::Expansion(ExpansionStop::from_stop(stop))
+            StateRebuildError::Expansion(ExpansionFailure::from_stop(stop))
         }
         other => StateRebuildError::Restore(other.to_string()),
     }
@@ -901,7 +901,7 @@ fn canonical<S: TransitionSystem>(
     }
     match system.canonical_with_identity(&state, group, identity, ctx) {
         Some(result) => result,
-        None => Err(ModelKeyExpansionError::Expansion(ExpansionStop {
+        None => Err(ModelKeyExpansionError::Expansion(ExpansionFailure {
             allocation_requested: None,
             cause: NOT_OFFERED,
             limit: None,
@@ -1481,7 +1481,7 @@ mod worker_capacity_tests {
             &self,
             _state: &Self::State,
             _ctx: &mut EvalContext<'_>,
-        ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop>
+        ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionFailure>
         {
             Ok(Expansion {
                 successors: Vec::new(),
@@ -1779,7 +1779,7 @@ mod frontier_payload_tests {
             &self,
             state: &Self::State,
             _ctx: &mut EvalContext<'_>,
-        ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop>
+        ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionFailure>
         {
             Ok(Expansion {
                 successors: (!state.terminal)

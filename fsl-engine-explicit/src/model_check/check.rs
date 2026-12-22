@@ -130,7 +130,7 @@ use fsl_eval::simulation::protocol::{
 };
 use fsl_eval::simulation::{StateKey, StateKeyError};
 use fsl_eval::simulation::{
-    any_affects, independent, ConstraintValue, Cut, Expansion, ExpansionLimit, ExpansionStop,
+    any_affects, independent, ConstraintValue, Cut, Expansion, ExpansionLimit, ExpansionFailure,
     InitialStateRefusal, Location, NotSimulated, OfferedReductions, Permutation, SubjectSystem,
     SubjectTransition, SymmetryGroup, TransitionSystem,
 };
@@ -2741,7 +2741,7 @@ impl ProtocolRun<'_> {
 /// counter's bound in `value_limits`, or `max_candidates`); `None` for a stop that
 /// broke an invariant.
 pub(super) fn expansion_stopped(
-    stop: ExpansionStop,
+    stop: ExpansionFailure,
     ctx: &EvalContext<'_>,
     max_candidates: u64,
 ) -> Result<Option<StopRecord>, ModelCheckRefusal> {
@@ -2771,7 +2771,7 @@ pub(super) fn expansion_stopped(
 /// is a [`ModelCheckRefusal`]; [`settle_stop`] turns it into the run's
 /// stopped outcome at the entry.
 pub(super) fn stopped_refusal(stop: filament_exact::Stop) -> ModelCheckRefusal {
-    ModelCheckRefusal::StateUnobservable(ExpansionStop::from_stop(stop))
+    ModelCheckRefusal::StateUnobservable(ExpansionFailure::from_stop(stop))
 }
 
 /// The kernel stop a refusal carries, if it carries one.
@@ -3243,7 +3243,7 @@ trait Chooser<State, Transition> {
         &self,
         states: &[State],
         ctx: &mut EvalContext<'_>,
-    ) -> Vec<Result<Expansion<Transition, State, ModelFinding>, ExpansionStop>>;
+    ) -> Vec<Result<Expansion<Transition, State, ModelFinding>, ExpansionFailure>>;
 
     /// The ample set among `enabled` at `state`, where `fresh` says whether
     /// every successor through a transition is a product state not yet
@@ -3254,7 +3254,7 @@ trait Chooser<State, Transition> {
         enabled: &[Transition],
         fresh: &dyn Fn(&Transition) -> bool,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<Transition>, ExpansionStop>;
+    ) -> Result<Vec<Transition>, ExpansionFailure>;
 }
 
 type IndexedExpansion<Transition, State> = (
@@ -3414,7 +3414,7 @@ impl Chooser<ModelSimState, ModelTransition> for ModelAmple<'_, '_> {
         &self,
         states: &[ModelSimState],
         ctx: &mut EvalContext<'_>,
-    ) -> Vec<Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop>> {
+    ) -> Vec<Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionFailure>> {
         states
             .iter()
             .map(|state| self.system.successors_enforced(state, ctx))
@@ -3427,7 +3427,7 @@ impl Chooser<ModelSimState, ModelTransition> for ModelAmple<'_, '_> {
         enabled: &[ModelTransition],
         fresh: &dyn Fn(&ModelTransition) -> bool,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<ModelTransition>, ExpansionStop> {
+    ) -> Result<Vec<ModelTransition>, ExpansionFailure> {
         let mut enabled = enabled.to_vec();
         enabled.sort();
         enabled.dedup();
@@ -3459,7 +3459,7 @@ where
         &self,
         states: &[ProtocolState<M>],
         ctx: &mut EvalContext<'_>,
-    ) -> Vec<Result<Expansion<ProtocolTransition, ProtocolState<M>, ModelFinding>, ExpansionStop>>
+    ) -> Vec<Result<Expansion<ProtocolTransition, ProtocolState<M>, ModelFinding>, ExpansionFailure>>
     {
         states
             .iter()
@@ -3474,7 +3474,7 @@ where
         enabled: &[ProtocolTransition],
         fresh: &dyn Fn(&ProtocolTransition) -> bool,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<ProtocolTransition>, ExpansionStop> {
+    ) -> Result<Vec<ProtocolTransition>, ExpansionFailure> {
         let mut enabled = enabled.to_vec();
         enabled.sort();
         enabled.dedup();
@@ -3492,7 +3492,7 @@ where
                         ProtocolFootprintError::Model(_)
                         | ProtocolFootprintError::PackageExpression(_)
                         | ProtocolFootprintError::Refused(_)
-                        | ProtocolFootprintError::UnknownStep => ExpansionStop {
+                        | ProtocolFootprintError::UnknownStep => ExpansionFailure {
                             allocation_requested: None,
                             cause: CatalogCode::new(
                                 "runtime_invariant",
@@ -3512,7 +3512,7 @@ where
                 state.model(),
                 ctx,
             )
-            .map_err(ExpansionStop::from_stop)?);
+            .map_err(ExpansionFailure::from_stop)?);
         }
         // ModelLetters' checked holds footprints are model locations. Protocol
         // anchor reads are carried separately so a mixed claim cannot hide an
@@ -3573,7 +3573,7 @@ pub fn choose_protocol_ample_for_test<M>(
     claim: ClaimReads,
     fresh: &dyn Fn(&ProtocolTransition) -> bool,
     ctx: &mut EvalContext<'_>,
-) -> Result<Vec<ProtocolTransition>, ExpansionStop>
+) -> Result<Vec<ProtocolTransition>, ExpansionFailure>
 where
     M: MemoryModel + Sync,
     M::Component: Send + Sync,
@@ -4093,7 +4093,7 @@ trait Reducer<State> {
         state: &State,
         name: &str,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<ConstraintValue, ExpansionStop>;
+    ) -> Result<ConstraintValue, ExpansionFailure>;
 }
 
 impl Reducer<ModelSimState> for ModelSystem<'_> {
@@ -4119,7 +4119,7 @@ impl Reducer<ModelSimState> for ModelSystem<'_> {
         state: &ModelSimState,
         name: &str,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<ConstraintValue, ExpansionStop> {
+    ) -> Result<ConstraintValue, ExpansionFailure> {
         ModelSystem::constraint_value(self, state, name, ctx)
     }
 }
@@ -4142,7 +4142,7 @@ impl<M: MemoryModel> Reducer<ProtocolState<M>> for ProtocolSystem<'_, M> {
         state: &ProtocolState<M>,
         name: &str,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<ConstraintValue, ExpansionStop> {
+    ) -> Result<ConstraintValue, ExpansionFailure> {
         self.model().constraint_value(state.model(), name, ctx)
     }
 }
@@ -6956,7 +6956,7 @@ where
         }
     }
 
-    fn expansion_stop(&self, stop: ExpansionStop, ctx: &EvalContext<'_>) -> Halt {
+    fn expansion_stop(&self, stop: ExpansionFailure, ctx: &EvalContext<'_>) -> Halt {
         #[cfg(test)]
         WORKER_TEST_MERGE.with(|merge| WORKER_TEST_STOP_MERGE.set(merge.get()));
         match expansion_stopped(stop, ctx, self.max_candidates) {

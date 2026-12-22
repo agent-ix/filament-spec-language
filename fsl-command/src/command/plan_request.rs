@@ -753,7 +753,7 @@ mod tests {
     #[ix_trace_rs::trace("FR-262-AC-14")]
     fn native_plan_stop_returns_the_original_failure_before_json() {
         use fsl_analyze::plan_search::{PlanSearchError, PlanStopCause};
-        use fsl_eval::simulation::ExpansionStop;
+        use fsl_eval::simulation::ExpansionFailure;
         use fsl_replay::plan_certificate::RuleStop;
         let fixture = FixtureContext::new();
         let allocation = || {
@@ -770,7 +770,7 @@ mod tests {
             )
         };
         let returned = cause(PlanSearchError::Expansion(Box::new(
-            ExpansionStop::from_stop(allocation()),
+            ExpansionFailure::from_stop(allocation()),
         )));
         let Err(PlanSearchError::Expansion(stop)) = returned else {
             panic!("expected the original expansion stop: {returned:?}");
@@ -778,7 +778,7 @@ mod tests {
         assert_eq!(stop.kernel.as_deref(), Some(&allocation()));
 
         let returned = cause(PlanSearchError::RuleStopped(Box::new(
-            RuleStop::NativeConstruction(Box::new(ExpansionStop::from_stop(allocation()))),
+            RuleStop::NativeConstruction(Box::new(ExpansionFailure::from_stop(allocation()))),
         )));
         let Err(PlanSearchError::RuleStopped(rule)) = returned else {
             panic!("expected the original rule stop: {returned:?}");

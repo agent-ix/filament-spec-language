@@ -118,7 +118,7 @@ pub enum DigitalGraphExecutionRefusal {
     /// Original timed admission or instancing refusal.
     Timed(fsl_eval::simulation::model::TimedSubjectRefusal),
     /// Original initial-state construction stop.
-    Construction(fsl_eval::simulation::ExpansionStop),
+    Construction(fsl_eval::simulation::ExpansionFailure),
     /// Original graph exploration stop.
     Graph(super::digital_state_graph::DigitalGraphLimit),
     /// The original configured resident-store ceiling was insufficient.
@@ -577,7 +577,7 @@ fn model_state_key(
 
 /// A predicate or constraint reading that did not complete: a kernel stop
 /// is carried, any other stop breaks the established invariant.
-fn expansion_refusal(stop: fsl_eval::simulation::ExpansionStop) -> DigitalGraphExecutionRefusal {
+fn expansion_refusal(stop: fsl_eval::simulation::ExpansionFailure) -> DigitalGraphExecutionRefusal {
     match stop.into_kernel_stop() {
         Ok(stop) => DigitalGraphExecutionRefusal::Stopped(stop),
         Err(stop) => DigitalGraphExecutionRefusal::Construction(stop),

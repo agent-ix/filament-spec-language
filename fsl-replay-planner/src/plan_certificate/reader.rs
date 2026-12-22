@@ -78,7 +78,7 @@ pub enum PlanReaderError {
     PackageUnsupported(String),
     /// An original native model constructor stopped before a domain existed.
     #[error("native model construction stopped: {0:?}")]
-    Native(fsl_eval::simulation::ExpansionStop),
+    Native(fsl_eval::simulation::ExpansionFailure),
     /// An admitted source form whose plan adapter is not implemented yet.
     #[error("source planning of {form} is not yet implemented")]
     UnsupportedForm {
@@ -1772,7 +1772,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                 },
             ))
             | PolicyStateError::Encoding(filament_canonical::Error::Allocation { requested }) => {
-                let stop = fsl_eval::simulation::ExpansionStop::allocation(requested);
+                let stop = fsl_eval::simulation::ExpansionFailure::allocation(requested);
                 RuleStop::NativeConstruction(Box::new(stop))
             }
             other => RuleStop::NativePolicy(other),

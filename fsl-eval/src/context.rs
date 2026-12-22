@@ -39,21 +39,17 @@
 //! replays on the same build.
 
 use std::boxed::Box;
-use std::string::String;
 use std::vec::Vec;
 
 use filament_checked::node::CheckedNode;
 use filament_eval::origins::{CheckedOrigins, OriginScope};
-use filament_eval::{
-    Evaluation, Exec, FamilyOutcome, FrameRecord, StopAtStep, StopRecord as EvalStopRecord,
-    StorageLimits,
-};
+use filament_eval::{Evaluation, Exec, FamilyOutcome, FrameRecord, StopAtStep, StorageLimits};
 use filament_exact::{
     Bounds, Location, NodeKey, Origin, Outcome, PhysicalStop, Stop, StorageBudget, StorageClass,
 };
 use filament_semantic_value::location::ExpressionLocation;
 use fsl_foundation::exec::{Exec as RouteExec, StorageOwner};
-use fsl_foundation::stop_record::{CallFrame, NotAStop, RoutePosition, StopRecord};
+use fsl_foundation::stop_record::{NotAStop, RoutePosition, StopRecord};
 
 /// The `storage.*` settings a storage stop of each owner names.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -85,7 +81,6 @@ pub const EXPRESSION_FRAME: &str = "<expression>";
 
 /// The label of a call frame whose callee spelling did not fit the bounds or
 /// was interrupted while rendering. The stop being reported is kept as it is.
-pub const UNRENDERED_FRAME: &str = "<unrendered>";
 
 /// The execution context of one route. There is no `Default` and no `Clone`: a
 /// context exists only where a route starts, and its counter and frame stack
@@ -208,10 +203,17 @@ impl<'b> EvalContext<'b> {
         self.eval.frame_height()
     }
 
-    /// The evaluator's record of a stop arising now, located at `location`.
+    /// The canonical record of a kernel stop, located at `location`.
     #[must_use]
-    pub fn stop_record(&self, location: Option<Location>) -> EvalStopRecord {
-        self.eval.stop_record(location)
+    pub fn stop_record(&self, stop: Stop, location: Option<Location>) -> Option<StopRecord> {
+        self.eval.stop_record(stop, location).map(|mut record| {
+            if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                && record.setting == Some("storage.session_bytes")
+            {
+                record.setting = Some(self.settings.pending);
+            }
+            record
+        })
     }
 
     /// Poll cancellation where no dispatch is taken: tail calls and cache hits.
@@ -235,7 +237,7 @@ impl<'b> EvalContext<'b> {
     pub fn portable_stop(
         &self,
         stop: Stop,
-        at: Option<&EvalStopRecord>,
+        at: Option<&StopRecord>,
     ) -> Result<Box<StopRecord>, NotAStop> {
         let pending = matches!(
             &stop,
@@ -250,8 +252,8 @@ impl<'b> EvalContext<'b> {
         }
         if let Some(at) = at {
             record.location.clone_from(&at.location);
-            record.call_stack = call_stack(&at.frames, self.bounds(), self.builder());
-            record.steps = Some(at.steps);
+            record.call_stack.clone_from(&at.call_stack);
+            record.steps = at.steps;
         }
         Ok(record)
     }
@@ -269,27 +271,6 @@ impl<'b> EvalContext<'b> {
         self.portable_stop(stop.clone(), evaluation.stop.as_deref())
             .ok()
     }
-}
-
-/// The call stack of a stop, outermost first, from the evaluator's frames,
-/// which list the innermost first.
-fn call_stack(frames: &[FrameRecord], bounds: &Bounds, storage: &StorageBudget) -> Vec<CallFrame> {
-    frames
-        .iter()
-        .rev()
-        .map(|frame| CallFrame {
-            callee: frame.callee.as_ref().map_or_else(
-                || String::from(EXPRESSION_FRAME),
-                |callee| {
-                    callee.to_identity_text(bounds, storage).map_or_else(
-                        |_| String::from(UNRENDERED_FRAME),
-                        |text| text.as_str().to_owned(),
-                    )
-                },
-            ),
-            location: frame.site.clone(),
-        })
-        .collect()
 }
 
 #[cfg(test)]
@@ -344,7 +325,9 @@ mod tests {
         }
         for _ in 0..dispatches {
             if let Err(stop) = ctx.begin_dispatch() {
-                let at = ctx.stop_record(None);
+                let at = ctx
+                    .stop_record(stop.clone(), None)
+                    .expect("a portable stop");
                 return Some(ctx.portable_stop(stop, Some(&at)).expect("a stop"));
             }
         }
@@ -416,8 +399,8 @@ mod tests {
             stop: None,
             peak_live_occurrences: 0,
         };
-        let mut stopped = evaluation(FamilyOutcome::Evaluated(Outcome::Stopped(stop)));
-        stopped.stop = Some(Box::new(ctx.stop_record(None)));
+        let mut stopped = evaluation(FamilyOutcome::Evaluated(Outcome::Stopped(stop.clone())));
+        stopped.stop = ctx.stop_record(stop, None).map(Box::new);
         let record = ctx
             .portable_stop_of(&stopped)
             .expect("a stopped evaluation");

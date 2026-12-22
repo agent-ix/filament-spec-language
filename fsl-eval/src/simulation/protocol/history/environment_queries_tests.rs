@@ -15,10 +15,10 @@ use super::source_tests::{LIMITS, SESSION};
 use super::values::ValueConstructionStop;
 use crate::simulation::model::{DiagnosticValueBuild, ExpansionLimits};
 use crate::simulation::protocol::{ProtocolSystem, Sc};
-use crate::simulation::ExpansionStop;
+use crate::simulation::ExpansionFailure;
 
 struct Query {
-    result: Result<(), ExpansionStop>,
+    result: Result<(), ExpansionFailure>,
     first: Option<ValueConstructionStop>,
     native: Option<DiagnosticStop>,
     count: usize,
@@ -130,8 +130,8 @@ fn attempt(system: ProtocolSystem<'_, Sc>, retained: u64, unknown: bool, cancell
     }
 }
 
-fn unwind() -> ExpansionStop {
-    ExpansionStop {
+fn unwind() -> ExpansionFailure {
+    ExpansionFailure {
         cause: crate::simulation::model::EXHAUSTED,
         limit: None,
         allocation_requested: None,

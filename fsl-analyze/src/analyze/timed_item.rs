@@ -269,7 +269,7 @@ pub(super) fn subject_refusal(refusal: &TimedSubjectRefusal) -> Refusal {
     match refusal {
         TimedSubjectRefusal::NotSimulated(NotSimulated::RequiresBound(_)) => Refusal::RequiresBound,
         TimedSubjectRefusal::Cancelled(source) => {
-            Refusal::Incomplete(fsl_replay::IncompleteCause::Cancelled { source: *source })
+            Refusal::Incomplete(crate::analyze::interrupted_cause(*source))
         }
         TimedSubjectRefusal::Construction(stop) if stop.limit.is_some() => {
             Refusal::Incomplete(fsl_replay::IncompleteCause::ResourceExhausted)

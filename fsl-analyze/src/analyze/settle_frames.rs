@@ -83,7 +83,7 @@ pub(super) fn task_product(
             crate::zone_check::TaskProductSearchOutcome::Stopped {
                 cause: crate::zone_check::TaskProductSearchStop::Cancelled(source),
                 ..
-            } => Some(fsl_replay::IncompleteCause::Cancelled { source: *source }),
+            } => Some(crate::analyze::interrupted_cause(*source)),
             // Missing evidence, or a refutation whose counterexample did
             // not reproduce.
             crate::zone_check::TaskProductSearchOutcome::Stopped {
@@ -118,7 +118,7 @@ pub(super) fn settle_reference_output_error(
 
     let code = error.catalog_code();
     let classified = if let Some(source) = error.cancellation() {
-        TerminalRecord::incomplete(index, backend, IncompleteCause::Cancelled { source })
+        TerminalRecord::incomplete(index, backend, crate::analyze::interrupted_cause(source))
     } else if let ReferenceOutputError::Codec(ReferenceCodecError::Key {
         source: ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(limit)),
         ..

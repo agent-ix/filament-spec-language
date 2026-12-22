@@ -135,7 +135,7 @@ use fsl_eval::simulation::model::{
     ModelSimState, ModelSystem, NoClaimInstances,
 };
 use fsl_eval::simulation::{
-    Expansion, ExpansionStop, ExplorationLimits, InitialStream, Limit, Outcome, SymmetryClass,
+    Expansion, ExpansionFailure, ExplorationLimits, InitialStream, Limit, Outcome, SymmetryClass,
     SymmetryGroup, TransitionSystem,
 };
 use fsl_eval::temporal::{
@@ -736,11 +736,11 @@ fn exhausted(limit: ModelCheckLimit, value: u64, totals: &Totals) -> HyperOutcom
 }
 
 /// A subject's own system, recording why an expansion stopped: the engine
-/// reports a stop by the limit it ran out of, which an `ExpansionStop`
+/// reports a stop by the limit it ran out of, which an `ExpansionFailure`
 /// carries and an exploration `Outcome` does not.
 struct Watched<'r, 's> {
     system: &'r ModelSystem<'s>,
-    stop: Cell<Option<ExpansionStop>>,
+    stop: Cell<Option<ExpansionFailure>>,
 }
 
 impl TransitionSystem for Watched<'_, '_> {
@@ -749,7 +749,7 @@ impl TransitionSystem for Watched<'_, '_> {
     type Key = ModelKey;
     type Finding = ModelFinding;
 
-    type InitialError = ExpansionStop;
+    type InitialError = ExpansionFailure;
 
     fn same_successor_payload(&self, left: &ModelSimState, right: &ModelSimState) -> bool {
         self.system.same_successor_payload(left, right)
@@ -767,7 +767,7 @@ impl TransitionSystem for Watched<'_, '_> {
         &self,
         state: &Self::State,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop> {
+    ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionFailure> {
         self.system.successors(state, ctx).inspect_err(|stop| {
             self.stop.set(Some(stop.clone()));
         })
@@ -1827,7 +1827,7 @@ impl<'a> Run<'_, 'a> {
     fn expansion_ending(
         &self,
         component: Option<usize>,
-        stop: ExpansionStop,
+        stop: ExpansionFailure,
         ctx: &EvalContext<'_>,
     ) -> Result<Ending, ModelCheckRefusal> {
         let subject = component

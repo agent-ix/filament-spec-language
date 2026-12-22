@@ -91,7 +91,7 @@ pub fn state_graph_certificate<S>(
                 .map_err(|error| match error {
                     fsl_eval::simulation::StateKeyError::Stopped(stop) => {
                         ZoneCheckRefusal::NativeConstruction(
-                            fsl_eval::simulation::ExpansionStop::from_stop(stop),
+                            fsl_eval::simulation::ExpansionFailure::from_stop(stop),
                         )
                     }
                     fsl_eval::simulation::StateKeyError::Encoding(_) => {

@@ -171,16 +171,12 @@ impl ProviderResults {
 
 /// The incomplete verdict corresponding to the caller's stopped route.
 fn incomplete_stop(stop: filament_exact::Stop) -> fsl_replay::IncompleteCause {
-    match stop {
-        filament_exact::Stop::Cancelled {
-            cause: filament_exact::CancelCause::Deadline,
-        } => fsl_replay::IncompleteCause::TimedOut,
-        filament_exact::Stop::Cancelled { cause } => {
-            fsl_replay::IncompleteCause::Cancelled { source: cause }
-        }
-        filament_exact::Stop::ValueLimit { .. }
-        | filament_exact::Stop::Semantic(_)
-        | filament_exact::Stop::Physical(_) => fsl_replay::IncompleteCause::ResourceExhausted,
+    match fsl_foundation::stop_record::StopRecord::from_kernel(
+        stop,
+        fsl_foundation::Setting::ModelCheckSpillMemoryCeilingBytes.name(),
+    ) {
+        Ok(stop) => fsl_replay::IncompleteCause::Stopped { stop: Box::new(stop) },
+        Err(_) => fsl_replay::IncompleteCause::ResourceExhausted,
     }
 }
 
@@ -3208,16 +3204,7 @@ pub(crate) fn settle_items(
             Err(stop) => {
                 let cause = incomplete_stop(stop);
                 for index in indices {
-                    let cause = match &cause {
-                        fsl_replay::IncompleteCause::TimedOut => {
-                            fsl_replay::IncompleteCause::TimedOut
-                        }
-                        fsl_replay::IncompleteCause::Cancelled { source } => {
-                            fsl_replay::IncompleteCause::Cancelled { source: *source }
-                        }
-                        _ => fsl_replay::IncompleteCause::ResourceExhausted,
-                    };
-                    settled.insert(index, Err(Refusal::Incomplete(cause)));
+                    settled.insert(index, Err(Refusal::Incomplete(cause.clone())));
                 }
                 continue;
             }
@@ -3603,7 +3590,7 @@ fn scalar_smt_inconclusive_record(
         ScalarQueryInconclusiveCause::Cancelled(source)
         | ScalarQueryInconclusiveCause::Stopped(
             fsl_replay_base::outcome::label::Stop::Cancelled(source),
-        ) => TerminalRecord::incomplete(index, backend, IncompleteCause::Cancelled { source }),
+        ) => TerminalRecord::incomplete(index, backend, crate::analyze::interrupted_cause(source)),
         ScalarQueryInconclusiveCause::Stopped(fsl_replay_base::outcome::label::Stop::Stopped(
             record,
         )) => TerminalRecord::incomplete(index, backend, crate::analyze::stop_cause(&record)),
@@ -3621,7 +3608,7 @@ fn scalar_smt_inconclusive_record(
             TerminalRecord::tool_failed(index, backend, fsl_replay::ToolFailure::Crash)
         }
         ScalarQueryInconclusiveCause::Solver(SolverStatus::StoppedAtWallClockLimit) => {
-            TerminalRecord::incomplete(index, backend, IncompleteCause::TimedOut)
+            TerminalRecord::incomplete(index, backend, crate::analyze::interrupted_cause(filament_exact::CancelCause::Deadline))
         }
         ScalarQueryInconclusiveCause::Solver(
             SolverStatus::StoppedAtInputLimit | SolverStatus::StoppedAtOutputLimit,
@@ -3630,9 +3617,7 @@ fn scalar_smt_inconclusive_record(
             TerminalRecord::incomplete(
                 index,
                 backend,
-                IncompleteCause::Cancelled {
-                    source: filament_exact::CancelCause::Requested,
-                },
+                crate::analyze::interrupted_cause(filament_exact::CancelCause::Requested),
             )
         }
         ScalarQueryInconclusiveCause::Solver(SolverStatus::Sat | SolverStatus::Unsat) => {
@@ -3985,7 +3970,7 @@ pub(crate) fn settle_record(
         ),
         ProviderReport::Failed(cause) => (TerminalRecord::tool_failed(index, backend, cause), None),
         ProviderReport::TimedOut => (
-            TerminalRecord::incomplete(index, backend, fsl_replay::IncompleteCause::TimedOut),
+            TerminalRecord::incomplete(index, backend, crate::analyze::interrupted_cause(filament_exact::CancelCause::Deadline)),
             None,
         ),
         ProviderReport::Replayed(report) => {

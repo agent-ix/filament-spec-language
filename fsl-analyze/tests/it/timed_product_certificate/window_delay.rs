@@ -218,9 +218,9 @@ fn delay_window_on_each_preserves_original_storage_and_cancel() {
     let record = run(limited, &Cancel::new());
     assert!(
         matches!(record.terminal().map(|terminal| terminal.value()),
-        Some(TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::CertificateMaxWorkingBytes, value: 1, required: Some(required),
-        })) if fixture_integer_less(&fixture_integer_value(1), required)),
+        Some(TerminalValue::Incomplete(IncompleteCause::Stopped { stop }))
+            if stop.setting == Some(ModelCheckLimit::CertificateMaxWorkingBytes.setting())
+                && stop.bound == Some(1)),
         "original on-each storage: {record:#?}"
     );
     assert!(record.exact_probabilistic.is_none() && record.probabilistic_counterexample.is_none());
@@ -264,9 +264,9 @@ fn delay_window_source_retains_actual_storage_denial_and_cancellation() {
     .remove(0);
     assert!(
         matches!(record.terminal().map(|terminal| terminal.value()),
-        Some(TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::CertificateMaxWorkingBytes, value: 1, required: Some(required),
-        })) if fixture_integer_less(&fixture_integer_value(1), required)),
+        Some(TerminalValue::Incomplete(IncompleteCause::Stopped { stop }))
+            if stop.setting == Some(ModelCheckLimit::CertificateMaxWorkingBytes.setting())
+                && stop.bound == Some(1)),
         "{record:#?}"
     );
     assert!(record.exact_probabilistic.is_none() && record.probabilistic_counterexample.is_none());

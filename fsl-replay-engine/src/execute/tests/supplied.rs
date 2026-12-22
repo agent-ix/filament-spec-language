@@ -15,8 +15,8 @@ use filament_semantic_value::supplied_stop::{
 };
 
 use super::*;
-use fsl_replay_base::test_support::prelude::*;
 use fsl_replay_base::supplied_limits::{read_supplied_limits, SuppliedLimitsRefusal};
+use fsl_replay_base::test_support::prelude::*;
 
 const SOURCE: &str = "function seq using v(xs: Sequence<Boolean>[0, 64]): Boolean pure { false }\n\
      function pair using v(a: Sequence<Boolean>[0, 64], b: Sequence<Boolean>[0, 64]): Boolean pure { false }\n\
@@ -107,16 +107,13 @@ fn assert_reproduced(result: &Result<ReplayResult, ReplayRefusal>) {
 #[test]
 fn a_defaulted_request_is_the_request_that_states_the_defaults() {
     let unit = unit();
-    let decode = |wire| fsl_replay_certificate_check::request::decoder::decode(wire, ReplayLimits::default()).expect("decodes");
+    let decode = |wire| {
+        fsl_replay_certificate_check::request::decoder::decode(wire, ReplayLimits::default())
+            .expect("decodes")
+    };
     let omitted = decode(unit.request("seq", vec![booleans(2)]));
     assert_eq!(omitted.supplied_limits(), SuppliedLimits::default());
-    let stated = decode(
-        unit.with(
-            "seq",
-            vec![booleans(2)],
-            SuppliedLimits::default(),
-        ),
-    );
+    let stated = decode(unit.with("seq", vec![booleans(2)], SuppliedLimits::default()));
     assert_eq!(
         omitted.supplied_limits(),
         stated.supplied_limits(),
@@ -131,7 +128,7 @@ fn a_defaulted_request_is_the_request_that_states_the_defaults() {
         )
         .expect("the request has an external replay target")
         .expect("the external request target converts")
-            .supplied_limits,
+        .supplied_limits,
         Some(SuppliedLimits::default())
     );
 

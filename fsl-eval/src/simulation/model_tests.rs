@@ -15,7 +15,7 @@ mod tests {
             needed: filament_exact::Needed::Unrepresentable,
         };
         let failure = expansion_failure(ModelKeyExpansionError::Expansion(
-            ExpansionStop::from_stop(kernel.clone()),
+            ExpansionFailure::from_stop(kernel.clone()),
         ));
         assert!(matches!(
             failure,

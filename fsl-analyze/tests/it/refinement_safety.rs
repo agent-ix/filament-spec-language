@@ -10,7 +10,7 @@ use fsl_eval::simulation::model::operation_identity_text;
 use fsl_eval::simulation::ExplorationLimits;
 use fsl_replay::{
     CounterexampleKind, IncompleteCause, MappingRowRef, MappingSite, ModelCheckLimit,
-    ModelCheckLimits, ObjectKey, ReachedLimit, RefinementFailure, RefinementOutcome, SafetyOutcome,
+    ModelCheckLimits, ObjectKey, RefinementFailure, RefinementOutcome, SafetyOutcome,
     StepRejection, TemporalCounterexample, UndefinedLocus,
 };
 use fsl_replay_base::test_support::prelude::FixtureContext;
@@ -66,7 +66,7 @@ fn violated(outcome: SafetyOutcome) -> TemporalCounterexample<fsl_replay::Concre
 /// The operations of `counterexample`'s prefix, by name.
 fn operations(
     counterexample: &TemporalCounterexample<fsl_replay::ConcreteTransition>,
-) -> Result<Vec<String>, fsl_eval::simulation::ExpansionStop> {
+) -> Result<Vec<String>, fsl_eval::simulation::ExpansionFailure> {
     let names = [
         "beginA", "beginB", "commitA", "commitB", "retryA", "retryB", "peek",
     ];

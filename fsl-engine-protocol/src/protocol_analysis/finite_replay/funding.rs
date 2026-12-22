@@ -14,7 +14,7 @@ impl<S> ReplayFault<S> {
     /// the kernel stop. Any other stop is carried as the expansion's stop.
     #[implements("FR-941-AC-16")]
     pub(super) fn expansion(
-        stop: fsl_eval::simulation::ExpansionStop,
+        stop: fsl_eval::simulation::ExpansionFailure,
         formula: &super::Formula<'_, '_>,
     ) -> Self {
         use fsl_eval::simulation::ExpansionLimit;

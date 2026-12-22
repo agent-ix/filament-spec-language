@@ -9,7 +9,7 @@ use filament_exact::{IeeeWidth, ValueType};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
-use fsl_eval::simulation::{ExpansionStop, InitialStream, StateKeyError, TransitionSystem};
+use fsl_eval::simulation::{ExpansionFailure, InitialStream, StateKeyError, TransitionSystem};
 use fsl_replay::{
     CounterexampleKind, DeclaredDomain, EnvelopeSource, Lasso, ModelStep, ReplayRefusal,
     ReplayTarget, TemporalCounterexample, TracePosition, WitnessEnvelope, WitnessPacket,
@@ -98,7 +98,7 @@ pub(crate) fn reproduces(
     assembled: &Assembled,
     trace: &tlc::Trace,
     obligation: &str,
-) -> Result<Result<(), ReplayMismatch>, ExpansionStop> {
+) -> Result<Result<(), ReplayMismatch>, ExpansionFailure> {
     let bounds = assembled.replay.bounds();
     let mut ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
@@ -313,7 +313,7 @@ fn state_key(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
     ctx: &EvalContext<'_>,
-) -> Result<Option<fsl_eval::simulation::StateKey>, ExpansionStop> {
+) -> Result<Option<fsl_eval::simulation::StateKey>, ExpansionFailure> {
     Ok(state_key_pair(system, state, ctx)?.map(|(_, key)| key))
 }
 
@@ -323,7 +323,7 @@ fn state_key_pair(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
     ctx: &EvalContext<'_>,
-) -> Result<Option<(Vec<u8>, fsl_eval::simulation::StateKey)>, ExpansionStop> {
+) -> Result<Option<(Vec<u8>, fsl_eval::simulation::StateKey)>, ExpansionFailure> {
     match system.state_key(state, IdentityLimits::default(), ctx) {
         Ok(pair) => Ok(Some(pair)),
         Err(StateKeyError::Stopped(stop)) => Err(stop.into()),
@@ -339,7 +339,7 @@ fn replay_path(
     initial_index: usize,
     keys: &[fsl_eval::simulation::StateKey],
     ctx: &mut EvalContext<'_>,
-) -> Result<Option<(Vec<ModelStep>, ModelSimState)>, ExpansionStop> {
+) -> Result<Option<(Vec<ModelStep>, ModelSimState)>, ExpansionFailure> {
     let mut initials = system.initial_iter();
     let mut current = None;
     let mut index = 0_usize;
@@ -390,7 +390,7 @@ fn trace_snapshot(
     state: &tlc::TraceState,
     name_map: &[Value],
     ctx: &EvalContext<'_>,
-) -> Result<Option<Value>, ExpansionStop> {
+) -> Result<Option<Value>, ExpansionFailure> {
     macro_rules! some {
         ($value:expr) => {
             match $value {
@@ -495,7 +495,7 @@ fn snapshot_value(
     system: &ModelSystem<'_>,
     name_map: &[Value],
     ctx: &EvalContext<'_>,
-) -> Result<Option<Value>, ExpansionStop> {
+) -> Result<Option<Value>, ExpansionFailure> {
     macro_rules! some {
         ($value:expr) => {
             match $value {
@@ -548,7 +548,7 @@ fn snapshot_value(
                     ctx.bounds(),
                     ctx.builder(),
                 )
-                .map_err(ExpansionStop::from)?;
+                .map_err(ExpansionFailure::from)?;
                 let count = name_map
                     .iter()
                     .filter(|entry| {

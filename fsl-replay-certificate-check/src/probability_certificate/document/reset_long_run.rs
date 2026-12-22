@@ -307,7 +307,7 @@ fn route_stop(
     }
 }
 
-fn expansion(error: fsl_eval::simulation::ExpansionStop) -> ProbabilityDocumentError {
+fn expansion(error: fsl_eval::simulation::ExpansionFailure) -> ProbabilityDocumentError {
     ProbabilityDocumentError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(error)))
 }
 
@@ -1046,7 +1046,7 @@ pub(super) fn timed_stop(
         )),
         TimedStop::PredicateStopped(stop) => meter.stop_error(stop),
         TimedStop::PredicateAllocation { requested, .. } => timed_stop(
-            TimedStop::Expansion(fsl_eval::simulation::ExpansionStop::allocation(requested)),
+            TimedStop::Expansion(fsl_eval::simulation::ExpansionFailure::allocation(requested)),
             meter,
         ),
         TimedStop::UnplacedElement { .. } => {

@@ -801,7 +801,7 @@ fn adapter_exhaustion_preserves_incomplete_without_accepted_evidence() {
                 matches!(
                     record.terminal().unwrap().value(),
                     TerminalValue::Incomplete(
-                        IncompleteCause::LimitReached { .. } | IncompleteCause::Stopped { .. }
+                        IncompleteCause::Stopped { .. }
                     )
                 ),
                 "{budget}: {:?}",

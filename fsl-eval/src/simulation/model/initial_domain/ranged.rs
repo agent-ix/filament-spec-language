@@ -9,7 +9,7 @@ use super::super::walk::DiagnosticValueConstructor;
 use super::super::{InitialStage, ModelSimState, ModelSystem};
 use super::constructed;
 use crate::context::EvalContext;
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::ExpansionFailure;
 use filament_checked::key::DeclarationKey;
 use ix_trace_rs::implements;
 
@@ -41,7 +41,7 @@ fn same_declaration(
     row: &DeclarationKey,
     stage: &DeclarationKey,
     policy: &dyn KeyPolicy,
-) -> Result<bool, ExpansionStop> {
+) -> Result<bool, ExpansionFailure> {
     Ok(policy
         .compare(row.package.as_bytes(), stage.package.as_bytes())?
         .is_eq()
@@ -57,7 +57,7 @@ fn holds(
     population: &DeclarationKey,
     key: &str,
     policy: &dyn KeyPolicy,
-) -> Result<bool, ExpansionStop> {
+) -> Result<bool, ExpansionFailure> {
     for (candidate, objects) in &state.state().populations {
         policy.poll()?;
         if same_declaration(candidate, population, policy)? {
@@ -75,7 +75,7 @@ fn holds(
 
 /// A copy of `state`, its retained storage admitted first.
 #[implements("FR-230-AC-78")]
-fn copied(state: &ModelSimState, policy: &dyn KeyPolicy) -> Result<ModelSimState, ExpansionStop> {
+fn copied(state: &ModelSimState, policy: &dyn KeyPolicy) -> Result<ModelSimState, ExpansionFailure> {
     key_budget::admit_state_clone(state, Some(policy))?;
     Ok(state.clone())
 }
@@ -88,7 +88,7 @@ impl<'a> Range<'a> {
         pick: Pick,
         policy: &dyn KeyPolicy,
         ctx: &EvalContext<'_>,
-    ) -> Result<Self, ExpansionStop> {
+    ) -> Result<Self, ExpansionFailure> {
         let mut holders = Vec::new();
         for (population, objects) in &state.state().populations {
             policy.poll()?;
@@ -147,7 +147,7 @@ impl<'a> Range<'a> {
         digit: u128,
         policy: &dyn KeyPolicy,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<()>, ExpansionStop> {
+    ) -> Result<Option<()>, ExpansionFailure> {
         let value = match self.pick {
             Pick::Domain => {
                 let Some(value) = self
@@ -171,7 +171,7 @@ impl<'a> Range<'a> {
         &mut self,
         policy: &dyn KeyPolicy,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<ModelSimState>, ExpansionStop> {
+    ) -> Result<Option<ModelSimState>, ExpansionFailure> {
         if self.holders.is_empty() {
             return Ok(self.state.take());
         }
@@ -225,7 +225,7 @@ impl Ordinary<'_> {
     pub(in crate::simulation::model) fn next_with(
         &mut self,
         ctx: &EvalContext<'_>,
-    ) -> Option<Result<ModelSimState, ExpansionStop>> {
+    ) -> Option<Result<ModelSimState, ExpansionFailure>> {
         let next = funded(ctx, |policy| {
             if let Some(base) = self.base.take() {
                 self.range = Some(Range::new(base, self.stage, Pick::Domain, policy, ctx)?);
@@ -264,9 +264,9 @@ fn staged<E>(
     pick: Pick,
     policy: &dyn KeyPolicy,
     ctx: &EvalContext<'_>,
-    start: &mut impl FnMut(&ModelSimState) -> Result<(), ExpansionStop>,
-    accept: &mut impl FnMut(&ModelSimState, &ModelSimState) -> Result<Result<(), E>, ExpansionStop>,
-) -> Result<Result<(), E>, ExpansionStop> {
+    start: &mut impl FnMut(&ModelSimState) -> Result<(), ExpansionFailure>,
+    accept: &mut impl FnMut(&ModelSimState, &ModelSimState) -> Result<Result<(), E>, ExpansionFailure>,
+) -> Result<Result<(), E>, ExpansionFailure> {
     let mut levels = Vec::new();
     for original in &system.initial_base {
         policy.poll()?;
@@ -316,7 +316,7 @@ fn staged<E>(
 pub(in crate::simulation::model) fn first_generated(
     system: &ModelSystem<'_>,
     construct: &DiagnosticValueConstructor<'_>,
-) -> Result<Option<ModelSimState>, ExpansionStop> {
+) -> Result<Option<ModelSimState>, ExpansionFailure> {
     constructed(construct, |ctx, admission| {
         let admission = std::cell::RefCell::new(admission);
         let first = funded(ctx, |policy| {

@@ -30,7 +30,7 @@ use fsl_eval::simulation::model::{
     ModelSystem, Rejection, ResolvedStep, RowReading,
 };
 use fsl_eval::simulation::protocol::{ProtocolRefusal, StepKind};
-use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, StateKeyError};
+use fsl_eval::simulation::{ExpansionLimit, ExpansionFailure, StateKeyError};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
 use fsl_replay_base::certificate::simulation::vocabulary::ConcreteTransition;
@@ -1703,12 +1703,12 @@ impl Soft {
     }
 }
 
-/// A verdict for an `ExpansionStop` of `system`. A kernel stop or a refused
+/// A verdict for an `ExpansionFailure` of `system`. A kernel stop or a refused
 /// allocation is carried whole in [`StepVerdict::NativeConstruction`], the
 /// one variant that holds the stop itself, and is never a verdict; the
 /// candidate bound is a [`StepVerdict::Stopped`] naming the limit and its
 /// value; a broken invariant is a fault.
-pub(crate) fn stop_verdict(system: &ModelSystem<'_>, stop: ExpansionStop) -> StepVerdict {
+pub(crate) fn stop_verdict(system: &ModelSystem<'_>, stop: ExpansionFailure) -> StepVerdict {
     if stop.allocation_requested.is_some() || stop.kernel_stop().is_some() {
         return StepVerdict::NativeConstruction(stop);
     }
@@ -1728,20 +1728,20 @@ pub(crate) fn stop_verdict(system: &ModelSystem<'_>, stop: ExpansionStop) -> Ste
 /// The verdict that carries the kernel `stop` whole, as [`stop_verdict`]
 /// carries it.
 fn carried_verdict(stop: Stop) -> StepVerdict {
-    StepVerdict::NativeConstruction(ExpansionStop::from_stop(stop))
+    StepVerdict::NativeConstruction(ExpansionFailure::from_stop(stop))
 }
 
 /// A verdict for a kernel `stop` of `system`, carried as [`stop_verdict`]
 /// carries it.
 fn kernel_verdict(system: &ModelSystem<'_>, stop: Stop) -> StepVerdict {
-    stop_verdict(system, ExpansionStop::from_stop(stop))
+    stop_verdict(system, ExpansionFailure::from_stop(stop))
 }
 
-/// A verdict for an `ExpansionStop` of an evaluation whose own failure is the
+/// A verdict for an `ExpansionFailure` of an evaluation whose own failure is the
 /// broken invariant `invariant`: a carried stop stays the stop.
 fn evaluation_verdict(
     system: &ModelSystem<'_>,
-    stop: ExpansionStop,
+    stop: ExpansionFailure,
     invariant: &'static str,
 ) -> StepVerdict {
     if stop.allocation_requested.is_some() || stop.kernel_stop().is_some() {
@@ -1782,7 +1782,7 @@ fn key_bytes(
 }
 
 /// A copy of each of `values` under the route's bounds.
-fn copied_values(values: &[Value], ctx: &EvalContext<'_>) -> Result<Vec<Value>, ExpansionStop> {
+fn copied_values(values: &[Value], ctx: &EvalContext<'_>) -> Result<Vec<Value>, ExpansionFailure> {
     let mut copied = Vec::new();
     reserve(&mut copied, values.len())?;
     for value in values {
@@ -1796,7 +1796,7 @@ fn copied_values(values: &[Value], ctx: &EvalContext<'_>) -> Result<Vec<Value>, 
 fn step_bindings(
     resolved: &ResolvedStep,
     ctx: &EvalContext<'_>,
-) -> Result<Vec<Value>, ExpansionStop> {
+) -> Result<Vec<Value>, ExpansionFailure> {
     let mut bindings = Vec::new();
     reserve(&mut bindings, resolved.arguments.len().saturating_add(1))?;
     bindings.push(Value::Reference(resolved.receiver.clone()));
@@ -2980,7 +2980,7 @@ fn observed_pre(
 
 /// The stop a verdict carries, if it carries one: the verdict of a step that
 /// has no arguments to report is otherwise no answer.
-fn carried_stop(verdict: StepVerdict) -> Result<(), ExpansionStop> {
+fn carried_stop(verdict: StepVerdict) -> Result<(), ExpansionFailure> {
     match verdict {
         StepVerdict::NativeConstruction(stop) => Err(stop),
         _ => Ok(()),
@@ -3007,7 +3007,7 @@ pub fn abstract_step_arguments(
     pre: &RefinementPosition,
     step: &ConcreteStep<'_>,
     ctx: &mut EvalContext<'_>,
-) -> Result<Option<(DeclarationKey, Vec<Value>)>, ExpansionStop> {
+) -> Result<Option<(DeclarationKey, Vec<Value>)>, ExpansionFailure> {
     let Some(transition) = step.transition else {
         return Ok(None);
     };
@@ -3053,7 +3053,7 @@ pub fn abstract_step_arguments(
                 reserve(&mut abstract_objects, 1)?;
                 abstract_objects.push(reference);
             }
-            Err(AdmissionFailure::Stopped(stop)) => return Err(ExpansionStop::from_stop(stop)),
+            Err(AdmissionFailure::Stopped(stop)) => return Err(ExpansionFailure::from_stop(stop)),
             Err(_) => {}
         }
     }
@@ -3101,7 +3101,7 @@ fn lifted_objects(
     pre: &RefinementPosition,
     declared: &filament_exact::ValueType,
     ctx: &EvalContext<'_>,
-) -> Result<Vec<ObjectReference>, ExpansionStop> {
+) -> Result<Vec<ObjectReference>, ExpansionFailure> {
     let mut objects = Vec::new();
     for (key, object) in pre
         .concrete
@@ -3111,7 +3111,7 @@ fn lifted_objects(
     {
         let concrete = match concrete_system.object_reference(&object.type_identity, key, ctx) {
             Ok(concrete) => concrete,
-            Err(AdmissionFailure::Stopped(stop)) => return Err(ExpansionStop::from_stop(stop)),
+            Err(AdmissionFailure::Stopped(stop)) => return Err(ExpansionFailure::from_stop(stop)),
             Err(_) => continue,
         };
         if let Ok(Value::Reference(abstracted)) = lift_value(

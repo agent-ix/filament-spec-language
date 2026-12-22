@@ -13,7 +13,7 @@ use fsl_eval::simulation::protocol::{
     SubjectMemory, Tso,
 };
 use fsl_eval::simulation::InitialStream as _;
-use fsl_eval::simulation::{ExpansionStop, StateKeyError, SubjectSystem, TransitionSystem};
+use fsl_eval::simulation::{ExpansionFailure, StateKeyError, SubjectSystem, TransitionSystem};
 use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_replay::{CounterexampleKind, TemporalCounterexample};
 use fsl_replay_base::model_check::fingerprint::fingerprint as compute_fingerprint;
@@ -41,7 +41,7 @@ pub(super) enum PendingFinish {
 #[derive(Debug)]
 pub(super) enum PendingFinishError {
     Invariant,
-    Expansion(ExpansionStop),
+    Expansion(ExpansionFailure),
     Initial(Box<ProtocolRefusal>),
     Key(EncodingRefusal),
     Storage(SpillStorageError),
@@ -765,8 +765,8 @@ mod tests {
         assert!(matches!(holds, fsl_replay::ModelCheckOutcome::Holds { .. }));
         let stats = holds.stats();
 
-        let stop = ExpansionStop::allocation(64);
-        let _scripted = Scripted::install(|_| Some(Script::Stop(ExpansionStop::allocation(64))));
+        let stop = ExpansionFailure::allocation(64);
+        let _scripted = Scripted::install(|_| Some(Script::Stop(ExpansionFailure::allocation(64))));
         assert!(matches!(
             search(),
             Err(PendingFinishError::Expansion(found)) if found == stop
@@ -843,7 +843,8 @@ mod tests {
             matches!(
                 &cut,
                 Ok(PendingFinish::Cut {
-                    cause: fsl_replay::IncompleteCause::Cancelled { .. },
+                    cause: fsl_replay::IncompleteCause::Stopped { stop }
+                        if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled,
                     limit: None,
                 }) | Err(PendingFinishError::Stopped(Stop::Cancelled { .. }))
             ),

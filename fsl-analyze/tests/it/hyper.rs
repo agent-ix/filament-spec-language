@@ -27,7 +27,7 @@ use fsl_eval::simulation::model::ModelSimState;
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_replay::{
     BoundCovers, HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperOutcome, HyperStep,
-    IncompleteCause, ModelCheckLimit, ModelCheckLimits, ReachedLimit, UndecidedCause,
+    IncompleteCause, ModelCheckLimit, ModelCheckLimits, UndecidedCause,
 };
 use ix_trace_rs::trace;
 
@@ -350,7 +350,7 @@ fn a_subject_that_alone_exceeds_max_states_stops_before_the_product_is_built() {
         .expect("the run is not refused");
     let HyperOutcome::Stopped {
         cause,
-        limit,
+        stop,
         count,
         stats,
     } = outcome
@@ -359,12 +359,10 @@ fn a_subject_that_alone_exceeds_max_states_stops_before_the_product_is_built() {
     };
     assert!(matches!(cause, IncompleteCause::ResourceExhausted));
     assert_eq!(
-        limit,
-        Some(ReachedLimit {
-            limit: ModelCheckLimit::MaxStates,
-            value: 3
-        })
+        stop.setting,
+        Some(ModelCheckLimit::MaxStates.setting())
     );
+    assert_eq!(stop.bound, Some(3));
     assert_eq!(count, None);
     assert_eq!(stats, fsl_replay::RunStats::default());
 }
@@ -541,7 +539,7 @@ fn the_products_limits_and_cancellation_stop_the_run() {
     states.limits.max_states = 5;
     let HyperOutcome::Stopped {
         cause,
-        limit,
+        stop,
         stats,
         ..
     } = world
@@ -552,31 +550,27 @@ fn the_products_limits_and_cancellation_stop_the_run() {
     };
     assert!(matches!(cause, IncompleteCause::ResourceExhausted));
     assert_eq!(
-        limit,
-        Some(ReachedLimit {
-            limit: ModelCheckLimit::MaxStates,
-            value: 5
-        })
+        stop.setting,
+        Some(ModelCheckLimit::MaxStates.setting())
     );
+    assert_eq!(stop.bound, Some(5));
     assert_eq!(stats.product_states, 5);
 
     let automaton = ModelCheckLimits {
         max_automaton_states: 1,
         ..ModelCheckLimits::default()
     };
-    let HyperOutcome::Stopped { limit, .. } = world
+    let HyperOutcome::Stopped { stop, .. } = world
         .run(automaton, &Cancel::new())
         .expect("the run is not refused")
     else {
         panic!("expected the automaton to stop");
     };
     assert_eq!(
-        limit,
-        Some(ReachedLimit {
-            limit: ModelCheckLimit::MaxAutomatonStates,
-            value: 1
-        })
+        stop.setting,
+        Some(ModelCheckLimit::MaxAutomatonStates.setting())
     );
+    assert_eq!(stop.bound, Some(1));
 
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
@@ -1095,19 +1089,17 @@ fn the_products_edges_are_counted_against_max_transitions() {
     );
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_transitions = 10;
-    let HyperOutcome::Stopped { cause, limit, .. } =
+    let HyperOutcome::Stopped { cause, stop, .. } =
         world.run(limits, &Cancel::new()).expect("not refused")
     else {
         panic!("expected the product to stop");
     };
     assert!(matches!(cause, IncompleteCause::ResourceExhausted));
     assert_eq!(
-        limit,
-        Some(ReachedLimit {
-            limit: ModelCheckLimit::MaxTransitions,
-            value: 10
-        })
+        stop.setting,
+        Some(ModelCheckLimit::MaxTransitions.setting())
     );
+    assert_eq!(stop.bound, Some(10));
 }
 
 /// ADR-019 in the component-scoped filter: over the secure vault with `reset`

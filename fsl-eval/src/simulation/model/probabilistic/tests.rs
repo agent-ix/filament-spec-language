@@ -801,12 +801,12 @@ fn weighted_steps_reports_not_markov_with_many_successors_within_key_budget() {
 #[test]
 fn not_markov_complete_key_fallback_keeps_the_later_minimum() {
     use super::super::key_budget::{KeyPolicy, ModelKeyError};
-    use crate::simulation::{ExpansionLimit, ExpansionStop, StateKey};
+    use crate::simulation::{ExpansionLimit, ExpansionFailure, StateKey};
     use filament_exact::{StorageBudget, StorageClass};
     use std::cell::Cell;
 
     /// The stop a refused key reports.
-    fn denied() -> ExpansionStop {
+    fn denied() -> ExpansionFailure {
         super::super::walk::exhausted(ExpansionLimit::MaxCandidates)
     }
 
@@ -816,19 +816,19 @@ fn not_markov_complete_key_fallback_keeps_the_later_minimum() {
         storage: StorageBudget,
     }
     impl KeyPolicy for Keys {
-        fn row_key(&self, _: &super::ModelSystem<'_>, _: &Value) -> Result<Vec<u8>, ExpansionStop> {
+        fn row_key(&self, _: &super::ModelSystem<'_>, _: &Value) -> Result<Vec<u8>, ExpansionFailure> {
             Ok(Vec::new())
         }
 
-        fn admit(&self, _: usize) -> Result<(), ExpansionStop> {
+        fn admit(&self, _: usize) -> Result<(), ExpansionFailure> {
             Ok(())
         }
 
-        fn poll(&self) -> Result<(), ExpansionStop> {
+        fn poll(&self) -> Result<(), ExpansionFailure> {
             Ok(())
         }
 
-        fn fail(&self, _: ModelKeyError) -> ExpansionStop {
+        fn fail(&self, _: ModelKeyError) -> ExpansionFailure {
             denied()
         }
 
@@ -844,7 +844,7 @@ fn not_markov_complete_key_fallback_keeps_the_later_minimum() {
             &self,
             _: &super::ModelSystem<'_>,
             _: &fsl_semantics::model::state::ModelState,
-        ) -> Result<StateKey, ExpansionStop> {
+        ) -> Result<StateKey, ExpansionFailure> {
             let key = [3, 2, 1].get(self.next.get()).copied().ok_or_else(denied)?;
             self.next.set(self.next.get() + 1);
             Ok(StateKey::from_canonical_bytes(vec![key]))

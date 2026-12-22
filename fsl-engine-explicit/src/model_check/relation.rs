@@ -16,7 +16,7 @@ use fsl_eval::simulation::model::{
     ModelSimState, ModelSystem,
 };
 use fsl_eval::simulation::{
-    Expansion, ExpansionStop, InitialStream, Outcome, StateKey, StateKeyError, SymmetryGroup,
+    Expansion, ExpansionFailure, InitialStream, Outcome, StateKey, StateKeyError, SymmetryGroup,
     TransitionSystem,
 };
 use fsl_foundation::stop_record::StopRecord;
@@ -64,7 +64,7 @@ impl TransitionSystem for RelationSystem<'_, '_> {
     type Key = ModelKey;
     type Finding = ModelFinding;
 
-    type InitialError = ExpansionStop;
+    type InitialError = ExpansionFailure;
 
     fn same_successor_payload(&self, left: &ModelSimState, right: &ModelSimState) -> bool {
         self.system.same_successor_payload(left, right)
@@ -82,7 +82,7 @@ impl TransitionSystem for RelationSystem<'_, '_> {
         &self,
         state: &Self::State,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop> {
+    ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionFailure> {
         self.system.relation_successors(state, ctx)
     }
 }
@@ -127,7 +127,7 @@ impl Fail {
         }
     }
 
-    fn expansion(stop: ExpansionStop, invariant: &'static str) -> Self {
+    fn expansion(stop: ExpansionFailure, invariant: &'static str) -> Self {
         match stop.into_kernel_stop() {
             Ok(stop) => Self::Stop(stop),
             Err(_) => Self::Fault(InternalFault::new("S6a", invariant)),

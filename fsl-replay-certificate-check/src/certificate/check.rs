@@ -12,7 +12,7 @@ use crate::certificate::exact_ops::Settle;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{check_model_bounds, ModelSimulationRequest, ModelSystem};
-use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, BOUND_POSITIONS};
+use fsl_eval::simulation::{ExpansionLimit, ExpansionFailure, BOUND_POSITIONS};
 use fsl_foundation::bound::ProofBound;
 use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_foundation::stop_record::StopRecord;
@@ -200,7 +200,7 @@ pub(super) fn poll(exec: &EvalContext<'_>) -> Step<()> {
 /// The halt of an expansion or predicate stop: a named budget stops the
 /// check naming the budget's value, any other stop stops it with no named
 /// limit, and a broken invariant is `checker`'s fault.
-pub(super) fn expansion_halt(stop: &ExpansionStop, budgets: Budgets, checker: Checker) -> Halt {
+pub(super) fn expansion_halt(stop: &ExpansionFailure, budgets: Budgets, checker: Checker) -> Halt {
     if stop.allocation_requested.is_some() {
         return Halt::Refusal(Box::new(ClosureRefusal::from_not_simulated(
             fsl_eval::simulation::NotSimulated::native_construction(stop.clone()),

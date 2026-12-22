@@ -442,7 +442,7 @@ fn replay_stop(ctx: &EvalContext<'_>, stop: filament_exact::Stop) -> ReplayRefus
     match ctx.portable_stop(stop, None) {
         Ok(record) => ReplayRefusal::Stopped(record),
         Err(fsl_foundation::stop_record::NotAStop(stop)) => {
-            ReplayRefusal::NativeExpansion(fsl_eval::simulation::ExpansionStop::from_stop(stop))
+            ReplayRefusal::NativeExpansion(fsl_eval::simulation::ExpansionFailure::from_stop(stop))
         }
     }
 }
@@ -458,13 +458,13 @@ fn stop_record(ctx: &EvalContext<'_>, stop: Stop) -> Result<ZoneCheckRecord, Zon
                 stop,
             })),
             Err(fsl_foundation::stop_record::NotAStop(stop)) => Err(native_replay_refusal(
-                fsl_eval::simulation::ExpansionStop::from_stop(stop),
+                fsl_eval::simulation::ExpansionFailure::from_stop(stop),
             )),
         },
     }
 }
 
-fn native_replay_refusal(stop: fsl_eval::simulation::ExpansionStop) -> ZoneSettleRefusal {
+fn native_replay_refusal(stop: fsl_eval::simulation::ExpansionFailure) -> ZoneSettleRefusal {
     if stop.allocation_requested.is_some() {
         ZoneCheckRefusal::NativeConstruction(stop).into()
     } else {
@@ -1256,7 +1256,7 @@ fn replay_refusal(
     }
     if let Some(requested) = refusal.native_allocation_requested() {
         return Err(ZoneCheckRefusal::NativeConstruction(
-            fsl_eval::simulation::ExpansionStop::allocation(requested),
+            fsl_eval::simulation::ExpansionFailure::allocation(requested),
         )
         .into());
     }

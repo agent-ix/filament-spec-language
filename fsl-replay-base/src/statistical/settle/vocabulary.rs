@@ -5,7 +5,7 @@
 use filament_exact::ValueLimits;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::model::{ClauseOutcome, ExpansionLimits};
-use fsl_eval::simulation::ExpansionStop;
+use fsl_eval::simulation::ExpansionFailure;
 use ix_trace_rs::implements;
 
 use crate::statistical::{ClaimForm, StatisticalMethod};
@@ -45,7 +45,7 @@ impl NotStatisticalRequest {
 pub enum UnsettledRefusal {
     /// The original native resource failure has no statistical verdict row.
     #[error("native model construction stopped: {0:?}")]
-    NativeConstruction(ExpansionStop),
+    NativeConstruction(ExpansionFailure),
     /// An original owned predicate stop has no statistical verdict row.
     #[error("predicate construction stopped: {0:?}")]
     PredicateRefused(ClauseOutcome),

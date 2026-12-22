@@ -11,7 +11,7 @@ use fsl_eval::simulation::model::operation_identity_text;
 use fsl_eval::simulation::ExplorationLimits;
 use fsl_replay::{
     CounterexampleKind, DisagreementCause, IncompleteCause, LivenessHalf, ModelCheckLimit,
-    ModelCheckLimits, ModelCheckOutcome, ReachedLimit, RefinementFailure, RefinementOutcome,
+    ModelCheckLimits, ModelCheckOutcome, RefinementFailure, RefinementOutcome,
     RefinementTraceSettlement, SafetyOutcome, Taken, TemporalCounterexample, UndecidedCause,
 };
 use fsl_replay_base::refinement::vocabulary::AbstractClass;
@@ -46,7 +46,7 @@ fn without_ensure(refinement: &str) -> String {
 /// The operations of `counterexample`'s prefix, by name.
 fn operations(
     counterexample: &TemporalCounterexample<fsl_replay::ConcreteTransition>,
-) -> Result<Vec<&'static str>, fsl_eval::simulation::ExpansionStop> {
+) -> Result<Vec<&'static str>, fsl_eval::simulation::ExpansionFailure> {
     let names = [
         "beginA", "beginB", "commitA", "commitB", "retryA", "retryB", "peek",
     ];
@@ -713,11 +713,9 @@ fn peeker_run(limits: ModelCheckLimits, cancel: &Cancel) -> RefinementOutcome {
     .expect("the refinement is checked")
 }
 
-fn stopped(outcome: &RefinementOutcome) -> Option<(&IncompleteCause, Option<ReachedLimit>)> {
+fn stopped(outcome: &RefinementOutcome) -> Option<&fsl_foundation::stop_record::StopRecord> {
     match &outcome.liveness {
-        Some(LivenessHalf::Checked(ModelCheckOutcome::Stopped { cause, limit, .. })) => {
-            Some((cause, *limit))
-        }
+        Some(LivenessHalf::Checked(ModelCheckOutcome::Stopped { stop, .. })) => Some(stop),
         _ => None,
     }
 }
@@ -743,13 +741,9 @@ fn the_second_phase_stops_at_the_transition_budget() {
     assert!(matches!(outcome.safety, SafetyOutcome::Holds { .. }));
     assert!(matches!(
         stopped(&outcome),
-        Some((
-            IncompleteCause::ResourceExhausted,
-            Some(ReachedLimit {
-                limit: ModelCheckLimit::MaxTransitions,
-                value,
-            })
-        )) if value == u64::try_from(used).expect("a count")
+        Some(stop)
+            if stop.setting == Some(ModelCheckLimit::MaxTransitions.setting())
+                && stop.bound == Some(u64::try_from(used).expect("a count"))
     ));
 }
 

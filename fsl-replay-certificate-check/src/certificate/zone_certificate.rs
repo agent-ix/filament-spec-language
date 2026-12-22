@@ -617,7 +617,7 @@ pub enum CheckerFault {
 pub enum ZoneCertificateRefusal<O> {
     /// An original native constructor physically failed before a value or
     /// certificate verdict existed; its allocation metadata is unchanged.
-    NativeConstruction(fsl_eval::simulation::ExpansionStop),
+    NativeConstruction(fsl_eval::simulation::ExpansionFailure),
     /// The certificate proves another item than `item`, or than the
     /// recompiled item: `stale_dependency`/`content-mismatch`, naming both.
     ObligationMismatch {
@@ -794,8 +794,8 @@ impl<O> ZoneCertificateRefusal<O> {
     }
 }
 
-impl<O> From<fsl_eval::simulation::ExpansionStop> for ZoneCertificateRefusal<O> {
-    fn from(stop: fsl_eval::simulation::ExpansionStop) -> Self {
+impl<O> From<fsl_eval::simulation::ExpansionFailure> for ZoneCertificateRefusal<O> {
+    fn from(stop: fsl_eval::simulation::ExpansionFailure) -> Self {
         Self::NativeConstruction(stop)
     }
 }
@@ -809,8 +809,8 @@ enum Halt<O> {
     Kernel(filament_exact::Stop),
 }
 
-impl<O> From<fsl_eval::simulation::ExpansionStop> for Halt<O> {
-    fn from(stop: fsl_eval::simulation::ExpansionStop) -> Self {
+impl<O> From<fsl_eval::simulation::ExpansionFailure> for Halt<O> {
+    fn from(stop: fsl_eval::simulation::ExpansionFailure) -> Self {
         Self::Refusal(stop.into())
     }
 }
@@ -852,7 +852,7 @@ fn kernel_settled<O>(
         ))),
         Err(fsl_foundation::stop_record::NotAStop(stop)) => {
             Err(ZoneCertificateRefusal::NativeConstruction(
-                fsl_eval::simulation::ExpansionStop::from_stop(stop),
+                fsl_eval::simulation::ExpansionFailure::from_stop(stop),
             ))
         }
     }
@@ -962,7 +962,7 @@ fn timed_halt<O>(stop: TimedStop, exec: &(impl Settle + ?Sized)) -> Halt<O> {
 /// stop as a stop, anything else undecided.
 /// An expansion that stopped on a kernel stop is that stop; any other is
 /// undecided.
-fn undecided_expansion<O>(stop: fsl_eval::simulation::ExpansionStop) -> Halt<O> {
+fn undecided_expansion<O>(stop: fsl_eval::simulation::ExpansionFailure) -> Halt<O> {
     match stop.into_kernel_stop() {
         Ok(kernel) => Halt::Kernel(kernel),
         Err(_) => Halt::Refusal(ZoneCertificateRefusal::Undecided),

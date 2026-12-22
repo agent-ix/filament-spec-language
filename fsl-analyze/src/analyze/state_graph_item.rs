@@ -438,7 +438,7 @@ fn run_with_accounting(
             settlement::accounting::exploration_method(record.value()),
             record.max_depth(),
         )?;
-        accounting::reached(core, record.limit_reached())
+        accounting::reached(core, record.stop())
     });
     let spelled = match evidence_of(&system, claim, instance, exec) {
         Ok(evidence) => evidence,
@@ -511,7 +511,7 @@ fn replay_stop(stop: filament_exact::Stop, exec: &EvalContext<'_>) -> ReplayRefu
     match exec.portable_stop(stop, None) {
         Ok(record) => ReplayRefusal::Stopped(record),
         Err(fsl_foundation::stop_record::NotAStop(stop)) => {
-            ReplayRefusal::NativeExpansion(fsl_eval::simulation::ExpansionStop::from_stop(stop))
+            ReplayRefusal::NativeExpansion(fsl_eval::simulation::ExpansionFailure::from_stop(stop))
         }
     }
 }
@@ -713,7 +713,7 @@ fn run_digital(
         Err(fsl_replay::CounterexampleWireError::Stopped(stop)) => {
             return stopped(
                 ZoneCheckRefusal::NativeConstruction(
-                    fsl_eval::simulation::ExpansionStop::from(stop),
+                    fsl_eval::simulation::ExpansionFailure::from(stop),
                 ),
                 read,
                 cancel,
@@ -1017,7 +1017,7 @@ fn run_timed(
             Err(fsl_replay::ZoneError::Stopped(stop)) => {
                 return stopped(
                     ZoneCheckRefusal::NativeConstruction(
-                        fsl_eval::simulation::ExpansionStop::from(stop),
+                        fsl_eval::simulation::ExpansionFailure::from(stop),
                     ),
                     read,
                     cancel,
@@ -1062,7 +1062,7 @@ fn run_timed(
             Err(fsl_replay::ZoneCertificateRefusal::Admission(failure)) => match *failure {
                 fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
                     return EngineReport::Refused(super::items::native_construction(
-                        fsl_eval::simulation::ExpansionStop::from(stop),
+                        fsl_eval::simulation::ExpansionFailure::from(stop),
                     ));
                 }
                 _ => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
@@ -1191,7 +1191,7 @@ fn run_timed(
             Err(fsl_replay::CounterexampleWireError::Stopped(stop)) => {
                 return stopped(
                     ZoneCheckRefusal::NativeConstruction(
-                        fsl_eval::simulation::ExpansionStop::from(stop),
+                        fsl_eval::simulation::ExpansionFailure::from(stop),
                     ),
                     read,
                     cancel,
@@ -1330,7 +1330,7 @@ fn stopped(refusal: ZoneCheckRefusal, read: &Run<'_, '_>, cancel: &Cancel) -> En
             })
         }
         ZoneCheckRefusal::Stopped(ZoneStop::Cancelled) => match cancel.cause() {
-            Some(source) => incomplete(fsl_replay::IncompleteCause::Cancelled { source }),
+            Some(source) => incomplete(crate::analyze::interrupted_cause(source)),
             None => broken(),
         },
         _ => broken(),
@@ -1412,7 +1412,7 @@ fn timed_path_state_key(
         .ok_or(ZoneCheckRefusal::Fault("state-graph-undefined-initial"))?;
     timed.state_key(initial, exec).map_err(|error| match error {
         fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
-            ZoneCheckRefusal::NativeConstruction(fsl_eval::simulation::ExpansionStop::from_stop(
+            ZoneCheckRefusal::NativeConstruction(fsl_eval::simulation::ExpansionFailure::from_stop(
                 stop,
             ))
         }

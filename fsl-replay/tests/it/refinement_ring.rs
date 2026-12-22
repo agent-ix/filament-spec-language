@@ -378,7 +378,7 @@ fn an_only_that_finds_two_objects_is_undefined() {
 
 /// The stop a run cancelled before it began reports: a kernel `Cancelled`
 /// stop with the cause the handle was given.
-fn assert_cancelled(stop: &fsl_eval::simulation::ExpansionStop) {
+fn assert_cancelled(stop: &fsl_eval::simulation::ExpansionFailure) {
     assert!(
         matches!(
             stop.kernel_stop(),

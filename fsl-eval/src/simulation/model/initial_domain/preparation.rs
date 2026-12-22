@@ -6,7 +6,7 @@ use super::super::domain::values::Values;
 use super::super::walk;
 use super::{assignment, required, Field, ModelSimState, ModelSystem};
 use crate::context::EvalContext;
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::ExpansionFailure;
 use filament_exact::ValueType;
 use ix_trace_rs::implements;
 
@@ -17,7 +17,7 @@ use ix_trace_rs::implements;
 pub(super) fn prepared(
     system: &ModelSystem<'_>,
     ctx: &EvalContext<'_>,
-) -> Result<Option<(ModelSimState, Vec<Field>)>, ExpansionStop> {
+) -> Result<Option<(ModelSimState, Vec<Field>)>, ExpansionFailure> {
     let Some(base) = system.initial_base.first() else {
         return Ok(None);
     };

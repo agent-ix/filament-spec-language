@@ -224,25 +224,13 @@ fn bound_over(
 /// allocation failure keeps its request; any other semantic or physical
 /// refusal is the item's broken invariant. None is a verdict.
 pub(crate) fn kernel_stop_refusal(stop: Stop) -> Refusal {
-    use filament_exact::{CancelCause, PhysicalStop};
-    use fsl_replay::IncompleteCause;
+    use filament_exact::PhysicalStop;
     match stop {
-        Stop::Cancelled {
-            cause: CancelCause::Deadline,
-        } => Refusal::Incomplete(IncompleteCause::TimedOut),
-        Stop::Cancelled { cause } => {
-            Refusal::Incomplete(IncompleteCause::Cancelled { source: cause })
-        }
-        Stop::ValueLimit { .. } | Stop::Physical(PhysicalStop::WorkspaceLimit { .. }) => {
-            Refusal::Incomplete(IncompleteCause::ResourceExhausted)
-        }
         Stop::Physical(PhysicalStop::Allocation { requested_bytes }) => Refusal::Allocation {
             requested: requested_bytes,
             location: None,
         },
-        Stop::Physical(PhysicalStop::Capacity { .. }) | Stop::Semantic(_) => {
-            Refusal::Failed(BROKEN)
-        }
+        stop => Refusal::Incomplete(crate::analyze::kernel_incomplete(stop)),
     }
 }
 
@@ -2505,7 +2493,7 @@ fn model_refusal_borrowed(
         ModelCheckRefusal::Protocol(ProtocolRefusal::InitialStop(ref stop)) => {
             native_construction(stop.clone())
         }
-        ModelCheckRefusal::StateUnobservable(fsl_eval::simulation::ExpansionStop {
+        ModelCheckRefusal::StateUnobservable(fsl_eval::simulation::ExpansionFailure {
             allocation_requested: Some(ref requested),
             ..
         }) => Refusal::Allocation {
@@ -2779,7 +2767,7 @@ fn refinement_owner_refusal(refusal: &fsl_replay::ProtocolSystemsRefusal) -> Ref
                 | fsl_package::TaskInputRefusal::Codec(_) => Refusal::Failed(BROKEN),
                 fsl_package::TaskInputRefusal::Native(failure) => native_refusal(failure),
                 fsl_package::TaskInputRefusal::Cancelled(source) => {
-                    Refusal::Incomplete(fsl_replay::IncompleteCause::Cancelled { source: *source })
+                    Refusal::Incomplete(crate::analyze::interrupted_cause(*source))
                 }
                 fsl_package::TaskInputRefusal::Task(_)
                 | fsl_package::TaskInputRefusal::Operation(_)
@@ -2844,9 +2832,9 @@ pub(super) fn preparation_refusal(
     use fsl_package::input_preparation::InputPreparationStop as Stop;
     if let Some(Stop::Cancelled { cause }) = failure.stop() {
         return if *cause == filament_exact::CancelCause::Deadline {
-            Refusal::Incomplete(fsl_replay::IncompleteCause::TimedOut)
+            Refusal::Incomplete(crate::analyze::interrupted_cause(filament_exact::CancelCause::Deadline))
         } else {
-            Refusal::Incomplete(fsl_replay::IncompleteCause::Cancelled { source: *cause })
+            Refusal::Incomplete(crate::analyze::interrupted_cause(*cause))
         };
     }
     if let Some(limit) = failure.limit() {
@@ -2867,27 +2855,15 @@ pub(super) fn preparation_refusal(
 }
 
 fn preparation_stop_refusal(stop: &filament_exact::Stop) -> Refusal {
-    use filament_exact::{CancelCause, PhysicalStop};
-    use fsl_replay::IncompleteCause;
+    use filament_exact::PhysicalStop;
     match stop {
-        filament_exact::Stop::Cancelled {
-            cause: CancelCause::Deadline,
-        } => Refusal::Incomplete(IncompleteCause::TimedOut),
-        filament_exact::Stop::Cancelled { cause } => {
-            Refusal::Incomplete(IncompleteCause::Cancelled { source: *cause })
-        }
-        filament_exact::Stop::ValueLimit { .. }
-        | filament_exact::Stop::Physical(PhysicalStop::WorkspaceLimit { .. }) => {
-            Refusal::Incomplete(IncompleteCause::ResourceExhausted)
-        }
         filament_exact::Stop::Physical(PhysicalStop::Allocation { requested_bytes }) => {
             Refusal::Allocation {
                 requested: *requested_bytes,
                 location: None,
             }
         }
-        filament_exact::Stop::Physical(PhysicalStop::Capacity { .. })
-        | filament_exact::Stop::Semantic(_) => Refusal::Failed(BROKEN),
+        stop => Refusal::Incomplete(crate::analyze::kernel_incomplete(stop.clone())),
     }
 }
 
@@ -2963,7 +2939,7 @@ mod tests;
 /// bound; a kernel stop the expansion carries stays that stop, as
 /// [`kernel_stop_refusal`] settles it.
 #[implements("FR-262-AC-14")]
-pub(crate) fn native_construction(stop: fsl_eval::simulation::ExpansionStop) -> Refusal {
+pub(crate) fn native_construction(stop: fsl_eval::simulation::ExpansionFailure) -> Refusal {
     match stop.allocation_requested {
         Some(requested) => Refusal::Allocation {
             requested,

@@ -485,11 +485,9 @@ fn hp1_checker_owns_its_tuple_allowance_and_names_first_unpaid_tuple() {
     };
     assert!(matches!(
         &cause,
-        IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxRelationTuples,
-            value: 63,
-            required: None,
-        }
+        IncompleteCause::Stopped { stop }
+            if stop.setting == Some(ModelCheckLimit::MaxRelationTuples.setting())
+                && stop.bound == Some(63)
     ));
     assert_eq!(tuple.count, 64);
     let false_at_last = Fixture::new(Vault::Secure,
@@ -520,22 +518,14 @@ fn hp1_checker_owns_its_tuple_allowance_and_names_first_unpaid_tuple() {
     );
     let record = fixture.settle(proof.clone(), tight, &mut output_admission);
     let (
-        Some(IncompleteCause::LimitReached {
-            limit,
-            value,
-            required,
-        }),
-        IncompleteCause::LimitReached {
-            limit: expected_limit,
-            value: expected_value,
-            required: expected_required,
-        },
+        Some(IncompleteCause::Stopped { stop }),
+        IncompleteCause::Stopped { stop: expected_stop },
     ) = (record.value().incomplete_cause(), &cause)
     else {
         panic!("both the checker and settlement preserve their exact limit stop");
     };
-    assert_eq!(limit, expected_limit);
-    assert_eq!(value, expected_value);
+    assert_eq!(stop.setting, expected_stop.setting);
+    assert_eq!(stop.bound, expected_stop.bound);
     assert_eq!(required, expected_required);
     assert_eq!(record.count(), Some(64));
     assert!(record.counterexample().is_none());
@@ -993,7 +983,7 @@ fn hp1_result_expansion_keeps_all_results_and_ordinary_successors_stay_unchanged
     assert!(
         matches!(
             denied.relation_successors(&state, &mut exec),
-            Err(fsl_eval::simulation::ExpansionStop {
+            Err(fsl_eval::simulation::ExpansionFailure {
                 allocation_requested: None,
                 limit: Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates),
                 ..
@@ -1026,32 +1016,22 @@ fn hp1_checker_state_transition_and_cancellation_stops_never_certify() {
         };
         let ProductClosureCheck::Stopped {
             cause:
-                IncompleteCause::LimitReached {
-                    limit: checked_limit,
-                    value,
-                    required,
-                },
+                IncompleteCause::Stopped { stop },
             tuple,
         } = fixture.check(&proof, limits).expect("graph limit")
         else {
             panic!("the graph checker preserves the exact stopped row");
         };
-        assert_eq!(checked_limit, limit);
-        assert_eq!(value, 1);
-        assert_eq!(required, None);
+        assert_eq!(stop.setting, Some(limit.setting()));
+        assert_eq!(stop.bound, Some(1));
         assert!(tuple.is_none());
         let record = fixture.settle(proof.clone(), limits, &mut output_admission);
-        let Some(IncompleteCause::LimitReached {
-            limit: actual_limit,
-            value,
-            required,
-        }) = record.value().incomplete_cause()
+        let Some(IncompleteCause::Stopped { stop }) = record.value().incomplete_cause()
         else {
             panic!("the settlement retains the exact graph stop");
         };
-        assert_eq!(*actual_limit, limit);
-        assert_eq!(*value, 1);
-        assert_eq!(*required, None);
+        assert_eq!(stop.setting, Some(limit.setting()));
+        assert_eq!(stop.bound, Some(1));
         assert_eq!(record.count(), None);
         assert!(record.counterexample().is_none());
     }
@@ -1183,17 +1163,14 @@ fn hp1_relation_port_preserves_certificate_rejection_and_fresh_budget() {
             ];
             for outcome in [check, adapted] {
                 let ProductClosureCheck::Stopped {
-                    cause:
-                        IncompleteCause::LimitReached {
-                            limit: ModelCheckLimit::MaxRelationTuples,
-                            value: 63,
-                            required: None,
-                        },
+                    cause: IncompleteCause::Stopped { stop: record },
                     tuple: Some(stop),
                 } = outcome
                 else {
                     panic!("expected a tuple-limit stop at 63, got {outcome:?}");
                 };
+                assert_eq!(record.setting, Some(ModelCheckLimit::MaxRelationTuples.setting()));
+                assert_eq!(record.bound, Some(63));
                 assert_eq!(stop.count, 64);
                 assert_eq!(stop.first_unpaid.transitions, expected);
             }

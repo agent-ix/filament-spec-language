@@ -26,7 +26,7 @@ use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     Action, ModelFinding, ModelSimState, ModelSystem, ScheduledIdentity, SharedClauseOutcome,
 };
-use fsl_eval::simulation::{ExpansionStop, StateKeyError, TransitionSystem};
+use fsl_eval::simulation::{ExpansionFailure, StateKeyError, TransitionSystem};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::setting::Setting;
 use fsl_replay_base::plan_certificate_transport::CertificateKind;
@@ -331,7 +331,7 @@ pub enum PlanSearchError<E: std::fmt::Debug> {
     TransitionKey,
     /// Native expansion broke an invariant of the model system.
     #[error("native model expansion failed: {}/{}", .0.cause.code(), .0.cause.cause())]
-    Expansion(Box<ExpansionStop>),
+    Expansion(Box<ExpansionFailure>),
     /// The independent checker could not read the checked-package request.
     #[error("plan certificate checker input failed: {0}")]
     CertificateCheckerInput(String),
@@ -362,7 +362,7 @@ pub enum PlanSearchError<E: std::fmt::Debug> {
 }
 
 impl<E: std::fmt::Debug> PlanSearchError<E> {
-    fn expansion(stop: ExpansionStop) -> Self {
+    fn expansion(stop: ExpansionFailure) -> Self {
         Self::Expansion(Box::new(stop))
     }
 
@@ -509,7 +509,7 @@ pub(crate) fn admission(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
     ctx: &mut EvalContext<'_>,
-) -> Result<Admission, ExpansionStop> {
+) -> Result<Admission, ExpansionFailure> {
     let mut undetermined = None;
     for finding in system.invariant_findings_at(state, ctx)? {
         match finding {
@@ -519,7 +519,7 @@ pub(crate) fn admission(
                 if let fsl_eval::simulation::model::ClauseOutcome::KernelStopped(stop) =
                     evaluation.as_ref()
                 {
-                    return Err(ExpansionStop::from(stop.clone()));
+                    return Err(ExpansionFailure::from(stop.clone()));
                 }
                 undetermined.get_or_insert(clause);
             }
@@ -3025,7 +3025,7 @@ pub(crate) fn limit_reached<E: std::fmt::Debug, T>(
 
 /// An expansion stop: a kernel stop keeps its own cause; any other stop is a
 /// failure of the model system.
-fn expansion_stop<E: std::fmt::Debug, T>(stop: ExpansionStop, ctx: &EvalContext<'_>) -> Stop<E, T> {
+fn expansion_stop<E: std::fmt::Debug, T>(stop: ExpansionFailure, ctx: &EvalContext<'_>) -> Stop<E, T> {
     match stop.into_kernel_stop() {
         Ok(kernel) => kernel_stop(ctx, kernel),
         Err(stop) => Stop::Error(PlanSearchError::expansion(stop)),

@@ -1103,7 +1103,7 @@ fn record(evaluation: &Evaluation) -> (String, String, String) {
             evaluation
                 .stop
                 .as_ref()
-                .map(|stop| (&stop.location, stop.depth))
+                .map(|stop| (&stop.location, stop.call_stack.len()))
         ),
     )
 }

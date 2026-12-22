@@ -27,7 +27,7 @@ use super::{
     Ra, Sc, Tso,
 };
 use crate::context::EvalContext;
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::ExpansionFailure;
 use crate::simulation::explore::{InitialStream, TransitionSystem};
 use crate::simulation::frontier::Limit;
 use crate::simulation::key::{StateKey, StateKeyMap};
@@ -95,7 +95,7 @@ pub enum ReachRefusal {
     Limit(Limit),
     /// A state's expansion stopped.
     #[error("the expansion stopped: {0:?}")]
-    Expansion(ExpansionStop),
+    Expansion(ExpansionFailure),
     /// The requested state index is outside the reachable graph.
     #[error("the requested state index is outside the reachable graph: {0}")]
     Replay(&'static str),
@@ -107,8 +107,8 @@ pub enum ReachRefusal {
     Encoding(#[from] EncodingRefusal),
 }
 
-impl From<ExpansionStop> for ReachRefusal {
-    fn from(stop: ExpansionStop) -> Self {
+impl From<ExpansionFailure> for ReachRefusal {
+    fn from(stop: ExpansionFailure) -> Self {
         Self::Expansion(stop)
     }
 }
@@ -119,7 +119,7 @@ fn restore_refusal(error: crate::simulation::model::ModelRestoreError) -> ReachR
     use crate::simulation::model::{ModelKeyError, ModelRestoreError};
     match error {
         ModelRestoreError::Key(ModelKeyError::Stopped(stop)) => {
-            ReachRefusal::Expansion(ExpansionStop::from_stop(stop))
+            ReachRefusal::Expansion(ExpansionFailure::from_stop(stop))
         }
         error => ReachRefusal::Reconstruction(error.to_string()),
     }
@@ -284,7 +284,7 @@ fn share_equal_record<M: MemoryModel>(
     let lease = ctx
         .builder()
         .reserve(u64::try_from(entry).unwrap_or(u64::MAX))
-        .map_err(ExpansionStop::from_stop)?;
+        .map_err(ExpansionFailure::from_stop)?;
     records.insert(bytes, (record.clone(), lease));
     Ok(())
 }
@@ -841,7 +841,7 @@ mod tests {
     #[trace("TC-668")]
     #[test]
     fn the_first_refusal_in_breadth_first_order_is_the_result() {
-        let stop = || ExpansionStop {
+        let stop = || ExpansionFailure {
             allocation_requested: None,
             cause: EXHAUSTED,
             limit: Some(ExpansionLimit::MaxCandidates),

@@ -47,7 +47,7 @@ use crate::hyper::product::{
 use crate::hyper::seam::{HyperLetters, ParameterBinding, StepMatch};
 use crate::simulation::model::{ModelSimState, ModelSystem};
 use crate::simulation::{
-    Expansion, ExpansionStop, IdentityMap, InitialStream, Plain, StateKey, TransitionSystem,
+    Expansion, ExpansionFailure, IdentityMap, InitialStream, Plain, StateKey, TransitionSystem,
 };
 use crate::temporal::UndefinedCause;
 
@@ -332,7 +332,7 @@ impl<'r, 's> WitnessProduct<'r, 's> {
     /// # Errors
     ///
     /// The stop the exploration engine takes; [`Self::take_halt`] says why.
-    pub fn start(&mut self, ctx: &mut EvalContext<'_>) -> Result<(), ExpansionStop> {
+    pub fn start(&mut self, ctx: &mut EvalContext<'_>) -> Result<(), ExpansionFailure> {
         let (universal, existential) = self.joint.systems.split_at(self.universal);
         let universal: Vec<Vec<ModelSimState>> = universal
             .iter()
@@ -432,7 +432,7 @@ impl<'r, 's> WitnessProduct<'r, 's> {
         Ref::map(self.monitor.borrow(), Monitor::automaton)
     }
 
-    fn monitor_viable_initial(&self) -> Result<Option<StateId>, ExpansionStop> {
+    fn monitor_viable_initial(&self) -> Result<Option<StateId>, ExpansionFailure> {
         self.monitor
             .borrow_mut()
             .viable_initial()
@@ -443,14 +443,14 @@ impl<'r, 's> WitnessProduct<'r, 's> {
         &self,
         from: StateId,
         letter: Letter,
-    ) -> Result<Vec<StateId>, ExpansionStop> {
+    ) -> Result<Vec<StateId>, ExpansionFailure> {
         self.monitor
             .borrow_mut()
             .viable_successors(from, letter)
             .map_err(|error| self.automaton_stop(error))
     }
 
-    fn automaton_stop(&self, error: AutomatonError) -> ExpansionStop {
+    fn automaton_stop(&self, error: AutomatonError) -> ExpansionFailure {
         self.joint.record(match error {
             AutomatonError::StateLimit { limit } => HyperProductHalt::Automaton(limit),
             AutomatonError::Cancelled(cause) => HyperProductHalt::Cancelled(cause),
@@ -463,7 +463,7 @@ impl<'r, 's> WitnessProduct<'r, 's> {
 
     /// Add `member` to `collected` unless its identity is already there,
     /// stopping the run when the set would pass `max_witness_set` (FR-184).
-    fn admit(&self, collected: &mut Collected, member: WitnessMember) -> Result<(), ExpansionStop> {
+    fn admit(&self, collected: &mut Collected, member: WitnessMember) -> Result<(), ExpansionFailure> {
         if collected.contains(&member) {
             return Ok(());
         }
@@ -491,7 +491,7 @@ impl<'r, 's> WitnessProduct<'r, 's> {
         member: &WitnessMember,
         findings: &mut Vec<HyperFinding>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Expanded, ExpansionStop> {
+    ) -> Result<Expanded, ExpansionFailure> {
         let mut options: Vec<Options> = Vec::with_capacity(member.states.len());
         let mut unknown = false;
         for (offset, model) in member.states.iter().enumerate() {
@@ -526,7 +526,7 @@ impl<'r, 's> WitnessProduct<'r, 's> {
         expansions: &mut [Option<Expanded>],
         findings: &mut Vec<HyperFinding>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<(Collected, Option<Unread>), ExpansionStop> {
+    ) -> Result<(Collected, Option<Unread>), ExpansionFailure> {
         let mut next = Collected::new();
         let mut undefined = None;
         for (index, member) in members.members().iter().enumerate() {
@@ -625,7 +625,7 @@ impl TransitionSystem for WitnessProduct<'_, '_> {
         &self,
         state: &HyperState,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Expansion<HyperTransition, HyperState, HyperFinding>, ExpansionStop> {
+    ) -> Result<Expansion<HyperTransition, HyperState, HyperFinding>, ExpansionFailure> {
         self.joint.poll(ctx)?;
         let members = match &state.property {
             // The first phase ends at this state; nothing follows it.

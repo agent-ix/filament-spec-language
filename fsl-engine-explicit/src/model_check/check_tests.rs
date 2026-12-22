@@ -9,8 +9,22 @@ mod worker_determinism_tests {
     use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
     use fsl_replay_base::model_check::outcome::ModelCheckOutcome;
     use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+    use fsl_foundation::stop_record::{StopCause, StopRecord};
     use fsl_route::reductions::Reductions;
     use ix_trace_rs::trace;
+
+    fn cancellation_stop() -> StopRecord {
+        StopRecord {
+            cause: StopCause::Cancelled,
+            setting: None,
+            bound: None,
+            needed: None,
+            location: None,
+            call_stack: Vec::new(),
+            position: None,
+            steps: None,
+        }
+    }
 
     #[test]
     #[trace("TC-3245", "FR-126-AC-33", "FR-126-AC-35")]
@@ -135,12 +149,9 @@ mod worker_determinism_tests {
                     matches!(
                         short,
                         Ok(ModelCheckOutcome::Stopped {
-                            limit: Some(ReachedLimit {
-                                limit: ModelCheckLimit::AnalysisRetainedBytes,
-                                ..
-                            }),
+                            stop,
                             ..
-                        })
+                        }) if stop.setting == Some(ModelCheckLimit::AnalysisRetainedBytes.setting())
                     ),
                     "one byte short stops on the retained limit with ceiling {ceiling:?}"
                 );
@@ -177,18 +188,15 @@ mod worker_determinism_tests {
                 earlier_owner, kept_owner,
                 "independent actual admission owners"
             );
-            let cause = if cancelled {
-                IncompleteCause::Cancelled {
-                    source: filament_exact::CancelCause::Requested,
-                }
+            let stop = if cancelled {
+                cancellation_stop()
             } else {
-                IncompleteCause::ResourceExhausted
+                ModelCheckLimit::MaxStates.stop_record(2, None)
             };
             let selected = combine_runs_with_earlier(
                 ModelCheckRun {
                     outcome: ModelCheckOutcome::Stopped {
-                        cause,
-                        limit: None,
+                        stop,
                         stats: Default::default(),
                     },
                     system: Some(earlier),
@@ -267,12 +275,14 @@ mod worker_determinism_tests {
             depth: 7,
             stats: stats(1),
         };
-        let stopped = |cause| ModelCheckOutcome::Stopped {
-            cause,
-            limit: None,
+        let stopped = |stop| ModelCheckOutcome::Stopped {
+            stop,
             stats: stats(2),
         };
-        let limited = combine_with_earlier(stopped(IncompleteCause::ResourceExhausted), kept())
+        let limited = combine_with_earlier(
+            stopped(ModelCheckLimit::MaxStates.stop_record(2, None)),
+            kept(),
+        )
             .expect("combined");
         let ModelCheckOutcome::BoundReached {
             depth: 7,
@@ -282,24 +292,16 @@ mod worker_determinism_tests {
             panic!("the kept outcome, got {limited:?}");
         };
         assert_eq!(total.product_states, 3);
-        let cause = IncompleteCause::Cancelled {
-            source: filament_exact::CancelCause::Requested,
-        };
-        let cancelled = combine_with_earlier(stopped(cause), kept()).expect("combined");
+        let cancelled = combine_with_earlier(stopped(cancellation_stop()), kept()).expect("combined");
         let ModelCheckOutcome::Stopped {
-            cause: found,
+            stop: found,
             stats: total,
             ..
         } = cancelled
         else {
             panic!("the cancellation, got {cancelled:?}");
         };
-        assert!(matches!(
-            found,
-            IncompleteCause::Cancelled {
-                source: filament_exact::CancelCause::Requested,
-            }
-        ));
+        assert_eq!(found.cause, StopCause::Cancelled);
         assert_eq!(total.product_states, 3);
     }
 
@@ -399,13 +401,12 @@ mod worker_determinism_tests {
         }
     }
 
-    fn stopped(outcome: &ModelCheckOutcome) -> (&IncompleteCause, Option<ReachedLimit>, RunStats) {
+    fn stopped(outcome: &ModelCheckOutcome) -> (&fsl_foundation::stop_record::StopRecord, RunStats) {
         match outcome {
             ModelCheckOutcome::Stopped {
-                cause,
-                limit,
+                stop,
                 stats,
-            } => (cause, *limit, *stats),
+            } => (stop, *stats),
             other => panic!("expected a stopped run, got {other:?}"),
         }
     }
@@ -515,15 +516,9 @@ mod worker_determinism_tests {
         for workers in [1, 2, 4, 64] {
             let evidence = run(workers, 1_200, None, true);
             let outcome = evidence.outcome.expect("the worker request is valid");
-            let (cause, limit, stats) = stopped(&outcome);
-            assert!(matches!(cause, IncompleteCause::ResourceExhausted));
-            assert_eq!(
-                limit,
-                Some(ReachedLimit {
-                    limit: ModelCheckLimit::MaxCandidates,
-                    value: 1_200,
-                })
-            );
+            let (stop, stats) = stopped(&outcome);
+            assert_eq!(stop.setting, Some(ModelCheckLimit::MaxCandidates.setting()));
+            assert_eq!(stop.bound, Some(1_200));
             assert_eq!(evidence.stopped_at_merge, Some(6));
             assert_eq!(
                 stats,
@@ -562,15 +557,10 @@ mod worker_determinism_tests {
         let sequential_stop = stopped(&sequential_outcome);
         let parallel_stop = stopped(&parallel_outcome);
         let sequential_frontier = counter_frontier(&sequential.frontier);
-        assert!(matches!(
-            sequential_stop.0,
-            IncompleteCause::Cancelled {
-                source: filament_exact::CancelCause::Requested,
-            }
-        ));
-        assert_eq!(sequential_stop.1, None);
+        assert_eq!(sequential_stop.0.cause, StopCause::Cancelled);
+        assert_eq!(sequential_stop.0.setting, None);
         assert_eq!(
-            sequential_stop.2,
+            sequential_stop.1,
             RunStats {
                 generated_model_initial_states: 1,
                 constructed_protocol_initial_states: 0,
@@ -584,14 +574,9 @@ mod worker_determinism_tests {
                 instance_limited: 0,
             }
         );
-        assert!(matches!(
-            parallel_stop.0,
-            IncompleteCause::Cancelled {
-                source: filament_exact::CancelCause::Requested,
-            }
-        ));
+        assert_eq!(parallel_stop.0.cause, StopCause::Cancelled);
+        assert_eq!(parallel_stop.0, sequential_stop.0);
         assert_eq!(parallel_stop.1, sequential_stop.1);
-        assert_eq!(parallel_stop.2, sequential_stop.2);
         assert_eq!(sequential.frontier, parallel.frontier);
         assert_eq!(sequential.merged_states, Some(4));
         assert_eq!(parallel.merged_states, Some(4));
@@ -676,9 +661,9 @@ mod prepare_stop_tests {
         assert!(matches!(
             prepare_stop::<ModelTransition>(cancelled),
             Ok(ModelCheckOutcome::Stopped {
-                cause: IncompleteCause::Cancelled { .. },
+                stop,
                 ..
-            })
+            }) if stop.cause == StopCause::Cancelled
         ));
         let limit = ModelCheckRefusal::Item(ItemRefusal::Stopped(filament_exact::Stop::ValueLimit {
             limit: filament_exact::LimitKind::IntegerBits,
@@ -688,10 +673,8 @@ mod prepare_stop_tests {
         fsl_eval::simulation::test_route::with_ctx(|ctx| {
             assert!(matches!(
                 settle_stop::<ModelTransition>(Err(limit), ctx),
-                Ok(ModelCheckOutcome::Stopped {
-                    cause: IncompleteCause::Stopped { stop },
-                    ..
-                }) if stop.cause == fsl_foundation::stop_record::StopCause::ValueLimit
+                Ok(ModelCheckOutcome::Stopped { stop, .. })
+                    if stop.cause == fsl_foundation::stop_record::StopCause::ValueLimit
                     && stop.bound == Some(3)
             ));
         });

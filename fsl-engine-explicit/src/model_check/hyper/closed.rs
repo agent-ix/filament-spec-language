@@ -397,7 +397,7 @@ impl Run<'_, '_> {
                 }) => {
                     return Err(crate::model_check::check::not_simulated(
                         fsl_eval::simulation::NotSimulated::native_construction(
-                            fsl_eval::simulation::ExpansionStop::allocation(requested),
+                            fsl_eval::simulation::ExpansionFailure::allocation(requested),
                         ),
                     ))
                 }
@@ -561,8 +561,7 @@ impl Run<'_, '_> {
     /// The outcome of a stop record: an interruption, a named bound, or any
     /// other bound kept as its own record.
     pub(super) fn record_stop(record: Box<StopRecord>, totals: &Totals) -> HyperOutcome {
-        let (cause, limit) = exec::incomplete(record);
-        stopped(cause, limit, None, totals)
+        stopped(*record, None, totals)
     }
 
     /// The outcome a stopped enumeration of subject `index`'s executions

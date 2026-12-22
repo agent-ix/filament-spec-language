@@ -328,9 +328,10 @@ fn a_stopped_solver_settles_incomplete_by_the_budget_that_stopped_it() {
     );
     let mut frontend_deadline = TerminalRecord::from_value(
         RequestIndex::new(0),
-        TerminalValue::Incomplete(IncompleteCause::Cancelled {
-            source: CancelCause::Deadline,
-        }),
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop: Box::new(fsl_foundation::stop_record::StopRecord {
+            cause: fsl_foundation::stop_record::StopCause::Deadline, setting: None, bound: None,
+            needed: None, location: None, call_stack: Vec::new(), position: None, steps: None,
+        }) }),
     );
     let frontend_deadline =
         serde_json::to_value(OutcomeItem::from_terminal(&mut frontend_deadline))
@@ -458,7 +459,7 @@ fn every_method_and_outcome_settles_as_the_table_states() {
             }
             TimedOut => {
                 assert!(
-                    matches!(value, TerminalValue::Incomplete(IncompleteCause::TimedOut)),
+                    matches!(value, TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) if stop.cause == fsl_foundation::stop_record::StopCause::Deadline),
                     "{method:?} {outcome:?}"
                 );
                 assert_eq!(basis, SettlementBasis::Unavailable);
@@ -467,11 +468,7 @@ fn every_method_and_outcome_settles_as_the_table_states() {
                 assert!(
                     matches!(
                         value,
-                        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                            limit: ModelCheckLimit::SolverSteps,
-                            value: 1,
-                            required: None,
-                        })
+                        TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) if stop.setting == Some(ModelCheckLimit::SolverSteps.setting()) && stop.bound == Some(1)
                     ),
                     "{method:?} {outcome:?}"
                 );

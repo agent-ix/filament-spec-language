@@ -10,7 +10,6 @@ use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay_base::model_check::hyper_outcome::BoundCovers;
 use fsl_replay_base::proof_result::*;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
-use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::trace;
 use std::sync::Arc;
 
@@ -35,10 +34,6 @@ fn report(value: TerminalValue) -> Box<crate::model_check::hyper_settle::HyperRe
             value: 13,
             origin: LimitOrigin::Requested,
         }; 5],
-        limit_reached: Some(StopRecord {
-            limit: ModelCheckLimit::MaxStates,
-            value: 13,
-        }),
         count: Some(14),
         counterexample: None,
     })
@@ -60,13 +55,7 @@ fn assert_metadata(report: &crate::model_check::hyper_settle::HyperRecord) {
         .all(|used| used.limit == ModelCheckLimit::MaxStates
             && used.value == 13
             && used.origin == LimitOrigin::Requested));
-    assert!(matches!(
-        report.limit_reached,
-        Some(StopRecord {
-            limit: ModelCheckLimit::MaxStates,
-            value: 13
-        })
-    ));
+    assert!(report.stop().is_none());
     assert_eq!(report.count, Some(14));
     assert!(report.counterexample.is_none());
 }

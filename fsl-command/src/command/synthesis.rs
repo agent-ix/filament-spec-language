@@ -102,7 +102,9 @@ impl StopCause {
                 value,
                 "synthesis.max_candidates".to_owned(),
             ),
-            Self::Work(value) => limit_reached("max_steps", value, "synthesis.max_steps".to_owned()),
+            Self::Work(value) => {
+                limit_reached("max_steps", value, "synthesis.max_steps".to_owned())
+            }
             Self::Cancelled(cause) => serde_json::json!({
                 "kind": "cancelled",
                 "cause": super::cancel_cause_name(cause),
@@ -132,7 +134,7 @@ impl From<super::RunCause> for Halt {
 
 /// Keep kernel Stops on the error path; only search caps produce incomplete
 /// synthesis outcomes.
-fn halt(ctx: &EvalContext<'_>, stop: Stop, at: Option<&filament_eval::StopRecord>) -> Halt {
+fn halt(ctx: &EvalContext<'_>, stop: Stop, at: Option<&filament_exact::StopRecord>) -> Halt {
     use filament_exact::PhysicalStop;
     match ctx.portable_stop(stop.clone(), at) {
         Ok(_) => Halt::from(super::ctx_stop(ctx, stop)),

@@ -166,13 +166,7 @@ pub fn replay_value_parity(
                 &bounds,
                 filament_eval::StorageLimits::default(),
             );
-            settle(
-                request,
-                packages,
-                &claim,
-                replay_limits,
-                &mut ctx,
-            )
+            settle(request, packages, &claim, replay_limits, &mut ctx)
         });
     let result = match settled {
         Ok(result) => result,

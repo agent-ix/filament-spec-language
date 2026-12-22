@@ -3,7 +3,6 @@
 //! (FR-126 "TP-4 items"; arch rulings Q1 to Q3 on QSL-3601).
 
 use fsl_foundation::stop_record::{StopRecord, StopUnit};
-use fsl_replay_base::result::terminal_data::IncompleteCause;
 use ix_trace_rs::implements;
 
 /// What a stop ends.
@@ -25,11 +24,11 @@ pub enum End {
 /// for every instance, so it ends the run too. Every other stop, including an
 /// expansion stop that names no limit, ends its instance only (Q3).
 #[implements("FR-126-AC-30", "FR-126-AC-31")]
-pub fn instance_end(cause: &IncompleteCause, limit: Option<&StopRecord>) -> End {
-    if matches!(cause, IncompleteCause::Cancelled { .. }) {
+pub fn instance_end(stop: &StopRecord) -> End {
+    if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled {
         return End::Run { cancel: true };
     }
-    match limit.and_then(|reached| reached.setting) {
+    match stop.setting {
         Some(
             "model.max_states"
             | "model.max_transitions"
@@ -56,7 +55,7 @@ mod tests {
     }
 
     fn end(setting: &'static str) -> End {
-        instance_end(&IncompleteCause::ResourceExhausted, Some(&reached(setting)))
+        instance_end(&reached(setting))
     }
 
     /// The classifier alone (the engine-level assertions are in `scripted.rs`):
@@ -83,17 +82,21 @@ mod tests {
     /// The classifier alone: a cancellation ends the run and overrides.
     #[test]
     fn a_cancellation_ends_the_run_and_overrides() {
-        let cancelled = IncompleteCause::Cancelled {
-            source: filament_exact::CancelCause::Requested,
-        };
-        assert_eq!(instance_end(&cancelled, None), End::Run { cancel: true });
+        let cancelled = StopRecord::from_kernel(
+            filament_exact::Stop::Cancelled {
+                cause: filament_exact::CancelCause::Requested,
+            },
+            "model.check",
+        )
+        .expect("cancellation is a stop");
+        assert_eq!(instance_end(&cancelled), End::Run { cancel: true });
     }
 
     /// Arch Q3: an expansion stop with no named limit ends its instance.
     #[test]
     fn a_stop_with_no_named_limit_ends_the_instance_only() {
         assert_eq!(
-            instance_end(&IncompleteCause::ResourceExhausted, None),
+            instance_end(&reached("model.other")),
             End::Instance
         );
     }

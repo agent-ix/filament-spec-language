@@ -20,7 +20,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
-use fsl_eval::simulation::{any_affects, independent, ExpansionStop, Footprint, Location};
+use fsl_eval::simulation::{any_affects, independent, ExpansionFailure, Footprint, Location};
 use fsl_semantics::model::footprint::SymbolicLocation;
 
 use crate::model_check::exec;
@@ -159,7 +159,7 @@ impl<'r, 'a> Por<'r, 'a> {
         &self,
         transition: &ModelTransition,
         ctx: &EvalContext<'_>,
-    ) -> Result<Rc<Footprint>, ExpansionStop> {
+    ) -> Result<Rc<Footprint>, ExpansionFailure> {
         if let Some(known) = self.footprints.borrow().get(transition) {
             exec::poll(ctx)?;
             return Ok(Rc::clone(known));
@@ -176,8 +176,8 @@ impl<'r, 'a> Por<'r, 'a> {
 
     /// The stop of a broken invariant: a hook the system offers answered
     /// nothing, or a transition names no identity of the state (FR-162).
-    fn broken(&self) -> ExpansionStop {
-        ExpansionStop {
+    fn broken(&self) -> ExpansionFailure {
+        ExpansionFailure {
             allocation_requested: None,
             cause: BROKEN,
             limit: None,
@@ -196,7 +196,7 @@ impl<'r, 'a> Por<'r, 'a> {
         all: &[ModelTransition],
         footprints: &[Rc<Footprint>],
         ctx: &EvalContext<'_>,
-    ) -> Result<Vec<bool>, ExpansionStop> {
+    ) -> Result<Vec<bool>, ExpansionFailure> {
         let mut read: BTreeSet<Location> = self.constraint_reads.clone();
         for instance in self.instances {
             read.extend(
@@ -232,7 +232,7 @@ impl<'r, 'a> Por<'r, 'a> {
     ///
     /// # Errors
     ///
-    /// An [`ExpansionStop`] when the state's identities cannot be listed, a
+    /// An [`ExpansionFailure`] when the state's identities cannot be listed, a
     /// transition has no footprint, or `transition` is no identity of
     /// `state`.
     #[cfg(feature = "test-support")]
@@ -241,7 +241,7 @@ impl<'r, 'a> Por<'r, 'a> {
         state: &ModelSimState,
         transition: &ModelTransition,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<bool, ExpansionStop> {
+    ) -> Result<bool, ExpansionFailure> {
         let (all, footprints) = self.identities(state, ctx)?;
         let at = all
             .iter()
@@ -266,7 +266,7 @@ impl<'r, 'a> Por<'r, 'a> {
         enabled: &[ModelTransition],
         seed: &ModelTransition,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<ModelTransition>, ExpansionStop> {
+    ) -> Result<Vec<ModelTransition>, ExpansionFailure> {
         let (all, footprints) = self.identities(state, ctx)?;
         let at = all
             .iter()
@@ -286,7 +286,7 @@ impl<'r, 'a> Por<'r, 'a> {
         &self,
         state: &ModelSimState,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<(Vec<ModelTransition>, Vec<Rc<Footprint>>), ExpansionStop> {
+    ) -> Result<(Vec<ModelTransition>, Vec<Rc<Footprint>>), ExpansionFailure> {
         let all = self.system.transition_identities(state, ctx)?;
         let footprints = all
             .iter()
@@ -338,7 +338,7 @@ impl<'r, 'a> Por<'r, 'a> {
     ///
     /// # Errors
     ///
-    /// An [`ExpansionStop`] when the state's identities cannot be listed or
+    /// An [`ExpansionFailure`] when the state's identities cannot be listed or
     /// a transition has no footprint.
     pub fn ample(
         &self,
@@ -346,7 +346,7 @@ impl<'r, 'a> Por<'r, 'a> {
         enabled: &[ModelTransition],
         fresh: &dyn Fn(&ModelTransition) -> bool,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<ModelTransition>, ExpansionStop> {
+    ) -> Result<Vec<ModelTransition>, ExpansionFailure> {
         // C0, and a singleton is its own ample set.
         if enabled.len() <= 1 {
             return Ok(enabled.to_vec());

@@ -1013,7 +1013,7 @@ fn universal_lasso(
                 ..
             }) => {
                 return Err(crate::model_check::replay::native_construction(
-                    fsl_eval::simulation::ExpansionStop::allocation(requested),
+                    fsl_eval::simulation::ExpansionFailure::allocation(requested),
                 ))
             }
             Some(MatchReading::Fault(_)) => return Err(fault("the-match-evaluates")),
@@ -1423,7 +1423,7 @@ fn undefined(
                     ..
                 }) => {
                     return Err(crate::model_check::replay::native_construction(
-                        fsl_eval::simulation::ExpansionStop::allocation(requested),
+                        fsl_eval::simulation::ExpansionFailure::allocation(requested),
                     ))
                 }
                 Some(MatchReading::Fault(_)) => return Err(fault("the-match-evaluates")),
@@ -1454,7 +1454,7 @@ fn undefined(
                     ..
                 }) => {
                     return Err(crate::model_check::replay::native_construction(
-                        fsl_eval::simulation::ExpansionStop::allocation(requested),
+                        fsl_eval::simulation::ExpansionFailure::allocation(requested),
                     ))
                 }
                 Some(MatchReading::Fault(_)) => return Err(fault("the-match-evaluates")),
@@ -1941,7 +1941,7 @@ fn projected(
                 ..
             }) => {
                 return Err(crate::model_check::replay::native_construction(
-                    fsl_eval::simulation::ExpansionStop::allocation(requested),
+                    fsl_eval::simulation::ExpansionFailure::allocation(requested),
                 ))
             }
             Some(MatchReading::Fault(_)) => return Err(fault("the-match-evaluates")),

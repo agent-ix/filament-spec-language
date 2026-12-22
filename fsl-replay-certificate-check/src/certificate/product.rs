@@ -272,7 +272,7 @@ pub fn complete_package_hyper_scope(
 pub enum ProductClosureRefusal {
     /// The original native construction failed physically during reconstruction.
     #[error("native construction failed: {0:?}")]
-    NativeConstruction(fsl_eval::simulation::ExpansionStop),
+    NativeConstruction(fsl_eval::simulation::ExpansionFailure),
     /// A budget or cancellation stopped product reconstruction.
     #[error("hyper product certificate recomputation stopped")]
     Stopped(IncompleteCause),
@@ -326,8 +326,8 @@ impl ProductClosureRefusal {
     }
 }
 
-impl From<fsl_eval::simulation::ExpansionStop> for ProductClosureRefusal {
-    fn from(stop: fsl_eval::simulation::ExpansionStop) -> Self {
+impl From<fsl_eval::simulation::ExpansionFailure> for ProductClosureRefusal {
+    fn from(stop: fsl_eval::simulation::ExpansionFailure) -> Self {
         Self::NativeConstruction(stop)
     }
 }
@@ -1075,7 +1075,7 @@ fn product_stop(
                     fsl_eval::simulation::model::ClauseOutcome::Allocation {
                         requested, ..
                     } => ProductClosureRefusal::NativeConstruction(
-                        fsl_eval::simulation::ExpansionStop::allocation(requested),
+                        fsl_eval::simulation::ExpansionFailure::allocation(requested),
                     ),
                     _ => ProductClosureRefusal::Recompute("product-halt"),
                 }
@@ -1154,7 +1154,7 @@ fn encoding_product_stop(halt: fsl_eval::hyper::HyperProductHalt) -> ProductClos
         fsl_eval::hyper::HyperProductHalt::Encoding(
             fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
         ) => ProductClosureRefusal::NativeConstruction(
-            fsl_eval::simulation::ExpansionStop::allocation(requested),
+            fsl_eval::simulation::ExpansionFailure::allocation(requested),
         ),
         fsl_eval::hyper::HyperProductHalt::Encoding(other) => {
             ProductClosureRefusal::Identity(other)
@@ -1222,7 +1222,7 @@ impl Product<'_, '_> {
     ) -> Option<
         Result<
             (HyperState, fsl_eval::simulation::Permutation),
-            fsl_eval::simulation::ExpansionStop,
+            fsl_eval::simulation::ExpansionFailure,
         >,
     > {
         match self {
@@ -1237,7 +1237,7 @@ impl Product<'_, '_> {
         exec: &mut EvalContext<'_>,
     ) -> Result<
         fsl_eval::simulation::Expansion<HyperTransition, HyperState, HyperFinding>,
-        fsl_eval::simulation::ExpansionStop,
+        fsl_eval::simulation::ExpansionFailure,
     > {
         match self {
             Self::Universal(product) => product.successors(state, exec),

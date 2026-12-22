@@ -12,7 +12,7 @@ use super::fairness::ProtocolFairness;
 use super::identity::{BlockedThread, ProtocolTransition, SendRecord, WaitCause};
 use super::over_value;
 use crate::model_subject::ModelInstance;
-use crate::simulation::expansion::ExpansionStop;
+use fsl_foundation::stop_record::StopRecord;
 use crate::simulation::model::encode::Enc;
 use crate::simulation::model::{ModelSimulationRequest, ModelSystem};
 use crate::simulation::Location;
@@ -96,19 +96,19 @@ pub fn over_reference(
     protocol: &str,
     over: &ModelInstance,
     ctx: &mut EvalContext<'_>,
-) -> Result<Option<ObjectReference>, ExpansionStop> {
+) -> Result<Option<ObjectReference>, StopRecord> {
     use fsl_semantics::model::observation::AdmissionFailure;
     let input = simulation.input.clone();
     let evaluator = input.evaluator;
     let model = match ModelSystem::new(simulation, ctx) {
         Ok(model) => model,
-        Err(AdmissionFailure::Stopped(stop)) => return Err(ExpansionStop::from_stop(stop)),
+        Err(AdmissionFailure::Stopped(stop)) => return Err(stop),
         Err(_) => return Ok(None),
     };
     if let Some(protocol) = evaluator.protocol(protocol) {
         return match over_value(&model, protocol, over, ctx) {
             Ok(Value::Reference(reference)) => Ok(Some(reference)),
-            Err(super::ProtocolRefusal::InitialStop(stop)) => Err(stop),
+            Err(super::ProtocolRefusal::Stopped(stop)) => Err(stop),
             Ok(_) | Err(_) => Ok(None),
         };
     }
@@ -118,7 +118,7 @@ pub fn over_reference(
     let program = match super::PackageProtocolProgram::new(&input, protocol, &[], ctx) {
         Ok(program) => program,
         Err(super::PackageProgramRefusal::Stopped(stop)) => {
-            return Err(ExpansionStop::from_stop(stop));
+            return Err(stop);
         }
         Err(_) => return Ok(None),
     };
@@ -133,7 +133,7 @@ pub fn over_reference(
                 fsl_semantics::family::ClassifyFailure::Stopped(stop),
             ),
         ) => {
-            return Err(ExpansionStop::from_stop(stop));
+            return Err(stop);
         }
         Err(_) => return Ok(None),
     };
@@ -142,7 +142,7 @@ pub fn over_reference(
     }
     Ok(model
         .written_reference(object_type.clone(), over, ctx.bounds(), ctx.builder())
-        .map_err(ExpansionStop::from_stop)?
+        .map_err(|stop| stop)?
         .ok())
 }
 

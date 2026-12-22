@@ -49,7 +49,7 @@ use fsl_eval::simulation::model::{
     UndecidedReading,
 };
 use fsl_eval::simulation::{
-    ExpansionStop, NotSimulated, Permutation, SymmetryGroup, TransitionSystem,
+    ExpansionFailure, NotSimulated, Permutation, SymmetryGroup, TransitionSystem,
 };
 use fsl_eval::temporal::AtomReading;
 use crate::numbers::{not_positive, Numbers};
@@ -534,7 +534,7 @@ pub(super) enum Badness {
 
 /// The refusal that carries a kernel stop.
 pub(super) fn refusal_of_stop(stop: Stop) -> ZoneCheckRefusal {
-    ExpansionStop::from(stop).into()
+    ExpansionFailure::from(stop).into()
 }
 
 /// The refusal a halt of a run that has no outcome to carry is read as.
@@ -561,15 +561,15 @@ impl From<ZoneCheckRefusal> for Halt {
     }
 }
 
-impl From<ExpansionStop> for Halt {
-    fn from(stop: ExpansionStop) -> Self {
+impl From<ExpansionFailure> for Halt {
+    fn from(stop: ExpansionFailure) -> Self {
         Self::Refusal(stop.into())
     }
 }
 
 impl From<Stop> for Halt {
     fn from(stop: Stop) -> Self {
-        Self::Refusal(ExpansionStop::from(stop).into())
+        Self::Refusal(ExpansionFailure::from(stop).into())
     }
 }
 
@@ -584,7 +584,7 @@ impl From<TimedClaimError> for Halt {
 pub(super) fn timed_claim(error: TimedClaimError) -> ZoneCheckRefusal {
     match error {
         TimedClaimError::Automaton(error) => ZoneCheckRefusal::Automaton(error),
-        TimedClaimError::Stopped(stop) => ExpansionStop::from(stop).into(),
+        TimedClaimError::Stopped(stop) => ExpansionFailure::from(stop).into(),
     }
 }
 
@@ -3758,7 +3758,7 @@ pub(super) fn not_simulated(refusal: NotSimulated) -> ZoneCheckRefusal {
     match refusal {
         NotSimulated::KeyEncoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
             requested,
-        }) => ZoneCheckRefusal::NativeConstruction(ExpansionStop::allocation(requested)),
+        }) => ZoneCheckRefusal::NativeConstruction(ExpansionFailure::allocation(requested)),
         NotSimulated::RequiresBound(roots) => ZoneCheckRefusal::RequiresBound(roots),
         NotSimulated::Extent(failure) => ZoneCheckRefusal::Extent(Box::new(failure)),
         _ => ZoneCheckRefusal::Fault("bounds-precheck-returns-only-requires-bound-or-extent"),
@@ -3785,7 +3785,7 @@ fn flat_window(
     let period = period
         .map(|period| period.checked_copy(ctx.bounds(), ctx.builder()))
         .transpose()
-        .map_err(|stop| ZoneCheckRefusal::from(ExpansionStop::from(stop)))?;
+        .map_err(|stop| ZoneCheckRefusal::from(ExpansionFailure::from(stop)))?;
     match WindowClaim::new(
         formula,
         instances,

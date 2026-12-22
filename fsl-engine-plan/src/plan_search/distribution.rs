@@ -9,7 +9,7 @@ use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     Action, ClauseOutcome, Draw, ModelSimState, ModelSystem, ScheduledIdentity, SharedClauseOutcome,
 };
-use fsl_eval::simulation::{ExpansionStop, StateKeyError};
+use fsl_eval::simulation::{ExpansionFailure, StateKeyError};
 use ix_trace_rs::implements;
 
 use super::{PlanOutcome, PlanScenario};
@@ -54,7 +54,7 @@ impl From<Stop> for DistributionKeyError {
 
 #[derive(Debug)]
 pub(crate) enum AdvanceError<T> {
-    Expansion(ExpansionStop),
+    Expansion(ExpansionFailure),
     Invocation(fsl_eval::automaton::PolicyStateError),
     Preparation(fsl_eval::simulation::model::PendingPackageForm),
     RetainedNativeEvaluation(SharedClauseOutcome),
@@ -214,7 +214,7 @@ pub(crate) fn actions_at_with_guards<R, O: PlanOperations<R>>(
                 Control::Continue
             }
             Err(ActionDerivationError::Malformed) => {
-                denied = Some(ExpansionStop {
+                denied = Some(ExpansionFailure {
                     cause: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
                     limit: None,
                     allocation_requested: None,

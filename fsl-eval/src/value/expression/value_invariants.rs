@@ -74,7 +74,7 @@ pub enum ValueInvariantOutcome {
         /// The kernel's stop, unchanged.
         stop: Stop,
         /// Where the stop happened, when the evaluation recorded it.
-        at: Option<Box<filament_eval::StopRecord>>,
+        at: Option<Box<filament_exact::StopRecord>>,
     },
 }
 
@@ -839,9 +839,7 @@ mod funded_order_tests {
     #[test]
     #[trace("FSpec-FR-331-AC-87")]
     fn denied_path_ordering_keeps_the_original_owner_failure() {
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            projected_nodes: 0,
-        });
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 });
         let bounds = Bounds::new(value_limits(), Cancel::new());
         let result = evaluate_values(
             &[invariant()],

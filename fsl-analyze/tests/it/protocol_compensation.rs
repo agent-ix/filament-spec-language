@@ -1443,7 +1443,7 @@ fn bounded_cends(
     system: &ProtocolSystem<'_, Sc>,
 ) -> Result<
     Option<Vec<(ProtocolTransition, ProtocolState<Sc>)>>,
-    fsl_eval::simulation::ExpansionStop,
+    fsl_eval::simulation::ExpansionFailure,
 > {
     use fsl_eval::simulation::{StateKeyError, TransitionSystem};
 

@@ -24,7 +24,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::{
-    ExpansionStop, InitialStream, Permutation, StateKeyError, SubjectSystem, SymmetryGroup,
+    ExpansionFailure, InitialStream, Permutation, StateKeyError, SubjectSystem, SymmetryGroup,
     TransitionSystem,
 };
 use fsl_foundation::diagnostic::EncodingRefusal;
@@ -36,7 +36,7 @@ use crate::model_check::refusal::{fault, ModelCheckRefusal};
 /// Why a path could not be concretised.
 pub(super) enum LiftStop {
     /// An expansion or a permutation of a concrete state stopped.
-    Expansion(ExpansionStop),
+    Expansion(ExpansionFailure),
     /// The concrete steps exhausted what is left of `max_transitions`.
     Transitions,
     /// An identity has no canonical encoding, or an invariant broke.
@@ -62,7 +62,7 @@ impl From<ModelKeyExpansionError> for LiftStop {
             ModelKeyExpansionError::Expansion(stop) => Self::Expansion(stop),
             ModelKeyExpansionError::Key(ModelKeyError::Encoding(refusal)) => refusal.into(),
             ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop)) => {
-                Self::Expansion(ExpansionStop::from_stop(stop))
+                Self::Expansion(ExpansionFailure::from_stop(stop))
             }
             ModelKeyExpansionError::Key(_) => {
                 fault("a-concretised-key-has-byte-admission-only").into()
@@ -75,7 +75,7 @@ impl From<StateKeyError> for LiftStop {
     fn from(error: StateKeyError) -> Self {
         match error {
             StateKeyError::Encoding(refusal) => refusal.into(),
-            StateKeyError::Stopped(stop) => Self::Expansion(ExpansionStop::from_stop(stop)),
+            StateKeyError::Stopped(stop) => Self::Expansion(ExpansionFailure::from_stop(stop)),
         }
     }
 }
@@ -97,7 +97,7 @@ pub(super) trait Permuter<State, Transition> {
         state: &State,
         permutation: &Permutation,
         ctx: &EvalContext<'_>,
-    ) -> Result<State, ExpansionStop>;
+    ) -> Result<State, ExpansionFailure>;
 
     fn permute_transition(
         &self,
@@ -141,7 +141,7 @@ impl Permuter<ModelSimState, ModelTransition> for ModelSystem<'_> {
         state: &ModelSimState,
         permutation: &Permutation,
         ctx: &EvalContext<'_>,
-    ) -> Result<ModelSimState, ExpansionStop> {
+    ) -> Result<ModelSimState, ExpansionFailure> {
         ModelSystem::permute(self, state, permutation, ctx.bounds(), ctx.builder())
     }
 

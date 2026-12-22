@@ -5,6 +5,7 @@
 //! and [`Refusal::code`] spells it), and an internal fault (FR-096).
 
 use filament_semantic_value::catalog::InternalFault;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 
@@ -373,11 +374,11 @@ pub enum SmtEncodingRefusal {
     /// value limit, a storage bound or an allocator denial, unchanged. It
     /// is neither a refusal nor a fault.
     #[error("the encoding stopped")]
-    Stopped(filament_exact::Stop),
+    Stopped(StopRecord),
 }
 
-impl From<filament_exact::Stop> for SmtEncodingRefusal {
-    fn from(stop: filament_exact::Stop) -> Self {
+impl From<StopRecord> for SmtEncodingRefusal {
+    fn from(stop: StopRecord) -> Self {
         Self::Stopped(stop)
     }
 }

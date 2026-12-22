@@ -38,7 +38,7 @@ use fsl_replay::{
     CertificateRule, Certification, CheckItem, ClauseIdentity, ClauseRootRefusal,
     ClosureCertificate, ClosureRefusal, Execution, IncompleteCause, InconclusiveCause, ItemRefusal,
     ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ProductStateRef,
-    ProofBasis, ProofCertificate, ReachedLimit, ResultLabel, SettlementBasis,
+    ProofBasis, ProofCertificate, ResultLabel, SettlementBasis,
     TemporalCertificateCheck, TerminalValue, Translation, UndecidedCause,
 };
 use fsl_replay_base::test_support::{fixture_bounds, fixture_origin, fixture_storage, prelude::*};
@@ -567,20 +567,12 @@ fn assert_certificate_locus(actual: &CertificateLocus, expected: &CertificateLoc
 fn assert_fixed_check_stop(actual: &IncompleteCause, expected: &IncompleteCause) {
     match (actual, expected) {
         (
-            IncompleteCause::LimitReached {
-                limit,
-                value,
-                required,
-            },
-            IncompleteCause::LimitReached {
-                limit: expected_limit,
-                value: expected_value,
-                required: expected_required,
-            },
+            IncompleteCause::Stopped { stop },
+            IncompleteCause::Stopped { stop: expected_stop },
         ) => {
-            assert_eq!(limit, expected_limit);
-            assert_eq!(value, expected_value);
-            assert_eq!(required, expected_required);
+            assert_eq!(stop.setting, expected_stop.setting);
+            assert_eq!(stop.bound, expected_stop.bound);
+            assert_eq!(stop.needed, expected_stop.needed);
         }
         (
             IncompleteCause::Cancelled { source },
@@ -1710,18 +1702,12 @@ fn a_certificate_check_settles_accepted_rejected_or_stopped_with_the_named_setti
         settle_without_replay(source, &small, &request, &mut output_owner, &Cancel::new());
     assert!(matches!(
         max_states.record().value().incomplete_cause(),
-        Some(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            value: 2,
-            required: None
-        })
+        Some(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::MaxStates.setting()) && stop.bound == Some(2)
     ));
     assert_eq!(
-        max_states.record().limit_reached(),
-        Some(ReachedLimit {
-            limit: ModelCheckLimit::MaxStates,
-            value: 2
-        })
+        max_states.record().stop().map(|stop| (stop.setting, stop.bound)),
+        Some((Some(ModelCheckLimit::MaxStates.setting()), Some(2)))
     );
     assert_eq!(
         max_states.record().execution(),
@@ -1743,7 +1729,7 @@ fn a_certificate_check_settles_accepted_rejected_or_stopped_with_the_named_setti
             stopped.record().value().incomplete_cause(),
             Some(IncompleteCause::Cancelled { source }) if *source == source_cause
         ));
-        assert_eq!(stopped.record().limit_reached(), None);
+        assert_eq!(stopped.record().stop(), None);
         assert_eq!(stopped.record().execution(), Execution::ResourceIncomplete);
         assert!(!matches!(
             stopped.record().value().native_value(),
@@ -1783,7 +1769,7 @@ fn a_cancellation_during_the_certificate_check_settles_cancelled() {
         assert!(
             matches!(settled.record().value().incomplete_cause(), Some(IncompleteCause::Cancelled { source: actual_source }) if *actual_source == source)
         );
-        assert_eq!(settled.record().limit_reached(), None);
+        assert_eq!(settled.record().stop(), None);
         holding_source = settled.into_source();
     }
 }
@@ -1803,10 +1789,8 @@ fn a_stopped_check_names_what_stopped_it() {
     let request = invariant.request(&world);
     let defaults = ModelCheckLimits::default();
     let stop = |limit, value| {
-        TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
-            limit,
-            value,
-            required: None,
+        TemporalCertificateCheck::Stopped(IncompleteCause::Stopped {
+            stop: limit.stop_record(value, None),
         })
     };
     let mut states = defaults;
@@ -1858,18 +1842,12 @@ fn a_stopped_check_names_what_stopped_it() {
     .expect("the fixture native construction succeeds");
     assert!(matches!(
         record.value().incomplete_cause(),
-        Some(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            value: 2,
-            required: None
-        })
+        Some(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::MaxStates.setting()) && stop.bound == Some(2)
     ));
     assert_eq!(
-        record.limit_reached(),
-        Some(ReachedLimit {
-            limit: ModelCheckLimit::MaxStates,
-            value: 2
-        })
+        record.stop().map(|stop| (stop.setting, stop.bound)),
+        Some((Some(ModelCheckLimit::MaxStates.setting()), Some(2)))
     );
     assert_eq!(record.execution(), Execution::ResourceIncomplete);
 }
@@ -2022,10 +2000,8 @@ fn key_admission_is_bounded_and_cancellable() {
     let root = TestRoot::new();
     assert_temporal_check!(
         check_closure(&request, &certificate, &limits, &mut root.exec()).expect("checked"),
-        TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            value: 4,
-            required: None,
+        TemporalCertificateCheck::Stopped(IncompleteCause::Stopped {
+            stop: ModelCheckLimit::MaxStates.stop_record(4, None),
         })
     );
     certificate.states.reverse();
@@ -2513,10 +2489,8 @@ fn hyper_product_certificate_is_recomputed_and_rejects_tampering() {
     assert_product_check(
         checked(proof, &tight),
         fsl_replay::ProductClosureCheck::Stopped {
-            cause: fsl_replay::IncompleteCause::LimitReached {
-                limit: fsl_replay::ModelCheckLimit::MaxStates,
-                value: 1,
-                required: None,
+            cause: fsl_replay::IncompleteCause::Stopped {
+                stop: fsl_replay::ModelCheckLimit::MaxStates.stop_record(1, None),
             },
             tuple: None,
         },
@@ -2699,11 +2673,8 @@ fn hyper_product_rejection_and_checker_stop_never_settle_certified() {
     let record = settled_tight.record();
     assert!(matches!(
         record.value().incomplete_cause(),
-        Some(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            value: 1,
-            required: None
-        })
+        Some(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::MaxStates.setting()) && stop.bound == Some(1)
     ));
     assert_eq!(record.label(), ResultLabel::Failed);
     assert_eq!(record.execution(), Execution::ResourceIncomplete);

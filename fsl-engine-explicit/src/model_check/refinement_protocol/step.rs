@@ -22,7 +22,7 @@ use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     ModelFinding, ModelSimState, ModelSystem, ResolvedStep, RowReading,
 };
-use fsl_eval::simulation::{ExpansionStop, StateKeyError};
+use fsl_eval::simulation::{ExpansionFailure, StateKeyError};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
 use fsl_replay_base::certificate::simulation::vocabulary::{
@@ -1017,7 +1017,7 @@ fn charge_closure_path(
         ))),
         // A kernel stop stays the route's stop.
         Err(BudgetStop::Kernel(stop)) => Err(Box::new(StepVerdict::NativeConstruction(
-            ExpansionStop::from_stop(stop),
+            ExpansionFailure::from_stop(stop),
         ))),
         Err(BudgetStop::NotHeld(_)) => Err(Box::new(fault("a-byte-charge-is-no-kernel-charge"))),
     }
@@ -1027,7 +1027,7 @@ fn charge_closure_path(
 /// invariant `invariant`: a carried stop stays the stop.
 pub(super) fn carried(
     system: &ModelSystem<'_>,
-    stop: ExpansionStop,
+    stop: ExpansionFailure,
     invariant: &'static str,
 ) -> StepVerdict {
     if stop.allocation_requested.is_some() || stop.kernel_stop().is_some() {
@@ -1046,7 +1046,7 @@ pub(super) fn key_verdict(
 ) -> StepVerdict {
     match error {
         StateKeyError::Encoding(_) => fault(invariant),
-        StateKeyError::Stopped(stop) => stop_verdict(system, ExpansionStop::from_stop(stop)),
+        StateKeyError::Stopped(stop) => stop_verdict(system, ExpansionFailure::from_stop(stop)),
     }
 }
 
@@ -1388,7 +1388,7 @@ fn evaluate_node_arguments(
             bindings.push(
                 argument
                     .checked_copy(ctx.bounds(), ctx.builder())
-                    .map_err(|stop| stop_verdict(concrete_system, ExpansionStop::from_stop(stop)))?,
+                    .map_err(|stop| stop_verdict(concrete_system, ExpansionFailure::from_stop(stop)))?,
             );
         }
         Ok(bindings)

@@ -305,7 +305,7 @@ fn a_refused_holds_atom_and_an_unobservable_state_settle_failed_with_their_own_c
     let exhausted = CatalogCode::new("resource_exhausted", "insufficient-next-charge");
     assert_eq!(
         failed(ModelCheckRefusal::StateUnobservable(
-            fsl_eval::simulation::ExpansionStop {
+            fsl_eval::simulation::ExpansionFailure {
                 allocation_requested: None,
                 cause: exhausted,
                 limit: None,
@@ -316,7 +316,7 @@ fn a_refused_holds_atom_and_an_unobservable_state_settle_failed_with_their_own_c
     );
     assert_eq!(
         failed(ModelCheckRefusal::StateUnobservable(
-            fsl_eval::simulation::ExpansionStop {
+            fsl_eval::simulation::ExpansionFailure {
                 allocation_requested: None,
                 cause: BROKEN,
                 limit: None,

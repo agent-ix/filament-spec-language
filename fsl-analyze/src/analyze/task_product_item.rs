@@ -368,7 +368,7 @@ pub(super) fn prepared_item_selected<'a>(
                 // The concrete search runs first because only it can refute.
                 use crate::zone_check::TaskProductSearchRefusal as SearchRefusal;
                 use fsl_eval::simulation::model::{TaskProductStateKeyRefusal, TimedStop};
-                use fsl_eval::simulation::ExpansionStop;
+                use fsl_eval::simulation::ExpansionFailure;
                 let mut outcome = match crate::zone_check::check_task_product(&product, &mut exec) {
                     Ok(outcome) => outcome,
                     Err(SearchRefusal::Stopped(stop)) => {
@@ -385,7 +385,7 @@ pub(super) fn prepared_item_selected<'a>(
                             fsl_replay::IncompleteCause::KernelStopped(stop),
                         ));
                     }
-                    Err(SearchRefusal::TimedSource(TimedStop::Expansion(ExpansionStop {
+                    Err(SearchRefusal::TimedSource(TimedStop::Expansion(ExpansionFailure {
                         kernel: Some(stop),
                         ..
                     }))) => {
@@ -451,7 +451,7 @@ pub(super) fn prepared_item_selected<'a>(
                 } = &outcome
                 {
                     return EngineReport::Refused(Refusal::Incomplete(
-                        fsl_replay::IncompleteCause::Cancelled { source: *source },
+                        crate::analyze::interrupted_cause(*source),
                     ));
                 }
                 let candidate = match &outcome {
@@ -1136,11 +1136,7 @@ fn prove<'a>(
             return TaskProof {
                 verdict: ProofVerdict::Stopped(match stop {
                     crate::zone_check::ZoneStop::Cancelled => {
-                        fsl_replay::IncompleteCause::Cancelled {
-                            source: cancel
-                                .cause()
-                                .unwrap_or(filament_exact::CancelCause::Requested),
-                        }
+                        crate::analyze::interrupted_cause(cancel.cause().unwrap_or(filament_exact::CancelCause::Requested))
                     }
                     crate::zone_check::ZoneStop::LimitReached(limit) => {
                         let (limit, value) = match limit {

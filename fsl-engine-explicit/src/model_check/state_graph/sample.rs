@@ -522,7 +522,7 @@ mod tests {
     use fsl_eval::simulation::model::ClauseOutcome;
     use fsl_eval::simulation::test_route::with_ctx;
     use fsl_eval::simulation::{
-        sample_request, sample_request_observed, Expansion, ExpansionStop, InitialStream, Plain,
+        sample_request, sample_request_observed, Expansion, ExpansionFailure, InitialStream, Plain,
         SampleRequest, TransitionSystem,
     };
     use fsl_replay_base::limits::model_check_limits::DEFAULT_WITNESS_SAMPLES;
@@ -555,7 +555,7 @@ mod tests {
             &self,
             state: &Self::State,
             _ctx: &mut EvalContext<'_>,
-        ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop>
+        ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionFailure>
         {
             Ok(Expansion {
                 successors: self.0[*state].to_vec(),
@@ -586,10 +586,10 @@ mod tests {
             &self,
             state: &Self::State,
             _ctx: &mut EvalContext<'_>,
-        ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop>
+        ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionFailure>
         {
             if *state == 1 {
-                return Err(ExpansionStop {
+                return Err(ExpansionFailure {
                     allocation_requested: None,
                     cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
                     limit: None,
@@ -606,7 +606,7 @@ mod tests {
             &self,
             state: &Self::State,
             _ctx: &mut EvalContext<'_>,
-        ) -> Option<Result<Vec<Self::Finding>, ExpansionStop>> {
+        ) -> Option<Result<Vec<Self::Finding>, ExpansionFailure>> {
             Some(Ok(if *state == 1 {
                 vec!["stopped-one"]
             } else {

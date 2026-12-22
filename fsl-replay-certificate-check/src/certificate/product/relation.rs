@@ -62,8 +62,8 @@ fn poll(exec: &EvalContext<'_>) -> Result<(), ProductClosureRefusal> {
 /// `stop`'s kernel stop as its refusal, else `otherwise`.
 fn expansion_refusal(
     exec: &EvalContext<'_>,
-    stop: fsl_eval::simulation::ExpansionStop,
-    otherwise: impl FnOnce(fsl_eval::simulation::ExpansionStop) -> ProductClosureRefusal,
+    stop: fsl_eval::simulation::ExpansionFailure,
+    otherwise: impl FnOnce(fsl_eval::simulation::ExpansionFailure) -> ProductClosureRefusal,
 ) -> ProductClosureRefusal {
     match stop.into_kernel_stop() {
         Ok(kernel) => super::kernel_refusal(exec, kernel),

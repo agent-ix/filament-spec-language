@@ -43,7 +43,7 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
     check_model_bounds, ModelSystem, NoClaimInstances, PredicateReading,
 };
-use fsl_eval::simulation::{ExpansionStop, Permutation, StateKey, SymmetryGroup};
+use fsl_eval::simulation::{ExpansionFailure, Permutation, StateKey, SymmetryGroup};
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::model_check::limits::DEFAULT_WITNESS_SEED;
 use fsl_replay_base::model_check::outcome::ModelCheckOutcome;
@@ -696,7 +696,7 @@ pub(super) struct Budgets {
 /// it, a broken invariant refuses, any other stop stops it with no named
 /// limit.
 pub(super) fn expansion_stop(
-    stop: ExpansionStop,
+    stop: ExpansionFailure,
     budgets: Budgets,
     ctx: &EvalContext<'_>,
 ) -> Result<Halt, ModelCheckRefusal> {

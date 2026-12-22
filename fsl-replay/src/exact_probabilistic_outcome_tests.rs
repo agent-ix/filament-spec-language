@@ -43,7 +43,7 @@ const fn limits_64() -> ValueLimits {
     }
 }
 use fsl_eval::simulation::model::ExpansionLimits;
-use fsl_eval::simulation::ExpansionStop;
+use fsl_eval::simulation::ExpansionFailure;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use fsl_replay_settle::TerminalRecord;
@@ -133,7 +133,7 @@ fn allocation_settlement_returns_the_original_owned_or_shared_build_issue() {
     );
 
     let issue = settle(
-        ExactProbBuildIssue::Expansion(ExpansionStop::allocation(43)),
+        ExactProbBuildIssue::Expansion(ExpansionFailure::allocation(43)),
         subject,
     )
     .expect_err("the original expansion carrier is retained");
@@ -269,11 +269,7 @@ fn build_stops_and_refusals_have_the_fr203_terminal_map() {
                 limit: ModelCheckLimit::ExactProbMaxStates,
                 value: 1_000,
             },
-            TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::ExactProbMaxStates,
-                value: 1_000,
-                required: None,
-            }),
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop: Box::new(ModelCheckLimit::ExactProbMaxStates.stop_record(1_000, None)) }),
             None,
         ),
         (
@@ -287,21 +283,17 @@ fn build_stops_and_refusals_have_the_fr203_terminal_map() {
             None,
         ),
         (
-            ExactProbBuildIssue::Expansion(ExpansionStop {
+            ExactProbBuildIssue::Expansion(ExpansionFailure {
                 allocation_requested: None,
                 cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
                 limit: Some(ExpansionLimit::MaxCandidates),
                 kernel: None,
             }),
-            TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::MaxCandidates,
-                value: 2,
-                required: None,
-            }),
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop: Box::new(ModelCheckLimit::MaxCandidates.stop_record(2, None)) }),
             None,
         ),
         (
-            ExactProbBuildIssue::Expansion(ExpansionStop {
+            ExactProbBuildIssue::Expansion(ExpansionFailure {
                 allocation_requested: None,
                 cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
                 limit: None,
@@ -320,9 +312,10 @@ fn build_stops_and_refusals_have_the_fr203_terminal_map() {
         ),
         (
             ExactProbBuildIssue::Cancelled(CancelCause::Requested),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                source: CancelCause::Requested,
-            }),
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop: Box::new(fsl_foundation::stop_record::StopRecord {
+                cause: fsl_foundation::stop_record::StopCause::Cancelled, setting: None, bound: None,
+                needed: None, location: None, call_stack: Vec::new(), position: None, steps: None,
+            }) }),
             None,
         ),
         (
@@ -338,7 +331,7 @@ fn build_stops_and_refusals_have_the_fr203_terminal_map() {
         ),
         (
             // An expansion stopped by a kernel value limit keeps that stop.
-            ExactProbBuildIssue::Expansion(ExpansionStop::from(integer_bits.clone())),
+            ExactProbBuildIssue::Expansion(ExpansionFailure::from(integer_bits.clone())),
             TerminalValue::Incomplete(IncompleteCause::Stopped {
                 stop: fsl_replay_spine::route::route_exec(fixture_bounds())
                     .stop_record(integer_bits.clone())
@@ -349,7 +342,7 @@ fn build_stops_and_refusals_have_the_fr203_terminal_map() {
         (
             // A value limit with no kernel stop beside it names no configured
             // budget.
-            ExactProbBuildIssue::Expansion(ExpansionStop {
+            ExactProbBuildIssue::Expansion(ExpansionFailure {
                 allocation_requested: None,
                 cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
                 limit: Some(ExpansionLimit::ValueLimit(
@@ -422,30 +415,9 @@ fn build_stops_and_refusals_have_the_fr203_terminal_map() {
                 assert_eq!(actual, &expected)
             }
             (
-                TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                    limit,
-                    value,
-                    required,
-                }),
-                TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                    limit: expected_limit,
-                    value: expected_value,
-                    required: expected_required,
-                }),
-            ) => {
-                assert_eq!(*limit, expected_limit);
-                assert_eq!(*value, expected_value);
-                assert_eq!(required, &expected_required);
-            }
-            (
-                TerminalValue::Incomplete(IncompleteCause::Cancelled { source }),
-                TerminalValue::Incomplete(IncompleteCause::Cancelled { source: expected }),
-            ) => assert_eq!(*source, expected),
-            (
                 TerminalValue::Incomplete(IncompleteCause::Stopped { stop }),
                 TerminalValue::Incomplete(IncompleteCause::Stopped { stop: expected }),
             ) => {
-                assert_eq!(stop.cause, StopCause::ValueLimit);
                 assert_eq!(stop, &expected);
             }
             (

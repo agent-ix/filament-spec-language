@@ -2165,7 +2165,7 @@ mod tests {
             _ctx: &mut fsl_eval::context::EvalContext<'_>,
         ) -> Result<
             fsl_eval::simulation::Expansion<String, usize, usize>,
-            fsl_eval::simulation::ExpansionStop,
+            fsl_eval::simulation::ExpansionFailure,
         > {
             let successors = if state + 1 < self.0 {
                 vec![(String::from("step"), state + 1)]

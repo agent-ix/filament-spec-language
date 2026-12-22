@@ -67,7 +67,7 @@ fn call(package: &CheckedPackage, name: &str, arguments: &[i64]) -> (Outcome<Val
         )
         .expect("the call runs");
     let located = evaluation.location.is_some();
-    let frame_depth = evaluation.stop.as_ref().map_or(0, |stop| stop.depth);
+    let frame_depth = evaluation.stop.as_ref().map_or(0, |stop| stop.call_stack.len());
     match evaluation.outcome {
         FamilyOutcome::Evaluated(outcome) => (outcome, located, frame_depth),
         other => panic!("a kernel outcome, not {other:?}"),

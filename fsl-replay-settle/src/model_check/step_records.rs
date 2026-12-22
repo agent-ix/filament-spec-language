@@ -153,7 +153,7 @@ pub enum StepSimulationRefusal {
         position: usize,
     },
     /// The original native certificate query construction failed physically.
-    NativeConstruction(fsl_eval::simulation::ExpansionStop),
+    NativeConstruction(fsl_eval::simulation::ExpansionFailure),
     /// Replay materialization or request-owned settlement was refused.
     Settlement(ModelCheckSettlementError),
     /// Certificate checking or owner-funded cause retention was refused.
@@ -234,7 +234,7 @@ pub fn settle_step_simulations(
     }).map_err(|stop| StepSimulationRefusal::NativeConstruction(stop.into()))?;
     let mut verdicts = Vec::new();
     verdicts.try_reserve_exact(records.len()).map_err(|_| {
-        StepSimulationRefusal::NativeConstruction(fsl_eval::simulation::ExpansionStop::allocation(
+        StepSimulationRefusal::NativeConstruction(fsl_eval::simulation::ExpansionFailure::allocation(
             projection_bytes,
         ))
     })?;
@@ -244,7 +244,7 @@ pub fn settle_step_simulations(
         .try_reserve_exact(hypotheses.len())
         .map_err(|_| {
             StepSimulationRefusal::NativeConstruction(
-                fsl_eval::simulation::ExpansionStop::allocation(projection_bytes),
+                fsl_eval::simulation::ExpansionFailure::allocation(projection_bytes),
             )
         })?;
     for record in &hypotheses {
@@ -286,7 +286,7 @@ pub fn settle_step_simulations(
         .map_err(|stop| StepSimulationRefusal::NativeConstruction(stop.into()))?;
     let mut output = Vec::new();
     output.try_reserve_exact(records.len()).map_err(|_| {
-        StepSimulationRefusal::NativeConstruction(fsl_eval::simulation::ExpansionStop::allocation(
+        StepSimulationRefusal::NativeConstruction(fsl_eval::simulation::ExpansionFailure::allocation(
             record_bytes,
         ))
     })?;

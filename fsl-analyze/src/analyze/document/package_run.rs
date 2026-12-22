@@ -2366,7 +2366,7 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
 
     /// The run's stop for a shared resolver's stopped selection: its kernel
     /// stop, else the route's own stop.
-    fn expansion_stopped(&self, stop: fsl_eval::simulation::ExpansionStop) -> PackageRunError {
+    fn expansion_stopped(&self, stop: fsl_eval::simulation::ExpansionFailure) -> PackageRunError {
         match stop.kernel {
             Some(kernel) => self.stopped(*kernel),
             None => self.refused(),

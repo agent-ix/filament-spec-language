@@ -74,7 +74,7 @@ fn finite_replay_report_fault(
             ..
         } => EngineReport::Refused(Refusal::Incomplete(IncompleteCause::ResourceExhausted)),
         ReplayFault::Cancelled(source) => {
-            EngineReport::Refused(Refusal::Incomplete(IncompleteCause::Cancelled { source }))
+            EngineReport::Refused(Refusal::Incomplete(crate::analyze::interrupted_cause(source)))
         }
         ReplayFault::Kernel(stop) => {
             EngineReport::Refused(crate::analyze::items::kernel_stop_refusal(stop))
@@ -159,9 +159,9 @@ fn kernel_stop_refusal_borrowed(stop: &filament_exact::Stop) -> Refusal {
     match stop {
         Stop::Cancelled {
             cause: filament_exact::CancelCause::Deadline,
-        } => Refusal::Incomplete(IncompleteCause::TimedOut),
+        } => Refusal::Incomplete(crate::analyze::interrupted_cause(filament_exact::CancelCause::Deadline)),
         Stop::Cancelled { cause } => {
-            Refusal::Incomplete(IncompleteCause::Cancelled { source: *cause })
+            Refusal::Incomplete(crate::analyze::interrupted_cause(*cause))
         }
         Stop::ValueLimit { .. } | Stop::Physical(PhysicalStop::WorkspaceLimit { .. }) => {
             Refusal::Incomplete(IncompleteCause::ResourceExhausted)
@@ -446,7 +446,7 @@ type FiniteReplayProjection = Result<
             Result<fsl_eval::temporal::TemporalOutcome, fsl_eval::temporal::TemporalRefusal>,
             Option<(u64, fsl_replay::UndefinedLocus)>,
         ),
-        fsl_eval::simulation::ExpansionStop,
+        fsl_eval::simulation::ExpansionFailure,
     >,
     FiniteReplayEvaluationError,
 >;

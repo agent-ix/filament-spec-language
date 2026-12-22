@@ -5,7 +5,7 @@ use crate::settling::refuted_record;
 use crate::TerminalRecord;
 use filament_exact::Stop;
 use fsl_engine_arms::contract_check::ContractReport;
-use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
+use fsl_eval::simulation::{ExpansionLimit, ExpansionFailure};
 use fsl_foundation::exec::Exec;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay_base::contract_check::vocabulary::ContractRefusal;
@@ -162,7 +162,7 @@ type ContractOutcomeInput = ContractOutcome<
     ContractForm,
     ContractCheckUnsupported,
     filament_exact::CancelCause,
-    ExpansionStop,
+    ExpansionFailure,
     filament_exact::ValueLimits,
 >;
 
@@ -176,7 +176,7 @@ fn refuted_by_contract(
     refuted_record(request_index, backend, None)
 }
 
-fn contract_stop_cause(stop: &ExpansionStop, exec: &Exec<'_>) -> Option<IncompleteCause> {
+fn contract_stop_cause(stop: &ExpansionFailure, exec: &Exec<'_>) -> Option<IncompleteCause> {
     match stop.kernel_stop()? {
         Stop::Cancelled { cause } => Some(IncompleteCause::Stopped {
             stop: Box::new(crate::settling::cancellation_stop(*cause)),
@@ -195,7 +195,7 @@ pub(super) fn settle_contract_outcome(
     backend: fsl_foundation::BackendId,
     outcome: ContractOutcomeInput,
     exec: &Exec<'_>,
-) -> Result<ContractRow, ExpansionStop> {
+) -> Result<ContractRow, ExpansionFailure> {
     let incomplete = |cause| {
         (
             TerminalRecord::incomplete(index, backend.clone(), cause),

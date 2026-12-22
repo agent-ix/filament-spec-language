@@ -871,9 +871,13 @@ fn replay_from_checked_package(
             ctx.bounds(),
             ctx.builder(),
         )?;
-    let root_identities =
-        fsl_package::ReadIdentityRows::read(supply.identities, &admitted, ctx.bounds(), ctx.builder())
-            .map_err(|refusal| producer_handoff_identities_refusal(refusal, ctx))?;
+    let root_identities = fsl_package::ReadIdentityRows::read(
+        supply.identities,
+        &admitted,
+        ctx.bounds(),
+        ctx.builder(),
+    )
+    .map_err(|refusal| producer_handoff_identities_refusal(refusal, ctx))?;
     let root_equality = supply
         .equality
         .map(|bytes| {
@@ -1014,9 +1018,9 @@ fn replay_from_checked_package(
             package: LibraryName::of_package(bare.package()),
         });
     }
-    let world = bare.world(ctx.bounds(), ctx.builder()).map_err(|failure| {
-        strict_projection_refusal(failure, ctx, bare.package().name())
-    })?;
+    let world = bare
+        .world(ctx.bounds(), ctx.builder())
+        .map_err(|failure| strict_projection_refusal(failure, ctx, bare.package().name()))?;
     if request.object_environment().is_some()
         && !object_environment::holds_reference(
             world.types(),
@@ -1274,13 +1278,7 @@ fn replay_with_temporal_selections_and_counter<C: ParseCallCounter>(
         return replay_observed_temporal(request, compiled, caller, ctx);
     }
     if let ReplaySource::Hybrid(counterexample) = request.source() {
-        return replay_hybrid(
-            &request,
-            &compiled,
-            counterexample,
-            job.hybrid,
-            ctx,
-        );
+        return replay_hybrid(&request, &compiled, counterexample, job.hybrid, ctx);
     }
     let (function, owner) = function.ok_or_else(|| {
         ReplayRefusal::Fault(InternalFault::new(
@@ -1427,14 +1425,17 @@ fn resolve_source_document(
     let selected = selected.ok_or_else(source_observation_unavailable_refusal)?;
     ctx.poll().map_err(ReplayRefusal::Stopped)?;
     let requested = selected.len();
-    let storage = storage.reserve(filament_exact::length_amount(requested))
+    let storage = storage
+        .reserve(filament_exact::length_amount(requested))
         .map_err(ReplayRefusal::ValueMaterialization)?;
     let mut bytes = Vec::new();
-    bytes.try_reserve_exact(requested).map_err(|_| ReplayRefusal::ValueMaterialization(
-        filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
-            requested_bytes: requested,
-        }),
-    ))?;
+    bytes.try_reserve_exact(requested).map_err(|_| {
+        ReplayRefusal::ValueMaterialization(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::Allocation {
+                requested_bytes: requested,
+            },
+        ))
+    })?;
     bytes.extend_from_slice(selected);
     Ok(SourceDocumentBytes {
         bytes,
@@ -1618,7 +1619,10 @@ where
     // in a nested call from the selected call's own stop.
     let failed_at_site = match &claim {
         FunctionClaim::Application(application) => {
-            evaluation.stop.as_ref().is_some_and(|stop| stop.depth == 0)
+            evaluation
+                .stop
+                .as_ref()
+                .is_some_and(|stop| stop.call_stack.len() == 0)
                 && evaluation.location.as_ref() == Some(&application.site)
         }
         FunctionClaim::Predicate => false,
@@ -1695,7 +1699,7 @@ enum StoppedCategory {
 fn stopped_category(
     stop: filament_exact::Stop,
     at_site: bool,
-    at: Option<&filament_eval::StopRecord>,
+    at: Option<&filament_exact::StopRecord>,
     ctx: &EvalContext<'_>,
 ) -> Result<StoppedCategory, ReplayRefusal> {
     use filament_exact::{SemanticStop, Stop};
@@ -1814,14 +1818,8 @@ fn replay_hybrid(
     };
     let (settlement, counterexample_wire) = match exact {
         ExactReplay::Reproduced(found) => {
-            let wire = hybrid_counterexample_wire(
-                compiled,
-                graph,
-                claim_position,
-                model,
-                &found,
-                ctx,
-            )?;
+            let wire =
+                hybrid_counterexample_wire(compiled, graph, claim_position, model, &found, ctx)?;
             (
                 HybridReplaySettlement::Reproduced {
                     replay: HybridReplayRecord {
@@ -2764,11 +2762,11 @@ mod carried_quantity_tests {
         filament_exact::ValueType::CarriedQuantity(
             filament_exact::StorageBox::admitted(
                 filament_exact::CarriedQuantityType::new(
-                unit,
-                filament_exact::QuantityCarrier::Integer {
-                    domain,
-                    rounding: filament_exact::RoundingMode::Exact,
-                },
+                    unit,
+                    filament_exact::QuantityCarrier::Integer {
+                        domain,
+                        rounding: filament_exact::RoundingMode::Exact,
+                    },
                 ),
                 context.bounds(),
                 context.storage(),

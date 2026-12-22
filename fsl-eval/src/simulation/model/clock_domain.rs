@@ -23,7 +23,7 @@ use super::domain::{clock_reference_as_object, clock_reference_paths, Domain};
 use super::walk::Walk;
 use super::{ModelKeyError, ModelKeyExpansionError, ModelSystem};
 use crate::context::EvalContext;
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::ExpansionFailure;
 
 mod construction;
 
@@ -73,7 +73,7 @@ pub(super) struct ClockReferenceChoices {
 
 enum ClockChoiceFailure {
     Native(ClockDomainRefusal),
-    Stopped(ExpansionStop),
+    Stopped(ExpansionFailure),
 }
 
 /// Where the chooser's constructions are admitted: under a route's bounds
@@ -95,21 +95,21 @@ impl From<ClockDomainRefusal> for ClockChoiceFailure {
     }
 }
 
-impl From<ExpansionStop> for ClockChoiceFailure {
-    fn from(error: ExpansionStop) -> Self {
+impl From<ExpansionFailure> for ClockChoiceFailure {
+    fn from(error: ExpansionFailure) -> Self {
         Self::Stopped(error)
     }
 }
 
 /// The expansion stop of a construction that did not complete: a kernel stop
 /// keeps its cause, a refused allocation its measured size.
-pub(super) fn construction_stop(error: ModelKeyExpansionError) -> ExpansionStop {
+pub(super) fn construction_stop(error: ModelKeyExpansionError) -> ExpansionFailure {
     match error {
         ModelKeyExpansionError::Expansion(stop) => stop,
         ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop)) => super::walk::stopped(stop),
         ModelKeyExpansionError::Key(ModelKeyError::Encoding(EncodingRefusal::Allocation {
             requested,
-        })) => ExpansionStop::allocation(requested),
+        })) => ExpansionFailure::allocation(requested),
         ModelKeyExpansionError::Key(_) => super::walk::stop(super::BROKEN),
     }
 }
@@ -190,7 +190,7 @@ pub enum ClockDomainRefusal {
     /// The construction stopped under the route's bounds or storage: a
     /// cancellation or deadline, a value or storage limit, or a refused
     /// allocation. It is never a property of the domain.
-    Stopped(ExpansionStop),
+    Stopped(ExpansionFailure),
 }
 
 type Candidates = Result<Vec<ClockPlaceReference>, ClockDomainRefusal>;
@@ -204,7 +204,7 @@ impl ModelSystem<'_> {
         value_type: &ValueType,
         selectors: Option<&ClockSelectorMaxima>,
         walk: &Walk<'_, '_, '_>,
-    ) -> Result<Option<ClockReferenceChoices>, ExpansionStop> {
+    ) -> Result<Option<ClockReferenceChoices>, ExpansionFailure> {
         self.clock_reference_choices_with_constructor(
             value_type,
             selectors,
@@ -222,7 +222,7 @@ impl ModelSystem<'_> {
         selectors: Option<&ClockSelectorMaxima>,
         construct: &super::walk::DiagnosticValueConstructor<'_>,
         identity: IdentityLimits,
-    ) -> Result<Option<ClockReferenceChoices>, ExpansionStop> {
+    ) -> Result<Option<ClockReferenceChoices>, ExpansionFailure> {
         let mut populations = Vec::new();
         self.clock_reference_values_with_constructor(
             value_type,
@@ -249,7 +249,7 @@ impl ModelSystem<'_> {
         construct: &super::walk::DiagnosticValueConstructor<'_>,
         identity: IdentityLimits,
         populations: Option<&mut Vec<NodeKey>>,
-    ) -> Result<Option<Vec<ClockPlaceReference>>, ExpansionStop> {
+    ) -> Result<Option<Vec<ClockPlaceReference>>, ExpansionFailure> {
         self.diagnostic_budget
             .as_ref()
             .ok_or_else(|| super::walk::stop(super::BROKEN))?;
@@ -381,7 +381,7 @@ impl ModelSystem<'_> {
         value_type: &ValueType,
         selectors: Option<&ClockSelectorMaxima>,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<Arc<Vec<ClockPlaceReference>>>, ExpansionStop> {
+    ) -> Result<Option<Arc<Vec<ClockPlaceReference>>>, ExpansionFailure> {
         if clock_reference_paths(value_type, self.types, ctx)
             .map_err(construction_stop)?
             .is_empty()
@@ -407,7 +407,7 @@ impl ModelSystem<'_> {
         &self,
         value_type: &ValueType,
         ctx: &EvalContext<'_>,
-    ) -> Result<bool, ExpansionStop> {
+    ) -> Result<bool, ExpansionFailure> {
         self.clock_references_for(value_type, None, ctx)
             .map(|candidates| candidates.is_some())
     }
@@ -421,7 +421,7 @@ impl ModelSystem<'_> {
         value_type: &ValueType,
         objects: &[ObjectReference],
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<Domain>, ExpansionStop> {
+    ) -> Result<Option<Domain>, ExpansionFailure> {
         let Some(clocks) = self.clock_references_for(value_type, None, ctx)? else {
             return Ok(None);
         };
@@ -441,7 +441,7 @@ impl ModelSystem<'_> {
         value_type: &ValueType,
         objects: &[ObjectReference],
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<u128>, ExpansionStop> {
+    ) -> Result<Option<u128>, ExpansionFailure> {
         let Some(clocks) = self.clock_references_for(value_type, None, ctx)? else {
             return Ok(None);
         };
@@ -895,7 +895,7 @@ fn objects_of(
 ) -> Result<Vec<ObjectReference>, ClockDomainRefusal> {
     let mut objects = Vec::new();
     if objects.try_reserve_exact(candidates.len()).is_err() {
-        return Err(ClockDomainRefusal::Stopped(ExpansionStop::allocation(
+        return Err(ClockDomainRefusal::Stopped(ExpansionFailure::allocation(
             candidates
                 .len()
                 .saturating_mul(std::mem::size_of::<ObjectReference>()),

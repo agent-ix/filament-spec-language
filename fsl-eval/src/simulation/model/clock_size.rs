@@ -6,7 +6,7 @@ use super::walk::stop;
 use super::ModelKeyError;
 use super::{DeclarationKey, ModelCheckInput, ModelSystem, BROKEN};
 use crate::context::EvalContext;
-use crate::simulation::ExpansionStop;
+use crate::simulation::ExpansionFailure;
 use filament_checked::model::timed::{CheckedClockField, ClockCollectionShape, ClockPlaceStep};
 use filament_exact::{CollectionKind, NodeKey, Outcome, Stop, Value};
 use fsl_semantics::model::object_environment::{
@@ -104,7 +104,7 @@ impl ModelSystem<'_> {
         state: &ModelState,
         slot_rows: usize,
         policy: &dyn KeyPolicy,
-    ) -> Result<Option<Arc<Vec<ClockSizeObservation>>>, ExpansionStop> {
+    ) -> Result<Option<Arc<Vec<ClockSizeObservation>>>, ExpansionFailure> {
         if self.clock_size_places.is_empty() {
             return Ok(None);
         }
@@ -181,7 +181,7 @@ fn observed(
     path: &[ClockPlaceStep],
     presence: bool,
     policy: &dyn KeyPolicy,
-) -> Result<ClockSizeShape, ExpansionStop> {
+) -> Result<ClockSizeShape, ExpansionFailure> {
     if matches!(value, Value::Option(option) if option.payload().is_none()) {
         return Ok(ClockSizeShape::Absent);
     }
@@ -243,7 +243,7 @@ fn observed(
 fn first_slot<'a>(
     mut path: &'a [ClockPlaceStep],
     policy: &dyn KeyPolicy,
-) -> Result<Option<(&'a ClockCollectionShape, &'a [ClockPlaceStep])>, ExpansionStop> {
+) -> Result<Option<(&'a ClockCollectionShape, &'a [ClockPlaceStep])>, ExpansionFailure> {
     while let Some((step, rest)) = path.split_first() {
         policy.poll()?;
         if let ClockPlaceStep::Slot(slot) = step {
@@ -270,7 +270,7 @@ impl ModelSystem<'_> {
         provenance: &[crate::value::Provenance],
         policy: Option<&dyn KeyPolicy>,
         ctx: &EvalContext<'_>,
-    ) -> Result<(), ExpansionStop> {
+    ) -> Result<(), ExpansionFailure> {
         let Some(policy) = policy else {
             return super::timed::initial_nested::funded(ctx, |policy| {
                 self.carry_clock_size_shapes(field, before, after, provenance, Some(policy), ctx)
@@ -354,7 +354,7 @@ impl ModelSystem<'_> {
         field: &CheckedClockField,
         object: &'a StateObject,
         policy: Option<&dyn KeyPolicy>,
-    ) -> Result<Option<&'a filament_exact::MapValue>, ExpansionStop> {
+    ) -> Result<Option<&'a filament_exact::MapValue>, ExpansionFailure> {
         for selected in &self.clock_size_places {
             work(policy)?;
             if std::ptr::eq(selected.field, field) && selected.needs_snapshot_map() {
@@ -374,7 +374,7 @@ impl ModelSystem<'_> {
         field: &CheckedClockField,
         object: &'a StateObject,
         policy: Option<&dyn KeyPolicy>,
-    ) -> Result<Option<&'a Value>, ExpansionStop> {
+    ) -> Result<Option<&'a Value>, ExpansionFailure> {
         for selected in &self.clock_size_places {
             work(policy)?;
             if std::ptr::eq(selected.field, field) && selected.needs_snapshot_shape() {
@@ -386,11 +386,11 @@ impl ModelSystem<'_> {
 }
 
 /// A kernel stop as the key policy's stop, carried as it arose.
-fn key_stop(policy: &dyn KeyPolicy, stop: Stop) -> ExpansionStop {
-    policy.fail(ModelKeyError::Stopped(stop))
+fn key_stop(policy: &dyn KeyPolicy, stop: Stop) -> ExpansionFailure {
+    policy.fail(ModelKeyError::from(stop))
 }
 
-fn work(policy: Option<&dyn KeyPolicy>) -> Result<(), ExpansionStop> {
+fn work(policy: Option<&dyn KeyPolicy>) -> Result<(), ExpansionFailure> {
     policy.map_or(Ok(()), |policy| policy.poll())
 }
 
@@ -408,7 +408,7 @@ pub(super) fn record_clock_shape_at(shape: &Value, outer: usize) -> Option<&Valu
 fn inner_count(
     count: &filament_exact::Integer,
     policy: Option<&dyn KeyPolicy>,
-) -> Result<u64, ExpansionStop> {
+) -> Result<u64, ExpansionFailure> {
     if let Some(policy) = policy {
         policy.poll()?;
     }
@@ -418,7 +418,7 @@ fn inner_count(
 pub(super) fn held_clock_count(
     shape: &Value,
     policy: Option<&dyn KeyPolicy>,
-) -> Result<u64, ExpansionStop> {
+) -> Result<u64, ExpansionFailure> {
     let mut total = 0_u64;
     for row in rows(shape).into_iter().flatten() {
         work(policy)?;
@@ -440,7 +440,7 @@ pub(super) fn held_clock_at(
     shape: &Value,
     slots: &[usize],
     policy: Option<&dyn KeyPolicy>,
-) -> Result<bool, ExpansionStop> {
+) -> Result<bool, ExpansionFailure> {
     work(policy)?;
     let [outer, inner] = slots else {
         return Err(stop(BROKEN));
@@ -462,8 +462,8 @@ pub(super) fn held_clock_at(
 pub(super) fn held_clock_slots(
     shape: &Value,
     policy: Option<&dyn KeyPolicy>,
-    mut receive: impl FnMut(&[usize]) -> Result<bool, ExpansionStop>,
-) -> Result<(), ExpansionStop> {
+    mut receive: impl FnMut(&[usize]) -> Result<bool, ExpansionFailure>,
+) -> Result<(), ExpansionFailure> {
     for (outer, row) in rows(shape).into_iter().flatten().enumerate() {
         work(policy)?;
         match row {

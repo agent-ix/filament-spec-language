@@ -25,8 +25,8 @@ use cranelift_codegen::ir::{types, AbiParam};
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{FuncId, Linkage, Module};
-use filament_eval::StopRecord;
 use filament_exact::Stop;
+use filament_exact::StopRecord;
 use filament_semantic_value::incomplete::UnavailableObservation;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::loss::LocatedLoss;
@@ -42,13 +42,9 @@ use crate::translate::Op;
 pub(crate) enum Halt {
     /// A kernel stop, at the node that made the call, with the execution's
     /// frame stack and step when it arose.
-    Stop(Stop, ExpressionLocation, Box<StopRecord>),
+    Stop(Stop, ExpressionLocation, Option<Box<StopRecord>>),
     /// A semantic incomplete result from a collection operation.
-    FamilyIncomplete(
-        Box<UnavailableObservation>,
-        ExpressionLocation,
-        Box<StopRecord>,
-    ),
+    FamilyIncomplete(Box<UnavailableObservation>, ExpressionLocation),
     /// A backend invariant broke.
     Fault(&'static str),
 }
@@ -169,8 +165,8 @@ impl<'a, 'e> EntryFrame<'a, 'e> {
     }
 
     /// The record of a stop arising now: the frame stack and the step.
-    pub(crate) fn stop_record(&self) -> Box<StopRecord> {
-        self.state.stop_record()
+    pub(crate) fn stop_record(&self, stop: Stop) -> Option<Box<StopRecord>> {
+        self.state.stop_record(stop)
     }
 }
 
@@ -199,13 +195,13 @@ unsafe extern "C" fn shim(frame: *mut c_void, node: i64, a: i64, b: i64) -> i64 
         return 0;
     };
     if let Err(stop) = frame.state.dispatch() {
-        let record = frame.state.stop_record();
+        let record = frame.state.stop_record(stop.clone());
         frame.halt = Some(Halt::Stop(stop, op.location.clone(), record));
         frame.failed = 1;
         return 0;
     }
     if let Some((stop, site)) = frame.state.operand_refusal(op, (a, b)) {
-        let record = frame.state.stop_record();
+        let record = frame.state.stop_record(stop.clone());
         frame.halt = Some(Halt::Stop(stop, site, record));
         frame.failed = 1;
         return 0;
@@ -213,14 +209,13 @@ unsafe extern "C" fn shim(frame: *mut c_void, node: i64, a: i64, b: i64) -> i64 
     match frame.state.run(op, a, b) {
         Ok(value) => value,
         Err(KernelHalt::Stop(stop)) => {
-            let record = frame.state.stop_record();
+            let record = frame.state.stop_record(stop.clone());
             frame.halt = Some(Halt::Stop(stop, op.location.clone(), record));
             frame.failed = 1;
             0
         }
         Err(KernelHalt::FamilyIncomplete(cause)) => {
-            let record = frame.state.stop_record();
-            frame.halt = Some(Halt::FamilyIncomplete(cause, op.location.clone(), record));
+            frame.halt = Some(Halt::FamilyIncomplete(cause, op.location.clone()));
             frame.failed = 1;
             0
         }
@@ -579,7 +574,13 @@ mod exit_tests {
             };
             assert!(frame.state.run(&op(OpKind::FrameEnter), index, 0).is_ok());
             assert_eq!(
-                frame.stop_record().frames.len(),
+                frame
+                    .stop_record(Stop::Cancelled {
+                        cause: filament_exact::CancelCause::Requested
+                    })
+                    .expect("a cancellation record")
+                    .call_stack
+                    .len(),
                 1,
                 "the open activation is on the execution's frame stack"
             );
@@ -601,8 +602,7 @@ mod exit_tests {
                 .unwrap_or_else(|_| panic!("fixture path is funded"));
             let cause = Box::new(cause);
             let original_pointer = cause.as_ref() as *const UnavailableObservation;
-            let record = frame.stop_record();
-            frame.halt = Some(Halt::FamilyIncomplete(cause, location.clone(), record));
+            frame.halt = Some(Halt::FamilyIncomplete(cause, location.clone()));
             frame.failed = 1;
             if broken_unwind {
                 // Keep the real live frame, breaking only the count it must release.
@@ -643,7 +643,7 @@ mod exit_tests {
                         .as_ref()
                         .expect("a stopped evaluation has a record");
                     assert_eq!(
-                        record.frames.len(),
+                        record.call_stack.len(),
                         1,
                         "the record keeps the frame open when the stop arose"
                     );

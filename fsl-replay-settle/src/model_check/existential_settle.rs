@@ -173,7 +173,7 @@ pub(super) fn product_stop(ctx: &EvalContext<'_>, stop: filament_exact::Stop) ->
         other => match ctx.portable_stop(other, None) {
             Ok(stop) => ProductClosureRefusal::Stopped(IncompleteCause::Stopped { stop }),
             Err(fsl_foundation::stop_record::NotAStop(stop)) => {
-                ProductClosureRefusal::NativeConstruction(fsl_eval::simulation::ExpansionStop::from_stop(stop))
+                ProductClosureRefusal::NativeConstruction(fsl_eval::simulation::ExpansionFailure::from_stop(stop))
             }
         },
     }
@@ -199,7 +199,7 @@ fn witness_paths<T>(
     let mut paths = Vec::new();
     if paths.try_reserve_exact(items.len()).is_err() {
         return Err(ProductClosureRefusal::NativeConstruction(
-            fsl_eval::simulation::ExpansionStop::allocation(
+            fsl_eval::simulation::ExpansionFailure::allocation(
                 items
                     .len()
                     .saturating_mul(std::mem::size_of::<(WitnessPath, WitnessSource)>()),
@@ -298,7 +298,7 @@ fn bind_checked(
         {
             NoClaimInstances::NotSimulated(refusal) => match refusal.allocation_requested() {
                 Some(requested) => ProductClosureRefusal::NativeConstruction(
-                    fsl_eval::simulation::ExpansionStop::allocation(requested),
+                    fsl_eval::simulation::ExpansionFailure::allocation(requested),
                 ),
                 None => ProductClosureRefusal::Input("HP-5-universe"),
             },
@@ -654,7 +654,7 @@ fn settle_closed(
         Err(ClosedStop::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
             requested,
         })) => {
-            return Err(fsl_eval::simulation::ExpansionStop::allocation(requested).into());
+            return Err(fsl_eval::simulation::ExpansionFailure::allocation(requested).into());
         }
         Err(ClosedStop::Encoding(_)) => row_failed(),
         // A witness or trap past a contract conjunction with no value is no
@@ -717,7 +717,7 @@ fn settle_closed(
                                 ..
                             } => {
                                 return Err(ProductClosureRefusal::NativeConstruction(
-                                    fsl_eval::simulation::ExpansionStop::allocation(requested),
+                                    fsl_eval::simulation::ExpansionFailure::allocation(requested),
                                 ));
                             }
                             _ => {

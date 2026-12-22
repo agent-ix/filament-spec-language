@@ -36,7 +36,7 @@ use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::declaration::CompositeShape;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSystem, RowReading, StateObservation};
-use fsl_eval::simulation::ExpansionStop;
+use fsl_eval::simulation::ExpansionFailure;
 use fsl_eval::value::stop::into_stop;
 use fsl_semantics::model::observation::AdmissionFailure;
 use fsl_semantics::model::state::{ModelState, StateField, StateObject};
@@ -101,7 +101,7 @@ pub enum MapError {
     /// The FR-140 failure.
     Failed(Box<MappingFailure>),
     /// The route stopped.
-    Stopped(ExpansionStop),
+    Stopped(ExpansionFailure),
 }
 
 impl From<MappingFailure> for MapError {
@@ -110,9 +110,9 @@ impl From<MappingFailure> for MapError {
     }
 }
 
-impl From<ExpansionStop> for MapError {
+impl From<ExpansionFailure> for MapError {
     #[implements("FR-140-AC-14")]
-    fn from(stop: ExpansionStop) -> Self {
+    fn from(stop: ExpansionFailure) -> Self {
         if stop.is_internal_failure() {
             MappingFailure::Fault(stop.cause).into()
         } else {
@@ -123,13 +123,13 @@ impl From<ExpansionStop> for MapError {
 
 impl From<Stop> for MapError {
     fn from(stop: Stop) -> Self {
-        Self::Stopped(ExpansionStop::from_stop(stop))
+        Self::Stopped(ExpansionFailure::from_stop(stop))
     }
 }
 
 impl MapError {
     /// `result` with its failure inside and its stop outside.
-    pub fn split<T>(result: Result<T, Self>) -> Result<Result<T, MappingFailure>, ExpansionStop> {
+    pub fn split<T>(result: Result<T, Self>) -> Result<Result<T, MappingFailure>, ExpansionFailure> {
         match result {
             Ok(value) => Ok(Ok(value)),
             Err(Self::Failed(failure)) => Ok(Err(*failure)),
@@ -154,7 +154,7 @@ pub enum LiftError {
     /// The lifting outcome.
     Lifting(Lifting),
     /// The route stopped.
-    Stopped(ExpansionStop),
+    Stopped(ExpansionFailure),
 }
 
 impl From<Lifting> for LiftError {
@@ -165,12 +165,12 @@ impl From<Lifting> for LiftError {
 
 impl From<Stop> for LiftError {
     fn from(stop: Stop) -> Self {
-        Self::Stopped(ExpansionStop::from_stop(stop))
+        Self::Stopped(ExpansionFailure::from_stop(stop))
     }
 }
 
-impl From<ExpansionStop> for LiftError {
-    fn from(stop: ExpansionStop) -> Self {
+impl From<ExpansionFailure> for LiftError {
+    fn from(stop: ExpansionFailure) -> Self {
         Self::Stopped(stop)
     }
 }
@@ -180,10 +180,10 @@ impl From<ExpansionStop> for LiftError {
 /// # Errors
 ///
 /// The allocation failure, as the original physical stop.
-pub(super) fn reserve<T>(items: &mut Vec<T>, additional: usize) -> Result<(), ExpansionStop> {
+pub(super) fn reserve<T>(items: &mut Vec<T>, additional: usize) -> Result<(), ExpansionFailure> {
     items
         .try_reserve(additional)
-        .map_err(|_| ExpansionStop::allocation(additional.saturating_mul(std::mem::size_of::<T>())))
+        .map_err(|_| ExpansionFailure::allocation(additional.saturating_mul(std::mem::size_of::<T>())))
 }
 
 /// FR-140: `map(state)`, the abstract state that the concrete `state` of
@@ -215,7 +215,7 @@ pub fn map_state(
     state: &ModelState,
     history: &HistoryValues,
     ctx: &mut EvalContext<'_>,
-) -> Result<Result<MappedState, MappingFailure>, ExpansionStop> {
+) -> Result<Result<MappedState, MappingFailure>, ExpansionFailure> {
     if let Err(failure) = check_systems(refinement, concrete_system, abstract_system) {
         return Ok(Err(failure));
     }
@@ -1103,7 +1103,7 @@ pub(super) fn lift_value(
     declared: Option<&ValueType>,
     value: Value,
     ctx: &EvalContext<'_>,
-) -> Result<Result<Value, Lifting>, ExpansionStop> {
+) -> Result<Result<Value, Lifting>, ExpansionFailure> {
     let mut reference = |found: &ObjectReference, target: Option<&EffectiveId>| {
         lift_reference(
             refinement,

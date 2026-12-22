@@ -19,7 +19,7 @@ use crate::simulation::model::{
     DiagnosticFootprintError, DiagnosticValueBuild, ExpansionLimits, OperationRef,
 };
 use crate::simulation::sampled::world::{self, World};
-use crate::simulation::{ExpansionStop, Footprint, Location};
+use crate::simulation::{ExpansionFailure, Footprint, Location};
 
 const SESSION: SessionLimits = SessionLimits {
     live_occurrences: 4096,
@@ -119,7 +119,7 @@ fn exercise(
                 if first.borrow().is_none() {
                     *first.borrow_mut() = Some(original);
                 }
-                Err(ExpansionStop {
+                Err(ExpansionFailure {
                     cause: crate::simulation::model::EXHAUSTED,
                     limit: None,
                     allocation_requested: None,
@@ -230,7 +230,7 @@ fn selection_run(
             if first.borrow().is_none() {
                 *first.borrow_mut() = Some(original);
             }
-            Err(ExpansionStop {
+            Err(ExpansionFailure {
                 cause: crate::simulation::model::EXHAUSTED,
                 limit: None,
                 allocation_requested: None,

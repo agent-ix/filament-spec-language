@@ -287,7 +287,7 @@ pub enum HyperSettleRefusal {
     Settlement(Box<ModelCheckSettlementError>),
     /// The original native initial domain failed physically.
     #[error("{0:?}")]
-    NativeConstruction(fsl_eval::simulation::ExpansionStop),
+    NativeConstruction(fsl_eval::simulation::ExpansionFailure),
     /// A holding result needs the original request for core certificate checking.
     #[error("a hyper proof needs its original product-closure request")]
     CertificateRequestMissing,
@@ -379,8 +379,8 @@ impl HyperSettleRefusal {
     }
 }
 
-impl From<fsl_eval::simulation::ExpansionStop> for HyperSettleRefusal {
-    fn from(stop: fsl_eval::simulation::ExpansionStop) -> Self {
+impl From<fsl_eval::simulation::ExpansionFailure> for HyperSettleRefusal {
+    fn from(stop: fsl_eval::simulation::ExpansionFailure) -> Self {
         Self::NativeConstruction(stop)
     }
 }

@@ -84,20 +84,10 @@ fn assert_check(actual: &TemporalCertificateCheck, expected: &TemporalCertificat
             assert_eq!(actual.automaton_state, expected.automaton_state);
         }
         (
-            TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
-                limit: actual_limit,
-                value: actual_value,
-                required: actual_required,
-            }),
-            TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
-                limit: expected_limit,
-                value: expected_value,
-                required: expected_required,
-            }),
+            TemporalCertificateCheck::Stopped(IncompleteCause::Stopped { stop: actual }),
+            TemporalCertificateCheck::Stopped(IncompleteCause::Stopped { stop: expected }),
         ) => {
-            assert_eq!(actual_limit, expected_limit);
-            assert_eq!(actual_value, expected_value);
-            assert_eq!(actual_required, expected_required);
+            assert_eq!(actual, expected);
         }
         (
             TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled { source: actual }),
@@ -841,10 +831,8 @@ fn unit_check(
 }
 
 fn limit(limit: ModelCheckLimit, value: u64) -> TemporalCertificateCheck {
-    TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
-        limit,
-        value,
-        required: None,
+    TemporalCertificateCheck::Stopped(IncompleteCause::Stopped {
+        stop: Box::new(limit.stop_record(value, None)),
     })
 }
 

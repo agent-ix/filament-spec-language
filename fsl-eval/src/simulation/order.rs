@@ -4,7 +4,7 @@
 //! so this module is the one place that computes them.
 
 use crate::context::EvalContext;
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::ExpansionFailure;
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::{StateKey, StateKeyError};
 use filament_semantic_value::catalog::CatalogCode;
@@ -78,8 +78,8 @@ pub(crate) enum Expanded<T, S, F> {
         /// The state's findings, in the system's own order.
         findings: Vec<F>,
     },
-    /// The system returned an [`ExpansionStop`].
-    Stopped(ExpansionStop),
+    /// The system returned an [`ExpansionFailure`].
+    Stopped(ExpansionFailure),
 }
 
 /// [`expand`]'s result: the expansion, or the first encoding refusal reached.
@@ -145,7 +145,7 @@ pub(crate) fn expand<S: TransitionSystem>(
                 {
                     continue;
                 }
-                return Ok(Expanded::Stopped(ExpansionStop {
+                return Ok(Expanded::Stopped(ExpansionFailure {
                     allocation_requested: None,
                     cause: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
                     limit: None,

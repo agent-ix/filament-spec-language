@@ -41,7 +41,7 @@ use graph_reads::{function_name, state_clause_of};
 use crate::context::EvalContext;
 use crate::simulation::order::Expanded;
 use crate::simulation::{
-    expansion::{ExpansionLimit, ExpansionStop},
+    expansion::{ExpansionLimit, ExpansionFailure},
     trace::{SimulationTraceStep, StopReason, Trace},
     ExplorationLimits,
 };
@@ -1244,7 +1244,7 @@ pub enum ModelBasedTestError {
     },
     /// The model could not evaluate the target invariant at a sampled state.
     #[error("native model expansion stopped while evaluating the target invariant")]
-    Expansion(ExpansionStop),
+    Expansion(ExpansionFailure),
     /// Coverage input did not match the declared model operations.
     #[error("operation coverage input was inconsistent")]
     Coverage,
@@ -1333,8 +1333,8 @@ pub enum ModelBasedTestError {
     NotSimulated(#[from] crate::simulation::NotSimulated),
 }
 
-impl From<ExpansionStop> for ModelBasedTestError {
-    fn from(stop: ExpansionStop) -> Self {
+impl From<ExpansionFailure> for ModelBasedTestError {
+    fn from(stop: ExpansionFailure) -> Self {
         Self::Expansion(stop)
     }
 }
@@ -1674,7 +1674,7 @@ impl ReachedBound {
     /// cancellation or a stop that is not a bound.
     fn of_stop(ctx: &EvalContext<'_>, stop: &filament_exact::Stop) -> Option<Self> {
         let record = ctx.portable_stop(stop.clone(), None).ok()?;
-        Self::at(&record, ExpansionStop::from_stop(stop.clone()).limit?)
+        Self::at(&record, ExpansionFailure::from_stop(stop.clone()).limit?)
     }
 
     /// The value or storage bound a portable stop `record` names. `None` for an
@@ -1707,7 +1707,7 @@ impl ReachedBound {
     fn of_expansion(
         ctx: &EvalContext<'_>,
         system: &ModelSystem<'_>,
-        stop: &ExpansionStop,
+        stop: &ExpansionFailure,
     ) -> Option<Self> {
         match stop.limit.as_ref()? {
             ExpansionLimit::MaxCandidates => Some(Self::candidates(system)),
@@ -5578,11 +5578,11 @@ impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_, '_> {
 #[derive(Default)]
 struct RunStops {
     /// The first reached bound, which a run with no counterexample reports.
-    reached: RefCell<Option<ExpansionStop>>,
+    reached: RefCell<Option<ExpansionFailure>>,
 }
 
 impl RunStops {
-    fn note(&self, stop: ExpansionStop) {
+    fn note(&self, stop: ExpansionFailure) {
         let mut reached = self.reached.borrow_mut();
         if reached.is_none() {
             *reached = Some(stop);
@@ -5593,7 +5593,7 @@ impl RunStops {
     /// bound, which is noted so that the run goes on with its other states.
     fn within<T>(
         &self,
-        expansion: Result<T, ExpansionStop>,
+        expansion: Result<T, ExpansionFailure>,
     ) -> Result<Option<T>, ModelBasedTestError> {
         match expansion {
             Ok(value) => Ok(Some(value)),
@@ -5607,7 +5607,7 @@ impl RunStops {
 
     /// The value of `expansion`, noting the candidate bound when it stopped
     /// there: partition search passes over every stopped state.
-    fn noted<T>(&self, expansion: Result<T, ExpansionStop>) -> Result<Option<T>, ExpansionStop> {
+    fn noted<T>(&self, expansion: Result<T, ExpansionFailure>) -> Result<Option<T>, ExpansionFailure> {
         match expansion {
             Ok(value) => Ok(Some(value)),
             Err(stop) if matches!(stop.limit, Some(ExpansionLimit::MaxCandidates)) => {
@@ -5700,7 +5700,7 @@ fn sampled_truncation(
 /// reached the candidate bound.
 type OperationReachability = (
     Vec<(String, ModelOperationCoverageReason)>,
-    Option<ExpansionStop>,
+    Option<ExpansionFailure>,
 );
 
 #[implements("FR-752-AC-22")]

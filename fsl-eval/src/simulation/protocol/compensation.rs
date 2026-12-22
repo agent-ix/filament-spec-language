@@ -36,7 +36,7 @@ use super::{
     undetermined, Bound, Compensating, Instance, ProtocolRefusal, ProtocolState, ProtocolSystem,
     ProtocolThreadDisposition, Registered, Registration, Status, Thread,
 };
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::ExpansionFailure;
 use crate::simulation::model::encode::{reference_enc, value_enc};
 use crate::simulation::model::{
     verdict, ClauseEvaluationVerdict, FirstApplication, ModelFinding, ModelSimState, OperationRef,
@@ -173,7 +173,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         frame: Vec<Option<Value>>,
         next: &ProtocolState<M>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Decided, ExpansionStop> {
+    ) -> Result<Decided, ExpansionFailure> {
         self.decide_expression(&template.name, body, frame, &next.model, ctx)
     }
 
@@ -188,7 +188,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         frame: Vec<Option<Value>>,
         model: &ModelSimState,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Decided, ExpansionStop> {
+    ) -> Result<Decided, ExpansionFailure> {
         self.decide_expression(owner, &Expression::Source(body), frame, model, ctx)
     }
 
@@ -200,7 +200,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         frame: Vec<Option<Value>>,
         model: &ModelSimState,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Decided, ExpansionStop> {
+    ) -> Result<Decided, ExpansionFailure> {
         let evaluation = self.evaluate_expression(body, frame, model, ctx)?;
         let outcome = match evaluation.outcome {
             FamilyOutcome::Evaluated(Outcome::Completed(value)) => return Ok(Decided::Value(value)),
@@ -228,7 +228,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         next: &ProtocolState<M>,
         findings: &mut Vec<ModelFinding>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Option<bool>, ExpansionStop> {
+    ) -> Result<Option<bool>, ExpansionFailure> {
         match self.decide_template(template, body, frame, next, ctx)? {
             Decided::Value(Value::Boolean(value)) => Ok(Some(value)),
             Decided::Value(_) => Err(super::broken()),
@@ -257,7 +257,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         node: ProtocolNodeId,
         findings: &mut Vec<ModelFinding>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<bool, ExpansionStop> {
+    ) -> Result<bool, ExpansionFailure> {
         if self.program.templates.is_empty() {
             return Ok(true);
         }
@@ -303,7 +303,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         forward: &StorageBox<Value>,
         findings: &mut Vec<ModelFinding>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<bool, ExpansionStop> {
+    ) -> Result<bool, ExpansionFailure> {
         let template = self.program.template(index)?;
         // `[forward, over, activation binder, protocol captures, ...]`.
         let leading: Vec<Option<Value>> = {
@@ -369,7 +369,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         trigger: &Value,
         findings: &mut Vec<ModelFinding>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<bool, ExpansionStop> {
+    ) -> Result<bool, ExpansionFailure> {
         let waiting: Vec<(Registered, Registration)> = Self::instance(next, ordinal)?
             .lifecycle
             .registrations
@@ -490,7 +490,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         rest: Rest,
         gathered: &mut Gathered<M>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<(), ExpansionStop> {
+    ) -> Result<(), ExpansionFailure> {
         let (index, retry) = match rest {
             Rest::Compensate(index) => (index, false),
             Rest::Retry(index) => (index, true),
@@ -658,7 +658,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         retry: bool,
         gathered: &mut Gathered<M>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<Bound>, ExpansionStop> {
+    ) -> Result<Vec<Bound>, ExpansionFailure> {
         let AttemptOf {
             instance,
             compensating,
@@ -717,7 +717,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         (template, registration): (&Template<'_>, &Registration),
         gathered: &mut Gathered<M>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<(), ExpansionStop> {
+    ) -> Result<(), ExpansionFailure> {
         let records = if template.reads_recovery {
             self.model
                 .values_of(&template.recovery_type, &state.model, &mut gathered.budget, ctx)?
@@ -789,7 +789,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         path: &ThreadPath,
         index: usize,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<WaitCause, ExpansionStop> {
+    ) -> Result<WaitCause, ExpansionFailure> {
         let template = self.program.template(index)?;
         if let Some(cause) = self.no_role_instance(instance, template.role) {
             return Ok(cause);

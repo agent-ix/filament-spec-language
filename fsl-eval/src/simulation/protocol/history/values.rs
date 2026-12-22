@@ -30,7 +30,7 @@ mod reference_construction_tests;
 #[derive(Debug)]
 pub(super) enum ValueConstructionStop {
     Projection(ProjectionStop),
-    Expansion(crate::simulation::expansion::ExpansionStop),
+    Expansion(crate::simulation::expansion::ExpansionFailure),
 }
 
 /// Required actual prepared-context roots, borrowed for liveness only. There

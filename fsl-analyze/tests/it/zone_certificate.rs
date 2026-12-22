@@ -191,10 +191,8 @@ fn an_unclosed_zone_does_not_change_the_obligation_or_limit_outcome() {
         assert_verdict(
             &((check(&world, &forged, limits))
                 .expect("the original certificate check returns a verdict")),
-            &(ZoneCertificateVerdict::Stopped(IncompleteCause::LimitReached {
-                limit,
-                value: 1,
-                required: None,
+            &(ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped {
+                stop: Box::new(limit.stop_record(1, None)),
             })),
         );
     }
@@ -553,10 +551,8 @@ fn identity_and_budgets_are_checked_first() {
         assert_verdict(
             &((check(&world, &certificate, limits))
                 .expect("the original certificate check returns a verdict")),
-            &(ZoneCertificateVerdict::Stopped(IncompleteCause::LimitReached {
-                limit,
-                value: 1,
-                required: None,
+            &(ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped {
+                stop: Box::new(limit.stop_record(1, None)),
             })),
         );
     }
@@ -1261,10 +1257,8 @@ fn a_cycle_that_leaves_a_clock_unreset_is_accepted() {
                 },
             ))
             .expect("the original certificate check returns a verdict")),
-            &(ZoneCertificateVerdict::Stopped(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::CertificateMaxEdges,
-                value: listed,
-                required: None,
+            &(ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped {
+                stop: Box::new(ModelCheckLimit::CertificateMaxEdges.stop_record(listed, None)),
             })),
         );
     }

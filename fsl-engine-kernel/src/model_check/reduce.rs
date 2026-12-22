@@ -20,7 +20,7 @@ use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::{
-    ExpansionStop, InitialStateRefusal, InitialStream, OfferedReductions, Permutation,
+    ExpansionFailure, InitialStateRefusal, InitialStream, OfferedReductions, Permutation,
     StateKeyError, SubjectSystem, SymmetryClass, SymmetryGroup, TransitionSystem,
 };
 use fsl_foundation::diagnostic::EncodingRefusal;
@@ -351,7 +351,7 @@ pub fn closure_under_limit(
 fn key_refusal(error: StateKeyError) -> ClosureRefusal {
     match error {
         StateKeyError::Encoding(refusal) => ClosureRefusal::Encoding(refusal),
-        StateKeyError::Stopped(stop) => ClosureRefusal::Stopped(ExpansionStop::from_stop(stop)),
+        StateKeyError::Stopped(stop) => ClosureRefusal::Stopped(ExpansionFailure::from_stop(stop)),
     }
 }
 
@@ -425,7 +425,7 @@ pub enum ClosureRefusal {
     OverBudget,
     /// Canonicalising an orbit representative stopped.
     #[error("initial canonicalisation stopped: {0:?}")]
-    Stopped(ExpansionStop),
+    Stopped(ExpansionFailure),
     /// A state key has no canonical encoding.
     #[error(transparent)]
     Encoding(EncodingRefusal),

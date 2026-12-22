@@ -25,7 +25,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::protocol::StepKind;
 use fsl_eval::context::EvalContext;
-use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, StateKeyError};
+use fsl_eval::simulation::{ExpansionLimit, ExpansionFailure, StateKeyError};
 use fsl_semantics::model::observation::AdmissionFailure;
 use fsl_replay_base::refinement::read::vocabulary::{
     MappingExpression, MappingTarget as StepTarget, RefinementRead, StepMapping,
@@ -226,7 +226,7 @@ pub fn check_initial(
 ) -> StepVerdict {
     let history = match initial_history(refinement, concrete_system, concrete_initial, ctx) {
         Ok(history) => history,
-        Err(stop) => return stop_verdict(concrete_system, ExpansionStop::from_stop(stop)),
+        Err(stop) => return stop_verdict(concrete_system, ExpansionFailure::from_stop(stop)),
     };
     let mapped = match map_state(
         refinement,
@@ -416,13 +416,13 @@ impl Soft {
     }
 }
 
-/// A verdict for an `ExpansionStop` of `system`. A kernel stop or a refused
+/// A verdict for an `ExpansionFailure` of `system`. A kernel stop or a refused
 /// allocation is carried whole in [`StepVerdict::NativeConstruction`], the
 /// one variant that holds the stop itself, and is never a verdict; the
 /// candidate bound (a result domain too large to order counts against it)
 /// is a [`StepVerdict::Stopped`] naming the bound and its value; a broken
 /// invariant is a fault.
-pub fn stop_verdict(system: &ModelSystem<'_>, stop: ExpansionStop) -> StepVerdict {
+pub fn stop_verdict(system: &ModelSystem<'_>, stop: ExpansionFailure) -> StepVerdict {
     if stop.allocation_requested.is_some() || stop.kernel_stop().is_some() {
         return StepVerdict::NativeConstruction(stop);
     }
@@ -447,14 +447,14 @@ pub fn stop_verdict(system: &ModelSystem<'_>, stop: ExpansionStop) -> StepVerdic
 /// A verdict for a kernel `stop` of `system`, carried as [`stop_verdict`]
 /// carries it.
 fn kernel_verdict(system: &ModelSystem<'_>, stop: Stop) -> StepVerdict {
-    stop_verdict(system, ExpansionStop::from_stop(stop))
+    stop_verdict(system, ExpansionFailure::from_stop(stop))
 }
 
-/// A verdict for an `ExpansionStop` of an evaluation whose own failure is the
+/// A verdict for an `ExpansionFailure` of an evaluation whose own failure is the
 /// broken invariant `invariant`: a carried stop stays the stop.
 fn evaluation_verdict(
     system: &ModelSystem<'_>,
-    stop: ExpansionStop,
+    stop: ExpansionFailure,
     invariant: &'static str,
 ) -> StepVerdict {
     if stop.allocation_requested.is_some() || stop.kernel_stop().is_some() {
@@ -492,7 +492,7 @@ fn key_bytes(
 
 /// The receiver and arguments of `resolved` as row bindings, each argument
 /// copied under the route's bounds.
-fn step_bindings(resolved: &ResolvedStep, ctx: &EvalContext<'_>) -> Result<Vec<Value>, ExpansionStop> {
+fn step_bindings(resolved: &ResolvedStep, ctx: &EvalContext<'_>) -> Result<Vec<Value>, ExpansionFailure> {
     let mut bindings = Vec::new();
     reserve(&mut bindings, resolved.arguments.len().saturating_add(1))?;
     bindings.push(Value::Reference(resolved.receiver.clone()));

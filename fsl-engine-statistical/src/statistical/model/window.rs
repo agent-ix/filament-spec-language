@@ -21,7 +21,7 @@ use fsl_eval::simulation::model::{
     TimedState, TimedSystem, WindowStart,
 };
 use fsl_eval::simulation::{
-    replay_timed_record, ChoicePoint, ExpansionStop, SampleEnd, SampledDisagreement,
+    replay_timed_record, ChoicePoint, ExpansionFailure, SampleEnd, SampledDisagreement,
     SampledReplayRefusal, SampledStep, TimedRecord, TimedReplay,
 };
 use fsl_eval::temporal::{
@@ -129,7 +129,7 @@ struct ClaimStart<'r, 's, 'a> {
     predicate: Option<&'r CheckedPredicate>,
     over: Option<&'r ObjectReference>,
     ctx: EvalContext<'r>,
-    stopped: Option<ExpansionStop>,
+    stopped: Option<ExpansionFailure>,
 }
 
 impl ClaimStart<'_, '_, '_> {
@@ -159,7 +159,7 @@ impl ClaimStart<'_, '_, '_> {
         match value {
             Ok(value) => Some(value),
             Err(stop) => {
-                self.stopped.get_or_insert(ExpansionStop::from_stop(stop));
+                self.stopped.get_or_insert(ExpansionFailure::from_stop(stop));
                 None
             }
         }
@@ -1643,13 +1643,13 @@ mod idle_tail_tests {
                 assert_eq!(actual, expected);
             }
             (Err(SampleHalt::Expansion(actual)), Err(SampleHalt::Expansion(expected))) => {
-                let fsl_eval::simulation::ExpansionStop {
+                let fsl_eval::simulation::ExpansionFailure {
                     cause: actual_cause,
                     limit: actual_limit,
                     allocation_requested: actual_allocation,
                     kernel: _,
                 } = actual;
-                let fsl_eval::simulation::ExpansionStop {
+                let fsl_eval::simulation::ExpansionFailure {
                     cause: expected_cause,
                     limit: expected_limit,
                     allocation_requested: expected_allocation,

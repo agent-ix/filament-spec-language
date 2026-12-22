@@ -36,7 +36,7 @@ use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     CallerLimits, CounterexampleKind, IncompleteCause, ModelCheckItem, ModelCheckLimit,
-    ModelCheckLimits, ModelCheckOutcome, ProofCertificate, ReachedLimit, TemporalCounterexample,
+    ModelCheckLimits, ModelCheckOutcome, ProofCertificate, TemporalCounterexample,
     UndecidedCause, UndefinedLocus, DEFAULT_MAX_AUTOMATON_STATES,
 };
 use fsl_route::reductions::Reductions;
@@ -459,7 +459,7 @@ fn workers_preserve_counter_lassos_certificates_and_state_limit() {
         .expect("the bounded worker request is admitted");
         let ModelCheckOutcome::Stopped {
             cause,
-            limit,
+            stop,
             stats,
         } = outcome
         else {
@@ -467,12 +467,10 @@ fn workers_preserve_counter_lassos_certificates_and_state_limit() {
         };
         assert!(matches!(cause, IncompleteCause::ResourceExhausted));
         assert_eq!(
-            limit,
-            Some(ReachedLimit {
-                limit: ModelCheckLimit::MaxStates,
-                value: 5,
-            })
+            stop.setting,
+            Some(ModelCheckLimit::MaxStates.setting())
         );
+        assert_eq!(stop.bound, Some(5));
         if let Some((expected_stats, expected_cause, expected_limit)) = &stopped {
             assert_eq!(&stats, expected_stats, "workers={workers}");
             assert!(
@@ -1335,45 +1333,39 @@ fn limits_and_cancellation_stop_the_run_naming_what_stopped_it() {
         CounterexampleKind::Deadlock
     );
     let stopped = |outcome: ModelCheckOutcome| match outcome {
-        ModelCheckOutcome::Stopped { cause, limit, .. } => (cause, limit),
+        ModelCheckOutcome::Stopped { cause, stop, .. } => (cause, stop),
         other => panic!("expected a stopped run, got {other:?}"),
     };
     let mut states = defaults;
     states.limits.max_states = 2;
-    let (cause, limit) = stopped(with(None, states, UNLIMITED));
+    let (cause, stop) = stopped(with(None, states, UNLIMITED));
     assert!(matches!(cause, IncompleteCause::ResourceExhausted));
     assert_eq!(
-        limit,
-        Some(ReachedLimit {
-            limit: ModelCheckLimit::MaxStates,
-            value: 2
-        })
+        stop.setting,
+        Some(ModelCheckLimit::MaxStates.setting())
     );
+    assert_eq!(stop.bound, Some(2));
     let raised_states = CallerLimits::from_operands(["model_check.max_states=3"])
         .expect("the settings operation accepts the model-check limit")
         .engines
         .model_check;
     assert_eq!(raised_states.limits.max_states, 3);
-    let (cause, limit) = stopped(with(None, raised_states, UNLIMITED));
+    let (cause, stop) = stopped(with(None, raised_states, UNLIMITED));
     assert!(matches!(cause, IncompleteCause::ResourceExhausted));
     assert_eq!(
-        limit,
-        Some(ReachedLimit {
-            limit: ModelCheckLimit::MaxStates,
-            value: 3
-        })
+        stop.setting,
+        Some(ModelCheckLimit::MaxStates.setting())
     );
+    assert_eq!(stop.bound, Some(3));
     let mut transitions = defaults;
     transitions.limits.max_transitions = 1;
-    let (cause, limit) = stopped(with(None, transitions, UNLIMITED));
+    let (cause, stop) = stopped(with(None, transitions, UNLIMITED));
     assert!(matches!(cause, IncompleteCause::ResourceExhausted));
     assert_eq!(
-        limit,
-        Some(ReachedLimit {
-            limit: ModelCheckLimit::MaxTransitions,
-            value: 1
-        })
+        stop.setting,
+        Some(ModelCheckLimit::MaxTransitions.setting())
     );
+    assert_eq!(stop.bound, Some(1));
     let mut candidate_subject = subject(
         &world.package,
         &world.documents,
@@ -1582,13 +1574,11 @@ fn the_limits_publish_their_defaults() {
         matches!(
             outcome,
             ModelCheckOutcome::Stopped {
-                limit: Some(ReachedLimit {
-                    limit: ModelCheckLimit::MaxAutomatonStates,
-                    value: 1
-                }),
+                stop,
                 ..
             }
-        ),
+        ) if stop.setting == Some(ModelCheckLimit::MaxAutomatonStates.setting())
+            && stop.bound == Some(1),
         "{outcome:?}"
     );
 }

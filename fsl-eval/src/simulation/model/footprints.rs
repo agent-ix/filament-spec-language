@@ -38,7 +38,7 @@ use crate::model_subject::ModelInstance;
 use super::encode::{parse_optional_reference, parse_reference};
 use super::walk::stop;
 use super::{Application, BodyReads, ModelSimState, ModelSystem, ReferenceBinding, BROKEN};
-use crate::simulation::expansion::{Expansion, ExpansionStop};
+use crate::simulation::expansion::{Expansion, ExpansionFailure};
 use crate::simulation::footprint::{Footprint, Location};
 
 mod diagnostic;
@@ -83,7 +83,7 @@ impl From<Stop> for FootprintError {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum DiagnosticFootprintError {
     Footprint(FootprintError),
-    Expansion(ExpansionStop),
+    Expansion(ExpansionFailure),
     Fault(filament_semantic_value::catalog::InternalFault),
 }
 
@@ -110,7 +110,7 @@ impl FootprintViolation {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum WithinStop {
     /// The expansion stopped as `successors` stops it.
-    Expansion(ExpansionStop),
+    Expansion(ExpansionFailure),
     /// A transition has no footprint to enforce.
     Footprint(FootprintError),
     /// A step read outside its footprint.
@@ -157,7 +157,7 @@ impl Enforcement<'_> {
         arguments: &[(String, Value)],
         transition: &ModelTransition,
         ctx: &EvalContext<'_>,
-    ) -> Result<Footprint, ExpansionStop> {
+    ) -> Result<Footprint, ExpansionFailure> {
         let bound: Vec<(String, Option<ObjectReference>)> = arguments
             .iter()
             .map(|(name, value)| (name.clone(), referenced(value).cloned()))
@@ -179,7 +179,7 @@ impl Enforcement<'_> {
                 Err(stop(BROKEN))
             }
             Err(FootprintDerivationError::Stopped(original)) => {
-                Err(ExpansionStop::from_stop(original))
+                Err(ExpansionFailure::from_stop(original))
             }
         }
     }
@@ -238,7 +238,7 @@ impl<'c, 'e> ReadCheck<'c, 'e> {
     /// `runtime_invariant`/`established-invariant-broken` for the first read
     /// outside the footprint; the violation is kept for
     /// [`ModelSystem::successors_within`].
-    pub(super) fn verify(&self) -> Result<(), ExpansionStop> {
+    pub(super) fn verify(&self) -> Result<(), ExpansionFailure> {
         for read in self.log.reads() {
             let (observation, location) = self.location_of(read)?;
             let admitted = match observation {
@@ -261,7 +261,7 @@ impl<'c, 'e> ReadCheck<'c, 'e> {
         Ok(())
     }
 
-    fn location_of(&self, read: ObservedRead) -> Result<(Observation, Location), ExpansionStop> {
+    fn location_of(&self, read: ObservedRead) -> Result<(Observation, Location), ExpansionFailure> {
         match read {
             ObservedRead::Field {
                 observation,
@@ -1384,19 +1384,19 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     ///
-    /// An [`ExpansionStop`] as `successors` returns it, or
+    /// An [`ExpansionFailure`] as `successors` returns it, or
     /// `runtime_invariant`/`established-invariant-broken` when a step reads
     /// outside its footprint or a transition has none.
     pub fn successors_enforced(
         &self,
         state: &ModelSimState,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Expansion<ModelTransition, ModelSimState, super::ModelFinding>, ExpansionStop> {
+    ) -> Result<Expansion<ModelTransition, ModelSimState, super::ModelFinding>, ExpansionFailure> {
         self.successors_within(state, &|_| BTreeSet::new(), ctx)
             .map_err(|stopped| match stopped {
                 WithinStop::Expansion(stop) => stop,
                 WithinStop::Footprint(FootprintError::Stopped(original)) => {
-                    ExpansionStop::from_stop(original)
+                    ExpansionFailure::from_stop(original)
                 }
                 WithinStop::Footprint(_) | WithinStop::Violation(_) => stop(BROKEN),
             })

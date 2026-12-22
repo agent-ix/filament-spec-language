@@ -5,7 +5,7 @@ use filament_exact::{CancelCause, ObjectReference, Rational, Value as SemanticVa
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{ClauseOutcome, ModelSimState, RegionCause, ScheduledIdentity};
-use fsl_eval::simulation::ExpansionStop;
+use fsl_eval::simulation::ExpansionFailure;
 use fsl_package_base::ObligationIdentity;
 use ix_trace_rs::implements;
 use std::sync::Arc;
@@ -68,7 +68,7 @@ pub enum ExactProbBuildIssue {
     /// A product successor's contract was undecided.
     UndecidedSuccessor,
     /// State expansion failed or reached a subject-owned limit.
-    Expansion(ExpansionStop),
+    Expansion(ExpansionFailure),
     /// A claim predicate was refused or incomplete.
     Predicate(ClauseOutcome),
     /// A claim predicate's original shared outcome, retained without copying it.
@@ -179,8 +179,8 @@ pub enum ProbabilityWitnessError {
     Kernel(Box<filament_exact::Stop>),
 }
 
-impl From<fsl_eval::simulation::ExpansionStop> for ProbabilityWitnessError {
-    fn from(stop: fsl_eval::simulation::ExpansionStop) -> Self {
+impl From<fsl_eval::simulation::ExpansionFailure> for ProbabilityWitnessError {
+    fn from(stop: fsl_eval::simulation::ExpansionFailure) -> Self {
         Self::Build(Box::new(ExactProbBuildIssue::Expansion(stop)))
     }
 }

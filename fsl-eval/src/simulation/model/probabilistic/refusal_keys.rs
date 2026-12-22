@@ -10,7 +10,7 @@ use ix_trace_rs::implements;
 
 use super::super::key_budget::{self, KeyPolicy};
 use super::super::{FieldChange, ModelSimState, ModelSystem, BROKEN};
-use super::{stop, Draw, ExpansionStop, ScheduledIdentity, StateKey};
+use super::{stop, Draw, ExpansionFailure, ScheduledIdentity, StateKey};
 
 impl ModelSystem<'_> {
     /// A native scalar record shares its entire state encoding outside its
@@ -25,7 +25,7 @@ impl ModelSystem<'_> {
         identity: &ScheduledIdentity,
         draw: &Draw,
         policy: &dyn KeyPolicy,
-    ) -> Result<Option<Vec<StateKey>>, ExpansionStop> {
+    ) -> Result<Option<Vec<StateKey>>, ExpansionFailure> {
         if !self.clock_counts.is_empty()
             || !self.clock_bits.is_empty()
             || !self.clock_size_places.is_empty()
@@ -101,8 +101,8 @@ impl ModelSystem<'_> {
 pub(super) fn keep_first_two<T>(
     [first, second]: &mut [Option<T>; 2],
     next: T,
-    compare: impl Fn(&T, &T) -> Result<Ordering, ExpansionStop>,
-) -> Result<(), ExpansionStop> {
+    compare: impl Fn(&T, &T) -> Result<Ordering, ExpansionFailure>,
+) -> Result<(), ExpansionFailure> {
     if let Some(second) = second.as_ref() {
         match compare(&next, second)? {
             Ordering::Greater => return Ok(()),
@@ -130,8 +130,8 @@ pub(super) fn keep_first_two<T>(
 pub(super) fn keep_first_two_in_order<T>(
     [first, second]: &mut [Option<T>; 2],
     next: T,
-    mut compare: impl FnMut(&T, &T) -> Result<Ordering, ExpansionStop>,
-) -> Result<(), ExpansionStop> {
+    mut compare: impl FnMut(&T, &T) -> Result<Ordering, ExpansionFailure>,
+) -> Result<(), ExpansionFailure> {
     let Some(previous_first) = first.as_ref() else {
         *first = Some(next);
         return Ok(());
@@ -169,7 +169,7 @@ fn compare_fields(
     right: &[FieldChange],
     fields: &[StateField],
     policy: &dyn KeyPolicy,
-) -> Result<Ordering, ExpansionStop> {
+) -> Result<Ordering, ExpansionFailure> {
     let mut left = left.iter().peekable();
     let mut right = right.iter().peekable();
     for field in fields {
@@ -196,7 +196,7 @@ fn next_field<'a>(
     changes: &mut std::iter::Peekable<std::slice::Iter<'a, FieldChange>>,
     field: &StateField,
     policy: &dyn KeyPolicy,
-) -> Result<Option<&'a FieldChange>, ExpansionStop> {
+) -> Result<Option<&'a FieldChange>, ExpansionFailure> {
     let Some(change) = changes.peek() else {
         return Ok(None);
     };

@@ -23,7 +23,7 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::protocol::{
     classify_accesses, ClassificationMode, ProtocolRefusal, ResolvedMemory, WeakAccesses,
 };
-use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
+use fsl_eval::simulation::{ExpansionLimit, ExpansionFailure};
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
@@ -192,7 +192,7 @@ pub(crate) fn subject_of<'a>(
     )
 }
 
-type SelectionStop = (ExpansionStop, Option<u64>);
+type SelectionStop = (ExpansionFailure, Option<u64>);
 
 /// Item execution settings do not change the obligations selected for a request.
 #[implements("FR-224-AC-9")]

@@ -26,7 +26,7 @@ use crate::simulation::choice::{
     weighted_choice_counted, ChoicePoint, TotalAboveDrawRange, WeightsRefusal,
 };
 use crate::context::EvalContext;
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::ExpansionFailure;
 use crate::simulation::key::StateKey;
 use crate::simulation::model::probabilistic::{
     order_key, same_rewards, same_values, sorted_by_key,
@@ -164,7 +164,7 @@ pub enum SampleStop {
     },
     /// A state's expansion stopped.
     #[error("the expansion stopped: {0:?}")]
-    Expansion(ExpansionStop),
+    Expansion(ExpansionFailure),
     /// The drawn identity and vector give no post-state or several.
     #[error("the drawn step is not Markov: {0:?}")]
     NotMarkov(NotMarkov),
@@ -185,8 +185,8 @@ pub enum SampleStop {
     Cancelled(CancelCause),
 }
 
-impl From<ExpansionStop> for SampleStop {
-    fn from(stop: ExpansionStop) -> Self {
+impl From<ExpansionFailure> for SampleStop {
+    fn from(stop: ExpansionFailure) -> Self {
         Self::Expansion(stop)
     }
 }
@@ -197,7 +197,7 @@ impl From<Stop> for SampleStop {
     fn from(stop: Stop) -> Self {
         match stop {
             Stop::Cancelled { cause } => Self::Cancelled(cause),
-            other => Self::Expansion(ExpansionStop::from_stop(other)),
+            other => Self::Expansion(ExpansionFailure::from_stop(other)),
         }
     }
 }
@@ -267,7 +267,7 @@ pub(crate) fn total_weight(weights: &[Rational], numbers: &Numbers<'_>) -> Resul
 /// `runtime_invariant`/`established-invariant-broken`: the sampler read a
 /// structure FR-187 built that broke its own invariant.
 fn broken() -> SampleStop {
-    SampleStop::Expansion(ExpansionStop {
+    SampleStop::Expansion(ExpansionFailure {
         allocation_requested: None,
         cause: BROKEN,
         limit: None,

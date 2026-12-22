@@ -5,7 +5,7 @@ use crate::certificate::subject::{subject_simulation, SubjectPackage};
 use filament_exact::{Rational, ValueType};
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ClauseOutcome, ModelSimState, ModelSystem, SharedClauseOutcome};
-use fsl_eval::simulation::{ExpansionStop, TransitionSystem};
+use fsl_eval::simulation::{ExpansionFailure, TransitionSystem};
 use fsl_foundation::setting::Setting;
 use ix_trace_rs::implements;
 
@@ -125,7 +125,7 @@ pub(super) fn stop_cause(stop: RuleStop) -> PlanStopCause {
 
 /// A carried kernel stop is the check's stop; any other expansion stop is
 /// the native failure it reports.
-pub(super) fn expansion_stop(stop: ExpansionStop) -> Stop {
+pub(super) fn expansion_stop(stop: ExpansionFailure) -> Stop {
     match stop.into_kernel_stop() {
         Ok(filament_exact::Stop::Cancelled { cause }) => {
             Stop::Cause(PlanStopCause::Cancelled(cause))
@@ -152,7 +152,7 @@ pub(super) fn admission(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
     exec: &mut EvalContext<'_>,
-) -> Result<Admission, ExpansionStop> {
+) -> Result<Admission, ExpansionFailure> {
     let mut undetermined = None;
     for finding in system.invariant_findings_at(state, exec)? {
         match finding {
@@ -163,10 +163,10 @@ pub(super) fn admission(
             } => {
                 match evaluation.as_ref() {
                     ClauseOutcome::KernelStopped(stop) => {
-                        return Err(ExpansionStop::from_stop(stop.clone()));
+                        return Err(ExpansionFailure::from_stop(stop.clone()));
                     }
                     ClauseOutcome::Stopped(cause) => {
-                        return Err(ExpansionStop {
+                        return Err(ExpansionFailure {
                             cause: *cause,
                             limit: None,
                             allocation_requested: None,

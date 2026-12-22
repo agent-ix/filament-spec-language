@@ -343,7 +343,7 @@ pub(super) fn hyper_item<'a>(
                         Err(refusal) => match refusal.allocation_requested() {
                             Some(requested) => {
                                 EngineReport::Refused(super::items::native_construction(
-                                    fsl_eval::simulation::ExpansionStop::allocation(requested),
+                                    fsl_eval::simulation::ExpansionFailure::allocation(requested),
                                 ))
                             }
                             None => EngineReport::Refused(Refusal::Failed(BROKEN)),
@@ -1006,17 +1006,10 @@ fn run_relation<'a>(
                     stats: counts(stats),
                 },
                 ModelRelationOutcome::Stopped {
-                    limit,
-                    count,
                     stats,
-                    stop: _,
+                    stop,
                 } => HyperOutcome::Stopped {
-                    cause: match cancel.cause() {
-                        Some(source) if limit.is_none() => IncompleteCause::Cancelled { source },
-                        _ => IncompleteCause::ResourceExhausted,
-                    },
-                    limit,
-                    count,
+                    stop,
                     stats: counts(stats),
                 },
                 ModelRelationOutcome::Undecided { stats } => HyperOutcome::Undecided {

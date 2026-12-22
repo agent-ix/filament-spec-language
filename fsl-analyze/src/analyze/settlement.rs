@@ -262,7 +262,7 @@ mod tests {
         ));
 
         let expansion = settle_product_refusal(
-            ProductRefusal::Expansion(fsl_eval::simulation::ExpansionStop {
+            ProductRefusal::Expansion(fsl_eval::simulation::ExpansionFailure {
                 allocation_requested: None,
                 cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
                 limit: Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates),

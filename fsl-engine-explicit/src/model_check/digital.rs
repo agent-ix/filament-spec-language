@@ -70,7 +70,7 @@ use fsl_eval::simulation::model::{
     admitted_refutation, admitted_start, claim_start, states_non_zeno, ClockValuation, GuardedStep,
     ModelKeyError, ModelSimState, TimedState, TimedStop, TimedSystem, TimedVacuity,
 };
-use fsl_eval::simulation::{ExpansionStop, NotSimulated, StateKeyError};
+use fsl_eval::simulation::{ExpansionFailure, NotSimulated, StateKeyError};
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::source::Span;
@@ -238,7 +238,7 @@ fn stop_halt(stop: Stop, stats: RunStats, ctx: &EvalContext<'_>) -> Halt {
 /// An expansion stop as the run's end: a carried kernel stop stays the
 /// stop ([`stop_halt`]); any other is the instance set's construction
 /// refusal.
-fn expansion_halt(stop: ExpansionStop, stats: RunStats, ctx: &EvalContext<'_>) -> Halt {
+fn expansion_halt(stop: ExpansionFailure, stats: RunStats, ctx: &EvalContext<'_>) -> Halt {
     match stop.into_kernel_stop() {
         Ok(stop) => stop_halt(stop, stats, ctx),
         Err(stop) => DigitalRefusal::Instances(NotSimulated::native_construction(stop)).into(),
@@ -765,7 +765,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
     }
 
     /// An expansion stop at the run's current counts ([`expansion_halt`]).
-    fn expansion(&self, stop: ExpansionStop, ctx: &EvalContext<'_>) -> Halt {
+    fn expansion(&self, stop: ExpansionFailure, ctx: &EvalContext<'_>) -> Halt {
         expansion_halt(stop, self.stats, ctx)
     }
 
@@ -1866,7 +1866,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
     #[implements("FR-243-AC-10")]
     fn halt_verdict(outcome: ModelCheckOutcome) -> InstanceVerdict<ModelCheckOutcome> {
         let end = match &outcome {
-            ModelCheckOutcome::Stopped { cause, limit, .. } => instance_end(cause, limit.as_ref()),
+            ModelCheckOutcome::Stopped { stop, .. } => instance_end(stop),
             _ => End::Instance,
         };
         match end {

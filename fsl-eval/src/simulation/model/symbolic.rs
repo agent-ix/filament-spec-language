@@ -20,7 +20,7 @@ use super::frames::text_limits;
 use super::key_budget::{ModelKeyError, ModelKeyExpansionError};
 use super::{ClauseInfo, ModelSystem};
 use crate::context::EvalContext;
-use crate::simulation::ExpansionStop;
+use crate::simulation::ExpansionFailure;
 use crate::smt::{LifecycleLocus, Refusal, SmtEncodingRefusal};
 
 /// One declared field of a universe object.
@@ -561,7 +561,7 @@ fn reserve<T>(values: &mut Vec<T>, extra: usize) -> Result<(), SmtEncodingRefusa
 /// A model construction stop met while reading the subject: a kernel stop
 /// stays the stop and a physical allocation failure keeps its bytes; any
 /// other expansion stop is a broken invariant of a well-formed request.
-fn construction(stop: ExpansionStop) -> SmtEncodingRefusal {
+fn construction(stop: ExpansionFailure) -> SmtEncodingRefusal {
     match stop.into_kernel_stop() {
         Ok(stop) => SmtEncodingRefusal::Stopped(stop),
         Err(stop) => match stop.allocation_requested {

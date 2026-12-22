@@ -9,7 +9,7 @@ use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     Action, Draw, ModelSimState, ModelSystem, ScheduledIdentity, SharedClauseOutcome,
 };
-use fsl_eval::simulation::ExpansionStop;
+use fsl_eval::simulation::ExpansionFailure;
 use fsl_foundation::stop_record::{StopCause, StopRecord};
 use ix_trace_rs::implements;
 
@@ -468,7 +468,7 @@ pub(crate) enum RuleStop {
     /// The original independent evaluator contract fault.
     Fault(filament_semantic_value::catalog::InternalFault),
     /// The original native model constructor stopped before a state existed.
-    NativeConstruction(ExpansionStop),
+    NativeConstruction(ExpansionFailure),
     /// A value, storage, search, live-frame or input bound stopped the
     /// evaluation. It establishes nothing about the plan.
     Stopped(Box<StopRecord>),

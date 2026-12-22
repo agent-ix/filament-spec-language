@@ -2184,7 +2184,7 @@ fn check_position_population(
             ctx.builder(),
         )
         .map_err(|failure| match failure {
-            AdmissionFailure::Stopped(stop) => LetterStop::of_kernel(ctx, stop),
+            AdmissionFailure::Stopped(stop) => LetterStop::Incomplete(Box::new(stop)),
             AdmissionFailure::Fault(fault) => LetterStop::Fault(fault),
             AdmissionFailure::Refused(_) | AdmissionFailure::Incomplete(_) => letter_stop(
                 "temporal.population",

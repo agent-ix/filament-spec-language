@@ -18,7 +18,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use super::walk::stopped;
 use super::{check_model_bounds, identity_limits, ModelSimState, ModelSystem};
 use crate::context::EvalContext;
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::ExpansionFailure;
 use crate::simulation::key::StateKey;
 use crate::simulation::not_simulated::NotSimulated;
 use crate::simulation::order::{expand, sorted_initial, Expanded, OrderedSuccessor};
@@ -38,7 +38,7 @@ pub enum BehavioursEnd<B> {
     /// Every behaviour of 1 to `max_steps` steps was visited.
     Exhausted,
     /// The system stopped an expansion.
-    Stopped(ExpansionStop),
+    Stopped(ExpansionFailure),
     /// The visitor stopped the walk.
     Broken(B),
 }

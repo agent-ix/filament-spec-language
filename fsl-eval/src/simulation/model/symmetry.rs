@@ -32,7 +32,7 @@ use super::walk::stop;
 use super::{
     identity_limits, ModelKeyError, ModelKeyExpansionError, ModelSimState, ModelSystem, BROKEN,
 };
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::ExpansionFailure;
 use crate::simulation::reduction::{Permutation, SymmetryGroup};
 use fsl_foundation::diagnostic::EncodingRefusal;
 
@@ -55,7 +55,7 @@ impl ModelSystem<'_> {
         population: &DeclarationKey,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<std::sync::Arc<PreparedPopulation>, ExpansionStop> {
+    ) -> Result<std::sync::Arc<PreparedPopulation>, ExpansionFailure> {
         self.prepared_population_with_identity(population, identity_limits(), bounds, storage)
             .map_err(default_symmetry_stop)
     }
@@ -108,10 +108,10 @@ impl ModelSystem<'_> {
 }
 
 /// Legacy expansion APIs retain their default-budget stop representation.
-fn default_symmetry_stop(error: ModelKeyExpansionError) -> ExpansionStop {
+fn default_symmetry_stop(error: ModelKeyExpansionError) -> ExpansionFailure {
     match error {
         ModelKeyExpansionError::Expansion(stop) => stop,
-        ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop)) => ExpansionStop::from_stop(stop),
+        ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop)) => ExpansionFailure::Stopped(stop),
         ModelKeyExpansionError::Key(_) => stop(BROKEN),
     }
 }
@@ -168,7 +168,7 @@ impl Renaming<'_, '_> {
     /// `runtime_invariant`/`established-invariant-broken` when two elements
     /// of a renamed set or bag have no canonical-key order; the kernel stop,
     /// as its expansion stop, that ended admitting a rebuilt value.
-    fn value(&self, value: &Value) -> Result<Value, ExpansionStop> {
+    fn value(&self, value: &Value) -> Result<Value, ExpansionFailure> {
         fold(
             &mut Renamed {
                 renaming: self,
@@ -178,7 +178,7 @@ impl Renaming<'_, '_> {
         )
     }
 
-    fn object(&self, object: &StateObject) -> Result<StateObject, ExpansionStop> {
+    fn object(&self, object: &StateObject) -> Result<StateObject, ExpansionFailure> {
         Ok(StateObject {
             type_identity: object.type_identity.clone(),
             fields: object
@@ -191,7 +191,7 @@ impl Renaming<'_, '_> {
                         filament_exact::StorageBox::admitted(renamed, self.bounds, self.storage)?,
                     ))
                 })
-                .collect::<Result<_, ExpansionStop>>()?,
+                .collect::<Result<_, ExpansionFailure>>()?,
         })
     }
 
@@ -219,28 +219,28 @@ fn take(kid: &mut Value) -> Value {
 }
 
 /// A kernel construction's value, its stop kept as the expansion stop.
-fn completed(outcome: Outcome<Value>) -> Result<Value, ExpansionStop> {
+fn completed(outcome: Outcome<Value>) -> Result<Value, ExpansionFailure> {
     match outcome {
         Outcome::Completed(value) => Ok(value),
-        Outcome::Stopped(stop) => Err(ExpansionStop::from_stop(stop)),
+        Outcome::Stopped(stop) => Err(ExpansionFailure::from_stop(stop)),
     }
 }
 
 /// A native buffer for `count` values, refused as an allocation stop.
-fn buffer<T>(count: usize) -> Result<Vec<T>, ExpansionStop> {
+fn buffer<T>(count: usize) -> Result<Vec<T>, ExpansionFailure> {
     let mut buffer = Vec::new();
     buffer
         .try_reserve_exact(count)
-        .map_err(|_| ExpansionStop::allocation(count.saturating_mul(std::mem::size_of::<T>())))?;
+        .map_err(|_| ExpansionFailure::allocation(count.saturating_mul(std::mem::size_of::<T>())))?;
     Ok(buffer)
 }
 
 impl Renamed<'_, '_, '_, '_> {
     /// `value` copied under the renaming's bounds and storage owner.
-    fn copy(&self, value: &Value) -> Result<Value, ExpansionStop> {
+    fn copy(&self, value: &Value) -> Result<Value, ExpansionFailure> {
         value
             .checked_copy(self.renaming.bounds, self.renaming.storage)
-            .map_err(ExpansionStop::from_stop)
+            .map_err(ExpansionFailure::from_stop)
     }
 }
 
@@ -248,20 +248,20 @@ impl<'v> Fold for Renamed<'_, '_, '_, 'v> {
     type Node = &'v Value;
     type Frame = &'v Value;
     type Out = Value;
-    type Err = ExpansionStop;
+    type Err = ExpansionFailure;
 
     fn enter(
         &mut self,
         value: &'v Value,
         kids: &mut Kids<'_, '_, &'v Value>,
-    ) -> Result<Entered<&'v Value, Value>, ExpansionStop> {
+    ) -> Result<Entered<&'v Value, Value>, ExpansionFailure> {
         let (bounds, storage) = (self.renaming.bounds, self.renaming.storage);
         match value {
             Value::Reference(reference) => Ok(Entered::Done(
                 match self
                     .renaming
                     .reference(reference)
-                    .map_err(ExpansionStop::from_stop)?
+                    .map_err(ExpansionFailure::from_stop)?
                 {
                     Some(renamed) => Value::Reference(renamed),
                     None => self.copy(value)?,
@@ -317,7 +317,7 @@ impl<'v> Fold for Renamed<'_, '_, '_, 'v> {
         }
     }
 
-    fn exit(&mut self, value: &'v Value, kids: &mut [Value]) -> Result<Value, ExpansionStop> {
+    fn exit(&mut self, value: &'v Value, kids: &mut [Value]) -> Result<Value, ExpansionFailure> {
         let (bounds, storage) = (self.renaming.bounds, self.renaming.storage);
         let count = kids.len();
         let mut kids = kids.iter_mut().map(take);
@@ -335,7 +335,7 @@ impl<'v> Fold for Renamed<'_, '_, '_, 'v> {
                     collection.collection_type().kind(),
                     CollectionKind::Set | CollectionKind::Bag
                 ) {
-                    let mut failed: Option<ExpansionStop> = None;
+                    let mut failed: Option<ExpansionFailure> = None;
                     elements.sort_by(|left, right| {
                         if failed.is_some() {
                             return std::cmp::Ordering::Equal;
@@ -347,7 +347,7 @@ impl<'v> Fold for Renamed<'_, '_, '_, 'v> {
                                 std::cmp::Ordering::Equal
                             }
                             Err(stopped) => {
-                                failed = Some(ExpansionStop::from(stopped));
+                                failed = Some(ExpansionFailure::from(stopped));
                                 std::cmp::Ordering::Equal
                             }
                         }
@@ -399,9 +399,9 @@ impl<'v> Fold for Renamed<'_, '_, '_, 'v> {
                 let map_type = map
                     .map_type()
                     .checked_copy(bounds, storage)
-                    .map_err(ExpansionStop::from_stop)?;
+                    .map_err(ExpansionFailure::from_stop)?;
                 from_admitted_map(map_type, entries, bounds, storage)
-                    .map_err(ExpansionStop::from_stop)
+                    .map_err(ExpansionFailure::from_stop)
             }
             _ => unreachable!("only a container value is entered as open"),
         }
@@ -506,7 +506,7 @@ impl ModelSystem<'_> {
         permutation: &Permutation,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<ModelSimState, ExpansionStop> {
+    ) -> Result<ModelSimState, ExpansionFailure> {
         Ok(
             state.without_effect(self.permute_state(
                 state.state(),
@@ -526,7 +526,7 @@ impl ModelSystem<'_> {
         permutation: &Permutation,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<ModelState, ExpansionStop> {
+    ) -> Result<ModelState, ExpansionFailure> {
         if permutation.is_identity() {
             return Ok(state.clone());
         }
@@ -543,10 +543,10 @@ impl ModelSystem<'_> {
                             std::sync::Arc::new(renaming.object(object)?),
                         ))
                     })
-                    .collect::<Result<_, ExpansionStop>>()?;
+                    .collect::<Result<_, ExpansionFailure>>()?;
                 Ok((population.clone(), std::sync::Arc::new(objects)))
             })
-            .collect::<Result<_, ExpansionStop>>()?;
+            .collect::<Result<_, ExpansionFailure>>()?;
         let extents = state
             .extents
             .iter()
@@ -555,20 +555,20 @@ impl ModelSystem<'_> {
                 for instance in &mut extent.instances {
                     if let Some(renamed) = renaming
                         .reference(&instance.source)
-                        .map_err(ExpansionStop::from_stop)?
+                        .map_err(ExpansionFailure::from_stop)?
                     {
                         instance.source = renamed;
                     }
                     if let Some(renamed) = renaming
                         .reference(&instance.target)
-                        .map_err(ExpansionStop::from_stop)?
+                        .map_err(ExpansionFailure::from_stop)?
                     {
                         instance.target = renamed;
                     }
                 }
                 Ok(extent)
             })
-            .collect::<Result<_, ExpansionStop>>()?;
+            .collect::<Result<_, ExpansionFailure>>()?;
         Ok(ModelState {
             populations,
             extents,
@@ -593,7 +593,7 @@ impl ModelSystem<'_> {
         permutation: &Permutation,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<ModelTransition, ExpansionStop> {
+    ) -> Result<ModelTransition, ExpansionFailure> {
         self.permute_transition_with_identity(
             transition,
             permutation,
@@ -631,7 +631,7 @@ impl ModelSystem<'_> {
                 ModelKeyError::Encoding(EncodingRefusal::of(&error, identity)).into()
             })
         };
-        let stopped = |stop: Stop| ModelKeyExpansionError::from(ModelKeyError::Stopped(stop));
+        let stopped = |stop: Stop| ModelKeyExpansionError::from(ModelKeyError::from(stop));
         let rename = |argument: &str| -> Result<String, ModelKeyExpansionError> {
             // A `Clock` parameter's place (FR-230 "Operation parameters"):
             // the place of the same clock at the same slots on the image
@@ -719,7 +719,7 @@ impl ModelSystem<'_> {
         group: &SymmetryGroup,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<(ModelSimState, Permutation), ExpansionStop> {
+    ) -> Result<(ModelSimState, Permutation), ExpansionFailure> {
         self.canonicalise_with_identity(state, group, identity_limits(), bounds, storage)
             .map_err(default_symmetry_stop)
     }
@@ -1238,7 +1238,7 @@ mod renaming_walk_tests {
     use ix_trace_rs::trace;
 
     use super::super::frames::shapes::{self, on_small_stack, Rng};
-    use super::{stop, ExpansionStop, Renaming, BROKEN};
+    use super::{stop, ExpansionFailure, Renaming, BROKEN};
     use crate::test_support::{copy, copy_type};
 
     /// A generous owner for a renaming walk over deep fixture values.
@@ -1250,12 +1250,12 @@ mod renaming_walk_tests {
     }
 
     /// The recursive body [`Renaming::value`] replaced.
-    fn recursive(renaming: &Renaming<'_, '_>, value: &Value) -> Result<Value, ExpansionStop> {
+    fn recursive(renaming: &Renaming<'_, '_>, value: &Value) -> Result<Value, ExpansionFailure> {
         let (bounds, storage) = (renaming.bounds, renaming.storage);
         Ok(match value {
             Value::Reference(reference) => renaming
                 .reference(reference)
-                .map_err(ExpansionStop::from_stop)?
+                .map_err(ExpansionFailure::from_stop)?
                 .map_or_else(|| copy(value), Value::Reference),
             Value::Option(option) => crate::test_support::option(
                 copy_type(option.payload_type()),
@@ -1286,7 +1286,7 @@ mod renaming_walk_tests {
                                 std::cmp::Ordering::Equal
                             }
                             Err(stopped) => {
-                                failed = Some(ExpansionStop::from_stop(stopped));
+                                failed = Some(ExpansionFailure::from_stop(stopped));
                                 std::cmp::Ordering::Equal
                             }
                         }
@@ -1298,7 +1298,7 @@ mod renaming_walk_tests {
                 let collection_type = collection
                     .collection_type()
                     .checked_copy(bounds, storage)
-                    .map_err(ExpansionStop::from_stop)?;
+                    .map_err(ExpansionFailure::from_stop)?;
                 crate::test_support::collection(collection_type, elements)
             }
             Value::Composite(composite) => {
@@ -1314,7 +1314,7 @@ mod renaming_walk_tests {
                             FieldValue::Null => FieldValue::Null,
                         })
                     })
-                    .collect::<Result<Vec<FieldValue>, ExpansionStop>>()?;
+                    .collect::<Result<Vec<FieldValue>, ExpansionFailure>>()?;
                 crate::test_support::composite(
                     composite.declaration().clone(),
                     slots.into_boxed_slice(),
@@ -1333,11 +1333,11 @@ mod renaming_walk_tests {
                     .entries()
                     .iter()
                     .map(|(key, value)| Ok((copy(key), recursive(renaming, value)?)))
-                    .collect::<Result<Vec<_>, ExpansionStop>>()?;
+                    .collect::<Result<Vec<_>, ExpansionFailure>>()?;
                 let map_type = map
                     .map_type()
                     .checked_copy(bounds, storage)
-                    .map_err(ExpansionStop::from_stop)?;
+                    .map_err(ExpansionFailure::from_stop)?;
                 crate::test_support::map(map_type, entries).map_err(|_| stop(BROKEN))?
             }
             _ => copy(value),

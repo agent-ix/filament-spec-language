@@ -81,9 +81,7 @@ mod tests {
                     }),
                     2 => InstanceVerdict::RunStop {
                         outcome: ModelCheckOutcome::Stopped {
-                            cause: IncompleteCause::Cancelled {
-                                source: filament_exact::CancelCause::Requested,
-                            },
+                            cause: crate::analyze::interrupted_cause(filament_exact::CancelCause::Requested),
                             limit: None,
                             stats: RunStats::default(),
                         },
@@ -101,13 +99,11 @@ mod tests {
             Combined::Stopped {
                 index: 1,
                 outcome: ModelCheckOutcome::Stopped {
-                    cause: IncompleteCause::Cancelled {
-                        source: filament_exact::CancelCause::Requested,
-                    },
+                    cause: IncompleteCause::Stopped { stop },
                     limit: None,
                     ..
                 },
-            }
+            } if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ));
     }
 }

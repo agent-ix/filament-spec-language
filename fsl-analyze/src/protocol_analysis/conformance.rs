@@ -2753,8 +2753,8 @@ fn behavior_report(
         .or_else(|| {
             (!protocol.channels.is_empty()).then_some(fsl_replay::ConformanceMessageBoundOutput {
                 value: max_messages.unwrap_or(fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND),
-                reached: record.limit_reached().is_some_and(|limit| {
-                    limit.limit == fsl_replay::ModelCheckLimit::ProtocolMaxMessages
+                reached: record.stop().is_some_and(|stop| {
+                    stop.setting == Some(fsl_replay::ModelCheckLimit::ProtocolMaxMessages.setting())
                 }) || record
                     .exploration()
                     .is_some_and(|stats| stats.message_bound_limited > 0),

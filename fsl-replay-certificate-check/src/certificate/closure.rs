@@ -97,7 +97,7 @@ use fsl_eval::simulation::protocol::{
     ResolvedMemory, Sc, StepReads, SubjectMemory,
 };
 use fsl_eval::simulation::{
-    ConstraintError, ConstraintValue, Cut, Expansion, ExpansionStop, NotSimulated, SubjectSystem,
+    ConstraintError, ConstraintValue, Cut, Expansion, ExpansionFailure, NotSimulated, SubjectSystem,
     SubjectTransition, TransitionSystem, BOUND_POSITIONS,
 };
 use fsl_eval::simulation::{IdentityMap, IdentitySet, StateKey, StateKeyMap, StateKeySet};
@@ -932,7 +932,7 @@ fn check_system<S: ClauseConstraints>(
     {
         Ok(initial) => initial,
         Err(refusal @ ProtocolRefusal::InitialStop(_)) => {
-            // Initial construction has an ExpansionStop, which carries more
+            // Initial construction has an ExpansionFailure, which carries more
             // than a kernel Stop. Keep it intact through the refusal/finish
             // boundary instead of reducing it to Halt::Kernel.
             return finish(Err(ClosureRefusal::Protocol(refusal).into()), &*exec);
@@ -2746,7 +2746,7 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
         }
     }
 
-    fn expansion_stop(&self, stop: ExpansionStop) -> Halt {
+    fn expansion_stop(&self, stop: ExpansionFailure) -> Halt {
         expansion_halt(&stop, self.budgets, Checker::Closure)
     }
 }

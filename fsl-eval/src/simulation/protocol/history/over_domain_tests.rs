@@ -23,7 +23,7 @@ use crate::simulation::model::{
     PackageModelInput, PopulationUniverse,
 };
 use crate::simulation::protocol::{ProtocolSystem, ResolvedMemory, Sc};
-use crate::simulation::ExpansionStop;
+use crate::simulation::ExpansionFailure;
 
 pub(super) fn fixture(
     over: &str,
@@ -349,7 +349,7 @@ fn fixture_source_using_snapshot(
 }
 
 struct Attempt {
-    result: Result<(), ExpansionStop>,
+    result: Result<(), ExpansionFailure>,
     first: Option<ValueConstructionStop>,
     native: Option<DiagnosticStop>,
     values: Vec<Value>,
@@ -549,8 +549,8 @@ fn stored_over_candidate_and_owner_denials_keep_original_prefixes_on_both_routes
     }
 }
 
-fn unwind() -> ExpansionStop {
-    ExpansionStop {
+fn unwind() -> ExpansionFailure {
+    ExpansionFailure {
         cause: crate::simulation::model::EXHAUSTED,
         limit: None,
         allocation_requested: None,

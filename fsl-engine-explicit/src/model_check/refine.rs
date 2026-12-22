@@ -71,7 +71,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::protocol::{ProtocolRefusal, ProtocolTarget};
 use fsl_eval::simulation::{
-    ExpansionStop, InitialStateRefusal, InitialStream, StateKeyError, SubjectSystem,
+    ExpansionFailure, InitialStateRefusal, InitialStream, StateKeyError, SubjectSystem,
     TransitionSystem,
 };
 use fsl_replay_base::certificate::simulation::vocabulary::ProtocolCandidate;
@@ -695,7 +695,7 @@ impl Roots<'_> {
 
 /// An expansion stop: a named budget settles V-7 naming it, a carried route
 /// stop settles as its own record, a broken invariant is a fault.
-fn expansion_end(stop: ExpansionStop, max_candidates: u64, ctx: &EvalContext<'_>) -> End {
+fn expansion_end(stop: ExpansionFailure, max_candidates: u64, ctx: &EvalContext<'_>) -> End {
     match super::check::expansion_stopped(stop, ctx, max_candidates) {
         Err(refusal) => End::Refusal(refusal),
         Ok(Some(stop)) => End::Stopped(Box::new(stop)),
@@ -2460,7 +2460,7 @@ impl Run<'_, '_> {
 
     /// An expansion stop: a named budget settles V-7 naming it, a broken
     /// invariant is a fault, any other stop settles V-7 with no limit.
-    fn expansion_stop(&self, stop: ExpansionStop, ctx: &EvalContext<'_>) -> End {
+    fn expansion_stop(&self, stop: ExpansionFailure, ctx: &EvalContext<'_>) -> End {
         expansion_end(stop, self.max_candidates, ctx)
     }
 

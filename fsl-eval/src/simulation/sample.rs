@@ -12,7 +12,7 @@ use ix_trace_rs::implements;
 
 use crate::context::EvalContext;
 use crate::simulation::choice::{choose, ChoicePoint, Weights, WeightsRefusal};
-use crate::simulation::expansion::{ExpansionStop, StateFindings};
+use crate::simulation::expansion::{ExpansionFailure, StateFindings};
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::StateKey;
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, Root};
@@ -124,7 +124,7 @@ pub enum SampleExpansion<'a, T, S, F> {
         findings: &'a [F],
     },
     /// The expansion stopped before a complete successor list was available.
-    Stopped(ExpansionStop),
+    Stopped(ExpansionFailure),
 }
 
 /// A view of a state's canonical successor list.
@@ -970,7 +970,7 @@ mod tests {
                 _: &mut EvalContext<'_>,
             ) -> Result<
                 crate::simulation::Expansion<String, String, String>,
-                crate::simulation::ExpansionStop,
+                crate::simulation::ExpansionFailure,
             > {
                 Ok(crate::simulation::Expansion {
                     successors: (0..5)

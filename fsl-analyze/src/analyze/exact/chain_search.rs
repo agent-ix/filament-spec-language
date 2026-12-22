@@ -43,7 +43,7 @@ enum Delays {
 
 /// What the search found.
 pub(super) enum Search {
-    NativeConstruction(fsl_eval::simulation::ExpansionStop),
+    NativeConstruction(fsl_eval::simulation::ExpansionFailure),
     /// A chain whose solved value crosses the threshold.
     Found(TimedChain),
     /// No refinement tried gave a crossing value, or the model is outside what
@@ -78,7 +78,7 @@ struct Grid {
 
 /// Why an exploration stopped before it completed.
 enum Stop {
-    NativeConstruction(fsl_eval::simulation::ExpansionStop),
+    NativeConstruction(fsl_eval::simulation::ExpansionFailure),
     Declined,
     Limit(ModelCheckLimit, u64),
     Cancelled(CancelCause),

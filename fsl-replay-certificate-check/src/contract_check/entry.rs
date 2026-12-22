@@ -6,7 +6,7 @@ use filament_exact::Stop;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
-use fsl_eval::simulation::ExpansionStop;
+use fsl_eval::simulation::ExpansionFailure;
 use fsl_package_base::CheckedPackage;
 use fsl_package_read::analysis_view::AnalysisView;
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef};
@@ -27,7 +27,7 @@ fn fault(invariant: &'static str) -> ContractRefusal {
 
 /// A kernel stop of the route, carried whole.
 fn stopped(stop: Stop) -> ContractRefusal {
-    ContractRefusal::Expansion(ExpansionStop::from_stop(stop))
+    ContractRefusal::Expansion(ExpansionFailure::from_stop(stop))
 }
 
 pub(super) fn selection(error: ContractSelection) -> ContractRefusal {

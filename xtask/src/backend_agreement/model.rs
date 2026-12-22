@@ -46,7 +46,7 @@ pub(super) fn from_refusal(refusal: &ReplayRefusal) -> Recheck {
         ReplayRefusal::ValueMaterialization(stop) => {
             super::driver::recheck_kernel_stop(stop.clone())
         }
-        ReplayRefusal::NativeExpansion(fsl_eval::simulation::ExpansionStop {
+        ReplayRefusal::NativeExpansion(fsl_eval::simulation::ExpansionFailure {
             kernel: Some(stop),
             ..
         }) => super::driver::recheck_kernel_stop(stop.as_ref().clone()),

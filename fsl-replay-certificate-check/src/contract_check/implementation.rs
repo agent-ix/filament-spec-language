@@ -65,8 +65,8 @@ impl From<InternalFault> for ImplementationContractRefusal {
     }
 }
 
-impl From<ExpansionStop> for ImplementationContractRefusal {
-    fn from(error: ExpansionStop) -> Self {
+impl From<ExpansionFailure> for ImplementationContractRefusal {
+    fn from(error: ExpansionFailure) -> Self {
         ContractRefusal::Expansion(error).into()
     }
 }
@@ -100,7 +100,7 @@ impl ImplementationContractRefusal {
     fn stop(exec: &Exec<'_>, stop: Stop) -> Self {
         match exec.stop_record(stop) {
             Ok(record) => Self::Stopped(record),
-            Err(NotAStop(stop)) => ExpansionStop::from_stop(stop).into(),
+            Err(NotAStop(stop)) => ExpansionFailure::from_stop(stop).into(),
         }
     }
 

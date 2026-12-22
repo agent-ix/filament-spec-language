@@ -660,7 +660,7 @@ fn unique_deterministic_due_winner(
 /// A kernel stop inside an expansion refusal is carried as the error; a
 /// refusal alone is `Ok`, for the caller to read as its own answer.
 fn carried(
-    mut stop: fsl_eval::simulation::ExpansionStop,
+    mut stop: fsl_eval::simulation::ExpansionFailure,
     meter: &ProbabilityCheck<'_>,
 ) -> Result<(), ProbabilityWitnessError> {
     match stop.kernel.take() {
@@ -711,7 +711,7 @@ fn refused_or_stop(
 /// An expansion stop as the replay's error: a kernel stop is carried, a
 /// refusal refuses the witness.
 fn expansion_refused(
-    stop: fsl_eval::simulation::ExpansionStop,
+    stop: fsl_eval::simulation::ExpansionFailure,
     meter: &ProbabilityCheck<'_>,
 ) -> ProbabilityWitnessError {
     match carried(stop, meter) {
@@ -1387,7 +1387,7 @@ fn elapsed_truths(
 
 #[implements("FR-202-AC-24")]
 fn elapsed_readings(
-    readings: Result<Vec<PredicateReading>, fsl_eval::simulation::ExpansionStop>,
+    readings: Result<Vec<PredicateReading>, fsl_eval::simulation::ExpansionFailure>,
     cancel: &Cancel,
 ) -> Result<Vec<PredicateReading>, ProbabilityWitnessError> {
     readings.map_err(|stop| cancelled_expansion(stop, cancel))
@@ -1966,7 +1966,7 @@ mod tests {
     #[trace("FR-202-AC-24")]
     #[test]
     fn state_predicate_expansion_stops_remain_build_stops() {
-        let stop = fsl_eval::simulation::ExpansionStop::allocation(17);
+        let stop = fsl_eval::simulation::ExpansionFailure::allocation(17);
         let error = ProbabilityWitnessError::from(stop.clone());
         assert!(matches!(
             error,
@@ -1980,7 +1980,7 @@ mod tests {
     fn cancelled_elapsed_predicate_read_is_a_cancellation_stop() {
         let cancel = Cancel::new();
         cancel.cancel(filament_exact::CancelCause::Requested);
-        let readings = Err(fsl_eval::simulation::ExpansionStop::allocation(17));
+        let readings = Err(fsl_eval::simulation::ExpansionFailure::allocation(17));
 
         assert!(matches!(
             elapsed_readings(readings, &cancel),

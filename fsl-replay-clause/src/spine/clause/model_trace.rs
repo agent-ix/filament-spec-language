@@ -23,7 +23,7 @@ use fsl_eval::simulation::model::{
     ClaimInstances, ExpansionLimits, ModelSimulationRequest, ModelSystem, NoClaimInstances,
     PopulationUniverse,
 };
-use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
+use fsl_eval::simulation::{ExpansionLimit, ExpansionFailure};
 use fsl_eval::temporal::{DecisiveStop, TemporalOutcome, TemporalRefusal};
 use fsl_semantics::model::observation::{admit_trace_snapshot, AdmissionUsage};
 use ix_trace_rs::implements;
@@ -695,7 +695,7 @@ fn behaviour_valuation_refusal(refusal: ReplayRefusal, ctx: &EvalContext<'_>) ->
 /// in the run, or the kernel stop it carries, carried as the route's stop.
 /// A stop that names neither is a fault, never a completed run.
 pub(super) fn expansion_stop(
-    stop: ExpansionStop,
+    stop: ExpansionFailure,
     max_candidates: u64,
     ctx: &EvalContext<'_>,
 ) -> ClauseDisposition {
@@ -875,7 +875,7 @@ mod tests {
     /// `expansion.max_candidates`, with the value the run ran under.
     #[test]
     fn a_stop_at_the_candidate_bound_names_max_candidates() {
-        let stop = ExpansionStop {
+        let stop = ExpansionFailure {
             allocation_requested: None,
             cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
             limit: Some(ExpansionLimit::MaxCandidates),
@@ -899,7 +899,7 @@ mod tests {
     /// A stop that names no bound is a fault, never a completed run.
     #[test]
     fn a_stop_with_no_named_limit_is_a_fault() {
-        let stop = ExpansionStop {
+        let stop = ExpansionFailure {
             allocation_requested: None,
             cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
             limit: None,

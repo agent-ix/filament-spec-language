@@ -14,7 +14,7 @@ use fsl_package::AnalysisView;
 use fsl_replay::{
     check_simulation_certificate, replay_refinement_trace, CertificateRule, EvalFailure,
     IncompleteCause, ModelCheckLimit, ModelCheckLimits, OpenArgumentRows, PackageRefinement,
-    ReachedLimit, RefinementFailure, RefinementRead, RefinementReplayRequest,
+    RefinementFailure, RefinementRead, RefinementReplayRequest,
     RefinementTraceSettlement, RefinementWorld, SafetyOutcome, SafetyUndecided,
     SimulationCertificateRequest, StepRejection, TemporalCertificateCheck, Undetermined,
 };
@@ -417,10 +417,7 @@ fn register_history_retains_the_first_limit_and_cancellation_on_both_routes() {
                 assert!(matches!(package_cause, IncompleteCause::ResourceExhausted));
                 assert_eq!(
                     source_limit,
-                    Some(ReachedLimit {
-                        limit: ModelCheckLimit::MaxTransitions,
-                        value: 1
-                    })
+                    Some(ModelCheckLimit::MaxTransitions.stop_record(1, None))
                 );
             }
             assert_eq!(package_limit, source_limit);

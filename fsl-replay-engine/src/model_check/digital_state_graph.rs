@@ -18,7 +18,7 @@ use crate::exact_numbers::Numbers;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DigitalGraphLimit {
     /// The original native construction failed physically, rather than reaching a limit.
-    NativeConstruction(fsl_eval::simulation::ExpansionStop),
+    NativeConstruction(fsl_eval::simulation::ExpansionFailure),
     /// Maximum number of states.
     States(u64),
     /// Maximum number of transitions, including one-unit delay edges.
@@ -208,7 +208,7 @@ fn terminal_undefined(
     ctx: &mut EvalContext<'_>,
 ) -> Result<Option<UndecidedReading>, DigitalGraphLimit> {
     let system = timed.system();
-    let carried = |stop: fsl_eval::simulation::ExpansionStop| match stop.into_kernel_stop() {
+    let carried = |stop: fsl_eval::simulation::ExpansionFailure| match stop.into_kernel_stop() {
         Ok(stop) => Err(DigitalGraphLimit::Stopped(stop)),
         Err(stop) => Err(DigitalGraphLimit::NativeConstruction(stop)),
     };
@@ -379,7 +379,7 @@ fn limit_from_stop(stop: TimedStop, max_states: u64) -> DigitalGraphLimit {
         },
         TimedStop::PredicateStopped(stop) => DigitalGraphLimit::Stopped(stop),
         TimedStop::PredicateAllocation { requested, .. } => DigitalGraphLimit::NativeConstruction(
-            fsl_eval::simulation::ExpansionStop::allocation(requested),
+            fsl_eval::simulation::ExpansionFailure::allocation(requested),
         ),
         TimedStop::MaxClocks { max_clocks } => DigitalGraphLimit::Clocks(max_clocks),
         TimedStop::Undefined(_) => DigitalGraphLimit::UndefinedGuard,

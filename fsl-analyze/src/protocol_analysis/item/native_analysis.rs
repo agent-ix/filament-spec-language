@@ -142,7 +142,7 @@ fn projection(
             ))
         }
         Err((_observations, ProjectionRefusal::Cancelled(source))) => {
-            EngineReport::Refused(Refusal::Incomplete(IncompleteCause::Cancelled { source }))
+            EngineReport::Refused(Refusal::Incomplete(crate::analyze::interrupted_cause(source)))
         }
         Err((_observations, ProjectionRefusal::Missing(_))) => invalid("missing-member"),
         Err((
@@ -192,7 +192,7 @@ fn realizability<'p>(
             return Err(AnalyzeRefusal::ProtocolComparison(error))
         }
         Err((_observations, RealizabilityRefusal::Cancelled(source))) => {
-            EngineReport::Refused(Refusal::Incomplete(IncompleteCause::Cancelled { source }))
+            EngineReport::Refused(Refusal::Incomplete(crate::analyze::interrupted_cause(source)))
         }
         Err((_observations, RealizabilityRefusal::Missing(_))) => invalid("missing-member"),
         Err((

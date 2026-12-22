@@ -31,7 +31,7 @@ use crate::temporal::{
 };
 
 use crate::simulation::model::{guard_stop, GuardSite, GuardStop, ModelSimState, ModelSystem};
-use crate::simulation::{ExpansionStop, StateKey, TransitionSystem};
+use crate::simulation::{ExpansionFailure, StateKey, TransitionSystem};
 use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_foundation::stop_record::StopRecord;
 
@@ -93,7 +93,7 @@ impl ClosedExecution {
 #[derive(Debug)]
 pub enum ClosedStop {
     /// A state could not be expanded.
-    Expansion(ExpansionStop),
+    Expansion(ExpansionFailure),
     /// A state or transition has no canonical encoding.
     Encoding(EncodingRefusal),
     /// The enumeration passed its limit of executions.
@@ -1120,7 +1120,7 @@ pub fn closed_state_key(
 /// is built only by the protocol system), so an undefined one here is a
 /// broken internal invariant, never a silent drop.
 fn model_has_no_protocol_finding() -> ClosedStop {
-    ClosedStop::Expansion(ExpansionStop {
+    ClosedStop::Expansion(ExpansionFailure {
         allocation_requested: None,
         cause: filament_semantic_value::catalog::CatalogCode::new(
             "runtime_invariant",

@@ -741,7 +741,7 @@ pub(crate) fn carried_stop(ctx: &EvalContext<'_>, stop: Stop) -> ClauseDispositi
             Err(fsl_foundation::stop_record::NotAStop(Stop::Physical(physical))) => {
                 ClauseDisposition::TemporalRefusal(TemporalTraceRefusal::NativeConstruction(
                     NativeConstructionFailure::Allocation {
-                        requested: fsl_eval::simulation::ExpansionStop::from_stop(Stop::Physical(
+                        requested: fsl_eval::simulation::ExpansionFailure::from_stop(Stop::Physical(
                             physical,
                         ))
                         .allocation_requested

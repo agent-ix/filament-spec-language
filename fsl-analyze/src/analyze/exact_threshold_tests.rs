@@ -43,9 +43,7 @@ mod threshold_tests {
         };
         assert!(matches!(
             cancelled.value().incomplete_cause(),
-            Some(IncompleteCause::Cancelled {
-                source: filament_exact::CancelCause::Deadline
-            })
+            Some(IncompleteCause::Stopped { stop }) if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
         ));
         let allocation = build_refusal(
             ProductRefusal::Document(Box::new(ProbabilityDocumentError::KeyEncoding(
@@ -272,7 +270,7 @@ mod threshold_tests {
             meter: exec.bounds().limits(),
         };
         let limits = crate::exact_probabilistic::ExactProbLimits::default();
-        let stop = fsl_eval::simulation::ExpansionStop {
+        let stop = fsl_eval::simulation::ExpansionFailure {
             allocation_requested: None,
             cause: filament_semantic_value::catalog::CatalogCode::new(
                 "resource_exhausted",

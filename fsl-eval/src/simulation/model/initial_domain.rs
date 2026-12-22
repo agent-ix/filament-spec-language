@@ -12,7 +12,7 @@ pub(super) mod ranged;
 
 use crate::context::EvalContext;
 use crate::simulation::choice::{choose_integer, ChoicePoint};
-use crate::simulation::ExpansionStop;
+use crate::simulation::ExpansionFailure;
 use filament_checked::key::DeclarationKey;
 use filament_exact::{Integer, NonZeroInteger, Value};
 use fsl_semantics::model::state::{ModelState, StateObject, StatePopulation};
@@ -78,7 +78,7 @@ struct Field {
 }
 
 /// The first stop of a bounded construction, as the expansion's stop.
-fn required<T>(values: &mut Values<'_>, value: Option<T>) -> Result<T, ExpansionStop> {
+fn required<T>(values: &mut Values<'_>, value: Option<T>) -> Result<T, ExpansionFailure> {
     values.required(value).map_err(construction_stop)
 }
 
@@ -90,8 +90,8 @@ fn constructed<T>(
     mut build: impl FnMut(
         &EvalContext<'_>,
         &mut dyn DiagnosticValueAdmission,
-    ) -> Result<Option<T>, ExpansionStop>,
-) -> Result<Option<T>, ExpansionStop> {
+    ) -> Result<Option<T>, ExpansionFailure>,
+) -> Result<Option<T>, ExpansionFailure> {
     let mut built = None;
     construct(&mut |ctx, _session, admission| {
         built = Some(build(ctx, admission)?);
@@ -116,7 +116,7 @@ impl Recipe {
     pub(super) fn overrides(
         &self,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<encode::InitialOverrides>, ExpansionStop> {
+    ) -> Result<Option<encode::InitialOverrides>, ExpansionFailure> {
         let mut overrides = encode::InitialOverrides::new();
         for (field, value) in self.fields.iter().zip(&self.values) {
             ctx.bounds().poll().map_err(walk::stopped)?;
@@ -159,7 +159,7 @@ impl Recipe {
     pub(super) fn materialize(
         self,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<ModelSimState>, ExpansionStop> {
+    ) -> Result<Option<ModelSimState>, ExpansionFailure> {
         let mut state = assignment::copy(&self.base, ctx)?;
         for (field, value) in self.fields.iter().zip(self.values) {
             if assignment::assign(&mut state, field, value, ctx)?.is_none() {
@@ -177,7 +177,7 @@ fn choices(
     fields: &[Field],
     digits: &[u128],
     ctx: &EvalContext<'_>,
-) -> Result<Option<Vec<Value>>, ExpansionStop> {
+) -> Result<Option<Vec<Value>>, ExpansionFailure> {
     let mut admission = Values::new(ctx);
     let mut values = Vec::new();
     let room = admission.capacity_room(&mut values, fields.len());
@@ -218,7 +218,7 @@ impl Recipes<'_, '_> {
     pub(super) fn next_with(
         &mut self,
         ctx: &EvalContext<'_>,
-    ) -> Option<Result<Recipe, ExpansionStop>> {
+    ) -> Option<Result<Recipe, ExpansionFailure>> {
         let next = self.pull(ctx);
         if !matches!(next, Ok(Some(_))) {
             self.product = Product::Done;
@@ -226,7 +226,7 @@ impl Recipes<'_, '_> {
         next.transpose()
     }
 
-    fn pull(&mut self, ctx: &EvalContext<'_>) -> Result<Option<Recipe>, ExpansionStop> {
+    fn pull(&mut self, ctx: &EvalContext<'_>) -> Result<Option<Recipe>, ExpansionFailure> {
         if matches!(self.product, Product::Pending) {
             let Some((base, fields)) = preparation::prepared(self.system, ctx)? else {
                 return Ok(None);
@@ -288,7 +288,7 @@ impl States<'_, '_> {
     pub(super) fn next_with(
         &mut self,
         ctx: &EvalContext<'_>,
-    ) -> Option<Result<ModelSimState, ExpansionStop>> {
+    ) -> Option<Result<ModelSimState, ExpansionFailure>> {
         let state = match self.0.next_with(ctx)? {
             Ok(recipe) => recipe
                 .materialize(ctx)
@@ -312,7 +312,7 @@ pub(super) const fn states<'s, 'a>(system: &'s ModelSystem<'a>) -> States<'s, 'a
 pub(super) fn first_with_constructor(
     system: &ModelSystem<'_>,
     construct: &DiagnosticValueConstructor<'_>,
-) -> Result<Option<ModelSimState>, ExpansionStop> {
+) -> Result<Option<ModelSimState>, ExpansionFailure> {
     constructed(construct, |ctx, admission| {
         // Register the base's shared backing before any copy of it is made.
         if let Some(original) = system.initial_base.first() {
@@ -350,7 +350,7 @@ pub(super) fn draw(
     system: &ModelSystem<'_>,
     point: ChoicePoint,
     ctx: &EvalContext<'_>,
-) -> Result<Option<ModelSimState>, ExpansionStop> {
+) -> Result<Option<ModelSimState>, ExpansionFailure> {
     let Some((mut state, fields)) = preparation::prepared(system, ctx)? else {
         return Ok(None);
     };

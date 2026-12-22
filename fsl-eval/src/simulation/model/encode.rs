@@ -2607,9 +2607,7 @@ mod json_ownership_tests {
         let allocations = fsv_failing_allocator::end_counting();
         assert!(matches!(
             result,
-            Err(super::super::ModelKeyError::Stopped(Stop::Physical(
-                PhysicalStop::WorkspaceLimit { .. }
-            )))
+            Err(super::super::ModelKeyError::Stopped(stop)) if stop.cause == fsl_foundation::stop_record::StopCause::StorageLimit
         ));
         assert_eq!(allocations, 0);
     }
@@ -2622,11 +2620,9 @@ mod json_ownership_tests {
         cancel.cancel(CancelCause::Requested);
         let bounds = test_route::bounds(cancel);
         let ctx = test_route::context(&bounds, 1 << 20);
-        assert_eq!(
+        assert!(matches!(
             admit_json_payload_ownership(&value, &ctx),
-            Err(super::super::ModelKeyError::Stopped(Stop::Cancelled {
-                cause: CancelCause::Requested
-            }))
-        );
+            Err(super::super::ModelKeyError::Stopped(stop)) if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
+        ));
     }
 }

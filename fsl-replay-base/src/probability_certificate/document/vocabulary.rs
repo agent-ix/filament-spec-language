@@ -384,8 +384,8 @@ impl ProbabilityDocumentError {
     }
 }
 
-impl From<fsl_eval::simulation::ExpansionStop> for ProbabilityDocumentError {
-    fn from(stop: fsl_eval::simulation::ExpansionStop) -> Self {
+impl From<fsl_eval::simulation::ExpansionFailure> for ProbabilityDocumentError {
+    fn from(stop: fsl_eval::simulation::ExpansionFailure) -> Self {
         Self::Build(Box::new(
             crate::exact_probabilistic::ExactProbBuildIssue::Expansion(stop),
         ))

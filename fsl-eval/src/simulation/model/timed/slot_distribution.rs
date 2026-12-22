@@ -32,7 +32,7 @@ pub(super) fn distributions_in_scope(
     total: u64,
     parts: usize,
     policy: Option<&dyn super::super::key_budget::KeyPolicy>,
-) -> Result<Vec<Vec<u64>>, ExpansionStop> {
+) -> Result<Vec<Vec<u64>>, ExpansionFailure> {
     if let Some(policy) = policy {
         policy.poll()?;
     }

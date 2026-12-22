@@ -50,7 +50,7 @@ fn capture(
         model_parameters(&mut accounting, protocol, output_owner, ctx)?;
     }
     if let Some(zone) = record.zone_check.as_deref() {
-        super::super::accounting::reached(&mut accounting, zone.limit_reached())?;
+        super::super::accounting::reached(&mut accounting, zone.stop())?;
     }
     if let Some(terminal) = terminal {
         record_fingerprint_collision(&mut accounting, terminal)?;
@@ -163,7 +163,7 @@ pub(crate) fn hyper_parameters(
         }
         accounting.set_limit(used.limit.as_str(), used.value)?;
     }
-    super::super::accounting::reached(accounting, hyper.limit_reached())
+    super::super::accounting::reached(accounting, hyper.stop())
 }
 
 /// Apply model-result metadata after the engine returns its terminal value.
@@ -195,7 +195,7 @@ pub(crate) fn graph_parameters(
     for (limit, value) in graph.limits() {
         accounting.set_limit(limit.as_str(), *value)?;
     }
-    super::super::accounting::reached(accounting, graph.limit_reached())
+    super::super::accounting::reached(accounting, graph.stop())
 }
 
 #[cfg(test)]
@@ -315,8 +315,10 @@ pub(crate) fn model_metadata<T: fsl_eval::simulation::SubjectTransition, D>(
     ctx: &EvalContext<'_>,
 ) -> Result<(), AccountingError> {
     accounting.set_method(method, model.depth())?;
-    if let Some(reached) = model.limit_reached() {
-        accounting.mark_reached(reached.limit.as_str())?;
+    if let Some(reached) = model.stop() {
+        if let Some(setting) = reached.setting {
+            accounting.mark_reached(setting)?;
+        }
     }
     if let Some(memory) = model.memory_bound() {
         accounting.set_limit(memory.bound.member.as_str(), memory.bound.value)?;

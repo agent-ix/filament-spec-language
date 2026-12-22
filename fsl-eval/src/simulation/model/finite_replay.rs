@@ -32,7 +32,7 @@ impl ModelSystem<'_> {
     pub(crate) fn check_replay_evaluation(
         &self,
         outcome: &filament_eval::FamilyOutcome<filament_exact::Value>,
-    ) -> Result<(), crate::simulation::ExpansionStop> {
+    ) -> Result<(), crate::simulation::ExpansionFailure> {
         let Some(first) = &self.replay_denial else {
             return Ok(());
         };

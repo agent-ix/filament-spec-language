@@ -2255,7 +2255,7 @@ fn explore_closure(
 /// The refusal of an expansion that stopped: preserve a carried kernel stop.
 pub(super) fn expansion_fault(
     ctx: &EvalContext<'_>,
-    stop: fsl_eval::simulation::ExpansionStop,
+    stop: fsl_eval::simulation::ExpansionFailure,
     cause: &'static str,
 ) -> ReplayRefusal {
     match stop.kernel {

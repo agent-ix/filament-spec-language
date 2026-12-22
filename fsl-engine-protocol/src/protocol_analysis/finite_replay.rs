@@ -603,7 +603,7 @@ pub enum ReplayFault<S> {
     /// The model admission refused the subject.
     Admission(Box<fsl_semantics::model::observation::AdmissionFailure>),
     /// An expansion stopped before the step could be decided.
-    Stopped(fsl_eval::simulation::ExpansionStop),
+    Stopped(fsl_eval::simulation::ExpansionFailure),
     /// The expansion reported an exhausted counter without a scalar record.
     ExpansionLimit {
         /// Original counter or expansion candidate budget.
@@ -1376,7 +1376,7 @@ type FiniteReplayTemporalResult = Result<
         Result<TemporalOutcome, TemporalRefusal>,
         Option<(u64, UndefinedLocus)>,
     ),
-    fsl_eval::simulation::ExpansionStop,
+    fsl_eval::simulation::ExpansionFailure,
 >;
 
 /// Analyzer-owned document work injected at the finite-replay boundary.

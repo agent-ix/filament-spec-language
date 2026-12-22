@@ -121,7 +121,9 @@ pub fn clone_witness_with_funding(
     ctx: &EvalContext<'_>,
     output_admission: &mut OutputAdmission,
 ) -> Result<SeparatingWitnessRecord, ReplayRefusal> {
-    ctx.bounds().poll().map_err(|stop| super::stop_refusal(ctx, stop))?;
+    ctx.bounds()
+        .poll()
+        .map_err(|stop| super::stop_refusal(ctx, stop))?;
     output_admission
         .admit_projected_nodes(1)
         .map_err(ReplayRefusal::OutputAdmission)?;

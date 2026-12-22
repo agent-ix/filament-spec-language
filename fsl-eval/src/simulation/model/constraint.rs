@@ -12,7 +12,7 @@ use super::contracts::{invariant_observations, verdict, ClauseEvaluationVerdict}
 use super::walk::{stop, stopped, walk_of};
 use super::{ClauseInfo, ClauseOutcome, ModelSimState, ModelSystem, BROKEN};
 use crate::context::EvalContext;
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::ExpansionFailure;
 use crate::simulation::reduction::ConstraintValue;
 use filament_semantic_value::location::ExpressionLocation;
 use ix_trace_rs::implements;
@@ -66,7 +66,7 @@ impl ModelSystem<'_> {
         state: &ModelSimState,
         name: &str,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<ConstraintValue, ExpansionStop> {
+    ) -> Result<ConstraintValue, ExpansionFailure> {
         let clause = self
             .clauses
             .invariants
@@ -88,7 +88,7 @@ impl ModelSystem<'_> {
         state: &ModelSimState,
         node: &filament_exact::NodeKey,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<ConstraintValue, ExpansionStop> {
+    ) -> Result<ConstraintValue, ExpansionFailure> {
         let clause = self
             .clauses
             .invariants
@@ -105,7 +105,7 @@ impl ModelSystem<'_> {
         state: &ModelSimState,
         clause: &ClauseInfo,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<ConstraintValue, ExpansionStop> {
+    ) -> Result<ConstraintValue, ExpansionFailure> {
         self.check_package_context_population_bound(state, clause, ctx)?;
         let walk = walk_of(self, state, None, ctx)?;
         let mut order: Vec<usize> = (0..walk.rows.len()).collect();
@@ -161,7 +161,7 @@ impl ModelSystem<'_> {
                             stop(code)
                         }
                         ClauseOutcome::Allocation { requested, .. } => {
-                            ExpansionStop::allocation(requested)
+                            ExpansionFailure::allocation(requested)
                         }
                         ClauseOutcome::KernelRefused(refusal) => {
                             match (refusal.code(), refusal.cause()) {
@@ -195,7 +195,7 @@ impl ModelSystem<'_> {
         state: &ModelSimState,
         clause: &ClauseInfo,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<(), ExpansionStop> {
+    ) -> Result<(), ExpansionFailure> {
         let Some(owner) = self.original_package_owner else {
             return Ok(());
         };

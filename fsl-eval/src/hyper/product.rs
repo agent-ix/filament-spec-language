@@ -56,7 +56,7 @@ use crate::simulation::model::{
     ModelFinding, ModelKey, ModelRestoreError, ModelSimState, ModelSystem,
 };
 use crate::simulation::{
-    ConstraintValue, Expansion, ExpansionStop, InitialStream, OfferedReductions, Permutation,
+    ConstraintValue, Expansion, ExpansionFailure, InitialStream, OfferedReductions, Permutation,
     Plain, StateKey, SymmetryGroup, TransitionSystem,
 };
 use crate::temporal::UndefinedCause;
@@ -155,7 +155,7 @@ pub enum HyperReconstructionError {
     /// Packing or unpacking a component state stopped under the product's
     /// bounds; the stop is carried as the expansion reports it.
     #[error("component state reconstruction stopped: {0:?}")]
-    Stopped(ExpansionStop),
+    Stopped(ExpansionFailure),
 }
 
 #[implements("FR-101-AC-21")]
@@ -664,7 +664,7 @@ pub enum HyperProductHalt {
         /// The component, by its index in quantifier order.
         component: usize,
         /// Why its expansion stopped.
-        stop: ExpansionStop,
+        stop: ExpansionFailure,
     },
     /// The kernel stopped an atom's evaluation: a value limit, a storage
     /// limit or a physical failure. A cancellation is [`Self::Cancelled`].
@@ -873,7 +873,7 @@ impl<'r, 's> HyperProduct<'r, 's> {
     /// # Errors
     ///
     /// The stop the exploration engine takes; [`Self::take_halt`] says why.
-    pub fn start(&mut self, ctx: &mut EvalContext<'_>) -> Result<(), ExpansionStop> {
+    pub fn start(&mut self, ctx: &mut EvalContext<'_>) -> Result<(), ExpansionFailure> {
         let lists: Vec<Vec<ModelSimState>> = self
             .joint
             .systems
@@ -923,7 +923,7 @@ impl<'r, 's> HyperProduct<'r, 's> {
         &self,
         components: &[ModelSimState],
         ctx: &mut EvalContext<'_>,
-    ) -> Result<bool, ExpansionStop> {
+    ) -> Result<bool, ExpansionFailure> {
         let Some(name) = self.constraint else {
             return Ok(false);
         };
@@ -971,7 +971,7 @@ impl<'r, 's> HyperProduct<'r, 's> {
         components: Vec<ModelSimState>,
         property: Property,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<HyperState, ExpansionStop> {
+    ) -> Result<HyperState, ExpansionFailure> {
         let unknown_successors = self.reads_no_run
             && matches!(property, Property::Dead)
             && self.unknown_successors(&components, ctx)?;
@@ -989,7 +989,7 @@ impl<'r, 's> HyperProduct<'r, 's> {
         &self,
         components: &[ModelSimState],
         ctx: &mut EvalContext<'_>,
-    ) -> Result<bool, ExpansionStop> {
+    ) -> Result<bool, ExpansionFailure> {
         let keys = self.joint.state_keys(components, ctx)?;
         if let Some(known) = self.no_run_contracts.borrow().get(&keys) {
             return Ok(*known);
@@ -1011,7 +1011,7 @@ impl<'r, 's> HyperProduct<'r, 's> {
     }
 
     /// The property states a joint position reads into, from `before`.
-    fn step(&self, before: Before, reading: &Reading) -> Result<Vec<Property>, ExpansionStop> {
+    fn step(&self, before: Before, reading: &Reading) -> Result<Vec<Property>, ExpansionFailure> {
         let letter = match reading {
             Reading::Undefined { atom, cause } => {
                 return Ok(vec![Property::Undefined {
@@ -1086,7 +1086,7 @@ impl TransitionSystem for HyperProduct<'_, '_> {
         state: &HyperState,
         _group: &SymmetryGroup,
         ctx: &mut EvalContext<'_>,
-    ) -> Option<Result<(HyperState, Permutation), ExpansionStop>> {
+    ) -> Option<Result<(HyperState, Permutation), ExpansionFailure>> {
         if self.copy_swap.is_none() && self.key_generators.is_empty() {
             return None;
         }
@@ -1097,7 +1097,7 @@ impl TransitionSystem for HyperProduct<'_, '_> {
         &self,
         state: &HyperState,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Expansion<HyperTransition, HyperState, HyperFinding>, ExpansionStop> {
+    ) -> Result<Expansion<HyperTransition, HyperState, HyperFinding>, ExpansionFailure> {
         self.joint.poll(ctx)?;
         let before = match &state.property {
             // The first phase ends at this state; nothing follows it.

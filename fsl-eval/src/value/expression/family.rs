@@ -56,7 +56,7 @@ pub(crate) struct EvaluationEnv<'a> {
     /// The last hook call's `Evaluation.losses`, recorded like `location`.
     pub(crate) losses: Vec<filament_semantic_value::loss::LocatedLoss>,
     /// The last hook call's stop record, recorded alongside its location.
-    pub(crate) stop: Option<Box<filament_eval::StopRecord>>,
+    pub(crate) stop: Option<Box<filament_exact::StopRecord>>,
     /// The last hook call's peak live-occurrence count.
     pub(crate) peak_live_occurrences: u64,
     /// The evaluator session bound mirrored by the S6a machine.

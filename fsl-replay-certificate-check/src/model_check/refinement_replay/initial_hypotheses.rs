@@ -5,7 +5,7 @@ use filament_checked::model::refinement::CheckedRefinement;
 use filament_checked::model::state_clause::CheckedStateClause;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
-use fsl_eval::simulation::{ConstraintValue, ExpansionLimit, ExpansionStop};
+use fsl_eval::simulation::{ConstraintValue, ExpansionLimit, ExpansionFailure};
 use fsl_foundation::budget::OutputAdmission;
 use fsl_foundation::Code;
 use fsl_package_base::CheckedPackage;
@@ -88,7 +88,7 @@ fn selected<'a>(
 #[implements("FR-1051-AC-43", "FR-1051-AC-44")]
 fn stopped(
     max_candidates: u64,
-    stop: ExpansionStop,
+    stop: ExpansionFailure,
     ctx: &EvalContext<'_>,
 ) -> Result<Option<RefinementTraceSettlement>, ReplayRefusal> {
     if stop.allocation_requested.is_some() {
@@ -210,7 +210,7 @@ mod tests {
         let root = crate::exec_fixture::Root::with_cancel(&cancel);
         let ctx = root.ctx();
         cancel.cancel(filament_exact::CancelCause::Requested);
-        let physical = stopped(19, ExpansionStop::allocation(123_457), &ctx);
+        let physical = stopped(19, ExpansionFailure::allocation(123_457), &ctx);
         assert!(
             matches!(physical, Err(ReplayRefusal::NativeExpansion(native))
             if native.allocation_requested == Some(123_457) && native.limit.is_none()
@@ -219,7 +219,7 @@ mod tests {
         let cause = CatalogCode::new("runtime_invariant", "established-invariant-broken");
         let refused = stopped(
             19,
-            ExpansionStop {
+            ExpansionFailure {
                 cause,
                 limit: None,
                 allocation_requested: None,
@@ -240,7 +240,7 @@ mod tests {
         let ctx = root.ctx();
         let reading = stopped(
             19,
-            ExpansionStop {
+            ExpansionFailure {
                 cause: CatalogCode::new("resource_exhausted", "max-candidates"),
                 limit: Some(ExpansionLimit::MaxCandidates),
                 allocation_requested: None,

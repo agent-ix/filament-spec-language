@@ -39,7 +39,7 @@ use filament_semantic_value::catalog::InternalFault;
 use fsl_engine_kernel::contract_selection::select_contract;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem};
-use fsl_eval::simulation::ExpansionStop;
+use fsl_eval::simulation::ExpansionFailure;
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay_base::contract_check::vocabulary::{
@@ -227,7 +227,7 @@ fn evaluate_contract<E>(
     let mut initial = target
         .initial_cases(ctx)
         .map_err(ContractRefusal::Expansion)?;
-    let stopped = |stop: ExpansionStop| {
+    let stopped = |stop: ExpansionFailure| {
         if stop.allocation_requested.is_some() {
             return Err(ContractRefusal::Expansion(stop));
         }

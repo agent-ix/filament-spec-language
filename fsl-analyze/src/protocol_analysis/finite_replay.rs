@@ -166,7 +166,7 @@ impl engine::FiniteReplayEvaluator for NativeEvaluation {
                 Result<fsl_eval::temporal::TemporalOutcome, fsl_eval::temporal::TemporalRefusal>,
                 Option<(u64, fsl_replay::UndefinedLocus)>,
             ),
-            fsl_eval::simulation::ExpansionStop,
+            fsl_eval::simulation::ExpansionFailure,
         >,
         engine::FiniteReplayEvaluationError,
     > {

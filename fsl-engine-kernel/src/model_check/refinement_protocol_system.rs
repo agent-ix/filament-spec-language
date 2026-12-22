@@ -12,7 +12,7 @@ use fsl_eval::simulation::protocol::{
     ProtocolSystem, ProtocolTransition, Sc, SubjectMemory,
 };
 use fsl_eval::simulation::{
-    Cut, Expansion, ExpansionStop, InitialStream, StateKeyError, SubjectSystem, TransitionSystem,
+    Cut, Expansion, ExpansionFailure, InitialStream, StateKeyError, SubjectSystem, TransitionSystem,
 };
 use fsl_foundation::budget::Budget;
 use fsl_foundation::diagnostic::EncodingRefusal;
@@ -321,7 +321,7 @@ impl<'a> AbstractProtocolSystem<'a> {
         &self,
         state: &ProtocolCandidate,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Option<ExpandedAndClassified>, ExpansionStop> {
+    ) -> Result<Option<ExpandedAndClassified>, ExpansionFailure> {
         self.successors_cut_and_terminal(state, ctx)
             .map(|result| result.map(|(expanded, _)| expanded))
     }
@@ -332,13 +332,13 @@ impl<'a> AbstractProtocolSystem<'a> {
         &self,
         state: &ProtocolCandidate,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Option<(ExpandedAndClassified, Cut)>, ExpansionStop> {
+    ) -> Result<Option<(ExpandedAndClassified, Cut)>, ExpansionFailure> {
         fn wrap<M: MemoryModel>(
             system: &ProtocolSystem<'_, M>,
             state: &ProtocolState<M>,
             candidate: fn(ProtocolState<M>) -> ProtocolCandidate,
             ctx: &mut EvalContext<'_>,
-        ) -> Result<Option<(ExpandedAndClassified, Cut)>, ExpansionStop> {
+        ) -> Result<Option<(ExpandedAndClassified, Cut)>, ExpansionFailure> {
             let (expansion, cut) = system.successors_bounded(state, ctx)?;
             let terminal =
                 SubjectSystem::terminal_class(system, state, &expansion, cut.clone(), ctx)?;
@@ -376,7 +376,7 @@ impl<'a> AbstractProtocolSystem<'a> {
     pub fn binder_record_bytes(
         &self,
         transition: &ProtocolTransition,
-    ) -> Result<Option<Vec<u8>>, ExpansionStop> {
+    ) -> Result<Option<Vec<u8>>, ExpansionFailure> {
         match &self.0.inner {
             ProtocolSystemKind::Sc(system) => system.binder_record_bytes(transition),
             ProtocolSystemKind::Tso(system) => system.binder_record_bytes(transition),
@@ -389,7 +389,7 @@ impl<'a> AbstractProtocolSystem<'a> {
     pub fn binder_record_json(
         &self,
         transition: &ProtocolTransition,
-    ) -> Result<Option<serde_json::Value>, ExpansionStop> {
+    ) -> Result<Option<serde_json::Value>, ExpansionFailure> {
         match &self.0.inner {
             ProtocolSystemKind::Sc(system) => system.binder_record_json(transition),
             ProtocolSystemKind::Tso(system) => system.binder_record_json(transition),
@@ -462,7 +462,7 @@ impl<'a> AbstractProtocolSystem<'a> {
         &self,
         state: &ProtocolCandidate,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Expansion<ProtocolTransition, ProtocolCandidate, ModelFinding>, ExpansionStop> {
+    ) -> Result<Expansion<ProtocolTransition, ProtocolCandidate, ModelFinding>, ExpansionFailure> {
         match (&self.0.inner, state) {
             (ProtocolSystemKind::Sc(system), ProtocolCandidate::Sc(state)) => {
                 let expansion = system.successors(state, ctx)?;

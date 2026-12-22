@@ -1171,7 +1171,7 @@ fn value_in_domain(value: &Value, domain: &ParameterDomain) -> bool {
 fn carried(
     ctx: &EvalContext<'_>,
     stop: Stop,
-    at: Option<&filament_eval::StopRecord>,
+    at: Option<&filament_exact::StopRecord>,
 ) -> Result<label::Stop, InternalFault> {
     match stop {
         Stop::Cancelled { cause } => Ok(label::Stop::Cancelled(cause)),

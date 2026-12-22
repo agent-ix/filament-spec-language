@@ -11,7 +11,7 @@ use fsl_semantics::model::object_environment::ReferenceOrigins;
 use super::native::{Native, Stop};
 use super::producer::Producers;
 use super::values::ValueConstructionStop;
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::ExpansionFailure;
 use crate::simulation::model::{CandidateCount, DiagnosticValueBuild};
 
 /// Visit native choices immediately; neither a second domain evaluator nor an
@@ -95,8 +95,8 @@ fn remember(slot: &RefCell<Option<Stop>>, original: Stop) {
         *first = Some(original);
     }
 }
-fn unwind() -> ExpansionStop {
-    ExpansionStop {
+fn unwind() -> ExpansionFailure {
+    ExpansionFailure {
         cause: crate::simulation::model::EXHAUSTED,
         limit: None,
         allocation_requested: None,

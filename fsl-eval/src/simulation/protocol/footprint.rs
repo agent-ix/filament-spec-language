@@ -102,7 +102,7 @@ use super::{
     Thread,
 };
 use crate::model_subject::ModelInstance;
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::ExpansionFailure;
 use crate::simulation::footprint::{Footprint, Location};
 use crate::simulation::model::CandidateCount;
 use crate::simulation::model::FootprintError;
@@ -292,7 +292,7 @@ pub enum ProtocolFootprintError {
     /// cancellation or the state's enabled weak-access classification. Every
     /// stop met while deriving a footprint is this variant.
     #[error("cannot derive the footprint: {0:?}")]
-    Expansion(ExpansionStop),
+    Expansion(ExpansionFailure),
     /// An invariant of the checked protocol broke.
     #[error(transparent)]
     Refused(ProtocolRefusal),
@@ -305,7 +305,7 @@ pub enum ProtocolFootprintError {
 
 impl From<Stop> for ProtocolFootprintError {
     fn from(stop: Stop) -> Self {
-        Self::Expansion(ExpansionStop::from_stop(stop))
+        Self::Expansion(ExpansionFailure::from_stop(stop))
     }
 }
 

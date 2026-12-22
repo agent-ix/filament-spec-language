@@ -2499,9 +2499,7 @@ mod tests {
         for record in &records[1..] {
             assert!(matches!(
                 record.terminal().map(TerminalRecord::value),
-                Some(TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                    source: CancelCause::Requested,
-                }))
+                Some(TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled)
             ));
         }
         assert!(!third_ran.get());
@@ -2542,9 +2540,7 @@ mod tests {
 
         assert!(matches!(
             records[0].terminal().map(TerminalRecord::value),
-            Some(TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                source: CancelCause::Requested,
-            }))
+            Some(TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled)
         ));
     }
 

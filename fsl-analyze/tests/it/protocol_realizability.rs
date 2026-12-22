@@ -1445,17 +1445,13 @@ fn assert_protocol_terminal(actual: &TerminalValue, expected: &TerminalValue) {
             .expect("the original incomplete cause");
         match (actual, expected) {
             (
-                IncompleteCause::LimitReached {
-                    limit: a,
-                    value: av,
-                    required: ar,
-                },
-                IncompleteCause::LimitReached {
-                    limit: b,
-                    value: bv,
-                    required: br,
-                },
-            ) => assert_eq!((a, av, ar), (b, bv, br)),
+                IncompleteCause::Stopped { stop: a },
+                IncompleteCause::Stopped { stop: b },
+            ) => {
+                assert_eq!(a.setting, b.setting);
+                assert_eq!(a.bound, b.bound);
+                assert_eq!(a.needed, b.needed);
+            }
             (
                 IncompleteCause::Cancelled { source: a },
                 IncompleteCause::Cancelled { source: b },
@@ -1697,10 +1693,8 @@ fn a_driver_run_settles_each_kind_under_each_label() {
         certification: Certification::Uncertified,
     };
     let limit = || {
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            value: 1,
-            required: None,
+        TerminalValue::Incomplete(IncompleteCause::Stopped {
+            stop: ModelCheckLimit::MaxStates.stop_record(1, None),
         })
     };
     for (at, (value, label, basis, execution, truth)) in records.iter().map(axes).enumerate() {
@@ -1724,10 +1718,8 @@ fn a_driver_run_settles_each_kind_under_each_label() {
             3 | 9 => (None, unsupported),
             4 | 10 => (Some(limit()), stopped),
             11 => (
-                Some(TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::MaxTransitions,
-                    value: 1,
-                    required: None,
+                Some(TerminalValue::Incomplete(IncompleteCause::Stopped {
+                    stop: ModelCheckLimit::MaxTransitions.stop_record(1, None),
                 })),
                 stopped,
             ),

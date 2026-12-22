@@ -19,7 +19,7 @@ use super::super::contracts::Conjunction;
 use super::super::domain::values::Values;
 use super::super::walk::{stop, Walk};
 use super::super::{ClauseInfo, ModelKeyError, ModelKeyExpansionError, BROKEN};
-use crate::simulation::ExpansionStop;
+use crate::simulation::ExpansionFailure;
 use crate::value::{ClauseSetOutcome, ClauseSetPolicy};
 use fsl_foundation::QualifiedName;
 
@@ -78,11 +78,11 @@ struct Host<'walk, 'state, 'tree, 'ctx, O> {
     observations: std::marker::PhantomData<O>,
     walk: &'walk Walk<'state, 'tree, 'ctx>,
     clauses: Clauses<'walk>,
-    expansion: RefCell<Option<ExpansionStop>>,
+    expansion: RefCell<Option<ExpansionFailure>>,
 }
 
 impl<'walk, 'state, 'tree, 'ctx, O> Host<'walk, 'state, 'tree, 'ctx, O> {
-    fn unwind(&self, original: ExpansionStop) -> CallFailure {
+    fn unwind(&self, original: ExpansionFailure) -> CallFailure {
         self.expansion.borrow_mut().get_or_insert(original);
         // Private synchronous unwind only: conjunction retrieves the original
         // slot before inspecting this marker. It never becomes a native cause.
@@ -500,8 +500,8 @@ impl<'walk, 'state, 'tree, 'ctx, O: std::borrow::Borrow<Observation>> ClauseSetP
 pub(in crate::simulation::model) fn conjunction<O: std::borrow::Borrow<Observation>>(
     walk: &Walk<'_, '_, '_>,
     clauses: &[&ClauseInfo],
-    observe: impl Fn(&ClauseInfo) -> Result<AdmittedObservations<O>, ExpansionStop>,
-) -> Result<Conjunction, ExpansionStop> {
+    observe: impl Fn(&ClauseInfo) -> Result<AdmittedObservations<O>, ExpansionFailure>,
+) -> Result<Conjunction, ExpansionFailure> {
     walk.discard_diagnostic_selection();
     // An empty native conjunction has no body, cache or invocation obligation.
     if clauses.is_empty() {
@@ -631,7 +631,7 @@ fn stop_call<T, O>(
     walk: &Walk<'_, '_, '_>,
     host: &Host<'_, '_, '_, '_, O>,
     original: CallFailure,
-) -> Result<T, ExpansionStop> {
+) -> Result<T, ExpansionFailure> {
     if let Some(original) = host.expansion.borrow_mut().take() {
         return Err(original);
     }

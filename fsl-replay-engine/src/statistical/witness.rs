@@ -89,7 +89,7 @@ pub enum SampledWitnessReplay {
 pub enum SampledWitnessRefusal {
     /// The original native initial-domain construction failed physically.
     #[error("{0:?}")]
-    NativeConstruction(fsl_eval::simulation::ExpansionStop),
+    NativeConstruction(fsl_eval::simulation::ExpansionFailure),
     /// The provenance records no test of the witness's index.
     #[error("the provenance records no test {test}")]
     UnknownTest {

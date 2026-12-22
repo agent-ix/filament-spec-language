@@ -1427,10 +1427,8 @@ fn settled_under(bound: &str, limits: ExactProbLimits) -> TerminalValue {
 
 /// The typed outcome of a refuting-chain search stopped by its iteration limit.
 fn iteration_limit(value: u64) -> TerminalValue {
-    TerminalValue::Incomplete(IncompleteCause::LimitReached {
-        limit: ModelCheckLimit::ExactProbMaxIterations,
-        value,
-        required: None,
+    TerminalValue::Incomplete(IncompleteCause::Stopped {
+        stop: ModelCheckLimit::ExactProbMaxIterations.stop_record(value, None),
     })
 }
 
@@ -1445,11 +1443,9 @@ fn row_h4_retry_loop_search_over_the_iteration_limit_settles_incomplete() {
     };
     assert!(matches!(
         settled_under("<= 3.9 ms", limits),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::ExactProbMaxIterations,
-            value: 100,
-            required: None
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::ExactProbMaxIterations.setting())
+                && stop.bound == Some(100)
     ));
 }
 
@@ -1466,11 +1462,9 @@ fn row_h4_retry_loop_a_huge_horizon_stops_at_the_iteration_limit() {
     };
     assert!(matches!(
         settled_under(">= 1000000 ms", limits),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::ExactProbMaxIterations,
-            value: 1000,
-            required: None
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::ExactProbMaxIterations.setting())
+                && stop.bound == Some(1000)
     ));
 }
 
@@ -1485,11 +1479,9 @@ fn row_h4_retry_loop_an_overflowing_horizon_stops_at_the_iteration_limit() {
     };
     assert!(matches!(
         settled_under(">= 9223372036854775807 ms", limits),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::ExactProbMaxIterations,
-            value: 1000,
-            required: None
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::ExactProbMaxIterations.setting())
+                && stop.bound == Some(1000)
     ));
 }
 

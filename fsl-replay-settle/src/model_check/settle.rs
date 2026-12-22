@@ -43,7 +43,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::protocol::{
     live_instance_bound, ProtocolTransition, SubjectMemory, WeakAccessShape,
 };
-use fsl_eval::simulation::{ExpansionStop, SubjectTransition};
+use fsl_eval::simulation::{ExpansionFailure, SubjectTransition};
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::model_check::counterexample::TemporalCounterexample;
 use fsl_replay_base::model_check::outcome::{
@@ -2250,7 +2250,7 @@ pub(super) fn settlement_stop(
             ReplayRefusal::Stopped(record),
         )),
         Err(fsl_foundation::stop_record::NotAStop(stop)) => {
-            ModelCheckSettlementError::NativeConstruction(ExpansionStop::from_stop(stop))
+            ModelCheckSettlementError::NativeConstruction(ExpansionFailure::from_stop(stop))
         }
     }
 }
@@ -2377,7 +2377,7 @@ pub(super) fn row_refused(refusal: ReplayRefusal) -> Result<Row, ModelCheckSettl
     }
     if let Some(requested) = refusal.native_allocation_requested() {
         return Err(ModelCheckSettlementError::NativeConstruction(
-            ExpansionStop::allocation(requested),
+            ExpansionFailure::allocation(requested),
         ));
     }
     Ok(match refusal {
@@ -2394,7 +2394,7 @@ fn row_replay_stop(stop: filament_exact::Stop) -> Result<Row, ModelCheckSettleme
             Some(crate::settling::cancellation_stop(cause)),
         )),
         stop => Err(ModelCheckSettlementError::NativeConstruction(
-            ExpansionStop::from_stop(stop),
+            ExpansionFailure::from_stop(stop),
         )),
     }
 }
@@ -2440,7 +2440,7 @@ pub(super) fn row_stopped_shared_run(
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
 pub(super) fn row_of_check(
     check: Result<TemporalCertificateCheck, ClosureRefusal>,
-    accepted: impl FnOnce() -> Result<Row, ExpansionStop>,
+    accepted: impl FnOnce() -> Result<Row, ExpansionFailure>,
     ctx: &EvalContext<'_>,
 ) -> Result<Row, ModelCheckSettlementError> {
     use fsl_eval::simulation::{model::ModelKeyError, NotSimulated};
@@ -2454,7 +2454,7 @@ pub(super) fn row_of_check(
             failure => {
                 if let Some(requested) = failure.allocation_requested() {
                     return Err(ModelCheckSettlementError::NativeConstruction(
-                        ExpansionStop::allocation(requested),
+                        ExpansionFailure::allocation(requested),
                     ));
                 }
                 row_failed()
@@ -2467,7 +2467,7 @@ pub(super) fn row_of_check(
             refusal => {
                 if let Some(requested) = refusal.allocation_requested() {
                     return Err(ModelCheckSettlementError::NativeConstruction(
-                        ExpansionStop::allocation(requested),
+                        ExpansionFailure::allocation(requested),
                     ));
                 }
                 row_failed()
@@ -2551,7 +2551,7 @@ pub(super) fn row_of_check(
                 ),
                 fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested } => {
                     return Err(ModelCheckSettlementError::NativeConstruction(
-                        ExpansionStop::allocation(*requested),
+                        ExpansionFailure::allocation(*requested),
                     ));
                 }
                 fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_) => row_failed(),

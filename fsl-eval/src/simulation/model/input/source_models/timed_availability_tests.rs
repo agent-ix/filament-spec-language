@@ -4,7 +4,9 @@
 use super::super::{pending_timed_model, UnreadModelForm};
 use super::{PendingPackageForm, UnavailableSourceModels};
 use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
-use filament_exact::{Bounds, Cancel, CancelCause, PhysicalStop, Stop, StorageBudget, StorageClass};
+use filament_exact::{
+    Bounds, Cancel, CancelCause, PhysicalStop, Stop, StorageBudget, StorageClass,
+};
 use fsl_package_read::input_preparation::{InputPreparation, InputPreparationStop};
 use fsl_package_read::source_model_read::SourceModelFault;
 use fsl_package_read::BarePackage;
@@ -59,8 +61,8 @@ fn fixture_with_provenance(
     if ambiguous_imported_source {
         let original_identities =
             fsl_package::ReadIdentityRows::read(&identities, &original, &bounds, &storage).unwrap();
-        let roots = fsl_package_read::TimedModelNodes::from_admitted(&original, &bounds, &storage)
-            .unwrap();
+        let roots =
+            fsl_package_read::TimedModelNodes::from_admitted(&original, &bounds, &storage).unwrap();
         let source_owner = &original_identities.source_objects()[0].structural_node;
         let source = roots
             .iter()
@@ -98,7 +100,8 @@ fn fixture_with_provenance(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &bounds, &storage,
+            &bounds,
+            &storage,
         )
         .unwrap();
     check(&bare, &packages);
@@ -180,7 +183,12 @@ fn unavailable_timed_source_keeps_full_cache_and_distinct_available_model() {
         assert_eq!(owner.timed_models.len(), 1);
         assert_eq!(owner.timed_models[0].model(), "example/config-version");
         let (_, unprepared) = UnavailableSourceModels::read_bounded(
-            bare, true, true, &bounds, &storage, Some(&owner.timed_keys),
+            bare,
+            true,
+            true,
+            &bounds,
+            &storage,
+            Some(&owner.timed_keys),
         )
         .unwrap();
         assert!(

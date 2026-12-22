@@ -37,7 +37,7 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ClauseOutcome, NotMarkov};
-use fsl_eval::simulation::{ExpansionStop, SampleEnd, SampledStep};
+use fsl_eval::simulation::{ExpansionFailure, SampleEnd, SampledStep};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::setting::{Setting, SettingLimits};
 use fsl_foundation::stop_record::{StopCause, StopNeeded, StopRecord, StopUnit};
@@ -302,7 +302,7 @@ pub enum SampleHalt {
         total: StorageBox<Integer>,
     },
     /// The expansion stopped.
-    Expansion(ExpansionStop),
+    Expansion(ExpansionFailure),
     /// A semantic family stopped independently of the meter.
     FamilyIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The original semantic family cause retained by its producing request.
@@ -905,7 +905,7 @@ fn named_stop(setting: &'static str, bound: u64, needed: Option<u64>) -> Statist
 /// The refusal for a kernel `stop` met before any test began: no value
 /// existed yet, so no partial basis is reported.
 fn setup_stop(stop: Stop) -> StatisticalRefusal {
-    StatisticalRefusal::NativeConstruction(ExpansionStop::from_stop(stop))
+    StatisticalRefusal::NativeConstruction(ExpansionFailure::from_stop(stop))
 }
 
 #[derive(Clone, Debug)]

@@ -42,7 +42,7 @@ use fsl_eval::simulation::model::{
     BoundApplication, ClauseOutcome, ContractClause, ContractClauseKind, ModelFinding,
     ModelSimState, ModelSystem, OperationCases,
 };
-use fsl_eval::simulation::ExpansionStop;
+use fsl_eval::simulation::ExpansionFailure;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::exec::Exec;
 use fsl_foundation::node_wire::WireNodeId;
@@ -2131,7 +2131,7 @@ fn contract_target_judge(
         }
         StepVerdict::NativeConstruction(stop) => return Err(ContractCheckError::Expansion(stop)),
         StepVerdict::Stopped(_) => {
-            return Err(ContractCheckError::Expansion(ExpansionStop {
+            return Err(ContractCheckError::Expansion(ExpansionFailure {
                 allocation_requested: None,
                 cause: filament_semantic_value::catalog::CatalogCode::new(
                     "resource_exhausted",
@@ -2185,7 +2185,7 @@ pub enum ContractCheckError {
     /// Preserve the complete original expansion stop, including physical
     /// allocation metadata when no configured limit was involved.
     #[error("contract construction stopped: {0:?}")]
-    Expansion(ExpansionStop),
+    Expansion(ExpansionFailure),
     /// The original evaluator or contract-walk invariant failed.
     #[error("internal fault: {0:?}")]
     Fault(InternalFault),
@@ -2197,8 +2197,8 @@ impl From<InternalFault> for ContractCheckError {
     }
 }
 
-impl From<ExpansionStop> for ContractCheckError {
-    fn from(stop: ExpansionStop) -> Self {
+impl From<ExpansionFailure> for ContractCheckError {
+    fn from(stop: ExpansionFailure) -> Self {
         Self::Expansion(stop)
     }
 }
@@ -2220,7 +2220,7 @@ fn unreproduced(error: ContractCheckError) -> Result<(), ContractCheckError> {
 impl ContractCheckError {
     /// A kernel stop of the route, carried whole.
     pub(crate) fn stopped(stop: Stop) -> Self {
-        Self::Expansion(ExpansionStop::from_stop(stop))
+        Self::Expansion(ExpansionFailure::from_stop(stop))
     }
 }
 

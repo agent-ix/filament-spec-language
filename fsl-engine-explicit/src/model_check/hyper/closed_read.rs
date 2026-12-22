@@ -13,7 +13,7 @@ use fsl_eval::hyper::{
 };
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_eval::simulation::{ExpansionStop, StateKey, StateKeyError, TransitionSystem};
+use fsl_eval::simulation::{ExpansionFailure, StateKey, StateKeyError, TransitionSystem};
 use ix_trace_rs::implements;
 
 /// An invariant of the closed reading broke.
@@ -37,7 +37,7 @@ enum ClosedRead {
         /// The component whose state it was.
         component: usize,
         /// Why.
-        stop: ExpansionStop,
+        stop: ExpansionFailure,
     },
     /// A reading stopped before it found a value.
     Stopped(ClosedVerdict),

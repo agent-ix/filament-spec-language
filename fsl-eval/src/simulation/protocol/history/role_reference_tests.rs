@@ -9,7 +9,7 @@ use super::values::ValueConstructionStop;
 use crate::model_subject::ModelInstance;
 use crate::simulation::model::{DiagnosticValueBuild, ExpansionLimits, UniverseError};
 use crate::simulation::protocol::{ProtocolSystem, Sc};
-use crate::simulation::ExpansionStop;
+use crate::simulation::ExpansionFailure;
 use filament_checked::key::DeclarationKey;
 use filament_exact::{Cancel, CancelCause, ObjectReference, ValueType};
 use filament_semantic_value::catalog::InternalFault;
@@ -106,7 +106,7 @@ fn fixture(run: impl FnOnce(ProtocolSystem<'_, Sc>, ProtocolSystem<'_, Sc>)) {
 
 #[derive(Debug)]
 enum Failure {
-    Expansion(ExpansionStop),
+    Expansion(ExpansionFailure),
     Universe(UniverseError),
     Reference(InternalFault),
 }
@@ -119,8 +119,8 @@ struct Attempt {
     expected: Vec<(ObjectReference, ObjectReference)>,
     usage: DiagnosticUsage,
 }
-fn unwind() -> ExpansionStop {
-    crate::simulation::ExpansionStop {
+fn unwind() -> ExpansionFailure {
+    crate::simulation::ExpansionFailure {
         cause: crate::simulation::model::EXHAUSTED,
         limit: None,
         allocation_requested: None,

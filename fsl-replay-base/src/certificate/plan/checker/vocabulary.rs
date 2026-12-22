@@ -7,7 +7,7 @@ use filament_contract_model::CheckedNodeId;
 use filament_exact::{CancelCause, Rational};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{ClauseOutcome, SharedClauseOutcome};
-use fsl_eval::simulation::ExpansionStop;
+use fsl_eval::simulation::ExpansionFailure;
 use fsl_foundation::budget::Budget;
 use fsl_package_base::CheckedPackage;
 use fsl_package_read::BarePackage;
@@ -69,7 +69,7 @@ pub enum PlanCertificateCheckFailure {
     /// The original independent evaluator contract fault.
     Fault(filament_semantic_value::catalog::InternalFault),
     /// The model system could not expand the requested native state.
-    Expansion(ExpansionStop),
+    Expansion(ExpansionFailure),
     /// A native clause failed during model transition derivation.
     NativeEvaluation(Box<ClauseOutcome>),
     /// A retained native clause failed during stochastic derivation.

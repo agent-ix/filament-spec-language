@@ -549,13 +549,10 @@ fn a_non_local_time_lock_reproduces_by_fresh_exploration() {
         matches!(
             &settlement,
             ModelTraceObservation::Stopped {
-                reached: fsl_replay::ReachedLimit {
-                    limit: ModelCheckLimit::MaxTransitions,
-                    value: 0,
-                },
+                stop,
                 ..
             }
-        ),
+        } if stop.setting == Some(ModelCheckLimit::MaxTransitions.setting()) && stop.bound == Some(0)),
         "{settlement:?}"
     );
     let record = settle_zone_check(
@@ -814,11 +811,9 @@ fn each_timed_verdict_row_settles_as_stated() {
     );
     assert!(matches!(
         record.value().incomplete_cause(),
-        Some(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::CertificateMaxEdges,
-            value: 1,
-            required: None,
-        })
+        Some(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::CertificateMaxEdges.setting())
+                && stop.bound == Some(1)
     ));
     assert_eq!(record.value().category(), Category::Incomplete);
 
@@ -1082,13 +1077,10 @@ fn vacuity_punctuality_and_budgets_settle_as_stated() {
         .expect("the original budget stop");
     assert!(matches!(
         limit,
-        IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::ZoneMaxSymbolicStates,
-            value: 2,
-            required: None,
-        }
+        IncompleteCause::Stopped { stop }
+            if stop.setting == Some(ModelCheckLimit::ZoneMaxSymbolicStates.setting())
+                && stop.bound == Some(2)
     ));
-    assert_eq!(limit.as_str(), "limit-reached");
     assert_eq!(
         ModelCheckLimit::ZoneMaxSymbolicStates.setting(),
         "zone_check.max_symbolic_states"
@@ -1843,11 +1835,8 @@ fn live_clocks_beyond_max_clocks_settle_limit_reached() {
     let record = settle(&world, &mut output_admission, &stopped, Err(fault()));
     assert!(matches!(
         (record.value()).incomplete_cause(),
-        Some(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxClocks,
-            value: 1,
-            required: None,
-        })
+        Some(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::MaxClocks.setting()) && stop.bound == Some(1)
     ));
     assert_eq!(ModelCheckLimit::MaxClocks.as_str(), "max_clocks");
     assert_eq!(

@@ -108,7 +108,7 @@ pub fn settle_exact_prob_build_issue(
         backend_transition: None,
     };
     Ok(match issue {
-        issue @ ExactProbBuildIssue::Expansion(fsl_eval::simulation::ExpansionStop {
+        issue @ ExactProbBuildIssue::Expansion(fsl_eval::simulation::ExpansionFailure {
             allocation_requested: Some(_),
             ..
         }) => return Err(issue),

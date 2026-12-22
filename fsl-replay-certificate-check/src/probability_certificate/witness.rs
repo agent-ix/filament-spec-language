@@ -1721,7 +1721,7 @@ fn observes(
     }
 }
 fn cancelled_expansion(
-    stop: fsl_eval::simulation::ExpansionStop,
+    stop: fsl_eval::simulation::ExpansionFailure,
     cancel: &Cancel,
 ) -> ProbabilityWitnessError {
     match poll_cancel(cancel) {
@@ -1729,7 +1729,7 @@ fn cancelled_expansion(
         Ok(()) => expansion(stop),
     }
 }
-fn expansion(mut stop: fsl_eval::simulation::ExpansionStop) -> ProbabilityWitnessError {
+fn expansion(mut stop: fsl_eval::simulation::ExpansionFailure) -> ProbabilityWitnessError {
     // A kernel stop keeps its stop; only an expansion refusal is a build issue.
     match stop.kernel.take() {
         Some(kernel) => ProbabilityDocumentError::Kernel(kernel).into(),

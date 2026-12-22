@@ -37,7 +37,7 @@ use ix_trace_rs::implements;
 use super::identity::ThreadPath;
 use super::program::Program;
 use super::ProtocolRefusal;
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::ExpansionFailure;
 use crate::simulation::footprint::Location;
 use crate::simulation::model::encode::{reference_enc, value_enc, Enc, EncOwnership};
 use crate::simulation::model::{Cell, ModelSimState, ModelSystem, OperationRef};
@@ -649,7 +649,7 @@ pub enum ClassificationMode {
 /// budget the expansion reached, or another stop it settles, stops
 /// construction with that stop (FR-120 "Post-states"); a broken invariant
 /// is a fault.
-fn classification_stop(stop: ExpansionStop) -> ProtocolRefusal {
+fn classification_stop(stop: ExpansionFailure) -> ProtocolRefusal {
     if stop.is_internal_failure() {
         ProtocolRefusal::fault("attempt-identities-list")
     } else {
@@ -1758,7 +1758,7 @@ mod tests {
             ExpansionLimit::ValueLimit(LimitKind::ValueOccurrences),
             ExpansionLimit::Storage(filament_exact::StorageClass::Workspace),
         ] {
-            let stop = || ExpansionStop {
+            let stop = || ExpansionFailure {
                 allocation_requested: None,
                 cause: EXHAUSTED,
                 limit: Some(limit),
@@ -1774,7 +1774,7 @@ mod tests {
                 ("resource_exhausted", "insufficient-next-charge")
             );
         }
-        let refusal = classification_stop(ExpansionStop {
+        let refusal = classification_stop(ExpansionFailure {
             allocation_requested: None,
             cause: BROKEN,
             limit: None,

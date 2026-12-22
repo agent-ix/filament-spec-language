@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The snapshot stages left by nested count generation are presence bits.
 //! Pull the holder odometer under the caller's key policy.
-use super::{staged, DeclarationKey, ExpansionStop, ModelSimState, ModelSystem, Pick};
+use super::{staged, DeclarationKey, ExpansionFailure, ModelSimState, ModelSystem, Pick};
 use crate::context::EvalContext;
 use crate::simulation::model::{
     domain::Domain,
@@ -30,7 +30,7 @@ pub(super) fn presence(
     mut digit: u128,
     policy: &dyn KeyPolicy,
     ctx: &EvalContext<'_>,
-) -> Result<Value, ExpansionStop> {
+) -> Result<Value, ExpansionFailure> {
     match domain {
         Domain::Boolean => Ok(Value::Boolean(digit != 0)),
         Domain::Sequence {
@@ -68,7 +68,7 @@ pub(super) fn presence(
 /// How many presence values a boolean or boolean-sequence domain holds,
 /// saturating at `u128::MAX`.
 #[implements("FR-230-AC-78")]
-pub(super) fn cardinality(domain: &Domain, policy: &dyn KeyPolicy) -> Result<u128, ExpansionStop> {
+pub(super) fn cardinality(domain: &Domain, policy: &dyn KeyPolicy) -> Result<u128, ExpansionFailure> {
     match domain {
         Domain::Boolean => Ok(2),
         Domain::Sequence {
@@ -98,7 +98,7 @@ pub(in crate::simulation::model) fn write_clock_field(
     field: &DeclarationKey,
     value: Value,
     policy: &dyn KeyPolicy,
-) -> Result<(), ExpansionStop> {
+) -> Result<(), ExpansionFailure> {
     use crate::simulation::model::retained;
     use fsl_semantics::model::object_environment::ReferenceOriginWrites;
     use std::sync::Arc;
@@ -147,8 +147,8 @@ pub(in crate::simulation::model) fn visit_staged<E>(
     system: &ModelSystem<'_>,
     policy: &dyn KeyPolicy,
     ctx: &EvalContext<'_>,
-    accept: &mut impl FnMut(&ModelSimState) -> Result<Result<(), E>, ExpansionStop>,
-) -> Result<Result<(), E>, ExpansionStop> {
+    accept: &mut impl FnMut(&ModelSimState) -> Result<Result<(), E>, ExpansionFailure>,
+) -> Result<Result<(), E>, ExpansionFailure> {
     staged(
         system,
         Pick::Presence,

@@ -28,7 +28,7 @@ use ix_trace_rs::implements;
 use crate::context::EvalContext;
 use crate::simulation::model::{ClauseOutcome, ModelSimState, ModelSimulationRequest};
 use crate::simulation::protocol::{ResolvedMemory, StepReads};
-use crate::simulation::ExpansionStop;
+use crate::simulation::ExpansionFailure;
 use crate::temporal::{AtomReading, CaptureReading, LetterStop};
 
 /// FR-125's model subject.
@@ -117,7 +117,7 @@ pub enum AtomStop {
     /// (FR-380) or a population a snapshot does not list complete.
     Refused(Box<ClauseOutcome>),
     /// The state cannot be observed.
-    Unobservable(ExpansionStop),
+    Unobservable(ExpansionFailure),
     /// An invariant of the letters broke: the atom is no `holds` atom of the
     /// clause, the instance names no reference, or the evaluator faulted.
     Fault(InternalFault),
@@ -173,7 +173,7 @@ impl From<AtomStop> for LetterStop {
                 "model-letters",
                 refused_invariant(&outcome),
             )),
-            AtomStop::Unobservable(ExpansionStop {
+            AtomStop::Unobservable(ExpansionFailure {
                 allocation_requested: Some(requested),
                 ..
             }) => Self::NativeConstruction(Box::new(ClauseOutcome::Allocation {

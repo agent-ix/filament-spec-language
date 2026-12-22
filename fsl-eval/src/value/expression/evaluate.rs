@@ -48,7 +48,7 @@ use filament_checked::CheckedGraph;
 use filament_eval::Evaluation;
 use filament_eval::FamilyOutcome;
 use filament_eval::FamilyResult;
-use filament_eval::{FrameRecord, StopRecord};
+use filament_eval::FrameRecord;
 use filament_eval::{
     LiveContext, PreconditionFailure, ProtocolReferenceUnsupported, ReferenceUnresolved,
     SessionLimits, StateModelUndefined, StepReadNoProtocolPosition,
@@ -2968,11 +2968,12 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 cause,
             ));
         }
+        let stop_record = self.ctx.stop_record(stop.clone(), None).map(Box::new);
         Ok(Evaluation {
             outcome: FamilyOutcome::Evaluated(from_stop(Err(stop))),
             location,
             losses: Vec::new(),
-            stop: Some(self.stop_record()),
+            stop: stop_record,
             peak_live_occurrences: self.live_peak(),
         })
     }
@@ -2983,16 +2984,9 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             outcome: FamilyOutcome::FamilyEvaluated(result),
             location,
             losses: Vec::new(),
-            stop: Some(self.stop_record()),
+            stop: None,
             peak_live_occurrences: 0,
         }
-    }
-
-    /// The record of a stop arising now: the open call frames and the step
-    /// of the dispatch. The evaluation's own `location` is the node's
-    /// expression location, so the record names no checked occurrence.
-    fn stop_record(&self) -> Box<StopRecord> {
-        Box::new(self.ctx.stop_record(None))
     }
 
     /// The call frame a call of the function at `function` opens.

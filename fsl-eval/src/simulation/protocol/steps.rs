@@ -48,7 +48,7 @@ use super::{
     undetermined, Bound, Instance, Parallel, ParallelKey, PendingAccess, ProtocolRefusal,
     ProtocolState, ProtocolSystem, ProtocolThreadDisposition, Thread,
 };
-use crate::simulation::expansion::{Expansion, ExpansionStop};
+use crate::simulation::expansion::{Expansion, ExpansionFailure};
 use crate::simulation::footprint::Location;
 use crate::simulation::model::encode::{reference_enc, value_enc, Enc};
 use crate::simulation::model::ModelKeyExpansionError;
@@ -149,7 +149,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         &self,
         state: &ProtocolState<M>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<ProtocolTransition>, ExpansionStop> {
+    ) -> Result<Vec<ProtocolTransition>, ExpansionFailure> {
         let expansion = self.expand_bounded(state, ctx)?.0;
         let mut identities: Vec<ProtocolTransition> = expansion
             .successors
@@ -187,7 +187,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         ctx.bounds(),
                         ctx.builder(),
                     )
-                    .map_err(ExpansionStop::from_stop)?
+                    .map_err(ExpansionFailure::from_stop)?
                     else {
                         return Err(super::broken());
                     };
@@ -223,7 +223,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         &self,
         state: &ProtocolState<M>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<crate::simulation::model::TerminalClass, ExpansionStop> {
+    ) -> Result<crate::simulation::model::TerminalClass, ExpansionFailure> {
         self.successors_and_terminal(state, ctx)
             .map(|(_, terminal)| terminal)
     }
@@ -235,7 +235,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         &self,
         state: &ProtocolState<M>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<super::ProtocolSuccessorsAndTerminal<M>, ExpansionStop> {
+    ) -> Result<super::ProtocolSuccessorsAndTerminal<M>, ExpansionFailure> {
         let (expansion, cut) = self.expand_bounded(state, ctx)?;
         let terminal = self.classify(state, &expansion, cut, ctx)?;
         Ok((expansion, terminal))
@@ -246,12 +246,12 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     ///
     /// # Errors
     ///
-    /// An [`ExpansionStop`] when the admitted binder has no typed canonical
+    /// An [`ExpansionFailure`] when the admitted binder has no typed canonical
     /// representation.
     pub fn binder_record_json(
         &self,
         transition: &ProtocolTransition,
-    ) -> Result<Option<serde_json::Value>, ExpansionStop> {
+    ) -> Result<Option<serde_json::Value>, ExpansionFailure> {
         let Some(bytes) = self.binder_record_bytes(transition)? else {
             return Ok(None);
         };
@@ -265,12 +265,12 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     ///
     /// # Errors
     ///
-    /// An [`ExpansionStop`] when the admitted binder has no typed canonical
+    /// An [`ExpansionFailure`] when the admitted binder has no typed canonical
     /// representation.
     pub fn binder_record_bytes(
         &self,
         transition: &ProtocolTransition,
-    ) -> Result<Option<Vec<u8>>, ExpansionStop> {
+    ) -> Result<Option<Vec<u8>>, ExpansionFailure> {
         let Some(record) = transition.binder_record() else {
             return Ok(None);
         };
@@ -293,7 +293,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         &self,
         state: &ProtocolState<M>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<(ProtocolExpansion<M>, Cut), ExpansionStop> {
+    ) -> Result<(ProtocolExpansion<M>, Cut), ExpansionFailure> {
         self.expand_bounded_with_identity(state, super::identity_limits(), ctx)
             .map_err(default_expansion_stop)
     }
@@ -473,7 +473,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         state: &ProtocolState<M>,
         budget: &mut CandidateCount,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<StateWeakAccesses, ExpansionStop> {
+    ) -> Result<StateWeakAccesses, ExpansionFailure> {
         self.state_accesses_observing(state, budget, &ObservedIdentities::new(&state.model), ctx)
     }
 
@@ -486,7 +486,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         budget: &mut CandidateCount,
         identities: &ObservedIdentities<'_>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<StateWeakAccesses, ExpansionStop> {
+    ) -> Result<StateWeakAccesses, ExpansionFailure> {
         let mut applications = Vec::new();
         let mut readers = Vec::new();
         let empty_transitions = BTreeSet::new();
@@ -525,7 +525,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                                     &state.model,
                                     ctx,
                                 )
-                                .map_err(ExpansionStop::from)?
+                                .map_err(ExpansionFailure::from)?
                             {
                                 if self.program.events.contains_key(&reader)
                                     || self.program.messages.contains_key(&reader)
@@ -788,7 +788,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 ctx,
             )
         };
-        classified.map_err(ExpansionStop::from)
+        classified.map_err(ExpansionFailure::from)
     }
 
     /// The model locations the application `transition` of the attempt
@@ -927,7 +927,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         cursor: Cursor,
         findings: &mut Vec<ModelFinding>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<bool, ExpansionStop> {
+    ) -> Result<bool, ExpansionFailure> {
         let ProtocolState {
             model,
             instances,
@@ -997,7 +997,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         observed: &ModelSimState,
         findings: &mut Vec<ModelFinding>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<bool, ExpansionStop> {
+    ) -> Result<bool, ExpansionFailure> {
         let Reader {
             instance,
             path,
@@ -1040,7 +1040,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         observed: &ModelSimState,
         gathered: &mut Gathered<M>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<bool, ExpansionStop> {
+    ) -> Result<bool, ExpansionFailure> {
         let Some(clauses) = self.program.related.get(&node) else {
             return Ok(true);
         };
@@ -1099,7 +1099,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         state: &ProtocolState<M>,
         transition: &ProtocolTransition,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Option<String>, ExpansionStop> {
+    ) -> Result<Option<String>, ExpansionFailure> {
         let (Some(path), Some(thread)) = (transition.node(), transition.thread()) else {
             return Ok(None);
         };
@@ -1220,7 +1220,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         accesses: &StateWeakAccesses,
         gathered: &mut Gathered<M>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<(), ExpansionStop> {
+    ) -> Result<(), ExpansionFailure> {
         let record = self
             .program
             .events
@@ -1462,7 +1462,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         after: Cursor,
         gathered: &mut Gathered<M>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<(), ExpansionStop> {
+    ) -> Result<(), ExpansionFailure> {
         let ThreadStep {
             ordinal,
             path,
@@ -1530,7 +1530,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         node: ProtocolNodeId,
         gathered: &mut Gathered<M>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<(), ExpansionStop> {
+    ) -> Result<(), ExpansionFailure> {
         let join = self
             .program
             .joins
@@ -1678,7 +1678,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         node: ProtocolNodeId,
         findings: &mut Vec<ModelFinding>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<bool, ExpansionStop> {
+    ) -> Result<bool, ExpansionFailure> {
         let join = self
             .program
             .joins
@@ -1706,7 +1706,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 ClauseEvaluationVerdict::True => Ok(true),
                 ClauseEvaluationVerdict::False => Ok(false),
                 ClauseEvaluationVerdict::Undecided(ClauseOutcome::KernelStopped(stop)) => {
-                    Err(ExpansionStop::from_stop(stop))
+                    Err(ExpansionFailure::from_stop(stop))
                 }
                 ClauseEvaluationVerdict::Undecided(outcome) => {
                     findings.push(undetermined(self.program.text(node)?, outcome));
@@ -1736,7 +1736,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         node: ProtocolNodeId,
         gathered: &mut Gathered<M>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<(), ExpansionStop> {
+    ) -> Result<(), ExpansionFailure> {
         let join = self
             .program
             .joins
@@ -1840,7 +1840,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         after: Cursor,
         gathered: &mut Gathered<M>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<(), ExpansionStop> {
+    ) -> Result<(), ExpansionFailure> {
         let recommendation = self
             .program
             .recommendations
@@ -1934,7 +1934,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         observing: Observing<'_, '_>,
         gathered: &mut Gathered<M>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<(), ExpansionStop> {
+    ) -> Result<(), ExpansionFailure> {
         let Observing {
             accesses,
             identities,
@@ -2070,10 +2070,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                             read.choice,
                         ))
                     })
-                    .collect::<Result<_, ExpansionStop>>()?;
+                    .collect::<Result<_, ExpansionFailure>>()?;
                 Ok((location, reads))
             })
-            .collect::<Result<_, ExpansionStop>>()?;
+            .collect::<Result<_, ExpansionFailure>>()?;
         let mut read_applications = Vec::new();
         for (location, reads) in &reading {
             for (observed, choice) in reads {
@@ -2351,7 +2351,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         pending: &super::PendingAccess,
         gathered: &mut Gathered<M>,
         ctx: &EvalContext<'_>,
-    ) -> Result<(), ExpansionStop> {
+    ) -> Result<(), ExpansionFailure> {
         let Some(location) = pending
             .locations
             .iter()
@@ -2499,7 +2499,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         identities: &ObservedIdentities<'_>,
         gathered: &mut Gathered<M>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<(), ExpansionStop> {
+    ) -> Result<(), ExpansionFailure> {
         let key = ThreadAttempt {
             instance: ordinal,
             path: path.clone(),
@@ -3122,7 +3122,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         path: &ThreadPath,
         gathered: &mut Gathered<M>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<(), ExpansionStop> {
+    ) -> Result<(), ExpansionFailure> {
         let instance = state
             .instances
             .get(&ordinal)
@@ -3312,7 +3312,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         state: &ProtocolState<M>,
         prefix: &[&ProtocolTransition],
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<BlockedThread>, ExpansionStop> {
+    ) -> Result<Vec<BlockedThread>, ExpansionFailure> {
         self.blocked_threads_with_identity(state, prefix, super::identity_limits(), ctx)
             .map_err(default_expansion_stop)
     }
@@ -3501,7 +3501,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         path: &ThreadPath,
         node: ProtocolNodeId,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<WaitCause, ExpansionStop> {
+    ) -> Result<WaitCause, ExpansionFailure> {
         let attempt = self
             .program
             .attempts

@@ -71,7 +71,7 @@ pub enum TaskProductKeyRefusal {
 #[derive(Debug, Eq, PartialEq)]
 pub enum ExactProbabilityGraphError {
     /// The original native construction failed physically.
-    NativeConstruction(fsl_eval::simulation::ExpansionStop),
+    NativeConstruction(fsl_eval::simulation::ExpansionFailure),
     /// The caller cancelled the check, retaining its original cause.
     Cancelled(filament_exact::CancelCause),
     /// A listed successor has no state in the checker graph.

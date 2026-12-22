@@ -15,7 +15,7 @@ use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem};
 use fsl_eval::simulation::protocol::Capacities;
 #[cfg(test)]
 use fsl_eval::simulation::protocol::ResolvedMemory;
-use fsl_eval::simulation::ExpansionStop;
+use fsl_eval::simulation::ExpansionFailure;
 use fsl_replay_base::refinement::read::vocabulary::{RefinementRead, RefinementWorld};
 use fsl_replay_base::refinement::vocabulary::{
     AbstractInitial, ProtocolBindingData, ProtocolSystemsRefusal, SubjectRefusal,
@@ -98,7 +98,7 @@ fn held_initial(
         .map_err(SubjectRefusal::Stopped)?
         .iter()
         .map(|state| Ok((state.state().clone(), state.required_anchor()?.clone())))
-        .collect::<Result<Vec<_>, ExpansionStop>>()
+        .collect::<Result<Vec<_>, ExpansionFailure>>()
         .map_err(SubjectRefusal::Stopped)
 }
 
@@ -228,7 +228,7 @@ pub(super) fn open_protocol_systems_with_initial_limit<'a>(
             .map_err(SubjectRefusal::Stopped)?
             .iter()
             .map(|state| Ok((state.state().clone(), state.required_anchor()?.clone())))
-            .collect::<Result<Vec<_>, ExpansionStop>>()
+            .collect::<Result<Vec<_>, ExpansionFailure>>()
             .map_err(SubjectRefusal::Stopped)?;
         model
             .with_initial_states(initial, ctx)
@@ -390,7 +390,7 @@ pub fn with_bound_systems<'c, R>(
                             .package()
                             .node_key(form.protocol.clause(), ctx.bounds(), ctx.builder())
                             .map_err(|stop| {
-                                SubjectRefusal::Stopped(ExpansionStop::from_stop(stop))
+                                SubjectRefusal::Stopped(ExpansionFailure::from_stop(stop))
                             })?,
                         None => None,
                     };
