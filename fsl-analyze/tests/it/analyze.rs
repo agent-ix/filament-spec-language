@@ -960,7 +960,7 @@ fn run_service_with_checkpoint(
         .collect();
     let fixture = FixtureContext::new();
     let cancel = fixture.bounds().cancel();
-    settle_run_with_checkpoint(
+    crate::analyze_cli_support::settle_run_with_checkpoint_for_test(
         AnalyzeRun {
             package: &world.package,
             binding,

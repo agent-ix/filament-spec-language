@@ -957,7 +957,7 @@ fn a_call_item_fault_is_settled_by_disposition() {
             if matches!(record.value(), TerminalValue::Failed)),
         "the call item faults"
     );
-    let settled = settle_run(
+    let settled = crate::analyze_cli_support::settle_run_for_test(
         AnalyzeRun {
             source_observation: None,
             selections: &[],

@@ -1292,7 +1292,7 @@ fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
                 serde_json::Map::from_iter([("name".to_owned(), json!("Missing"))]),
             )),
         });
-        settle_run(
+        crate::analyze_cli_support::settle_run_for_test(
             AnalyzeRun {
                 source_observation: None,
                 selections: &[],

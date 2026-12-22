@@ -975,7 +975,7 @@ fn assert_vacuity_result_carrier(world: &World, name: &str, certificate: &Value)
         &limits,
         &mut exec,
     );
-    let run = settle_run(
+    let run = crate::analyze_cli_support::settle_run_for_test(
         AnalyzeRun {
             source_observation: None,
             selections: &[],
