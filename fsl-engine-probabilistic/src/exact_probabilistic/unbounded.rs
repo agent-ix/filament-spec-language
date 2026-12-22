@@ -2266,12 +2266,14 @@ fn solve_linear(
     if matrix.iter().any(|row| row.len() != size + 1) {
         return Err(UnboundedError::Singular);
     }
-    if matrix
-        .iter()
-        .flatten()
-        .any(|value| value.max_part_bits() > dense.max_rational_bits)
-    {
-        return Err(UnboundedError::MaxRationalBits);
+    for row in &matrix {
+        poll(item)?;
+        if row
+            .iter()
+            .any(|value| value.max_part_bits() > dense.max_rational_bits)
+        {
+            return Err(UnboundedError::MaxRationalBits);
+        }
     }
     let zero = item.zero()?;
     for column in 0..size {

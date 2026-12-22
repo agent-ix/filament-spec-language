@@ -746,6 +746,18 @@ fn dense_solve_admits_normalized_intermediates_within_the_value_bound() {
         solve_linear(matrix(), dense_bits(128), &item).unwrap(),
         vec![one(), zero()]
     );
+
+    // The factor 2/3 multiplied by 2 produces 4/3 (three numerator bits),
+    // even though the next normalized coefficient and final solution fit
+    // within two bits.
+    let oversized_intermediate = vec![
+        vec![ratio(3, 1), ratio(2, 1), ratio(3, 1)],
+        vec![ratio(2, 1), ratio(1, 1), ratio(2, 1)],
+    ];
+    assert_eq!(
+        solve_linear(oversized_intermediate, dense_bits(2), &item),
+        Err(UnboundedError::MaxRationalBits)
+    );
 }
 
 /// The production fraction-bias entry solves under the item and returns the
