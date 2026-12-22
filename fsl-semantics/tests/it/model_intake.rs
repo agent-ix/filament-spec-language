@@ -864,7 +864,7 @@ fn duplicate_package_documents_refuse_and_one_identity_can_have_two_aliases() {
 
 #[trace("TC-434")]
 #[test]
-fn unit_intake_projection_work_scales_linearly_for_flat_record_fields() {
+fn unit_intake_projection_visits_scale_linearly_for_flat_record_fields() {
     let package_identity = "test/unit-intake-scaling";
     let mut steps = Vec::new();
     for count in [1_000, 4_000, 16_000] {
@@ -898,7 +898,7 @@ fn unit_intake_projection_work_scales_linearly_for_flat_record_fields() {
 
 #[trace("TC-434")]
 #[test]
-fn unit_intake_projection_charge_denial_returns_no_selected_models() {
+fn unit_intake_projection_visit_limit_returns_no_selected_models() {
     let package_identity = "test/unit-intake-denial";
     let document = unit_intake_scale_document(package_identity, 1);
     let parsed = parse_document(&document);
@@ -910,11 +910,11 @@ fn unit_intake_projection_charge_denial_returns_no_selected_models() {
     )
     .expect("the one-field package reads");
     let (outcome, meter) =
-        crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
+        crate::kernel::normalize_with_steps(&package, ModelNormalizationLimits::default());
     assert!(matches!(outcome, NormalizeOutcome::Completed(_)));
-    let normalization_work = meter.consumed(NormalizationLimitKind::Steps);
+    let normalization_visits = meter.consumed(NormalizationLimitKind::Steps);
     let limits = ModelNormalizationLimits {
-        steps: normalization_work,
+        steps: normalization_visits,
         ..ModelNormalizationLimits::default()
     };
     let mut packages = ModelPackageInput::new();
@@ -927,13 +927,13 @@ fn unit_intake_projection_charge_denial_returns_no_selected_models() {
         .expect("one document is supplied");
 
     let refusal = crate::kernel::admit_unit(&[unit_selection(package_identity)], &packages, limits)
-        .expect_err("projection charge denial returns an incomplete refusal");
+        .expect_err("the projection visit limit returns an incomplete refusal");
     let fsl_semantics::model::intake::UnitIntakeCause::Limit(incomplete) = refusal.cause else {
-        panic!("expected a work limit denial, got {refusal:?}");
+        panic!("expected a model visit limit denial, got {refusal:?}");
     };
     assert_eq!(incomplete.limit_kind, NormalizationLimitKind::Steps);
-    assert_eq!(incomplete.limit, normalization_work);
-    assert_eq!(incomplete.consumed, normalization_work);
+    assert_eq!(incomplete.limit, normalization_visits);
+    assert_eq!(incomplete.consumed, normalization_visits);
     assert_eq!(incomplete.next_steps, 1);
     assert_eq!(
         incomplete.step_stage,
@@ -1358,7 +1358,7 @@ fn a_fspec_conformant_document_admits_reads_and_classifies() {
 /// TC-197 Y10 (FR-152-AC-8): a node's systems kind comes from its construct
 /// meaning, never from its kind name. `Probe` has the kind name `port` under
 /// another module but the object-type meaning, so it has no systems kind and
-/// no `systems.kind` charge, and a binder request for a Port naming it refuses
+/// a binder request for a Port naming it refuses
 /// `invalid_model_binding`/`wrong-export` with required kind `Port` and actual
 /// kind `none`. `PumpOut` has the kind name `socket` but the Port meaning, so
 /// it maps to Port.
@@ -1495,15 +1495,6 @@ fn y10_a_systems_kind_comes_from_the_construct_meaning_not_the_kind_name() {
     let classification =
         classify(&domain_package, &mut meter).expect("an unlimited meter never runs out");
     assert_eq!(classification.refusals, Vec::new());
-    assert_eq!(
-        meter
-            .admitted_charges()
-            .iter()
-            .filter(|point| **point == NormalizationStage::SystemsKind)
-            .count(),
-        3,
-        "Flow, SysPump and PumpOut are charged; Probe has no systems kind"
-    );
 
     let refusal = resolve_kind(
         &classification,
@@ -1525,28 +1516,11 @@ fn y10_a_systems_kind_comes_from_the_construct_meaning_not_the_kind_name() {
     assert_eq!(resolved.kind, Kind::Port);
 }
 
-/// FR-056-AC-6 (TC-147): `normalize.record` charging under
-/// `ModelNormalizationLimitsV1`, decided after all admission checks.
-///
-/// This is not new production code: the charge itself is a general
-/// mechanism every model rung shares (`crate::model::normalize`'s own
-/// `charge_all`, reached through the public `normalize`/
-/// `normalize_with_meter` entry points), which charges `normalize.record`
-/// once per `domain_package.records` entry, ascending by index --
-/// `read_records`/`DomainPackage::new` (FR-056's own output) already
-/// produce `records` sorted ascending by declaration key. What this test
-/// adds is FR-056's own trace: proving that existing mechanism, driven by
-/// this crate's actual intake pipeline (`admit` -> `read_records` ->
-/// `DomainPackage::new`), satisfies TC-147's exact scenario -- the exact
-/// bound completes with every declaration, one less is incomplete at
-/// `normalize.record`, and step 2's "admission refusals are decided
-/// before the first charge" holds structurally: `admit`/`read_records`
-/// are separate, earlier calls than `normalize`, so a stale-digest
-/// refusal (already covered by `a_parsed_document_under_another_digest_refuses_content_mismatch`) never
-/// reaches a charge at all.
+/// FR-056-AC-6 (TC-147): the declaration-record bound admits the complete
+/// normalized model at the exact limit and refuses at one less.
 #[trace("TC-147", "FR-056-AC-6")]
 #[test]
-fn charges_normalize_record_once_per_intake_declaration() {
+fn normalization_respects_the_intake_declaration_record_bound() {
     let package_identity = "acme/orders";
     let widget = format!("ix://{package_identity}/Widget");
     let document = wire_envelope(

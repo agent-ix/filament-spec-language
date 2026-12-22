@@ -553,7 +553,7 @@ pub fn resolve_root_field_redefinition(
 mod tests {
     use super::*;
     use fsl_semantics::model::accounting::NormalizationLimitKind;
-    use fsl_semantics::model::normalize::normalize_with_meter;
+    use fsl_semantics::model::normalize::normalize_with_steps;
     use ix_trace_rs::trace;
 
     #[test]
@@ -726,7 +726,7 @@ mod tests {
         .expect("intake retains a declaration refusal until normalization charges records");
         let bounds = crate::route::bounds(crate::check::SCALAR_UNLIMITED);
         let storage = crate::route::builder();
-        let (outcome, meter) = normalize_with_meter(
+        let (outcome, meter) = normalize_with_steps(
             &package,
             ModelNormalizationLimits::default(),
             &bounds,

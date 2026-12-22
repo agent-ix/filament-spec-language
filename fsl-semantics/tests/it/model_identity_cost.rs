@@ -105,7 +105,7 @@ struct Counters {
 
 fn counters(nodes: &[Node]) -> Counters {
     let (outcome, meter) =
-        crate::kernel::normalize_with_meter(&package(nodes), ModelNormalizationLimits::default());
+        crate::kernel::normalize_with_steps(&package(nodes), ModelNormalizationLimits::default());
     match outcome {
         NormalizeOutcome::Completed(_) => {}
         other => panic!("the shape completes at the defaults, got {other:?}"),

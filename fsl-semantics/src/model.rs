@@ -163,7 +163,7 @@ pub mod model_query {
 /// Domain-package qualification, inheritance, redefinition and canonical effective views.
 pub mod normalize {
     pub use fsl_semantics_model::model::normalize::{
-        normalize, normalize_on, normalize_shared, normalize_with_meter,
+        normalize, normalize_on, normalize_shared, normalize_with_steps,
         EffectiveParameterType, EffectiveView, EmptyRefusals, IntakeLimit, MemberPath, MemberRoot,
         ModelRefusal, ModelRefusalCause, NormalizeOutcome, ObjectUniverse, OfferedSelection,
         OwnedMemberPath, Refusals, UniverseIdentityError, ViewEntry, ViewOrderFailure,

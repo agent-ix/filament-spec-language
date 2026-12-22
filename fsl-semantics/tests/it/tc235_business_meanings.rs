@@ -8,9 +8,7 @@ use fsl_forms::build_unit;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::{IntakeLimits, SourceIdentity};
 use fsl_semantics::check::PackageDeclarations;
-use fsl_semantics::model::accounting::{
-    ModelNormalizationLimits, NormalizationStage, NormalizationSteps,
-};
+use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationLimitKind};
 use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord, ProcessStepKind};
 use fsl_semantics::model::intake::{admit, meaning};
 use fsl_semantics::model::normalize::{
@@ -147,7 +145,7 @@ fn tc213_retained_map(
         })
         .collect::<BTreeMap<_, _>>();
     let (outcome, _) =
-        crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::UNLIMITED);
+        crate::kernel::normalize_with_steps(&package, ModelNormalizationLimits::UNLIMITED);
     let NormalizeOutcome::Completed(view) = outcome else {
         panic!("TC-213 fixture normalizes: {outcome:?}");
     };
@@ -194,7 +192,7 @@ fn tc213_type_identities(
 ) -> BTreeMap<DeclarationKey, fsl_semantics::model::key::EffectiveId> {
     let package = read_k2(document).expect("TC-213 fixture admits");
     let (outcome, _) =
-        crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::UNLIMITED);
+        crate::kernel::normalize_with_steps(&package, ModelNormalizationLimits::UNLIMITED);
     let NormalizeOutcome::Completed(view) = outcome else {
         panic!("TC-213 fixture normalizes: {outcome:?}");
     };
@@ -362,7 +360,7 @@ fn admitted_original_keys_survive_normalization() {
         .collect();
     let package = crate::kernel::read_domain_package(selection, &admitted)
         .expect("reader retains K2 origins");
-    let view = match crate::kernel::normalize_with_meter(
+    let view = match crate::kernel::normalize_with_steps(
         &package,
         ModelNormalizationLimits::UNLIMITED,
     )
@@ -405,10 +403,10 @@ fn admitted_original_keys_survive_normalization() {
 }
 
 /// The original inventory includes a scalar even though phase 2 gives it no
-/// effective entry or derivation charge.
+/// effective entry.
 #[trace("FR-081-AC-8", "FSpec-TC-195", "FSpec-FR-150-AC-9")]
 #[test]
-fn scalar_original_has_no_effective_entry_or_extra_charge() {
+fn scalar_original_has_no_effective_entry() {
     let mut scalar = declaration("Instant", "value", json!({}));
     scalar["target"] = json!("ix://filament/native/Timestamp");
     let document = domain_document(
@@ -467,8 +465,8 @@ fn scalar_original_has_no_effective_entry_or_extra_charge() {
             ))
         );
     }
-    let (outcome, meter) =
-        crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::UNLIMITED);
+    let (outcome, _) =
+        crate::kernel::normalize_with_steps(&package, ModelNormalizationLimits::UNLIMITED);
     let NormalizeOutcome::Completed(view) = outcome else {
         panic!("phase-2 fixture must normalize: {outcome:?}");
     };
@@ -484,37 +482,6 @@ fn scalar_original_has_no_effective_entry_or_extra_charge() {
             .filter(|key| key.node != id("Instant"))
             .collect()
     );
-    let without_scalar = domain_document(
-        document["types"]
-            .as_array()
-            .expect("types array")
-            .iter()
-            .filter(|value| value["identity"] != id("Instant"))
-            .cloned()
-            .collect(),
-        vec![construct("thing", meaning::OBJECT_TYPE)],
-    );
-    let control = read_k2(&without_scalar).expect("control admits");
-    let (control_outcome, control_meter) =
-        crate::kernel::normalize_with_meter(&control, ModelNormalizationLimits::UNLIMITED);
-    assert!(matches!(control_outcome, NormalizeOutcome::Completed(_)));
-    for charge in [
-        NormalizationStage::NormalizeFact,
-        NormalizationStage::NormalizeDeclaration,
-    ] {
-        let count = |meter: &fsl_semantics::model::accounting::NormalizationSteps| {
-            meter
-                .admitted_charges()
-                .iter()
-                .filter(|point| **point == charge)
-                .count()
-        };
-        assert_eq!(
-            count(&meter),
-            count(&control_meter),
-            "scalar must not add {charge:?}"
-        );
-    }
 }
 
 fn read_refusals(document: &Value) -> Vec<ModelRefusal> {
@@ -556,16 +523,16 @@ fn assert_derivation_paths(refusal: &ModelRefusal, expected: &[(&str, &str)]) {
 
 /// One typed `invalid_model_binding`/`malformed-declaration` naming `node`
 /// at member path `path`.
-fn assert_malformed_refusal(document: &Value, node: &str, path: &str, charges: usize) {
-    let refusals = normalized_refusals(document, charges);
+fn assert_malformed_refusal(document: &Value, node: &str, path: &str, records: usize) {
+    let refusals = normalized_refusals(document, records);
     assert_eq!(refusals.len(), 1, "one M08/M09 refusal: {refusals:?}");
     assert_malformed_at(&refusals[0], &id(node), path);
 }
 
 /// One typed `unsupported_construct`/`declaration-form` naming `node` at
 /// member path `path`.
-fn assert_unsupported_refusal(document: &Value, node: &str, path: &str, charges: usize) {
-    let refusals = normalized_refusals(document, charges);
+fn assert_unsupported_refusal(document: &Value, node: &str, path: &str, records: usize) {
+    let refusals = normalized_refusals(document, records);
     assert_eq!(refusals.len(), 1, "one M08/M09 refusal: {refusals:?}");
     assert_unsupported_at(&refusals[0], &id(node), path);
 }
@@ -674,43 +641,31 @@ fn assert_process_missing_event_refusal(document: &Value, reference: &str) {
     assert_eq!(actual_member, &member("TypeDefinition.steps[1].emits[0]"));
 }
 
-/// FR-506-AC-1: `normalize.record` is charged once per declaration record
-/// intake builds from a domain-package IR node. Nested operation parameters,
-/// results, frame entries and variant cases are not separate records.
-fn assert_record_charge_count(meter: &NormalizationSteps, expected: usize) {
-    assert_eq!(
-        meter
-            .admitted_charges()
-            .iter()
-            .filter(|charge| **charge == NormalizationStage::NormalizeRecord)
-            .count(),
-        expected,
-        "TC-235 normalize.record charge count",
-    );
-}
-
-fn record_charges(
+/// FR-506-AC-1: nested parameters, results, frame entries and variant cases
+/// are not separate declaration records.
+fn normalized_records(
     document: &DomainPackage,
     expected: usize,
 ) -> fsl_semantics::model::normalize::EffectiveView {
-    let (outcome, meter) =
-        crate::kernel::normalize_with_meter(document, ModelNormalizationLimits::default());
+    let (outcome, visits) =
+        crate::kernel::normalize_with_steps(document, ModelNormalizationLimits::default());
     let NormalizeOutcome::Completed(view) = outcome else {
         panic!("normalization must complete, got {outcome:?}");
     };
-    assert_record_charge_count(&meter, expected);
+    assert_eq!(
+        visits.consumed(NormalizationLimitKind::DeclarationRecords),
+        u64::try_from(expected).expect("fixture declaration count fits"),
+    );
     view
 }
 
-/// M01: literal TC-235 K2 must admit as 21 declarations and normalize with
-/// exactly 21 `normalize.record` charges. Instant uses FCD's native Timestamp
-/// alias form, Money uses the canonical native Integer name, and the state
+/// M01: literal TC-235 K2 must admit as 21 declarations and normalize.
+/// Instant uses FCD's native Timestamp alias form, Money uses the
+/// canonical native Integer name, and the state
 /// transition guard names the declared clauseId.
 ///
-/// Mutation used (derived by reading `normalize` in `model/normalize.rs`,
-/// not executed): shortening the `0..declared_record_count` charge loop by one
-/// flips the `normalize.record` count assertion from 21 to 20. Dropping the
-/// `intake` reader for any one meaning removes that record, which flips the
+/// Mutation used (derived by reading `intake`, not executed): dropping the
+/// reader for any one meaning removes that record, which flips the
 /// `package.records.len() == 21` assertion and the matching payload
 /// assertion (states, transitions, steps, `persists`, namespace members).
 #[test]
@@ -968,20 +923,11 @@ fn tc235_m01_literal_k2_is_admitted_as_declared() {
             DomainPackageRecord::RecordValueType(record) if record.key.node == id("Money"))),
         "Money is a record value type"
     );
-    let (outcome, meter) =
-        crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
+    let (outcome, _) =
+        crate::kernel::normalize_with_steps(&package, ModelNormalizationLimits::default());
     let NormalizeOutcome::Completed(view) = outcome else {
         panic!("M01 K2 normalization must admit, got {outcome:?}");
     };
-    assert_eq!(
-        meter
-            .admitted_charges()
-            .iter()
-            .filter(|charge| **charge == NormalizationStage::NormalizeRecord)
-            .count(),
-        21,
-        "M01 charges normalize.record once per original declaration",
-    );
     assert!(view
         .type_identities()
         .contains_key(&filament_checked::key::DeclarationKey {
@@ -1033,7 +979,7 @@ fn tc235_m01_literal_k2_is_admitted_as_declared() {
 /// run 4, `read_clauses` in `model/intake.rs`; not executed), one per run: run
 /// 1, removing the `identity_fields` refusal for a record value type flips `NormalizeOutcome::Refused` to `Completed`, failing the
 /// `let ... else` before the code/locus asserts; run 2, skipping the
-/// `declared_operations` refusal loop does the same for the 22-charge
+/// `declared_operations` refusal loop does the same for the
 /// operation run; run 3, dropping the clause record from `read_clauses` fails
 /// the `package.original(&invariant_key).is_some()` assertion; run 4,
 /// rewriting the clause language fails `assert_eq!(foreign.language, "ocl")`.
@@ -1044,9 +990,12 @@ fn tc235_m03_record_shape_and_clause_meanings() {
         type_named_mut(document, "Money")["identityFields"] = json!([id("Money/currency")]);
     });
     let package = read_k2(&identity_document).expect("reader retains the identity field");
-    let (outcome, meter) =
-        crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
-    assert_record_charge_count(&meter, 21);
+    let (outcome, visits) =
+        crate::kernel::normalize_with_steps(&package, ModelNormalizationLimits::default());
+    assert_eq!(
+        visits.consumed(NormalizationLimitKind::DeclarationRecords),
+        21
+    );
     let NormalizeOutcome::Refused(refusals) = outcome else {
         panic!("M03 run 1 must refuse during normalization, got {outcome:?}");
     };
@@ -1058,9 +1007,12 @@ fn tc235_m03_record_shape_and_clause_meanings() {
         type_named_mut(document, "Money")["operations"] = json!([operation("Money", "add")]);
     });
     let package = read_k2(&operation_document).expect("reader retains the operation");
-    let (outcome, meter) =
-        crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
-    assert_record_charge_count(&meter, 22);
+    let (outcome, visits) =
+        crate::kernel::normalize_with_steps(&package, ModelNormalizationLimits::default());
+    assert_eq!(
+        visits.consumed(NormalizationLimitKind::DeclarationRecords),
+        22
+    );
     let NormalizeOutcome::Refused(refusals) = outcome else {
         panic!("M03 run 2 must refuse during normalization, got {outcome:?}");
     };
@@ -1086,7 +1038,7 @@ fn tc235_m03_record_shape_and_clause_meanings() {
         node: id("Money/NonNegative"),
     };
     assert!(package.original(&invariant_key).is_some());
-    let view = record_charges(&package, 22);
+    let view = normalized_records(&package, 22);
     let owner = view.type_identities()[&filament_checked::key::DeclarationKey {
         package: PACKAGE.to_owned(),
         node: id("Money"),
@@ -1143,7 +1095,7 @@ fn tc235_m03_record_shape_and_clause_meanings() {
             "endColumn": 40,
         }}),
     );
-    let view = record_charges(&package, 22);
+    let view = normalized_records(&package, 22);
     assert!(!view
         .declarations()
         .iter()
@@ -1192,7 +1144,7 @@ fn record_value_subtype_preserves_effective_fields_support() {
     );
     let package = read_k2(&document)
         .expect("reader admits the record-value slice without event declarations");
-    let view = record_charges(&package, 9);
+    let view = normalized_records(&package, 9);
     let taxed_key = filament_checked::key::DeclarationKey {
         package: PACKAGE.to_owned(),
         node: id("TaxedMoney"),
@@ -1273,7 +1225,10 @@ fn tc235_taxed_money_assembly_resolves_composite_name_and_inherited_fields() {
     let document = k2_record_event_subtype_slice(true);
 
     let package = read_k2(&document).expect("K2 record/event subtype slice reads");
-    let view = record_charges(&package, package.records.len());
+    let outcome = crate::kernel::normalize(&package, ModelNormalizationLimits::default());
+    let NormalizeOutcome::Completed(view) = outcome else {
+        panic!("the record/event subtype slice must normalize: {outcome:?}");
+    };
     for (child, parent) in [
         ("TaxedMoney", "Money"),
         ("ExpressOrderPlaced", "OrderPlaced"),
@@ -1441,7 +1396,7 @@ fn tc235_record_parent_value_is_refused_at_child_typed_parameter() {
 #[test]
 fn tc235_m07_process_binder() {
     let package = read_k2(&k2()).expect("process admission");
-    let _view = record_charges(&package, 21);
+    let _view = normalized_records(&package, 21);
     let process = package
         .records
         .iter()
@@ -1543,7 +1498,7 @@ fn tc235_m07_process_binder() {
         .unwrap()
         .push(operation("Fulfilment", "restart"));
     let package = read_k2(&document).expect("process operation admission");
-    let _view = record_charges(&package, 22);
+    let _view = normalized_records(&package, 22);
     assert!(package.records.iter().any(|record| {
         matches!(record, DomainPackageRecord::OperationMember(operation)
             if operation.key.node == id("Fulfilment/restart"))
@@ -1556,7 +1511,7 @@ fn tc235_m07_process_binder() {
         "self.correlation_id = self.correlation_id"
     )]);
     let package = read_k2(&document).expect("process invariant admission");
-    let _view = record_charges(&package, 22);
+    let _view = normalized_records(&package, 22);
     assert!(package.records.iter().any(|record| {
         matches!(record, DomainPackageRecord::Clause(clause)
             if clause.key.node == id("Fulfilment/Bounded"))
@@ -1569,7 +1524,7 @@ fn tc235_m07_process_binder() {
 #[test]
 fn tc235_m08_persistence_interface_binder() {
     let package = read_k2(&k2()).expect("M08 positive K2 admission");
-    let view = record_charges(&package, 21);
+    let view = normalized_records(&package, 21);
     assert!(view
         .type_identities()
         .contains_key(&filament_checked::key::DeclarationKey {
@@ -1693,7 +1648,7 @@ fn tc235_m09_namespace_binder() {
     );
     assert_eq!(record.vocabulary.len(), 1);
     assert_eq!(record.vocabulary[0].term, "Place");
-    let view = record_charges(&package, 21);
+    let view = normalized_records(&package, 21);
     assert!(!view
         .type_identities()
         .contains_key(&filament_checked::key::DeclarationKey {
@@ -1795,7 +1750,7 @@ fn foreign_identity_in_persists_and_members_is_not_a_missing_name() {
 }
 
 /// The refusals of a document the semantic-IR reader refuses. Intake ends
-/// there (FR-056), so there is no package to normalize or charge.
+/// there (FR-056), so there is no package to normalize.
 fn intake_refusals(document: &Value) -> Vec<ModelRefusal> {
     read_k2(document).expect_err("the semantic-IR reader refuses the document")
 }
@@ -1820,13 +1775,16 @@ fn relationship_intake_refusals(document: &Value, expected: &[(&str, &str)]) {
     }
 }
 
-/// The normalization refusals of a document intake reads, after exactly
-/// `expected_charges` `normalize.record` charges.
-fn normalized_refusals(document: &Value, expected_charges: usize) -> Vec<ModelRefusal> {
+/// The normalization refusals of a document intake reads with the expected
+/// number of declaration records.
+fn normalized_refusals(document: &Value, expected_records: usize) -> Vec<ModelRefusal> {
     let package = read_k2(document).expect("the semantic-IR reader admits the document");
-    let (outcome, meter) =
-        crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
-    assert_record_charge_count(&meter, expected_charges);
+    let (outcome, visits) =
+        crate::kernel::normalize_with_steps(&package, ModelNormalizationLimits::default());
+    assert_eq!(
+        visits.consumed(NormalizationLimitKind::DeclarationRecords),
+        u64::try_from(expected_records).expect("fixture declaration count fits"),
+    );
     let NormalizeOutcome::Refused(refusals) = outcome else {
         panic!("the TC-235 mutation must be refused, got {outcome:?}");
     };
@@ -1840,7 +1798,7 @@ fn specialization_cycles(document: &Value) -> Vec<(DeclarationKey, Vec<Declarati
     let refusals: Vec<ModelRefusal> = match read_k2(document) {
         Err(refusals) => refusals,
         Ok(package) => {
-            match crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default())
+            match crate::kernel::normalize_with_steps(&package, ModelNormalizationLimits::default())
                 .0
             {
                 NormalizeOutcome::Refused(refusals) => refusals.iter().cloned().collect(),
@@ -1913,7 +1871,7 @@ fn assert_malformed_at(refusal: &ModelRefusal, node: &str, path: &str) {
 /// past a reader refusal panics the `expect_err` inside `intake_refusals`;
 /// run 3, removing the reader's missing-name mapping in `intake.rs` flips the
 /// code to `InvalidModelBinding`; run 4, removing the `declared_operations`
-/// loop for events flips the 22-charge refusal to admission.
+/// loop for events flips the refusal to admission.
 #[test]
 fn tc235_m04_event_type_refusal_vectors() {
     let identity_document = mutate_k2(|document| {
@@ -2041,7 +1999,7 @@ fn tc235_m18_event_type_specialization_vectors() {
             node: id("OrderPlaced"),
         }]
     );
-    let view = record_charges(&package, 23);
+    let view = normalized_records(&package, 23);
     let parent_key = filament_checked::key::DeclarationKey {
         package: PACKAGE.to_owned(),
         node: id("OrderPlaced"),

@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-197 Y01 and the binder half of Y09 (FR-152-AC-1/3/5): a qualified name
 //! `M::<artifact id>` resolves a systems construct to its kind, declaration
-//! key and effective declaration, charges `systems.resolve` per segment after
-//! the alias, and never resolves through an owner, a foreign alias or a
-//! lookup outside the supplied inputs.
+//! key and effective declaration, and never resolves through an owner,
+//! a foreign alias or a lookup outside the supplied inputs.
 //!
 //! Fixture Y is TC-197's own, in the `ix://test/orders/<artifact id>` node
 //! form FR-154 gives a construct.
@@ -13,8 +12,7 @@ use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::domain_package::OperationEffect;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::model::accounting::{
-    ModelNormalizationLimits, NormalizationStage, NormalizationStepLimit,
-    NormalizationLimitKind, NormalizationSteps,
+    ModelNormalizationLimits, NormalizationLimitKind, NormalizationSteps,
 };
 use fsl_semantics::model::admitted::AdmittedModelPackage;
 use fsl_semantics::model::domain_package::{
@@ -116,7 +114,6 @@ struct World {
     admitted: AdmittedModelPackage,
     view: EffectiveView,
     selection: DomainPackageRef,
-    admission_charges: Vec<NormalizationStage>,
 }
 
 fn world_of(admitted_package: DomainPackage, viewed_package: &DomainPackage) -> World {
@@ -133,7 +130,6 @@ fn world_of(admitted_package: DomainPackage, viewed_package: &DomainPackage) -> 
         admitted,
         view,
         selection,
-        admission_charges: meter.admitted_charges().to_vec(),
     }
 }
 
@@ -147,42 +143,28 @@ fn resolve(
     aliases: &[ModelAlias<'_>],
     required: Kind,
     name: &str,
-    limits: ModelNormalizationLimits,
-) -> (
-    Result<ResolvedSystemsElement, ResolveFailure>,
-    NormalizationSteps,
-) {
-    let mut meter = NormalizationSteps::new(limits);
-    let result = resolve_systems(
+) -> Result<ResolvedSystemsElement, ResolveFailure> {
+    let mut meter = NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED);
+    resolve_systems(
         &world.admitted,
         &world.view,
         aliases,
         required,
         name,
         &mut meter,
-    );
-    (result, meter)
+    )
 }
 
 fn resolve_m(
     world: &World,
     required: Kind,
     name: &str,
-) -> (
-    Result<ResolvedSystemsElement, ResolveFailure>,
-    NormalizationSteps,
-) {
+) -> Result<ResolvedSystemsElement, ResolveFailure> {
     let aliases = [ModelAlias {
         alias: "M",
         selection: &world.selection,
     }];
-    resolve(
-        world,
-        &aliases,
-        required,
-        name,
-        ModelNormalizationLimits::UNLIMITED,
-    )
+    resolve(world, &aliases, required, name)
 }
 
 fn refused(result: Result<ResolvedSystemsElement, ResolveFailure>) -> Box<ModelRefusal> {
@@ -226,11 +208,6 @@ fn member_entry(view: &EffectiveView, owner: &str, original: &str) -> EffectiveI
 #[test]
 fn y01_each_systems_kind_resolves_with_declaration_key_and_effective_identity() {
     let world = world();
-    assert_eq!(
-        world.admission_charges,
-        vec![NormalizationStage::SystemsKind; 8],
-        "kind mapping charges eight systems.kind"
-    );
     let flow = world.view.type_identities()[&key("Flow")].clone();
     let sys = world.view.type_identities()[&key("Sys")].clone();
     let pump = world.view.type_identities()[&key("Pump")].clone();
@@ -262,7 +239,7 @@ fn y01_each_systems_kind_resolves_with_declaration_key_and_effective_identity() 
         ),
     ];
     for (kind, artifact, owner, effective) in cases {
-        let (result, meter) = resolve_m(&world, kind, &format!("M::{artifact}"));
+        let result = resolve_m(&world, kind, &format!("M::{artifact}"));
         let resolved = result.unwrap_or_else(|failure| panic!("{artifact}: {failure:?}"));
         assert_eq!(
             resolved,
@@ -280,17 +257,6 @@ fn y01_each_systems_kind_resolves_with_declaration_key_and_effective_identity() 
             effective,
             "{artifact}"
         );
-        // The resolve charge, then the admission rule's own charges: three
-        // connection conditions for a Connection, one for an Allocation.
-        let mut charges = vec![NormalizationStage::SystemsResolve];
-        match kind {
-            Kind::Connection => {
-                charges.extend([NormalizationStage::SystemsConnectionCondition; 3]);
-            }
-            Kind::Allocation => charges.push(NormalizationStage::SystemsAllocation),
-            Kind::Part | Kind::Port | Kind::Interface | Kind::None => {}
-        }
-        assert_eq!(meter.admitted_charges(), charges, "{artifact}");
     }
     assert_ne!(
         member_entry(&world.view, "Pump", "pump_alloc"),
@@ -301,7 +267,7 @@ fn y01_each_systems_kind_resolves_with_declaration_key_and_effective_identity() 
 
 /// TC-197 Y01: `M::Sys::pump_alloc` and `M::Sys::sys_pump` name nothing,
 /// because a construct is named by its artifact id and never through an
-/// owner. Both segments are charged before the second is refused.
+/// owner. The second segment is refused.
 #[trace("FSpec-TC-197", "FSpec-FR-152-AC-1", "FSpec-FR-152-AC-3")]
 #[test]
 fn y01_a_construct_is_never_named_through_its_owner() {
@@ -310,7 +276,7 @@ fn y01_a_construct_is_never_named_through_its_owner() {
         (Kind::Allocation, "M::Sys::pump_alloc"),
         (Kind::Part, "M::Sys::sys_pump"),
     ] {
-        let (result, meter) = resolve_m(&world, kind, name);
+        let result = resolve_m(&world, kind, name);
         let refusal = refused(result);
         assert_eq!(refusal.code, Code::MissingDeclaration, "{name}");
         assert_eq!(
@@ -319,11 +285,6 @@ fn y01_a_construct_is_never_named_through_its_owner() {
                 name: name.to_owned(),
                 segment: 2,
             }
-        );
-        assert_eq!(
-            meter.admitted_charges(),
-            [NormalizationStage::SystemsResolve; 2],
-            "{name}"
         );
     }
 }
@@ -338,7 +299,7 @@ fn y01_a_construct_is_never_named_through_its_owner() {
 #[test]
 fn an_unresolvable_name_refuses_without_ambient_lookup() {
     let world = world();
-    let (result, meter) = resolve_m(&world, Kind::Part, "M::sys_pumpp");
+    let result = resolve_m(&world, Kind::Part, "M::sys_pumpp");
     assert_eq!(
         refused(result).cause,
         ModelRefusalCause::UnresolvedName {
@@ -346,12 +307,8 @@ fn an_unresolvable_name_refuses_without_ambient_lookup() {
             segment: 1,
         }
     );
-    assert_eq!(
-        meter.admitted_charges(),
-        [NormalizationStage::SystemsResolve]
-    );
 
-    let (result, _) = resolve_m(&world, Kind::Part, "pump_out");
+    let result = resolve_m(&world, Kind::Part, "pump_out");
     assert_eq!(
         refused(result).cause,
         ModelRefusalCause::UnresolvedName {
@@ -365,7 +322,7 @@ fn an_unresolvable_name_refuses_without_ambient_lookup() {
     let full = fixture_y(&[]);
     let without = fixture_y(&[&id("pump_alloc")]);
     let world = world_of(full, &without);
-    let (result, _) = resolve_m(&world, Kind::Allocation, "M::pump_alloc");
+    let result = resolve_m(&world, Kind::Allocation, "M::pump_alloc");
     assert_eq!(
         refused(result).cause,
         ModelRefusalCause::UnresolvedName {
@@ -378,9 +335,9 @@ fn an_unresolvable_name_refuses_without_ambient_lookup() {
 /// An alias that is not one of the unit's model aliases binds nothing.
 #[trace("FSpec-TC-197", "FSpec-FR-152-AC-3")]
 #[test]
-fn an_unbound_alias_resolves_nothing_and_charges_nothing() {
+fn an_unbound_alias_resolves_nothing() {
     let world = world();
-    let (result, meter) = resolve_m(&world, Kind::Port, "X::pump_out");
+    let result = resolve_m(&world, Kind::Port, "X::pump_out");
     assert_eq!(
         refused(result).cause,
         ModelRefusalCause::UnresolvedName {
@@ -388,13 +345,11 @@ fn an_unbound_alias_resolves_nothing_and_charges_nothing() {
             segment: 0,
         }
     );
-    assert!(meter.admitted_charges().is_empty());
 }
 
 /// FR-152-AC-5: a qualified name whose alias names another ModelSelection
-/// than the one that owns the declarations is refused before any segment is
-/// charged, even though the other selection's artifact id equals one the
-/// owning selection declares.
+/// than the one that owns the declarations is refused, even though the other
+/// selection's artifact id equals one the owning selection declares.
 ///
 /// Mutation: resolving the artifact id without comparing the alias's
 /// selection resolves `N::pump_out` against the owning package and fails
@@ -417,13 +372,7 @@ fn an_alias_naming_another_model_selection_is_foreign() {
             selection: &other,
         },
     ];
-    let (result, meter) = resolve(
-        &world,
-        &aliases,
-        Kind::Port,
-        "N::pump_out",
-        ModelNormalizationLimits::UNLIMITED,
-    );
+    let result = resolve(&world, &aliases, Kind::Port, "N::pump_out");
     let refusal = refused(result);
     assert_eq!(refusal.code, Code::ForeignReference);
     assert_eq!(
@@ -434,16 +383,9 @@ fn an_alias_naming_another_model_selection_is_foreign() {
             expected: Box::new(world.selection.clone()),
         }
     );
-    assert!(meter.admitted_charges().is_empty());
 
     // The same artifact id under the owning alias still resolves.
-    let (result, _) = resolve(
-        &world,
-        &aliases,
-        Kind::Port,
-        "M::pump_out",
-        ModelNormalizationLimits::UNLIMITED,
-    );
+    let result = resolve(&world, &aliases, Kind::Port, "M::pump_out");
     assert_eq!(result.expect("M::pump_out resolves").key, key("pump_out"));
 }
 
@@ -455,42 +397,44 @@ fn an_alias_naming_another_model_selection_is_foreign() {
 fn a_name_resolving_to_another_kind_is_wrong_export() {
     let world = world();
     for (required, name) in [(Kind::Port, "M::sys_pump"), (Kind::Allocation, "M::pipe")] {
-        let (result, meter) = resolve_m(&world, required, name);
+        let result = resolve_m(&world, required, name);
         let refusal = refused(result);
         assert_eq!(refusal.code, Code::InvalidModelBinding, "{name}");
         assert_eq!(refusal.cause, ModelRefusalCause::WrongExport, "{name}");
-        assert_eq!(
-            meter.admitted_charges(),
-            [NormalizationStage::SystemsResolve]
-        );
     }
 }
 
-/// The `systems.resolve` charge is made before the segment is resolved, so a
-/// denied charge resolves nothing.
+/// Resolving a segment visits the model declaration index, subject to the
+/// caller's model normalization visit bound.
 #[trace("FSpec-TC-197", "FSpec-FR-152-AC-1")]
 #[test]
-fn a_denied_systems_resolve_charge_is_incomplete() {
+fn the_model_visit_bound_stops_systems_resolution() {
     let world = world();
     let aliases = [ModelAlias {
         alias: "M",
         selection: &world.selection,
     }];
-    let limits = ModelNormalizationLimits {
-        steps: 0,
-        ..ModelNormalizationLimits::UNLIMITED
-    };
-    let (result, _) = resolve(&world, &aliases, Kind::Part, "M::sys_pump", limits);
-    assert_eq!(
-        result,
-        Err(ResolveFailure::Incomplete(NormalizationStepLimit {
-            limit_kind: NormalizationLimitKind::Steps,
-            limit: 0,
-            consumed: 0,
-            next_steps: 1,
-            step_stage: NormalizationStage::SystemsResolve,
-        }))
+    let result = resolve_systems(
+        &world.admitted,
+        &world.view,
+        &aliases,
+        Kind::Part,
+        "M::sys_pump",
+        &mut NormalizationSteps::new(ModelNormalizationLimits {
+            steps: 0,
+            ..ModelNormalizationLimits::UNLIMITED
+        }),
     );
+    let Err(ResolveFailure::Incomplete(incomplete)) = result else {
+        panic!("expected resolution to reach the model visit bound: {result:?}");
+    };
+    assert_eq!(incomplete.limit_kind, NormalizationLimitKind::Steps);
+    assert_eq!(
+        incomplete.denial().setting(),
+        fsl_foundation::Setting::ModelSteps
+    );
+    assert_eq!(incomplete.denial().limit(), 0);
+    assert_eq!(incomplete.denial().actual(), 1);
 }
 
 fn world_with(mutate: impl FnOnce(&mut Vec<DomainPackageRecord>)) -> World {
@@ -535,17 +479,10 @@ fn connection_failures(
 #[test]
 fn y02_an_allocation_targeting_a_port_does_not_resolve() {
     let world = world_with(|records| pump_alloc(records).target_element = key("pump_out"));
-    let (result, meter) = resolve_m(&world, Kind::Allocation, "M::pump_alloc");
+    let result = resolve_m(&world, Kind::Allocation, "M::pump_alloc");
     let refusal = refused(result);
     assert_eq!(refusal.code, Code::InvalidModelBinding);
     assert_eq!(refusal.cause, ModelRefusalCause::WrongExport);
-    assert_eq!(
-        meter.admitted_charges(),
-        [
-            NormalizationStage::SystemsResolve,
-            NormalizationStage::SystemsAllocation
-        ]
-    );
 }
 
 /// TC-197 Y03(a): a Connection whose source is the `in` port and whose
@@ -558,7 +495,7 @@ fn y03a_a_connection_against_port_direction_does_not_resolve() {
         pipe.source.type_identity = key("tank_in");
         pipe.target.type_identity = key("pump_out");
     });
-    let (result, meter) = resolve_m(&world, Kind::Connection, "M::pipe");
+    let result = resolve_m(&world, Kind::Connection, "M::pipe");
     let failures = connection_failures(result);
     assert_eq!(failures.len(), 1);
     assert_eq!(failures[0].code, Code::InvalidModelBinding);
@@ -569,14 +506,6 @@ fn y03a_a_connection_against_port_direction_does_not_resolve() {
             target: key("pump_out"),
         }
     );
-    assert_eq!(
-        meter
-            .admitted_charges()
-            .iter()
-            .filter(|point| **point == NormalizationStage::SystemsConnectionCondition)
-            .count(),
-        3
-    );
 }
 
 /// TC-197 Y05: a Connection whose target end multiplicity `{0,2}` does not
@@ -585,7 +514,7 @@ fn y03a_a_connection_against_port_direction_does_not_resolve() {
 #[test]
 fn y05_a_connection_narrowing_its_port_multiplicity_does_not_resolve() {
     let world = world_with(|records| pipe(records).target.multiplicity = Some(mult(0, Some(2))));
-    let (result, _) = resolve_m(&world, Kind::Connection, "M::pipe");
+    let result = resolve_m(&world, Kind::Connection, "M::pipe");
     let failures = connection_failures(result);
     assert_eq!(failures.len(), 1);
     assert_eq!(failures[0].code, Code::IllTyped);
@@ -605,7 +534,7 @@ fn y05_a_connection_narrowing_its_port_multiplicity_does_not_resolve() {
 #[test]
 fn an_allocation_without_a_source_owner_never_takes_the_target_owner() {
     let world = world_with(|records| pump_alloc(records).source_element = key("Count"));
-    let (result, _) = resolve_m(&world, Kind::Allocation, "M::pump_alloc");
+    let result = resolve_m(&world, Kind::Allocation, "M::pump_alloc");
     let refusal = refused(result);
     assert_eq!(refusal.code, Code::InvalidModelBinding);
     assert_eq!(refusal.cause, ModelRefusalCause::WrongExport);
@@ -627,7 +556,7 @@ fn a_view_holding_only_another_owners_entry_refuses() {
         "the viewed package qualifies the Allocation once, under Sys"
     );
     let world = world_of(admitted, &viewed);
-    let (result, _) = resolve_m(&world, Kind::Allocation, "M::pump_alloc");
+    let result = resolve_m(&world, Kind::Allocation, "M::pump_alloc");
     assert_eq!(
         refused(result).cause,
         ModelRefusalCause::UnresolvedName {

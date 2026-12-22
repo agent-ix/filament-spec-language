@@ -365,7 +365,7 @@ fn tc235_m20_process_subtype_inherits_identity_and_steps() {
     }
     let cyclic_package = DomainPackage::new(package.model_selection.clone(), records);
     let (outcome, meter) =
-        crate::kernel::normalize_with_meter(&cyclic_package, ModelNormalizationLimits::default());
+        crate::kernel::normalize_with_steps(&cyclic_package, ModelNormalizationLimits::default());
     assert_record_charge_count(&meter, 23);
     let NormalizeOutcome::Refused(refusals) = outcome else {
         panic!("cycle must be refused, got {outcome:?}");

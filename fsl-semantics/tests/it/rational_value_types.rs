@@ -398,7 +398,7 @@ fn an_unbounded_ratio_refuses_as_a_tuple_position_and_a_variant_payload() {
             )),
             "alias {via_alias}: neither the position nor the payload is admitted"
         );
-        let (outcome, _) = crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
+        let (outcome, _) = crate::kernel::normalize_with_steps(&package, ModelNormalizationLimits::default());
         let NormalizeOutcome::Refused(refusals) = outcome else {
             panic!("alias {via_alias}: the reader's refusals surface: {outcome:?}");
         };

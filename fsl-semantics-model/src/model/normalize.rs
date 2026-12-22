@@ -4255,13 +4255,9 @@ pub fn normalize_shared(
     into_outcome(body, &meter, || domain_package)
 }
 
-/// [`normalize`], also returning the meter that ran `domain_package` under
-/// `limits`, for tests that assert the charges alongside the result.
-///
-/// Normalization charges the meter inside each phase as it works:
-/// the first denied charge stops it, so the counted limits bound the work
-/// done, not only what normalization admits.
-pub fn normalize_with_meter(
+/// [`normalize`], also returning the model stage's visit counters for
+/// diagnostics and named stage-bound reporting.
+pub fn normalize_with_steps(
     domain_package: &DomainPackage,
     limits: ModelNormalizationLimits,
     bounds: &Bounds,

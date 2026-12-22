@@ -6,7 +6,7 @@
 
 use filament_checked::key::DeclarationKey;
 use fsl_foundation::IntakeLimits;
-use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationStage};
+use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationLimitKind};
 use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord};
 use fsl_semantics::model::intake::{admit, meaning};
 use fsl_semantics::model::normalize::{EffectiveView, NormalizeOutcome};
@@ -135,19 +135,14 @@ fn read_authored(document: &Value) -> DomainPackage {
 }
 
 fn normalized(package: &DomainPackage, declarations: usize) -> EffectiveView {
-    let (outcome, meter) =
-        crate::kernel::normalize_with_meter(package, ModelNormalizationLimits::UNLIMITED);
+    let (outcome, visits) =
+        crate::kernel::normalize_with_steps(package, ModelNormalizationLimits::UNLIMITED);
     let NormalizeOutcome::Completed(view) = outcome else {
         panic!("business declarations must normalize: {outcome:?}");
     };
     assert_eq!(
-        meter
-            .admitted_charges()
-            .iter()
-            .filter(|point| **point == NormalizationStage::NormalizeRecord)
-            .count(),
-        declarations,
-        "one normalize.record charge per original declaration",
+        visits.consumed(NormalizationLimitKind::DeclarationRecords),
+        u64::try_from(declarations).expect("fixture declaration count fits"),
     );
     view
 }
@@ -172,7 +167,7 @@ fn expected_keys(package: &str, nodes: &[&str]) -> Vec<DeclarationKey> {
 /// Trace: FSpec-FR-208-AC-10, FSpec-FR-154-AC-1
 #[trace("FSpec-TC-235")]
 #[test]
-fn record_invariant_is_preserved_as_a_charged_declaration() {
+fn record_invariant_is_preserved_as_an_original_declaration() {
     let p = "test/record-invariant";
     let package = read_authored(&document(
         p,
@@ -682,7 +677,7 @@ fn operation_signature_type_meaning_matrix() {
         ));
         let package = DomainPackage::new(base.model_selection.clone(), records);
         let (outcome, _) =
-            crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::UNLIMITED);
+            crate::kernel::normalize_with_steps(&package, ModelNormalizationLimits::UNLIMITED);
         if allowed {
             let NormalizeOutcome::Completed(view) = outcome else {
                 panic!("declared signature type {name} must admit: {outcome:?}");
@@ -994,7 +989,7 @@ fn authored_refusals(document: &Value) -> Vec<fsl_semantics::model::normalize::M
         Err(refusals) => return refusals,
     };
     let (outcome, _) =
-        crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
+        crate::kernel::normalize_with_steps(&package, ModelNormalizationLimits::default());
     match outcome {
         NormalizeOutcome::Refused(refusals) => refusals.iter().cloned().collect(),
         NormalizeOutcome::Stopped(stop) => panic!("the roomy test limits stop nothing: {stop:?}"),
@@ -1273,7 +1268,7 @@ fn inherited_business_members_derive_the_inherit_fact_only() {
     }));
     let package = DomainPackage::new(base.model_selection, records);
     let (outcome, _meter) =
-        crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::UNLIMITED);
+        crate::kernel::normalize_with_steps(&package, ModelNormalizationLimits::UNLIMITED);
     let NormalizeOutcome::Completed(view) = outcome else {
         panic!("inheriting business members must normalize: {outcome:?}");
     };

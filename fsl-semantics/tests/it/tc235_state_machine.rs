@@ -1360,7 +1360,7 @@ fn tc1049_view_exposes_machine_scope_and_conformance_by_key() {
     // identities are the baseline for the read view.
     let without_calls = {
         let (outcome, _) =
-            crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
+            crate::kernel::normalize_with_steps(&package, ModelNormalizationLimits::default());
         let NormalizeOutcome::Completed(fresh) = outcome else {
             panic!("normalization must complete");
         };

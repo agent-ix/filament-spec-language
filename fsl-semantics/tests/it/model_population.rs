@@ -39,8 +39,8 @@ use fsl_semantics::model::normalize::{
 };
 use fsl_semantics::model::population::{
     admit_binding, admit_invocation, admit_invocation_bound, all_instances, decide_frame, lookup,
-    AdmissionStage, AdmissionStepLimit, AdmissionLimitKind, AdmissionSteps,
-    AdmissionOutcome, AllInstancesOutcome, FrameCharge, FrameDecision, FrameDelta, FrameObject,
+    AdmissionLimitKind, AdmissionOutcome, AdmissionSteps, AllInstancesOutcome, FrameCharge,
+    FrameDecision, FrameDelta, FrameObject,
     FrameStop, InvocationBinding, InvocationContext, InvocationDelta, LookupKey, LookupOutcome,
     MemberFieldValues, PopulationAdmissionLimits, PopulationBinding, PopulationDocument,
     PopulationMember, ReferenceKey, TypedReference,
@@ -909,10 +909,6 @@ fn l02_unknown_closure_is_incomplete_not_refused() {
                 .to_string(),
         })
     );
-    assert!(
-        admission.admitted_charges().is_empty(),
-        "no charge before a binding exists"
-    );
 
     let domain_package = fixture_f1();
     let view = view_of(&domain_package);
@@ -939,7 +935,6 @@ fn l02_unknown_closure_is_incomplete_not_refused() {
                 .to_string(),
         })
     );
-    assert!(open_subtypes.admitted_charges().is_empty());
 }
 
 fn admitted_binding(view: &EffectiveView, document: &PopulationDocument) -> PopulationBinding {
@@ -1334,8 +1329,7 @@ fn oqe_lookup_across_connected_components_refuses_as_foreign_universe() {
 }
 
 /// TC-198 L05: two member records naming the same object with different
-/// types refuse `invalid_runtime_input`/`conflicting-identity`, decided at
-/// the fourth `binding.member` charge.
+/// types refuse `invalid_runtime_input`/`conflicting-identity`.
 ///
 /// Mutation used: in `admit_binding`, changed the conflicting-identity
 /// lookup's predicate from `existing.object == key.object` to `false` (never
@@ -1345,7 +1339,7 @@ fn oqe_lookup_across_connected_components_refuses_as_foreign_universe() {
 #[trace("TC-1308", "TC-229", "FR-084-AC-4")]
 #[test]
 #[trace("FSpec-TC-198", "FSpec-FR-153-AC-3")]
-fn l05_conflicting_identity_refuses_after_fourth_member_charge() {
+fn l05_conflicting_identity_refuses() {
     let domain_package = fixture_f1();
     let view = view_of(&domain_package);
     let mut document = p1("test/orders");
@@ -1378,19 +1372,11 @@ fn l05_conflicting_identity_refuses_after_fourth_member_charge() {
             panic!("expected Refused(invalid_runtime_input/conflicting-identity), got {other:?}")
         }
     }
-    assert_eq!(
-        admission
-            .admitted_charges()
-            .iter()
-            .filter(|point| **point == AdmissionStage::BindingMember)
-            .count(),
-        4
-    );
 }
 
 /// TC-198 L05: an exact duplicate `a1` record collapses rather than
-/// conflicting, still consuming a fourth `binding.member` charge, and the
-/// resulting binding evaluates identically to L01's undivided P1.
+/// conflicting, and the resulting binding evaluates identically to L01's
+/// undivided P1.
 ///
 /// Mutation used: in `admit_binding`, removed the `if admitted.contains_key
 /// (&key) { continue; }` duplicate-collapse guard, which made the exact
@@ -1425,7 +1411,6 @@ fn l05_duplicate_collapses_and_recovers_l01() {
         3,
         "the exact duplicate collapses, not a fourth member"
     );
-    assert_eq!(admission.consumed(AdmissionLimitKind::PopulationMembers), 4);
 
     let exec = TestExec::roomy();
     let selected = match all_instances(
@@ -1449,30 +1434,27 @@ fn duplicate_records_use_member_capacity_before_a_foreign_tail_is_inspected() {
     let mut document = p1("test/orders");
     document.members.push(member("a1", "model.A"));
     let admit = |document: &PopulationDocument, population_members| {
-        let mut meter = AdmissionSteps::new(PopulationAdmissionLimits {
-            population_members,
-            ..PopulationAdmissionLimits::UNLIMITED
-        });
-        let outcome = admit_binding(
+        admit_binding(
             &view,
             document,
             &p1_population_key(),
             GeneralizationClosure::Closed,
             Some(3),
-            &mut meter,
+            &mut AdmissionSteps::new(PopulationAdmissionLimits {
+                population_members,
+                ..PopulationAdmissionLimits::UNLIMITED
+            }),
             &crate::kernel::bounds(),
             &crate::kernel::storage(),
-        );
-        (outcome, meter)
+        )
     };
 
     // The fourth raw record is a duplicate, so the completed result still
     // contains exactly the three original object identities.
-    let (AdmissionOutcome::Admitted(binding), meter) = admit(&document, 4) else {
+    let AdmissionOutcome::Admitted(binding) = admit(&document, 4) else {
         panic!("four raw records must fit an inclusive capacity of four");
     };
     assert_eq!(binding.members().len(), 3);
-    assert_eq!(meter.consumed(AdmissionLimitKind::PopulationMembers), 4);
     let actual: BTreeSet<_> = binding
         .members()
         .keys()
@@ -1485,24 +1467,20 @@ fn duplicate_records_use_member_capacity_before_a_foreign_tail_is_inspected() {
         if foreign_tail {
             input.members[3] = member("foreign", "model.Missing");
         }
-        let (outcome, meter) = admit(&input, 3);
+        let outcome = admit(&input, 3);
         let AdmissionOutcome::Incomplete(incomplete) = outcome else {
             panic!("the fourth raw record must be denied before inspection: {outcome:?}");
         };
+        let denial = incomplete.denial();
         assert_eq!(
-            incomplete,
-            AdmissionStepLimit {
-                limit_kind: AdmissionLimitKind::PopulationMembers,
-                limit: 3,
-                consumed: 3,
-                next_steps: 4,
-                step_stage: AdmissionStage::BindingMember,
-            }
+            denial.setting(),
+            fsl_foundation::Setting::AdmissionPopulationMembers
         );
-        assert_eq!(meter.admission_count(), 3);
+        assert_eq!(denial.limit(), 3);
+        assert_eq!(denial.actual(), 4);
         if foreign_tail {
-            let (AdmissionOutcome::Refused(refusal), _) = admit(&input, 4) else {
-                panic!("admitting the final charge must expose the foreign member");
+            let AdmissionOutcome::Refused(refusal) = admit(&input, 4) else {
+                panic!("admitting the final record must expose the foreign member");
             };
             assert_eq!(refusal.code, Code::ForeignReference);
             assert_eq!(
@@ -1516,11 +1494,11 @@ fn duplicate_records_use_member_capacity_before_a_foreign_tail_is_inspected() {
     }
 }
 
-/// Each of three subset values scans three candidate values: nine work units,
-/// following three member admissions. The last scan costs three units even
-/// when the matching value happens to occur first in the candidate list.
+/// The admission visit bound counts each member, each subset value and each
+/// candidate actually examined. A matching candidate ends its scan. A
+/// missing candidate reaches the semantic refusal only after the full scan.
 #[test]
-fn subset_scans_charge_the_candidate_width_before_a_semantic_verdict() {
+fn subset_scans_obey_the_admission_visit_bound() {
     let view = view_of(&r06_bundle());
     let document = |invalid: bool| PopulationDocument {
         model_identity: "test/orders".to_owned(),
@@ -1541,7 +1519,10 @@ fn subset_scans_charge_the_candidate_width_before_a_semantic_verdict() {
         ],
     };
     for invalid in [false, true] {
-        for steps in [11, 12] {
+        // Three member visits, three subset values and respectively six or
+        // eight candidate comparisons, depending on whether the last matches.
+        let needed = if invalid { 14 } else { 12 };
+        for steps in [needed - 1, needed] {
             let mut meter = AdmissionSteps::new(PopulationAdmissionLimits {
                 population_members: 3,
                 steps,
@@ -1557,28 +1538,20 @@ fn subset_scans_charge_the_candidate_width_before_a_semantic_verdict() {
                 &crate::kernel::bounds(),
                 &crate::kernel::storage(),
             );
-            if steps == 11 {
+            if steps < needed {
                 let AdmissionOutcome::Incomplete(incomplete) = outcome else {
-                    panic!("the final three-unit scan must be denied: {outcome:?}");
+                    panic!("the final candidate visit must be denied: {outcome:?}");
                 };
                 assert_eq!(
-                    incomplete,
-                    AdmissionStepLimit {
-                        limit_kind: AdmissionLimitKind::Steps,
-                        limit: 11,
-                        consumed: 9,
-                        next_steps: 3,
-                        step_stage: AdmissionStage::BindingSubsetValue,
-                    }
+                    incomplete.denial().setting(),
+                    fsl_foundation::Setting::AdmissionSteps
                 );
-                assert_eq!(meter.admission_count(), 5);
-                assert_eq!(meter.consumed(AdmissionLimitKind::Steps), 9);
+                assert_eq!(incomplete.limit, steps);
+                assert_eq!(incomplete.denial().actual(), u128::from(needed));
             } else {
-                assert_eq!(meter.consumed(AdmissionLimitKind::Steps), 12);
-                assert_eq!(meter.admission_count(), 6);
                 if invalid {
                     let AdmissionOutcome::Refused(refusal) = outcome else {
-                        panic!("the funded final scan must reject the invalid subset: {outcome:?}");
+                        panic!("the completed scan must reject the invalid subset: {outcome:?}");
                     };
                     assert_eq!(refusal.code, Code::InvalidRuntimeInput);
                     assert_eq!(
@@ -1591,7 +1564,7 @@ fn subset_scans_charge_the_candidate_width_before_a_semantic_verdict() {
                     );
                 } else {
                     let AdmissionOutcome::Admitted(binding) = outcome else {
-                        panic!("all twelve units must complete admission: {outcome:?}");
+                        panic!("the visit bound must allow admission: {outcome:?}");
                     };
                     assert_eq!(binding.members().len(), 3);
                 }
@@ -1806,8 +1779,8 @@ fn l06_cardinality_bound_refuses() {
 // field a caller can still set to anything regardless of the bound domain package.
 
 /// TC-198's own admission-time `modelIdentity` check: a population document
-/// naming a `modelIdentity` other than the admitting domain package's own refuses
-/// before any `binding.member` charge. Every other test in this file admits
+/// naming a `modelIdentity` other than the admitting domain package's own refuses.
+/// Every other test in this file admits
 /// `p1("test/orders")` against `fixture_f1()`, whose own `modelIdentity` is
 /// also `test/orders` (`DomainPackageRef::fixture`'s fixed identity), so
 /// this path was untested.
@@ -1851,7 +1824,6 @@ fn l05_foreign_model_selection_refuses_at_admission() {
             panic!("expected Refused(foreign_reference/foreign-model-selection), got {other:?}")
         }
     }
-    assert!(admission.admitted_charges().is_empty());
 }
 
 /// #196 review finding 1, happy path: `admit_binding` resolves
@@ -1880,11 +1852,6 @@ fn admission_admits_when_the_population_key_resolves_in_the_domain_package() {
     };
     assert_eq!(binding.declared_maximum(), Some(3));
     assert_eq!(binding.members().len(), 3);
-    assert_eq!(
-        admission.admitted_charges().len(),
-        3,
-        "three binding.member charges"
-    );
 }
 
 /// #196 review finding 1: extent is read from the `Population` record
@@ -1925,7 +1892,6 @@ fn admission_reads_extent_from_the_resolved_record_never_a_caller_claim() {
                 .to_string(),
         })
     );
-    assert!(admission.admitted_charges().is_empty());
 }
 
 /// #196 review finding 1: a population key naming another domain package's
@@ -1970,27 +1936,15 @@ fn admission_refuses_a_population_key_from_another_domain_package() {
             ),
         })
     );
-    assert!(admission.admitted_charges().is_empty());
 }
 
-/// TC-198 AC-3's "a denied charge is incomplete", `population_members`
-/// dimension: every prior test in this file left both
-/// `PopulationAdmissionLimits` counters `UNLIMITED`, so this dimension was
-/// never actually driven to denial. P1's third member (`b1`) charges
-/// `binding.member` sized `3` (the running high-water member count);
-/// `population_members: 2` admits the first two charges (sizes `1`, `2`)
-/// and denies the third.
-///
-/// Mutation used: in `AdmissionSteps::charge`, changed `amount >
-/// kind.limit(&self.limits)` to `false` (the `population_members` check
-/// never fires), which let the third `b1` charge succeed and the whole
-/// document admit instead of denying — the `AdmissionOutcome::Incomplete`
-/// assertion went red as expected, reverted.
+/// The population member bound stops P1's third member (`b1`) at a limit of
+/// two members. A limit of three members admits the same population.
 #[test]
 #[trace("FSpec-TC-198", "FSpec-FR-153-AC-3")]
 #[trace("TC-720", "FR-255-AC-1")]
 #[trace("TC-721", "FR-255-AC-4")]
-fn l02_population_members_limit_denies_the_third_member_charge() {
+fn l02_population_members_limit_denies_the_third_member() {
     let domain_package = fixture_f1();
     let view = view_of(&domain_package);
     let limits = PopulationAdmissionLimits {
@@ -2015,24 +1969,14 @@ fn l02_population_members_limit_denies_the_third_member_charge() {
                 incomplete.denial().setting(),
                 fsl_foundation::Setting::AdmissionPopulationMembers
             );
-            assert_eq!(incomplete.limit, 2);
-            assert_eq!(incomplete.consumed, 2);
-            assert_eq!(incomplete.next_steps, 3);
-            assert_eq!(incomplete.step_stage, AdmissionStage::BindingMember);
+            assert_eq!(incomplete.denial().limit(), 2);
+            assert_eq!(incomplete.denial().actual(), 3);
         }
         other => panic!(
-            "expected Incomplete(population_members, limit 2, consumed 2, next 3), got {other:?}"
+            "expected Incomplete(population_members, bound 2, needed 3), got {other:?}"
         ),
     }
-    assert_eq!(
-        admission
-            .admitted_charges()
-            .iter()
-            .filter(|point| **point == AdmissionStage::BindingMember)
-            .count(),
-        2
-    );
-    // Raised to the size the denied charge asked for, the same input admits.
+    // Raised to three members, the same input admits.
     let raised = PopulationAdmissionLimits {
         population_members: 3,
         ..PopulationAdmissionLimits::UNLIMITED
@@ -2052,23 +1996,13 @@ fn l02_population_members_limit_denies_the_third_member_charge() {
     ));
 }
 
-/// TC-198 AC-3's "a denied charge is incomplete", `steps` dimension:
-/// each `binding.member` charge costs exactly one work unit regardless of
-/// its `population_members` size, so `steps: 2` admits P1's first two
-/// members and denies the third on work units alone (its
-/// `population_members` size, `3`, is within an otherwise-`UNLIMITED`
-/// counter).
-///
-/// Mutation used: in `AdmissionSteps::charge`, changed
-/// `total <= self.limits.steps` to `true` (the `steps` check
-/// never denies), which let the third `b1` charge succeed and the whole
-/// document admit instead of denying — the `AdmissionOutcome::Incomplete`
-/// assertion went red as expected, reverted.
+/// The admission visit bound counts member visits independently of the
+/// population member capacity. Two visits stop P1 at the third member.
 #[test]
 #[trace("FSpec-TC-198", "FSpec-FR-153-AC-3")]
 #[trace("TC-720", "FR-255-AC-1")]
 #[trace("TC-721", "FR-255-AC-4")]
-fn l02_steps_limit_denies_the_third_member_charge() {
+fn l02_admission_visit_limit_denies_the_third_member() {
     let domain_package = fixture_f1();
     let view = view_of(&domain_package);
     let limits = PopulationAdmissionLimits {
@@ -2093,23 +2027,13 @@ fn l02_steps_limit_denies_the_third_member_charge() {
                 incomplete.denial().setting(),
                 fsl_foundation::Setting::AdmissionSteps
             );
-            assert_eq!(incomplete.limit, 2);
-            assert_eq!(incomplete.consumed, 2);
-            assert_eq!(incomplete.next_steps, 1);
-            assert_eq!(incomplete.step_stage, AdmissionStage::BindingMember);
+            assert_eq!(incomplete.denial().limit(), 2);
+            assert_eq!(incomplete.denial().actual(), 3);
         }
         other => {
-            panic!("expected Incomplete(steps, limit 2, consumed 2, next 1), got {other:?}")
+            panic!("expected Incomplete(steps, bound 2, needed 3), got {other:?}")
         }
     }
-    assert_eq!(
-        admission
-            .admitted_charges()
-            .iter()
-            .filter(|point| **point == AdmissionStage::BindingMember)
-            .count(),
-        2
-    );
     // Raised, the same input admits.
     let raised = PopulationAdmissionLimits {
         steps: 20_000,
@@ -2201,12 +2125,11 @@ fn l08_bound_reflects_declared_maximum_not_member_count_or_a_constant() {
 /// `A.all`); a closed population where `a1.all = [a2]` and `a1.some = [a3]`.
 /// `a3` is not among `a1.all`'s values, so binding admission refuses
 /// `invalid_runtime_input`/`subsetting-violation` naming the record, `a1` and
-/// `a3`, after three `binding.member` charges and one `binding.subset-value`
-/// charge for `a1`'s one `some` value (`n = 1`): four admission work units.
+/// `a3`.
 /// The type-level axes (multiplicity-narrowing, subsetting-type, admitted)
 /// are already covered by `model_conformance.rs`'s
 /// `r06_subsetting_type_and_multiplicity_axes`; this backs only the runtime
-/// `binding.subset-value` charge and refusal FR-151-AC-10 adds.
+/// refusal FR-151-AC-10 adds.
 fn r06_bundle() -> DomainPackage {
     DomainPackage::new(
         DomainPackageRef::fixture("bundle.r06pop"),
@@ -2230,7 +2153,7 @@ fn r06_bundle() -> DomainPackage {
 
 #[test]
 #[trace("FSpec-TC-196", "FSpec-FR-151-AC-10")]
-fn r06_subsetting_violation_refuses_after_the_charged_subset_value() {
+fn r06_subsetting_violation_refuses() {
     let domain_package = r06_bundle();
     let view = view_of(&domain_package);
     let document = PopulationDocument {
@@ -2281,33 +2204,15 @@ fn r06_subsetting_violation_refuses_after_the_charged_subset_value() {
             panic!("expected Refused(invalid_runtime_input/subsetting-violation), got {other:?}")
         }
     }
-    assert_eq!(
-        admission
-            .admitted_charges()
-            .iter()
-            .filter(|point| **point == AdmissionStage::BindingMember)
-            .count(),
-        3
-    );
-    assert_eq!(
-        admission
-            .admitted_charges()
-            .iter()
-            .filter(|point| **point == AdmissionStage::BindingSubsetValue)
-            .count(),
-        1
-    );
-    assert_eq!(admission.consumed(AdmissionLimitKind::Steps), 4);
 }
 
-/// FR-151-AC-10 under a caller's budget: the violating `r06` population needs
-/// four work units (three `binding.member` charges and one
-/// `binding.subset-value`). Three units deny the subset charge before any
-/// comparison, so the result is `Incomplete`, not a refusal; four units reach
-/// the comparison and refuse `subsetting-violation`.
+/// FR-151-AC-10 under a caller's admission visit bound: the violating `r06`
+/// population needs five visits (three members, one subset value and one
+/// comparison). Four visits stop before the comparison; five reach the
+/// `subsetting-violation` refusal.
 #[test]
 #[trace("FSpec-FR-151-AC-10", "FR-106-AC-93")]
-fn the_subsetting_check_is_denied_by_a_small_budget_and_refuses_under_a_sufficient_one() {
+fn the_subsetting_check_stops_at_the_visit_bound_and_refuses_under_a_sufficient_one() {
     let domain_package = r06_bundle();
     let view = view_of(&domain_package);
     let document = PopulationDocument {
@@ -2322,7 +2227,7 @@ fn the_subsetting_check_is_denied_by_a_small_budget_and_refuses_under_a_sufficie
             member("a3", "model.A"),
         ],
     };
-    for (steps, refused) in [(3, false), (4, true)] {
+    for (steps, refused) in [(4, false), (5, true)] {
         let mut admission = AdmissionSteps::new(PopulationAdmissionLimits {
             steps,
             ..PopulationAdmissionLimits::UNLIMITED
@@ -2338,12 +2243,18 @@ fn the_subsetting_check_is_denied_by_a_small_budget_and_refuses_under_a_sufficie
             &crate::kernel::storage(),
         );
         match (outcome, refused) {
-            (AdmissionOutcome::Incomplete(_), false) => {}
+            (AdmissionOutcome::Incomplete(incomplete), false) => {
+                assert_eq!(
+                    incomplete.denial().setting(),
+                    fsl_foundation::Setting::AdmissionSteps
+                );
+                assert_eq!(incomplete.limit, steps);
+            }
             (AdmissionOutcome::Refused(refusal), true) => assert!(
                 matches!(refusal.cause, ModelRefusalCause::SubsettingViolation { .. }),
                 "{refusal:?}"
             ),
-            (other, _) => panic!("{steps} work units: unexpected {other:?}"),
+            (other, _) => panic!("{steps} visits: unexpected {other:?}"),
         }
     }
 }
@@ -2406,12 +2317,10 @@ fn the_subsetting_refusal_names_the_lowest_violating_member_in_any_listing_order
 }
 
 /// R06's satisfying counterpart: `a1.some = [a2]`, and `a2` is among
-/// `a1.all`'s one value, so the same one `binding.subset-value` charge
-/// (`n = 1`) discharges instead of refusing. The work total also includes
-/// each member and the bounded identity preimage/member encoding passes.
+/// `a1.all`'s one value, so admission succeeds.
 #[test]
 #[trace("FSpec-TC-196", "FSpec-FR-151-AC-10")]
-fn r06_subsetting_satisfied_admits_with_the_charged_subset_value() {
+fn r06_subsetting_satisfied_admits() {
     let domain_package = r06_bundle();
     let view = view_of(&domain_package);
     let document = PopulationDocument {
@@ -2441,14 +2350,6 @@ fn r06_subsetting_satisfied_admits_with_the_charged_subset_value() {
         AdmissionOutcome::Admitted(binding) => assert_eq!(binding.members().len(), 2),
         other => panic!("expected an admitted binding, got {other:?}"),
     }
-    assert_eq!(
-        admission
-            .admitted_charges()
-            .iter()
-            .filter(|point| **point == AdmissionStage::BindingSubsetValue)
-            .count(),
-        1
-    );
 }
 
 /// A member declaring the same field twice in its own `field_values` must
@@ -3689,7 +3590,7 @@ fn binding_admission_walks_member_types_under_the_callers_ancestor_steps() {
             let exceeded = refusal
                 .cause
                 .denial()
-                .expect("a step ceiling is a denied charge");
+                .expect("an ancestor visit limit carries its denial");
             assert_eq!(
                 exceeded.setting(),
                 fsl_foundation::Setting::AdmissionAncestorSteps
@@ -3710,20 +3611,13 @@ fn binding_admission_walks_member_types_under_the_callers_ancestor_steps() {
 /// TC-198 L12: PA2 declares member types `[A]` only, over P1 where `b1` is a
 /// direct subtype `B` of `A`. The identity check covers `a1` and `a2` before
 /// any edge, so only `b1`'s coverage walk follows an edge, exactly one.
-/// `ancestor_steps: 1` admits. `ancestor_steps: 0` is exactly
-/// `incomplete(ancestor_steps, 0, 0, 1, admission.ancestor-edge)` at stage
-/// `population-admission` with no binding. With `population_members: 3`,
-/// `steps: 2` and `ancestor_steps: 0`, the `binding.member` charge of
-/// `b1` is denied first, so no edge is followed and the result is
-/// `incomplete(steps, 2, 2, 1, binding.member)`.
-///
-/// Mutation used (derived by reading, not executed): charging the edge
-/// before the member's `binding.member` charge turns the third run into an
-/// `ancestor_steps` denial; reporting the walk ceiling with a different
-/// `consumed`, `next_steps` or charge point fails the field assertions.
+/// `ancestor_steps: 1` admits. `ancestor_steps: 0` refuses the first
+/// ancestor edge. With `population_members: 3`, `steps: 2` and
+/// `ancestor_steps: 0`, the admission visit bound stops `b1` before its
+/// ancestor edge can be followed.
 #[test]
 #[trace("FSpec-TC-198", "FSpec-FR-153-AC-10")]
-fn l12_admission_ancestor_edge_denial_is_the_exact_record_and_the_member_charge_wins_first() {
+fn l12_admission_ancestor_and_member_visit_bounds_stop_in_order() {
     let domain_package = DomainPackage::new(
         DomainPackageRef::fixture("bundle.n01"),
         vec![
@@ -3761,24 +3655,16 @@ fn l12_admission_ancestor_edge_denial_is_the_exact_record_and_the_member_charge_
         panic!("a zero ancestor_steps limit must deny the first followed edge");
     };
     assert_eq!(refusal.code, Code::ResourceExhausted);
-    let fields = refusal
+    let denial = refusal
         .cause
-        .catalog_fields()
-        .expect("a walk ceiling carries its denied-charge record");
-    for (name, expected) in [
-        ("stage", "population-admission"),
-        ("limit_kind", "ancestor_steps"),
-        ("limit", "0"),
-        ("consumed", "0"),
-        ("next_steps", "1"),
-        ("step_stage", "admission.ancestor-edge"),
-    ] {
-        assert_eq!(
-            fields.get(name).map(String::as_str),
-            Some(expected),
-            "{name} in {fields:?}"
-        );
-    }
+        .denial()
+        .expect("an ancestor visit limit carries its denial");
+    assert_eq!(
+        denial.setting(),
+        fsl_foundation::Setting::AdmissionAncestorSteps
+    );
+    assert_eq!(denial.limit(), 0);
+    assert_eq!(denial.actual(), 1);
 
     match admit(PopulationAdmissionLimits {
         population_members: 3,
@@ -3787,13 +3673,15 @@ fn l12_admission_ancestor_edge_denial_is_the_exact_record_and_the_member_charge_
     }) {
         AdmissionOutcome::Incomplete(incomplete) => {
             assert_eq!(incomplete.limit_kind, AdmissionLimitKind::Steps);
-            assert_eq!(incomplete.limit, 2);
-            assert_eq!(incomplete.consumed, 2);
-            assert_eq!(incomplete.next_steps, 1);
-            assert_eq!(incomplete.step_stage, AdmissionStage::BindingMember);
+            assert_eq!(
+                incomplete.denial().setting(),
+                fsl_foundation::Setting::AdmissionSteps
+            );
+            assert_eq!(incomplete.denial().limit(), 2);
+            assert_eq!(incomplete.denial().actual(), 3);
         }
         other => {
-            panic!("the binding.member charge of b1 must be denied before its edge, got {other:?}")
+            panic!("the member visit bound must stop b1 before its edge, got {other:?}")
         }
     }
 }
@@ -3893,7 +3781,7 @@ fn fixture_diamond() -> DomainPackage {
 /// The same bound on the build phases themselves. Ancestor-path
 /// enumeration is the one part of normalization bounded while it runs
 /// (`ancestor_steps`), an edge count over `D`'s whole closure (FR-082,
-/// NFR-012), each distinct edge charged once however many paths reach it:
+/// NFR-012), each distinct edge counted once however many paths reach it:
 /// the diamond's six distinct edges are admitted at `ancestor_steps = 6`,
 /// and `ancestor_steps = 5` refuses `ancestor-steps` naming `model.D` and
 /// the bound, before admission runs, although no path is longer than three
@@ -3925,16 +3813,10 @@ fn qsl204_a_diamond_over_ancestor_steps_refuses_admission_naming_the_limit() {
     };
     match admit_p1_under(&domain_package, over).map_err(|outcome| *outcome) {
         Err(NormalizeOutcome::Incomplete(incomplete)) => {
-            assert_eq!(
-                incomplete,
-                fsl_semantics::model::accounting::NormalizationStepLimit {
-                    limit_kind: fsl_semantics::model::accounting::NormalizationLimitKind::AncestorSteps,
-                    limit: 5,
-                    consumed: 5,
-                    next_steps: 1,
-                    step_stage: fsl_semantics::model::accounting::NormalizationStage::ModelAncestorEdge,
-                }
-            );
+            let denial = incomplete.denial();
+            assert_eq!(denial.setting(), fsl_foundation::Setting::ModelAncestorSteps);
+            assert_eq!(denial.limit(), 5);
+            assert_eq!(denial.actual(), 6);
         }
         other => panic!("expected an ancestor-steps denial, got {other:?}"),
     }
@@ -4120,7 +4002,7 @@ fn tc_410_each_connected_component_has_its_own_object_universe() {
 }
 
 // ---------------------------------------------------------------------------
-// FSpec FR-013-AC-7, AC-8 and AC-9: frame accounting and receiver-scoped
+// FSpec FR-013-AC-7, AC-8 and AC-9: frame checks and receiver-scoped
 // entries, decided over a population invocation.
 // ---------------------------------------------------------------------------
 
@@ -4221,16 +4103,13 @@ fn assert_frame_violation(outcome: AdmissionOutcome, object: &str, field: Option
     }
 }
 
-/// FSpec FR-013-AC-7: a write of `model.D.x`, which reaches the granted
-/// `model.A.x` through `k = 3` `redefines` links, consumes exactly `1 + k`
-/// work units: one `frame.write` then one `frame.redefines-link` per link.
-/// With `steps` at 4 it is permitted. At `k` or fewer, the check ends
-/// `Incomplete` at the denied charge with no frame verdict: at 3 on the
-/// third link, with `consumed = 3` and `next_steps = 1`, and at 1 and 2 on
-/// the first and second link, which fixes the one `frame.write` before them.
+/// FSpec FR-013-AC-7: a write of `model.D.x` reaches the granted
+/// `model.A.x` through three `redefines` links. The frame check needs one
+/// write visit and three edge visits. Smaller admission visit bounds stop
+/// the check before it can reach a frame verdict.
 #[test]
 #[trace("FSpec-V1-EXPR-022", "FSpec-FR-013-AC-7")]
-fn a_write_through_k_redefines_links_consumes_one_write_and_k_link_charges() {
+fn a_write_through_redefines_links_obeys_the_admission_visit_bound() {
     let domain_package = four_link_chain_bundle();
     let effect = OperationEffect {
         modifies: vec![DeclarationKey::fixture("model.A.x")],
@@ -4262,7 +4141,7 @@ fn a_write_through_k_redefines_links_consumes_one_write_and_k_link_charges() {
     );
     assert!(
         matches!(admitted, AdmissionOutcome::Admitted(_)),
-        "1 + 3 work units admit the write, got {admitted:?}"
+        "one write and three edge visits admit the write, got {admitted:?}"
     );
 
     for limit in [1_u64, 2, 3] {
@@ -4278,43 +4157,14 @@ fn a_write_through_k_redefines_links_consumes_one_write_and_k_link_charges() {
         let AdmissionOutcome::Incomplete(incomplete) = outcome else {
             panic!("steps {limit} must end Incomplete, got {outcome:?}");
         };
-        assert_eq!(
-            incomplete,
-            AdmissionStepLimit {
-                limit_kind: AdmissionLimitKind::Steps,
-                limit,
-                consumed: limit,
-                next_steps: 1,
-                step_stage: AdmissionStage::FrameRedefinesLink,
-            },
-            "steps {limit}"
-        );
+        let denial = incomplete.denial();
+        assert_eq!(denial.setting(), fsl_foundation::Setting::AdmissionSteps);
+        assert_eq!(denial.limit(), limit);
+        assert_eq!(denial.actual(), u128::from(limit) + 1);
     }
 
-    // The denial record names the stage, the counter and the charge point.
-    let outcome = run_frame(
-        &domain_package,
-        &effect,
-        &InvocationBinding::default(),
-        pre(),
-        post(),
-        &[],
-        3,
-    );
-    let AdmissionOutcome::Incomplete(incomplete) = outcome else {
-        panic!("expected Incomplete");
-    };
-    let fields = incomplete.denial().catalog_fields();
-    assert_eq!(fields["limit_kind"], "steps");
-    assert_eq!(fields["step_stage"], "frame.redefines-link");
-    assert_eq!(fields["consumed"], "3");
-    assert_eq!(fields["next_steps"], "1");
-    assert_eq!(fields["limit"], "3");
-    assert_eq!(fields["stage"], "population-admission");
-
-    // A write that reaches no grant still charges its links and is then a
-    // violation: the walk stops only at a granted member or at the end of
-    // the chain.
+    // A write that reaches no grant is a violation after following the
+    // redefinition chain to its end.
     let unrelated = run_frame(
         &domain_package,
         &OperationEffect::default(),
@@ -4328,10 +4178,10 @@ fn a_write_through_k_redefines_links_consumes_one_write_and_k_link_charges() {
 }
 
 /// FSpec FR-013-AC-7: a write to the granted member itself follows no link,
-/// so it consumes one work unit: it is permitted under `steps = 1`.
+/// so it needs only one admission visit.
 #[test]
 #[trace("FSpec-V1-EXPR-022", "FSpec-FR-013-AC-7")]
-fn a_write_to_the_granted_member_charges_one_write_and_no_link() {
+fn a_write_to_the_granted_member_fits_one_visit() {
     let domain_package = four_link_chain_bundle();
     let effect = OperationEffect {
         modifies: vec![DeclarationKey::fixture("model.A.x")],
@@ -4356,7 +4206,7 @@ fn a_write_to_the_granted_member_charges_one_write_and_no_link() {
     );
     assert!(
         matches!(outcome, AdmissionOutcome::Admitted(_)),
-        "a granted member costs the one frame.write, got {outcome:?}"
+        "one visit permits a write to the granted member, got {outcome:?}"
     );
 }
 

@@ -397,7 +397,7 @@ fn public_normalization_refuses_invalid_clause_languages_before_classification()
                     member_name: Some("Invalid".to_owned()),
                 });
             let (outcome, meter) =
-                normalize_with_meter(&input, ModelNormalizationLimits::UNLIMITED, &ctx().0, &ctx().1);
+                normalize_with_steps(&input, ModelNormalizationLimits::UNLIMITED, &ctx().0, &ctx().1);
             let NormalizeOutcome::Refused(refusals) = outcome else {
                 panic!("invalid language {language:?}, mixed={mixed} must refuse");
             };
@@ -562,7 +562,7 @@ fn public_normalization_admits_operation_clause_languages_in_both_lists() {
                     }),
                 ]);
                 let (outcome, meter) =
-                    normalize_with_meter(&input, ModelNormalizationLimits::UNLIMITED, &ctx().0, &ctx().1);
+                    normalize_with_steps(&input, ModelNormalizationLimits::UNLIMITED, &ctx().0, &ctx().1);
                 if matches!(
                     language,
                     "filament" | "ocl" | "sysml" | "fretish" | "acme:tla" | "ix:native"

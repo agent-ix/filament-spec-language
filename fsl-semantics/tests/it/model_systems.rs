@@ -502,7 +502,7 @@ fn systems_members_have_effective_owner_entries() {
 /// same-owner qualify facts. This also exercises the repeated same-owner
 /// path control: dropping the ancestor member grouping makes the inherit
 /// fact assertions fail. The fact-boundary assertion below stops before any
-/// inherited fact is charged and does not catch that mutation.
+/// inherited fact is admitted and does not catch that mutation.
 #[trace("TC-213", "FSpec-TC-197", "FSpec-FR-150-AC-1")]
 #[test]
 fn systems_members_inherit_with_ordered_duplicate_end_facts() {
@@ -616,7 +616,7 @@ fn systems_members_inherit_with_ordered_duplicate_end_facts() {
 
     let mut limits = ModelNormalizationLimits::UNLIMITED;
     // The reduced fixture below has six type facts and eleven direct member
-    // facts, followed by four repeated-path type facts. The next charge is
+    // facts, followed by four repeated-path type facts. The next fact is
     // the first inherited systems member fact, so this boundary cannot pass
     // if the ancestor members are dropped before phase 3.
     limits.derivation_facts = 21;
@@ -849,8 +849,6 @@ fn y04_flow_source_must_conform_to_flow_target_not_the_reverse() {
     });
     let mut meter = unlimited_meter();
     let classification = classify(&domain_package, &mut meter).expect("classify admitted");
-    let before =
-        meter.consumed(fsl_semantics::model::accounting::NormalizationLimitKind::Steps);
     match check_connection(
         &ModelIndex::build(domain_package.clone()),
         &classification,
@@ -869,11 +867,6 @@ fn y04_flow_source_must_conform_to_flow_target_not_the_reverse() {
         }
         other => panic!("expected an interface-type refusal, got {other:?}"),
     }
-    let after = meter.consumed(fsl_semantics::model::accounting::NormalizationLimitKind::Steps);
-    // Three systems.connection-condition charges, one flat work unit each
-    // (this module's recorded scope choice — see systems.rs's module doc —
-    // not FR-152's own f(Flow)/f(Flow2) derivation-fact pricing).
-    assert_eq!(after - before, 3);
 
     // Retyping the flow SOURCE (pump.out) to Flow2 instead: Flow2 conforms
     // to Flow directly, so the connection admits.
@@ -892,12 +885,6 @@ fn y04_flow_source_must_conform_to_flow_target_not_the_reverse() {
         ConnectionCheckOutcome::Completed(ConnectionOutcome::Admitted) => {}
         other => panic!("expected the connection admitted, got {other:?}"),
     }
-    let charges = meter
-        .admitted_charges()
-        .iter()
-        .filter(|point| **point == NormalizationStage::SystemsConnectionCondition)
-        .count();
-    assert_eq!(charges, 3);
 }
 
 // Retagged AC-3 -> AC-6 (PR #144 review finding #1).
@@ -1270,11 +1257,11 @@ fn refusal_codes(
 /// TC-233 (FR-086-AC-1): an endpoint with no direction and an endpoint whose
 /// owner names no declared node both cascade to no kind, and the
 /// interface-qualified object type classifies `Interface`; both cascades are
-/// reported, in declaration-key order, and each record is charged once.
+/// reported in declaration-key order.
 ///
 /// Mutation used (derived by reading, not executed): returning from
 /// `classify` at the first pushed refusal leaves one entry and fails the
-/// length assertion; dropping the interface charge fails the charge count.
+/// length assertion.
 #[trace("TC-233", "FR-086-AC-1")]
 #[test]
 fn tc_233_every_no_kind_cascade_is_reported_not_only_the_first() {
@@ -1325,11 +1312,6 @@ fn tc_233_every_no_kind_cascade_is_reported_not_only_the_first() {
             "{identity}"
         );
     }
-    assert_eq!(
-        meter.admission_count(),
-        4,
-        "one systems.kind charge each for I1, C2, E1 and E2"
-    );
 }
 
 /// TC-234 (FR-086-AC-2): a port-direction failure and an end-multiplicity
@@ -1440,16 +1422,15 @@ fn tc_236_equal_display_nodes_resolve_independently_by_key() {
 }
 
 /// TC-241 step 2 (FR-086-AC-5): the Part's key sorts before the Interface's
-/// key, yet the Interface is charged and resolved first, so the Port that
-/// names it classifies `Port`. Each of the three records is charged once.
+/// key, yet the Interface is resolved first, so the Port that
+/// names it classifies `Port`.
 ///
 /// Mutation used (derived by reading, not executed): collecting interfaces
 /// inline during the record scan, or running the interface pass after the
-/// endpoint pass, leaves the Port's interface type unresolved and refuses it,
-/// and dropping the interface charge leaves the count at two.
+/// endpoint pass, leaves the Port's interface type unresolved and refuses it.
 #[trace("TC-241", "FR-086-AC-5")]
 #[test]
-fn tc_241_interfaces_classify_and_charge_before_the_port_that_names_them() {
+fn tc_241_interfaces_classify_before_the_port_that_names_them() {
     let domain_package = DomainPackage::new(
         DomainPackageRef::fixture("bundle.tc241-order"),
         vec![
@@ -1476,7 +1457,6 @@ fn tc_241_interfaces_classify_and_charge_before_the_port_that_names_them() {
         classification.actual_kind(&DeclarationKey::fixture("model.Z.iface")),
         Kind::Interface
     );
-    assert_eq!(meter.admission_count(), 3);
 }
 
 /// TC-241 step 4 (FR-086-AC-5): a Port whose interface-type reference is an

@@ -133,14 +133,14 @@ pub(crate) fn assemble_units(
     )
 }
 
-pub(crate) fn normalize_with_meter(
+pub(crate) fn normalize_with_steps(
     domain_package: &DomainPackage,
     limits: ModelNormalizationLimits,
 ) -> (
     NormalizeOutcome,
     fsl_semantics::model::accounting::NormalizationSteps,
 ) {
-    fsl_semantics::model::normalize::normalize_with_meter(
+    fsl_semantics::model::normalize::normalize_with_steps(
         domain_package,
         limits,
         &bounds(),
