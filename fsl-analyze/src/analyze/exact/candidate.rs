@@ -127,7 +127,7 @@ pub(super) fn stop_error(
     exec: &EvalContext<'_>,
     stop: filament_exact::Stop,
 ) -> ProbabilityDocumentError {
-    match exec.route().stop_record(stop) {
+    match exec.portable_stop(stop, None) {
         Ok(record) => ProbabilityDocumentError::Stopped(record),
         Err(fsl_foundation::stop_record::NotAStop(stop)) => {
             ProbabilityDocumentError::Kernel(Box::new(stop))
