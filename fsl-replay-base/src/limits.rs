@@ -14,8 +14,7 @@ use fsl_eval::simulation::model::ExpansionLimits;
 use fsl_eval::simulation::ExplorationLimits as ExploreLimits;
 use fsl_eval::temporal::evidence::TemporalEvidenceLimits;
 use fsl_foundation::{
-    value_limit_field, Setting, SettingLimits, UsageCause, UsageRefusal,
-    DEFAULT_TASK_PRODUCT_MAX_WORK, VALUE_SETTINGS,
+    value_limit_field, Setting, SettingLimits, UsageCause, UsageRefusal, VALUE_SETTINGS,
 };
 use fsl_semantics::library::bundle::ResolvedPackageLimits as LibraryLimits;
 use fsl_semantics::model::observation::ObservationLimits;
@@ -177,8 +176,7 @@ impl SettingLimits for SmtRunLimits {
 
 /// FR-255 "Engine limit setting names" defaults of the `plan_search.*` rows
 /// (FR-1011).
-const PLAN_SEARCH_DEFAULTS: [u64; 5] =
-    [10_000_000, 100_000_000, 16_777_216, 100_000_000, 1_048_576];
+const PLAN_SEARCH_DEFAULTS: [u64; 3] = [10_000_000, 16_777_216, 1_048_576];
 
 /// The storage owners' settings, in [`EngineLimits::storage`] order.
 const STORAGE_SETTINGS: [Setting; 4] = [
@@ -233,13 +231,9 @@ pub struct EngineLimits {
     pub smt_encoding: SmtEncodingLimits,
     /// `smt.max_solver_steps` and `smt.max_solver_time` (FR-315).
     pub smt: SmtRunLimits,
-    /// `plan_search.max_states`, `.max_work`, `.max_certificate_entries`,
-    /// `.max_check_work` and `.max_state_key_bytes` (FR-1011), in that order.
-    pub plan_search: [u64; 5],
-    /// `task_product.max_work` (FR-249), read and set through
-    /// [`SettingLimits`]. No engine reads this value yet: the task-product
-    /// item takes its own `max_task_product_work`.
-    pub(crate) task_product_max_work: u64,
+    /// `plan_search.max_states`, `.max_certificate_entries`, and
+    /// `.max_state_key_bytes` (FR-1011), in that order.
+    pub plan_search: [u64; 3],
     /// `storage.checker_bytes`, `storage.cache_bytes`, `storage.session_bytes`
     /// and `storage.builder_bytes` (FR-255-AC-73), in that order: the byte
     /// bounds of the checker, cache, session and builder storage owners.
@@ -273,7 +267,6 @@ impl Default for EngineLimits {
             smt_encoding: SmtEncodingLimits::default(),
             smt: SmtRunLimits::default(),
             plan_search: PLAN_SEARCH_DEFAULTS,
-            task_product_max_work: DEFAULT_TASK_PRODUCT_MAX_WORK,
             storage: STORAGE_SETTINGS.map(|setting| {
                 setting
                     .default_bound()
@@ -365,11 +358,6 @@ impl SettingLimits for EngineLimits {
         ];
         bounds.extend(self.zone_check.bounds());
         bounds.extend([
-            (
-                Setting::ZoneCheckMaxCheckWork,
-                self.certificate.max_check_work,
-            ),
-            (Setting::TaskProductMaxWork, self.task_product_max_work),
             (Setting::AnalysisRetainedBytes, self.analysis_retained_bytes),
             (
                 Setting::CertificateCheckMaxCertificateEdges,
@@ -399,13 +387,11 @@ impl SettingLimits for EngineLimits {
             (Setting::SmtMaxSolverSteps, self.smt.max_solver_steps),
             (Setting::SmtMaxSolverTime, self.smt.max_solver_time),
             (Setting::PlanSearchMaxStates, self.plan_search[0]),
-            (Setting::PlanSearchMaxWork, self.plan_search[1]),
             (
                 Setting::PlanSearchMaxCertificateEntries,
-                self.plan_search[2],
+                self.plan_search[1],
             ),
-            (Setting::PlanSearchMaxCheckWork, self.plan_search[3]),
-            (Setting::PlanSearchMaxStateKeyBytes, self.plan_search[4]),
+            (Setting::PlanSearchMaxStateKeyBytes, self.plan_search[2]),
         ]);
         bounds.extend(STORAGE_SETTINGS.into_iter().zip(self.storage));
         if let Some(bytes) = self.spill_memory_ceiling_bytes {
@@ -461,9 +447,8 @@ impl SettingLimits for EngineLimits {
             Setting::ZoneCheckMaxSymbolicStates
             | Setting::ZoneCheckMaxSymbolicTransitions
             | Setting::ZoneCheckMaxAutomatonStates
-            | Setting::ZoneCheckMaxZoneBytes => return self.zone_check.set_bound(setting, bound),
-            Setting::ZoneCheckMaxCheckWork => self.certificate.max_check_work = bound,
-            Setting::TaskProductMaxWork => self.task_product_max_work = bound,
+            | Setting::ZoneCheckMaxZoneBytes
+            | Setting::ZoneCheckMaxCheckWork => return self.zone_check.set_bound(setting, bound),
             Setting::AnalysisRetainedBytes => self.analysis_retained_bytes = bound,
             Setting::CertificateCheckMaxCertificateEdges => {
                 self.certificate.max_certificate_edges = bound;
@@ -486,10 +471,8 @@ impl SettingLimits for EngineLimits {
             Setting::SmtMaxSolverSteps => self.smt.max_solver_steps = bound,
             Setting::SmtMaxSolverTime => self.smt.max_solver_time = bound,
             Setting::PlanSearchMaxStates => self.plan_search[0] = bound,
-            Setting::PlanSearchMaxWork => self.plan_search[1] = bound,
-            Setting::PlanSearchMaxCertificateEntries => self.plan_search[2] = bound,
-            Setting::PlanSearchMaxCheckWork => self.plan_search[3] = bound,
-            Setting::PlanSearchMaxStateKeyBytes => self.plan_search[4] = bound,
+            Setting::PlanSearchMaxCertificateEntries => self.plan_search[1] = bound,
+            Setting::PlanSearchMaxStateKeyBytes => self.plan_search[2] = bound,
             Setting::StorageCheckerBytes => self.storage[0] = bound,
             Setting::StorageCacheBytes => self.storage[1] = bound,
             Setting::StorageSessionBytes => self.storage[2] = bound,
@@ -1380,9 +1363,6 @@ pub struct CertificateCheckLimits {
     /// (ADR-018 LA-5): reaching it stops the check as EN-6's own
     /// `max_automaton_states` stops the search (SR-1647001 FND-002).
     pub max_automaton_states: u64,
-    /// `zone_check.max_check_work`: the work units of a liveness or
-    /// task-product certificate check (default 100000).
-    pub max_check_work: u64,
 }
 
 impl Default for CertificateCheckLimits {
@@ -1392,7 +1372,6 @@ impl Default for CertificateCheckLimits {
             max_certificate_edges: 1 << 24,
             max_certificate_bytes: 1 << 30,
             max_automaton_states: model_check_limits::DEFAULT_MAX_AUTOMATON_STATES,
-            max_check_work: fsl_foundation::setting::DEFAULT_ZONE_CHECK_MAX_CHECK_WORK,
         }
     }
 }
@@ -1401,9 +1380,7 @@ impl Default for CertificateCheckLimits {
 #[doc(hidden)]
 pub struct PlanCheckerBounds {
     pub max_states: u64,
-    pub max_work: u64,
     pub max_certificate_entries: u64,
-    pub max_check_work: std::num::NonZeroU64,
     pub max_state_key_bytes: std::num::NonZeroU64,
 }
 
@@ -1411,9 +1388,7 @@ impl From<PlanCheckerBounds> for plan_search::PlanSearchLimits {
     fn from(bounds: PlanCheckerBounds) -> Self {
         Self {
             max_states: bounds.max_states,
-            max_work: bounds.max_work,
             max_certificate_entries: bounds.max_certificate_entries,
-            max_check_work: bounds.max_check_work.get(),
             max_state_key_bytes: bounds.max_state_key_bytes.get(),
         }
     }

@@ -724,7 +724,6 @@ impl CompileRefusal {
                 | Setting::ZoneCheckMaxAutomatonStates
                 | Setting::ZoneCheckMaxZoneBytes
                 | Setting::ZoneCheckMaxCheckWork
-                | Setting::TaskProductMaxWork
                 | Setting::AnalysisRetainedBytes
                 | Setting::StorageCheckerBytes
                 | Setting::StorageCacheBytes
@@ -746,9 +745,7 @@ impl CompileRefusal {
                 | Setting::SmtMaxSolverSteps
                 | Setting::SmtMaxSolverTime
                 | Setting::PlanSearchMaxStates
-                | Setting::PlanSearchMaxWork
                 | Setting::PlanSearchMaxCertificateEntries
-                | Setting::PlanSearchMaxCheckWork
                 | Setting::PlanSearchMaxStateKeyBytes
                 | Setting::ProgressCoveredPositions => SpineStage::Emit,
             },
