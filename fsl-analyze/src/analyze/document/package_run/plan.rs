@@ -158,13 +158,15 @@ pub(crate) fn settle_plan_step(
         resolved.item.candidates = candidate_list(&resolved.candidates);
     }
     let bounds = exec.bounds();
-    let (disposition, diagnostic) = negotiate.negotiate(
-        &resolved.item,
-        &resolved.candidates,
-        bounds,
-        exec.builder(),
-        bounds.cancel(),
-    );
+    let (disposition, diagnostic) = negotiate
+        .negotiate(
+            &resolved.item,
+            &resolved.candidates,
+            bounds,
+            exec.builder(),
+            bounds.cancel(),
+        )
+        .map_err(|stop| super::super::stopped(&exec, stop))?;
     let negotiated = NegotiatedItem {
         item: resolved.item,
         disposition,

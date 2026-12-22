@@ -10,12 +10,15 @@ use fsl_analyze::analyze::document::Negotiate;
 use fsl_analyze::analyze::{
     AnalyzeLimits, ClaimItem, DeadlineSupply, DispositionDiagnostic, Engine, Engines,
 };
-use fsl_analyze::plan::{execute_plan as execute_resolved_plan, PlanInputs, PlanRefusal, PlanResult, PlanStatus, PlanPackage, ResolvedPlan, PlanOutcome};
+use fsl_analyze::plan::{
+    execute_plan as execute_resolved_plan, PlanInputs, PlanOutcome, PlanPackage, PlanRefusal,
+    PlanResult, PlanStatus, ResolvedPlan,
+};
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_package::verification_plan::{VerificationPlan, VerificationPlanRefusal};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, FixtureContext};
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{CandidateOutcome, NegotiationOutcome};
-use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, FixtureContext};
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -28,9 +31,13 @@ mod fault_ownership;
 mod review_controls;
 
 fn execute_plan(
-    package: &fsl_package::CheckedPackage, document: &VerificationPlan,
-    inputs: &PlanInputs<'_>, engines: &Engines, negotiate: &mut dyn Negotiate,
-    limits: &AnalyzeLimits, cancel: &Cancel,
+    package: &fsl_package::CheckedPackage,
+    document: &VerificationPlan,
+    inputs: &PlanInputs<'_>,
+    engines: &Engines,
+    negotiate: &mut dyn Negotiate,
+    limits: &AnalyzeLimits,
+    cancel: &Cancel,
 ) -> Result<fsl_foundation::diagnostic::Staged<PlanOutcome>, StageFailure<PlanRefusal>> {
     let plan = ResolvedPlan::admit(PlanPackage::Source(package), document, limits, cancel)?;
     execute_resolved_plan(&plan, inputs, engines, negotiate, limits, cancel)
@@ -60,7 +67,7 @@ impl Negotiate for Recording {
         _bounds: &filament_exact::Bounds,
         _storage: &filament_exact::StorageBudget,
         _cancel: &filament_exact::Cancel,
-    ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
+    ) -> Result<(RouteDisposition, Option<DispositionDiagnostic>), filament_exact::Stop> {
         self.calls.borrow_mut().push(item.request_index.get());
         self.items.borrow_mut().push(RecordedItem {
             claim: item.claim.clone(),
@@ -76,14 +83,14 @@ impl Negotiate for Recording {
             },
         });
         if self.refuse {
-            return (
+            return Ok((
                 RouteDisposition::Unsupported,
                 Some(DispositionDiagnostic::new(
                     NegotiationOutcome::UnsupportedRequestedCapability.code(),
                 )),
-            );
+            ));
         }
-        match candidates {
+        Ok(match candidates {
             CandidateOutcome::Candidates(set) if set.candidates().len() == 1 => (
                 RouteDisposition::Supported(set.candidates()[0].clone()),
                 None,
@@ -94,7 +101,7 @@ impl Negotiate for Recording {
                     NegotiationOutcome::UnsupportedRequestedCapability.code(),
                 )),
             ),
-        }
+        })
     }
 }
 
@@ -174,7 +181,7 @@ fn native_plan_reader_and_executor_keep_deep_blocked_identity_and_preflight_orde
                 write_verification_plan(&document).expect("native writer traverses the identity");
             let mut document = read_verification_plan(world.package.as_ref(), &bytes)
                 .expect("native reader admits the same plan");
-            let negotiate = Recording {
+            let mut negotiate = Recording {
                 refuse: true,
                 ..Recording::default()
             };
@@ -185,7 +192,7 @@ fn native_plan_reader_and_executor_keep_deep_blocked_identity_and_preflight_orde
                 &document,
                 &inputs(&world, &document),
                 &engines,
-                &negotiate,
+                &mut negotiate,
                 &limits,
                 &Cancel::new(),
             )
@@ -195,14 +202,15 @@ fn native_plan_reader_and_executor_keep_deep_blocked_identity_and_preflight_orde
             };
             assert_eq!(pointer, "/nodes/1/claim/node/package");
             assert!(negotiate.calls.borrow().is_empty());
-            document.nodes[1].method = fsl_package::VerificationPlanMethod::named("model_based_test", true).unwrap();
+            document.nodes[1].method =
+                fsl_package::VerificationPlanMethod::named("model_based_test", true).unwrap();
             let calls = negotiate.calls.borrow().len();
             let failure = execute_plan(
                 &world.package,
                 &document,
                 &inputs(&world, &document),
                 &engines,
-                &negotiate,
+                &mut negotiate,
                 &limits,
                 &Cancel::new(),
             )
@@ -221,7 +229,7 @@ fn native_plan_reader_and_executor_keep_deep_blocked_identity_and_preflight_orde
                 &document,
                 &inputs(&world, &document),
                 &engines,
-                &negotiate,
+                &mut negotiate,
                 &limits,
                 &Cancel::new(),
             )
@@ -240,7 +248,7 @@ fn native_plan_reader_and_executor_keep_deep_blocked_identity_and_preflight_orde
                 &document,
                 &inputs(&world, &document),
                 &engines,
-                &negotiate,
+                &mut negotiate,
                 &limits,
                 &Cancel::new(),
             )
@@ -259,7 +267,7 @@ fn native_plan_reader_and_executor_keep_deep_blocked_identity_and_preflight_orde
                 &document,
                 &inputs(&world, &document),
                 &engines,
-                &negotiate,
+                &mut negotiate,
                 &limits,
                 &Cancel::new(),
             )
@@ -289,7 +297,11 @@ fn a_malformed_later_step_refuses_before_any_negotiation_even_when_blocked() {
         (2, "/nodes/1/method/kind"),
         (3, "/nodes/1/bound"),
     ] {
-        let mut document = plan(&world, &[("safe", "model_check"), ("later", "model_check")], &[("later", "safe")]);
+        let mut document = plan(
+            &world,
+            &[("safe", "model_check"), ("later", "model_check")],
+            &[("later", "safe")],
+        );
         match mutation {
             0 => document.nodes[1].claim.occurrence.ordinal = u64::MAX,
             1 => document.nodes[1].domain.node = "ix://absent/Counter".into(),
@@ -297,12 +309,33 @@ fn a_malformed_later_step_refuses_before_any_negotiation_even_when_blocked() {
             3 => document.nodes[1].bound = Some("0".into()),
             _ => unreachable!(),
         }
-        let negotiation = Recording { refuse: true, ..Recording::default() };
-        let failure = execute_plan(&world.package, &document, &inputs(&world, &document),
-            &Engines::default(), &negotiation, &limits, &Cancel::new()).expect_err("complete preflight refuses the later node");
-        let StageFailure::Refused(refusal @ PlanRefusal::InvalidMember { .. }) = failure else { panic!("a located plan refusal") };
-        assert_eq!(refusal.catalog_code(), CatalogCode::new("invalid_runtime_input", "invalid-value"));
-        let PlanRefusal::InvalidMember { pointer: actual, .. } = refusal else { unreachable!() };
+        let mut negotiation = Recording {
+            refuse: true,
+            ..Recording::default()
+        };
+        let failure = execute_plan(
+            &world.package,
+            &document,
+            &inputs(&world, &document),
+            &Engines::default(),
+            &mut negotiation,
+            &limits,
+            &Cancel::new(),
+        )
+        .expect_err("complete preflight refuses the later node");
+        let StageFailure::Refused(refusal @ PlanRefusal::InvalidMember { .. }) = failure else {
+            panic!("a located plan refusal")
+        };
+        assert_eq!(
+            refusal.catalog_code(),
+            CatalogCode::new("invalid_runtime_input", "invalid-value")
+        );
+        let PlanRefusal::InvalidMember {
+            pointer: actual, ..
+        } = refusal
+        else {
+            unreachable!()
+        };
         assert_eq!(actual, pointer);
         assert!(negotiation.calls.borrow().is_empty());
         assert!(negotiation.items.borrow().is_empty());
@@ -356,7 +389,9 @@ fn select_value_claim(
     .expect("plan identity");
     node.claim.occurrence.role = filament_contract_model::CheckedOccurrenceRole::Declaration;
     node.claim.occurrence.ordinal = origin.ordinal();
-    node.method = fsl_package::VerificationPlanMethod::named(&node.method.name, node.bound.is_some()).unwrap();
+    node.method =
+        fsl_package::VerificationPlanMethod::named(&node.method.name, node.bound.is_some())
+            .unwrap();
 }
 
 #[trace("FR-753-AC-4", "TC-2103")]
@@ -374,14 +409,14 @@ fn value_generation_requires_only_its_consumed_bound_and_reports_catalog_fields(
     );
     select_value_claim(&world, &mut plan.nodes[1]);
     select_value_claim(&world, &mut plan.nodes[2]);
-    let negotiate = Recording::default();
+    let mut negotiate = Recording::default();
     let mut inputs = inputs(&world, &plan);
     let failure = execute_plan(
         &world.package,
         &plan,
         &inputs,
         &Engines::default(),
-        &negotiate,
+        &mut negotiate,
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &Cancel::new(),
     )
@@ -407,7 +442,7 @@ fn value_generation_requires_only_its_consumed_bound_and_reports_catalog_fields(
         &plan,
         &inputs,
         &Engines::default(),
-        &negotiate,
+        &mut negotiate,
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &Cancel::new(),
     )
@@ -433,13 +468,13 @@ fn declared_finite_value_generation_consumes_neither_trace_nor_size() {
         let world = value_world(parameter);
         let mut plan = plan(&world, &[("value", "model_based_test")], &[]);
         select_value_claim(&world, &mut plan.nodes[0]);
-        let negotiate = Recording::default();
+        let mut negotiate = Recording::default();
         let outcome = execute_plan(
             &world.package,
             &plan,
             &inputs(&world, &plan),
             &Engines::default(),
-            &negotiate,
+            &mut negotiate,
             &AnalyzeLimits::published(DeadlineSupply::Unbounded),
             &Cancel::new(),
         )
@@ -461,13 +496,13 @@ fn value_check_negotiates_value_validity_without_generation_inputs() {
     let world = value_world("Integer");
     let mut plan = plan(&world, &[("value", "value_check")], &[]);
     select_value_claim(&world, &mut plan.nodes[0]);
-    let negotiate = Recording::default();
+    let mut negotiate = Recording::default();
     let outcome = execute_plan(
         &world.package,
         &plan,
         &inputs(&world, &plan),
         &Engines::default(),
-        &negotiate,
+        &mut negotiate,
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &Cancel::new(),
     )
@@ -504,13 +539,13 @@ fn a_bounded_plan_cannot_enumerate_an_induction_through_a_named_value_checker() 
     select_value_claim(&world, &mut plan.nodes[0]);
     let mut inputs = inputs(&world, &plan);
     inputs.backend = Some(fsl_foundation::BackendId::new("value-checker"));
-    let negotiate = Recording::default();
+    let mut negotiate = Recording::default();
     let outcome = execute_plan(
         &world.package,
         &plan,
         &inputs,
         &Engines::fsl().unwrap(),
-        &negotiate,
+        &mut negotiate,
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &Cancel::new(),
     )
@@ -566,7 +601,7 @@ fn a_plan_that_requires_certified_proofs_withholds_a_provider_step() {
             &plan,
             &inputs,
             &engines,
-            &Recording::default(),
+            &mut Recording::default(),
             &AnalyzeLimits::published(DeadlineSupply::Unbounded),
             &Cancel::new(),
         )
@@ -585,13 +620,13 @@ fn an_exhausted_simulation_proves_nothing_and_blocks_its_dependents() {
         &[("runs", "simulate"), ("dependent", "model_check")],
         &[("dependent", "runs")],
     );
-    let negotiate = Recording::default();
+    let mut negotiate = Recording::default();
     let outcome = execute_plan(
         &world.package,
         &plan,
         &inputs(&world, &plan),
         &Engines::default(),
-        &negotiate,
+        &mut negotiate,
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &Cancel::new(),
     )
@@ -627,13 +662,13 @@ fn absent_initial_still_requires_the_first_state_trace_consumer() {
     for binding in inputs.bindings.values_mut() {
         binding.initial.clear();
     }
-    let negotiate = Recording::default();
+    let mut negotiate = Recording::default();
     let failure = execute_plan(
         &world.package,
         &plan,
         &inputs,
         &Engines::default(),
-        &negotiate,
+        &mut negotiate,
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &Cancel::new(),
     )
@@ -689,13 +724,13 @@ fn proved_prerequisite_runs_its_dependent_and_transitive_blocking_skips_descenda
             ],
         ),
     ] {
-        let negotiate = Recording::default();
+        let mut negotiate = Recording::default();
         let outcome = execute_plan(
             &world.package,
             &plan,
             &inputs(&world, &plan),
             engines,
-            &negotiate,
+            &mut negotiate,
             &AnalyzeLimits::published(DeadlineSupply::Unbounded),
             &Cancel::new(),
         )
@@ -736,13 +771,13 @@ fn missing_trace_names_first_consumer_before_any_negotiation() {
         ],
         &[],
     );
-    let negotiate = Recording::default();
+    let mut negotiate = Recording::default();
     let failure = execute_plan(
         &world.package,
         &plan,
         &inputs(&world, &plan),
         &Engines::default(),
-        &negotiate,
+        &mut negotiate,
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &Cancel::new(),
     )
@@ -762,7 +797,7 @@ fn package_identity_precedes_missing_inputs_and_names_both_identities() {
     let mut plan = plan(&world, &[("tested", "model_based_test")], &[]);
     let expected = plan.package.clone();
     plan.package = "different-package".into();
-    let negotiate = Recording::default();
+    let mut negotiate = Recording::default();
     for max_trace_length in [Some(8), None] {
         let mut inputs = inputs(&world, &plan);
         inputs.bindings = BTreeMap::new();
@@ -772,7 +807,7 @@ fn package_identity_precedes_missing_inputs_and_names_both_identities() {
             &plan,
             &inputs,
             &Engines::default(),
-            &negotiate,
+            &mut negotiate,
             &AnalyzeLimits::published(DeadlineSupply::Unbounded),
             &Cancel::new(),
         )
@@ -797,13 +832,13 @@ fn unsupported_blocks_only_descendants_and_does_not_require_trace_bound() {
         ],
         &[("timely", "safe")],
     );
-    let negotiate = Recording::default();
+    let mut negotiate = Recording::default();
     let result = execute_plan(
         &world.package,
         &plan,
         &inputs(&world, &plan),
         &Engines::default(),
-        &negotiate,
+        &mut negotiate,
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &Cancel::new(),
     )
@@ -855,13 +890,13 @@ fn a_real_refutation_blocks_a_forward_dependent_but_runs_independent_work() {
     engines
         .with(Engine::model_check().expect("EN-1 manifest"))
         .expect("one engine");
-    let negotiate = Recording::default();
+    let mut negotiate = Recording::default();
     let result = execute_plan(
         &world.package,
         &plan,
         &inputs(&world, &plan),
         &engines,
-        &negotiate,
+        &mut negotiate,
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &Cancel::new(),
     )
@@ -893,14 +928,14 @@ fn missing_value_size_follows_trace_bound_and_names_first_unbounded_consumer() {
         &[("c", json!({"value": {"integer": "0"}}))],
     );
     let plan = plan(&world, &[("tested", "model_based_test")], &[]);
-    let negotiate = Recording::default();
+    let mut negotiate = Recording::default();
     let mut input = inputs(&world, &plan);
     let failure = execute_plan(
         &world.package,
         &plan,
         &input,
         &Engines::default(),
-        &negotiate,
+        &mut negotiate,
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &Cancel::new(),
     )
@@ -918,7 +953,7 @@ fn missing_value_size_follows_trace_bound_and_names_first_unbounded_consumer() {
         &plan,
         &input,
         &Engines::default(),
-        &negotiate,
+        &mut negotiate,
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &Cancel::new(),
     )
@@ -938,13 +973,13 @@ fn reader_refusal_precedes_identity_and_missing_runtime_inputs() {
     let mut plan = plan(&world, &[("tested", "model_based_test")], &[]);
     plan.format = "unknown-format".into();
     plan.package = "other".into();
-    let negotiate = Recording::default();
+    let mut negotiate = Recording::default();
     let failure = execute_plan(
         &world.package,
         &plan,
         &inputs(&world, &plan),
         &Engines::default(),
-        &negotiate,
+        &mut negotiate,
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &Cancel::new(),
     )
@@ -969,13 +1004,13 @@ fn initial_admission_precedes_missing_generation_bounds() {
             authority: "test".into(),
             identity: "absent-snapshot".into(),
         }];
-    let negotiate = Recording::default();
+    let mut negotiate = Recording::default();
     let failure = execute_plan(
         &world.package,
         &plan,
         &inputs,
         &Engines::default(),
-        &negotiate,
+        &mut negotiate,
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &Cancel::new(),
     )
@@ -994,13 +1029,13 @@ fn finite_model_generation_consumes_no_value_size_and_runs_on_the_model_based_te
     let plan = plan(&world, &[("tested", "model_based_test")], &[]);
     let mut inputs = inputs(&world, &plan);
     inputs.max_trace_length = Some(8);
-    let negotiate = Recording::default();
+    let mut negotiate = Recording::default();
     let outcome = execute_plan(
         &world.package,
         &plan,
         &inputs,
         &Engines::default(),
-        &negotiate,
+        &mut negotiate,
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &Cancel::new(),
     )
@@ -1024,13 +1059,13 @@ fn finite_model_generation_consumes_no_value_size_and_runs_on_the_model_based_te
 fn simulation_runs_on_its_language_route_without_negotiation() {
     let world = world();
     let plan = plan(&world, &[("runs", "simulate")], &[]);
-    let negotiate = Recording::default();
+    let mut negotiate = Recording::default();
     let result = execute_plan(
         &world.package,
         &plan,
         &inputs(&world, &plan),
         &Engines::default(),
-        &negotiate,
+        &mut negotiate,
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &Cancel::new(),
     )
@@ -1062,13 +1097,13 @@ fn blocked_by_names_first_prerequisite_in_source_order_not_edge_order() {
         ],
         &[("dependent", "second"), ("dependent", "first")],
     );
-    let negotiate = Recording::default();
+    let mut negotiate = Recording::default();
     let result = execute_plan(
         &world.package,
         &plan,
         &inputs(&world, &plan),
         &Engines::default(),
-        &negotiate,
+        &mut negotiate,
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &Cancel::new(),
     )
@@ -1090,13 +1125,13 @@ fn direct_call_cycle_is_rejected_before_negotiation() {
         &[("a", "model_check"), ("b", "model_check")],
         &[("a", "b"), ("b", "a")],
     );
-    let negotiate = Recording::default();
+    let mut negotiate = Recording::default();
     let failure = execute_plan(
         &world.package,
         &plan,
         &inputs(&world, &plan),
         &Engines::default(),
-        &negotiate,
+        &mut negotiate,
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &Cancel::new(),
     )
@@ -1126,13 +1161,13 @@ fn contract_method_negotiates_an_operation_contract_item() {
     .expect("plan identity");
     plan.nodes[0].claim.occurrence.ordinal = clause.claim().ordinal();
     plan.nodes[0].method.kind = "operation-contract".into();
-    let negotiate = Recording::default();
+    let mut negotiate = Recording::default();
     let result = execute_plan(
         &world.package,
         &plan,
         &inputs(&world, &plan),
         &Engines::default(),
-        &negotiate,
+        &mut negotiate,
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &Cancel::new(),
     )
@@ -1144,10 +1179,7 @@ fn contract_method_negotiates_an_operation_contract_item() {
         items[0].kind,
         filament_checked::model::capability::Capability::OperationContract
     );
-    assert_eq!(
-        items[0].max_cases.map(std::num::NonZeroU64::get),
-        Some(5)
-    );
+    assert_eq!(items[0].max_cases.map(std::num::NonZeroU64::get), Some(5));
     assert_eq!(result.dispositions[0].1.status, PlanStatus::Unsupported);
     let Some(PlanResult::Analysis(record)) = &result.dispositions[0].1.result else {
         panic!("contract record");
@@ -1207,7 +1239,7 @@ fn probability_methods_keep_their_evidence_and_only_statistical_consumes_seed() 
         max_value_bits: None,
         certification: fsl_replay::CertificationPolicy::AdmitAny,
     };
-    let negotiate = Recording {
+    let mut negotiate = Recording {
         refuse: true,
         ..Recording::default()
     };
@@ -1216,7 +1248,7 @@ fn probability_methods_keep_their_evidence_and_only_statistical_consumes_seed() 
         &plan,
         &inputs,
         &Engines::fsl().expect("native manifests"),
-        &negotiate,
+        &mut negotiate,
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &Cancel::new(),
     )
@@ -1298,13 +1330,13 @@ fn release_dispatches_tested_to_the_model_based_test_entry_and_negotiates_safe_o
     select_invariant(&world, &mut plan.nodes[1]);
     let mut inputs = inputs(&world, &plan);
     inputs.max_trace_length = Some(8);
-    let negotiate = Recording::default();
+    let mut negotiate = Recording::default();
     let outcome = execute_plan(
         &world.package,
         &plan,
         &inputs,
         &Engines::default(),
-        &negotiate,
+        &mut negotiate,
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &Cancel::new(),
     )
@@ -1371,7 +1403,7 @@ fn an_unbounded_model_based_test_step_runs_no_case() {
         &plan,
         &inputs,
         &Engines::default(),
-        &Recording::default(),
+        &mut Recording::default(),
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &Cancel::new(),
     )
@@ -1424,7 +1456,7 @@ fn a_model_based_test_step_with_no_initial_runs_the_domain() {
         &plan,
         &inputs,
         &Engines::default(),
-        &Recording::default(),
+        &mut Recording::default(),
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &Cancel::new(),
     )
@@ -1453,13 +1485,13 @@ fn an_inapplicable_method_settles_its_step_and_siblings_still_run() {
         &[("bad", "schedulability"), ("good", "model_check")],
         &[],
     );
-    let negotiate = Recording::default();
+    let mut negotiate = Recording::default();
     let outcome = execute_plan(
         &world.package,
         &plan,
         &inputs(&world, &plan),
         &Engines::default(),
-        &negotiate,
+        &mut negotiate,
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &Cancel::new(),
     )
@@ -1489,15 +1521,15 @@ fn a_cancelled_run_settles_the_model_based_test_step_incomplete() {
     inputs.max_trace_length = Some(8);
     let cancel = Cancel::new();
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    let resolved = ResolvedPlan::admit(
-        PlanPackage::Source(&world.package), &plan, &limits, &cancel,
-    ).expect("the healthy plan is admitted before the selected step is cancelled");
+    let resolved =
+        ResolvedPlan::admit(PlanPackage::Source(&world.package), &plan, &limits, &cancel)
+            .expect("the healthy plan is admitted before the selected step is cancelled");
     cancel.cancel(filament_exact::CancelCause::Requested);
     let outcome = execute_resolved_plan(
         &resolved,
         &inputs,
         &Engines::default(),
-        &Recording::default(),
+        &mut Recording::default(),
         &limits,
         &cancel,
     )
@@ -1534,7 +1566,10 @@ fn a_cancelled_source_plan_admission_retains_its_original_cause() {
             filament_exact::CancelCause::Deadline => FixtureContext::new().with_deadline(),
         };
         let result = ResolvedPlan::admit(
-            PlanPackage::Source(&world.package), &document, &limits, fixture.bounds().cancel(),
+            PlanPackage::Source(&world.package),
+            &document,
+            &limits,
+            fixture.bounds().cancel(),
         );
         assert!(matches!(result, Err(StageFailure::Cancelled(actual)) if actual == original));
     }

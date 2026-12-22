@@ -77,11 +77,14 @@ impl Negotiate for Supported {
         _bounds: &filament_exact::Bounds,
         _storage: &filament_exact::StorageBudget,
         _cancel: &filament_exact::Cancel,
-    ) -> (
-        fsl_route::routing::RouteDisposition,
-        Option<DispositionDiagnostic>,
-    ) {
-        match candidates {
+    ) -> Result<
+        (
+            fsl_route::routing::RouteDisposition,
+            Option<DispositionDiagnostic>,
+        ),
+        filament_exact::Stop,
+    > {
+        Ok(match candidates {
             CandidateOutcome::Candidates(set) => match set.candidates() {
                 [candidate] => (
                     fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
@@ -92,7 +95,7 @@ impl Negotiate for Supported {
             CandidateOutcome::UnknownBackend(_) => {
                 (fsl_route::routing::RouteDisposition::Unsupported, None)
             }
-        }
+        })
     }
 }
 

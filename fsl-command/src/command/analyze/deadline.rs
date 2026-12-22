@@ -479,12 +479,15 @@ mod tests {
             _: &fsl_analyze::analyze::ClaimItem,
             _: &fsl_route::CandidateOutcome,
             _bounds: &filament_exact::Bounds,
-        _storage: &filament_exact::StorageBudget,
-        _cancel: &filament_exact::Cancel,
-        ) -> (
-            fsl_route::routing::RouteDisposition,
-            Option<fsl_analyze::analyze::DispositionDiagnostic>,
-        ) {
+            _storage: &filament_exact::StorageBudget,
+            _cancel: &filament_exact::Cancel,
+        ) -> Result<
+            (
+                fsl_route::routing::RouteDisposition,
+                Option<fsl_analyze::analyze::DispositionDiagnostic>,
+            ),
+            filament_exact::Stop,
+        > {
             panic!("a stopped route must not reach negotiation")
         }
     }
@@ -669,12 +672,15 @@ mod tests {
                 _: &fsl_analyze::analyze::ClaimItem,
                 candidates: &CandidateOutcome,
                 _bounds: &filament_exact::Bounds,
-        _storage: &filament_exact::StorageBudget,
-        _cancel: &filament_exact::Cancel,
-            ) -> (
-                fsl_route::routing::RouteDisposition,
-                Option<fsl_analyze::analyze::DispositionDiagnostic>,
-            ) {
+                _storage: &filament_exact::StorageBudget,
+                _cancel: &filament_exact::Cancel,
+            ) -> Result<
+                (
+                    fsl_route::routing::RouteDisposition,
+                    Option<fsl_analyze::analyze::DispositionDiagnostic>,
+                ),
+                filament_exact::Stop,
+            > {
                 let CandidateOutcome::Candidates(set) = candidates else {
                     panic!("the supplied backend is registered")
                 };

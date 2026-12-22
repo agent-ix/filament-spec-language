@@ -16,9 +16,10 @@ fn actual_native_preparation_cancellation_keeps_direct_and_nonzero_plan_categori
             _: &ClaimItem,
             _: &CandidateOutcome,
             _bounds: &filament_exact::Bounds,
-        _storage: &filament_exact::StorageBudget,
-        _cancel: &filament_exact::Cancel,
-        ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
+            _storage: &filament_exact::StorageBudget,
+            _cancel: &filament_exact::Cancel,
+        ) -> Result<(RouteDisposition, Option<DispositionDiagnostic>), filament_exact::Stop>
+        {
             self.0.cancel(filament_exact::CancelCause::Requested);
             (RouteDisposition::Unsupported, None)
         }

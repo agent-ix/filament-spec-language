@@ -852,7 +852,8 @@ mod persisted_analyze {
                 self.0.fetch_add(1, Ordering::SeqCst);
                 let fixture = fsl_replay_base::test_support::FixtureContext::new()
                     .with_cancel(cancel.clone());
-                let mut exec = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
+                let mut exec =
+                    fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
                 request
                     .targets()
                     .iter()
@@ -865,13 +866,20 @@ mod persisted_analyze {
                             target,
                             std::num::NonZeroU64::new(1000).unwrap(),
                             &mut exec,
-                        ).expect("the fixture native value check completes") {
+                        )
+                        .expect("the fixture native value check completes")
+                        {
                             ValueOutcome::Proved { .. } => ProviderVerdict::Proved,
                             ValueOutcome::Refuted(found) => ProviderVerdict::Refuted {
-                                counterexample: found.assignment().iter().map(|value| {
-                                    value.checked_copy(exec.bounds(), exec.builder())
-                                        .expect("the fixture assignment fits its bounds")
-                                }).collect(),
+                                counterexample: found
+                                    .assignment()
+                                    .iter()
+                                    .map(|value| {
+                                        value
+                                            .checked_copy(exec.bounds(), exec.builder())
+                                            .expect("the fixture assignment fits its bounds")
+                                    })
+                                    .collect(),
                             },
                             _ => ProviderVerdict::Unknown,
                         };
@@ -1074,12 +1082,15 @@ mod persisted_analyze {
             _item: &fsl_analyze::analyze::ClaimItem,
             candidates: &fsl_route::CandidateOutcome,
             _bounds: &filament_exact::Bounds,
-        _storage: &filament_exact::StorageBudget,
-        _cancel: &filament_exact::Cancel,
-        ) -> (
-            fsl_route::routing::RouteDisposition,
-            Option<fsl_analyze::analyze::DispositionDiagnostic>,
-        ) {
+            _storage: &filament_exact::StorageBudget,
+            _cancel: &filament_exact::Cancel,
+        ) -> Result<
+            (
+                fsl_route::routing::RouteDisposition,
+                Option<fsl_analyze::analyze::DispositionDiagnostic>,
+            ),
+            filament_exact::Stop,
+        > {
             let fsl_route::CandidateOutcome::Candidates(set) = candidates else {
                 panic!("actual candidate set")
             };
@@ -2288,9 +2299,15 @@ fn the_package_and_node_views_keep_the_selected_model_and_claim_records() {
     .expect("the workflow parses")
     .into_value();
     let models = crate::fixture_package_input([MODEL]).expect("the counter model reads");
-    let admitted = spine::select(&parsed, &models, limits.model, context.bounds(), context.storage())
-        .expect("the model selection admits")
-        .into_value();
+    let admitted = spine::select(
+        &parsed,
+        &models,
+        limits.model,
+        context.bounds(),
+        context.storage(),
+    )
+    .expect("the model selection admits")
+    .into_value();
     let checked = spine::check(
         &parsed,
         spine::UnitCheckOptions::new(
@@ -2379,12 +2396,9 @@ fn the_package_and_node_views_keep_the_selected_model_and_claim_records() {
 
     let (key, _) = requirements.iter().next().expect("a requirement");
     let node = key.node().clone();
-    let node_text = fsl_foundation::node_wire::node_key_to_text(
-        &node,
-        context.bounds(),
-        context.storage(),
-    )
-    .expect("the node selector renders");
+    let node_text =
+        fsl_foundation::node_wire::node_key_to_text(&node, context.bounds(), context.storage())
+            .expect("the node selector renders");
     let result = query("node", node_text.as_str());
     assert!(
         result.regions.contains_key(&node),

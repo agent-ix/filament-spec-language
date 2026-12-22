@@ -68,6 +68,11 @@ item with `negotiate_*`, and hands `analyze` each item with its settlement.
 Routing then follows FR-057: an item settled `supported` runs on its one
 candidate.
 
+When negotiation performs bounded work and returns a typed `Stop`, `analyze`
+returns `AnalyzeDocumentError::Stopped` with that same stop and the record
+derived from the request's owner. The caller's bounds, storage ledger and
+cancellation source therefore govern negotiation and settlement together.
+
 - An item settled `Supported(candidate)` runs on the engine in `engines`
   whose `BackendId` is that candidate, and on no other engine.
 - An authored temporal clause is a request member of its own: it carries the
@@ -667,6 +672,7 @@ registry reaches EN-7 (FR-620, FR-633).
 | FR-281-AC-25 | If an engine returns `undefined` while evaluating a claim at a state or step, the item settles `refuted` with `UndefinedEvaluation{where, cause}` identifying that state or step. It is not settled with an `undefined` label. | Test (TC-763) |
 | FR-281-AC-26 | `AnalyzeLimits::published(deadline)` sets `expansion.max_candidates` to `200000`, `simulation.max_states` to `10000000`, `simulation.max_transitions` to `100000000`, `simulation.max_steps` to `16777216` and `position_limit` to `10000`; replacing only `expansion.max_candidates` with caller value `B` changes only that field. The `AnalyzeLimits` fields are `evaluation`, `observation`, `normalization`, `expansion`, `simulation`, `position_limit`, `deadline`, `emit`, `read`, `replay` and `engines`; `evaluation` carries the eight named value-size bounds, caller-owned discrete search bounds, live-occurrence bound and storage bounds; `deadline` is the separate finite operation deadline. | Test |
 | FR-281-AC-27 | Through the public external-provider item path, an owner-validated declined result preserves its native `DeclineCode`, `ProofRefusalCause`, and plugin identity; a provider-request refusal settles every routed item `failed` with its own `OutcomeDiagnostic`; and a refused plugin result is settled by the existing typed plugin refusal as `failed` with its diagnostic. Changing only diagnostic text or detail leaves terminal selection unchanged and leaves an unrelated built-in item's complete outcome equal to the no-plugin control. A valid result wire form that has no typed provider mapping remains a typed refusal and never falls back to `unknown`, a process failure, or another terminal. A plugin proof remains `trusted` without inventing a Kani check count, and a plugin refutation remains a candidate until FSL replay reproduces it. | Test |
+| FR-281-AC-28 | When a caller's `Negotiate` returns a typed `Stop` produced by bounded negotiation work, settlement returns `AnalyzeDocumentError::Stopped` with the same stop and a stop record derived from that caller's owner. | Test |
 ## Dependencies
 
 - ADR-029 OP-2, CB-3: the operation and layer A.

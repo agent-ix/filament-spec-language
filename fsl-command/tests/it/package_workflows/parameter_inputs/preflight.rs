@@ -19,7 +19,7 @@ impl Negotiate for Count {
         _bounds: &filament_exact::Bounds,
         _storage: &filament_exact::StorageBudget,
         _cancel: &filament_exact::Cancel,
-    ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
+    ) -> Result<(RouteDisposition, Option<DispositionDiagnostic>), filament_exact::Stop> {
         self.0.set(self.0.get() + 1);
         (RouteDisposition::Unsupported, None)
     }

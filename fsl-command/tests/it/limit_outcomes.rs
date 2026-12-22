@@ -210,12 +210,15 @@ impl fsl_analyze::analyze::document::Negotiate for CancelAtNegotiation<'_> {
         _bounds: &filament_exact::Bounds,
         _storage: &filament_exact::StorageBudget,
         _cancel: &filament_exact::Cancel,
-    ) -> (
-        fsl_route::routing::RouteDisposition,
-        Option<fsl_analyze::analyze::DispositionDiagnostic>,
-    ) {
+    ) -> Result<
+        (
+            fsl_route::routing::RouteDisposition,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
+        ),
+        filament_exact::Stop,
+    > {
         self.0.cancel(CancelCause::Requested);
-        Fr290.negotiate(item, candidates, _owner)
+        Fr290.negotiate(item, candidates, _bounds, _storage, _cancel)
     }
 }
 

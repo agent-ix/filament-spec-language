@@ -331,8 +331,7 @@ fn en_1_is_no_candidate_and_a_budget_stops_the_zone_search() {
     assert_eq!(item["record"]["cause"]["limit"], "max_states", "{item}");
     assert_eq!(item["record"]["cause"]["value"], 1, "{item}");
     assert_eq!(
-        item["record"]["cause"]["setting"],
-        "model_check.max_states",
+        item["record"]["cause"]["setting"], "model_check.max_states",
         "{item}"
     );
     assert_eq!(item["accounting"]["limits"]["max_symbolic_states"], 1);
@@ -995,13 +994,8 @@ fn timed_state_graph_routes_refute_an_undefined_state_constraint() {
                 && format!("{:?}", reading.cause).contains("DivisionByZero")),
         "{decision:?}"
     );
-    let digital = fsl_replay::explore_digital_state_graph(
-        &timed,
-        10_000,
-        100_000,
-        &mut exec,
-    )
-    .expect("digital exploration reaches the undefined constraint state");
+    let digital = fsl_replay::explore_digital_state_graph(&timed, 10_000, 100_000, &mut exec)
+        .expect("digital exploration reaches the undefined constraint state");
     assert!(digital.nodes.iter().any(|node| {
         matches!(
             system.constraint_value(node.discrete(), "C", &mut exec),
@@ -1336,7 +1330,7 @@ fn settle_over_base_with(
             certification: Default::default(),
             invocation: None,
         },
-        &crate::analyze_cli_support::Fr290,
+        &mut crate::analyze_cli_support::Fr290,
         &Cancel::new(),
     )
 }

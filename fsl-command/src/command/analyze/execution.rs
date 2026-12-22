@@ -79,12 +79,15 @@ pub(super) mod outcome_read_tests {
             item: &fsl_analyze::analyze::ClaimItem,
             candidates: &fsl_route::CandidateOutcome,
             _bounds: &filament_exact::Bounds,
-        _storage: &filament_exact::StorageBudget,
-        _cancel: &filament_exact::Cancel,
-        ) -> (
-            fsl_route::routing::RouteDisposition,
-            Option<fsl_analyze::analyze::DispositionDiagnostic>,
-        ) {
+            _storage: &filament_exact::StorageBudget,
+            _cancel: &filament_exact::Cancel,
+        ) -> Result<
+            (
+                fsl_route::routing::RouteDisposition,
+                Option<fsl_analyze::analyze::DispositionDiagnostic>,
+            ),
+            filament_exact::Stop,
+        > {
             if item.kind != filament_checked::model::capability::Capability::TemporalSatisfaction {
                 return (fsl_route::routing::RouteDisposition::InvalidRequest, None);
             }

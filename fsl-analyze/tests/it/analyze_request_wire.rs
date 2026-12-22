@@ -509,7 +509,10 @@ fn an_analyze_request_supplies_the_integer_division_law() {
 fn hashed_bytes_is_not_a_normalization_limit() {
     for (n, (normalization, exit)) in [
         (json!({"hashed_bytes": 1}), 20),
-        (json!({"hashed_bytes": 1, "declaration_records": 100_000}), 20),
+        (
+            json!({"hashed_bytes": 1, "declaration_records": 100_000}),
+            20,
+        ),
         (json!({"declaration_records": 100_000}), 0),
     ]
     .into_iter()
@@ -709,9 +712,9 @@ fn a_pending_clause_run_reports_its_pending_disposition() {
         "clause": {"selection": {"temporal": {"name": "Reaches",
             "trace": {"finite": [sample(0), sample(1)]}}}, "observations": {}}}});
     let path = ws.write("run.json", request.to_string().as_bytes());
-    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let result = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::analyze_cli_support::Fr290,
+        &mut crate::analyze_cli_support::Fr290,
     ))
     .expect("the clause runs");
     assert_eq!(result.exit_code, 0);

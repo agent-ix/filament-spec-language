@@ -50,7 +50,9 @@ pub(super) fn with_input<T>(
     let context = FixtureContext::new();
     let supply = fsl_package::source_supply(&read, context.bounds(), context.storage())
         .expect("the source witness supply admits");
-    let bare = supply.bare(&read, context.bounds(), context.storage()).unwrap();
+    let bare = supply
+        .bare(&read, context.bounds(), context.storage())
+        .unwrap();
     let analyze = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );

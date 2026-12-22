@@ -8,7 +8,6 @@
 
 use filament_checked::model::capability::Capability;
 use filament_exact::Cancel;
-use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{
@@ -21,6 +20,7 @@ use fsl_analyze::provider;
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{IncompleteCause, ModelCheckLimit, TerminalValue};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use fsl_route::request::ExtentClassification;
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{Candidate, EvidenceKind};
@@ -325,7 +325,8 @@ fn the_unbounded_exact_member_retains_the_checker_owned_certificate() {
             states: 100,
             edges: 1000,
             scalar_bits: 128,
-            state_edge_visits: fsl_analyze::exact_probabilistic::ExactProbLimits::default().max_state_edge_visits,
+            state_edge_visits: fsl_analyze::exact_probabilistic::ExactProbLimits::default()
+                .max_state_edge_visits,
         },
         &Cancel::new(),
     )
@@ -509,8 +510,14 @@ fn a_value_claim_returns_its_native_replayed_assignment() {
         "one claim occurrence for this Boolean body"
     );
     let claim = OccurrenceKey::new(claim_node, claim_origin);
-    let target = fsl_replay::value_check::ValueTarget::select(&package, "Goal", &claim, fixture_bounds(), fixture_storage())
-        .expect("the native selector accepts the producer's Boolean-body occurrence");
+    let target = fsl_replay::value_check::ValueTarget::select(
+        &package,
+        "Goal",
+        &claim,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the native selector accepts the producer's Boolean-body occurrence");
     let native_request = fsl_analyze::value_check::ValueRequest {
         target: fsl_analyze::value_check::NativeValueTarget::new(target),
         max_cases: None,
@@ -852,14 +859,12 @@ fn claim_construction_resolves_the_complete_checked_occurrence() {
         claim
     );
     let fixture = fsl_replay_base::test_support::FixtureContext::new();
-    let wrong_role = filament_exact::Role::construct(
-        "claim".to_owned(),
-        fixture.bounds(),
-        fixture.storage(),
-    )
-    .expect("the fixture role fits");
-    let wrong_origin = filament_exact::Origin::construct(wrong_role, 99, fixture.bounds(), fixture.storage())
-        .expect("the fixture origin fits");
+    let wrong_role =
+        filament_exact::Role::construct("claim".to_owned(), fixture.bounds(), fixture.storage())
+            .expect("the fixture role fits");
+    let wrong_origin =
+        filament_exact::Origin::construct(wrong_role, 99, fixture.bounds(), fixture.storage())
+            .expect("the fixture origin fits");
     let wrong = OccurrenceKey::new(
         fsl_foundation::node_wire::node_key_from_view(
             clause.identity().view(),
@@ -951,7 +956,13 @@ fn a_call_item_fault_is_settled_by_disposition() {
         backend: None,
         options: std::collections::BTreeMap::new(),
     };
-    let resolved = resolve_call_items(&world.package, "sq", &[call_item], &registry, &mut crate::route::TestRoot::new().exec());
+    let resolved = resolve_call_items(
+        &world.package,
+        "sq",
+        &[call_item],
+        &registry,
+        &mut crate::route::TestRoot::new().exec(),
+    );
     assert!(
         matches!(&resolved[..], [ResolvedItem::Settled { record, .. }]
             if matches!(record.value(), TerminalValue::Failed)),
@@ -973,7 +984,7 @@ fn a_call_item_fault_is_settled_by_disposition() {
             certification: Default::default(),
             invocation: None,
         },
-        &crate::analyze_cli_support::Fr290,
+        &mut crate::analyze_cli_support::Fr290,
         &Cancel::new(),
     )
     .expect("a settled run");

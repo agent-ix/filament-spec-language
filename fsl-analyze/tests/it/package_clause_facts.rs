@@ -139,7 +139,8 @@ fn clause_fact_inventory_step_interval() {
         filament_semantic_value::bound::TemporalUpper::Finite(3)
     );
 
-    let denied_storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 0);
+    let denied_storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 0);
     let error = bare
         .temporal_clause_form_for_use(&claim, bounds, &denied_storage)
         .expect_err("the original zero-storage owner refuses the clause read");
@@ -462,9 +463,9 @@ fn run_pair_over(
                 .to_string()
                 .as_bytes(),
         );
-        match fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        match fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
             &path,
-            &crate::analyze_cli_support::Fr290,
+            &mut crate::analyze_cli_support::Fr290,
         )) {
             Ok(result) => Run {
                 exit: i32::from(result.exit_code),
@@ -652,9 +653,7 @@ fn assert_package_only_progressed(ws: &Workspace, source: &Run, trace: &Value) {
         &fsl_eval::temporal::PackageAggregateFacts {
             facts: clause.aggregates(),
         },
-        Some(fsl_eval::temporal::PackageUseContext {
-            claim: &claim,
-        }),
+        Some(fsl_eval::temporal::PackageUseContext { claim: &claim }),
     );
     assert!(evaluated.stopped.is_none(), "{:?}", evaluated.stopped);
     let evaluation = evaluated

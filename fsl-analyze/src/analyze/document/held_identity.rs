@@ -471,10 +471,14 @@ mod tests {
     fn graph(package: &str) -> WireGraph {
         let root = crate::test_context::TestRoot::new();
         let exec = root.exec();
-        WireGraph::of_package_value(&json!({"semantic_graph": {"nodes": [
-            {"node_id": {"package": package, "path": ["leaf"], "ordinal": 0}},
-            {"node_id": {"package": package, "path": ["wrap"], "ordinal": 0}}
-        ]}}), exec.bounds(), exec.builder())
+        WireGraph::of_package_value(
+            &json!({"semantic_graph": {"nodes": [
+                {"node_id": {"package": package, "path": ["leaf"], "ordinal": 0}},
+                {"node_id": {"package": package, "path": ["wrap"], "ordinal": 0}}
+            ]}}),
+            exec.bounds(),
+            exec.builder(),
+        )
         .unwrap_or_else(|error| std::panic::panic_any(error))
     }
 

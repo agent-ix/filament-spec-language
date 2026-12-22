@@ -13,8 +13,8 @@ use fsl_analyze::analyze::{BackendTool, Engine};
 use fsl_analyze::provider::{
     ExternalProvider, ProviderPluginInput, ProviderRequest, ProviderVerdict,
 };
-use fsl_route::Mode;
 use fsl_replay_base::test_support::{fixture_bounds, fixture_integer_value, fixture_storage};
+use fsl_route::Mode;
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
@@ -56,7 +56,10 @@ impl ExternalProvider for Spy {
                 .lock()
                 .expect("the spy's log")
                 .push(serde_json::to_value(request).expect("the request serializes"));
-            let answers = answers(request, request.items().iter().map(|_| copy_verdict(&self.verdict)));
+            let answers = answers(
+                request,
+                request.items().iter().map(|_| copy_verdict(&self.verdict)),
+            );
             match self.diagnostic.as_ref() {
                 Some(diagnostic) => answers
                     .into_iter()
@@ -901,12 +904,15 @@ mod admitted_real_cg {
             item: &fsl_analyze::analyze::ClaimItem,
             candidates: &fsl_route::CandidateOutcome,
             _bounds: &filament_exact::Bounds,
-        _storage: &filament_exact::StorageBudget,
-        _cancel: &filament_exact::Cancel,
-        ) -> (
-            fsl_route::routing::RouteDisposition,
-            Option<fsl_analyze::analyze::DispositionDiagnostic>,
-        ) {
+            _storage: &filament_exact::StorageBudget,
+            _cancel: &filament_exact::Cancel,
+        ) -> Result<
+            (
+                fsl_route::routing::RouteDisposition,
+                Option<fsl_analyze::analyze::DispositionDiagnostic>,
+            ),
+            filament_exact::Stop,
+        > {
             assert_eq!(
                 item.kind,
                 filament_checked::model::capability::Capability::ValueValidity
@@ -994,10 +1000,15 @@ mod admitted_real_cg {
                         {
                             ValueOutcome::Proved { .. } => ProviderVerdict::Proved,
                             ValueOutcome::Refuted(found) => ProviderVerdict::Refuted {
-                                counterexample: found.assignment().iter().map(|value| {
-                                    value.checked_copy(fixture_bounds(), fixture_storage())
-                                        .expect("the native assignment fits the fixture")
-                                }).collect(),
+                                counterexample: found
+                                    .assignment()
+                                    .iter()
+                                    .map(|value| {
+                                        value
+                                            .checked_copy(fixture_bounds(), fixture_storage())
+                                            .expect("the native assignment fits the fixture")
+                                    })
+                                    .collect(),
                             },
                             other => panic!(
                             "the real native checker must decide the bounded fixture: {other:?}"

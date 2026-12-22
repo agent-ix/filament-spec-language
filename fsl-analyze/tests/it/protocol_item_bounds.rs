@@ -210,7 +210,7 @@ fn native_premise_presence_reaches_structural_keys() {
             invocation: None,
             selections: &selections,
         },
-        &crate::analyze_cli_support::Fr290,
+        &mut crate::analyze_cli_support::Fr290,
         root.bounds().cancel(),
     )
     .expect("native selections settle");

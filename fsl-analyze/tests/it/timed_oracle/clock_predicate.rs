@@ -1117,9 +1117,12 @@ fn a_program_clock_claim_retains_its_original_identity_refusal() {
             "probabilistic": {"evidence": "statistical", "method": {"type": "okamoto"},
                 "seed": "0", "max_witnesses": 0, "limits": {"max_samples": 1}}}]}),
     );
-    let error =
-        fsl_command::command::analyze(&path, &crate::analyze_cli_support::Fr290, &Cancel::new())
-            .unwrap_err();
+    let error = fsl_command::command::analyze(
+        &path,
+        &mut crate::analyze_cli_support::Fr290,
+        &Cancel::new(),
+    )
+    .unwrap_err();
     let fsl_command::command::RunCause::AnalyzeEmission(
         fsl_analyze::analyze::GraphUnavailable::EmitRefused(refusal),
     ) = &error.cause
@@ -1533,12 +1536,9 @@ fn nothing_names_a_clock_reading_claim_outside_its_package() {
     );
     let world = timed_world::world(&document(), PROFILES, &body(&claims));
 
-    let refusal = fsl_package::emit_verification_plans(
-        &world.package,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .expect_err("a plan naming a clock-reading claim is not written");
+    let refusal =
+        fsl_package::emit_verification_plans(&world.package, fixture_bounds(), fixture_storage())
+            .expect_err("a plan naming a clock-reading claim is not written");
     assert_eq!(
         (refusal.code(), refusal.cause()),
         (

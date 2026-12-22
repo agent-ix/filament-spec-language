@@ -79,7 +79,8 @@ impl<'a> ResolvedPlan<'a> {
         let budget = match &owner {
             PlanPackage::Source(_) => (
                 std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
-                    exec.bounds(), exec.builder(),
+                    exec.bounds(),
+                    exec.builder(),
                 )),
                 crate::analyze::reference_output::identity_limits(limits),
             ),

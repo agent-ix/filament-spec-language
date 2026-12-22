@@ -110,7 +110,10 @@ pub(super) fn execute(
     let result = command::run(&mut fsl_command::command::RunRequest {
         cancel: Some(cancel),
         overrides,
-        ..fsl_command::command::RunRequest::new(&directory.path().join(&file.path), &mut negotiation)
+        ..fsl_command::command::RunRequest::new(
+            &directory.path().join(&file.path),
+            &mut negotiation,
+        )
     });
     if negotiation.0.get() {
         return Err(Failure::decode(
@@ -149,11 +152,14 @@ impl fsl_analyze::analyze::document::Negotiate for NoAnalysis {
         _bounds: &filament_exact::Bounds,
         _storage: &filament_exact::StorageBudget,
         _cancel: &filament_exact::Cancel,
-    ) -> (
-        fsl_route::routing::RouteDisposition,
-        Option<fsl_analyze::analyze::DispositionDiagnostic>,
-    ) {
+    ) -> Result<
+        (
+            fsl_route::routing::RouteDisposition,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
+        ),
+        filament_exact::Stop,
+    > {
         self.0.set(true);
-        (fsl_route::routing::RouteDisposition::InvalidRequest, None)
+        Ok((fsl_route::routing::RouteDisposition::InvalidRequest, None))
     }
 }

@@ -37,10 +37,10 @@ where
         _bounds: &filament_exact::Bounds,
         _storage: &filament_exact::StorageBudget,
         _cancel: &filament_exact::Cancel,
-    ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
+    ) -> Result<(RouteDisposition, Option<DispositionDiagnostic>), filament_exact::Stop> {
         self.count.set(self.count.get() + 1);
         (self.inspect)(item.form.as_ref().expect("a negotiated form"));
-        Fr290.negotiate(item, candidates, _owner)
+        Fr290.negotiate(item, candidates, _bounds, _storage, _cancel)
     }
 }
 
@@ -54,7 +54,7 @@ fn inspect_negotiated_form(
     for (setting, bound) in settings {
         assert!(caller.set_bound(*setting, *bound), "{setting}");
     }
-    let recording = Recording {
+    let mut recording = Recording {
         inspect,
         count: Cell::new(0),
     };
@@ -62,7 +62,7 @@ fn inspect_negotiated_form(
         request,
         fsl_command::command::RunLimits::default(),
         &caller,
-        &recording,
+        &mut recording,
         &filament_exact::Cancel::new(),
     )
     .expect("the request is accepted");
@@ -246,7 +246,7 @@ fn caller_spill_ceiling_refuses_no_search_before_negotiation() {
 }
 
 fn assert_unsupported_spill(path: &Path) {
-    let recording = Recording {
+    let mut recording = Recording {
         inspect: ignore_item_form,
         count: Cell::new(0),
     };
@@ -257,7 +257,7 @@ fn assert_unsupported_spill(path: &Path) {
         path,
         fsl_command::command::RunLimits::default(),
         &caller,
-        &recording,
+        &mut recording,
         &filament_exact::Cancel::new(),
     ) else {
         panic!("unsupported spill request was admitted")

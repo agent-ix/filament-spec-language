@@ -57,7 +57,7 @@ fn a_package_analyze_refuses_request_clocks_before_file_intake() {
     assert!(diagnostic.to_string().contains("clocks"), "{diagnostic}");
     let error = fsl_command::command::analyze(
         &ws.path("clocks.json"),
-        &crate::analyze_cli_support::Fr290,
+        &mut crate::analyze_cli_support::Fr290,
         &filament_exact::Cancel::new(),
     )
     .expect_err("clock restatement refuses at request intake");
@@ -1230,8 +1230,18 @@ fn non_repeat_loop_proof_selections_settle_without_blocking_siblings() {
     let mut source_pairs = 0;
     for kind in ["loop-invariant", "loop-termination"] {
         for (claim, exit, code, cause) in [
-            (json!("Bounded"), 21, "unsupported_construct", "not-yet-implemented"),
-            (json!("test/counter"), 20, "invalid_capability", "inapplicable-kind"),
+            (
+                json!("Bounded"),
+                21,
+                "unsupported_construct",
+                "not-yet-implemented",
+            ),
+            (
+                json!("test/counter"),
+                20,
+                "invalid_capability",
+                "inapplicable-kind",
+            ),
             (Value::Null, 20, "invalid_capability", "unknown-claim"),
             (json!("Missing"), 20, "invalid_capability", "unknown-claim"),
         ] {
