@@ -1282,8 +1282,10 @@ fn settle_over_base_with(
     snapshot["populations"]
         .as_array_mut()
         .expect("snapshot populations")
-        .push(json!({"population": "bases", "complete": true,
-            "objects": [{"key": "c", "type": "Derived", "fields": {}}]}));
+        .push(json!({"population": bases.node, "complete": true,
+            "objects": [{"key": "c", "type": "ix://source/package/Derived", "fields": {
+                "x": {"tuple": {"type": "ix://filament/native/Clock", "components": []}}
+            }}]}));
     let bytes = snapshot.to_string().into_bytes();
     let snapshots = std::collections::BTreeMap::from([(
         document_reference(&bytes).expect("a document names itself"),

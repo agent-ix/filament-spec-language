@@ -16,17 +16,20 @@ use crate::refinement_liveness_support::{
 fn stem_and_loop(
     payload: &TemporalCounterexample<fsl_replay::ConcreteTransition>,
 ) -> (Vec<String>, Vec<String>) {
-    let entry = payload.lasso.as_ref().expect("a lasso").entry;
-    let identity = |step: &fsl_replay::ModelStep<fsl_replay::ConcreteTransition>| {
+    fn operation_identity(
+        step: &fsl_replay::ModelStep<fsl_replay::ConcreteTransition>,
+    ) -> String {
         step.transition
             .application()
             .expect("model step")
             .operation()
             .to_owned()
-    };
+    }
+
+    let entry = payload.lasso.as_ref().expect("a lasso").entry;
     (
-        payload.prefix[..entry].iter().map(identity).collect(),
-        payload.prefix[entry..].iter().map(identity).collect(),
+        payload.prefix[..entry].iter().map(operation_identity).collect(),
+        payload.prefix[entry..].iter().map(operation_identity).collect(),
     )
 }
 

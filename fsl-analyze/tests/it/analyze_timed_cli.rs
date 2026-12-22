@@ -178,8 +178,8 @@ fn the_timed_outcome_document_bytes_are_pinned() {
     };
     let pinned = [
         (
-            1992_usize,
-            "6d7450f83e6ffdbf53050e72f827cf634a5b4e120874449c568d5c62f9978d8c".to_owned(),
+            15428_usize,
+            "ab60dcf7f427b3ea51d67fb2d16633dd51e75089d59d380101302eeca522cd2f".to_owned(),
         ),
         (
             36295_usize,
