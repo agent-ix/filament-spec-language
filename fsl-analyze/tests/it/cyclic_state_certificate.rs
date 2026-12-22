@@ -2016,11 +2016,7 @@ fn exhausting_a_ceiling_stops_with_its_own_typed_cause_at_every_observable_stage
     has("bytes", &["None"]);
     has("states", &["None"]);
     has("edges", &["OriginalAdmission"]);
-    assert_eq!(
-        observed["storage"],
-        vec![String::from("None")],
-        "certificate document storage can exhaust before a model phase begins"
-    );
+    has("storage", &["None"]);
     has("scalar bits", &["OriginalAdmission"]);
 }
 
