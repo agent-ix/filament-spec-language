@@ -2575,7 +2575,12 @@ fn cyclic_state_proof_document_refuses_multiple_bindings_directly() {
         &item_exec,
     );
     assert!(
-        matches!(result, Err(ProbabilityDocumentError::Unsupported)),
+        matches!(
+            result,
+            Err(ProbabilityDocumentError::Graph(
+                fsl_replay::ExactProbabilityGraphError::UnsupportedBinding
+            ))
+        ),
         "the proof-document construction path refuses multi-binding state graphs: {result:?}"
     );
 }
