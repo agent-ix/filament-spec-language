@@ -4,7 +4,6 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::ValueLimits;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::Setting;
 use fsl_semantics::check::AssemblyLimits;

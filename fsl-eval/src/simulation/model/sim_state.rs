@@ -305,16 +305,6 @@ impl ModelSimState {
         self.memoize_key(|state| encode(state).map(|key| (key, None)))
     }
 
-    /// [`Self::memoized_key`] for a key published as an optional cache
-    /// entry: `encode` returns the key with its cache reservation, which the
-    /// memo then holds. A key already memoized is returned as it is.
-    pub(super) fn memoized_key_leased<E>(
-        &self,
-        encode: impl FnOnce(&ModelState) -> Result<(StateKey, filament_exact::StorageLease), E>,
-    ) -> Result<&StateKey, E> {
-        self.memoize_key(|state| encode(state).map(|(key, lease)| (key, Some(lease))))
-    }
-
     fn memoize_key<E>(
         &self,
         encode: impl FnOnce(&ModelState) -> Result<(StateKey, Option<filament_exact::StorageLease>), E>,

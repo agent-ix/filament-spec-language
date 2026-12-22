@@ -243,7 +243,7 @@ impl BarePackage<'_> {
         let identity = model
             .type_identity_with_work(&owner, &mut |_| preparation.poll())?
             .ok_or_else(malformed)?;
-        for view in &model.views {
+        for _ in &model.views {
             preparation.poll()?;
         }
         let operation = model.operation_declaration(&owner, name).ok_or_else(malformed)?;
