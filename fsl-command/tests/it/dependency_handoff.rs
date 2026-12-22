@@ -87,9 +87,9 @@ fn run_request(
         serde_json::to_vec(&json!({"format": "native-run/1", "request": request})).unwrap(),
     )
     .unwrap();
-    match fsl_command::command::run(&fsl_command::command::RunRequest {
+    match fsl_command::command::run(&mut fsl_command::command::RunRequest {
         limits,
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     }) {
         Ok(result) => (result.exit_code, result.value.as_value().clone()),
         Err(error) => (error.category().exit_code(), error.value().unwrap()),

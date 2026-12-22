@@ -114,7 +114,7 @@ fn refusal(error: &command::RunError) -> (String, String, String) {
 
 /// The integer a completed run returned.
 fn returned(path: &Path) -> String {
-    let result = command::run(&fsl_command::command::RunRequest::new(
+    let result = command::run(&mut fsl_command::command::RunRequest::new(
         path,
         &crate::negotiation::Fr290,
     ))
@@ -220,7 +220,7 @@ fn program_and_library_laws_are_selected_independently_during_run() {
         .unwrap()
         .remove("integer_division");
     let missing_library_law = request(directory.path(), None, "native-run/1", body);
-    let error = command::run(&fsl_command::command::RunRequest::new(
+    let error = command::run(&mut fsl_command::command::RunRequest::new(
         &missing_library_law,
         &crate::negotiation::Fr290,
     ))
@@ -248,7 +248,7 @@ fn malformed_or_unknown_run_law_refuses_before_reading_the_program() {
             "native-run/1",
             run_body(Some(law.clone()), "q"),
         );
-        let error = command::run(&fsl_command::command::RunRequest::new(
+        let error = command::run(&mut fsl_command::command::RunRequest::new(
             &path,
             &crate::negotiation::Fr290,
         ))
@@ -271,7 +271,7 @@ fn native_run_package_and_integer_division_refuse_before_reading_files() {
     let path = request(directory.path(), None, "native-run/1", body);
     let error = command::prepare_run(&fsl_command::command::RunRequest {
         limits: command::RunLimits::default(),
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .err()
     .expect("a package cannot be combined with a request-selected law");
@@ -351,7 +351,7 @@ fn malformed_or_unknown_member_refuses_before_any_file_is_read() {
     let path = request(directory.path(), None, "native-run/1", body);
     let error = command::prepare_run(&fsl_command::command::RunRequest {
         limits: command::RunLimits::default(),
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .err()
     .expect("package and integer_division together refuse");
@@ -430,7 +430,7 @@ fn library_entry_takes_its_own_law() {
     assert_eq!(returned(&path), "-3");
 
     let path = request(directory.path(), None, "native-run/1", body(None, "q"));
-    let error = command::run(&fsl_command::command::RunRequest::new(
+    let error = command::run(&mut fsl_command::command::RunRequest::new(
         &path,
         &crate::negotiation::Fr290,
     ))

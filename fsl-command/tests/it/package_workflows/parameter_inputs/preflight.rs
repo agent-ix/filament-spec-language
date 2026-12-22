@@ -41,7 +41,7 @@ fn invoke(root: &Path, cancel: &Cancel, count: &Count) -> (u8, Value) {
         cancel: Some(cancel),
         ..RunRequest::new(&path, count)
     };
-    match command::run(&request) {
+    match command::run(&mut request) {
         Ok(result) => (result.exit_code, result.value.as_value().clone()),
         Err(error) => (error.category().exit_code(), error.value().unwrap()),
     }

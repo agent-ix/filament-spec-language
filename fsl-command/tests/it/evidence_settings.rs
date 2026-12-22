@@ -147,13 +147,13 @@ fn refusal(err: &command::RunError, route: &str, name: &str) {
 fn rejected(path: &Path, route: &str, export: Option<ExportSelection>) {
     for (setting, name, _) in SETTINGS {
         let map = BTreeMap::from([(setting, 17)]);
-        let error = command::run(&command::RunRequest {
+        let error = command::run(&mut command::RunRequest {
             overrides: RequestOverrides {
                 limits: Some(&map),
                 ..Default::default()
             },
             export,
-            ..command::RunRequest::new(path, &Fr290)
+            ..command::RunRequest::new(path, &mut Fr290)
         })
         .unwrap_err();
         refusal(&error, route, name);
@@ -161,9 +161,9 @@ fn rejected(path: &Path, route: &str, export: Option<ExportSelection>) {
 }
 
 fn control(path: &Path, export: Option<ExportSelection>) {
-    let result = command::run(&command::RunRequest {
+    let result = command::run(&mut command::RunRequest {
         export,
-        ..command::RunRequest::new(path, &Fr290)
+        ..command::RunRequest::new(path, &mut Fr290)
     })
     .unwrap();
     assert_eq!(result.exit_code, 0, "{}", result.value);
@@ -350,7 +350,7 @@ fn replay_case() -> (tempfile::TempDir, Value) {
     // The unmodified example gets as far as recompiling the empty source.
     // A refused override must stop earlier at request admission.
     fs::write(dir.path().join("entry.fsl"), "").unwrap();
-    let control = command::run(&command::RunRequest::new(&path, &Fr290)).unwrap_err();
+    let control = command::run(&mut command::RunRequest::new(&path, &mut Fr290)).unwrap_err();
     assert_eq!(control.value().unwrap()["stage"], "source");
     assert_eq!(control.value().unwrap()["code"], "invalid_syntax");
     (dir, example)
@@ -359,7 +359,7 @@ fn replay_case() -> (tempfile::TempDir, Value) {
 fn refused_replay_member(dir: &Path, mut body: Value, name: &str) {
     body["request"]["stage_limits"][name] = json!("17");
     let path = request(dir, body);
-    let err = command::run(&command::RunRequest::new(&path, &Fr290)).unwrap_err();
+    let err = command::run(&mut command::RunRequest::new(&path, &mut Fr290)).unwrap_err();
     let value = err.value().unwrap();
     assert_eq!(value["code"], "invalid-request");
     assert_eq!(value["stage"], "request");
@@ -483,13 +483,13 @@ fn export_evidence() {
     let path = request(dir.path(), body.clone());
     for (setting, name, _) in SETTINGS {
         let map = BTreeMap::from([(setting, 17)]);
-        let result = command::run(&command::RunRequest {
+        let result = command::run(&mut command::RunRequest {
             overrides: RequestOverrides {
                 limits: Some(&map),
                 ..Default::default()
             },
             export: Some(ExportSelection::Evidence),
-            ..command::RunRequest::new(&path, &Fr290)
+            ..command::RunRequest::new(&path, &mut Fr290)
         })
         .unwrap();
         let doc = result.value.as_value()["export_evidence"].clone();

@@ -43,7 +43,7 @@ fn actual_native_preparation_cancellation_keeps_direct_and_nonzero_plan_categori
                 cancel: Some(cancel),
                 ..RunRequest::new(&path, negotiate)
             };
-            match command::run(&request) {
+            match command::run(&mut request) {
                 Ok(result) => (result.exit_code, result.value.as_value().clone()),
                 Err(error) => (error.category().exit_code(), error.value().unwrap()),
             }
