@@ -423,6 +423,14 @@ impl<'a> Run<'_, 'a, '_> {
                 });
             }
         };
+        if bindings.is_empty() {
+            return Ok(SingleExistentialRun {
+                phase0_started: self.phase0_started,
+                instances: Vec::new(),
+                run_end: None,
+                seed: self.seed,
+            });
+        }
         let initials = match self.initial_keys(ctx)? {
             Ok(initials) => initials,
             Err(end) => {
