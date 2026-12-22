@@ -11,7 +11,7 @@ enum Task<'v> {
     Finish(&'v Value, usize, String, usize),
 }
 
-fn path(scope: &mut Scope<'_, '_>) -> Result<String, ReferenceCodecError> {
+fn path(scope: &mut Scope<'_>) -> Result<String, ReferenceCodecError> {
     let len = scope.path.len();
     scope.work(len)?;
     scope.reserve(len)?;
@@ -24,7 +24,7 @@ fn path(scope: &mut Scope<'_, '_>) -> Result<String, ReferenceCodecError> {
 }
 
 pub(super) fn push<T>(
-    scope: &mut Scope<'_, '_>,
+    scope: &mut Scope<'_>,
     list: &mut Vec<T>,
     value: T,
 ) -> Result<(), ReferenceCodecError> {
@@ -46,7 +46,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         value: &Value,
         restore: bool,
         depth: usize,
-        scope: &mut Scope<'_, 'm>,
+        scope: &mut Scope<'_>,
     ) -> Result<Value, ReferenceCodecError> {
         self.value_for(
             value,
@@ -66,7 +66,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         value: &Value,
         purpose: ReferencePurpose,
         depth: usize,
-        scope: &mut Scope<'_, 'm>,
+        scope: &mut Scope<'_>,
     ) -> Result<Value, ReferenceCodecError> {
         let mut tasks = Vec::new();
         let root_path = path(scope)?;
