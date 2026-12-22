@@ -269,7 +269,7 @@ impl DeclaredStates<'_, '_> {
                 object.fields.insert(
                     dimension.field.clone(),
                     StorageBox::admitted(value, ctx.bounds(), ctx.builder())
-                        .map_err(super::walk::stopped)?,
+                        .map_err(ExpansionFailure::from_stop)?,
                 );
             }
         }

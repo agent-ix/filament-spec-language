@@ -64,8 +64,8 @@ use std::rc::Rc;
 use filament_canonical::{Encode, Error, Sink, Writer};
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{
-    Bounds, Integer, NodeKey, ObjectReference, Outcome, SemanticStop, Stop, StorageBox,
-    StorageBudget, Value, ValueType,
+    Bounds, Integer, NodeKey, ObjectReference, Outcome, PhysicalStop, SemanticStop, Stop,
+    StorageBox, StorageBudget, StorageClass, Value, ValueType,
 };
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::InternalFault;
@@ -368,6 +368,12 @@ impl ProtocolRefusal {
             Self::Allocation { .. } => "allocation-failed",
             Self::Fault(_) => "established-invariant-broken",
         }
+    }
+}
+
+impl From<Stop> for ProtocolRefusal {
+    fn from(stop: Stop) -> Self {
+        Self::from_kernel_stop(stop)
     }
 }
 
@@ -1928,7 +1934,7 @@ fn over_values(
     }
     if !model
         .enumerates(input.value_type(), ctx)
-        .map_err(ProtocolRefusal::Stopped)?
+        .map_err(ProtocolRefusal::from)?
     {
         return Err(ProtocolRefusal::Unsupported(
             Unsupported::UnenumerableRecord,
@@ -1936,7 +1942,7 @@ fn over_values(
     }
     model
         .bounded_domain(input.value_type(), &[], ctx)
-        .map_err(ProtocolRefusal::Stopped)
+        .map_err(ProtocolRefusal::from)
 }
 
 /// Use the same admitted subject binding for candidate selection and execution.
@@ -1965,7 +1971,7 @@ fn package_over_values(
     }
     if !model
         .enumerates(&package.over_type, ctx)
-        .map_err(ProtocolRefusal::Stopped)?
+        .map_err(ProtocolRefusal::from)?
     {
         return Err(ProtocolRefusal::Unsupported(
             Unsupported::UnenumerableRecord,
@@ -1973,7 +1979,7 @@ fn package_over_values(
     }
     model
         .bounded_domain(&package.over_type, &[], ctx)
-        .map_err(ProtocolRefusal::Stopped)
+        .map_err(ProtocolRefusal::from)
 }
 
 /// Retain the actual declared population selected by the ORIGINAL admitted
@@ -2181,7 +2187,7 @@ pub fn package_load_buffering_shapes(
         None => {
             let domain = model
                 .bounded_domain(&program.over_type, &[], ctx)
-                .map_err(ProtocolRefusal::Stopped)?;
+                .map_err(ProtocolRefusal::from)?;
             for index in 0..domain.len() {
                 let Some(over) = domain.nth(index, ctx)? else {
                     break;
@@ -4498,6 +4504,7 @@ fn loop_value_outcome(
             Err(ProtocolLoopProofFailure::EvaluationRefused)
         }
         FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => return Err(stop.into()),
+        FamilyOutcome::Stopped(stop) => return Err(ExpansionFailure::Stopped(stop)),
         FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => {
             let original = Box::new(crate::semantic_incomplete::snapshot(cause));
             let cause = fsl_foundation::semantic_incomplete::RetainedSemanticIncomplete::admit(
@@ -4545,6 +4552,9 @@ fn value_outcome(
                 ClauseOutcome::from_incomplete_cause(cause)
             }
         }),
+        filament_eval::FamilyOutcome::Stopped(stop) => {
+            return Err(ExpansionFailure::Stopped(stop));
+        }
         // FR-063: a seam over `FamilyOutcome`, as above.
         #[cfg(seam_probe_eval_downstream)]
         filament_eval::FamilyOutcome::__SeamProbe => {
@@ -4597,6 +4607,9 @@ fn broken() -> ExpansionFailure {
 fn program_stop(refusal: PackageProgramRefusal) -> ExpansionFailure {
     match refusal {
         PackageProgramRefusal::Stopped(record) => ExpansionFailure::Stopped(record),
+        PackageProgramRefusal::Allocation { requested_bytes } => {
+            ExpansionFailure::Allocation { requested_bytes }
+        }
         PackageProgramRefusal::Fault(_) => broken(),
         _ => broken(),
     }
@@ -6129,6 +6142,9 @@ impl PackageProgramRefusal {
             },
             PackageProgramRefusal::Fault(fault) => ProtocolRefusal::Fault(fault),
             PackageProgramRefusal::Stopped(stop) => ProtocolRefusal::Stopped(stop),
+            PackageProgramRefusal::Allocation { requested_bytes } => {
+                ProtocolRefusal::Allocation { requested_bytes }
+            }
             _ => ProtocolRefusal::fault("a-selected-package-protocol-builds"),
         }
     }

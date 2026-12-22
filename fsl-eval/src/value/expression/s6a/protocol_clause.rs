@@ -277,6 +277,7 @@ impl super::ReferenceEvaluation for ProtocolClauseFamily {
         env.stop = evaluation.stop;
         match evaluation.outcome {
             FamilyOutcome::Evaluated(outcome) => Ok(EvalOutcome::Kernel(outcome)),
+            FamilyOutcome::Stopped(record) => Ok(EvalOutcome::Stopped(record)),
             FamilyOutcome::FamilyEvaluated(result) => Ok(EvalOutcome::Family(result)),
             // FR-063: no arm for the probe variant under `--cfg seam_probe`
             // alone; see `family.rs`'s identical note.
@@ -303,9 +304,7 @@ pub(crate) fn frame_outcome(
 ) -> Result<(EvalOutcome<Value>, Option<Box<FrameWitness>>), InternalFault> {
     let verdict = match invocation.check_frame(effect, bounds, storage) {
         Ok(verdict) => verdict,
-        Err(AdmissionFailure::Stopped(stop)) => {
-            return Ok((EvalOutcome::Stopped(stop), None));
-        }
+        Err(AdmissionFailure::Stopped(stop)) => return Ok((EvalOutcome::Stopped(stop), None)),
         Err(AdmissionFailure::Fault(fault)) => return Err(fault),
         Err(AdmissionFailure::Refused(_) | AdmissionFailure::Incomplete(_)) => {
             return Err(InternalFault::new("S6a", "admitted-invocation-unreadable"));
@@ -326,5 +325,6 @@ pub(crate) fn frame_outcome(
             ))),
             None,
         ),
+        FrameVerdict::Stopped(record) => (EvalOutcome::Stopped(record), None),
     })
 }

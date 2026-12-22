@@ -290,10 +290,11 @@ impl<'r, 's> Joint<'r, 's> {
                     self.record(HyperProductHalt::Atom(AtomStop::Refused(Box::new(outcome))))
                 )
             }
-            Err(MatchIncomplete {
-                stop: stop @ Stop::Cancelled { .. },
-                ..
-            }) => return Err(self.record(HyperProductHalt::from(stop))),
+            Err(MatchIncomplete { stop, .. })
+                if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled =>
+            {
+                return Err(self.record(HyperProductHalt::from(stop)))
+            }
             Ok(MatchReading::Refused { .. }) | Err(_) => Matched::Refused,
         })
     }

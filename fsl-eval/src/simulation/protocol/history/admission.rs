@@ -108,7 +108,6 @@ impl<'a> Admission<'a> {
         result: Result<T, ModelKeyError>,
     ) -> Result<T, ProjectionStop> {
         result.map_err(|error| match error {
-            ModelKeyError::Stopped(stop) => ProjectionStop::Owned(BudgetStop::from(stop)),
             other => ProjectionStop::Native(other),
         })
     }

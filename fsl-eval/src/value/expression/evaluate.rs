@@ -450,7 +450,10 @@ fn manifest_halt(
 fn model_query_halt(halt: ModelQueryHalt, ctx: &EvalContext<'_>) -> Halt {
     match halt {
         ModelQueryHalt::Fault(fault) => Halt::Fault(fault),
-        ModelQueryHalt::Stop(stop) => Halt::Record(stop),
+        ModelQueryHalt::Stop(stop) => match ctx.stop_record(stop.clone(), None) {
+            Some(record) => Halt::Record(record),
+            None => Halt::Stop(stop),
+        },
         ModelQueryHalt::Refused(refusal) => Halt::Family(FamilyResult::Refused(Box::new(
             ModelQueryRefusal::from(*refusal),
         ))),
@@ -2154,7 +2157,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         if let Err(halt) = self.enter_frame(slots, arguments, count_root, enforce_root) {
             return match halt {
                 Halt::Stop(stop) => self.stopped(stop, root_location.as_ref()),
-                Halt::Record(record) => Ok(self.recorded(record, root_location.as_ref())),
+                Halt::Record(record) => Ok(self.recorded(record, root_location.clone())),
                 Halt::Fault(fault) => Err(fault),
                 _ => Err(InternalFault::new(
                     "S6a",
@@ -2320,7 +2323,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         let evaluation = match self.enter_frame(slots, arguments, false, false) {
             Ok(()) => self.drive(root)?,
             Err(Halt::Stop(stop)) => self.stopped(stop, root.location())?,
-            Err(Halt::Record(record)) => self.recorded(record, root.location()),
+            Err(Halt::Record(record)) => self.recorded(record, root.location().cloned()),
             Err(Halt::Fault(fault)) => return Err(fault),
             Err(_) => {
                 return Err(InternalFault::new(
@@ -2737,7 +2740,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 ));
             }
             Err(Halt::Record(record)) => {
-                let evaluation = self.recorded(record, root.location());
+                let evaluation = self.recorded(record, root.location().cloned());
                 return Ok(self.preserved::<PRESERVE>(
                     evaluation,
                     ReferenceOrigins::default(),
@@ -2839,7 +2842,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 ));
             }
             Err(Halt::Record(record)) => {
-                let stopped = self.recorded(record, quantifier.location());
+                let stopped = self.recorded(record, quantifier.location().cloned());
                 return Ok(Separation::Stopped(
                     SeparationStep::Domain,
                     Box::new(stopped),
@@ -3004,10 +3007,14 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
 
     /// Passes a canonical FR-286 stop through the evaluator without
     /// reconstructing a kernel stop or adding another diagnostic shape.
-    fn recorded(&self, record: StopRecord, location: Option<&Location>) -> Evaluation {
+    fn recorded(
+        &self,
+        record: StopRecord,
+        location: Option<filament_semantic_value::location::ExpressionLocation>,
+    ) -> Evaluation {
         Evaluation {
             outcome: FamilyOutcome::Stopped(record.clone()),
-            location: location.cloned(),
+            location,
             losses: Vec::new(),
             stop: Some(Box::new(record)),
             peak_live_occurrences: self.live_peak(),

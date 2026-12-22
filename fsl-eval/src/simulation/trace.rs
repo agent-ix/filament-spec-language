@@ -7,14 +7,14 @@ use filament_semantic_value::selection::DefinitionRef;
 use ix_trace_rs::implements;
 
 use crate::context::EvalContext;
-use crate::simulation::{ExpansionFailure, StateFindings};
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::StateKey;
-use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::simulation::order::{expand, sort_initial, Expanded};
 use crate::simulation::NotSimulated;
+use crate::simulation::{ExpansionFailure, StateFindings};
 use core::convert::Infallible;
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 /// One executed transition and the ordinal of the chosen matching successor.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -213,7 +213,7 @@ where
                 ReplayError::KeyEncoding(refusal)
             }
             crate::simulation::StateKeyError::Stopped(stop) => {
-                ReplayError::Initial(NotSimulated::Stopped(stop))
+                ReplayError::Initial(NotSimulated::from(stop))
             }
         })?
         .into_iter()
@@ -246,7 +246,9 @@ where
                 successors,
                 findings,
             } => (successors, findings),
-            Expanded::Stopped(ExpansionFailure::Allocation { requested_bytes: requested }) => {
+            Expanded::Stopped(ExpansionFailure::Allocation {
+                requested_bytes: requested,
+            }) => {
                 return Err(
                     ReplayError::KeyEncoding(EncodingRefusal::Allocation { requested }).into(),
                 );
@@ -254,7 +256,9 @@ where
             Expanded::Stopped(stop) if recorded == Some(stop.catalog_code()) => {
                 let findings = match system.findings_at_stop(&current, ctx) {
                     Ok(findings) => findings,
-                    Err(ExpansionFailure::Allocation { requested_bytes: requested }) => {
+                    Err(ExpansionFailure::Allocation {
+                        requested_bytes: requested,
+                    }) => {
                         return Err(ReplayError::KeyEncoding(EncodingRefusal::Allocation {
                             requested,
                         })

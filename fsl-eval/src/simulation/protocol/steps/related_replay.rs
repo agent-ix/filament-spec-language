@@ -27,7 +27,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         mut matches: impl FnMut(&ProtocolTransition, &ProtocolState<M>) -> Result<bool, E>,
         (stopped, denied): (
             impl Fn(ExpansionFailure, Option<filament_exact::CancelCause>) -> E,
-            impl Fn(filament_exact::Stop) -> E,
+            impl Fn(fsl_foundation::stop_record::StopRecord) -> E,
         ),
         ctx: &mut EvalContext<'_>,
     ) -> Result<Option<(&str, &str)>, E> {

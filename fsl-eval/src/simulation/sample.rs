@@ -12,12 +12,12 @@ use ix_trace_rs::implements;
 
 use crate::context::EvalContext;
 use crate::simulation::choice::{choose, ChoicePoint, Weights, WeightsRefusal};
-use crate::simulation::{ExpansionFailure, StateFindings};
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::StateKey;
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, Root};
 use crate::simulation::order::{expand, sorted_initial, Expanded, OrderedSuccessor};
 use crate::simulation::trace::{SampleProvenance, SimulationTraceStep, StopReason, Trace};
+use crate::simulation::{ExpansionFailure, StateFindings};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::diagnostic::EncodingRefusal;
 
@@ -285,7 +285,7 @@ fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::Stat
         InitialSelection::Cyclic => (trace_index % initial.len() as u64) as usize,
         InitialSelection::Uniform => generator
             .next_index(initial.len(), ctx)
-            .map_err(NotSimulated::Stopped)?,
+            .map_err(NotSimulated::from)?,
     };
     // `start < m == initial.len()`, so `swap_remove` never panics.
     let chosen = initial.swap_remove(start);
@@ -367,9 +367,7 @@ fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::Stat
         let n = successors.len();
         // `next_index(n)` always returns an index `< n` (its own contract),
         // so `swap_remove` never panics: no fallback branch is needed.
-        let index = generator
-            .next_index(n, ctx)
-            .map_err(NotSimulated::Stopped)?;
+        let index = generator.next_index(n, ctx).map_err(NotSimulated::from)?;
         // The ordinal is counted before `swap_remove` reorders `successors`.
         let ordinal = successors[..index]
             .iter()

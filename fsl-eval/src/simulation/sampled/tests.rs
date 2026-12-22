@@ -35,7 +35,8 @@ fn sample(
 ) -> (Result<SampledBehaviour, SampleStop>, u64) {
     let system = world.system();
     let start = initial(&system);
-    let bounds = filament_exact::Bounds::new(crate::simulation::test_route::limits(), cancel.clone());
+    let bounds =
+        filament_exact::Bounds::new(crate::simulation::test_route::limits(), cancel.clone());
     let mut ctx = crate::simulation::test_route::root(&bounds);
     sample_counted(
         &system,

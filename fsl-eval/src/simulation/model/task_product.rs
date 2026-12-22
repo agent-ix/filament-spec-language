@@ -365,6 +365,12 @@ pub enum TaskProductReplayRefusal {
     /// Source expansion or delay evaluation stopped before replay completed.
     #[error("the timed source stopped while replaying the task product")]
     TimedSource(super::TimedStop),
+    /// Native allocation failed while deriving the replay key.
+    #[error("task-product replay allocation failed for {requested_bytes} bytes")]
+    Allocation { requested_bytes: usize },
+    /// An invariant fault occurred while deriving the replay key.
+    #[error("task-product replay fault: {0}")]
+    Fault(filament_semantic_value::catalog::CatalogCode),
     /// A source activation selected continuous task data outside the exact
     /// fixed-work, zero-jitter replay slice.
     #[error("the task product has an unresolved demand or jitter choice")]
@@ -380,9 +386,27 @@ pub enum TaskProductStateKeyRefusal {
     /// A checked task transition identity has no canonical wire value.
     #[error("a checked task transition has no canonical identity")]
     TransitionIdentity,
+    /// Native allocation of the task-product key failed.
+    #[error("task-product key allocation failed for {requested_bytes} bytes")]
+    Allocation { requested_bytes: usize },
+    /// An invariant fault occurred while constructing the task-product key.
+    #[error("task-product key fault: {0}")]
+    Fault(&'static str),
     /// A bounded comparison or rendering stopped under the caller's bounds.
     #[error("keying the task-product state stopped")]
     Stopped(StopRecord),
+}
+
+impl From<Stop> for TaskProductStateKeyRefusal {
+    fn from(stop: Stop) -> Self {
+        match ExpansionFailure::from_stop(stop) {
+            ExpansionFailure::Stopped(record) => Self::Stopped(record),
+            ExpansionFailure::Allocation { requested_bytes } => {
+                Self::Allocation { requested_bytes }
+            }
+            ExpansionFailure::Fault(code) => Self::Fault(code),
+        }
+    }
 }
 
 /// Why a concrete task-product move could not be expanded exactly.
@@ -1396,6 +1420,10 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         };
         let keyed = |refusal: TaskProductStateKeyRefusal| match refusal {
             TaskProductStateKeyRefusal::Stopped(stop) => stopped(stop),
+            TaskProductStateKeyRefusal::Allocation { requested_bytes } => {
+                TaskProductReplayRefusal::Allocation { requested_bytes }
+            }
+            TaskProductStateKeyRefusal::Fault(code) => TaskProductReplayRefusal::Fault(code),
             TaskProductStateKeyRefusal::Source(_)
             | TaskProductStateKeyRefusal::TransitionIdentity => {
                 TaskProductReplayRefusal::Transition

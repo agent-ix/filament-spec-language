@@ -520,7 +520,11 @@ fn canonical_text(value: &Json) -> Result<Vec<u8>, ContractStateError> {
 }
 
 /// A kernel stop met while reading a record, kept as the restore's stop.
-fn stopped(record: fsl_foundation::stop_record::StopRecord) -> ModelRestoreError {
+fn stopped(stop: filament_exact::Stop) -> ModelRestoreError {
+    ModelRestoreError::Key(super::ModelKeyError::from(stop))
+}
+
+fn stopped_record(record: fsl_foundation::stop_record::StopRecord) -> ModelRestoreError {
     ModelRestoreError::Key(super::ModelKeyError::Stopped(record))
 }
 
@@ -528,7 +532,7 @@ fn stopped(record: fsl_foundation::stop_record::StopRecord) -> ModelRestoreError
 /// any other failure is a malformed record.
 fn restore_admission(failure: AdmissionFailure) -> ModelRestoreError {
     match failure {
-        AdmissionFailure::Stopped(stop) => stopped(stop),
+        AdmissionFailure::Stopped(stop) => stopped_record(stop),
         _ => malformed_contract_state(),
     }
 }
@@ -884,7 +888,7 @@ impl<'a> ModelSystem<'a> {
         )
         .map_err(|failure| match failure {
             filament_semantic_value::object_closure::ObjectClosureError::Stopped(stop) => {
-                stopped(stop)
+                stopped_record(stop)
             }
             _ => malformed_contract_state(),
         })?;
@@ -982,7 +986,7 @@ impl<'a> ModelSystem<'a> {
                     ctx.builder(),
                 ) {
                     Ok(named) => Some(named),
-                    Err(AdmissionFailure::Stopped(stop)) => return Err(stopped(stop)),
+                    Err(AdmissionFailure::Stopped(stop)) => return Err(stopped_record(stop)),
                     Err(_) => None,
                 };
                 if named.as_ref() != Some(&reference)

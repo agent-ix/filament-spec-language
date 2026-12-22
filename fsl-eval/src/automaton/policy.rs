@@ -143,7 +143,7 @@ impl From<Stop> for PolicyStateError {
         match StopRecord::from_kernel(stop, setting) {
             Ok(record) => Self::Stopped(record),
             Err(filament_exact::NotAStop(stop)) => {
-                Self::NativeKey(crate::simulation::model::ModelKeyError::Stopped(stop))
+                Self::NativeKey(crate::simulation::model::ModelKeyError::from(stop))
             }
         }
     }
@@ -195,9 +195,11 @@ impl PolicyStateError {
             }
             Self::Instances(_) => PolicyStateCode::Instances,
             Self::IdentityLimit { .. } => PolicyStateCode::IdentityLimit,
-            Self::NativeKey(crate::simulation::model::ModelKeyError::Stopped(
-                filament_exact::Stop::Cancelled { .. },
-            )) => PolicyStateCode::Cancelled,
+            Self::NativeKey(crate::simulation::model::ModelKeyError::Stopped(record))
+                if matches!(record.cause, StopCause::Cancelled | StopCause::Deadline) =>
+            {
+                PolicyStateCode::Cancelled
+            }
             Self::NativeKey(crate::simulation::model::ModelKeyError::Stopped(_)) => {
                 PolicyStateCode::Stopped
             }

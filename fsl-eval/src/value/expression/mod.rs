@@ -172,7 +172,7 @@ fn protocol_reference_failure(
             return CallFailure::Fault(fault);
         }
         fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
-            return bare::call_stop(slot, stop);
+            return CallFailure::Stopped(Box::new(stop));
         }
     };
     let locus = match record.fields.get("population") {
@@ -797,9 +797,15 @@ pub(crate) fn settle_model_relation_evaluation(
         )),
         FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => {
             Ok(ModelRelationEvaluation::Undetermined(
-                crate::simulation::model::ClauseOutcome::KernelStopped(stop),
+                crate::simulation::model::ClauseOutcome::from_kernel_stop(
+                    stop,
+                    evaluation.location.clone(),
+                ),
             ))
         }
+        FamilyOutcome::Stopped(record) => Ok(ModelRelationEvaluation::Undetermined(
+            crate::simulation::model::ClauseOutcome::KernelStopped(record),
+        )),
         FamilyOutcome::FamilyEvaluated(filament_eval::FamilyResult::Refused(cause)) => {
             Ok(ModelRelationEvaluation::Undetermined(
                 crate::simulation::model::ClauseOutcome::family_refusal(

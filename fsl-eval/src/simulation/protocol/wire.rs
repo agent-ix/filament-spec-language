@@ -15,7 +15,6 @@ use crate::model_subject::ModelInstance;
 use crate::simulation::model::encode::Enc;
 use crate::simulation::model::{ModelSimulationRequest, ModelSystem};
 use crate::simulation::Location;
-use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::implements;
 
 use crate::simulation::model::canonical_json as json;
@@ -96,20 +95,22 @@ pub fn over_reference(
     protocol: &str,
     over: &ModelInstance,
     ctx: &mut EvalContext<'_>,
-) -> Result<Option<ObjectReference>, StopRecord> {
+) -> Result<Option<ObjectReference>, super::ProtocolRefusal> {
     use fsl_semantics::model::observation::AdmissionFailure;
     let input = simulation.input.clone();
     let evaluator = input.evaluator;
     let model = match ModelSystem::new(simulation, ctx) {
         Ok(model) => model,
-        Err(AdmissionFailure::Stopped(stop)) => return Err(stop),
+        Err(AdmissionFailure::Stopped(stop)) => {
+            return Err(super::ProtocolRefusal::Stopped(stop));
+        }
         Err(_) => return Ok(None),
     };
     if let Some(protocol) = evaluator.protocol(protocol) {
         return match over_value(&model, protocol, over, ctx) {
             Ok(Value::Reference(reference)) => Ok(Some(reference)),
-            Err(super::ProtocolRefusal::Stopped(stop)) => Err(stop),
-            Ok(_) | Err(_) => Ok(None),
+            Err(refusal) => Err(refusal),
+            Ok(_) => Ok(None),
         };
     }
     if input.evaluator.package_protocol(protocol).is_none() {
@@ -118,7 +119,13 @@ pub fn over_reference(
     let program = match super::PackageProtocolProgram::new(&input, protocol, &[], ctx) {
         Ok(program) => program,
         Err(super::PackageProgramRefusal::Stopped(stop)) => {
-            return Err(stop);
+            return Err(super::ProtocolRefusal::Stopped(stop));
+        }
+        Err(super::PackageProgramRefusal::Allocation { requested_bytes }) => {
+            return Err(super::ProtocolRefusal::Allocation { requested_bytes });
+        }
+        Err(super::PackageProgramRefusal::Fault(fault)) => {
+            return Err(super::ProtocolRefusal::Fault(fault));
         }
         Err(_) => return Ok(None),
     };
@@ -133,10 +140,7 @@ pub fn over_reference(
                 fsl_semantics::family::ClassifyFailure::Stopped(stop),
             ),
         ) => {
-            return match super::package_program::record_from_kernel(stop) {
-                Some(record) => Err(record),
-                None => Ok(None),
-            };
+            return Err(super::ProtocolRefusal::from_kernel_stop(stop));
         }
         Err(_) => return Ok(None),
     };
@@ -145,7 +149,7 @@ pub fn over_reference(
     }
     Ok(model
         .written_reference(object_type.clone(), over, ctx.bounds(), ctx.builder())
-        .map_err(|stop| stop)?
+        .map_err(super::ProtocolRefusal::from_kernel_stop)?
         .ok())
 }
 

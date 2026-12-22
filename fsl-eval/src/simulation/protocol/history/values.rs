@@ -345,19 +345,16 @@ impl<'owner> NativeValues<'owner> {
                     ModelKeyError::Origins(original) => ProjectionStop::Origins(original),
                     // A kernel stop under the owner's bounds is the owner's stop.
                     ModelKeyError::Stopped(stop) => {
-                        ProjectionStop::Owned(fsl_foundation::budget::BudgetStop::from(stop))
+                        return Err(ValueConstructionStop::Expansion(
+                            crate::simulation::ExpansionFailure::Stopped(stop),
+                        ));
                     }
                     original => ProjectionStop::Native(original),
                 };
                 return Err(ValueConstructionStop::Projection(original));
             }
-            Err(crate::simulation::model::ModelKeyExpansionError::Expansion(mut original)) => {
-                return Err(match original.kernel.take() {
-                    Some(stop) => ValueConstructionStop::Projection(ProjectionStop::Owned(
-                        fsl_foundation::budget::BudgetStop::from(*stop),
-                    )),
-                    None => ValueConstructionStop::Expansion(original),
-                });
+            Err(crate::simulation::model::ModelKeyExpansionError::Expansion(original)) => {
+                return Err(ValueConstructionStop::Expansion(original));
             }
         };
         self.retained

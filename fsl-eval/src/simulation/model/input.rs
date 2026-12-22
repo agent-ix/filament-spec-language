@@ -45,7 +45,7 @@ use filament_checked::model::temporal::{CheckedTemporalClause, FormulaNodeId};
 use filament_contract_model::CheckedNodeId;
 use filament_eval::{CallFailure, Evaluation};
 use filament_exact::{
-    Bounds, EffectiveId, NodeKey, ObjectReference, StorageBudget, Value, ValueType,
+    Bounds, EffectiveId, NodeKey, ObjectReference, Stop, StorageBudget, Value, ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::stop_record::StopRecord;
@@ -161,7 +161,7 @@ impl From<Stop> for ProtocolNodeReadError {
                 Self::Footprint(FootprintDerivationError::Allocation { requested_bytes })
             }
             crate::simulation::ExpansionFailure::Fault(code) => {
-                Self::Footprint(FootprintDerivationError::Fault(code))
+                Self::Footprint(FootprintDerivationError::Fault(code.as_str()))
             }
         }
     }
@@ -908,6 +908,15 @@ fn pending_timed_model(failure: fsl_package_read::BareTimedModelFailure) -> Pend
 /// Why the package route built no model-check input (FR-940).
 #[derive(Debug, thiserror::Error)]
 pub enum PendingPackageForm {
+    /// A caller bound, deadline or cancellation stopped package-form reading.
+    #[error("package-form reading stopped: {0:?}")]
+    Stopped(StopRecord),
+    /// Native allocation for package-form reading failed.
+    #[error("package-form reading allocation failed for {requested_bytes} bytes")]
+    Allocation { requested_bytes: usize },
+    /// A non-stop kernel refusal interrupted package-form reading.
+    #[error("package-form reading fault: {0}")]
+    Fault(&'static str),
     /// The original selected package plan term refused projection.
     #[error(transparent)]
     PlanProjection(fsl_package_read::bare_synthesis::PlanSynthesisReadFailure),
@@ -989,6 +998,7 @@ impl PendingPackageForm {
     /// execution context's portable stop record.
     pub fn into_stop(self) -> Result<StopRecord, Self> {
         match self {
+            Self::Stopped(stop) => Ok(stop),
             Self::Preparation(original) => match *original {
                 fsl_package_read::input_preparation::InputPreparationFailure::Stop(stop)
                 | fsl_package_read::input_preparation::InputPreparationFailure::Graph(
@@ -1042,13 +1052,34 @@ impl From<fsl_package_read::input_preparation::InputPreparationFailure> for Pend
 
 impl From<StopRecord> for PendingPackageForm {
     fn from(stop: StopRecord) -> Self {
-        Self::Preparation(Box::new(stop.into()))
+        Self::Stopped(stop)
+    }
+}
+
+impl From<Stop> for PendingPackageForm {
+    fn from(stop: Stop) -> Self {
+        match crate::simulation::ExpansionFailure::from_stop(stop) {
+            crate::simulation::ExpansionFailure::Stopped(record) => Self::Stopped(record),
+            crate::simulation::ExpansionFailure::Allocation { requested_bytes } => {
+                Self::Allocation { requested_bytes }
+            }
+            crate::simulation::ExpansionFailure::Fault(code) => Self::Fault(code.as_str()),
+        }
     }
 }
 
 /// Why the package route built no package form of a temporal clause (FR-940).
 #[derive(Debug, thiserror::Error)]
 pub enum PendingClauseForm {
+    /// A caller bound, deadline or cancellation stopped clause reading.
+    #[error("clause reading stopped: {0:?}")]
+    Stopped(StopRecord),
+    /// Native allocation for clause reading failed.
+    #[error("clause reading allocation failed for {requested_bytes} bytes")]
+    Allocation { requested_bytes: usize },
+    /// A non-stop kernel refusal interrupted clause reading.
+    #[error("clause reading fault: {0}")]
+    Fault(&'static str),
     /// Exact clause-use projection retains its original native or source refusal.
     #[error(transparent)]
     Use(fsl_package_read::BareClauseFormRefusal),
@@ -1065,7 +1096,19 @@ pub enum PendingClauseForm {
 
 impl From<StopRecord> for PendingClauseForm {
     fn from(stop: StopRecord) -> Self {
-        Self::Read(fsl_package_read::BareClauseRefusal::Stopped(stop))
+        Self::Stopped(stop)
+    }
+}
+
+impl From<Stop> for PendingClauseForm {
+    fn from(stop: Stop) -> Self {
+        match crate::simulation::ExpansionFailure::from_stop(stop) {
+            crate::simulation::ExpansionFailure::Stopped(record) => Self::Stopped(record),
+            crate::simulation::ExpansionFailure::Allocation { requested_bytes } => {
+                Self::Allocation { requested_bytes }
+            }
+            crate::simulation::ExpansionFailure::Fault(code) => Self::Fault(code.as_str()),
+        }
     }
 }
 
@@ -1081,6 +1124,7 @@ impl PendingClauseForm {
     /// refusals.
     pub fn into_stop(self) -> Result<StopRecord, Self> {
         match self {
+            Self::Stopped(stop) => Ok(stop),
             Self::Read(fsl_package_read::BareClauseRefusal::Stopped(stop)) => Ok(stop),
             Self::Read(fsl_package_read::BareClauseRefusal::Selection(original)) => {
                 match original.into_stop() {
@@ -1114,6 +1158,9 @@ impl PendingClauseForm {
             )
             | Self::Build(_)
             | Self::Use(_)
+            | Self::Stopped(_)
+            | Self::Allocation { .. }
+            | Self::Fault(_)
             | Self::ReferenceExecutionUnavailable => None,
         }
     }
@@ -3478,7 +3525,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         current: &ObjectEnvironment,
         self_object: Option<ObjectReference>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Evaluation, InternalFault>;
+    ) -> Result<Evaluation, CallFailure>;
 
     /// [`crate::value::evaluate_refinement_row`].
     ///
@@ -4545,7 +4592,7 @@ impl ModelEvaluator for CheckedPackage {
         key: ObjectReference,
         binding: String,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Evaluation, InternalFault> {
+    ) -> Result<Evaluation, CallFailure> {
         crate::value::evaluate_activation_guard_at_absent_key(
             self, guard, current, key, binding, ctx,
         )
@@ -4568,7 +4615,7 @@ impl ModelEvaluator for CheckedPackage {
         current: &ObjectEnvironment,
         self_object: Option<ObjectReference>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Evaluation, InternalFault> {
+    ) -> Result<Evaluation, CallFailure> {
         match predicate {
             TerminalWhen::Source(predicate) => {
                 let evaluator_predicate = predicate;
@@ -4579,6 +4626,7 @@ impl ModelEvaluator for CheckedPackage {
                     self_object,
                     ctx,
                 )
+                .map_err(CallFailure::from)
             }
             TerminalWhen::Package(_) => Err(PACKAGE_FORM),
         }
@@ -5083,7 +5131,7 @@ impl ModelEvaluator for BarePackage<'_> {
     fn evaluate_probability_predicate(
         &self,
         input: ProbabilityPredicateInput<'_, '_>,
-    ) -> Result<Evaluation, InternalFault> {
+    ) -> Result<Evaluation, CallFailure> {
         crate::value::evaluate_bare_probability_predicate(self, input)
     }
 
@@ -5657,7 +5705,7 @@ impl ModelEvaluator for BarePackage<'_> {
         current: &ObjectEnvironment,
         self_object: Option<ObjectReference>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Evaluation, InternalFault> {
+    ) -> Result<Evaluation, CallFailure> {
         match predicate {
             TerminalWhen::Package(predicate) => crate::value::evaluate_bare_terminal_predicate(
                 self,
@@ -5666,7 +5714,7 @@ impl ModelEvaluator for BarePackage<'_> {
                 self_object,
                 ctx,
             ),
-            TerminalWhen::Source(_) => Err(SOURCE_FORM),
+            TerminalWhen::Source(_) => Err(SOURCE_FORM.into()),
         }
     }
 

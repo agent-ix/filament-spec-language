@@ -450,6 +450,12 @@ pub enum PackageProgramRefusal {
     /// package form: a stop, never a refusal of the protocol.
     #[error("package protocol construction stopped: {0:?}")]
     Stopped(StopRecord),
+    /// A native allocation failed while reading the admitted package form.
+    #[error("package protocol allocation failed ({requested_bytes} bytes)")]
+    Allocation {
+        /// The measured request that failed.
+        requested_bytes: usize,
+    },
     /// A non-stop kernel failure while reading the package's admitted form.
     #[error("package protocol construction fault: {0:?}")]
     Fault(InternalFault),
@@ -458,6 +464,23 @@ pub enum PackageProgramRefusal {
 impl From<StopRecord> for PackageProgramRefusal {
     fn from(stop: StopRecord) -> Self {
         Self::Stopped(stop)
+    }
+}
+
+impl From<Stop> for PackageProgramRefusal {
+    fn from(stop: Stop) -> Self {
+        match record_from_kernel(stop.clone()) {
+            Some(record) => Self::Stopped(record),
+            None => match stop {
+                Stop::Physical(filament_exact::PhysicalStop::Allocation { requested_bytes }) => {
+                    Self::Allocation { requested_bytes }
+                }
+                _ => Self::Fault(InternalFault::new(
+                    "package-protocol",
+                    "package-stop-is-canonical-or-allocation",
+                )),
+            },
+        }
     }
 }
 

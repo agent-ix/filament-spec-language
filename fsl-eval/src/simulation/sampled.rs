@@ -22,11 +22,10 @@ use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::selection::DefinitionRef;
 use ix_trace_rs::implements;
 
+use crate::context::EvalContext;
 use crate::simulation::choice::{
     weighted_choice_counted, ChoicePoint, TotalAboveDrawRange, WeightsRefusal,
 };
-use crate::context::EvalContext;
-use crate::simulation::ExpansionFailure;
 use crate::simulation::key::StateKey;
 use crate::simulation::model::probabilistic::{
     order_key, same_rewards, same_values, sorted_by_key,
@@ -36,6 +35,7 @@ use crate::simulation::model::{
     BROKEN,
 };
 use crate::simulation::sample::is_pinned_sampler;
+use crate::simulation::ExpansionFailure;
 use crate::temporal::Numbers;
 
 mod replay;
@@ -188,6 +188,12 @@ pub enum SampleStop {
 impl From<ExpansionFailure> for SampleStop {
     fn from(stop: ExpansionFailure) -> Self {
         Self::Expansion(stop)
+    }
+}
+
+impl From<fsl_foundation::stop_record::StopRecord> for SampleStop {
+    fn from(record: fsl_foundation::stop_record::StopRecord) -> Self {
+        Self::Expansion(ExpansionFailure::Stopped(record))
     }
 }
 

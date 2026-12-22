@@ -201,6 +201,9 @@ impl super::s6a::ReferenceEvaluation for ValueFunctionFamily {
             filament_eval::FamilyOutcome::Evaluated(outcome) => {
                 Ok(filament_eval::EvalOutcome::Kernel(outcome))
             }
+            filament_eval::FamilyOutcome::Stopped(record) => {
+                Ok(filament_eval::EvalOutcome::Stopped(record))
+            }
             filament_eval::FamilyOutcome::FamilyEvaluated(result) => {
                 Ok(filament_eval::EvalOutcome::Family(result))
             }

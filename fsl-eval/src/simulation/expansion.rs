@@ -4,10 +4,10 @@
 
 use crate::simulation::key::StateKey;
 use filament_exact::{LimitKind, PhysicalStop, Stop, StorageClass};
-use fsl_foundation::stop_record::StopRecord;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::diagnostic::category_of;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::NonEmptyVec;
 
 /// One expanded state's successors and findings, as a `TransitionSystem`
@@ -39,6 +39,12 @@ impl From<Stop> for ExpansionFailure {
     }
 }
 
+impl From<StopRecord> for ExpansionFailure {
+    fn from(record: StopRecord) -> Self {
+        Self::Stopped(record)
+    }
+}
+
 impl ExpansionFailure {
     /// A semantic or physical invariant fault.
     pub const fn fault(code: CatalogCode) -> Self {
@@ -53,7 +59,9 @@ impl ExpansionFailure {
     /// Preserve the native allocation request in the shared admission record.
     pub fn allocation_record(&self) -> Option<fsl_semantics::model::observation::AdmissionRecord> {
         match self {
-            Self::Allocation { requested_bytes } => Some(fsl_semantics::model::observation::allocation_failed_record(*requested_bytes)),
+            Self::Allocation { requested_bytes } => Some(
+                fsl_semantics::model::observation::allocation_failed_record(*requested_bytes),
+            ),
             _ => None,
         }
     }
@@ -115,21 +123,22 @@ impl ExpansionFailure {
     #[must_use]
     pub fn from_stop(stop: Stop) -> Self {
         if matches!(&stop, Stop::Physical(PhysicalStop::Capacity { .. })) {
-            return Self::Allocation { requested_bytes: usize::MAX };
+            return Self::Allocation {
+                requested_bytes: usize::MAX,
+            };
         }
         let setting = match &stop {
             Stop::ValueLimit { limit, .. } => fsl_foundation::stop_record::limit_setting(*limit),
-            Stop::Physical(PhysicalStop::WorkspaceLimit { class, .. }) => storage_limit_name(*class),
+            Stop::Physical(PhysicalStop::WorkspaceLimit { class, .. }) => {
+                storage_limit_name(*class)
+            }
             _ => fsl_foundation::Setting::ModelCheckSpillMemoryCeilingBytes.name(),
         };
-        match StopRecord::from_kernel(
-            stop,
-            setting,
-        ) {
+        match StopRecord::from_kernel(stop, setting) {
             Ok(record) => Self::Stopped(record),
-            Err(fsl_foundation::stop_record::NotAStop(Stop::Physical(PhysicalStop::Allocation { requested_bytes }))) => {
-                Self::Allocation { requested_bytes }
-            }
+            Err(fsl_foundation::stop_record::NotAStop(Stop::Physical(
+                PhysicalStop::Allocation { requested_bytes },
+            ))) => Self::Allocation { requested_bytes },
             Err(_) => Self::Fault(super::model::BROKEN),
         }
     }
@@ -144,13 +153,27 @@ impl ExpansionFailure {
     pub fn catalog_code(&self) -> CatalogCode {
         match self {
             Self::Stopped(record) => match record.cause {
-                fsl_foundation::stop_record::StopCause::ValueLimit => CatalogCode::new("resource_exhausted", "value-limit"),
-                fsl_foundation::stop_record::StopCause::StorageLimit => CatalogCode::new("resource_exhausted", "storage-limit"),
-                fsl_foundation::stop_record::StopCause::SearchLimit => CatalogCode::new("resource_exhausted", "search-limit"),
-                fsl_foundation::stop_record::StopCause::LiveFrames => CatalogCode::new("resource_exhausted", "live-frames"),
-                fsl_foundation::stop_record::StopCause::InputLimit => CatalogCode::new("resource_exhausted", "input-limit"),
-                fsl_foundation::stop_record::StopCause::Deadline => CatalogCode::new("cancelled", "deadline"),
-                fsl_foundation::stop_record::StopCause::Cancelled => CatalogCode::new("cancelled", "cancelled"),
+                fsl_foundation::stop_record::StopCause::ValueLimit => {
+                    CatalogCode::new("resource_exhausted", "value-limit")
+                }
+                fsl_foundation::stop_record::StopCause::StorageLimit => {
+                    CatalogCode::new("resource_exhausted", "storage-limit")
+                }
+                fsl_foundation::stop_record::StopCause::SearchLimit => {
+                    CatalogCode::new("resource_exhausted", "search-limit")
+                }
+                fsl_foundation::stop_record::StopCause::LiveFrames => {
+                    CatalogCode::new("resource_exhausted", "live-frames")
+                }
+                fsl_foundation::stop_record::StopCause::InputLimit => {
+                    CatalogCode::new("resource_exhausted", "input-limit")
+                }
+                fsl_foundation::stop_record::StopCause::Deadline => {
+                    CatalogCode::new("cancelled", "deadline")
+                }
+                fsl_foundation::stop_record::StopCause::Cancelled => {
+                    CatalogCode::new("cancelled", "cancelled")
+                }
             },
             Self::Allocation { .. } => fsl_foundation::diagnostic::ALLOCATION_FAILED,
             Self::Fault(code) => *code,

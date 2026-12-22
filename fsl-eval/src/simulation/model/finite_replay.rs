@@ -258,10 +258,7 @@ impl<'a> ModelSystem<'a> {
         system.replay_denial = Some(std::sync::OnceLock::new());
         let rewards = system.check_rewards_stopping(ctx);
         if let Some(cause) = ctx.bounds().cancel().cause() {
-            let record = fsl_foundation::stop_record::StopRecord::interruption(
-                filament_exact::StopCause::from(cause),
-                None,
-            );
+            let record = fsl_foundation::stop_record::StopRecord::interruption(cause);
             return Err(PolicyStateError::Stopped(record).into());
         }
         rewards.map_err(|failure| match failure {

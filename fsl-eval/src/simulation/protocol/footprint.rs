@@ -588,7 +588,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             let reads = self
                 .model
                 .atom_reads(clause.clause().over(), condition, ctx)?;
-            locations.extend(self.model.atom_locations(&reads, over, &observed, ctx)?);
+            locations.extend(
+                self.model
+                    .atom_locations(&reads, over, &observed, ctx)
+                    .map_err(FootprintDerivationError::Stopped)?,
+            );
         }
         Ok(ClaimReads {
             locations,

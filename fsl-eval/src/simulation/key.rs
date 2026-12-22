@@ -12,7 +12,7 @@ impl From<StateKeyError> for crate::simulation::NotSimulated {
     fn from(error: StateKeyError) -> Self {
         match error {
             StateKeyError::Encoding(refusal) => Self::KeyEncoding(refusal),
-            StateKeyError::Stopped(stop) => Self::Stopped(stop),
+            StateKeyError::Stopped(stop) => Self::from(stop),
         }
     }
 }
@@ -33,7 +33,7 @@ impl From<StateKeyError> for crate::model_subject::AtomStop {
     fn from(error: StateKeyError) -> Self {
         match error {
             StateKeyError::Encoding(refusal) => Self::Encoding(refusal),
-            StateKeyError::Stopped(stop) => Self::Stopped(stop),
+            StateKeyError::Stopped(stop) => Self::from(stop),
         }
     }
 }
@@ -43,7 +43,7 @@ impl From<StateKeyError> for crate::simulation::model::TaskAutomatonRefusal {
     fn from(error: StateKeyError) -> Self {
         match error {
             StateKeyError::Encoding(refusal) => Self::Key(refusal),
-            StateKeyError::Stopped(stop) => Self::Stopped(stop),
+            StateKeyError::Stopped(stop) => Self::Stopped(stop.into()),
         }
     }
 }
@@ -53,7 +53,7 @@ impl From<StateKeyError> for crate::simulation::model::TaskProductStateKeyRefusa
     fn from(error: StateKeyError) -> Self {
         match error {
             StateKeyError::Encoding(refusal) => Self::Source(refusal),
-            StateKeyError::Stopped(stop) => Self::Stopped(stop),
+            StateKeyError::Stopped(stop) => Self::from(stop),
         }
     }
 }
@@ -63,7 +63,7 @@ impl From<StateKeyError> for crate::simulation::model::ModelKeyError {
     fn from(error: StateKeyError) -> Self {
         match error {
             StateKeyError::Encoding(refusal) => Self::Encoding(refusal),
-            StateKeyError::Stopped(stop) => Self::Stopped(stop),
+            StateKeyError::Stopped(stop) => Self::from(stop),
         }
     }
 }

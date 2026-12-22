@@ -735,7 +735,7 @@ impl ClauseOutcome {
     ) -> Self {
         match ExpansionFailure::from_stop(stop) {
             ExpansionFailure::Stopped(mut record) => {
-                record.location = location;
+                record.location = location.map(Into::into);
                 Self::KernelStopped(record)
             }
             ExpansionFailure::Allocation { requested_bytes } => Self::Allocation {
@@ -2452,7 +2452,10 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     /// The stop of the check under `ctx`; a stopped check is not cached.
-    pub(crate) fn bounded(&self, ctx: &EvalContext<'_>) -> Result<bool, Stop> {
+    pub(crate) fn bounded(
+        &self,
+        ctx: &EvalContext<'_>,
+    ) -> Result<bool, fsl_foundation::stop_record::StopRecord> {
         if let Some(bounded) = self.bounded.get() {
             return Ok(*bounded);
         }
@@ -3167,9 +3170,9 @@ impl<'a> ModelSystem<'a> {
             &populations,
             other_populations,
             || {
-                bounds
-                    .poll()
-                    .map_err(crate::automaton::PolicyStateError::Stopped)
+                bounds.poll().map_err(|stop| {
+                    crate::automaton::PolicyStateError::NativeKey(ModelKeyError::from(stop))
+                })
             },
         )
         .map_err(universe_failure)?;
@@ -3428,7 +3431,7 @@ impl<'a> ModelSystem<'a> {
         }
         let nested_counts =
             nested_shape::register(&input, &model, &mut fields, &mut counts, bounds, storage)
-                .map_err(AdmissionFailure::Stopped)?;
+                .map_err(AdmissionFailure::from)?;
         // FR-230 "Presence bit": an `Option<Clock>` field holds no data, so
         // its presence is an eval-side Boolean member of each object's
         // state, rooted and enumerated like a field; an initial state
@@ -4803,7 +4806,7 @@ impl<'a> ModelSystem<'a> {
                 qualified: QualifiedName::unqualified(&clause.name, bounds, storage).map_err(
                     |error| match error {
                         fsl_foundation::qualified_name::QualifiedNameError::Stopped(stop) => {
-                            AdmissionFailure::Stopped(stop)
+                            AdmissionFailure::from(stop)
                         }
                         fsl_foundation::qualified_name::QualifiedNameError::Invalid(_) => {
                             fault("clause-name")
@@ -5948,7 +5951,9 @@ impl<'a> ModelSystem<'a> {
             let conforms = |sub: &EffectiveId, sup: &EffectiveId| {
                 self.types
                     .conforms(sub, sup, bounds, storage)
-                    .map_err(crate::automaton::PolicyStateError::Stopped)
+                    .map_err(|stop| {
+                        crate::automaton::PolicyStateError::NativeKey(ModelKeyError::from(stop))
+                    })
             };
             if conforms(member, parameter)? || conforms(parameter, member)? {
                 return Ok(true);
@@ -6179,7 +6184,7 @@ impl<'a> ModelSystem<'a> {
         field: &DeclarationKey,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<Option<Vec<ObjectReference>>, Stop> {
+    ) -> Result<Option<Vec<ObjectReference>>, fsl_foundation::stop_record::StopRecord> {
         let cached = self
             .declaring
             .lock()
@@ -6673,7 +6678,7 @@ impl TransitionSystem for ModelSystem<'_> {
     ) -> Option<Result<Footprint, ExpansionFailure>> {
         Some(
             ModelSystem::footprint(self, transition, ctx).map_err(|error| match error {
-                FootprintError::Stopped(stop) => ExpansionFailure::from_stop(stop),
+                FootprintError::Stopped(stop) => ExpansionFailure::Stopped(stop),
                 FootprintError::Refused(_)
                 | FootprintError::UnknownTransition
                 | FootprintError::UnknownConstraint => ExpansionFailure::Fault(BROKEN),
@@ -6877,7 +6882,9 @@ fn check_model_bounds_with_clock_selectors(
         storage,
     )
     .map_err(|failure| match failure {
-        fsl_semantics::family::ClassifyFailure::Stopped(stop) => NotSimulated::Stopped(stop),
+        fsl_semantics::family::ClassifyFailure::Stopped(stop) => {
+            NotSimulated::native_construction(ExpansionFailure::from_stop(stop))
+        }
         failure => NotSimulated::Extent(failure),
     })?;
     let extent = if system.initial_domain {
@@ -7790,7 +7797,9 @@ impl WalkMemo {
         ctx: &mut EvalContext<'_>,
     ) -> Result<OrderedModelExpansion, fsl_foundation::diagnostic::EncodingRefusal> {
         if let Err(stop) = ctx.bounds().poll() {
-            return Ok(std::sync::Arc::new(Expanded::Stopped(walk::stopped(stop))));
+            return Ok(std::sync::Arc::new(Expanded::Stopped(
+                ExpansionFailure::from_stop(stop),
+            )));
         }
         self.cached_ordered_expansion(system, state, key, ctx)
     }

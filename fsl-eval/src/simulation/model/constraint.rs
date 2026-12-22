@@ -29,7 +29,7 @@ impl ModelSystem<'_> {
         &self,
         name: &str,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<ExpressionLocation>, filament_exact::Stop> {
+    ) -> Result<Option<ExpressionLocation>, fsl_foundation::stop_record::StopRecord> {
         self.evaluator()
             .state_clause_location(name, ctx.bounds(), ctx.builder())
     }
