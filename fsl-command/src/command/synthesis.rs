@@ -685,7 +685,11 @@ fn pollable_rank_sort(
     ctx: &RefCell<EvalContext<'_>>,
 ) -> Result<Vec<Ranked>, Halt> {
     let len = ranked.len();
-    let mut source: Vec<Option<Ranked>> = ranked.into_iter().map(Some).collect();
+    let mut source = Vec::with_capacity(len);
+    for entry in ranked {
+        poll_value_context(ctx)?;
+        source.push(Some(entry));
+    }
     let mut width = 1_usize;
     while width < len {
         let mut destination = Vec::with_capacity(len);
@@ -1503,14 +1507,18 @@ pub(super) fn run_bytes(
     let node = serde_json::to_value(&claim.declaration).map_err(super::RunCause::Output)?;
     let emission = compiled.emitted.emission();
     let (bounds, storage) = (request_context.bounds(), request_context.builder());
-    let identities = fsl_package::identity_rows(emission, &admitted, bounds, storage)
-        .map_err(|failure| match failure {
-            fsl_package::IdentityFileRefusal::Stopped(stop) => super::RunCause::NativeStop(stop),
-            fsl_package::IdentityFileRefusal::Rows(rows) => match rows.into_stop() {
-                Ok(stop) => super::RunCause::NativeStop(stop),
-                Err(rows) => refused("/request/synthesis", format!("identity rows: {rows:?}")),
-            },
-            failure => refused("/request/synthesis", format!("identity rows: {failure:?}")),
+    let identities =
+        fsl_package::identity_rows(emission, &admitted, bounds, storage).map_err(|failure| {
+            match failure {
+                fsl_package::IdentityFileRefusal::Stopped(stop) => {
+                    super::RunCause::NativeStop(stop)
+                }
+                fsl_package::IdentityFileRefusal::Rows(rows) => match rows.into_stop() {
+                    Ok(stop) => super::RunCause::NativeStop(stop),
+                    Err(rows) => refused("/request/synthesis", format!("identity rows: {rows:?}")),
+                },
+                failure => refused("/request/synthesis", format!("identity rows: {failure:?}")),
+            }
         })?;
     let equality =
         fsl_package::equality_witness(emission, &admitted, bounds, storage).map_err(|failure| {
