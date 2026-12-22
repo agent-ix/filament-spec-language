@@ -660,7 +660,16 @@ fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
     ));
     exact_bytes.bytes -= 1;
     assert!(
-        matches!(check(&world,"Lower",&bytes,&Cancel::new(),exact_bytes),Err(ProbabilityDocumentError::Limit{limit:fsl_replay::ProbabilityDocumentLimit::Bytes,bound,actual}) if bound+1==actual && actual==bytes.len() as u64)
+        matches!(
+            check(&world, "Lower", &bytes, &Cancel::new(), exact_bytes),
+            Err(ProbabilityDocumentError::Stopped(ref stop))
+                if stop.cause == fsl_foundation::stop_record::StopCause::InputLimit
+                    && stop.setting == Some("certificate_check.max_bytes")
+                    && stop.bound == Some(exact_bytes.bytes)
+                    && stop.needed.as_ref().is_some_and(|needed|
+                        needed.unit == fsl_foundation::stop_record::StopUnit::Bytes
+                            && needed.amount == filament_exact::Needed::Exact(bytes.len() as u64))
+        )
     );
     // Independent numeric oracle:2000 is the largest normalized magnitude in
     // this two-state proof and its original probabilities (eleven bits).
@@ -673,11 +682,17 @@ fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
     exact_bits.scalar_bits = 10;
     assert!(matches!(
         check(&world, "Lower", &bytes, &Cancel::new(), exact_bits),
-        Err(ProbabilityDocumentError::Limit {
-            limit: fsl_replay::ProbabilityDocumentLimit::RationalBits,
-            bound: 10,
-            actual,
-        }) if actual > 10
+        Err(ProbabilityDocumentError::Stopped(ref stop))
+            if stop.cause == fsl_foundation::stop_record::StopCause::ValueLimit
+                && stop.setting == Some("exact_prob.max_rational_bits")
+                && stop.bound == Some(10)
+                && stop.needed.as_ref().is_some_and(|needed|
+                    needed.unit == fsl_foundation::stop_record::StopUnit::Bits
+                        && matches!(
+                            needed.amount,
+                            filament_exact::Needed::Exact(n)
+                                | filament_exact::Needed::AtLeast(n) if n > 10
+                        ))
     ));
     for control in 0..4 {
         let mut cap = limits();
@@ -705,7 +720,7 @@ fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
                     &result,
                     Err(ProbabilityDocumentError::Stopped(record))
                         if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
-                            && record.setting == Some("exact_prob.storage_bytes")
+                            && record.setting == Some("certificate_check.max_working_bytes")
                             && record.bound == Some(0)
                             && record.needed.is_some_and(|needed|
                                 needed.unit == fsl_foundation::stop_record::StopUnit::Bytes
@@ -723,11 +738,35 @@ fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
                 2 => (fsl_replay::ProbabilityDocumentLimit::States, 1),
                 _ => (fsl_replay::ProbabilityDocumentLimit::RationalBits, 1),
             };
+            let (cause, unit) = match expected_limit {
+                fsl_replay::ProbabilityDocumentLimit::Bytes => (
+                    fsl_foundation::stop_record::StopCause::InputLimit,
+                    fsl_foundation::stop_record::StopUnit::Bytes,
+                ),
+                fsl_replay::ProbabilityDocumentLimit::States => (
+                    fsl_foundation::stop_record::StopCause::SearchLimit,
+                    fsl_foundation::stop_record::StopUnit::Count,
+                ),
+                fsl_replay::ProbabilityDocumentLimit::RationalBits => (
+                    fsl_foundation::stop_record::StopCause::ValueLimit,
+                    fsl_foundation::stop_record::StopUnit::Bits,
+                ),
+                _ => unreachable!(),
+            };
             assert!(
                 matches!(
                     &result,
-                    Err(ProbabilityDocumentError::Limit { limit, bound, actual })
-                        if *limit == expected_limit && *bound == expected_bound && *actual > *bound
+                    Err(ProbabilityDocumentError::Stopped(record))
+                        if record.cause == cause
+                            && record.setting == Some(expected_limit.setting())
+                            && record.bound == Some(expected_bound)
+                            && record.needed.as_ref().is_some_and(|needed|
+                                needed.unit == unit
+                                    && matches!(
+                                        needed.amount,
+                                        filament_exact::Needed::Exact(n)
+                                            | filament_exact::Needed::AtLeast(n) if n > expected_bound
+                                    ))
                 ),
                 "control {control}: {result:?}"
             );
@@ -758,11 +797,13 @@ fn actual_weight_representation_and_numeric_arithmetic_limits_are_separate() {
     control.scalar_bits = 16;
     assert!(matches!(
         check(&world, "Fraction", &bytes, &Cancel::new(), control),
-        Err(ProbabilityDocumentError::Limit {
-            limit: fsl_replay::ProbabilityDocumentLimit::RationalBits,
-            actual: 17,
-            ..
-        })
+        Err(ProbabilityDocumentError::Stopped(ref stop))
+            if stop.cause == fsl_foundation::stop_record::StopCause::ValueLimit
+                && stop.setting == Some("exact_prob.max_rational_bits")
+                && stop.bound == Some(16)
+                && stop.needed.as_ref().is_some_and(|needed|
+                    needed.unit == fsl_foundation::stop_record::StopUnit::Bits
+                        && needed.amount == filament_exact::Needed::Exact(17))
     ));
     use fsl_replay_certificate_check::probability_certificate::{ProbabilityBounds, ProbabilityCheck};
     let cancel = Cancel::new();

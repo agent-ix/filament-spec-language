@@ -382,10 +382,9 @@ fn qsl4565_distinct_weighted_and_zero_component_biases_preserve_half() {
                 tiny,
                 &Cancel::new()
             ),
-            Err(fsl_replay::ProbabilityDocumentError::Limit {
-                limit: fsl_replay::ProbabilityDocumentLimit::States,
-                ..
-            })
+            Err(fsl_replay::ProbabilityDocumentError::Stopped(ref stop))
+                if stop.cause == fsl_foundation::stop_record::StopCause::SearchLimit
+                    && stop.setting == Some("exact_prob.max_states")
         ));
     }
 }

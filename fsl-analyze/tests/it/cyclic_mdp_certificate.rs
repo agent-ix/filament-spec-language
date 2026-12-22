@@ -231,9 +231,7 @@ fn caller_stops_are_observed_in_actual_mdp_passes_and_limits_do_not_accept() {
     assert!(matches!(&result,
         Err(ProbabilityDocumentError::Stopped(record))
             if record.cause == fsl_foundation::stop_record::StopCause::ValueLimit
-    ) || matches!(result, Err(ProbabilityDocumentError::Limit {
-        limit: fsl_replay::ProbabilityDocumentLimit::RationalBits, ..
-    })), "the scalar bound stops the checker: {result:?}");
+    ), "the scalar bound stops the checker: {result:?}");
 }
 
 #[trace("TC-1404", "FR-201-AC-42")]
@@ -276,11 +274,14 @@ fn fallback_attempts_observe_the_caller_storage_bound() {
                 )
             };
             if storage_bytes == 0 {
-                assert!(matches!(result, Err(ProbabilityDocumentError::Limit {
-                    limit: fsl_replay::ProbabilityDocumentLimit::StorageBytes,
-                    bound: 0,
-                    ..
-                })), "the construction preserves the caller's byte bound: {result:?}");
+                assert!(matches!(result,
+                    Err(ProbabilityDocumentError::Stopped(ref record))
+                        if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                            && record.setting == Some("certificate_check.max_working_bytes")
+                            && record.bound == Some(0)
+                            && record.needed.as_ref().is_some_and(|needed|
+                                needed.unit == fsl_foundation::stop_record::StopUnit::Bytes)
+                ), "the construction preserves the caller's byte bound: {result:?}");
             } else {
                 result.expect("the actual bounded proof document constructs");
             }

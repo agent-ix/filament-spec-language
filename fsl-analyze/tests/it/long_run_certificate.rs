@@ -559,7 +559,7 @@ fn long_run_control_stops_preserve_actual_causes_without_acceptance() {
         check(&world, "Lower", &bytes, &Cancel::new(), capped),
         Err(ProbabilityDocumentError::Stopped(record))
             if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
-                && record.setting == Some("exact_prob.storage_bytes")
+                && record.setting == Some("certificate_check.max_working_bytes")
                 && record.bound == Some(0)
                 && record.needed.is_some_and(|needed|
                     needed.unit == fsl_foundation::stop_record::StopUnit::Bytes)

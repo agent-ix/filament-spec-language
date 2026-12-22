@@ -1331,6 +1331,19 @@ fn stopped(record: &fsl_foundation::stop_record::StopRecord) -> EngineReport {
     EngineReport::Refused(Refusal::Incomplete(crate::analyze::stop_cause(record)))
 }
 
+/// Preserve configured-limit details from checker routes at the settlement
+/// boundary. Deadline and cancellation keep their existing top-level causes.
+fn stopped_with_record(record: &fsl_foundation::stop_record::StopRecord) -> EngineReport {
+    use fsl_foundation::stop_record::StopCause;
+    if matches!(record.cause, StopCause::Deadline | StopCause::Cancelled) {
+        stopped(record)
+    } else {
+        EngineReport::Refused(Refusal::Incomplete(IncompleteCause::Stopped {
+            stop: Box::new(record.clone()),
+        }))
+    }
+}
+
 fn settled(
     issue: ExactProbBuildIssue,
     subject: SubjectLimits<'_>,
@@ -6442,9 +6455,9 @@ fn document_failure(
             subject,
             exec,
         ),
-        ProbabilityDocumentError::Stopped(record) => stopped(&record),
+        ProbabilityDocumentError::Stopped(record) => stopped_with_record(&record),
         ProbabilityDocumentError::Kernel(stop) => match exec.route().stop_record(*stop) {
-            Ok(record) => stopped(&record),
+            Ok(record) => stopped_with_record(&record),
             Err(_) => broken(),
         },
         ProbabilityDocumentError::IntegerText { bit_bound, .. } => settled(
@@ -6892,7 +6905,7 @@ fn interval_failure(
                     needed.amount = ProbabilityDocumentLimits::interval_scalar_needed(needed.amount);
                 }
             }
-            stopped(&record)
+            stopped_with_record(&record)
         }
         error @ ProbabilityDocumentError::Limit {
             limit: fsl_replay::ProbabilityDocumentLimit::RationalBits,
