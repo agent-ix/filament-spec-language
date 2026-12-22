@@ -257,6 +257,7 @@ fn visit_invariants(
                 &clause.qualified,
                 &observations,
                 system.types,
+                system.worker_request.input.session_limits,
                 &mut walk.ctx(),
             ) {
                 Ok(evaluation) => evaluation,

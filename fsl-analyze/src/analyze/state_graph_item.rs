@@ -190,7 +190,7 @@ pub type AlterEvidence = fn(&mut GraphEvidence);
 impl<'a> Run<'_, 'a> {
     fn simulation(&self) -> ModelSimulationRequest<'a> {
         ModelSimulationRequest {
-            input: self.input.clone(),
+            input: self.input.clone().with_session_limits(self.limits.evaluation),
             packages: self.binding.packages,
             snapshots: self.binding.snapshots,
             initial: self.binding.initial.clone(),

@@ -131,6 +131,7 @@ impl ModelSystem<'_> {
                     &clause.qualified,
                     &observations,
                     self.types,
+                    self.worker_request.input.session_limits,
                     &mut walk.ctx(),
                 )
                 .map_err(|_| stop(BROKEN))?;

@@ -88,7 +88,7 @@ pub(super) fn hyper_item<'a>(
                 let report = (|| {
                     let evaluator_clause = clause;
                     let simulation = ModelSimulationRequest {
-                        input: input.clone(),
+                        input: input.clone().with_session_limits(limits.evaluation),
                         packages: binding.packages,
                         snapshots: binding.snapshots,
                         initial: binding.initial.clone(),
@@ -833,7 +833,7 @@ fn run_relation<'a>(
         output_owner: output_admission,
     } = control;
     let simulation = ModelSimulationRequest {
-        input: input.clone(),
+        input: input.clone().with_session_limits(limits.evaluation),
         packages: binding.packages,
         snapshots: binding.snapshots,
         initial: binding.initial.clone(),
