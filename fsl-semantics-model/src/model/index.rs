@@ -148,7 +148,6 @@ struct Ancestry {
 pub struct ModelIndex {
     package: Arc<DomainPackage>,
     records: RecordIndex,
-    type_fact_counts: BTreeMap<DeclarationKey, u64>,
     reference_models: Vec<Arc<ModelIndex>>,
     source_spellings: Arc<super::spelling::SourceSpellings>,
 }
@@ -363,11 +362,9 @@ impl ModelIndex {
     pub fn build(domain_package: impl Into<Arc<DomainPackage>>) -> Self {
         let package = domain_package.into();
         let records = RecordIndex::build(&package);
-        let type_fact_counts = records.type_fact_counts();
         Self {
             package,
             records,
-            type_fact_counts,
             reference_models: Vec::new(),
             source_spellings: Arc::default(),
         }
@@ -375,11 +372,7 @@ impl ModelIndex {
 
     /// `package` with `records`, the index normalization already built over
     /// it.
-    pub(crate) fn from_parts(
-        package: Arc<DomainPackage>,
-        records: RecordIndex,
-        type_fact_counts: BTreeMap<DeclarationKey, u64>,
-    ) -> Self {
+    pub(crate) fn from_parts(package: Arc<DomainPackage>, records: RecordIndex) -> Self {
         debug_assert_eq!(
             records.record_count,
             package.records.len(),
@@ -388,7 +381,6 @@ impl ModelIndex {
         Self {
             package,
             records,
-            type_fact_counts,
             reference_models: Vec::new(),
             source_spellings: Arc::default(),
         }
@@ -427,16 +419,6 @@ impl ModelIndex {
         storage: &StorageBudget,
     ) -> Result<String, Stop> {
         super::spelling::fsl_spelling(value_type, &self.source_spellings, Some(slot), bounds, storage)
-    }
-
-    /// Actual qualify/inherit fact count for an object type; non-object
-    /// value-domain conversion is priced as one work unit.
-    pub(crate) fn type_fact_count(&self, value_type: &ValueTypeRef) -> u64 {
-        value_type
-            .as_package()
-            .and_then(|key| self.type_fact_counts.get(key))
-            .copied()
-            .unwrap_or(1)
     }
 
     /// FR-151 conformance after its owning axis charge has admitted.
@@ -507,18 +489,32 @@ impl ModelIndex {
     }
 
     /// Object reachability or exact native/scalar domain conversion.
+    #[cfg(test)]
     pub(crate) fn value_conformance_walk(
         &self,
         s: &ValueTypeRef,
         t: &ValueTypeRef,
         limit: u64,
     ) -> Result<bool, crate::model::accounting::NormalizationStepLimit> {
+        self.value_conformance_walk_counted(s, t, limit, || Ok::<(), core::convert::Infallible>(()))
+            .unwrap_or_else(|never| match never {})
+    }
+
+    /// The same walk, admitting a caller-owned visit immediately before each
+    /// ancestry edge is inspected.
+    pub(crate) fn value_conformance_walk_counted<E>(
+        &self,
+        s: &ValueTypeRef,
+        t: &ValueTypeRef,
+        limit: u64,
+        mut visit: impl FnMut() -> Result<(), E>,
+    ) -> Result<Result<bool, crate::model::accounting::NormalizationStepLimit>, E> {
         match (s, t) {
             (ValueTypeRef::Resolved(a), ValueTypeRef::Resolved(b)) => {
-                self.resolved_conforms(a, b, limit)
+                self.resolved_conforms_counted(a, b, limit, &mut visit)
             }
-            (ValueTypeRef::Native(a), ValueTypeRef::Native(b)) => Ok(a == b),
-            (ValueTypeRef::Unit(a), ValueTypeRef::Unit(b)) => Ok(a == b),
+            (ValueTypeRef::Native(a), ValueTypeRef::Native(b)) => Ok(Ok(a == b)),
+            (ValueTypeRef::Unit(a), ValueTypeRef::Unit(b)) => Ok(Ok(a == b)),
             // A bounded integer scalar is an Integer; a native alias is its
             // own target.
             (ValueTypeRef::Package(a), ValueTypeRef::Native(b)) => {
@@ -526,37 +522,39 @@ impl ModelIndex {
                     .records
                     .position(a)
                     .and_then(|position| self.records.scalar_natives.get(&position));
-                Ok(alias == Some(b)
-                    || (self.scalar_bounds(a).is_some() && *b == NativeValueType::Integer))
+                Ok(Ok(alias == Some(b)
+                    || (self.scalar_bounds(a).is_some()
+                        && *b == NativeValueType::Integer)))
             }
             (ValueTypeRef::Package(a), ValueTypeRef::Package(b)) => {
                 match (self.scalar_bounds(a), self.scalar_bounds(b)) {
                     (Some((lo, hi)), Some((parent_lo, parent_hi))) => {
-                        Ok(parent_lo <= lo && hi <= parent_hi)
+                        Ok(Ok(parent_lo <= lo && hi <= parent_hi))
                     }
-                    (Some(_), None) | (None, Some(_)) => Ok(false),
-                    (None, None) => self.package_conforms(a, b, limit),
+                    (Some(_), None) | (None, Some(_)) => Ok(Ok(false)),
+                    (None, None) => self.package_conforms_counted(a, b, limit, &mut visit),
                 }
             }
-            _ => Ok(false),
+            _ => Ok(Ok(false)),
         }
     }
 
-    fn resolved_conforms(
+    fn resolved_conforms_counted<E>(
         &self,
         mut source: &ValueType,
         mut target: &ValueType,
         limit: u64,
-    ) -> Result<bool, crate::model::accounting::NormalizationStepLimit> {
+        visit: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<Result<bool, crate::model::accounting::NormalizationStepLimit>, E> {
         loop {
             if source == target {
-                return Ok(true);
+                return Ok(Ok(true));
             }
             match (source, target) {
                 (ValueType::Int(a), ValueType::Int(b)) => {
-                    return Ok(b.lower() <= a.lower() && a.upper() <= b.upper())
+                    return Ok(Ok(b.lower() <= a.lower() && a.upper() <= b.upper()))
                 }
-                (ValueType::Int(_), ValueType::Integer) => return Ok(true),
+                (ValueType::Int(_), ValueType::Integer) => return Ok(Ok(true)),
                 (ValueType::Option(a), ValueType::Option(b)) => {
                     source = a;
                     target = b;
@@ -574,37 +572,38 @@ impl ModelIndex {
                         || matches!((a_max, b_max), (None, Some(_)))
                         || matches!((a_max, b_max), (Some(a), Some(b)) if a > b)
                     {
-                        return Ok(false);
+                        return Ok(Ok(false));
                     }
                     source = a.element();
                     target = b.element();
                 }
                 (ValueType::Reference(a), ValueType::Reference(b)) => {
                     return match (self.object_key(a), self.object_key(b)) {
-                        (Some(a), Some(b)) => self.package_conforms(a, b, limit),
-                        _ => Ok(false),
+                        (Some(a), Some(b)) => self.package_conforms_counted(a, b, limit, visit),
+                        _ => Ok(Ok(false)),
                     };
                 }
-                _ => return Ok(false),
+                _ => return Ok(Ok(false)),
             }
         }
     }
 
-    fn package_conforms(
+    fn package_conforms_counted<E>(
         &self,
         source: &DeclarationKey,
         target: &DeclarationKey,
         limit: u64,
-    ) -> Result<bool, crate::model::accounting::NormalizationStepLimit> {
+        visit: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<Result<bool, crate::model::accounting::NormalizationStepLimit>, E> {
         if source == target {
-            return Ok(true);
+            return Ok(Ok(true));
         }
         if self
             .records
             .position(source)
             .is_some_and(|position| self.records.declarations.contains_key(&position))
         {
-            return self.conformance_walk(source, target, limit);
+            return self.conformance_walk_counted(source, target, limit, visit);
         }
         for model in &self.reference_models {
             if model
@@ -612,10 +611,10 @@ impl ModelIndex {
                 .position(source)
                 .is_some_and(|position| model.records.declarations.contains_key(&position))
             {
-                return model.conformance_walk(source, target, limit);
+                return model.conformance_walk_counted(source, target, limit, visit);
             }
         }
-        Ok(false)
+        Ok(Ok(false))
     }
 
     /// The original object key of a reference in this view or a selected model.
@@ -754,45 +753,6 @@ fn operation_at(
 }
 
 impl RecordIndex {
-    /// Count every declared inheritance path using one explicit-stack
-    /// dynamic program. Structural normalization refuses cycles before its
-    /// resulting view is passed to conformance.
-    fn type_fact_counts(&self) -> BTreeMap<DeclarationKey, u64> {
-        let mut counts: HashMap<DeclIdx, u64> = HashMap::new();
-        for key in self.object_types() {
-            let Some(start) = self.position(key) else {
-                continue;
-            };
-            let mut active = std::collections::HashSet::new();
-            let mut stack = vec![(start, false)];
-            while let Some((current, closing)) = stack.pop() {
-                if counts.contains_key(&current) {
-                    continue;
-                }
-                if closing {
-                    let count = self.generals[current.0].iter().fold(1_u64, |sum, general| {
-                        sum.saturating_add(counts.get(general).copied().unwrap_or(u64::MAX))
-                    });
-                    counts.insert(current, count);
-                    active.remove(&current);
-                } else if active.insert(current) {
-                    stack.push((current, true));
-                    for general in self.generals[current.0].iter().rev() {
-                        if !counts.contains_key(general) {
-                            stack.push((*general, false));
-                        }
-                    }
-                } else {
-                    counts.insert(current, u64::MAX);
-                }
-            }
-        }
-        counts
-            .into_iter()
-            .map(|(key, count)| (self.key(key).clone(), count))
-            .collect()
-    }
-
     /// Reads `domain_package`'s records once into the index.
     pub(crate) fn build(domain_package: &DomainPackage) -> Self {
         let mut keys: Vec<DeclarationKey> = domain_package

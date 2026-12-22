@@ -817,8 +817,8 @@ fn r03_an_incompatible_operation_redefinition_reports_every_failing_axis() {
 /// (arity, parameter type and multiplicity once each for the one parameter,
 /// result type and multiplicity, effect, precondition, postcondition); an
 /// arity mismatch skips the two parameter axes and charges six. The per-axis
-/// work-unit costs of the vectors (10, 8 and 8) are not asserted: the engine
-/// charges one flat work unit per axis (see `src/model/conformance.rs`).
+/// total discrete visit count is not asserted: it includes the actual
+/// ancestry edges traversed by each type axis, in addition to the axes.
 ///
 /// Mutation used (derived by reading, not executed): checking the parameter
 /// axes after an arity mismatch, or skipping an axis charge on failure, moves
@@ -1918,6 +1918,30 @@ fn c09_an_unavailable_axis_work_charge_wins_before_a_simultaneous_edge_denial() 
             assert_eq!(incomplete.actual, 1);
         }
         other => panic!("expected Incomplete(steps) at conformance.axis, got {other:?}"),
+    }
+}
+
+/// FR-255-AC-1: model conformance counts the axis and each ancestry edge as
+/// it is visited. With one visit left after the type axis, the second edge is
+/// the denied visit; the whole ancestry is not precharged from its size.
+#[trace("FR-255-AC-1", "FR-082-AC-3")]
+#[test]
+fn conformance_step_bound_counts_visited_ancestry_edges() {
+    let limits = ModelNormalizationLimits {
+        steps: 2,
+        ancestor_steps: 3,
+        ..ModelNormalizationLimits::UNLIMITED
+    };
+    match check_chain(3, limits) {
+        ConformanceCheckOutcome::Incomplete(incomplete) => {
+            assert_eq!(
+                incomplete.limit_kind,
+                fsl_semantics::model::accounting::NormalizationLimitKind::Steps
+            );
+            assert_eq!(incomplete.limit, 2);
+            assert_eq!(incomplete.actual, 3);
+        }
+        other => panic!("expected the second ancestry edge to exceed model.steps: {other:?}"),
     }
 }
 
