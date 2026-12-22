@@ -810,7 +810,10 @@ pub fn copy_replay_documents<'a>(
     ctx: &EvalContext<'_>,
 ) -> Result<(Vec<Vec<u8>>, filament_exact::StorageLease), fsl_replay::ReplayRefusal> {
     let mut output = Vec::new();
-    let mut storage = ctx.builder().reserve(0).map_err(fsl_replay::ReplayRefusal::ValueMaterialization)?;
+    let mut storage = ctx
+        .builder()
+        .reserve(0)
+        .map_err(fsl_replay::ReplayRefusal::ValueMaterialization)?;
     for bytes in documents {
         append_replay_document(&mut output, bytes, &mut storage, ctx)?;
     }
@@ -829,10 +832,16 @@ fn reserve_replay_slot(
         .checked_add(1)
         .and_then(|len| len.checked_mul(std::mem::size_of::<Vec<u8>>()))
         .ok_or(ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
-    ctx.bounds().poll().map_err(ReplayRefusal::ValueMaterialization)?;
-    let reserved = storage.bytes().checked_add(filament_exact::length_amount(initialized))
+    ctx.bounds()
+        .poll()
+        .map_err(ReplayRefusal::ValueMaterialization)?;
+    let reserved = storage
+        .bytes()
+        .checked_add(filament_exact::length_amount(initialized))
         .ok_or(ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
-    storage.resize(reserved).map_err(ReplayRefusal::ValueMaterialization)?;
+    storage
+        .resize(reserved)
+        .map_err(ReplayRefusal::ValueMaterialization)?;
     output
         .try_reserve_exact(1)
         .map_err(|_| ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested })
@@ -872,7 +881,8 @@ impl std::io::Write for JsonByteCounter<'_> {
             self.stop = Some(stop);
             return Err(std::io::Error::other("replay document measurement stopped"));
         }
-        self.bytes = self.bytes
+        self.bytes = self
+            .bytes
             .checked_add(buffer.len())
             .ok_or_else(|| std::io::Error::other("serialized JSON length overflowed usize"))?;
         Ok(buffer.len())
@@ -887,7 +897,11 @@ fn serialized_json_len(
     value: &serde_json::Value,
     bounds: &filament_exact::Bounds,
 ) -> Result<usize, fsl_replay::ReplayRefusal> {
-    let mut counter = JsonByteCounter { bytes: 0, bounds, stop: None };
+    let mut counter = JsonByteCounter {
+        bytes: 0,
+        bounds,
+        stop: None,
+    };
     let encoded = serde_json::to_writer(&mut counter, value);
     if let Some(stop) = counter.stop {
         return Err(fsl_replay::ReplayRefusal::ValueMaterialization(stop));
@@ -901,7 +915,10 @@ fn replay_documents(
     ctx: &EvalContext<'_>,
 ) -> Result<(Vec<Vec<u8>>, filament_exact::StorageLease), fsl_replay::ReplayRefusal> {
     let mut output = Vec::new();
-    let mut storage = ctx.builder().reserve(0).map_err(fsl_replay::ReplayRefusal::ValueMaterialization)?;
+    let mut storage = ctx
+        .builder()
+        .reserve(0)
+        .map_err(fsl_replay::ReplayRefusal::ValueMaterialization)?;
     for document in binding.packages.values() {
         let byte_len = serialized_json_len(document.tree(), ctx.bounds())?;
         let initialized = std::mem::size_of::<Vec<u8>>()
@@ -2041,7 +2058,10 @@ impl DocumentGraphs {
         identity: filament_semantic_value::identity_limits::IdentityLimits,
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
-    ) -> Result<fsl_package_base::wire_id::WireGraph, fsl_package_base::wire_id::BoundedWireGraphError> {
+    ) -> Result<
+        fsl_package_base::wire_id::WireGraph,
+        fsl_package_base::wire_id::BoundedWireGraphError,
+    > {
         fsl_package_base::wire_id::WireGraph::read_package_bytes_with_identity_bounds(
             bytes, identity, bounds, storage,
         )
@@ -2103,15 +2123,20 @@ impl DocumentGraphs {
             Ok(read) => {
                 use fsl_package_base::wire_id::BoundedWireGraphError;
                 let (bounds, storage) = read_limits.execution_resources(cancel);
-                Self::of_bytes(read.emission().package().bytes(), identity, &bounds, &storage)
-                    .map_err(|error| match error {
-                        BoundedWireGraphError::Stop(stop) => {
-                            AnalyzeRefusal::Document(AdmissionFailure::Stopped(stop))
-                        }
-                        BoundedWireGraphError::Graph(error) => {
-                            AnalyzeRefusal::Emission(GraphUnavailable::Unreadable(error.to_string()))
-                        }
-                    })
+                Self::of_bytes(
+                    read.emission().package().bytes(),
+                    identity,
+                    &bounds,
+                    &storage,
+                )
+                .map_err(|error| match error {
+                    BoundedWireGraphError::Stop(stop) => {
+                        AnalyzeRefusal::Document(AdmissionFailure::Stopped(stop))
+                    }
+                    BoundedWireGraphError::Graph(error) => {
+                        AnalyzeRefusal::Emission(GraphUnavailable::Unreadable(error.to_string()))
+                    }
+                })
             }
             Err(crate::provider::NotAdmitted::Refused(refusal)) => {
                 Err(AnalyzeRefusal::Package(refusal))
@@ -2324,13 +2349,24 @@ fn output_retention_document(
     )
 }
 
-fn stopped_retention_document(operation: Operation, failure: &filament_exact::Stop) -> OutcomeDocument {
-    if let Some(requested) = fsl_replay_base::shared_wire::diagnostic::stop_allocation_bytes(failure) {
+fn stopped_retention_document(
+    operation: Operation,
+    failure: &filament_exact::Stop,
+) -> OutcomeDocument {
+    if let Some(requested) =
+        fsl_replay_base::shared_wire::diagnostic::stop_allocation_bytes(failure)
+    {
         return OutcomeDocument::native_allocation(operation, requested, None);
     }
     let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(failure);
-    OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
-        .with_diagnostics(vec![OutcomeDiagnostic::new(Some(cause), code.as_str(), None, "output retention stopped")])
+    OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category()).with_diagnostics(
+        vec![OutcomeDiagnostic::new(
+            Some(cause),
+            code.as_str(),
+            None,
+            "output retention stopped",
+        )],
+    )
 }
 
 #[implements("FR-255-AC-68")]
@@ -2953,11 +2989,12 @@ impl AnalyzeRefusal {
                     )])
             }
             Self::ProtocolSelection { stop, bound } => {
-                if let Some(requested) = stop.allocation_requested {
+                if let Some(requested) = stop.allocation_requested() {
                     return OutcomeDocument::native_allocation(operation, requested, None);
                 }
-                let category = exit_category_of(&stop.cause).unwrap_or(Category::Refusal);
-                let details = stop.limit.zip(*bound).map(|(limit, value)| {
+                let catalog = stop.catalog_code();
+                let category = exit_category_of(&catalog).unwrap_or(Category::Refusal);
+                let details = stop.limit().zip(*bound).map(|(limit, value)| {
                     serde_json::Map::from_iter([
                         ("limit".to_owned(), serde_json::json!(limit.limit_name())),
                         ("value".to_owned(), serde_json::json!(value)),
@@ -2965,8 +3002,8 @@ impl AnalyzeRefusal {
                 });
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), category).with_diagnostics(
                     vec![OutcomeDiagnostic::new(
-                        Some(stop.cause.cause()),
-                        stop.cause.code(),
+                        Some(catalog.cause()),
+                        catalog.code(),
                         None,
                         self.to_string(),
                     )
@@ -3032,24 +3069,29 @@ impl AnalyzeRefusal {
                         self.to_string(),
                     )])
             }
-            Self::FiniteReplayRetention { failure, record, .. } => {
+            Self::FiniteReplayRetention {
+                failure, record, ..
+            } => {
                 if let Some(record) = record {
                     return OutcomeDocument::from_run_refusal(
                         operation,
                         &fsl_replay::spine::RunRefusal::Stopped(record.clone()),
                     );
                 }
-                if let Some(requested) = fsl_replay_base::shared_wire::diagnostic::stop_allocation_bytes(failure) {
+                if let Some(requested) =
+                    fsl_replay_base::shared_wire::diagnostic::stop_allocation_bytes(failure)
+                {
                     return OutcomeDocument::native_allocation(operation, requested, None);
                 }
                 let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(failure);
-                OutcomeDocument::new(operation, None, code.category())
-                    .with_diagnostics(vec![OutcomeDiagnostic::new(
+                OutcomeDocument::new(operation, None, code.category()).with_diagnostics(vec![
+                    OutcomeDiagnostic::new(
                         Some(cause),
                         code.as_str(),
                         None,
                         "finite replay source retention stopped",
-                    )])
+                    ),
+                ])
             }
             Self::ContractInputStop(failure)
             | Self::RecordingStop(failure)
@@ -3066,24 +3108,31 @@ impl AnalyzeRefusal {
             | Self::TaskProofRetention { failure, .. }
             | Self::ZoneValueRetention { failure, .. }
             | Self::GraphValueRetention { failure, .. }
-            | Self::GraphStopRetention { failure, .. } => stopped_retention_document(operation, failure),
-            Self::ProviderOutputAdmission(failure)
-            | Self::ContractOutputAdmission(failure) => {
+            | Self::GraphStopRetention { failure, .. } => {
+                stopped_retention_document(operation, failure)
+            }
+            Self::ProviderOutputAdmission(failure) | Self::ContractOutputAdmission(failure) => {
                 output_retention_document(operation, failure)
             }
             Self::ContractNativeStop(stop) => {
                 use fsl_replay_base::shared_wire::diagnostic::{
                     stop_allocation_bytes, stop_catalog,
                 };
-                let (code, cause) = if let Some(kernel) = stop.kernel_stop() {
-                    if let Some(requested) = stop_allocation_bytes(kernel) {
-                        return OutcomeDocument::native_allocation(operation, requested, None);
-                    }
-                    stop_catalog(kernel)
+                if let Some(requested) = stop.allocation_requested() {
+                    return OutcomeDocument::native_allocation(operation, requested, None);
+                }
+                let (code, cause) = if stop.stop_record().is_some() {
+                    let catalog = stop.catalog_code();
+                    (
+                        fsl_foundation::Code::from_code(catalog.code())
+                            .unwrap_or(fsl_foundation::Code::RuntimeInvariant),
+                        catalog.cause(),
+                    )
                 } else {
-                    let code = fsl_foundation::Code::from_code(stop.cause.code())
+                    let catalog = stop.catalog_code();
+                    let code = fsl_foundation::Code::from_code(catalog.code())
                         .unwrap_or(fsl_foundation::Code::RuntimeInvariant);
-                    (code, stop.cause.cause())
+                    (code, catalog.cause())
                 };
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
                     .with_diagnostics(vec![OutcomeDiagnostic::new(
@@ -3153,10 +3202,10 @@ impl AnalyzeRefusal {
                         stopped_retention_document(operation, failure)
                     }
                     fsl_replay::ModelCheckSettlementError::NativeConstruction(stop) => {
-                        let catalog = if stop.allocation_requested.is_some() {
+                        let catalog = if stop.allocation_requested().is_some() {
                             fsl_foundation::diagnostic::ALLOCATION_FAILED
                         } else {
-                            stop.cause
+                            stop.catalog_code()
                         };
                         let category = fsl_foundation::Code::from_code(catalog.code())
                             .map_or(Category::InternalFailure, |code| code.category());
@@ -3524,10 +3573,7 @@ fn analyze_document_routed_with_precomputed<'a, A>(
         let mut diagnostics = item_diagnostics.get(&index).cloned().unwrap_or_default();
         let detail = detail_at(index);
         if let Some(stop) = detail.and_then(|detail| detail.readmission_stop.as_deref()) {
-            diagnostics.push(task_product_item::readmission_diagnostic(
-                stop,
-                exec,
-            )?);
+            diagnostics.push(task_product_item::readmission_diagnostic(stop, exec)?);
         }
         items.push(item.with_outcome_diagnostics(diagnostics));
         let entered = item_stage(
@@ -3643,7 +3689,8 @@ pub fn analyze_item<A>(
         .iter()
         .find(|found| found.request_index == record.request_index());
     if let Some(Counterexample::StateGraph(graph)) = found.map(|found| &found.counterexample) {
-        let item = OutcomeItem::from_state_graph_using(record, &graph.record, output_admission, &limits)?;
+        let item =
+            OutcomeItem::from_state_graph_using(record, &graph.record, output_admission, &limits)?;
         return Ok(
             if graph.backend_instance.is_some()
                 || graph.backend_counterexample.is_some()
@@ -5850,7 +5897,13 @@ impl AnalyzeRecord {
         Some(
             wire.map_err(OutcomeItemError::from)
                 .and_then(|wire| {
-                    OutcomeItem::from_analyze_using(terminal, wire, undefined, output_owner, &limits)
+                    OutcomeItem::from_analyze_using(
+                        terminal,
+                        wire,
+                        undefined,
+                        output_owner,
+                        &limits,
+                    )
                 })
                 .map(|item| {
                     if let Some(owner) = &self.recording_owner {
@@ -6707,13 +6760,8 @@ pub(crate) fn is_replay_materialization_failure(error: &fsl_replay::ReplayRefusa
 }
 
 fn is_nonportable_contract_stop(stop: &fsl_eval::simulation::ExpansionFailure) -> bool {
-    matches!(
-        stop.kernel_stop(),
-        Some(
-            Stop::Semantic(_)
-                | Stop::Physical(PhysicalStop::Allocation { .. } | PhysicalStop::Capacity { .. })
-        )
-    )
+    stop.allocation_requested().is_some()
+        || matches!(stop, fsl_eval::simulation::ExpansionFailure::Fault(_))
 }
 
 fn has_native_contract_stop(refusal: Option<&crate::contract_check::ContractRefusal>) -> bool {
@@ -6908,21 +6956,13 @@ fn cancelled_terminal(
                         backend,
                         source,
                     ),
-                    None => TerminalRecord::incomplete(
-                        index,
-                        backend,
-                        interrupted_cause(source),
-                    ),
+                    None => TerminalRecord::incomplete(index, backend, interrupted_cause(source)),
                 },
                 FiniteReplayReport::UndefinedStep { refuted, .. } => {
                     fsl_replay::cancelled_model_terminal(*refuted.record, index, backend, source)
                 }
                 FiniteReplayReport::Replayed(_) | FiniteReplayReport::Declined { .. } => {
-                    TerminalRecord::incomplete(
-                        index,
-                        backend,
-                        interrupted_cause(source),
-                    )
+                    TerminalRecord::incomplete(index, backend, interrupted_cause(source))
                 }
             }
         }
@@ -7021,16 +7061,27 @@ fn retain_model_record<T: fsl_eval::simulation::SubjectTransition>(
         )));
     }
     let lease = match exec.bounds().poll().and_then(|()| {
-        exec.builder().reserve(filament_exact::length_amount(model_record_storage_bytes::<T>()))
+        exec.builder().reserve(filament_exact::length_amount(
+            model_record_storage_bytes::<T>(),
+        ))
     }) {
         Ok(lease) => lease,
-        Err(failure) => return Err(NativeModelRetention::Metadata { original: model, failure }),
+        Err(failure) => {
+            return Err(NativeModelRetention::Metadata {
+                original: model,
+                failure,
+            })
+        }
     };
-    let (terminal, original) =
-        fsl_replay::retain_model_terminal(*model, index, backend, exec.bounds(), exec.builder(), |stream| {
-            stream.map(|_| ProtocolDiagnosticSource::Terminal)
-        })
-        .map_err(|error| NativeModelRetention::Terminal(Box::new(error)))?;
+    let (terminal, original) = fsl_replay::retain_model_terminal(
+        *model,
+        index,
+        backend,
+        exec.bounds(),
+        exec.builder(),
+        |stream| stream.map(|_| ProtocolDiagnosticSource::Terminal),
+    )
+    .map_err(|error| NativeModelRetention::Terminal(Box::new(error)))?;
     Ok((terminal, original.into_retained_box(lease)))
 }
 
@@ -7056,15 +7107,20 @@ fn protocol_retention_refusal(error: NativeModelRetention<ProtocolTransition>) -
 /// cancel is `Cancelled`, and every bound stop is `ResourceExhausted`. None of
 /// them is a verdict.
 pub(crate) fn stop_cause(record: &fsl_foundation::stop_record::StopRecord) -> IncompleteCause {
-    IncompleteCause::Stopped { stop: Box::new(record.clone()) }
+    IncompleteCause::Stopped {
+        stop: Box::new(record.clone()),
+    }
 }
 
 pub(crate) fn interrupted_cause(cause: filament_exact::CancelCause) -> IncompleteCause {
     IncompleteCause::Stopped {
-        stop: Box::new(fsl_foundation::stop_record::StopRecord::from_kernel(
-            filament_exact::Stop::Cancelled { cause },
-            fsl_foundation::Setting::ModelCheckSpillMemoryCeilingBytes.name(),
-        ).expect("a cancellation is a common stop")),
+        stop: Box::new(
+            fsl_foundation::stop_record::StopRecord::from_kernel(
+                filament_exact::Stop::Cancelled { cause },
+                fsl_foundation::Setting::ModelCheckSpillMemoryCeilingBytes.name(),
+            )
+            .expect("a cancellation is a common stop"),
+        ),
     }
 }
 
@@ -7073,7 +7129,9 @@ pub(crate) fn kernel_incomplete(stop: filament_exact::Stop) -> IncompleteCause {
         stop,
         fsl_foundation::Setting::ModelCheckSpillMemoryCeilingBytes.name(),
     ) {
-        Ok(stop) => IncompleteCause::Stopped { stop: Box::new(stop) },
+        Ok(stop) => IncompleteCause::Stopped {
+            stop: Box::new(stop),
+        },
         Err(_) => IncompleteCause::ResourceExhausted,
     }
 }
@@ -7122,8 +7180,7 @@ fn claim_terminal(
             index,
             backend,
             IncompleteCause::Stopped {
-                stop: Box::new(ModelCheckLimit::MaxWindowValues
-                    .stop_record(reached.limit, None)),
+                stop: Box::new(ModelCheckLimit::MaxWindowValues.stop_record(reached.limit, None)),
             },
         ),
         Ok(Outcome::FamilyIncomplete(_)) => {
@@ -7273,14 +7330,12 @@ fn settle(
         })?,
         EngineReport::Refinement(model, steps, wire, replay) => fallible_arm(|| {
             let (settled, refinement) =
-                retain_model_record(model, index, backend, exec).map_err(|error| {
-                    match error {
-                        NativeModelRetention::Metadata { original, failure } => {
-                            AnalyzeRefusal::RefinementMetadataRetention { original, failure }
-                        }
-                        NativeModelRetention::Terminal(error) => {
-                            AnalyzeRefusal::RefinementTerminalRetention(error)
-                        }
+                retain_model_record(model, index, backend, exec).map_err(|error| match error {
+                    NativeModelRetention::Metadata { original, failure } => {
+                        AnalyzeRefusal::RefinementMetadataRetention { original, failure }
+                    }
+                    NativeModelRetention::Terminal(error) => {
+                        AnalyzeRefusal::RefinementTerminalRetention(error)
                     }
                 })?;
             Ok::<_, AnalyzeRefusal>(AnalyzeRecord {
@@ -7337,9 +7392,8 @@ fn settle(
             settled
         }),
         EngineReport::Protocol(protocol, subject) => fallible_arm(|| {
-            let (settled, protocol) =
-                retain_model_record(protocol, index, backend, exec)
-                    .map_err(protocol_retention_refusal)?;
+            let (settled, protocol) = retain_model_record(protocol, index, backend, exec)
+                .map_err(protocol_retention_refusal)?;
             Ok::<_, AnalyzeRefusal>(AnalyzeRecord {
                 protocol_check: Some(protocol),
                 protocol_subject: subject.map(|subject| *subject),
@@ -7399,30 +7453,28 @@ fn settle(
                 FiniteReplayReport::Claim(mut claim) => {
                     if claim.refuted.is_none() {
                         claim.evaluation = match claim.evaluation {
-                            Ok(outcome) => match outcome.try_share_family(exec.bounds(), exec.builder()) {
-                                Ok(outcome) => Ok(outcome),
-                                Err((original, failure)) => {
-                                    claim.evaluation = Ok(original);
-                                    let record = exec.portable_stop(failure.clone(), None).ok();
-                                    return Err(AnalyzeRefusal::FiniteReplayRetention {
-                                        original: claim,
-                                        failure,
-                                        record,
-                                    });
+                            Ok(outcome) => {
+                                match outcome.try_share_family(exec.bounds(), exec.builder()) {
+                                    Ok(outcome) => Ok(outcome),
+                                    Err((original, failure)) => {
+                                        claim.evaluation = Ok(original);
+                                        let record = exec.portable_stop(failure.clone(), None).ok();
+                                        return Err(AnalyzeRefusal::FiniteReplayRetention {
+                                            original: claim,
+                                            failure,
+                                            record,
+                                        });
+                                    }
                                 }
-                            },
+                            }
                             Err(refusal) => Err(refusal),
                         };
                     }
                     let terminal = match claim.refuted.take() {
                         Some(refuted) => {
-                            let (terminal, native) = retain_model_record(
-                                refuted.record,
-                                index,
-                                backend,
-                                exec,
-                            )
-                            .map_err(protocol_retention_refusal)?;
+                            let (terminal, native) =
+                                retain_model_record(refuted.record, index, backend, exec)
+                                    .map_err(protocol_retention_refusal)?;
                             protocol_check = Some(native);
                             protocol_subject = refuted.subject;
                             terminal
@@ -7504,8 +7556,7 @@ fn settle(
                 exact::ExactReport::Settled(stop) => stop.region_cause(),
                 _ => None,
             };
-            let (settled_record, evidence, counterexample) =
-                exact.settle(index, backend, exec)?;
+            let (settled_record, evidence, counterexample) = exact.settle(index, backend, exec)?;
             let mut settled = record(terminal(settled_record), None);
             settled.region_cause = region_cause;
             settled.exact_probabilistic = evidence;
@@ -8231,9 +8282,10 @@ mod proof_value_tests {
                 )) if checked
                     && stop.setting == Some(ModelCheckLimit::ZoneMaxCheckWork.setting())
                     && stop.bound == Some(7) => {}
-                ProofVerdict::Stopped(IncompleteCause::Stopped { stop }) if !checked
-                    && stop.setting == Some(ModelCheckLimit::ZoneMaxCheckWork.setting())
-                    && stop.bound == Some(7) => {}
+                ProofVerdict::Stopped(IncompleteCause::Stopped { stop })
+                    if !checked
+                        && stop.setting == Some(ModelCheckLimit::ZoneMaxCheckWork.setting())
+                        && stop.bound == Some(7) => {}
                 other => panic!("admission changed the original native stop: {other:?}"),
             }
         }
@@ -8329,7 +8381,8 @@ mod proof_value_tests {
     fn a_pass_stop_or_fault_settles_only_when_the_search_closed() {
         let route = crate::test_context::TestRoot::new();
         let ctx = route.exec();
-        let causes: [fn() -> IncompleteCause; 2] = [limit, || interrupted_cause(CancelCause::Requested)];
+        let causes: [fn() -> IncompleteCause; 2] =
+            [limit, || interrupted_cause(CancelCause::Requested)];
         for make in causes {
             let settled = proof_value(proof(ProofVerdict::Stopped(make())), &outcome(true), &ctx)
                 .expect("a pass stop settles only after closure");
@@ -8340,25 +8393,25 @@ mod proof_value_tests {
                         if stop.setting == Some(ModelCheckLimit::ZoneMaxCheckWork.setting())
                             && stop.bound == Some(7)
                 )),
-                IncompleteCause::Stopped { stop } if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled => assert!(matches!(
-                    settled.incomplete_cause(),
-                    Some(IncompleteCause::Stopped { stop }) if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
-                )),
+                IncompleteCause::Stopped { stop }
+                    if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled =>
+                {
+                    assert!(matches!(
+                        settled.incomplete_cause(),
+                        Some(IncompleteCause::Stopped { stop }) if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
+                    ))
+                }
                 other => panic!("unexpected fixture stop: {other:?}"),
             }
-            assert!(proof_value(proof(ProofVerdict::Stopped(make())), &outcome(false), &ctx)
-                .is_none());
+            assert!(
+                proof_value(proof(ProofVerdict::Stopped(make())), &outcome(false), &ctx).is_none()
+            );
         }
         assert!(matches!(
             proof_value(proof(ProofVerdict::Fault), &outcome(true), &ctx),
             Some(TerminalValue::Failed)
         ));
-        assert!(proof_value(
-            proof(ProofVerdict::Fault),
-            &outcome(false),
-            &ctx
-        )
-        .is_none());
+        assert!(proof_value(proof(ProofVerdict::Fault), &outcome(false), &ctx).is_none());
     }
 
     /// A set no certificate covers leaves the concrete search's result (the
@@ -8369,7 +8422,9 @@ mod proof_value_tests {
         let route = crate::test_context::TestRoot::new();
         let ctx = route.exec();
         for closed in [true, false] {
-            assert!(proof_value(proof(ProofVerdict::Uncertified), &outcome(closed), &ctx).is_none());
+            assert!(
+                proof_value(proof(ProofVerdict::Uncertified), &outcome(closed), &ctx).is_none()
+            );
         }
     }
 }

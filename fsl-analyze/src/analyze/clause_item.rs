@@ -451,7 +451,10 @@ impl<'a> ClauseSubject<'a> {
 
     fn simulation(&self) -> ModelSimulationRequest<'a> {
         ModelSimulationRequest {
-            input: self.input.clone().with_session_limits(self.limits.evaluation),
+            input: self
+                .input
+                .clone()
+                .with_session_limits(self.limits.evaluation),
             packages: self.binding.packages,
             snapshots: self.binding.snapshots,
             initial: self.binding.initial.clone(),
@@ -1883,7 +1886,10 @@ impl<'a> PackageClauseSubject<'a> {
 
     fn simulation(&self) -> ModelSimulationRequest<'a> {
         ModelSimulationRequest {
-            input: self.input.clone().with_session_limits(self.limits.evaluation),
+            input: self
+                .input
+                .clone()
+                .with_session_limits(self.limits.evaluation),
             packages: self.binding.packages,
             snapshots: self.binding.snapshots,
             initial: self.binding.initial.clone(),
@@ -2508,7 +2514,10 @@ impl<'a> PackageProtocolWork<'a> {
 
     fn simulation(&self) -> ModelSimulationRequest<'a> {
         ModelSimulationRequest {
-            input: self.input.clone().with_session_limits(self.limits.evaluation),
+            input: self
+                .input
+                .clone()
+                .with_session_limits(self.limits.evaluation),
             packages: self.binding.packages,
             snapshots: self.binding.snapshots,
             initial: self.binding.initial.clone(),
@@ -2675,7 +2684,10 @@ mod tests {
             assert_eq!(system.identity_limits().input_bytes, selected);
             let result = system.encoded_state_key(&state, system.identity_limits(), &exec);
             if selected >= exact {
-                assert_eq!(result.unwrap_or_else(|error| std::panic::panic_any(error)), expected);
+                assert_eq!(
+                    result.unwrap_or_else(|error| std::panic::panic_any(error)),
+                    expected
+                );
             } else {
                 let Err(fsl_eval::simulation::StateKeyError::Encoding(EncodingRefusal::Limit(
                     limit,
@@ -2713,7 +2725,7 @@ mod tests {
             context.bounds(),
             context.builder(),
         )
-            .unwrap_or_else(|error| std::panic::panic_any(error));
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         let text = r#"language "ix:native" edition "1-draft";
 profile v = "filament.model.complete/v1";
 profile p = "filament.protocol.finite-global/v1";
@@ -2739,9 +2751,15 @@ protocol Flow using p over (input: M::Widget) on origin {
         )
         .unwrap_or_else(|error| std::panic::panic_any(error))
         .into_value();
-        let models = select(&parsed, &packages, spine.model, context.bounds(), context.builder())
-            .unwrap_or_else(|error| std::panic::panic_any(error))
-            .into_value();
+        let models = select(
+            &parsed,
+            &packages,
+            spine.model,
+            context.bounds(),
+            context.builder(),
+        )
+        .unwrap_or_else(|error| std::panic::panic_any(error))
+        .into_value();
         let checked = check(
             &parsed,
             fsl_replay::spine::UnitCheckOptions::new(
@@ -2785,9 +2803,8 @@ protocol Flow using p over (input: M::Widget) on origin {
             source_observation: None,
         };
         let unavailable = UnavailableEmission::default();
-        let clock_selections =
-            acquire_clock_selections(inputs.package, inputs.provision)
-                .unwrap_or_else(|error| std::panic::panic_any(error));
+        let clock_selections = acquire_clock_selections(inputs.package, inputs.provision)
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         let fault = match complete_provision(
             crate::provider::package_provision_for_analysis(
                 inputs.package,
@@ -2839,7 +2856,7 @@ protocol Flow using p over (input: M::Widget) on origin {
             context.bounds(),
             context.builder(),
         )
-            .expect("the existing Widget model admits");
+        .expect("the existing Widget model admits");
         let text = r#"language "ix:native" edition "1-draft";
 profile v = "filament.model.complete/v1";
 profile p = "filament.protocol.finite-global/v1";
@@ -2869,9 +2886,15 @@ protocol Flow using p over (input: M::Widget) on origin {
         )
         .expect("the configured Await source parses")
         .into_value();
-        let models = select(&parsed, &packages, spine.model, context.bounds(), context.builder())
-            .expect("the fixture model is selected")
-            .into_value();
+        let models = select(
+            &parsed,
+            &packages,
+            spine.model,
+            context.bounds(),
+            context.builder(),
+        )
+        .expect("the fixture model is selected")
+        .into_value();
         let checked = check(
             &parsed,
             fsl_replay::spine::UnitCheckOptions::new(
@@ -3002,7 +3025,7 @@ protocol Flow using p over (input: M::Widget) on origin {
             context.bounds(),
             context.builder(),
         )
-            .expect("the replay package identities");
+        .expect("the replay package identities");
         let node = graph
             .wire_id(
                 keys.nodes()

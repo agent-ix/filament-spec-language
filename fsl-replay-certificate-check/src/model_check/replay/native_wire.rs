@@ -76,9 +76,10 @@ fn native(pointer: impl Into<String>) -> ReplayRefusal {
 /// An expansion stop at a wire member: a kernel stop other than a semantic
 /// one is carried; any other stop refuses at the member.
 fn wire_expansion_stop(stop: ExpansionFailure, pointer: impl Into<String>) -> ReplayRefusal {
-    match stop.kernel.as_deref() {
-        None | Some(Stop::Semantic(_)) => native(pointer),
-        Some(_) => native_construction(stop),
+    match stop {
+        ExpansionFailure::Stopped(record) => ReplayRefusal::Stopped(record),
+        stop @ ExpansionFailure::Allocation { .. } => native_construction(stop),
+        ExpansionFailure::Fault(_) => native(pointer),
     }
 }
 

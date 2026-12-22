@@ -36,14 +36,25 @@ pub enum ContractStateError {
     /// A declaration, object or value has no canonical form, or the context
     /// is declared by no selected model.
     Unspelled,
+    /// Native allocation for argument restoration failed.
+    Allocation {
+        /// The requested allocation size.
+        requested_bytes: usize,
+    },
     /// The kernel stopped spelling the record under the route's bounds,
     /// carried as it arose: neither a refusal nor a fault.
-    Stopped(Stop),
+    Stopped(fsl_foundation::stop_record::StopRecord),
 }
 
 impl From<Stop> for ContractStateError {
     fn from(stop: Stop) -> Self {
-        Self::Stopped(stop)
+        match crate::simulation::ExpansionFailure::from_stop(stop) {
+            crate::simulation::ExpansionFailure::Stopped(record) => Self::Stopped(record),
+            crate::simulation::ExpansionFailure::Allocation { requested_bytes } => {
+                Self::Allocation { requested_bytes }
+            }
+            crate::simulation::ExpansionFailure::Fault(_) => Self::Unspelled,
+        }
     }
 }
 
@@ -509,8 +520,8 @@ fn canonical_text(value: &Json) -> Result<Vec<u8>, ContractStateError> {
 }
 
 /// A kernel stop met while reading a record, kept as the restore's stop.
-fn stopped(stop: filament_exact::Stop) -> ModelRestoreError {
-    super::ModelKeyError::from(stop).into()
+fn stopped(record: fsl_foundation::stop_record::StopRecord) -> ModelRestoreError {
+    ModelRestoreError::Key(super::ModelKeyError::Stopped(record))
 }
 
 /// An admission failure met while restoring a record: a stop stays the stop;
@@ -726,7 +737,7 @@ impl<'a> ModelSystem<'a> {
         name: &str,
         arguments: &[(&str, &Json)],
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<Vec<filament_exact::Value>>, Stop> {
+    ) -> Result<Option<Vec<filament_exact::Value>>, ContractStateError> {
         let Some(identities) = self.operation_parameter_identities(declaring, name) else {
             return Ok(None);
         };
@@ -742,11 +753,11 @@ impl<'a> ModelSystem<'a> {
             return Ok(None);
         }
         let mut values = Vec::new();
-        values.try_reserve(arguments.len()).map_err(|_| {
-            Stop::Physical(filament_exact::PhysicalStop::Allocation {
+        values
+            .try_reserve(arguments.len())
+            .map_err(|_| ContractStateError::Allocation {
                 requested_bytes: arguments.len().saturating_mul(size_of::<Value>()),
-            })
-        })?;
+            })?;
         for ((identity, (_, value_type)), (parameter, value)) in
             identities.iter().zip(parameters).zip(arguments)
         {
@@ -756,7 +767,7 @@ impl<'a> ModelSystem<'a> {
             match self.contract_value_of(value, value_type, ctx) {
                 Ok(value) => values.push(value),
                 Err(ModelRestoreError::Key(super::ModelKeyError::Stopped(stop))) => {
-                    return Err(stop)
+                    return Err(ContractStateError::Stopped(stop))
                 }
                 Err(_) => return Ok(None),
             }

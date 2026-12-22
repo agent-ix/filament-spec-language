@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use crate::context::EvalContext;
 use filament_checked::model::protocol::{EdgeKind, Port, ProtocolNodeId};
 use filament_eval::CallFailure;
-use filament_exact::{NodeKey, StorageBox};
+use filament_exact::{NodeKey, Stop, StorageBox};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::protocol::{ChannelCapacity, ChannelDelivery, ChannelOverflow};
@@ -451,7 +451,7 @@ pub enum PackageProgramRefusal {
     #[error("package protocol construction stopped: {0:?}")]
     Stopped(StopRecord),
     /// A non-stop kernel failure while reading the package's admitted form.
-    #[error("package protocol construction fault: {0}")]
+    #[error("package protocol construction fault: {0:?}")]
     Fault(InternalFault),
 }
 
@@ -468,10 +468,27 @@ pub(super) fn selection_stop(
     match failure {
         fsl_package_read::BareSelectionFailure::Slot(
             fsl_package_read::SlotSelectionFailure::Stopped(stop),
-        ) => Some(stop.clone()),
-        fsl_package_read::BareSelectionFailure::NativeJoin(join) => join.stop().cloned(),
+        ) => record_from_kernel(stop.clone()),
+        fsl_package_read::BareSelectionFailure::NativeJoin(join) => {
+            join.stop().cloned().and_then(record_from_kernel)
+        }
         _ => None,
     }
+}
+
+pub(super) fn record_from_kernel(stop: Stop) -> Option<StopRecord> {
+    let setting = match &stop {
+        Stop::ValueLimit { limit, .. } => fsl_foundation::stop_record::limit_setting(*limit),
+        Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit { class, .. }) => match class {
+            filament_exact::StorageClass::Workspace => "storage.workspace_bytes",
+            filament_exact::StorageClass::Builder => "storage.builder_bytes",
+            filament_exact::StorageClass::Pending => "storage.pending_bytes",
+            filament_exact::StorageClass::Retained => "storage.retained_bytes",
+            filament_exact::StorageClass::Cache => "storage.cache_bytes",
+        },
+        _ => "storage.session_bytes",
+    };
+    StopRecord::from_kernel(stop, setting).ok()
 }
 
 impl PackageProgramRefusal {

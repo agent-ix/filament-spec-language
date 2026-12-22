@@ -82,7 +82,7 @@ impl ModelCheckSettlementError {
     #[implements("FR-286-AC-43")]
     pub fn native_allocation_requested(&self) -> Option<usize> {
         match self {
-            Self::NativeConstruction(stop) => stop.allocation_requested,
+            Self::NativeConstruction(stop) => stop.allocation_requested(),
             Self::ReplayMaterialization(refusal) => refusal.native_allocation_requested(),
             _ => self.retention_stop().and_then(fsl_replay_base::shared_wire::diagnostic::stop_allocation_bytes),
         }

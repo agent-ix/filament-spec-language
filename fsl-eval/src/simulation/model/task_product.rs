@@ -1381,6 +1381,11 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                 stop,
             )))
         };
+        let kernel_stop = |stop: Stop| {
+            TaskProductReplayRefusal::TimedSource(TimedStop::Expansion(
+                ExpansionFailure::from_stop(stop),
+            ))
+        };
         let moved = |refusal: TaskProductMoveRefusal| match refusal {
             TaskProductMoveRefusal::TimedSource(stop) => {
                 TaskProductReplayRefusal::TimedSource(stop)
@@ -1413,7 +1418,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                 return Err(member_refusal(
                     step_index,
                     "/delay",
-                    rational_display(&recorded.delay, &Numbers::of(ctx)).map_err(stopped)?,
+                    rational_display(&recorded.delay, &Numbers::of(ctx)).map_err(kernel_stop)?,
                     "a delay the rebuilt product admits",
                 ));
             };
@@ -1456,7 +1461,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                             let group_delay = &trace.steps[at].delay;
                             if !group_delay.is_zero() {
                                 let shown = rational_display(group_delay, &Numbers::of(ctx))
-                                    .map_err(stopped)?;
+                                    .map_err(kernel_stop)?;
                                 return Err(member_refusal(at, "/delay", shown, "0"));
                             }
                             self.check_static(at, supplied)?;
@@ -1480,7 +1485,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                             step_index,
                             "/delay",
                             rational_display(&recorded.delay, &Numbers::of(ctx))
-                                .map_err(stopped)?,
+                                .map_err(kernel_stop)?,
                             "a positive terminal-stutter delay",
                         ));
                     }
@@ -1531,7 +1536,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                 }
                 TaskProductTransition::Task(identity) => {
                     self.check_static(step_index, identity)?;
-                    let derived = self.scheduler_steps(&state, ctx).map_err(stopped)?;
+                    let derived = self.scheduler_steps(&state, ctx).map_err(kernel_stop)?;
                     let mut same_action = derived
                         .iter()
                         .filter(|step| step.identity.action == identity.action)
@@ -1584,9 +1589,9 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                 ));
             }
             let numbers = Numbers::of(ctx);
-            let elapsed = numbers.sub(&state.now, &start.now).map_err(stopped)?;
+            let elapsed = numbers.sub(&state.now, &start.now).map_err(kernel_stop)?;
             if elapsed.is_zero() || elapsed.numerator().is_negative() {
-                let elapsed = rational_display(&elapsed, &numbers).map_err(stopped)?;
+                let elapsed = rational_display(&elapsed, &numbers).map_err(kernel_stop)?;
                 return Err(TaskProductReplayRefusal::Member {
                     step: None,
                     member: "/loop".to_owned(),
@@ -1866,7 +1871,7 @@ impl<'a> TaskProductPlan<'a> {
                     Arrival::Sporadic { min_interarrival } => min_interarrival,
                 };
                 let max_jobs = candidate_max_jobs(interarrival, task.deadline(), &numbers)
-                    .map_err(|stop| TaskProductPlanRefusal::Stopped(ModelKeyError::Stopped(stop)))?
+                    .map_err(|stop| TaskProductPlanRefusal::Stopped(ModelKeyError::from(stop)))?
                     .ok_or(TaskProductPlanRefusal::TaskQueueBoundOverflow)?;
                 let releases = releases
                     .iter()

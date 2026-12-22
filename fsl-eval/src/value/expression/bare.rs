@@ -1951,6 +1951,9 @@ pub(crate) fn evaluate_bound_frame(
         super::s6a::protocol_clause::frame_outcome(invocation, effect, ctx.bounds(), ctx.builder())
             .map_err(CallFailure::Fault)?;
     let outcome = match outcome {
+        filament_eval::EvalOutcome::Stopped(record) => {
+            return Err(CallFailure::Stopped(Box::new(record)));
+        }
         filament_eval::EvalOutcome::Kernel(filament_exact::Outcome::Stopped(stop)) => {
             return Err(package_stop(stop));
         }
@@ -2279,11 +2282,13 @@ fn evaluate_projected_state_predicate(
         }
     }
     bindings.append(&mut further);
-    machine.run(
-        ReaderNode::root(predicate.projection()),
-        predicate.projection().frame_slots(),
-        bindings,
-    )
+    machine
+        .run(
+            ReaderNode::root(predicate.projection()),
+            predicate.projection().frame_slots(),
+            bindings,
+        )
+        .map_err(CallFailure::Fault)
 }
 
 /// How a state-graph predicate's `over` parameter is bound.
@@ -3310,11 +3315,13 @@ pub(crate) fn evaluate_terminal_predicate(
     } else {
         Vec::new()
     };
-    Machine::from_bare_package(&world, objects, ctx).run(
-        ReaderNode::root(predicate.projection()),
-        predicate.projection().frame_slots(),
-        bindings,
-    )
+    Machine::from_bare_package(&world, objects, ctx)
+        .run(
+            ReaderNode::root(predicate.projection()),
+            predicate.projection().frame_slots(),
+            bindings,
+        )
+        .map_err(CallFailure::Fault)
 }
 
 /// The caller's stop a selection failure carries when its read stopped, so
@@ -3376,7 +3383,7 @@ pub(crate) fn evaluate_model_relation_tuple(
             );
     let declaration = match declaration {
         Some(Ok(node)) => node.node_id.clone(),
-        Some(Err(stop)) => return super::RelationBindHalt::Stopped(stop).settle(),
+        Some(Err(stop)) => return super::RelationBindHalt::from(stop).settle(),
         None => return Err(fault()),
     };
     let claim = fsl_package_read::analysis_view::ClaimOccurrence {
@@ -3389,7 +3396,7 @@ pub(crate) fn evaluate_model_relation_tuple(
     let form = match package.model_relation_form(&claim, ctx.bounds(), ctx.builder()) {
         Ok(form) => form,
         Err(fsl_package_read::model_relation_form::ModelRelationFormRefusal::Stopped(stop)) => {
-            return super::RelationBindHalt::Stopped(stop).settle();
+            return super::RelationBindHalt::from(stop).settle();
         }
         Err(_) => return Err(fault()),
     };
@@ -3397,7 +3404,7 @@ pub(crate) fn evaluate_model_relation_tuple(
         Ok(body) => body,
         Err(failure) => {
             return match selection_kernel_stop(&failure) {
-                Some(stop) => super::RelationBindHalt::Stopped(stop).settle(),
+                Some(stop) => super::RelationBindHalt::from(stop).settle(),
                 None => Err(fault()),
             };
         }
@@ -3424,7 +3431,7 @@ pub(crate) fn evaluate_model_relation_tuple(
         Ok(world) => world,
         Err(failure) => {
             return match selection_kernel_stop(&failure) {
-                Some(stop) => super::RelationBindHalt::Stopped(stop).settle(),
+                Some(stop) => super::RelationBindHalt::from(stop).settle(),
                 None => Err(fault()),
             };
         }

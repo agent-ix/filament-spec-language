@@ -801,7 +801,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         transition: &ModelTransition,
         ctx: &EvalContext<'_>,
     ) -> Result<Arc<super::ModelFootprint>, ProtocolRefusal> {
-        ctx.bounds().poll()?;
+        ctx.bounds()
+            .poll()
+            .map_err(ProtocolRefusal::from_kernel_stop)?;
         let footprints = || {
             self.model_footprints
                 .lock()

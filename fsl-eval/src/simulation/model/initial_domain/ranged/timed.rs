@@ -56,7 +56,7 @@ pub(super) fn presence(
                 }
                 return match filament_exact::form(collection, bits, ctx.bounds(), ctx.builder()) {
                     Outcome::Completed(value) => Ok(value),
-                    Outcome::Stopped(stop) => Err(policy.fail(ModelKeyError::Stopped(stop))),
+                    Outcome::Stopped(stop) => Err(policy.fail(ModelKeyError::from(stop))),
                 };
             }
             Err(stop(BROKEN))
@@ -137,7 +137,7 @@ pub(in crate::simulation::model) fn write_clock_field(
         policy.admit(retained::map::<(DeclarationKey, String, DeclarationKey), ()>(entries))?;
     }
     let value = StorageBox::admitted(value, policy.bounds(), policy.storage())
-        .map_err(|stop| policy.fail(ModelKeyError::Stopped(stop)))?;
+        .map_err(|stop| policy.fail(ModelKeyError::from(stop)))?;
     state
         .write_field(population, key, field, Some(value))
         .ok_or_else(|| stop(BROKEN))

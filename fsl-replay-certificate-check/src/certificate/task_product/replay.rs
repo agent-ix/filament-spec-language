@@ -126,7 +126,7 @@ impl TaskProductTraceReplayRefusal {
                         Code::StageLimitExceeded
                     }
                     fsl_eval::simulation::model::TimedStop::Expansion(stop) => {
-                        Code::from_code(stop.cause.code()).unwrap_or(Code::RuntimeInvariant)
+                        Code::from_code(stop.catalog_code().code()).unwrap_or(Code::RuntimeInvariant)
                     }
                     fsl_eval::simulation::model::TimedStop::UnplacedElement { .. } => {
                         Code::RuntimeInvariant

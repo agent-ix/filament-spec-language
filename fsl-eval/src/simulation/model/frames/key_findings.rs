@@ -25,7 +25,7 @@ fn identity(
 /// unchanged, any other refusal is a broken invariant.
 fn key_stop(error: ModelKeyError) -> ExpansionFailure {
     match error {
-        ModelKeyError::Stopped(stopped) => ExpansionFailure::from_stop(stopped),
+        ModelKeyError::Stopped(stopped) => ExpansionFailure::Stopped(stopped),
         _ => super::stop(super::BROKEN),
     }
 }

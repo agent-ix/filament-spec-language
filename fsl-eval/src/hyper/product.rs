@@ -696,14 +696,14 @@ pub enum HyperProductHalt {
 impl From<Stop> for HyperProductHalt {
     /// A cancellation keeps its cause; any other stop is carried canonically.
     fn from(stop: Stop) -> Self {
-        match crate::simulation::expansion::ExpansionFailure::from_stop(stop) {
-            crate::simulation::expansion::ExpansionFailure::Stopped(record) => Self::from(record),
-            crate::simulation::expansion::ExpansionFailure::Allocation { requested_bytes } => {
+        match ExpansionFailure::from_stop(stop) {
+            ExpansionFailure::Stopped(record) => Self::from(record),
+            ExpansionFailure::Allocation { requested_bytes } => {
                 Self::Encoding(EncodingRefusal::Allocation {
                     requested: requested_bytes,
                 })
             }
-            crate::simulation::expansion::ExpansionFailure::Fault(_) => {
+            ExpansionFailure::Fault(_) => {
                 Self::Fault(InternalFault::new("hyper-product", "kernel-stop-is-a-stop"))
             }
         }

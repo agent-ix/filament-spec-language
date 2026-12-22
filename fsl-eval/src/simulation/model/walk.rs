@@ -77,7 +77,13 @@ pub(super) fn exhausted(limit: ExpansionLimit, bound: u64, needed: u64) -> Expan
         ),
         ExpansionLimit::Storage(class) => (
             StopCause::StorageLimit,
-            storage_limit_name(class),
+            match class {
+                filament_exact::StorageClass::Workspace => "storage.workspace_bytes",
+                filament_exact::StorageClass::Builder => "storage.builder_bytes",
+                filament_exact::StorageClass::Pending => "storage.pending_bytes",
+                filament_exact::StorageClass::Retained => "storage.retained_bytes",
+                filament_exact::StorageClass::Cache => "storage.cache_bytes",
+            },
             StopUnit::Bytes,
         ),
         ExpansionLimit::MaxCandidates => (

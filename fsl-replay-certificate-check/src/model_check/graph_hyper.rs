@@ -1384,18 +1384,21 @@ fn graph_halt_result(
                 fsl_eval::temporal::TemporalRefusal::NativeConstruction(outcome),
             ))
         }
-        HyperProductHalt::Expansion { stop, .. } if stop.allocation_requested.is_some() => {
+        HyperProductHalt::Expansion {
+            stop: stop @ fsl_eval::simulation::ExpansionFailure::Allocation { .. },
+            ..
+        } => {
             return Err(crate::model_check::replay::native_construction(stop))
         }
         HyperProductHalt::Automaton(value) => Some((ModelCheckLimit::MaxAutomatonStates, value)),
-        HyperProductHalt::Expansion { stop, .. } => match (stop.kernel, stop.limit) {
-            (Some(kernel), _) if !matches!(*kernel, filament_exact::Stop::Semantic(_)) => {
-                return Err(stop_refusal(ctx, *kernel))
-            }
-            (_, Some(ExpansionLimit::MaxCandidates)) => {
+        HyperProductHalt::Expansion { stop, .. } => match stop {
+            fsl_eval::simulation::ExpansionFailure::Stopped(record)
+                if record.setting == Some("expansion.max_candidates") => {
                 Some((ModelCheckLimit::MaxCandidates, max_candidates))
             }
-            _ => None,
+            fsl_eval::simulation::ExpansionFailure::Stopped(_) => None,
+            fsl_eval::simulation::ExpansionFailure::Allocation { .. } => unreachable!("handled above"),
+            fsl_eval::simulation::ExpansionFailure::Fault(_) => None,
         },
         HyperProductHalt::Stopped(stop) => return Err(stop_refusal(ctx, stop)),
         HyperProductHalt::Cancelled(cause) => {

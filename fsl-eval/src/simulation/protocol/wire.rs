@@ -133,7 +133,10 @@ pub fn over_reference(
                 fsl_semantics::family::ClassifyFailure::Stopped(stop),
             ),
         ) => {
-            return Err(stop);
+            return match super::package_program::record_from_kernel(stop) {
+                Some(record) => Err(record),
+                None => Ok(None),
+            };
         }
         Err(_) => return Ok(None),
     };

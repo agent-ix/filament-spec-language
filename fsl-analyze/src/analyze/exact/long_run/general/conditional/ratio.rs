@@ -287,16 +287,8 @@ pub(super) fn prepare<'item: 'exec, 'exec>(
             )?);
         }
     }
-    sort(
-        &mut outer.certificate.predicate_states,
-        |key| key,
-        exec,
-    )?;
-    sort(
-        &mut outer.certificate.values,
-        |row| &row.state,
-        exec,
-    )?;
+    sort(&mut outer.certificate.predicate_states, |key| key, exec)?;
+    sort(&mut outer.certificate.values, |row| &row.state, exec)?;
     if parts.iter().all(|part| part.roots.is_empty()) {
         outer.conditional = Some(ProbabilityConditional::Vacuous);
         return Ok((parts, outer));

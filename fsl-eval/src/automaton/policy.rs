@@ -149,6 +149,12 @@ impl From<Stop> for PolicyStateError {
     }
 }
 
+impl From<StopRecord> for PolicyStateError {
+    fn from(record: StopRecord) -> Self {
+        Self::Stopped(record)
+    }
+}
+
 impl From<std::num::TryFromIntError> for PolicyStateError {
     fn from(_: std::num::TryFromIntError) -> Self {
         Self::NativeKey(crate::simulation::model::ModelKeyError::SizeOverflow)

@@ -160,30 +160,20 @@ pub fn settle_exact_prob_build_issue(
             region: None,
             backend_transition: None,
         },
-        ExactProbBuildIssue::Expansion(stop) => {
-            if let Some(kernel) = stop.kernel_stop() {
-                return kernel_stopped(exec, kernel.clone())
-                    .map_err(|_| ExactProbBuildIssue::Expansion(stop));
+        ExactProbBuildIssue::Expansion(stop) => match stop {
+            fsl_eval::simulation::ExpansionFailure::Stopped(record) => ExactProbBuildRecord {
+                value: TerminalValue::Incomplete(IncompleteCause::Stopped {
+                    stop: Box::new(record),
+                }),
+                diagnostic: None,
+                region: None,
+                backend_transition: None,
+            },
+            fsl_eval::simulation::ExpansionFailure::Allocation { .. } => {
+                return Err(ExactProbBuildIssue::Expansion(stop));
             }
-            match stop.limit {
-                // A value or storage limit with no kernel stop beside it names
-                // no configured budget.
-                Some(ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_)) => {
-                    ExactProbBuildRecord {
-                        value: TerminalValue::Incomplete(IncompleteCause::ResourceExhausted),
-                        diagnostic: None,
-                        region: None,
-                        backend_transition: None,
-                    }
-                }
-                Some(ExpansionLimit::MaxCandidates) => incomplete(
-                    ModelCheckLimit::MaxCandidates,
-                    subject.expansion.max_candidates,
-                ),
-                None if stop.is_internal_failure() => failed(BROKEN),
-                None => failed(stop.cause),
-            }
-        }
+            fsl_eval::simulation::ExpansionFailure::Fault(code) => failed(code),
+        },
         ExactProbBuildIssue::Predicate(outcome) => {
             predicate(outcome, failed, exec).map_err(ExactProbBuildIssue::Predicate)?
         }

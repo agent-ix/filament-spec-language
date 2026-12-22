@@ -148,7 +148,7 @@ impl ModelSystem<'_> {
                         )
                         .map_err(|failure| match failure {
                             fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
-                                key_stop(policy, stop)
+                                policy.fail(ModelKeyError::Stopped(stop))
                             }
                             _ => stop(BROKEN),
                         })?;

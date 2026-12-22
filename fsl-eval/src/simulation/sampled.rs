@@ -26,7 +26,7 @@ use crate::simulation::choice::{
     weighted_choice_counted, ChoicePoint, TotalAboveDrawRange, WeightsRefusal,
 };
 use crate::context::EvalContext;
-use crate::simulation::expansion::ExpansionFailure;
+use crate::simulation::ExpansionFailure;
 use crate::simulation::key::StateKey;
 use crate::simulation::model::probabilistic::{
     order_key, same_rewards, same_values, sorted_by_key,

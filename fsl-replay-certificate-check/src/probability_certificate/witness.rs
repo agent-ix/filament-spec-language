@@ -64,9 +64,11 @@ pub(super) fn claim_binding_with_meter(
 ) -> Result<Option<super::ClaimBinding>, ProbabilityWitnessError> {
     match super::claim_binding(system, claim, meter.bounds(), meter.storage()) {
         Ok(binding) => Ok(binding),
-        Err(ExactProbabilityGraphError::NativeConstruction(mut stop)) => match stop.kernel.take() {
-            Some(kernel) => Err(bounded::document_error(meter.stop_error(*kernel))),
-            None => Err(ProbabilityWitnessError::Graph(
+        Err(ExactProbabilityGraphError::NativeConstruction(stop)) => match stop {
+            fsl_eval::simulation::ExpansionFailure::Stopped(record) => Err(
+                bounded::document_error(ProbabilityDocumentError::Stopped(Box::new(record))),
+            ),
+            stop => Err(ProbabilityWitnessError::Graph(
                 ExactProbabilityGraphError::NativeConstruction(stop),
             )),
         },
@@ -653,9 +655,12 @@ fn untimed(
         let placed = TimedSystem::for_subject(system, claim.subject(), &meter.ctx());
         match placed {
             Err(TimedSubjectRefusal::NoTimedModel { .. }) => Ok(true),
-            Err(TimedSubjectRefusal::Construction(stop)) => match stop.kernel {
-                Some(kernel) => Err(meter.stop_error(*kernel).into()),
-                None => Ok(false),
+            Err(TimedSubjectRefusal::Construction(stop)) => match stop {
+                fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                    Err(ProbabilityDocumentError::Stopped(Box::new(record)).into())
+                }
+                fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+                | fsl_eval::simulation::ExpansionFailure::Fault(_) => Ok(false),
             },
             Err(TimedSubjectRefusal::Cancelled(cause)) => {
                 Err(ProbabilityDocumentError::Cancelled(cause).into())
@@ -1730,10 +1735,12 @@ fn cancelled_expansion(
     }
 }
 fn expansion(mut stop: fsl_eval::simulation::ExpansionFailure) -> ProbabilityWitnessError {
-    // A kernel stop keeps its stop; only an expansion refusal is a build issue.
-    match stop.kernel.take() {
-        Some(kernel) => ProbabilityDocumentError::Kernel(kernel).into(),
-        None => {
+    match stop {
+        fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+            ProbabilityDocumentError::Stopped(Box::new(record)).into()
+        }
+        stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+        | fsl_eval::simulation::ExpansionFailure::Fault(_)) => {
             ProbabilityWitnessError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(stop)))
         }
     }

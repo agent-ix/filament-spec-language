@@ -196,7 +196,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         match evaluate_contract_case(&self.0, case, ctx) {
             Ok(verdict) => Ok(verdict),
             Err(ContractCheckError::Expansion(stop))
-                if stop.allocation_requested.is_none() && stop.is_internal_failure() =>
+                if stop.allocation_requested().is_none() && stop.is_internal_failure() =>
             {
                 Err(fault("contract-evaluation-invariant"))
             }

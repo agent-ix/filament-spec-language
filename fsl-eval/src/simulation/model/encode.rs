@@ -518,7 +518,7 @@ impl KeyNames {
         key: &str,
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
-    ) -> Result<Option<KeyName>, filament_exact::Stop> {
+    ) -> Result<Option<KeyName>, fsl_foundation::stop_record::StopRecord> {
         if let Some(found) = self
             .references
             .read()

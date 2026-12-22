@@ -2431,12 +2431,9 @@ fn claim_occurrence(
     {
         return Ok(clause.occurrence().cloned());
     }
-    if let Some(clause) = induction::value_clause_occurrence(
-        package,
-        node,
-        exec.bounds(),
-        exec.builder(),
-    )? {
+    if let Some(clause) =
+        induction::value_clause_occurrence(package, node, exec.bounds(), exec.builder())?
+    {
         return Ok(Some(clause));
     }
     Ok(graph
@@ -2457,17 +2454,12 @@ fn value_clause_extent(
     claim: &OccurrenceKey,
     exec: &EvalContext<'_>,
 ) -> Result<ExtentClassification, filament_exact::Stop> {
-    Ok(value_clause_claim_extent(
-        package,
-        name,
-        node,
-        claim,
-        exec.bounds(),
-        exec.builder(),
-    )?
-        .map_or(ExtentClassification::Bounded, |extent| {
-            ExtentClassification::of(&extent)
-        }))
+    Ok(
+        value_clause_claim_extent(package, name, node, claim, exec.bounds(), exec.builder())?
+            .map_or(ExtentClassification::Bounded, |extent| {
+                ExtentClassification::of(&extent)
+            }),
+    )
 }
 
 /// The extent classification of a hyper item, read from the checked
@@ -2574,7 +2566,14 @@ pub(crate) fn boolean_value_clause_extent(
         let Some(function) = graph.checked().functions().callable(owner) else {
             return Ok(None);
         };
-        return value_clause_claim_extent(package, owner, function.identity(), claim, bounds, storage);
+        return value_clause_claim_extent(
+            package,
+            owner,
+            function.identity(),
+            claim,
+            bounds,
+            storage,
+        );
     }
     for (name, node) in declarations(package) {
         let body = graph
@@ -2858,8 +2857,8 @@ fn package_operation_contract_simulation_occurrences(
         .map(|occurrence| occurrence.ordinal)
         .collect();
     if generated.is_empty() {
-        let declared = occurrence_key(owner, "declaration", declaration_ordinal, exec)
-            .map_err(stop_of)?;
+        let declared =
+            occurrence_key(owner, "declaration", declaration_ordinal, exec).map_err(stop_of)?;
         return Ok(Some(vec![declared]));
     }
     let Some(filament_contract_model::CheckedTerm::Refinement { steps, .. }) =
@@ -2896,10 +2895,10 @@ mod composition_item;
 mod composition_native;
 mod held_identity;
 mod package_run;
-#[cfg(feature = "test-support")]
-pub use package_run::{simulation_extents, SimulationExtentsError};
 pub(crate) use package_run::PackageSimulationInput;
 pub(crate) use package_run::{settle_plan_step, PlanStep};
+#[cfg(feature = "test-support")]
+pub use package_run::{simulation_extents, SimulationExtentsError};
 mod quire_assignment;
 pub(crate) use quire_assignment::QuireAssignmentError;
 pub(crate) mod package_value;
@@ -3066,7 +3065,9 @@ fn resolve_one(
     binding: &SubjectBinding<'_>,
     exec: &EvalContext<'_>,
 ) -> ResolvedItem {
-    resolve_one_at_occurrence(package, subject, index, selection, registry, binding, None, exec)
+    resolve_one_at_occurrence(
+        package, subject, index, selection, registry, binding, None, exec,
+    )
 }
 
 /// The state-graph claim `name`, when its claim is a use of `node`.
@@ -4322,7 +4323,15 @@ fn derived_items(
     // FR-124-AC-12: the subject's items are over the models its universes
     // read, not over every model the unit selects.
     let selections = read_identities(package, binding);
-    derived_items_for_selections(package, subject, registry, authored, first, &selections, exec)
+    derived_items_for_selections(
+        package,
+        subject,
+        registry,
+        authored,
+        first,
+        &selections,
+        exec,
+    )
 }
 
 /// The model subjects named by hyper aliases, each of which contributes its
@@ -4384,15 +4393,8 @@ fn append_hyper_subject_items(
         }
         let selections = BTreeSet::from([identity]);
         let first = resolved.len();
-        let derived = derived_items_for_selections(
-            package,
-            subject,
-            registry,
-            &[],
-            first,
-            &selections,
-            exec,
-        );
+        let derived =
+            derived_items_for_selections(package, subject, registry, &[], first, &selections, exec);
         resolved.extend(derived);
     }
 }
@@ -4605,11 +4607,12 @@ fn protocol_derived_items(
     if occurrences.is_empty() {
         return Vec::new();
     }
-    let non_atomic =
-        match super::protocol_item::has_non_atomic_access(package, admission, limits, &binding, exec) {
-            Ok(candidate) => candidate,
-            Err((stop, bound)) => return vec![ResolvedItem::SelectionStopped(stop, bound)],
-        };
+    let non_atomic = match super::protocol_item::has_non_atomic_access(
+        package, admission, limits, &binding, exec,
+    ) {
+        Ok(candidate) => candidate,
+        Err((stop, bound)) => return vec![ResolvedItem::SelectionStopped(stop, bound)],
+    };
     let requirements = fsl_semantics::family::Requirements::new(
         Capability::TemporalSatisfaction,
         fsl_semantics::family::ClaimExtent::Bounded,
@@ -5709,9 +5712,7 @@ fn with_settlement<'a, R>(
     ) -> R,
 ) -> Result<R, AnalyzeDocumentError> {
     let cancel = owner.bounds().cancel().clone();
-    owner
-        .poll()
-        .map_err(AnalyzeDocumentError::Stopped)?;
+    owner.poll().map_err(AnalyzeDocumentError::Stopped)?;
     drop(
         owner
             .builder()
@@ -5762,7 +5763,8 @@ fn with_settlement<'a, R>(
     analysis.source_observation = source_observation.clone();
     let reference_budget = (
         std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
-            exec.bounds(), exec.builder(),
+            exec.bounds(),
+            exec.builder(),
         )),
         super::reference_output::identity_limits(&limits),
     );
@@ -6652,7 +6654,10 @@ struct ItemReads<'r> {
     admit: &'r dyn Fn(
         &mut ClaimItem,
         &mut EvalContext<'_>,
-    ) -> Result<Result<(), super::reduction_item::ReductionIssue>, AnalyzeDocumentError>,
+    ) -> Result<
+        Result<(), super::reduction_item::ReductionIssue>,
+        AnalyzeDocumentError,
+    >,
     /// Extent facts from this item's original checked requirement owner,
     /// read under the route; a stop of the read is the run's stop.
     extent: &'r dyn Fn(&ClaimItem, &EvalContext<'_>) -> Result<Option<Value>, AnalyzeDocumentError>,
@@ -7393,13 +7398,12 @@ fn write_run(
                 return Err(error);
             };
             *record = unavailable_graph_record(index, &cause)?;
-            item =
-                unavailable_graph_item(
-                    record,
-                    item["claim_name"].clone(),
-                    exec,
-                    &mut output_admission,
-                )?;
+            item = unavailable_graph_item(
+                record,
+                item["claim_name"].clone(),
+                exec,
+                &mut output_admission,
+            )?;
             unavailable.insert(index);
         }
         if required
@@ -7789,11 +7793,12 @@ fn hold_item(
     }
     .map_err(|cause| held_identity::HeldIdentityError::NoGraph(cause.clone()))?;
     if let Some(unavailable) = graphs.unavailable_nodes.get(&dependency.map(str::to_owned)) {
-        held_identity::ensure_available(item, unavailable, exec.bounds(), exec.builder())
-            .map_err(|error| match error {
+        held_identity::ensure_available(item, unavailable, exec.bounds(), exec.builder()).map_err(
+            |error| match error {
                 held_identity::HeldIdentityError::Stopped(stop) => stopped(exec, stop),
                 error => AnalyzeDocumentError::Identity(error),
-            })?;
+            },
+        )?;
     }
     // FSpec FR-322 "Scope": a composition item over the request's own
     // package writes the ids of a component slot in the component's graph
@@ -8377,15 +8382,16 @@ fn item_document(
             let owner =
                 output_owner.ok_or(fsl_replay::CauseCodecError::OutputAdmissionUnavailable)?;
             let wire = wire.ok_or(fsl_replay::CauseCodecError::OutputAdmissionUnavailable)?;
-            let disposition =
-                match fsl_replay::temporal_disposition_json(evaluation, spelled.clone(), owner, wire)
-                {
-                    Ok(disposition) => Some(disposition),
-                    Err(fsl_replay::NativeRunResultError::Witness(error)) => {
-                        return Err(error.into())
-                    }
-                    Err(_) => None,
-                };
+            let disposition = match fsl_replay::temporal_disposition_json(
+                evaluation,
+                spelled.clone(),
+                owner,
+                wire,
+            ) {
+                Ok(disposition) => Some(disposition),
+                Err(fsl_replay::NativeRunResultError::Witness(error)) => return Err(error.into()),
+                Err(_) => None,
+            };
             if let Some(disposition) = disposition {
                 if let (Some(axes), Some(basis)) = (item.get_mut("axes"), disposition.get("basis"))
                 {
@@ -8487,7 +8493,10 @@ pub fn test_support_prove_item(
     let root = super::RouteRoot::new(fsl_replay_base::test_support::scalar_limits(), &cancel);
     let exec = root.exec();
     let accounting = fsl_replay::outcome::accounting::ItemAccounting::from_terminal_using(
-        record, output_owner, exec.bounds(), exec.builder(),
+        record,
+        output_owner,
+        exec.bounds(),
+        exec.builder(),
     )
     .map_err(|error| accounting_document_error(&exec, error))?;
     let entry = item_document(
@@ -8573,11 +8582,13 @@ mod funded_projection_error_tests {
             },
         );
         let unavailable = super::super::GraphUnavailable::EmitRefused(Box::new(
-            fsl_package_base::EmitRefusal::OutputLimit(fsl_foundation::diagnostic::LimitExceeded::new(
-                fsl_foundation::Setting::EmitOutputBytes,
-                0,
-                1,
-            )),
+            fsl_package_base::EmitRefusal::OutputLimit(
+                fsl_foundation::diagnostic::LimitExceeded::new(
+                    fsl_foundation::Setting::EmitOutputBytes,
+                    0,
+                    1,
+                ),
+            ),
         ));
         let mut record = unavailable_graph_record(RequestIndex::new(3), &unavailable)
             .expect("bounded emission establishes an unavailable-graph disposition");
@@ -8657,10 +8668,7 @@ mod front_end_stop_adapter_tests {
     fn cancelled_front_end_failure_keeps_its_interruption_cause() {
         let root = crate::test_context::TestRoot::new();
         let exec = root.exec();
-        let error = analysis_failure(
-            &exec,
-            StageFailure::Cancelled(CancelCause::Deadline),
-        );
+        let error = analysis_failure(&exec, StageFailure::Cancelled(CancelCause::Deadline));
 
         assert!(matches!(
             error,
@@ -8676,11 +8684,12 @@ mod front_end_stop_adapter_tests {
         let stop = Stop::Physical(PhysicalStop::Allocation {
             requested_bytes: 19,
         });
-        let error = analysis_failure(&exec, StageFailure::Stopped(Stop::Physical(
-            PhysicalStop::Allocation {
+        let error = analysis_failure(
+            &exec,
+            StageFailure::Stopped(Stop::Physical(PhysicalStop::Allocation {
                 requested_bytes: 19,
-            },
-        )));
+            })),
+        );
 
         assert!(matches!(error, AnalyzeDocumentError::Kernel(actual) if actual == stop));
     }

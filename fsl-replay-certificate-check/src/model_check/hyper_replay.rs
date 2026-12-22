@@ -1287,17 +1287,18 @@ fn witness_halt_result(
         Some(HyperProductHalt::Cancelled(cause)) => {
             Err(stop_refusal(ctx, filament_exact::Stop::Cancelled { cause }))
         }
-        Some(HyperProductHalt::Expansion { stop, .. })
-            if stop
-                .kernel
-                .as_deref()
-                .is_some_and(|kernel| !matches!(kernel, filament_exact::Stop::Semantic(_))) =>
-        {
-            match stop.kernel {
-                Some(kernel) => Err(stop_refusal(ctx, *kernel)),
-                None => Err(fault("a-kernel-halt-keeps-its-stop")),
-            }
-        }
+        Some(HyperProductHalt::Expansion {
+            stop: fsl_eval::simulation::ExpansionFailure::Stopped(record),
+            ..
+        }) => Err(ReplayRefusal::Stopped(record)),
+        Some(HyperProductHalt::Expansion {
+            stop: stop @ fsl_eval::simulation::ExpansionFailure::Allocation { .. },
+            ..
+        }) => Err(ReplayRefusal::NativeExpansion(stop)),
+        Some(HyperProductHalt::Expansion {
+            stop: fsl_eval::simulation::ExpansionFailure::Fault(_),
+            ..
+        }) => Err(fault("model-expansion")),
         Some(HyperProductHalt::Atom(AtomStop::FamilyIncomplete(cause)))
         | Some(HyperProductHalt::ConstraintFamilyIncomplete(cause)) => {
             Ok(ModelTraceObservation::FamilyIncomplete(*cause))

@@ -110,13 +110,12 @@ fn stop_bearing(refusal: ReplayRefusal) -> Result<ReplayRefusal, ReplayRefusal> 
         | R::RuntimeValuePathComparison(
             fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure::Stopped(_),
         )) => Err(original),
-        R::NativeExpansion(stop) => {
-            if stop.kernel.is_some() || stop.limit.is_some() {
+        R::NativeExpansion(stop) => match stop {
+            fsl_eval::simulation::ExpansionFailure::Stopped(_) => {
                 Err(R::NativeExpansion(stop))
-            } else {
-                Ok(R::NativeExpansion(stop))
             }
-        }
+            _ => Ok(R::NativeExpansion(stop)),
+        },
         R::NativeProtocolKey(original) => {
             use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal as P;
             match *original {
@@ -130,7 +129,7 @@ fn stop_bearing(refusal: ReplayRefusal) -> Result<ReplayRefusal, ReplayRefusal> 
                 )) => Err(R::ValueMaterialization(stop)),
                 P::Expansion(expansion) => {
                     use fsl_eval::simulation::model::ModelKeyExpansionError as E;
-                    if matches!(&expansion, E::Expansion(stop) if stop.kernel.is_some() || stop.limit.is_some())
+                    if matches!(&expansion, E::Expansion(fsl_eval::simulation::ExpansionFailure::Stopped(_)))
                     {
                         Err(R::NativeProtocolKey(Box::new(P::Expansion(expansion))))
                     } else {

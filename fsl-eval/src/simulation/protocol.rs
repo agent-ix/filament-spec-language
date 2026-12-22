@@ -271,8 +271,16 @@ pub enum ProtocolRefusal {
         refusal: fsl_semantics::model::footprint::FootprintRefusal,
     },
     /// The typed stop from a protocol construction boundary.
-    #[error("{}/{}: package protocol construction stopped", .0.cause.code(), .0.cause.cause())]
+    #[error("package protocol construction stopped ({})", .0.cause.as_str())]
     Stopped(StopRecord),
+    /// A native allocation failed while constructing the protocol.
+    #[error(
+        "allocation failed while constructing the protocol (requested {requested_bytes} bytes)"
+    )]
+    Allocation {
+        /// The measured request that failed.
+        requested_bytes: usize,
+    },
     /// An invariant of the checked protocol broke.
     #[error("the protocol system broke invariant {0:?}")]
     Fault(InternalFault),
@@ -281,6 +289,27 @@ pub enum ProtocolRefusal {
 impl ProtocolRefusal {
     pub(crate) fn fault(invariant: &'static str) -> Self {
         Self::Fault(InternalFault::new("protocol-simulation", invariant))
+    }
+
+    pub(crate) fn from_kernel_stop(stop: Stop) -> Self {
+        let setting = match &stop {
+            Stop::ValueLimit { limit, .. } => fsl_foundation::stop_record::limit_setting(*limit),
+            Stop::Physical(PhysicalStop::WorkspaceLimit { class, .. }) => match class {
+                StorageClass::Workspace => "storage.workspace_bytes",
+                StorageClass::Builder => "storage.builder_bytes",
+                StorageClass::Pending => "storage.pending_bytes",
+                StorageClass::Retained => "storage.retained_bytes",
+                StorageClass::Cache => "storage.cache_bytes",
+            },
+            _ => "storage.session_bytes",
+        };
+        match StopRecord::from_kernel(stop, setting) {
+            Ok(record) => Self::Stopped(record),
+            Err(fsl_foundation::stop_record::NotAStop(Stop::Physical(
+                PhysicalStop::Allocation { requested_bytes },
+            ))) => Self::Allocation { requested_bytes },
+            Err(_) => Self::fault("a-protocol-stop-is-a-canonical-stop"),
+        }
     }
 
     /// The refusal's catalog code.
@@ -311,6 +340,7 @@ impl ProtocolRefusal {
                 | StopCause::LiveFrames
                 | StopCause::InputLimit => Code::ResourceExhausted,
             },
+            Self::Allocation { .. } => Code::ResourceExhausted,
             Self::Fault(_) => Code::RuntimeInvariant,
         }
     }
@@ -335,6 +365,7 @@ impl ProtocolRefusal {
             Self::Unsupported(_) | Self::NodeFootprint { .. } => "not-yet-implemented",
             Self::WeakAccessShape(_) => "weak-access-shape",
             Self::Stopped(stop) => stop.cause.as_str(),
+            Self::Allocation { .. } => "allocation-failed",
             Self::Fault(_) => "established-invariant-broken",
         }
     }
@@ -352,12 +383,40 @@ impl From<StopRecord> for ProtocolRefusal {
     }
 }
 
+impl From<ProtocolRefusal> for ExpansionFailure {
+    /// A refusal reached while expanding an admitted protocol is either the
+    /// same canonical stop, a distinct allocation failure, or an invariant
+    /// fault. Ordinary construction refusals cannot occur after admission.
+    fn from(refusal: ProtocolRefusal) -> Self {
+        match refusal {
+            ProtocolRefusal::Stopped(record) => Self::Stopped(record),
+            ProtocolRefusal::Allocation { requested_bytes } => Self::Allocation { requested_bytes },
+            ProtocolRefusal::Fault(_) => broken(),
+            _ => broken(),
+        }
+    }
+}
+
+impl From<ExpansionFailure> for ProtocolRefusal {
+    /// Preserve each non-completion category when an expansion result is
+    /// surfaced by protocol construction.
+    fn from(failure: ExpansionFailure) -> Self {
+        match failure {
+            ExpansionFailure::Stopped(record) => Self::Stopped(record),
+            ExpansionFailure::Allocation { requested_bytes } => {
+                Self::Allocation { requested_bytes }
+            }
+            ExpansionFailure::Fault(_) => Self::fault("a-protocol-expansion-succeeds"),
+        }
+    }
+}
+
 impl From<ModelKeyExpansionError> for ProtocolRefusal {
     /// A model value construction's stop stays a stop; its encoding refusal
     /// is the refusal itself.
     fn from(error: ModelKeyExpansionError) -> Self {
         match error {
-            ModelKeyExpansionError::Expansion(stop) => Self::Stopped(stop),
+            ModelKeyExpansionError::Expansion(failure) => failure.into(),
             ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop)) => stop.into(),
             ModelKeyExpansionError::Key(ModelKeyError::Encoding(refusal)) => {
                 Self::Encoding(refusal)
@@ -3226,7 +3285,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 .start(0, None, model, over, ctx)
                 .map_err(|error| match error {
                     settle::SettleError::Refused(refusal) => refusal,
-                    settle::SettleError::Stopped(stop) => ProtocolRefusal::Stopped(stop),
+                    settle::SettleError::Stopped(failure) => ProtocolRefusal::from(failure),
                 })?;
             match started {
                 roles::Started::Instance(instance) => {
@@ -4533,6 +4592,16 @@ fn broken() -> ExpansionFailure {
     ExpansionFailure::fault(BROKEN)
 }
 
+/// A package program refusal encountered after construction is an invariant
+/// fault unless it carries the canonical caller stop record.
+fn program_stop(refusal: PackageProgramRefusal) -> ExpansionFailure {
+    match refusal {
+        PackageProgramRefusal::Stopped(record) => ExpansionFailure::Stopped(record),
+        PackageProgramRefusal::Fault(_) => broken(),
+        _ => broken(),
+    }
+}
+
 /// The refusal of reading the footprint of the package node `node` of
 /// `package`: a stop the read carries stays a stop.
 pub(super) fn node_read_refusal(
@@ -4557,6 +4626,12 @@ pub(super) fn node_read_refusal(
         ProtocolNodeReadError::Footprint(FootprintDerivationError::Refused(refusal)) => {
             ProtocolRefusal::NodeFootprint { node, refusal }
         }
+        ProtocolNodeReadError::Footprint(FootprintDerivationError::Allocation {
+            requested_bytes,
+        }) => ProtocolRefusal::Allocation { requested_bytes },
+        ProtocolNodeReadError::Footprint(FootprintDerivationError::Fault(_)) => {
+            ProtocolRefusal::fault("a-protocol-node-footprint-derives")
+        }
     }
 }
 
@@ -4574,6 +4649,10 @@ pub(super) fn footprint_refusal(
             node: node.to_owned(),
             refusal,
         },
+        FootprintError::Allocation { requested_bytes } => {
+            ProtocolRefusal::Allocation { requested_bytes }
+        }
+        FootprintError::Fault(_) => ProtocolRefusal::fault(invariant),
         FootprintError::UnknownTransition | FootprintError::UnknownConstraint => {
             ProtocolRefusal::fault(invariant)
         }

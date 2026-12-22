@@ -739,14 +739,17 @@ fn kernel_verdict(
 /// A mapping's expansion stop: a kernel stop other than a semantic one is
 /// carried; any other leaves the mapping unread.
 fn mapping_stop(
-    ctx: &EvalContext<'_>,
+    _ctx: &EvalContext<'_>,
     stop: fsl_eval::simulation::ExpansionFailure,
 ) -> Result<(), ReplayRefusal> {
-    match stop.kernel {
-        Some(kernel) if !matches!(*kernel, filament_exact::Stop::Semantic(_)) => {
-            Err(super::replay::stop_refusal(ctx, *kernel))
+    match stop {
+        fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+            Err(ReplayRefusal::Stopped(record))
         }
-        _ => Ok(()),
+        stop @ fsl_eval::simulation::ExpansionFailure::Allocation { .. } => {
+            Err(ReplayRefusal::NativeExpansion(stop))
+        }
+        fsl_eval::simulation::ExpansionFailure::Fault(_) => Ok(()),
     }
 }
 

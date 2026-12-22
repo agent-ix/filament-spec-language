@@ -509,7 +509,9 @@ impl<'a> ModelSystem<'a> {
             };
             let types = self
                 .instantiable(&population.member_types, ctx)
-                .map_err(|stop| DeclaredStatesRefusal::Stopped(super::walk::stopped(stop)))?;
+                .map_err(|stop| {
+                    DeclaredStatesRefusal::Stopped(ExpansionFailure::from_stop(stop))
+                })?;
             for type_key in &types {
                 for field in self.fields_of(type_key).into_iter().flatten() {
                     if super::domain::Domain::of(

@@ -56,7 +56,7 @@ pub(super) fn stale_step<S, M: MemoryModel>(
                     Some(cause) => {
                         #[cfg(feature = "test-support")]
                         super::visit(super::Event::CandidateCancelled);
-                        ReplayFault::Cancelled(cause)
+                        ReplayFault::kernel(filament_exact::Stop::Cancelled { cause })
                     }
                     None => ReplayFault::expansion(stop, formula),
                 },
@@ -71,7 +71,10 @@ pub(super) fn stale_step<S, M: MemoryModel>(
             return Err(ReplayFault::kernel(stop.clone()));
         }
         #[cfg(feature = "test-support")]
-        if matches!(&failure, Err(ReplayFault::Kernel(_))) {
+        if matches!(
+            &failure,
+            Err(ReplayFault::Incomplete(_) | ReplayFault::Stopped(_))
+        ) {
             super::visit(super::Event::DiagnosticDenied);
         }
         let failure = failure?;

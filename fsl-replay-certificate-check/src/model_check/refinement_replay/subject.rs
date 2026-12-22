@@ -156,30 +156,16 @@ fn with_world_accounted<'c, R: ReplayCompletion>(
             )),
             None,
         )),
-        Err(ProtocolSystemsRefusal::Subject(SubjectRefusal::Stopped(stop)))
-            if stop.kernel.is_some() =>
-        {
-            match stop.kernel {
-                Some(kernel) => Err(crate::model_check::replay::stop_refusal(ctx, *kernel)),
-                None => Err(crate::model_check::replay::fault(
-                    "a-kernel-stop-keeps-its-stop",
-                )),
-            }
+        Err(ProtocolSystemsRefusal::Subject(SubjectRefusal::Stopped(
+            fsl_eval::simulation::ExpansionFailure::Stopped(record),
+        ))) if record.setting == Some("expansion.max_candidates") => {
+            Ok((stopped(record), None))
         }
-        Err(ProtocolSystemsRefusal::Subject(SubjectRefusal::Stopped(stop)))
-            if !stop.is_internal_failure() && stop.limit.is_some() =>
-        {
-            let reached = match &stop.limit {
-                Some(ExpansionLimit::MaxCandidates) => ModelCheckLimit::MaxCandidates
-                    .stop_record(concrete.limits.expansion.max_candidates, None),
-                Some(_) | None => {
-                    return Err(ReplayRefusal::RefinementSubject(Box::new(
-                        ProtocolSystemsRefusal::Subject(SubjectRefusal::Stopped(stop)),
-                    )))
-                }
-            };
-            Ok((stopped(reached), None))
-        }
+        Err(ProtocolSystemsRefusal::Subject(SubjectRefusal::Stopped(
+            fsl_eval::simulation::ExpansionFailure::Allocation { requested_bytes },
+        ))) => Err(ReplayRefusal::NativeExpansion(
+            fsl_eval::simulation::ExpansionFailure::allocation(requested_bytes),
+        )),
         Err(ProtocolSystemsRefusal::Subject(SubjectRefusal::Admission(failure))) => {
             Err(ReplayRefusal::Admission(*failure))
         }

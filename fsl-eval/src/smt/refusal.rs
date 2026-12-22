@@ -427,6 +427,25 @@ impl From<Stop> for SmtEncodingRefusal {
             Err(NotAStop(Stop::Physical(PhysicalStop::Capacity { .. }))) => Self::Allocation {
                 requested: usize::MAX,
             },
+            Err(NotAStop(Stop::Physical(PhysicalStop::WorkspaceLimit {
+                class,
+                bound,
+                requested,
+            }))) => Self::Stopped(StopRecord::limit(
+                StopCause::StorageLimit,
+                match class {
+                    StorageClass::Workspace => "storage.workspace_bytes",
+                    StorageClass::Builder => "storage.builder_bytes",
+                    StorageClass::Pending => "storage.pending_bytes",
+                    StorageClass::Retained => "storage.retained_bytes",
+                    StorageClass::Cache => "storage.cache_bytes",
+                },
+                bound,
+                StopNeeded {
+                    amount: requested,
+                    unit: StopUnit::Bytes,
+                },
+            )),
             Err(NotAStop(Stop::Semantic(_))) => Self::fault("encoding-kernel-stop-is-semantic"),
         }
     }

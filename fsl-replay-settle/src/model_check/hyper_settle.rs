@@ -360,7 +360,7 @@ impl HyperSettleRefusal {
     pub fn allocation_requested(&self) -> Option<usize> {
         match self {
             Self::Settlement(error) => error.native_allocation_requested(),
-            Self::NativeConstruction(stop) => stop.allocation_requested,
+            Self::NativeConstruction(stop) => stop.allocation_requested(),
             Self::Certificate(refusal) => refusal.allocation_requested(),
             Self::ItemIdentity(refusal) => match refusal.as_ref() {
                 SmtEncodingRefusal::Allocation { requested } => Some(*requested),

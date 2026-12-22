@@ -656,14 +656,12 @@ impl From<InternalFault> for RelationBindHalt {
 
 impl From<Stop> for RelationBindHalt {
     fn from(stop: Stop) -> Self {
-        match crate::simulation::expansion::ExpansionFailure::from_stop(stop) {
-            crate::simulation::expansion::ExpansionFailure::Stopped(record) => {
-                Self::Stopped(record)
-            }
-            crate::simulation::expansion::ExpansionFailure::Allocation { requested_bytes } => {
+        match crate::simulation::ExpansionFailure::from_stop(stop) {
+            crate::simulation::ExpansionFailure::Stopped(record) => Self::Stopped(record),
+            crate::simulation::ExpansionFailure::Allocation { requested_bytes } => {
                 Self::Allocation(requested_bytes)
             }
-            crate::simulation::expansion::ExpansionFailure::Fault(code) => {
+            crate::simulation::ExpansionFailure::Fault(code) => {
                 Self::Fault(filament_semantic_value::catalog::InternalFault::new(
                     "model-relation",
                     code.cause(),

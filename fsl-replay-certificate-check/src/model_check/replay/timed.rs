@@ -91,10 +91,13 @@ fn timed_subject_refusal(refusal: TimedSubjectRefusal, ctx: &EvalContext<'_>) ->
         TimedSubjectRefusal::NotSimulated(NotSimulated::Stopped(stop)) => {
             return stop_refusal(ctx, stop);
         }
-        TimedSubjectRefusal::Construction(stop) => match stop.into_kernel_stop() {
-            Ok(stop) => return stop_refusal(ctx, stop),
-            Err(stop) => TimedSubjectRefusal::Construction(stop),
-        },
+        TimedSubjectRefusal::Construction(
+            fsl_eval::simulation::ExpansionFailure::Stopped(record),
+        ) => return ReplayRefusal::Stopped(record),
+        TimedSubjectRefusal::Construction(
+            stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+            | fsl_eval::simulation::ExpansionFailure::Fault(_)),
+        ) => TimedSubjectRefusal::Construction(stop),
         refusal => refusal,
     };
     refused(ModelTraceRefusal::TimedSubject(refusal))
@@ -144,13 +147,21 @@ fn grow<T>(values: &mut Vec<T>, extra: usize, ctx: &EvalContext<'_>) -> Result<(
 /// The kernel stop a timed stop carries, other than a semantic one: the
 /// replay carries it; any other timed stop is a step the subject cannot
 /// decide.
-fn carried(stop: TimedStop) -> Option<Stop> {
-    let stop = match stop {
-        TimedStop::PredicateStopped(stop) => stop,
-        TimedStop::Expansion(stop) => *stop.kernel?,
-        _ => return None,
-    };
-    (!matches!(stop, Stop::Semantic(_))).then_some(stop)
+fn carried(stop: TimedStop, ctx: &EvalContext<'_>) -> Option<ReplayRefusal> {
+    match stop {
+        TimedStop::PredicateStopped(stop) if !matches!(stop, Stop::Semantic(_)) => {
+            Some(stop_refusal(ctx, stop))
+        }
+        TimedStop::Expansion(fsl_eval::simulation::ExpansionFailure::Stopped(record)) => {
+            Some(ReplayRefusal::Stopped(record))
+        }
+        TimedStop::Expansion(stop @ fsl_eval::simulation::ExpansionFailure::Allocation { .. }) => {
+            Some(ReplayRefusal::NativeExpansion(stop))
+        }
+        TimedStop::Expansion(stop @ fsl_eval::simulation::ExpansionFailure::Fault(_))
+            if !stop.is_internal_failure() => Some(ReplayRefusal::NativeExpansion(stop)),
+        _ => None,
+    }
 }
 
 /// `result`'s value, `None` where the subject cannot decide it, or the
@@ -161,8 +172,8 @@ fn decided<T>(
 ) -> Result<Option<T>, ReplayRefusal> {
     match result {
         Ok(value) => Ok(Some(value)),
-        Err(stop) => match carried(stop) {
-            Some(stop) => Err(stop_refusal(ctx, stop)),
+        Err(stop) => match carried(stop, ctx) {
+            Some(refusal) => Err(refusal),
             None => Ok(None),
         },
     }
@@ -378,8 +389,8 @@ fn behaviour_of(
         }
         match moved {
             Ok(()) => {}
-            Err(MoveRefusal::Stopped(stop)) => match carried(stop) {
-                Some(stop) => return Err(stop_refusal(ctx, stop)),
+            Err(MoveRefusal::Stopped(stop)) => match carried(stop, ctx) {
+                Some(refusal) => return Err(refusal),
                 None => return Ok(None),
             },
             Err(MoveRefusal::TraceStopped(record)) => return Err(ReplayRefusal::Stopped(record)),
@@ -1144,8 +1155,8 @@ fn first_timed_undefined(
                 return Err(fault("terminal-predicate"));
             }
             Err(stop) => {
-                return match carried(stop) {
-                    Some(stop) => Err(stop_refusal(ctx, stop)),
+                return match carried(stop, ctx) {
+                    Some(refusal) => Err(refusal),
                     None => Ok(super::FirstUndefined::Settled(no_value())),
                 };
             }

@@ -1005,10 +1005,7 @@ fn run_relation<'a>(
                     covers: BoundCovers::JointSteps,
                     stats: counts(stats),
                 },
-                ModelRelationOutcome::Stopped {
-                    stats,
-                    stop,
-                } => HyperOutcome::Stopped {
+                ModelRelationOutcome::Stopped { stats, stop } => HyperOutcome::Stopped {
                     stop,
                     stats: counts(stats),
                 },

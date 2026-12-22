@@ -132,9 +132,19 @@ pub enum DigitalGraphExecutionRefusal {
     /// Original replay refusal.
     Replay(Box<ReplayRefusal>),
     /// The kernel stopped the execution under the route's bounds.
-    Stopped(Stop),
+    Stopped(fsl_foundation::stop_record::StopRecord),
     /// The original adapter's established invariant was not met.
     Invariant,
+}
+
+impl From<Stop> for DigitalGraphExecutionRefusal {
+    fn from(stop: Stop) -> Self {
+        match fsl_eval::simulation::ExpansionFailure::from_stop(stop) {
+            fsl_eval::simulation::ExpansionFailure::Stopped(record) => Self::Stopped(*record),
+            stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+            | fsl_eval::simulation::ExpansionFailure::Fault(_)) => Self::Construction(stop),
+        }
+    }
 }
 
 /// Execute the original digital graph and its instance loop once. The subject
@@ -546,7 +556,7 @@ fn timed_state_key(
 ) -> Result<fsl_eval::simulation::StateKey, DigitalGraphExecutionRefusal> {
     timed.state_key(state, ctx).map_err(|error| match error {
         fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
-            DigitalGraphExecutionRefusal::Stopped(stop)
+            DigitalGraphExecutionRefusal::from(stop)
         }
         _ => DigitalGraphExecutionRefusal::Invariant,
     })
@@ -567,7 +577,7 @@ fn model_state_key(
         .map(|(_, key)| key)
         .map_err(|error| match error {
             fsl_eval::simulation::StateKeyError::Stopped(stop) => {
-                DigitalGraphExecutionRefusal::Stopped(stop)
+                DigitalGraphExecutionRefusal::from(stop)
             }
             fsl_eval::simulation::StateKeyError::Encoding(_) => {
                 DigitalGraphExecutionRefusal::Invariant
@@ -578,9 +588,14 @@ fn model_state_key(
 /// A predicate or constraint reading that did not complete: a kernel stop
 /// is carried, any other stop breaks the established invariant.
 fn expansion_refusal(stop: fsl_eval::simulation::ExpansionFailure) -> DigitalGraphExecutionRefusal {
-    match stop.into_kernel_stop() {
-        Ok(stop) => DigitalGraphExecutionRefusal::Stopped(stop),
-        Err(stop) => DigitalGraphExecutionRefusal::Construction(stop),
+    match stop {
+        fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+            DigitalGraphExecutionRefusal::Stopped(*record)
+        }
+        stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+        | fsl_eval::simulation::ExpansionFailure::Fault(_)) => {
+            DigitalGraphExecutionRefusal::Construction(stop)
+        }
     }
 }
 
@@ -671,7 +686,7 @@ fn digital_constraint_undefined(
         let state_key = model_state_key(system, timed.discrete(), ctx)?;
         let locus = system
             .state_clause_locus(constraint, ctx)
-            .map_err(DigitalGraphExecutionRefusal::Stopped)?;
+            .map_err(DigitalGraphExecutionRefusal::from)?;
         undefined.push((
             node,
             graph::GraphUndefined {

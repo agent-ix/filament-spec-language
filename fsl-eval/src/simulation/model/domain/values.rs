@@ -74,7 +74,7 @@ impl Values<'_> {
 
     /// Keep the kernel's stop as it arose.
     fn stop<T>(&mut self, stop: Stop) -> Option<T> {
-        self.fail(ModelKeyError::Stopped(stop))
+        self.fail(ModelKeyError::from(stop))
     }
 
     /// The value of a kernel result, or its stop recorded.

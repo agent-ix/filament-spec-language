@@ -15,7 +15,6 @@ use std::ops::ControlFlow;
 
 use filament_semantic_value::model_transition::ModelTransition;
 
-use super::walk::stopped;
 use super::{check_model_bounds, identity_limits, ModelSimState, ModelSystem};
 use crate::context::EvalContext;
 use crate::simulation::expansion::ExpansionFailure;
@@ -77,7 +76,7 @@ pub fn model_behaviours<B>(
             };
             while let Some(frame) = frames.last_mut() {
                 if let Err(stop) = ctx.bounds().poll() {
-                    return Ok(BehavioursEnd::Stopped(stopped(stop)));
+                    return Ok(BehavioursEnd::Stopped(ExpansionFailure::from_stop(stop)));
                 }
                 let Some(next) = frame.next() else {
                     frames.pop();
@@ -120,7 +119,9 @@ fn successors<B>(
     ctx: &mut EvalContext<'_>,
 ) -> Result<Result<Frame, BehavioursEnd<B>>, NotSimulated> {
     if let Err(stop) = ctx.begin_dispatch() {
-        return Ok(Err(BehavioursEnd::Stopped(stopped(stop))));
+        return Ok(Err(BehavioursEnd::Stopped(ExpansionFailure::from_stop(
+            stop,
+        ))));
     }
     Ok(match expand(system, state, identity_limits(), ctx)? {
         Expanded::Successors { successors, .. } => Ok(successors.into_iter()),

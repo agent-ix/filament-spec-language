@@ -970,7 +970,7 @@ impl<'a> ModelSystem<'a> {
             {
                 let value = value
                     .checked_copy(ctx.bounds(), ctx.builder())
-                    .map_err(stopped)?;
+                    .map_err(ExpansionFailure::from_stop)?;
                 overrides
                     .entry(factor.population.clone())
                     .or_default()

@@ -875,7 +875,7 @@ fn judge_closed_body(
             } else {
                 match *outcome {
                     crate::simulation::model::ClauseOutcome::KernelStopped(stop) => {
-                        ClosedVerdict::Incomplete(stop)
+                        ClosedVerdict::Incomplete(Box::new(stop))
                     }
                     outcome => ClosedVerdict::NativeConstruction(Box::new(outcome)),
                 }

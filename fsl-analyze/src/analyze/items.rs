@@ -2207,12 +2207,18 @@ pub(super) fn zone_refusal(refusal: ZoneCheckRefusal) -> Result<Refusal, Analyze
         ZoneCheckRefusal::SourceKey { original, code } => {
             return Err(AnalyzeRefusal::ZoneSourceKey { original, code })
         }
-        ZoneCheckRefusal::NativeConstruction(stop) => match stop.allocation_requested {
+        ZoneCheckRefusal::NativeConstruction(stop) => match stop.allocation_requested() {
             Some(requested) => Refusal::Allocation {
                 requested,
                 location: None,
             },
-            None => Refusal::Failed(stop.cause),
+            None => Refusal::Failed(match stop {
+                fsl_eval::simulation::ExpansionFailure::Stopped(record) => record.catalog,
+                fsl_eval::simulation::ExpansionFailure::Fault(code) => *code,
+                fsl_eval::simulation::ExpansionFailure::Allocation { .. } => {
+                    fsl_foundation::diagnostic::ALLOCATION_FAILED
+                }
+            }),
         },
         ZoneCheckRefusal::RequiresBound(_) => Refusal::RequiresBound,
         ZoneCheckRefusal::Symmetry(_) => symmetry(),
@@ -2919,7 +2925,13 @@ fn unsettled_statistical_refusal(original: fsl_replay::settle::UnsettledRefusal)
     }
     match original {
         fsl_replay::settle::UnsettledRefusal::NativeConstruction(stop) => {
-            Refusal::Failed(stop.cause)
+            Refusal::Failed(match stop {
+                fsl_eval::simulation::ExpansionFailure::Stopped(record) => record.catalog,
+                fsl_eval::simulation::ExpansionFailure::Fault(code) => *code,
+                fsl_eval::simulation::ExpansionFailure::Allocation { .. } => {
+                    fsl_foundation::diagnostic::ALLOCATION_FAILED
+                }
+            })
         }
         _ => Refusal::Failed(BROKEN),
     }

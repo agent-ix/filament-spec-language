@@ -489,7 +489,7 @@ fn refuse_unenumerable_records<'a>(
     for value_type in records {
         if !model
             .enumerates(value_type, ctx)
-            .map_err(ProtocolRefusal::InitialStop)?
+            .map_err(ProtocolRefusal::from)?
         {
             return Err(unsupported(Unsupported::UnenumerableRecord));
         }

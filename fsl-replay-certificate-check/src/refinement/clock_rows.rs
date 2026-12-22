@@ -8,6 +8,7 @@
 use filament_exact::Stop;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{GuardedStep, ModelSystem, TimedStop, TimedSystem};
+use fsl_eval::simulation::ExpansionFailure;
 use fsl_eval::simulation::StateKeyError;
 use fsl_semantics::model::state::ModelState;
 
@@ -35,25 +36,28 @@ pub enum RowClockError {
     /// The timed subject could not expand a candidate.
     Expansion,
     /// The route stopped: carried as it is, never a fault.
-    Stopped(Stop),
+    Stopped(ExpansionFailure),
 }
 
 /// The kernel stop a timed stop carries, other than a semantic one, which
 /// is a reading the subject cannot decide.
-pub(super) fn timed_carried(stop: TimedStop) -> Option<Stop> {
-    let stop = match stop {
-        TimedStop::PredicateStopped(stop) => stop,
-        TimedStop::Expansion(stop) => *stop.kernel?,
-        _ => return None,
-    };
-    (!matches!(stop, Stop::Semantic(_))).then_some(stop)
+pub(super) fn timed_carried(stop: TimedStop) -> Option<ExpansionFailure> {
+    match stop {
+        TimedStop::PredicateStopped(stop) if !matches!(stop, Stop::Semantic(_)) => {
+            Some(ExpansionFailure::from_stop(stop))
+        }
+        TimedStop::Expansion(stop) if !stop.is_internal_failure() => Some(stop),
+        _ => None,
+    }
 }
 
 /// The kernel stop a state key failure carries, other than a semantic one,
 /// which is a state with no key.
-pub(super) fn key_carried(error: StateKeyError) -> Option<Stop> {
+pub(super) fn key_carried(error: StateKeyError) -> Option<ExpansionFailure> {
     match error {
-        StateKeyError::Stopped(stop) if !matches!(stop, Stop::Semantic(_)) => Some(stop),
+        StateKeyError::Stopped(stop) if !matches!(stop, Stop::Semantic(_)) => {
+            Some(ExpansionFailure::from_stop(stop))
+        }
         _ => None,
     }
 }

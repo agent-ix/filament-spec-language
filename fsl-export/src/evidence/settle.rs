@@ -225,7 +225,7 @@ fn replay_disagreement(
         Ok(Ok(())) => None,
         Ok(Err(reason)) => Some(reason),
         Err(stop) => {
-            if let Some(requested) = stop.allocation_requested {
+            if let Some(requested) = stop.allocation_requested() {
                 return Err(SettlementError::NativeConstruction {
                     requested,
                     location: None,
@@ -768,8 +768,10 @@ mod native_allocation_tests {
     #[test]
     #[trace("FR-262-AC-14", "FR-1051-AC-42")]
     fn native_export_replay_allocation_is_not_a_disagreement() {
-        let error = replay_disagreement(Err(fsl_eval::simulation::ExpansionFailure::allocation(9191)))
-            .expect_err("physical failure precedes inconclusive evidence");
+        let error = replay_disagreement(Err(fsl_eval::simulation::ExpansionFailure::allocation(
+            9191,
+        )))
+        .expect_err("physical failure precedes inconclusive evidence");
         assert!(matches!(
             error,
             SettlementError::NativeConstruction {

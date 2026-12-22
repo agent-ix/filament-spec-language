@@ -920,16 +920,23 @@ impl RecordingRefusal {
                 CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
             ),
             P::Key(error) | P::Expansion(X::Key(error)) => key(error),
-            P::Expansion(X::Expansion(stop)) => (
-                if stop.is_internal_failure() {
-                    RefusalKind::Fault
-                } else if stop.limit.is_some() {
-                    RefusalKind::Limit
-                } else {
-                    RefusalKind::Native
-                },
-                stop.cause,
-            ),
+            P::Expansion(X::Expansion(stop)) => match stop {
+                fsl_eval::simulation::ExpansionFailure::Stopped(record) => (
+                    if record.setting.is_some() {
+                        RefusalKind::Limit
+                    } else {
+                        RefusalKind::Native
+                    },
+                    record.catalog,
+                ),
+                fsl_eval::simulation::ExpansionFailure::Allocation { .. } => (
+                    RefusalKind::Native,
+                    fsl_foundation::diagnostic::ALLOCATION_FAILED,
+                ),
+                fsl_eval::simulation::ExpansionFailure::Fault(code) => {
+                    (RefusalKind::Fault, *code)
+                }
+            },
             P::NodeWire(fsl_foundation::node_wire::NodeWireError::Allocation) => (
                 RefusalKind::Native,
                 fsl_foundation::diagnostic::ALLOCATION_FAILED,
@@ -1524,10 +1531,8 @@ mod bounded_input_tests {
     fn prefix_assessment_refuses_a_correlation_outside_the_observation_array() {
         let bytes = br#"{"format":"fsl-recording/v1","protocol":"P","observations":[],"local_order":{},"correlations":[{"send":0,"receive":0}],"closure":{"state":"open","premises":[]}}"#;
         let bounds = fsl_replay_spine::route::test_bounds();
-        let ctx = fsl_replay_spine::route::route_ctx(
-            &bounds,
-            filament_eval::StorageLimits::default(),
-        );
+        let ctx =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         let mut funds = RouteFunds::new(&ctx);
         let refusal = assess_prefixes(bytes, &mut funds, |_, _, _| Ok::<_, RecordingRefusal>(()))
             .expect_err("an input relation cannot refer outside its recording");
@@ -1568,10 +1573,8 @@ mod bounded_input_tests {
             cases.push((observation, "missing-member", member));
         }
         let bounds = fsl_replay_spine::route::test_bounds();
-        let ctx = fsl_replay_spine::route::route_ctx(
-            &bounds,
-            filament_eval::StorageLimits::default(),
-        );
+        let ctx =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         let mut funds = RouteFunds::new(&ctx);
         for (observation, cause, member) in cases {
             let recording = serde_json::json!({
@@ -1581,13 +1584,10 @@ mod bounded_input_tests {
                 "closure":{"state":"open", "premises":[]}
             })
             .to_string();
-            let refusal =
-                assess_prefixes(
-                    recording.as_bytes(),
-                    &mut funds,
-                    |_, _, _| Ok::<_, RecordingRefusal>(()),
-                )
-                .expect_err("a recommend observation's member set is closed");
+            let refusal = assess_prefixes(recording.as_bytes(), &mut funds, |_, _, _| {
+                Ok::<_, RecordingRefusal>(())
+            })
+            .expect_err("a recommend observation's member set is closed");
             assert_eq!(refusal.prefix, 0, "{member}");
             assert_eq!(refusal.refusal.cause(), cause, "{member}");
             assert_eq!(
@@ -1613,16 +1613,12 @@ mod bounded_input_tests {
         })
         .to_string();
         let bounds = fsl_replay_spine::route::test_bounds();
-        let ctx = fsl_replay_spine::route::route_ctx(
-            &bounds,
-            filament_eval::StorageLimits::default(),
-        );
+        let ctx =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         let mut funds = RouteFunds::new(&ctx);
-        let refusal = assess_prefixes(
-            recording.as_bytes(),
-            &mut funds,
-            |_, _, _| Ok::<_, RecordingRefusal>(()),
-        )
+        let refusal = assess_prefixes(recording.as_bytes(), &mut funds, |_, _, _| {
+            Ok::<_, RecordingRefusal>(())
+        })
         .expect_err("a recommend observation's member set is closed");
         assert_eq!(refusal.refusal.cause(), "unknown-member");
         assert_eq!(refusal.refusal.pointer(), Some("/observations/1/a~0~1b"));
@@ -5330,13 +5326,8 @@ fn channel_premise_obligations(
         if violated.is_none() && !matches!(channel.ordering, Ordering::Unordered) {
             let mut keyed_pairs = Vec::<(Value, Vec<(usize, usize)>)>::new();
             for (send, delivered_receives) in &delivered {
-                let value = evaluate_fifo_channel_key(
-                    package,
-                    document,
-                    &channel.ordering,
-                    *send,
-                    ctx,
-                )?;
+                let value =
+                    evaluate_fifo_channel_key(package, document, &channel.ordering, *send, ctx)?;
                 let Some(value) = value else {
                     undecided = true;
                     continue;
@@ -8688,10 +8679,9 @@ mod walk_tests {
     ) -> bool {
         match (value, value_type) {
             (serde_json::Value::Bool(_), ValueType::Boolean) => true,
-            (serde_json::Value::Number(value), ValueType::Integer | ValueType::Int(_)) => value
-                .as_i64()
-                .is_some()
-                || value.as_u64().is_some(),
+            (serde_json::Value::Number(value), ValueType::Integer | ValueType::Int(_)) => {
+                value.as_i64().is_some() || value.as_u64().is_some()
+            }
             (serde_json::Value::String(_), ValueType::String) => true,
             (serde_json::Value::Null, ValueType::Option(_)) => true,
             (value, ValueType::Option(payload)) => {
@@ -8717,7 +8707,12 @@ mod walk_tests {
                 for field in fields {
                     match values.get(field.name()) {
                         Some(member)
-                            if recording_value_recursive(member, field.value_type(), types, ctx) => {}
+                            if recording_value_recursive(
+                                member,
+                                field.value_type(),
+                                types,
+                                ctx,
+                            ) => {}
                         Some(_) => return false,
                         None if field.presence() == filament_exact::Presence::Optional => {}
                         None => return false,
@@ -9114,7 +9109,7 @@ mod walk_tests {
             &bounds,
             &storage,
         )
-            .expect("a fixture node identity is well formed")
+        .expect("a fixture node identity is well formed")
     }
 
     /// Random JSON for a random type over two records, compared with the
@@ -9123,10 +9118,8 @@ mod walk_tests {
     #[test]
     fn recording_values_match_the_recursive_reader() {
         let bounds = fsl_replay_spine::route::test_bounds();
-        let ctx = fsl_replay_spine::route::route_ctx(
-            &bounds,
-            filament_eval::StorageLimits::default(),
-        );
+        let ctx =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         let field =
             |name: &str, value_type| FieldDeclaration::new(name, value_type, Presence::Required);
         let types = TypeEnvironment::bounded(
@@ -9154,12 +9147,8 @@ mod walk_tests {
                         field("s", ValueType::String),
                         field(
                             "b",
-                            ValueType::option(
-                                ValueType::Boolean,
-                                ctx.bounds(),
-                                ctx.builder(),
-                            )
-                            .expect("the test route admits an option type"),
+                            ValueType::option(ValueType::Boolean, ctx.bounds(), ctx.builder())
+                                .expect("the test route admits an option type"),
                         ),
                     ]),
                 ),
@@ -9334,7 +9323,12 @@ mod walk_tests {
                 json = serde_json::Value::Object(object);
             }
             let value = recording_value(&json, &ValueType::Composite(node_key(0)), &types, &ctx);
-            assert!(value.expect("the bounded test route admits the walk").is_some(), "the nested record reads");
+            assert!(
+                value
+                    .expect("the bounded test route admits the walk")
+                    .is_some(),
+                "the nested record reads"
+            );
             while let serde_json::Value::Object(mut object) = json {
                 json = object.remove("next").unwrap_or(serde_json::Value::Null);
             }
@@ -9483,14 +9477,20 @@ mod exact_clock_stop_tests {
         assert!(matches!(
             value_stop.native_prefix(),
             Some(NativeProtocolPrefixRefusal::Stopped {
-                stop: Stop::ValueLimit { limit: LimitKind::IntegerBits, bound: 1, .. },
+                stop: Stop::ValueLimit {
+                    limit: LimitKind::IntegerBits,
+                    bound: 1,
+                    ..
+                },
                 ..
             })
         ));
         let mut short_funds = RouteFunds::new(&short_ctx);
         let storage_stop = read(&large_reading, &mut short_funds);
         assert!(matches!(
-            storage_stop.source().and_then(|error| error.downcast_ref::<NativeProtocolPrefixRefusal>()),
+            storage_stop
+                .source()
+                .and_then(|error| error.downcast_ref::<NativeProtocolPrefixRefusal>()),
             Some(NativeProtocolPrefixRefusal::Stopped {
                 stop: Stop::Physical(PhysicalStop::WorkspaceLimit {
                     class: StorageClass::Builder,
@@ -9505,7 +9505,9 @@ mod exact_clock_stop_tests {
         assert!(matches!(
             cancelled.native_prefix(),
             Some(NativeProtocolPrefixRefusal::Stopped {
-                stop: Stop::Cancelled { cause: CancelCause::Requested },
+                stop: Stop::Cancelled {
+                    cause: CancelCause::Requested
+                },
                 ..
             })
         ));

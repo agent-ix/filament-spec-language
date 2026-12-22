@@ -23,7 +23,7 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::protocol::{
     classify_accesses, ClassificationMode, ProtocolRefusal, ResolvedMemory, WeakAccesses,
 };
-use fsl_eval::simulation::{ExpansionLimit, ExpansionFailure};
+use fsl_eval::simulation::{ExpansionFailure, ExpansionLimit};
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
@@ -214,10 +214,9 @@ fn race_candidate(
     match scan {
         Ok(accesses) => Ok(!accesses.non_atomic().is_empty()),
         Err(ProtocolRefusal::InitialStop(stop)) => {
-            let bound = stop.limit.and_then(|limit| match limit {
-                ExpansionLimit::MaxCandidates => Some(max_candidates),
-                ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_) => None,
-            });
+            let bound = (stop.setting == Some("expansion.max_candidates")
+                && stop.bound == Some(max_candidates))
+            .then_some(max_candidates);
             Err((stop, bound))
         }
         Err(_) => Ok(false),
@@ -299,24 +298,19 @@ pub(super) fn package_race_candidate<'a>(
         Err(_) => return Ok(None),
     };
     let input = &selected.model.simulation.input;
-    let Some(ProtocolDefinition::Package(form)) = input.protocol_definition(&selected.protocol) else {
+    let Some(ProtocolDefinition::Package(form)) = input.protocol_definition(&selected.protocol)
+    else {
         return Ok(None);
     };
-    let program = match PackageProtocolProgram::with_memory(
-        input,
-        *form,
-        selected.memory.clone(),
-        exec,
-    ) {
-        Ok(program) => program,
-        Err(refusal) => {
-            return Ok(Some(race_candidate(
-                bound,
-                Err(refusal.into_protocol()),
-            )));
-        }
-    };
-    let capacities = match Capacities::admit_input(input, &selected.protocol, &selected.capacities) {
+    let program =
+        match PackageProtocolProgram::with_memory(input, *form, selected.memory.clone(), exec) {
+            Ok(program) => program,
+            Err(refusal) => {
+                return Ok(Some(race_candidate(bound, Err(refusal.into_protocol()))));
+            }
+        };
+    let capacities = match Capacities::admit_input(input, &selected.protocol, &selected.capacities)
+    {
         Ok(capacities) => capacities,
         Err(refusal) => return Ok(Some(race_candidate(bound, Err(refusal.into())))),
     };

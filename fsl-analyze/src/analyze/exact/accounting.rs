@@ -392,11 +392,12 @@ mod tests {
         );
         let auxiliary = crate::zone_check::ZoneCheckLimits::default();
         assert_eq!(auxiliary.max_automaton_states, 1_048_576);
-        let stopped_report =
-            EngineReport::Refused(Refusal::Incomplete(IncompleteCause::Stopped {
-                stop: Box::new(ModelCheckLimit::ZoneMaxAutomatonStates
-                    .stop_record(auxiliary.max_automaton_states, None)),
-            }));
+        let stopped_report = EngineReport::Refused(Refusal::Incomplete(IncompleteCause::Stopped {
+            stop: Box::new(
+                ModelCheckLimit::ZoneMaxAutomatonStates
+                    .stop_record(auxiliary.max_automaton_states, None),
+            ),
+        }));
         stopped(&mut capture, &stopped_report);
         let mut equal: Capture =
             AccountingRecord::new(RequestIndex::new(8), AccountingSettlement::Result);

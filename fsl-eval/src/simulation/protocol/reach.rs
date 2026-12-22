@@ -119,7 +119,7 @@ fn restore_refusal(error: crate::simulation::model::ModelRestoreError) -> ReachR
     use crate::simulation::model::{ModelKeyError, ModelRestoreError};
     match error {
         ModelRestoreError::Key(ModelKeyError::Stopped(stop)) => {
-            ReachRefusal::Expansion(ExpansionFailure::from_stop(stop))
+            ReachRefusal::Expansion(ExpansionFailure::Stopped(stop))
         }
         error => ReachRefusal::Reconstruction(error.to_string()),
     }

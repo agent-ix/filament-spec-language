@@ -1353,14 +1353,14 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     ///
-    /// The kernel stop of forming the instance's reference under `ctx`.
+    /// The canonical stop record of forming the instance's reference under `ctx`.
     pub fn atom_locations(
         &self,
         reads: &BTreeSet<SymbolicLocation>,
         instance: &ModelInstance,
         state: &ModelSimState,
         ctx: &EvalContext<'_>,
-    ) -> Result<BTreeSet<Location>, Stop> {
+    ) -> Result<BTreeSet<Location>, StopRecord> {
         let held = state
             .state()
             .populations

@@ -310,7 +310,7 @@ impl ProductClosureRefusal {
     #[implements("FR-262-AC-14")]
     pub fn allocation_requested(&self) -> Option<usize> {
         match self {
-            Self::NativeConstruction(stop) => stop.allocation_requested,
+            Self::NativeConstruction(stop) => stop.allocation_requested(),
             Self::Admission(failure) => failure.allocation_requested(),
             Self::Settlement(error) => error.native_allocation_requested(),
             Self::Identity(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
@@ -1021,7 +1021,7 @@ impl<'r, 's> Product<'r, 's> {
             Self::Projected(product) => product.start(exec),
         };
         result.map_err(|stop| {
-            if stop.allocation_requested.is_some() {
+            if stop.allocation_requested().is_some() {
                 ProductClosureRefusal::NativeConstruction(stop)
             } else {
                 ProductClosureRefusal::Recompute("initial-product")
@@ -1066,7 +1066,7 @@ fn product_stop(
             .take_halt()
             .ok_or(ProductClosureRefusal::Recompute("product-halt"))?
         {
-            HyperProductHalt::Expansion { stop, .. } if stop.allocation_requested.is_some() => {
+            HyperProductHalt::Expansion { stop: stop @ fsl_eval::simulation::ExpansionFailure::Allocation { .. }, .. } => {
                 ProductClosureRefusal::NativeConstruction(stop)
             }
             halt @ HyperProductHalt::Encoding(_) => encoding_product_stop(halt),
@@ -1081,7 +1081,7 @@ fn product_stop(
                 }
             }
             HyperProductHalt::Atom(fsl_eval::model_subject::AtomStop::Unobservable(stop))
-                if stop.allocation_requested.is_some() =>
+                if stop.allocation_requested().is_some() =>
             {
                 ProductClosureRefusal::NativeConstruction(stop)
             }
@@ -1101,9 +1101,9 @@ fn product_stop(
                     .expect("cancellation is a common stop record")),
                 })
             }
-            HyperProductHalt::Expansion { component, stop } => match (stop.kernel, stop.limit) {
-                (Some(kernel), _) => kernel_refusal(probe, *kernel),
-                (None, Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates)) => {
+            HyperProductHalt::Expansion { component, stop } => match stop {
+                fsl_eval::simulation::ExpansionFailure::Stopped(record)
+                    if record.setting == Some("expansion.max_candidates") => {
                     let quantifier = clause
                         .quantifiers()
                         .get(component)
@@ -1123,14 +1123,17 @@ fn product_stop(
                         subject.simulation.limits.expansion.max_candidates,
                     )
                 }
-                (
-                    None,
-                    Some(
-                        fsl_eval::simulation::ExpansionLimit::ValueLimit(_)
-                        | fsl_eval::simulation::ExpansionLimit::Storage(_),
-                    ),
-                ) => ProductClosureRefusal::Stopped(IncompleteCause::ResourceExhausted),
-                (None, None) => ProductClosureRefusal::Recompute("expansion"),
+                fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                    ProductClosureRefusal::Stopped(IncompleteCause::Stopped {
+                        stop: Box::new(record),
+                    })
+                }
+                fsl_eval::simulation::ExpansionFailure::Allocation { .. } => {
+                    ProductClosureRefusal::NativeConstruction(stop)
+                }
+                fsl_eval::simulation::ExpansionFailure::Fault(_) => {
+                    ProductClosureRefusal::Recompute("expansion")
+                }
             },
             HyperProductHalt::ConstraintUndefined(_) => {
                 // Core products apply no selected state constraint. A halt

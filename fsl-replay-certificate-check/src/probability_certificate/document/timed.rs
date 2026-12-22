@@ -9507,11 +9507,14 @@ fn append_checker_edge(
 /// a verdict or an unsupported row.
 pub(super) fn expansion_stop(
     meter: &ProbabilityCheck<'_>,
-    mut stop: fsl_eval::simulation::ExpansionFailure,
+    stop: fsl_eval::simulation::ExpansionFailure,
 ) -> ProbabilityDocumentError {
-    match stop.kernel.take() {
-        Some(kernel) => meter.stop_error(*kernel),
-        None => {
+    match stop {
+        fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+            ProbabilityDocumentError::Stopped(Box::new(record))
+        }
+        stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+        | fsl_eval::simulation::ExpansionFailure::Fault(_)) => {
             ProbabilityDocumentError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(stop)))
         }
     }

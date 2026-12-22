@@ -220,7 +220,7 @@ impl ModelSystem<'_> {
             }
             let key = package
                 .node_key(&row.clause, ctx.bounds(), ctx.builder())
-                .map_err(stopped)?;
+                .map_err(ExpansionFailure::from_stop)?;
             if key.as_ref() == Some(&clause.identity) {
                 census = Some(row);
                 break;

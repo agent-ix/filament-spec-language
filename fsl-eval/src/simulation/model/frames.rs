@@ -822,7 +822,7 @@ fn argument_domains(
                     None => support
                         .values(&walk.ctx())
                         .map(|values| Some(Domain::Listed(values)))
-                        .map_err(super::walk::stopped),
+                        .map_err(ExpansionFailure::from_stop),
                 },
                 None => match &populations {
                     Some(populations) => {
@@ -2242,7 +2242,7 @@ fn admission_stop(
 ) -> ExpansionFailure {
     match failure {
         fsl_semantics::model::observation::AdmissionFailure::Stopped(stopped) => {
-            ExpansionFailure::from_stop(stopped)
+            ExpansionFailure::Stopped(stopped)
         }
         _ => stop(BROKEN),
     }
@@ -2297,7 +2297,7 @@ fn preparation_stop(
 
 fn narrowing_key_stop(error: super::ModelKeyError) -> ExpansionFailure {
     match error {
-        super::ModelKeyError::Stopped(stopped) => ExpansionFailure::from_stop(stopped),
+        super::ModelKeyError::Stopped(stopped) => ExpansionFailure::Stopped(stopped),
         _ => stop(BROKEN),
     }
 }

@@ -769,7 +769,7 @@ impl<O> ZoneCertificateRefusal<O> {
     pub fn code(&self) -> Code {
         match self {
             Self::NativeConstruction(stop) => {
-                if stop.allocation_requested.is_some() {
+                if stop.allocation_requested().is_some() {
                     Code::ResourceExhausted
                 } else {
                     Code::RuntimeInvariant
@@ -941,9 +941,14 @@ fn timed_halt<O>(stop: TimedStop, exec: &(impl Settle + ?Sized)) -> Halt<O> {
         )),
         TimedStop::Expansion(stop) => match exec.poll_route() {
             Err(record) => stopped(record),
-            Ok(()) => match stop.into_kernel_stop() {
-                Ok(kernel) => Halt::Kernel(kernel),
-                Err(stop) => stop.into(),
+            Ok(()) => match stop {
+                fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                    stopped(Box::new(record))
+                }
+                stop @ fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+                | stop @ fsl_eval::simulation::ExpansionFailure::Fault(_) => {
+                    Halt::Refusal(ZoneCertificateRefusal::NativeConstruction(stop))
+                }
             },
         },
         TimedStop::PredicateStopped(stop) => Halt::Kernel(stop),
@@ -963,9 +968,16 @@ fn timed_halt<O>(stop: TimedStop, exec: &(impl Settle + ?Sized)) -> Halt<O> {
 /// An expansion that stopped on a kernel stop is that stop; any other is
 /// undecided.
 fn undecided_expansion<O>(stop: fsl_eval::simulation::ExpansionFailure) -> Halt<O> {
-    match stop.into_kernel_stop() {
-        Ok(kernel) => Halt::Kernel(kernel),
-        Err(_) => Halt::Refusal(ZoneCertificateRefusal::Undecided),
+    match stop {
+        fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+            Halt::Verdict(ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped {
+                stop: Box::new(record),
+            }))
+        }
+        stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+        | fsl_eval::simulation::ExpansionFailure::Fault(_)) => {
+            Halt::Refusal(ZoneCertificateRefusal::NativeConstruction(stop))
+        }
     }
 }
 
@@ -4232,9 +4244,16 @@ impl<O> Checker<'_, '_, '_, '_, O> {
     /// stop or a fault, which stops the check (V-7), never rejects it.
     fn unsound(&self, verdict: &StepVerdict) -> Step<(), O> {
         match verdict {
-            StepVerdict::NativeConstruction(stop) => Err(match stop.clone().into_kernel_stop() {
-                Ok(kernel) => Halt::Kernel(kernel),
-                Err(stop) => stop.into(),
+            StepVerdict::NativeConstruction(stop) => Err(match stop.clone() {
+                fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                    Halt::Verdict(ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped {
+                        stop: Box::new(record),
+                    }))
+                }
+                stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+                | fsl_eval::simulation::ExpansionFailure::Fault(_)) => {
+                    Halt::Refusal(ZoneCertificateRefusal::NativeConstruction(stop))
+                }
             }),
             StepVerdict::Stopped(reached) => Err(Halt::Verdict(ZoneCertificateVerdict::Stopped(
                 IncompleteCause::Stopped {

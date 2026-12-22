@@ -229,6 +229,9 @@ impl super::ReferenceEvaluation for ProtocolClauseFamily {
                     ctx.bounds(),
                     ctx.builder(),
                 )?;
+                if let EvalOutcome::Stopped(record) = &outcome {
+                    env.stop = Some(Box::new(record.clone()));
+                }
                 env.witness = witness;
                 return Ok(outcome);
             }
@@ -301,7 +304,7 @@ pub(crate) fn frame_outcome(
     let verdict = match invocation.check_frame(effect, bounds, storage) {
         Ok(verdict) => verdict,
         Err(AdmissionFailure::Stopped(stop)) => {
-            return Ok((EvalOutcome::Kernel(Outcome::Stopped(stop)), None));
+            return Ok((EvalOutcome::Stopped(stop), None));
         }
         Err(AdmissionFailure::Fault(fault)) => return Err(fault),
         Err(AdmissionFailure::Refused(_) | AdmissionFailure::Incomplete(_)) => {

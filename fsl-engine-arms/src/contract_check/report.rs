@@ -361,9 +361,11 @@ fn reserve_documents(
 }
 
 fn add_copy_bytes(bytes: &mut usize, amount: usize) -> Result<(), Stop> {
-    *bytes = bytes.checked_add(amount).ok_or(Stop::Physical(PhysicalStop::Capacity {
-        requested: Needed::Unrepresentable,
-    }))?;
+    *bytes = bytes
+        .checked_add(amount)
+        .ok_or(Stop::Physical(PhysicalStop::Capacity {
+            requested: Needed::Unrepresentable,
+        }))?;
     Ok(())
 }
 
@@ -373,7 +375,13 @@ fn add_copy_bytes(bytes: &mut usize, amount: usize) -> Result<(), Stop> {
 fn prepared_subject<'p>(
     request: &ContractReplayRequest<'p>,
     ctx: &EvalContext<'_>,
-) -> Result<(fsl_eval::simulation::model::ModelSimulationRequest<'p>, [StorageLease; 2]), ContractRefusal> {
+) -> Result<
+    (
+        fsl_eval::simulation::model::ModelSimulationRequest<'p>,
+        [StorageLease; 2],
+    ),
+    ContractRefusal,
+> {
     let storage = (|| {
         let documents = reserve_documents(&request.subject.binding.initial, ctx)?;
         let mut bytes = 0usize;
@@ -391,6 +399,7 @@ fn prepared_subject<'p>(
         Ok::<_, Stop>([documents, ctx.builder().reserve(length_amount(bytes))?])
     })()
     .map_err(|stop| ContractRefusal::Expansion(stop.into()))?;
-    let subject = fsl_replay_certificate_check::certificate::subject::subject_simulation(&request.subject);
+    let subject =
+        fsl_replay_certificate_check::certificate::subject::subject_simulation(&request.subject);
     Ok((subject, storage))
 }

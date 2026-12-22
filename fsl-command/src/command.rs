@@ -2179,10 +2179,10 @@ fn recording_native_prefix_details(
         }))) => Map::from_iter([("requested".to_owned(), json!(requested))]),
         Prefix::Expansion(Expansion::Expansion(stop)) => {
             let mut fields = Map::new();
-            if let Some(requested) = stop.allocation_requested {
+            if let Some(requested) = stop.allocation_requested() {
                 fields.insert("requested".to_owned(), json!(requested));
             }
-            if let Some(limit) = stop.limit {
+            if let Some(limit) = stop.limit() {
                 fields.insert("resource".to_owned(), json!(limit.limit_name()));
             }
             fields

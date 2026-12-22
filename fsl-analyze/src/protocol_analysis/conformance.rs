@@ -296,11 +296,11 @@ mod native_refusal_tests {
     #[test]
     #[trace("FR-531-AC-30")]
     fn recording_consumer_preserves_original_storage_stop_source() {
-        original_stop(|| filament_exact::Stop::Physical(
-            filament_exact::PhysicalStop::Capacity {
+        original_stop(|| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
                 requested: filament_exact::Needed::Unrepresentable,
-            },
-        ));
+            })
+        });
     }
 
     #[test]
@@ -801,21 +801,19 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
     };
     // The pointer buffers are sized by the recording's longest string token
     // and its nesting, charged before the scan runs.
-    let pointer_capacity =
-        match pointer_bound::recording_pointer_capacity(
-            system, original, &bounds, locus, recording,
-        )
-        {
-            Ok(Some(capacity)) => capacity,
-            Ok(None) => return internal_fault(),
-            Err(error) => {
-                return crate::analyze::EngineReport::Refused(crate::analyze::Refusal::Recording(
-                    Box::new(super::recording::RecordingRefusal::native_prefix_failure(
-                        error,
-                    )),
-                ));
-            }
-        };
+    let pointer_capacity = match pointer_bound::recording_pointer_capacity(
+        system, original, &bounds, locus, recording,
+    ) {
+        Ok(Some(capacity)) => capacity,
+        Ok(None) => return internal_fault(),
+        Err(error) => {
+            return crate::analyze::EngineReport::Refused(crate::analyze::Refusal::Recording(
+                Box::new(super::recording::RecordingRefusal::native_prefix_failure(
+                    error,
+                )),
+            ));
+        }
+    };
     let terminal_storage = (|| {
         let diagnostic = fsl_replay::outcome::RecordingDiagnosticStorage::prepare(
             system,
@@ -873,158 +871,171 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
         original,
         locus,
     };
-    let mut before_prefix = |assessment: &super::recording::RecordingAssessment,
-                             admitted: &super::recording::AdmittedRecording,
-                             _deciding: Option<&filament_exact::NodeKey>,
-                             context: &mut EvalContext<'_>,
-                             check: &mut dyn FnMut(&mut EvalContext<'_>) -> bool| {
-        let published: Result<
-            Arc<RecordingConformanceOutput>,
-            super::recording::RecordingRefusal,
-        > = (|| {
-        let funds: &mut dyn PublicationFunds = &mut funds;
-        let raw = recording_output_funded(
-            assessment, identity, system, original, context, funds, locus,
-        )?;
-        if prepared.is_none() && assessment.global().label == "refuted" && !check(context) {
-            return Ok(raw);
-        }
-        let prepare_publication = (|| {
-            if prepared.is_none() && assessment.global().label == "refuted" {
-                prepared_counterexample =
-                    Some(prepare_recording_counterexample(assessment, &owner, context, funds)?);
-            }
-
-            let global = fsl_replay::ConformanceGlobalOutput {
-                label: recording_output_text(&assessment.global().label, funds)?,
-                basis: recording_output_text(&assessment.global().basis, funds)?,
-                complete: assessment.global().complete,
-                cause: assessment
-                    .global()
-                    .cause
-                    .as_ref()
-                    .map(|cause| recording_output_text(cause, funds))
-                    .transpose()?,
-            };
-            funds.reserve(
-                std::mem::size_of::<fsl_replay::ConformanceGlobalOutput>()
-                    + 2 * std::mem::size_of::<usize>(),
-            )?;
-            let global = Arc::new(global);
-            let (withheld_global, withheld_prefix_label) =
-                if prepared.is_none() && global.label == "proved" {
-                    (
-                        Some(recording_payload::global_payload_funded(
-                            &global, true, funds,
-                        )?),
-                        Some(serde_json::Value::String(recording_output_text(
-                            "inconclusive",
-                            funds,
-                        )?)),
-                    )
-                } else {
-                    (None, None)
-                };
-
-            let payload = recording_payload::raw_payload_funded(&raw, &owner, context, funds)?;
-            let publication = fsl_replay::outcome::SharedRecordingOutput::try_new(raw.clone())
-                .ok_or_else(|| {
-                    super::recording::RecordingRefusal::fault(
-                        "recording-safe-publication",
-                        "the original funded raw publication contains no conclusions",
-                    )
-                })?;
-            if prepared.is_none() {
-                if incremental {
-                    let count = admitted.observation_count();
-                    partial_publications = recording_output_vec(count.saturating_sub(1), funds)?;
-                    let views = recording_output_vec(count, funds)?;
-                    let payloads = recording_output_vec(count, funds)?;
-                    funds.reserve(
-                        std::mem::size_of::<Vec<fsl_replay::outcome::SharedConformancePrefixOutput>>(
-                        ) + 2 * std::mem::size_of::<usize>(),
-                    )?;
-                    let key = recording_output_text("prefixes", funds)?;
-                    funds.reserve(4 * std::mem::size_of::<(String, serde_json::Value)>())?;
-                    let last_payload = recording_payload::raw_payload_funded(&raw, &owner, context, funds)?;
-                    let last_metadata = fsl_replay::outcome::RecordingDiagnosticStorage::prepare(
-                        system,
-                        original,
-                        &bounds,
-                        index,
-                        super::manifest::BACKEND_ID,
-                        pointer_capacity,
-                        locus,
-                    )
-                    .map_err(super::recording::RecordingRefusal::native_prefix_failure)?;
-                    prepared_prefixes = Some((
-                        count,
-                        Arc::new(views),
-                        payloads,
-                        key,
-                        last_payload,
-                        last_metadata,
-                    ));
+    let mut before_prefix =
+        |assessment: &super::recording::RecordingAssessment,
+         admitted: &super::recording::AdmittedRecording,
+         _deciding: Option<&filament_exact::NodeKey>,
+         context: &mut EvalContext<'_>,
+         check: &mut dyn FnMut(&mut EvalContext<'_>) -> bool| {
+            let published: Result<
+                Arc<RecordingConformanceOutput>,
+                super::recording::RecordingRefusal,
+            > = (|| {
+                let funds: &mut dyn PublicationFunds = &mut funds;
+                let raw = recording_output_funded(
+                    assessment, identity, system, original, context, funds, locus,
+                )?;
+                if prepared.is_none() && assessment.global().label == "refuted" && !check(context) {
+                    return Ok(raw);
                 }
-                prepared = Some((
-                    publication,
-                    global,
-                    payload,
-                    withheld_global,
-                    withheld_prefix_label,
-                ));
-            } else {
-                let diagnostic = fsl_replay::outcome::RecordingDiagnosticStorage::prepare(
-                    system,
-                    original,
-                    &bounds,
-                    index,
-                    super::manifest::BACKEND_ID,
-                    pointer_capacity,
-                    locus,
-                )
-                .map_err(super::recording::RecordingRefusal::native_prefix_failure)?;
-                let document = fsl_replay::outcome::RecordingDocumentDiagnosticStorage::prepare(
-                    system,
-                    original,
-                    &bounds,
-                    fsl_replay::outcome::RecordingDocumentDiagnosticLocation {
-                        authority: &identity.authority,
-                        identity: &identity.identity,
-                        recording_path: None,
-                        invocation_path: None,
-                    },
-                    pointer_capacity,
-                    locus,
-                )
-                .map_err(super::recording::RecordingRefusal::native_prefix_failure)?;
-                let metadata = fsl_replay::outcome::RecordingDiagnosticStorage::prepare(
-                    system,
-                    original,
-                    &bounds,
-                    index,
-                    super::manifest::BACKEND_ID,
-                    pointer_capacity,
-                    locus,
-                )
-                .map_err(super::recording::RecordingRefusal::native_prefix_failure)?;
-                assert!(partial_publications.len() < partial_publications.capacity());
-                partial_publications.push((
-                    admitted.observation_count(),
-                    publication,
-                    payload,
-                    diagnostic,
-                    document,
-                    metadata,
-                ));
-            }
-            Ok::<_, super::recording::RecordingRefusal>(())
-        })();
-        prepare_publication.map_err(|error| error.with_safe_output(raw.clone()))?;
-        Ok(raw)
-        })();
-        Ok::<_, filament_exact::Stop>(published)
-    };
+                let prepare_publication = (|| {
+                    if prepared.is_none() && assessment.global().label == "refuted" {
+                        prepared_counterexample = Some(prepare_recording_counterexample(
+                            assessment, &owner, context, funds,
+                        )?);
+                    }
+
+                    let global = fsl_replay::ConformanceGlobalOutput {
+                        label: recording_output_text(&assessment.global().label, funds)?,
+                        basis: recording_output_text(&assessment.global().basis, funds)?,
+                        complete: assessment.global().complete,
+                        cause: assessment
+                            .global()
+                            .cause
+                            .as_ref()
+                            .map(|cause| recording_output_text(cause, funds))
+                            .transpose()?,
+                    };
+                    funds.reserve(
+                        std::mem::size_of::<fsl_replay::ConformanceGlobalOutput>()
+                            + 2 * std::mem::size_of::<usize>(),
+                    )?;
+                    let global = Arc::new(global);
+                    let (withheld_global, withheld_prefix_label) =
+                        if prepared.is_none() && global.label == "proved" {
+                            (
+                                Some(recording_payload::global_payload_funded(
+                                    &global, true, funds,
+                                )?),
+                                Some(serde_json::Value::String(recording_output_text(
+                                    "inconclusive",
+                                    funds,
+                                )?)),
+                            )
+                        } else {
+                            (None, None)
+                        };
+
+                    let payload =
+                        recording_payload::raw_payload_funded(&raw, &owner, context, funds)?;
+                    let publication =
+                        fsl_replay::outcome::SharedRecordingOutput::try_new(raw.clone())
+                            .ok_or_else(|| {
+                                super::recording::RecordingRefusal::fault(
+                                    "recording-safe-publication",
+                                    "the original funded raw publication contains no conclusions",
+                                )
+                            })?;
+                    if prepared.is_none() {
+                        if incremental {
+                            let count = admitted.observation_count();
+                            partial_publications =
+                                recording_output_vec(count.saturating_sub(1), funds)?;
+                            let views = recording_output_vec(count, funds)?;
+                            let payloads = recording_output_vec(count, funds)?;
+                            funds.reserve(
+                                std::mem::size_of::<
+                                    Vec<fsl_replay::outcome::SharedConformancePrefixOutput>,
+                                >() + 2 * std::mem::size_of::<usize>(),
+                            )?;
+                            let key = recording_output_text("prefixes", funds)?;
+                            funds
+                                .reserve(4 * std::mem::size_of::<(String, serde_json::Value)>())?;
+                            let last_payload = recording_payload::raw_payload_funded(
+                                &raw, &owner, context, funds,
+                            )?;
+                            let last_metadata =
+                                fsl_replay::outcome::RecordingDiagnosticStorage::prepare(
+                                    system,
+                                    original,
+                                    &bounds,
+                                    index,
+                                    super::manifest::BACKEND_ID,
+                                    pointer_capacity,
+                                    locus,
+                                )
+                                .map_err(
+                                    super::recording::RecordingRefusal::native_prefix_failure,
+                                )?;
+                            prepared_prefixes = Some((
+                                count,
+                                Arc::new(views),
+                                payloads,
+                                key,
+                                last_payload,
+                                last_metadata,
+                            ));
+                        }
+                        prepared = Some((
+                            publication,
+                            global,
+                            payload,
+                            withheld_global,
+                            withheld_prefix_label,
+                        ));
+                    } else {
+                        let diagnostic = fsl_replay::outcome::RecordingDiagnosticStorage::prepare(
+                            system,
+                            original,
+                            &bounds,
+                            index,
+                            super::manifest::BACKEND_ID,
+                            pointer_capacity,
+                            locus,
+                        )
+                        .map_err(super::recording::RecordingRefusal::native_prefix_failure)?;
+                        let document =
+                            fsl_replay::outcome::RecordingDocumentDiagnosticStorage::prepare(
+                                system,
+                                original,
+                                &bounds,
+                                fsl_replay::outcome::RecordingDocumentDiagnosticLocation {
+                                    authority: &identity.authority,
+                                    identity: &identity.identity,
+                                    recording_path: None,
+                                    invocation_path: None,
+                                },
+                                pointer_capacity,
+                                locus,
+                            )
+                            .map_err(super::recording::RecordingRefusal::native_prefix_failure)?;
+                        let metadata = fsl_replay::outcome::RecordingDiagnosticStorage::prepare(
+                            system,
+                            original,
+                            &bounds,
+                            index,
+                            super::manifest::BACKEND_ID,
+                            pointer_capacity,
+                            locus,
+                        )
+                        .map_err(super::recording::RecordingRefusal::native_prefix_failure)?;
+                        assert!(partial_publications.len() < partial_publications.capacity());
+                        partial_publications.push((
+                            admitted.observation_count(),
+                            publication,
+                            payload,
+                            diagnostic,
+                            document,
+                            metadata,
+                        ));
+                    }
+                    Ok::<_, super::recording::RecordingRefusal>(())
+                })();
+                prepare_publication.map_err(|error| error.with_safe_output(raw.clone()))?;
+                Ok(raw)
+            })();
+            Ok::<_, filament_exact::Stop>(published)
+        };
     let assessed = super::recording::assess_recording_native(request, exec, &mut before_prefix);
     drop(before_prefix);
     let completion = match assessed {
@@ -1322,13 +1333,7 @@ fn recording_incremental_native_report<M: fsl_eval::simulation::protocol::Memory
                             )
                         })?;
                     let owned = view
-                        .payload_funded(
-                            owned_raw,
-                            owner.system,
-                            owner.original,
-                            exec,
-                            owner.locus,
-                        )
+                        .payload_funded(owned_raw, owner.system, owner.original, exec, owner.locus)
                         .map_err(super::recording::RecordingRefusal::native_prefix_failure)?;
                     target.push(view);
                     values.push(owned);
@@ -1638,15 +1643,15 @@ fn recording_native_stop_terminal<A: std::fmt::Debug>(
                 )
             }
             P::Expansion(X::Expansion(stop)) => {
-                if let Some(requested) = stop.allocation_requested {
+                if let Some(requested) = stop.allocation_requested() {
                     assert!(header.set_numeric("requested", requested as u128));
                 }
-                if let Some(limit) = stop.limit {
+                if let Some(limit) = stop.limit() {
                     assert!(header.set_static("resource", limit.limit_name()));
                 }
-                if stop.is_internal_failure() {
+                if let fsl_eval::simulation::ExpansionFailure::Fault(catalog) = stop {
                     fsl_replay_base::proof_result::TerminalStorage::failed_with(
-                        index, backend, catalog,
+                        index, backend, *catalog,
                     )
                 } else {
                     fsl_replay_base::proof_result::TerminalStorage::incomplete(
@@ -3214,7 +3219,13 @@ impl ConformanceReplayRefusal {
                 ReplayRefusal::NativeProtocolKey(original) => {
                     super::recording::RecordingRefusal::native_prefix_code(original)
                 }
-                ReplayRefusal::NativeExpansion(stop) => stop.cause,
+                ReplayRefusal::NativeExpansion(stop) => match stop {
+                    fsl_eval::simulation::ExpansionFailure::Stopped(record) => record.catalog,
+                    fsl_eval::simulation::ExpansionFailure::Allocation { .. } => {
+                        fsl_foundation::diagnostic::ALLOCATION_FAILED
+                    }
+                    fsl_eval::simulation::ExpansionFailure::Fault(code) => *code,
+                },
                 ReplayRefusal::ModelTrace(trace) => {
                     CatalogCode::new(trace.code().as_str(), trace.cause())
                 }

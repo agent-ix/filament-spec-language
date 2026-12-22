@@ -87,10 +87,13 @@ fn zone_stop(exec: &EvalContext<'_>, error: ZoneError) -> ExploreStop {
 fn timed_stop(exec: &EvalContext<'_>, error: TimedStop) -> ExploreStop {
     match error {
         TimedStop::PredicateStopped(stop) => kernel(exec, stop, ExploreStop::Timed),
-        TimedStop::Expansion(expansion) => match expansion.into_kernel_stop() {
-            Ok(stop) => kernel(exec, stop, ExploreStop::Timed),
-            Err(_) => ExploreStop::Timed,
-        },
+        TimedStop::Expansion(fsl_eval::simulation::ExpansionFailure::Stopped(record)) => {
+            ExploreStop::Stopped(Box::new(record))
+        }
+        TimedStop::Expansion(
+            fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+            | fsl_eval::simulation::ExpansionFailure::Fault(_),
+        ) => ExploreStop::Timed,
         TimedStop::PredicateAllocation { requested, .. } => {
             ExploreStop::Physical(Stop::Physical(PhysicalStop::Allocation {
                 requested_bytes: requested,

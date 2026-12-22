@@ -592,12 +592,8 @@ pub struct Claimed {
 /// Why a replay reached no verdict.
 #[derive(Debug)]
 pub enum ReplayFault<S> {
-    /// A value-limit, storage or physical stop of the route, unchanged.
-    Kernel(filament_exact::Stop),
-    /// A required clause's reading stopped on a bound or an interruption.
+    /// A caller bound, deadline or cancellation stopped the route.
     Incomplete(Box<fsl_foundation::stop_record::StopRecord>),
-    /// The caller's cancellation or deadline.
-    Cancelled(filament_exact::CancelCause),
     /// The protocol system could not be built.
     Protocol,
     /// The model admission refused the subject.
@@ -952,7 +948,7 @@ fn replay_steps<A: FiniteReplayEvaluator, M: MemoryModel>(
         return Err(ReplayFault::kernel(stop.clone()));
     }
     let initial = initial.map_err(|refusal| match refusal {
-        ProtocolRefusal::InitialStop(stop) => ReplayFault::expansion(stop, formula),
+        ProtocolRefusal::Stopped(stop) => ReplayFault::Incomplete(Box::new(stop)),
         ProtocolRefusal::Encoding(error) => ReplayFault::Identity(error),
         _ => ReplayFault::Protocol,
     })?;
@@ -1480,7 +1476,7 @@ pub struct PackageReplayFinding<'a> {
 #[implements("FR-941-AC-16")]
 fn built<S>(refusal: ProtocolRefusal) -> ReplayFault<S> {
     match refusal {
-        ProtocolRefusal::InitialStop(stop) if stop.kernel.is_some() => ReplayFault::Stopped(stop),
+        ProtocolRefusal::Stopped(stop) => ReplayFault::Incomplete(Box::new(stop)),
         ProtocolRefusal::Encoding(error) => ReplayFault::Identity(error),
         _ => ReplayFault::Protocol,
     }

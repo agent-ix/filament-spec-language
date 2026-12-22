@@ -265,12 +265,10 @@ fn digital_refusal(refusal: &DigitalRefusal, exec: &EvalContext<'_>) -> Refusal 
             crate::model_check::ModelCheckRefusal::SpillStorage(error.clone()),
             exec,
         ),
-        DigitalRefusal::SpillMemoryCeiling => {
-            super::items::model_refusal(
-                crate::model_check::ModelCheckRefusal::SpillMemoryCeiling,
-                exec,
-            )
-        }
+        DigitalRefusal::SpillMemoryCeiling => super::items::model_refusal(
+            crate::model_check::ModelCheckRefusal::SpillMemoryCeiling,
+            exec,
+        ),
         DigitalRefusal::Strict(strict) => {
             let mut detail = Map::new();
             match strict {

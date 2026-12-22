@@ -228,7 +228,7 @@ fn evaluate_contract<E>(
         .initial_cases(ctx)
         .map_err(ContractRefusal::Expansion)?;
     let stopped = |stop: ExpansionFailure| {
-        if stop.allocation_requested.is_some() {
+        if stop.allocation_requested().is_some() {
             return Err(ContractRefusal::Expansion(stop));
         }
         Ok(ContractOutcome::Stopped {
@@ -562,7 +562,7 @@ fn open<'a>(
         .map_err(|refusal| match refusal {
             SubjectRefusal::Admission(failure) => admission(*failure),
             SubjectRefusal::Stopped(stop)
-                if stop.allocation_requested.is_some() || !stop.is_internal_failure() =>
+                if stop.allocation_requested().is_some() || !stop.is_internal_failure() =>
             {
                 ContractRefusal::Expansion(stop)
             }

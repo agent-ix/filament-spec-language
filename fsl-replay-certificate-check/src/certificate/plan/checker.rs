@@ -126,12 +126,15 @@ pub(super) fn stop_cause(stop: RuleStop) -> PlanStopCause {
 /// A carried kernel stop is the check's stop; any other expansion stop is
 /// the native failure it reports.
 pub(super) fn expansion_stop(stop: ExpansionFailure) -> Stop {
-    match stop.into_kernel_stop() {
-        Ok(filament_exact::Stop::Cancelled { cause }) => {
-            Stop::Cause(PlanStopCause::Cancelled(cause))
+    match stop {
+        ExpansionFailure::Stopped(record)
+            if record.setting == Some(fsl_foundation::stop_record::DEADLINE_SETTING) =>
+        {
+            Stop::Cause(PlanStopCause::Cancelled(filament_exact::CancelCause::Deadline))
         }
-        Ok(kernel) => Stop::Cause(PlanStopCause::Stopped(kernel)),
-        Err(stop) => Stop::Error(PlanSearchError::Expansion(stop)),
+        stop @ (ExpansionFailure::Stopped(_)
+        | ExpansionFailure::Allocation { .. }
+        | ExpansionFailure::Fault(_)) => Stop::Error(PlanSearchError::Expansion(stop)),
     }
 }
 

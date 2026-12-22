@@ -296,17 +296,27 @@ pub(crate) fn order_key(
     let numbers = Numbers::of(ctx);
     Ok(match value {
         Value::Boolean(flag) => OrderKey::Boolean(*flag),
-        Value::Integer(integer) => OrderKey::Number(numbers.rational(integer).map_err(stopped)?),
-        Value::Rational(rational) => OrderKey::Number(numbers.copy(rational).map_err(stopped)?),
+        Value::Integer(integer) => OrderKey::Number(
+            numbers
+                .rational(integer)
+                .map_err(ExpansionFailure::from_stop)?,
+        ),
+        Value::Rational(rational) => OrderKey::Number(
+            numbers
+                .copy(rational)
+                .map_err(ExpansionFailure::from_stop)?,
+        ),
         Value::Decimal(decimal) => OrderKey::Number(
             decimal
                 .representation()
                 .to_rational(ctx.bounds(), ctx.builder())
-                .map_err(stopped)?,
+                .map_err(ExpansionFailure::from_stop)?,
         ),
-        Value::Quantity(quantity) => {
-            OrderKey::Number(numbers.copy(quantity.magnitude()).map_err(stopped)?)
-        }
+        Value::Quantity(quantity) => OrderKey::Number(
+            numbers
+                .copy(quantity.magnitude())
+                .map_err(ExpansionFailure::from_stop)?,
+        ),
         Value::Enum(member) => OrderKey::Rank(member.rank()),
         _ => OrderKey::Bytes(
             super::encode::bounded::value_bytes(value, typing, super::identity_limits(), ctx)
@@ -331,7 +341,8 @@ fn sort_keyed<K, T>(
     keyed: &mut [(K, T)],
     compare: impl Fn(&K, &K) -> Result<Ordering, Stop>,
 ) -> Result<(), ExpansionFailure> {
-    fsl_eval_kernel::try_sort_by(keyed, |left, right| compare(&left.0, &right.0)).map_err(stopped)
+    fsl_eval_kernel::try_sort_by(keyed, |left, right| compare(&left.0, &right.0))
+        .map_err(ExpansionFailure::from_stop)
 }
 
 /// `items` sorted by `key`, every key computed first and compared under the
@@ -417,7 +428,7 @@ fn copied_values(
         copies.push(
             value
                 .checked_copy(ctx.bounds(), ctx.builder())
-                .map_err(stopped)?,
+                .map_err(ExpansionFailure::from_stop)?,
         );
     }
     Ok(copies)
@@ -688,7 +699,9 @@ fn rendered_value(
     ctx: &EvalContext<'_>,
 ) -> Result<String, ExpansionFailure> {
     match value {
-        Value::Integer(integer) => Numbers::of(ctx).decimal(integer).map_err(stopped),
+        Value::Integer(integer) => Numbers::of(ctx)
+            .decimal(integer)
+            .map_err(ExpansionFailure::from_stop),
         Value::Boolean(flag) => Ok(flag.to_string()),
         _ => text_of(value, typing),
     }
@@ -1032,14 +1045,14 @@ impl ModelSystem<'_> {
                         copies.push(
                             value
                                 .checked_copy(ctx.bounds(), ctx.builder())
-                                .map_err(stopped)?,
+                                .map_err(ExpansionFailure::from_stop)?,
                         );
                     }
                     self.reward_value(reward, copies, &mut *ctx)?
                 }
                 None => zero
                     .checked_copy(ctx.bounds(), ctx.builder())
-                    .map_err(stopped)?,
+                    .map_err(ExpansionFailure::from_stop)?,
             };
             rewards.push((reward_name.clone(), value));
         }
@@ -1504,7 +1517,7 @@ impl ModelSystem<'_> {
         findings: &[super::ModelFinding],
         ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionFailure> {
-        ctx.bounds().poll().map_err(stopped)?;
+        ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         if let Some(classified) = super::guard_stop(findings) {
             // A model expansion records no protocol finding.
             let undefined = match classified {
@@ -1535,7 +1548,7 @@ impl ModelSystem<'_> {
             let supports = self
                 .probabilistic
                 .random_of(vector.declaring.clone(), &vector.name);
-            let mut probability = numbers.one().map_err(stopped)?;
+            let mut probability = numbers.one().map_err(ExpansionFailure::from_stop)?;
             for support in supports {
                 let (_, value) = vector
                     .args
@@ -1546,7 +1559,7 @@ impl ModelSystem<'_> {
                         &probability,
                         support.probability(value).ok_or_else(|| stop(BROKEN))?,
                     )
-                    .map_err(stopped)?;
+                    .map_err(ExpansionFailure::from_stop)?;
             }
             let rewards = self.rewards_of(
                 vector.declaring.clone(),
@@ -1731,8 +1744,10 @@ impl ModelSystem<'_> {
                 identity: None,
                 random: Vec::new(),
                 post: state.clone(),
-                probability: numbers.one().map_err(stopped)?,
-                rewards: self.zero_rewards(ctx).map_err(stopped)?,
+                probability: numbers.one().map_err(ExpansionFailure::from_stop)?,
+                rewards: self
+                    .zero_rewards(ctx)
+                    .map_err(ExpansionFailure::from_stop)?,
             }]));
         }
         let key = match key_policy {
@@ -1791,17 +1806,19 @@ impl ModelSystem<'_> {
             };
             entry.1 += 1;
         }
-        let drawn =
-            draw_weights(operations.values().map(|(weight, _)| weight), ctx).map_err(stopped)?;
+        let drawn = draw_weights(operations.values().map(|(weight, _)| weight), ctx)
+            .map_err(ExpansionFailure::from_stop)?;
         let drawn: BTreeMap<&str, Rational> = operations
             .keys()
             .map(String::as_str)
             .zip(drawn)
             .filter_map(|(operation, weight)| Some((operation, weight?)))
             .collect();
-        let mut total = numbers.zero().map_err(stopped)?;
+        let mut total = numbers.zero().map_err(ExpansionFailure::from_stop)?;
         for weight in drawn.values() {
-            total = numbers.add(&total, weight).map_err(stopped)?;
+            total = numbers
+                .add(&total, weight)
+                .map_err(ExpansionFailure::from_stop)?;
         }
         let mut steps: Vec<(Vec<u8>, WeightedStep)> = Vec::new();
         for action in actions {
@@ -1811,9 +1828,16 @@ impl ModelSystem<'_> {
             let Some(effective_weight) = drawn.get(action.identity.operation.as_str()) else {
                 continue;
             };
-            let count = numbers.count(*identities).map_err(stopped)?;
-            let share = match numbers.div(effective_weight, &total).map_err(stopped)? {
-                Some(share) => numbers.div(&share, &count).map_err(stopped)?,
+            let count = numbers
+                .count(*identities)
+                .map_err(ExpansionFailure::from_stop)?;
+            let share = match numbers
+                .div(effective_weight, &total)
+                .map_err(ExpansionFailure::from_stop)?
+            {
+                Some(share) => numbers
+                    .div(&share, &count)
+                    .map_err(ExpansionFailure::from_stop)?,
                 None => None,
             }
             .ok_or_else(|| stop(BROKEN))?;
@@ -1836,7 +1860,9 @@ impl ModelSystem<'_> {
                         identity: Some(scheduled),
                         random: draw.random,
                         post,
-                        probability: numbers.mul(&share, &draw.probability).map_err(stopped)?,
+                        probability: numbers
+                            .mul(&share, &draw.probability)
+                            .map_err(ExpansionFailure::from_stop)?,
                         rewards: draw.rewards,
                     },
                 ));
@@ -1867,7 +1893,7 @@ impl ModelSystem<'_> {
         super::key_budget::reserve(key_policy, &mut keys, draw.successors.len().min(2))?;
         let mut examples = [None, None];
         for (_, post) in &draw.successors {
-            ctx.bounds().poll().map_err(stopped)?;
+            ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
             let key = match key_policy {
                 Some(policy) => policy.key(self, post.state())?,
                 None => self
@@ -1905,7 +1931,7 @@ impl ModelSystem<'_> {
             .ok_or_else(|| stop(BROKEN))?;
         weight
             .checked_copy(ctx.bounds(), ctx.builder())
-            .map_err(stopped)
+            .map_err(ExpansionFailure::from_stop)
     }
 }
 

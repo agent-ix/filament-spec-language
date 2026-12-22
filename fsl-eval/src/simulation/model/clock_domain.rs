@@ -293,6 +293,8 @@ impl ModelSystem<'_> {
                 }
                 Err(super::walk::exhausted(
                     crate::simulation::expansion::ExpansionLimit::MaxCandidates,
+                    limit,
+                    limit.saturating_add(1),
                 ))
             }
             Err(ClockChoiceFailure::Native(ClockDomainRefusal::Stopped(stop))) => Err(stop),
@@ -544,7 +546,11 @@ impl ModelSystem<'_> {
     ) -> Result<NodeKey, ClockChoiceFailure> {
         use fsl_semantics::model::clock_reference::identity::DeclarationScope;
         let (bounds, storage) = self.funding_bounds(funding)?;
-        let mut poll = |_: u64| bounds.poll().map_err(super::walk::stopped);
+        let mut poll = |_: u64| {
+            bounds
+                .poll()
+                .map_err(crate::simulation::expansion::ExpansionFailure::from_stop)
+        };
         let scope =
             PlaceIdentity::population_with(reference.text(), bounds, storage).map_err(|error| {
                 match error {
@@ -742,6 +748,8 @@ impl ModelSystem<'_> {
                             }
                             return Err(super::walk::exhausted(
                                 crate::simulation::expansion::ExpansionLimit::MaxCandidates,
+                                limit,
+                                u64::try_from(charged).unwrap_or(u64::MAX),
                             )
                             .into());
                         }
@@ -786,7 +794,7 @@ impl ModelSystem<'_> {
                                     return Ok(None);
                                 }
                                 Err(IdentityError::Stopped(stop)) => {
-                                    return Err(ModelKeyError::Stopped(stop).into());
+                                    return Err(ModelKeyError::from(stop).into());
                                 }
                                 Err(IdentityError::Canonical(
                                     error @ (filament_canonical::Error::Limit(_)

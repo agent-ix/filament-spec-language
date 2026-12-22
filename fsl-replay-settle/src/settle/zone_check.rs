@@ -465,10 +465,14 @@ fn stop_record(ctx: &EvalContext<'_>, stop: Stop) -> Result<ZoneCheckRecord, Zon
 }
 
 fn native_replay_refusal(stop: fsl_eval::simulation::ExpansionFailure) -> ZoneSettleRefusal {
-    if stop.allocation_requested.is_some() {
-        ZoneCheckRefusal::NativeConstruction(stop).into()
-    } else {
-        ZoneSettleRefusal::ReplayMaterialization(Box::new(ReplayRefusal::NativeExpansion(stop)))
+    match stop {
+        stop @ fsl_eval::simulation::ExpansionFailure::Allocation { .. } => {
+            ZoneCheckRefusal::NativeConstruction(stop).into()
+        }
+        stop @ (fsl_eval::simulation::ExpansionFailure::Stopped(_)
+        | fsl_eval::simulation::ExpansionFailure::Fault(_)) => {
+            ZoneSettleRefusal::ReplayMaterialization(Box::new(ReplayRefusal::NativeExpansion(stop)))
+        }
     }
 }
 
@@ -989,12 +993,18 @@ fn certified<O>(
                     _ => ZoneCheckRecord::failed(),
                 },
                 ZoneCertificateRefusal::TimedSubject(refusal) => match *refusal {
-                    TimedSubjectRefusal::Construction(stop) => match stop.kernel {
-                        Some(stop) => stop_record(ctx, *stop)?,
-                        None if stop.allocation_requested.is_some() => {
-                            return Err(ZoneCheckRefusal::NativeConstruction(stop).into());
+                    TimedSubjectRefusal::Construction(stop) => match stop {
+                        fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                            ZoneCheckRecord::incomplete(IncompleteCause::Stopped {
+                                stop: Box::new(record),
+                            })
                         }
-                        None => ZoneCheckRecord::failed(),
+                        allocation @ fsl_eval::simulation::ExpansionFailure::Allocation { .. } => {
+                            return Err(ZoneCheckRefusal::NativeConstruction(allocation).into());
+                        }
+                        fsl_eval::simulation::ExpansionFailure::Fault(_) => {
+                            ZoneCheckRecord::failed()
+                        }
                     },
                     TimedSubjectRefusal::Cancelled(cause) => {
                         stop_record(ctx, Stop::Cancelled { cause })?
@@ -1345,9 +1355,10 @@ mod tests {
         else {
             panic!("a raw allocation stop remains typed, not a generic result: {result:?}");
         };
-        assert_eq!(stop.allocation_requested, Some(73));
-        assert_eq!(stop.kernel.as_deref(), Some(&original));
-        assert_eq!(stop.limit, None);
+        assert_eq!(
+            stop,
+            &fsl_eval::simulation::ExpansionFailure::allocation(73)
+        );
     }
 
     #[test]

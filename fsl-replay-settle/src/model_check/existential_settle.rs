@@ -662,15 +662,17 @@ fn settle_closed(
         // recomputation.
         Err(ClosedStop::Undefined { .. }) => row_failed(),
         Err(ClosedStop::Refused) => row_inconclusive(InconclusiveCause::UndecidedSuccessor),
-        Err(ClosedStop::Expansion(stop)) => {
-            if stop.allocation_requested.is_some() {
-                return Err(stop.into());
+        Err(ClosedStop::Expansion(stop)) => match stop {
+            fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                row_stopped_run(IncompleteCause::Stopped { stop: Box::new(record) }, None)
             }
-            match stop.into_kernel_stop() {
-                Ok(stop) => closed_stop_row(ctx, stop)?,
-                Err(_) => row_inconclusive(InconclusiveCause::UndecidedSuccessor),
+            allocation @ fsl_eval::simulation::ExpansionFailure::Allocation { .. } => {
+                return Err(allocation.into());
             }
-        }
+            fsl_eval::simulation::ExpansionFailure::Fault(_) => {
+                row_inconclusive(InconclusiveCause::UndecidedSuccessor)
+            }
+        },
         Err(ClosedStop::Executions { limit }) => row_stopped_run(
             IncompleteCause::ResourceExhausted,
             Some(fsl_foundation::stop_record::StopRecord {

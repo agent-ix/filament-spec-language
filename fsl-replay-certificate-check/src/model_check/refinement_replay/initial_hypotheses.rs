@@ -87,37 +87,20 @@ fn selected<'a>(
 /// Preserve the first native refusal before observing a later cancellation.
 #[implements("FR-1051-AC-43", "FR-1051-AC-44")]
 fn stopped(
-    max_candidates: u64,
+    _max_candidates: u64,
     stop: ExpansionFailure,
     ctx: &EvalContext<'_>,
 ) -> Result<Option<RefinementTraceSettlement>, ReplayRefusal> {
-    if stop.allocation_requested.is_some() {
-        return Err(ReplayRefusal::NativeExpansion(stop));
-    }
-    if stop
-        .kernel
-        .as_deref()
-        .is_some_and(|kernel| !matches!(kernel, filament_exact::Stop::Semantic(_)))
-    {
-        return Err(crate::model_check::graph_replay::expansion_fault(
-            ctx,
-            stop,
-            "a-kernel-stop-is-carried",
-        ));
-    }
-    if stop.cause.code() == Code::Cancelled.as_str() {
-        super::super::replay::poll_cancel(ctx)?;
-        return Err(ReplayRefusal::NativeExpansion(stop));
-    }
-    let reached = if stop.cause.code() == Code::ResourceExhausted.as_str() {
-        match stop.limit {
-            Some(ExpansionLimit::MaxCandidates) => {
-                ModelCheckLimit::MaxCandidates.stop_record(max_candidates, None)
-            }
-            Some(_) | None => return Err(ReplayRefusal::NativeExpansion(stop)),
+    let reached = match &stop {
+        ExpansionFailure::Stopped(record)
+            if record.cause == fsl_foundation::stop_record::StopCause::Cancelled =>
+        {
+            super::super::replay::poll_cancel(ctx)?;
+            return Err(ReplayRefusal::NativeExpansion(stop));
         }
-    } else {
-        return Err(ReplayRefusal::NativeExpansion(stop));
+        ExpansionFailure::Stopped(record)
+            if record.setting == Some("expansion.max_candidates") => record.clone(),
+        _ => return Err(ReplayRefusal::NativeExpansion(stop)),
     };
     Ok(Some(RefinementTraceSettlement::Stopped(reached)))
 }

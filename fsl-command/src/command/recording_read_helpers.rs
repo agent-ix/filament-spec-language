@@ -322,10 +322,10 @@ pub(super) fn finish_recording_acquisition_headers(
                             valid &= header.set_numeric("requested", *requested as u128);
                         }
                         Prefix::Expansion(Expansion::Expansion(stop)) => {
-                            if let Some(requested) = stop.allocation_requested {
+                            if let Some(requested) = stop.allocation_requested() {
                                 valid &= header.set_numeric("requested", requested as u128);
                             }
-                            if let Some(limit) = stop.limit {
+                            if let Some(limit) = stop.limit() {
                                 valid &= header.set_static("resource", limit.limit_name());
                             }
                         }

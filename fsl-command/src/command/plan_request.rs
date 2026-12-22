@@ -775,7 +775,7 @@ mod tests {
         let Err(PlanSearchError::Expansion(stop)) = returned else {
             panic!("expected the original expansion stop: {returned:?}");
         };
-        assert_eq!(stop.kernel.as_deref(), Some(&allocation()));
+        assert_eq!(stop.allocation_requested(), Some(usize::MAX));
 
         let returned = cause(PlanSearchError::RuleStopped(Box::new(
             RuleStop::NativeConstruction(Box::new(ExpansionFailure::from_stop(allocation()))),
@@ -786,7 +786,7 @@ mod tests {
         let RuleStop::NativeConstruction(stop) = *rule else {
             panic!("expected the native allocation failure: {rule:?}");
         };
-        assert_eq!(stop.kernel.as_deref(), Some(&allocation()));
+        assert_eq!(stop.allocation_requested(), Some(usize::MAX));
     }
 
     fn refusal(member: Value) -> (String, &'static str) {

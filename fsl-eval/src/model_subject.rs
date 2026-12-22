@@ -26,7 +26,6 @@ use fsl_semantics::model::footprint::{FootprintDerivationError, SymbolicLocation
 use ix_trace_rs::implements;
 
 use crate::context::EvalContext;
-use crate::simulation::expansion::ExpansionFailure;
 use crate::simulation::model::{ClauseOutcome, ModelSimState, ModelSimulationRequest};
 use crate::simulation::protocol::{ResolvedMemory, StepReads};
 use crate::simulation::ExpansionFailure;

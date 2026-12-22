@@ -1596,20 +1596,28 @@ enum DigitalStop {
     /// The graph passed a limit or the timed port could not read a state.
     Unbounded,
     /// The kernel stopped an operation under the route's bounds.
-    Stopped(filament_exact::Stop),
+    Stopped(fsl_eval::simulation::ExpansionFailure),
 }
 
 impl From<filament_exact::Stop> for DigitalStop {
     fn from(stop: filament_exact::Stop) -> Self {
-        Self::Stopped(stop)
+        Self::Stopped(fsl_eval::simulation::ExpansionFailure::from_stop(stop))
     }
 }
 
 /// A kernel stop is carried; any other stop is a graph the subject cannot
 /// bound.
-fn digital_refusal(ctx: &EvalContext<'_>, stop: DigitalStop) -> ReplayRefusal {
+fn digital_refusal(_ctx: &EvalContext<'_>, stop: DigitalStop) -> ReplayRefusal {
     match stop {
-        DigitalStop::Stopped(stop) => stop_refusal(ctx, stop),
+        DigitalStop::Stopped(fsl_eval::simulation::ExpansionFailure::Stopped(record)) => {
+            ReplayRefusal::Stopped(record)
+        }
+        DigitalStop::Stopped(stop @ fsl_eval::simulation::ExpansionFailure::Allocation { .. }) => {
+            ReplayRefusal::NativeExpansion(stop)
+        }
+        DigitalStop::Stopped(fsl_eval::simulation::ExpansionFailure::Fault(_)) => {
+            ReplayRefusal::ModelGraphMismatch { member: "timed-expansion" }
+        }
         DigitalStop::Unbounded => ReplayRefusal::ModelGraphMismatch {
             member: "digital_state_graph",
         },
@@ -1726,16 +1734,16 @@ impl CheckedDigitalGraph {
         let key_of = |state: &TimedState, ctx: &EvalContext<'_>| {
             timed.state_key(state, ctx).map_err(|error| match error {
                 fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
-                    DigitalStop::Stopped(stop)
+                    DigitalStop::Stopped(fsl_eval::simulation::ExpansionFailure::from_stop(stop))
                 }
                 _ => DigitalStop::Unbounded,
             })
         };
         let timed_stop = |stop: TimedStop| match stop {
-            TimedStop::PredicateStopped(stop) => DigitalStop::Stopped(stop),
-            TimedStop::Expansion(stop) => stop
-                .kernel
-                .map_or(DigitalStop::Unbounded, |stop| DigitalStop::Stopped(*stop)),
+            TimedStop::PredicateStopped(stop) => DigitalStop::Stopped(
+                fsl_eval::simulation::ExpansionFailure::from_stop(stop),
+            ),
+            TimedStop::Expansion(stop) => DigitalStop::Stopped(stop),
             _ => DigitalStop::Unbounded,
         };
         let mut admit = |graph: &mut Self,
@@ -2254,13 +2262,16 @@ fn explore_closure(
 
 /// The refusal of an expansion that stopped: preserve a carried kernel stop.
 pub(super) fn expansion_fault(
-    ctx: &EvalContext<'_>,
+    _ctx: &EvalContext<'_>,
     stop: fsl_eval::simulation::ExpansionFailure,
     cause: &'static str,
 ) -> ReplayRefusal {
-    match stop.kernel {
-        Some(kernel) => stop_refusal(ctx, *kernel),
-        None => fault(cause),
+    match stop {
+        fsl_eval::simulation::ExpansionFailure::Stopped(record) => ReplayRefusal::Stopped(record),
+        stop @ fsl_eval::simulation::ExpansionFailure::Allocation { .. } => {
+            ReplayRefusal::NativeExpansion(stop)
+        }
+        fsl_eval::simulation::ExpansionFailure::Fault(_) => fault(cause),
     }
 }
 

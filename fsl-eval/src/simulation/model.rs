@@ -1755,7 +1755,7 @@ pub struct ModelSystem<'a> {
     diagnostic_budget: Option<DiagnosticAccounting>,
     /// Finite replay only: the first kernel stop an evaluation met, behind
     /// the expansion stop or finding it becomes (FR-941).
-    replay_denial: Option<std::sync::OnceLock<Stop>>,
+    replay_denial: Option<std::sync::OnceLock<fsl_foundation::stop_record::StopRecord>>,
     footprints: footprints::FootprintCache,
     /// [`Self::universe_declaring`] per field, computed once.
     declaring: std::sync::Mutex<BTreeMap<DeclarationKey, Option<Vec<ObjectReference>>>>,

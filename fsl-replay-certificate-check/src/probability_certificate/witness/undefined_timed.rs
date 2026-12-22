@@ -660,12 +660,16 @@ fn unique_deterministic_due_winner(
 /// A kernel stop inside an expansion refusal is carried as the error; a
 /// refusal alone is `Ok`, for the caller to read as its own answer.
 fn carried(
-    mut stop: fsl_eval::simulation::ExpansionFailure,
+    stop: fsl_eval::simulation::ExpansionFailure,
     meter: &ProbabilityCheck<'_>,
 ) -> Result<(), ProbabilityWitnessError> {
-    match stop.kernel.take() {
-        Some(kernel) => Err(meter.stop_error(*kernel).into()),
-        None => Ok(()),
+    let _ = meter;
+    match stop {
+        fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+            Err(ProbabilityDocumentError::Stopped(Box::new(record)).into())
+        }
+        fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+        | fsl_eval::simulation::ExpansionFailure::Fault(_) => Ok(()),
     }
 }
 
@@ -1162,11 +1166,14 @@ fn read_predicate(
             &[(predicate, binding, Vec::new())],
             &mut meter.ctx_mut(),
         )
-        .map_err(|mut stop| match stop.kernel.take() {
-            Some(kernel) => ProbabilityWitnessError::from(meter.stop_error(*kernel)),
-            None => ProbabilityWitnessError::Build(Box::new(
-                crate::ExactProbBuildIssue::Expansion(stop),
-            )),
+        .map_err(|stop| match stop {
+            fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                ProbabilityWitnessError::from(ProbabilityDocumentError::Stopped(Box::new(record)))
+            }
+            stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+            | fsl_eval::simulation::ExpansionFailure::Fault(_)) => {
+                ProbabilityWitnessError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(stop)))
+            }
         })?;
     let reading = readings.pop().ok_or(ProbabilityWitnessError::Refused)?;
     Ok(meter.kernel(reading.at(state.clocks(), &meter.ctx()))?)

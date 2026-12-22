@@ -355,13 +355,7 @@ pub(super) fn build(
             );
             continue;
         }
-        let rows = distributions(
-            system,
-            &state,
-            question.workload,
-            question.identity,
-            scope,
-        )?;
+        let rows = distributions(system, &state, question.workload, question.identity, scope)?;
         if rows.is_empty() {
             reading.reserve(scope, entry)?;
             states.insert(

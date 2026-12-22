@@ -65,9 +65,10 @@ fn expansion_refusal(
     stop: fsl_eval::simulation::ExpansionFailure,
     otherwise: impl FnOnce(fsl_eval::simulation::ExpansionFailure) -> ProductClosureRefusal,
 ) -> ProductClosureRefusal {
-    match stop.into_kernel_stop() {
-        Ok(kernel) => super::kernel_refusal(exec, kernel),
-        Err(stop) => otherwise(stop),
+    match stop {
+        stop @ fsl_eval::simulation::ExpansionFailure::Stopped(_) => otherwise(stop),
+        stop @ fsl_eval::simulation::ExpansionFailure::Allocation { .. } => otherwise(stop),
+        stop @ fsl_eval::simulation::ExpansionFailure::Fault(_) => otherwise(stop),
     }
 }
 
@@ -180,15 +181,12 @@ fn reconstruct(
                     crate::certificate::exact_ops::stopped_cause(record),
                 );
             }
-            let stop = match stop.into_kernel_stop() {
-                Ok(kernel) => return super::kernel_refusal(exec, kernel),
-                Err(stop) => stop,
-            };
-            if stop.allocation_requested.is_some() {
-                return ProductClosureRefusal::NativeConstruction(stop);
-            }
-            match stop.limit {
-                Some(ExpansionLimit::MaxCandidates) => stopped(
+            match stop {
+                fsl_eval::simulation::ExpansionFailure::Allocation { .. } => {
+                    ProductClosureRefusal::NativeConstruction(stop)
+                }
+                fsl_eval::simulation::ExpansionFailure::Stopped(record)
+                    if record.setting == Some("expansion.max_candidates") => stopped(
                     ModelCheckLimit::MaxCandidates,
                     request.subjects[alias_index]
                         .simulation
@@ -198,13 +196,14 @@ fn reconstruct(
                 ),
                 // A value or storage limit with no kernel stop beside it
                 // names no budget of this check.
-                Some(ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_)) => {
-                    ProductClosureRefusal::Stopped(IncompleteCause::ResourceExhausted)
+                fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                    ProductClosureRefusal::Stopped(IncompleteCause::Stopped {
+                        stop: Box::new(record),
+                    })
                 }
-                None if stop.is_internal_failure() => {
+                fsl_eval::simulation::ExpansionFailure::Fault(_) => {
                     ProductClosureRefusal::Recompute("model-expansion")
                 }
-                None => ProductClosureRefusal::Stopped(IncompleteCause::ResourceExhausted),
             }
         })?;
         if !expansion.findings.is_empty() && graph.undefined.is_none() {

@@ -228,7 +228,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 let observation = self.model.observation_of(observed, ctx)?;
                 let payload = payload
                     .checked_copy(ctx.bounds(), ctx.builder())
-                    .map_err(ModelKeyError::Stopped)?;
+                    .map_err(ModelKeyError::from)?;
                 self.evaluator
                     .evaluate_protocol_slot(
                         body,
@@ -243,7 +243,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 let observation = self.package_observation(observed, ctx)?;
                 let payload = payload
                     .checked_copy(ctx.bounds(), ctx.builder())
-                    .map_err(ModelKeyError::Stopped)?;
+                    .map_err(ModelKeyError::from)?;
                 let binders = self.package_supplied_binders(
                     [(binder, Some(payload))],
                     &observation,

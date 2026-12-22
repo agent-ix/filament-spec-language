@@ -7,7 +7,7 @@ use filament_semantic_value::selection::DefinitionRef;
 use ix_trace_rs::implements;
 
 use crate::context::EvalContext;
-use crate::simulation::expansion::{ExpansionFailure, StateFindings};
+use crate::simulation::{ExpansionFailure, StateFindings};
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::StateKey;
 use fsl_foundation::diagnostic::EncodingRefusal;

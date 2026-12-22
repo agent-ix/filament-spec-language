@@ -938,27 +938,32 @@ fn source_failure(
     ctx: &EvalContext<'_>,
 ) -> RunCause {
     let error = match error {
-        PlanReaderError::Policy(fsl_eval::automaton::PolicyStateError::Stopped(stop)) => {
-            return super::ctx_stop(ctx, stop);
-        }
-        PlanReaderError::Policy(fsl_eval::automaton::PolicyStateError::Cancelled(cause)) => {
-            return super::ctx_stop(ctx, Stop::Cancelled { cause });
+        PlanReaderError::Policy(fsl_eval::automaton::PolicyStateError::Stopped(record)) => {
+            return super::ctx_stop_record(record);
         }
         PlanReaderError::Stopped(stop) => return super::ctx_stop(ctx, stop),
         PlanReaderError::Policy(policy) => {
             return plan_rule_failure(Box::new(RuleStop::NativePolicy(policy)));
         }
-        PlanReaderError::Native(mut stop) => {
-            if let Some(original) = stop.kernel.take() {
-                return super::ctx_stop(ctx, *original);
+        PlanReaderError::Native(stop) => match stop {
+            fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                return super::ctx_stop_record(record);
             }
-            PlanReaderError::Native(stop)
-        }
+            fsl_eval::simulation::ExpansionFailure::Allocation { requested_bytes } => {
+                return RunCause::NativeConstruction {
+                    requested: requested_bytes,
+                    location: None,
+                };
+            }
+            fsl_eval::simulation::ExpansionFailure::Fault(_) => {
+                return method_failure("ordinary native reservation unexpectedly denied");
+            }
+        },
         error => error,
     };
     let location = match &error {
         PlanReaderError::Native(stop) => {
-            return match stop.allocation_requested {
+            return match stop.allocation_requested() {
                 Some(requested) => RunCause::NativeConstruction {
                     requested,
                     location: None,
@@ -1089,7 +1094,7 @@ fn plan_failure(error: PlanSearchError<RuleStop>) -> RunCause {
         other => other,
     };
     if let PlanSearchError::Expansion(stop) = &error {
-        if let Some(requested) = stop.allocation_requested {
+        if let Some(requested) = stop.allocation_requested() {
             return RunCause::NativeConstruction {
                 requested,
                 location: None,
@@ -1148,7 +1153,7 @@ fn plan_rule_failure(stop: Box<RuleStop>) -> RunCause {
             requested,
             location,
         },
-        RuleStop::NativeConstruction(ref original) => match original.allocation_requested {
+        RuleStop::NativeConstruction(ref original) => match original.allocation_requested() {
             Some(requested) => RunCause::NativeConstruction {
                 requested,
                 location: None,

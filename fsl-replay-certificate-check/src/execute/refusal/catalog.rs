@@ -188,7 +188,7 @@ fn initial_mapping_catalog(
     use fsl_replay_base::proof_result::refinement_values::EvalFailure;
     if let EvalFailure::Evaluation(outcome) = &original.cause {
         if let Some(stop) = outcome.allocation_stop() {
-            return stop.cause;
+            return stop.catalog_code();
         }
     }
     filament_semantic_value::catalog::CatalogCode::new("invalid_runtime_input", "invalid-value")
@@ -366,7 +366,7 @@ impl super::ReplayAllocation for ReplayRefusal {
             Self::Admission(failure) => failure.allocation_requested(),
             Self::ObservedTemporalRefusal(TemporalRefusal::NativeConstruction(outcome)) => outcome
                 .allocation_stop()
-                .and_then(|stop| stop.allocation_requested),
+                .and_then(|stop| stop.allocation_requested()),
             Self::ModelTrace(refusal) => match refusal.as_ref() {
                 crate::trace_refusal::ModelTraceRefusal::Encoding(
                     fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
@@ -379,13 +379,13 @@ impl super::ReplayAllocation for ReplayRefusal {
                 ) => Some(*requested),
                 _ => None,
             },
-            Self::NativeExpansion(stop) => stop.allocation_requested,
+            Self::NativeExpansion(stop) => stop.allocation_requested(),
             Self::InitialMapping(original) => match &original.cause {
                 fsl_replay_base::proof_result::refinement_values::EvalFailure::Evaluation(
                     outcome,
                 ) => outcome
                     .allocation_stop()
-                    .and_then(|stop| stop.allocation_requested),
+                    .and_then(|stop| stop.allocation_requested()),
                 _ => None,
             },
             _ => None,
@@ -410,7 +410,7 @@ impl ReplayRefusal {
                     .unwrap_or(Code::RuntimeInvariant)
             }
             Self::NativeExpansion(stop) => {
-                Code::from_code(stop.cause.code()).unwrap_or(Code::RuntimeInvariant)
+                Code::from_code(stop.catalog_code().code()).unwrap_or(Code::RuntimeInvariant)
             }
             Self::Provision(refusal) => refusal.code(),
             Self::FamilyIncomplete(cause) => {
@@ -511,7 +511,7 @@ impl ReplayRefusal {
                         }
                     },
                     Open::Subject(Subject::Stopped(stop)) => {
-                        Code::from_code(stop.cause.code()).unwrap_or(Code::RuntimeInvariant)
+                        Code::from_code(stop.catalog_code().code()).unwrap_or(Code::RuntimeInvariant)
                     }
                     Open::Subject(Subject::InitialStateLimit(_)) => Code::ResourceExhausted,
                     Open::Subject(Subject::ProtocolSubject | Subject::ProtocolAbstractSide) => {
@@ -597,7 +597,7 @@ impl ReplayRefusal {
             Self::NativeClause(original) => Some(native_clause_catalog(original).cause()),
             Self::NativeClausePreparation(original) => native_package_input_catalog(original).1,
             Self::InitialMapping(original) => Some(initial_mapping_catalog(original).cause()),
-            Self::NativeExpansion(stop) => Some(stop.cause.cause()),
+            Self::NativeExpansion(stop) => Some(stop.catalog_code().cause()),
             Self::Provision(_) => None,
             Self::FamilyIncomplete(cause) => Some(&cause.cause),
             Self::ConsumingUse { failure, .. } => Some(failure.catalog_cause()),
@@ -640,7 +640,7 @@ impl ReplayRefusal {
                             Some(fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).1)
                         }
                     },
-                    Open::Subject(Subject::Stopped(stop)) => Some(stop.cause.cause()),
+                    Open::Subject(Subject::Stopped(stop)) => Some(stop.catalog_code().cause()),
                     Open::Subject(Subject::InitialStateLimit(_)) => {
                         Some("insufficient-next-charge")
                     }

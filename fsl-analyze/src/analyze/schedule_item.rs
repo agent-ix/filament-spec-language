@@ -154,32 +154,43 @@ pub(super) fn subject_item<'a>(
             let miss = match miss_wire(&name, &unit, &subject, &outcome, &exec) {
                 Ok(miss) => miss,
                 Err(stop) => {
-                    return Ok(EngineReport::Refused(
-                        super::items::kernel_stop_refusal(stop),
-                    ))
+                    return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                        stop,
+                    )))
                 }
             };
             let checked = match schedule.settle(outcome, &exec) {
                 Ok(checked) => checked,
                 Err(stop) => {
-                    return Ok(EngineReport::Refused(
-                        super::items::kernel_stop_refusal(stop),
-                    ))
+                    return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                        stop,
+                    )))
                 }
             };
             let (terminal, outcome) = match fsl_replay::settle::closed_form_terminal(
-                request_index, fsl_foundation::BackendId::new(manifest::BACKEND_ID),
-                &expected, checked, exec.bounds(), exec.builder(),
+                request_index,
+                fsl_foundation::BackendId::new(manifest::BACKEND_ID),
+                &expected,
+                checked,
+                exec.bounds(),
+                exec.builder(),
             ) {
                 Ok(pair) => pair,
-                Err(fsl_replay::settle::ClosedFormTerminalRefusal::Retention(original, failure)) => {
+                Err(fsl_replay::settle::ClosedFormTerminalRefusal::Retention(
+                    original,
+                    failure,
+                )) => {
                     let (value, _, _) = original.into_parts();
                     let original = match stopped_outcome(value) {
                         Ok(original) => original,
-                        Err(terminal) => return Err(super::AnalyzeRefusal::ClosedFormRetentionInvariant {
-                            subject: Box::new(subject), terminal, miss,
-                            accounting: Box::new(accounting),
-                        }),
+                        Err(terminal) => {
+                            return Err(super::AnalyzeRefusal::ClosedFormRetentionInvariant {
+                                subject: Box::new(subject),
+                                terminal,
+                                miss,
+                                accounting: Box::new(accounting),
+                            })
+                        }
                     };
                     return Err(super::AnalyzeRefusal::ClosedFormRetention {
                         subject: Box::new(subject),
@@ -187,10 +198,11 @@ pub(super) fn subject_item<'a>(
                         miss,
                         accounting: Box::new(accounting),
                         failure,
-                    })
+                    });
                 }
-                Err(fsl_replay::settle::ClosedFormTerminalRefusal::ForeignClaim(original)) =>
-                    return Err(super::AnalyzeRefusal::ClosedFormClaim(Box::new(original))),
+                Err(fsl_replay::settle::ClosedFormTerminalRefusal::ForeignClaim(original)) => {
+                    return Err(super::AnalyzeRefusal::ClosedFormClaim(Box::new(original)))
+                }
             };
             super::accounting::update(&mut accounting, |record| {
                 super::settlement::accounting::value_stop(record, terminal.value())
@@ -244,13 +256,9 @@ fn subject_of(
     let mut matching = None;
     let model = package.checked().task_sets();
     for checked in model.claims() {
-        if fsl_semantics::source::schedule_claim_occurrence(
-            checked,
-            exec.bounds(),
-            exec.builder(),
-        )
-        .map_err(Lowering::Stopped)?
-        .as_ref()
+        if fsl_semantics::source::schedule_claim_occurrence(checked, exec.bounds(), exec.builder())
+            .map_err(Lowering::Stopped)?
+            .as_ref()
             == Some(claim)
         {
             matching = Some(checked);
@@ -259,17 +267,18 @@ fn subject_of(
     }
     let checked = matching.ok_or(Lowering::Absent)?;
     let set = model.task_set_of(checked).ok_or(Lowering::Absent)?;
-    let name = QualifiedName::new(vec![identifier(set.name(), exec)?])
-        .map_err(|_| Lowering::Absent)?;
+    let name =
+        QualifiedName::new(vec![identifier(set.name(), exec)?]).map_err(|_| Lowering::Absent)?;
     let tasks = set
         .tasks()
         .iter()
         .map(|checked_task| task(checked_task, exec))
         .collect::<Result<Vec<_>, _>>()?;
-    let task_set = admission::task_set(name, tasks, exec.route()).map_err(|failure| match failure {
-        admission::Admission::Stopped(stop) => Lowering::Stopped(stop),
-        admission::Admission::Refused(refusal) => Lowering::Refused(refusal),
-    })?;
+    let task_set =
+        admission::task_set(name, tasks, exec.route()).map_err(|failure| match failure {
+            admission::Admission::Stopped(stop) => Lowering::Stopped(stop),
+            admission::Admission::Refused(refusal) => Lowering::Refused(refusal),
+        })?;
     let claim = match &checked.claim() {
         filament_checked::model::task::ScheduleClaim::Schedulable(policy) => {
             ClosedFormScheduleClaim::Schedulable(*policy)
@@ -277,14 +286,17 @@ fn subject_of(
         filament_checked::model::task::ScheduleClaim::Response { task, bound } => {
             ClosedFormScheduleClaim::Response {
                 task: identifier(task, exec)?,
-                bound: bound.checked_copy(exec.bounds(), exec.builder()).map_err(Lowering::Stopped)?,
+                bound: bound
+                    .checked_copy(exec.bounds(), exec.builder())
+                    .map_err(Lowering::Stopped)?,
             }
         }
     };
-    let subject = admission::subject(task_set, claim, exec.route()).map_err(|failure| match failure {
-        admission::Admission::Stopped(stop) => Lowering::Stopped(stop),
-        admission::Admission::Refused(refusal) => Lowering::Refused(refusal),
-    })?;
+    let subject =
+        admission::subject(task_set, claim, exec.route()).map_err(|failure| match failure {
+            admission::Admission::Stopped(stop) => Lowering::Stopped(stop),
+            admission::Admission::Refused(refusal) => Lowering::Refused(refusal),
+        })?;
     let unit = set.unit().map(str::to_owned).unwrap_or_default();
     Ok((subject, checked.name().to_owned(), unit))
 }
@@ -302,10 +314,14 @@ fn task(
 ) -> Result<ClosedFormTask, Lowering> {
     use filament_checked::model::task::{Arrival, Wcet};
     let copy = |value: &filament_exact::Rational| {
-        value.checked_copy(exec.bounds(), exec.builder()).map_err(Lowering::Stopped)
+        value
+            .checked_copy(exec.bounds(), exec.builder())
+            .map_err(Lowering::Stopped)
     };
     let arrival = match task.arrival() {
-        Arrival::Periodic { period } => Arrival::Periodic { period: copy(period)? },
+        Arrival::Periodic { period } => Arrival::Periodic {
+            period: copy(period)?,
+        },
         Arrival::Sporadic { min_interarrival } => Arrival::Sporadic {
             min_interarrival: copy(min_interarrival)?,
         },
@@ -346,25 +362,26 @@ pub(super) fn miss_wire(
     let ClosedFormOutcome::Miss(evidence) = outcome else {
         return Ok(None);
     };
-    let rational = |value: &filament_exact::Rational| -> Result<serde_json::Value, filament_exact::Stop> {
-        let numerator = fsl_foundation::scalar_wire::integer_text(
-            value.numerator(),
-            exec.bounds().limits().text_input_bytes,
-            exec.bounds(),
-            exec.builder(),
-        )?;
-        let denominator = fsl_foundation::scalar_wire::integer_text(
-            value.denominator(),
-            exec.bounds().limits().text_input_bytes,
-            exec.bounds(),
-            exec.builder(),
-        )?;
-        Ok(serde_json::json!({
-            "type": "rational",
-            "numerator": numerator,
-            "denominator": denominator,
-        }))
-    };
+    let rational =
+        |value: &filament_exact::Rational| -> Result<serde_json::Value, filament_exact::Stop> {
+            let numerator = fsl_foundation::scalar_wire::integer_text(
+                value.numerator(),
+                exec.bounds().limits().text_input_bytes,
+                exec.bounds(),
+                exec.builder(),
+            )?;
+            let denominator = fsl_foundation::scalar_wire::integer_text(
+                value.denominator(),
+                exec.bounds().limits().text_input_bytes,
+                exec.bounds(),
+                exec.builder(),
+            )?;
+            Ok(serde_json::json!({
+                "type": "rational",
+                "numerator": numerator,
+                "denominator": denominator,
+            }))
+        };
     let miss = match evidence {
         MissEvidence::FixedPriority {
             task,
@@ -375,7 +392,8 @@ pub(super) fn miss_wire(
                 .task_set()
                 .tasks()
                 .iter()
-                .find(|found| &found.name == task) else {
+                .find(|found| &found.name == task)
+            else {
                 return Ok(None);
             };
             let Some(last) = iterates.last() else {
@@ -389,15 +407,12 @@ pub(super) fn miss_wire(
                 exec.bounds(),
                 exec.builder(),
             )?;
-            let arrival = admission::interval(&found.arrival)
-                .checked_copy(exec.bounds(), exec.builder())?;
+            let arrival =
+                admission::interval(&found.arrival).checked_copy(exec.bounds(), exec.builder())?;
             let offset = rational_arithmetic(RationalArithmetic::Multiply(&job, &arrival), exec)?;
             let jitter = found.jitter.checked_copy(exec.bounds(), exec.builder())?;
             let sum = rational_arithmetic(RationalArithmetic::Add(last, &jitter), exec)?;
-            let response = rational_arithmetic(
-                RationalArithmetic::Subtract(&sum, &offset),
-                exec,
-            )?;
+            let response = rational_arithmetic(RationalArithmetic::Subtract(&sum, &offset), exec)?;
             let bound = match subject.claim() {
                 ClosedFormScheduleClaim::Response { bound, .. } => {
                     bound.checked_copy(exec.bounds(), exec.builder())?

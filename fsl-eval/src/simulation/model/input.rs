@@ -153,6 +153,20 @@ impl From<StopRecord> for ProtocolNodeReadError {
     }
 }
 
+impl From<Stop> for ProtocolNodeReadError {
+    fn from(stop: Stop) -> Self {
+        match crate::simulation::ExpansionFailure::from_stop(stop) {
+            crate::simulation::ExpansionFailure::Stopped(record) => Self::from(record),
+            crate::simulation::ExpansionFailure::Allocation { requested_bytes } => {
+                Self::Footprint(FootprintDerivationError::Allocation { requested_bytes })
+            }
+            crate::simulation::ExpansionFailure::Fault(code) => {
+                Self::Footprint(FootprintDerivationError::Fault(code))
+            }
+        }
+    }
+}
+
 impl From<fsl_package_read::BareSelectionFailure> for ProtocolNodeReadError {
     fn from(failure: fsl_package_read::BareSelectionFailure) -> Self {
         Self::Selection(Box::new(failure))
@@ -3410,7 +3424,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         key: ObjectReference,
         binding: String,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Evaluation, InternalFault>;
+    ) -> Result<Evaluation, CallFailure>;
 
     /// [`crate::value::evaluate_activation_guard`].
     ///
@@ -3423,7 +3437,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         current: &ObjectEnvironment,
         bound: ObjectReference,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Evaluation, InternalFault>;
+    ) -> Result<Evaluation, CallFailure>;
 
     /// [`crate::value::evaluate_activation_guard_at_absent_key`].
     ///
@@ -3437,7 +3451,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         key: ObjectReference,
         binding: String,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Evaluation, InternalFault>;
+    ) -> Result<Evaluation, CallFailure>;
 
     /// [`crate::value::evaluate_capture`].
     ///
@@ -5528,8 +5542,8 @@ impl ModelEvaluator for BarePackage<'_> {
         _key: ObjectReference,
         _binding: String,
         _ctx: &mut EvalContext<'_>,
-    ) -> Result<Evaluation, InternalFault> {
-        Err(SOURCE_FORM)
+    ) -> Result<Evaluation, CallFailure> {
+        Err(SOURCE_FORM.into())
     }
 
     fn state_graph_reads(
@@ -5571,7 +5585,7 @@ impl ModelEvaluator for BarePackage<'_> {
         over: Option<ObjectReference>,
         further: Vec<Value>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Evaluation, InternalFault> {
+    ) -> Result<Evaluation, CallFailure> {
         let over = over.map_or(
             crate::value::StateGraphOver::None,
             crate::value::StateGraphOver::Bound,
@@ -5579,6 +5593,7 @@ impl ModelEvaluator for BarePackage<'_> {
         crate::value::evaluate_bare_state_graph_predicate(
             self, types, claim, role, current, over, further, ctx,
         )
+        .map_err(CallFailure::from)
     }
 
     fn evaluate_state_graph_predicate_at_absent_key(
@@ -5590,7 +5605,7 @@ impl ModelEvaluator for BarePackage<'_> {
         key: ObjectReference,
         binding: String,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Evaluation, InternalFault> {
+    ) -> Result<Evaluation, CallFailure> {
         crate::value::evaluate_bare_state_graph_predicate(
             self,
             types,
@@ -5601,6 +5616,7 @@ impl ModelEvaluator for BarePackage<'_> {
             Vec::new(),
             ctx,
         )
+        .map_err(CallFailure::from)
     }
 
     fn evaluate_activation_guard(
@@ -5609,8 +5625,8 @@ impl ModelEvaluator for BarePackage<'_> {
         _current: &ObjectEnvironment,
         _bound: ObjectReference,
         _ctx: &mut EvalContext<'_>,
-    ) -> Result<Evaluation, InternalFault> {
-        Err(SOURCE_FORM)
+    ) -> Result<Evaluation, CallFailure> {
+        Err(SOURCE_FORM.into())
     }
 
     fn evaluate_activation_guard_at_absent_key(
@@ -5620,8 +5636,8 @@ impl ModelEvaluator for BarePackage<'_> {
         _key: ObjectReference,
         _binding: String,
         _ctx: &mut EvalContext<'_>,
-    ) -> Result<Evaluation, InternalFault> {
-        Err(SOURCE_FORM)
+    ) -> Result<Evaluation, CallFailure> {
+        Err(SOURCE_FORM.into())
     }
 
     fn evaluate_capture(

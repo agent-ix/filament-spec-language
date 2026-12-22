@@ -12,7 +12,7 @@ use ix_trace_rs::implements;
 
 use crate::context::EvalContext;
 use crate::simulation::choice::{choose, ChoicePoint, Weights, WeightsRefusal};
-use crate::simulation::expansion::{ExpansionFailure, StateFindings};
+use crate::simulation::{ExpansionFailure, StateFindings};
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::StateKey;
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, Root};

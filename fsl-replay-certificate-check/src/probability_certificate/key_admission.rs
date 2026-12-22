@@ -163,11 +163,16 @@ impl<'a, 'c> ProbabilityKeyAdmission<'a, 'c> {
         match error {
             fsl_eval::simulation::model::ModelKeyExpansionError::Key(error) => self.refusal(error),
             fsl_eval::simulation::model::ModelKeyExpansionError::Expansion(stop) => {
-                match stop.kernel {
-                    Some(kernel) => self.stop_error(*kernel),
-                    None => ProbabilityDocumentError::Build(Box::new(
-                        crate::ExactProbBuildIssue::Expansion(stop),
-                    )),
+                match stop {
+                    fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                        ProbabilityDocumentError::Stopped(Box::new(record))
+                    }
+                    stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+                    | fsl_eval::simulation::ExpansionFailure::Fault(_)) => {
+                        ProbabilityDocumentError::Build(Box::new(
+                            crate::ExactProbBuildIssue::Expansion(stop),
+                        ))
+                    }
                 }
             }
         }

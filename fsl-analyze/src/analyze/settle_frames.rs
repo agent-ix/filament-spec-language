@@ -128,8 +128,10 @@ pub(super) fn settle_reference_output_error(
             index,
             backend,
             IncompleteCause::Stopped {
-                stop: Box::new(fsl_replay::ModelCheckLimit::IdentityInputBytes
-                    .stop_record(limit.configured_bound(), None)),
+                stop: Box::new(
+                    fsl_replay::ModelCheckLimit::IdentityInputBytes
+                        .stop_record(limit.configured_bound(), None),
+                ),
             },
         )
     } else {
@@ -180,8 +182,10 @@ pub(super) fn identity_refusal(
                 index,
                 backend,
                 IncompleteCause::Stopped {
-                    stop: Box::new(fsl_replay::ModelCheckLimit::IdentityInputBytes
-                        .stop_record(limit.configured_bound(), None)),
+                    stop: Box::new(
+                        fsl_replay::ModelCheckLimit::IdentityInputBytes
+                            .stop_record(limit.configured_bound(), None),
+                    ),
                 },
             )
             .with_diagnostic(Some(limit.catalog_code()))

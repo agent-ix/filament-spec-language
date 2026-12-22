@@ -164,11 +164,19 @@ fn key_halt(ctx: &EvalContext<'_>, error: ModelKeyExpansionError) -> Halt {
     use fsl_eval::simulation::model::ModelKeyError;
     match error {
         ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop)) => halt(ctx, stop, None),
-        ModelKeyExpansionError::Expansion(stop) => match stop.into_kernel_stop() {
-            Ok(stop) => halt(ctx, stop, None),
-            Err(stop) => Halt::from(refused(
+        ModelKeyExpansionError::Expansion(stop) => match stop {
+            fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                Halt::from(super::ctx_stop_record(record))
+            }
+            fsl_eval::simulation::ExpansionFailure::Allocation { requested_bytes } => {
+                Halt::from(super::RunCause::NativeConstruction {
+                    requested: requested_bytes,
+                    location: None,
+                })
+            }
+            fsl_eval::simulation::ExpansionFailure::Fault(fault) => Halt::from(refused(
                 "/request/synthesis",
-                format!("record candidate construction: {stop:?}"),
+                format!("record candidate construction: {fault:?}"),
             )),
         },
         other => Halt::from(refused(

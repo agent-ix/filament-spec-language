@@ -71,7 +71,7 @@ fn bounded<T>(
 ) -> Result<T, ExpansionFailure> {
     match policy {
         Some(policy) => copy(policy.bounds(), policy.storage())
-            .map_err(|stop| policy.fail(ModelKeyError::Stopped(stop))),
+            .map_err(|stop| policy.fail(ModelKeyError::from(stop))),
         None => {
             let ordinary = super::OrdinaryBounds::new();
             copy(ordinary.bounds(), ordinary.storage()).map_err(ExpansionFailure::from_stop)

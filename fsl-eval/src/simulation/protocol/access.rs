@@ -650,10 +650,12 @@ pub enum ClassificationMode {
 /// construction with that stop (FR-120 "Post-states"); a broken invariant
 /// is a fault.
 fn classification_stop(stop: ExpansionFailure) -> ProtocolRefusal {
-    if stop.is_internal_failure() {
-        ProtocolRefusal::fault("attempt-identities-list")
-    } else {
-        ProtocolRefusal::InitialStop(stop)
+    match stop {
+        ExpansionFailure::Stopped(record) => ProtocolRefusal::Stopped(record),
+        ExpansionFailure::Allocation { requested_bytes } => {
+            ProtocolRefusal::Allocation { requested_bytes }
+        }
+        ExpansionFailure::Fault(_) => ProtocolRefusal::fault("attempt-identities-list"),
     }
 }
 
@@ -663,7 +665,7 @@ fn classification_stop(stop: ExpansionFailure) -> ProtocolRefusal {
 /// # Errors
 ///
 /// [`ProtocolRefusal`] when an application has no footprint;
-/// [`ProtocolRefusal::InitialStop`] when listing the identities stops on a
+/// [`ProtocolRefusal::Stopped`] when listing the identities stops on a
 /// budget, and [`ProtocolRefusal::Fault`] when it breaks an invariant.
 pub(crate) fn classify(
     model: &ModelSystem<'_>,
@@ -1774,7 +1776,7 @@ mod tests {
             };
             let refusal = classification_stop(stop());
             assert!(
-                matches!(&refusal, ProtocolRefusal::InitialStop(stopped) if *stopped == stop()),
+                matches!(&refusal, ProtocolRefusal::Stopped(stopped) if *stopped == stop()),
                 "{refusal:?}"
             );
             assert_eq!(

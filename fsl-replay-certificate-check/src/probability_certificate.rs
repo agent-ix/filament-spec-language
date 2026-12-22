@@ -1411,9 +1411,14 @@ pub(crate) fn timed_subject<'s, 'a>(
     match built {
         Ok(timed) => Ok(Ok(timed)),
         Err(TimedSubjectRefusal::NoTimedModel { .. }) => Ok(Err(SubjectClock::Untimed)),
-        Err(TimedSubjectRefusal::Construction(stop)) => match stop.kernel {
-            Some(kernel) => Err(meter.stop_error(*kernel)),
-            None => Ok(Err(SubjectClock::Refused)),
+        Err(TimedSubjectRefusal::Construction(stop)) => match stop {
+            fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                Err(ProbabilityDocumentError::Stopped(Box::new(record)))
+            }
+            fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+            | fsl_eval::simulation::ExpansionFailure::Fault(_) => {
+                Ok(Err(SubjectClock::Refused))
+            }
         },
         Err(TimedSubjectRefusal::Cancelled(cause)) => {
             Err(ProbabilityDocumentError::Cancelled(cause))

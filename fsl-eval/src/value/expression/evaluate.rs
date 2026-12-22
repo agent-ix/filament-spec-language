@@ -57,6 +57,7 @@ use filament_exact::modulo as integer_modulo;
 use filament_exact::NodeKey;
 use filament_exact::PathSegmentView;
 use filament_exact::Stop;
+use filament_exact::StopRecord;
 use filament_exact::StorageBox;
 use filament_exact::StorageLease;
 use filament_exact::{
@@ -338,6 +339,8 @@ fn comparison(operator: OrderingOperator) -> ComparisonOperator {
 enum Halt {
     /// An ordinary evaluator stop, to be converted to an `Outcome` as usual.
     Stop(Stop),
+    /// A canonical stop already recorded by an admitted model read.
+    Record(StopRecord),
     /// An evaluator stop located at a node other than the current task's
     /// (a `sum` seed is located at its summand, not at the `sum` node).
     Located(Box<LocatedStop>),
@@ -437,7 +440,7 @@ fn manifest_halt(
     cause: &'static str,
 ) -> Halt {
     match failure {
-        fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => Halt::Stop(stop),
+        fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => Halt::Record(stop),
         _ => invariant(cause),
     }
 }
@@ -447,7 +450,7 @@ fn manifest_halt(
 fn model_query_halt(halt: ModelQueryHalt, ctx: &EvalContext<'_>) -> Halt {
     match halt {
         ModelQueryHalt::Fault(fault) => Halt::Fault(fault),
-        ModelQueryHalt::Stop(stop) => Halt::Stop(stop),
+        ModelQueryHalt::Stop(stop) => Halt::Record(stop),
         ModelQueryHalt::Refused(refusal) => Halt::Family(FamilyResult::Refused(Box::new(
             ModelQueryRefusal::from(*refusal),
         ))),
@@ -2151,6 +2154,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         if let Err(halt) = self.enter_frame(slots, arguments, count_root, enforce_root) {
             return match halt {
                 Halt::Stop(stop) => self.stopped(stop, root_location.as_ref()),
+                Halt::Record(record) => Ok(self.recorded(record, root_location.as_ref())),
                 Halt::Fault(fault) => Err(fault),
                 _ => Err(InternalFault::new(
                     "S6a",
@@ -2316,6 +2320,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         let evaluation = match self.enter_frame(slots, arguments, false, false) {
             Ok(()) => self.drive(root)?,
             Err(Halt::Stop(stop)) => self.stopped(stop, root.location())?,
+            Err(Halt::Record(record)) => self.recorded(record, root.location()),
             Err(Halt::Fault(fault)) => return Err(fault),
             Err(_) => {
                 return Err(InternalFault::new(
@@ -2624,7 +2629,10 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                         Halt::Fault(_) => true,
                         Halt::Stop(stop) => is_checked_invariant(stop),
                         Halt::Located(at) => is_checked_invariant(&at.stop),
-                        Halt::Diagnostic(_) | Halt::Unavailable { .. } | Halt::Family(_) => false,
+                        Halt::Diagnostic(_)
+                        | Halt::Unavailable { .. }
+                        | Halt::Family(_)
+                        | Halt::Record(_) => false,
                     };
                 let (reported_location, locus) = if ordinary_fault {
                     (None, None)
@@ -2666,6 +2674,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     // FR-090-OQ-3 ruling: a family-owned result is located
                     // like a `Stop`, at the task that produced it.
                     Halt::Family(result) => Ok(self.family_stopped(result, reported_location)),
+                    Halt::Record(record) => Ok(self.recorded(record, reported_location)),
                     Halt::Stop(stop) => self.stopped_owned(stop, reported_location),
                     Halt::Located(at) => self.stopped_owned(at.stop, reported_location),
                 }?;
@@ -2721,6 +2730,14 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             }
             Err(Halt::Stop(stop)) => {
                 let evaluation = self.stopped_at_node(stop, root, root.location())?;
+                return Ok(self.preserved::<PRESERVE>(
+                    evaluation,
+                    ReferenceOrigins::default(),
+                    root,
+                ));
+            }
+            Err(Halt::Record(record)) => {
+                let evaluation = self.recorded(record, root.location());
                 return Ok(self.preserved::<PRESERVE>(
                     evaluation,
                     ReferenceOrigins::default(),
@@ -2816,6 +2833,13 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             Err(Halt::Fault(fault)) => return Err(fault),
             Err(Halt::Stop(stop)) => {
                 let stopped = self.stopped(stop, quantifier.location())?;
+                return Ok(Separation::Stopped(
+                    SeparationStep::Domain,
+                    Box::new(stopped),
+                ));
+            }
+            Err(Halt::Record(record)) => {
+                let stopped = self.recorded(record, quantifier.location());
                 return Ok(Separation::Stopped(
                     SeparationStep::Domain,
                     Box::new(stopped),
@@ -2976,6 +3000,18 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             stop: stop_record,
             peak_live_occurrences: self.live_peak(),
         })
+    }
+
+    /// Passes a canonical FR-286 stop through the evaluator without
+    /// reconstructing a kernel stop or adding another diagnostic shape.
+    fn recorded(&self, record: StopRecord, location: Option<&Location>) -> Evaluation {
+        Evaluation {
+            outcome: FamilyOutcome::Stopped(record.clone()),
+            location: location.cloned(),
+            losses: Vec::new(),
+            stop: Some(Box::new(record)),
+            peak_live_occurrences: self.live_peak(),
+        }
     }
 
     /// The evaluation of a family-owned result located at `location`.

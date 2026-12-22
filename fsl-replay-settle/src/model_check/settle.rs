@@ -1731,19 +1731,30 @@ fn settle_protocol_check_product(
             Err(Some(_)) if stopped => {}
             Err(Some(stop)) => {
                 if product.has_source() {
-                    let error = match stop.into_kernel_stop() {
-                        Ok(stop) => settlement_stop(ctx, stop),
-                        Err(stop) => ModelCheckSettlementError::NativeConstruction(stop),
-                    };
+                    let error = ModelCheckSettlementError::NativeConstruction(stop);
                     let outcome = product
                         .into_source()
                         .expect("a retained settlement source restores its original outcome");
                     return Err(Box::new((outcome, error)));
                 }
-                let row = match stop.into_kernel_stop() {
-                    Ok(stop) => stop_row(ctx, stop),
-                    Err(stop) if stop.is_internal_failure() => row_failed(),
-                    Err(_) => row_incomplete(IncompleteCause::ResourceExhausted),
+                let row = match stop {
+                    fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                        row_incomplete(IncompleteCause::Stopped {
+                            stop: Box::new(record),
+                        })
+                    }
+                    fsl_eval::simulation::ExpansionFailure::Allocation { .. } => {
+                        row_incomplete(IncompleteCause::ResourceExhausted)
+                    }
+                    fsl_eval::simulation::ExpansionFailure::Fault(code)
+                        if fsl_foundation::diagnostic::category_of(&code)
+                            == Some(fsl_foundation::diagnostic::Category::InternalFailure) =>
+                    {
+                        row_failed()
+                    }
+                    fsl_eval::simulation::ExpansionFailure::Fault(_) => {
+                        row_incomplete(IncompleteCause::ResourceExhausted)
+                    }
                 };
                 product.record.value = row.value;
                 product.record.label = row.label;
@@ -2354,7 +2365,7 @@ pub(super) fn row_refused(refusal: ReplayRefusal) -> Result<Row, ModelCheckSettl
                 ReplayRefusal::ConsumingUse { failure },
             )));
         }
-        ReplayRefusal::NativeExpansion(stop) if stop.allocation_requested.is_some() => {
+        ReplayRefusal::NativeExpansion(stop @ fsl_eval::simulation::ExpansionFailure::Allocation { .. }) => {
             return Err(ModelCheckSettlementError::NativeConstruction(stop))
         }
         ReplayRefusal::NativeExpansion(stop) => {
@@ -2883,9 +2894,7 @@ mod family_incomplete_settlement_tests {
                     let Err(ModelCheckSettlementError::NativeConstruction(stop)) = settled else {
                         panic!("a physical allocator failure publishes no record");
                     };
-                    assert_eq!(stop.allocation_requested, Some(*requested));
-                    assert_eq!(stop.cause, fsl_foundation::diagnostic::ALLOCATION_FAILED);
-                    assert_eq!(stop.limit, None);
+                    assert_eq!(stop, &fsl_eval::simulation::ExpansionFailure::allocation(*requested));
                     continue;
                 }
                 let row = settled.expect("canonical byte limits retain their structured cause");
@@ -3236,7 +3245,7 @@ mod replay_identity_settlement_tests {
         assert!(matches!(
             row_refused(replay(EncodingRefusal::Allocation { requested: 64 })),
             Err(ModelCheckSettlementError::NativeConstruction(stop))
-                if stop.allocation_requested == Some(64)
+                if stop.allocation_requested() == Some(64)
         ));
         let row = row_refused(replay(EncodingRefusal::NoEncoding("x".to_owned())))
             .expect("a missing encoding settles a row");
