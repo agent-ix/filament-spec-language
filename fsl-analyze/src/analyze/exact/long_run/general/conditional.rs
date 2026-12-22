@@ -548,7 +548,6 @@ fn prepare<'item: 'exec, 'exec>(
         for activation in &activations {
             drop(exec);
             candidate.poll()?;
-            exec = route.ctx_mut();
             let mut source = kernel::every_free_native(
                 kernel::SourceSubject {
                     timed,
@@ -566,6 +565,7 @@ fn prepare<'item: 'exec, 'exec>(
                 return Err(Failure::Unavailable);
             }
             source.mark_ready_persistent_locks(timed, candidate.admission())?;
+            exec = route.ctx_mut();
             {
                 let active = phase_mask(&source, candidate)?;
                 let can_activate = kernel::support_predecessors(
@@ -855,6 +855,7 @@ fn prepare<'item: 'exec, 'exec>(
         route,
         |_, _, _, _, _| Err(ProbabilityDocumentError::Malformed),
     )?;
+    drop(exec);
     exec = route.ctx_mut();
     for data in &parts {
         for state in data.source.product.ids() {
@@ -1035,13 +1036,15 @@ pub(super) fn run<'item: 'exec, 'exec>(
     ) {
         return unavailable();
     }
+    // Grid derivation reads the same ItemExec context through the funding
+    // adapter. End this guard before entering that nested evaluator path.
+    drop(exec);
     let document_limits = ProbabilityDocumentLimits::for_exact(&request.limits);
     let mut candidate = CandidateBudget::new(document_limits, route);
     let grid = match kernel::derive_grid(&timed, claim, &request.limits, candidate.admission()) {
         Ok(grid) => grid,
         Err(error) => return reset_long_run::build_error(error, subject, route),
     };
-    drop(exec);
     let prepared = prepare(
         (&system, &timed),
         claim,
