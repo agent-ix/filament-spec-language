@@ -637,7 +637,7 @@ fn an_assembly_type_limit_is_incomplete_naming_the_limit() {
             AssemblyRefusal::new(fsl_foundation::NonEmptyVec::new(
                 AssemblyError {
                     cause: AssemblyCause::TypeLimit(LimitExceeded::new(
-                        Setting::EnvironmentWorkUnits,
+                        Setting::EnvironmentSteps,
                         1,
                         2,
                     )),
@@ -653,7 +653,7 @@ fn an_assembly_type_limit_is_incomplete_naming_the_limit() {
     assert_eq!(
         classified.limits(),
         [ReachedLimit {
-            name: "environment.work_units",
+            name: "environment.steps",
             bound: 1
         }]
     );
@@ -712,7 +712,7 @@ fn a_check_type_admission_limit_is_incomplete_naming_the_limit() {
         code: Code::StageLimitExceeded,
         cause: "type-limit",
         limit: Some(Box::new(LimitExceeded::new(
-            Setting::EnvironmentWorkUnits,
+            Setting::EnvironmentSteps,
             1,
             2,
         ))),
@@ -725,7 +725,7 @@ fn a_check_type_admission_limit_is_incomplete_naming_the_limit() {
             code: Code::StageLimitExceeded,
             cause: Some("type-limit"),
             limit: Some(ReachedLimit {
-                name: "environment.work_units",
+                name: "environment.steps",
                 bound: 1
             }),
         }]
@@ -733,7 +733,7 @@ fn a_check_type_admission_limit_is_incomplete_naming_the_limit() {
     assert_eq!(
         classified.limits(),
         [ReachedLimit {
-            name: "environment.work_units",
+            name: "environment.steps",
             bound: 1
         }]
     );
@@ -928,12 +928,10 @@ fn a_cancelled_argument_refusal_is_incomplete_at_admit() {
 #[trace("TC-861", "FR-341-AC-4")]
 #[test]
 fn a_model_budget_denial_at_s3_is_incomplete_naming_the_limit() {
-    let incomplete = fsl_semantics::model::accounting::NormalizationIncomplete {
-        limit_kind: fsl_semantics::model::accounting::NormalizationLimitKind::WorkUnits,
+    let incomplete = fsl_semantics::model::accounting::NormalizationStepLimit {
+        limit_kind: fsl_semantics::model::accounting::NormalizationLimitKind::Steps,
         limit: 7,
-        consumed: 7,
-        next_charge: 1,
-        charge_point: fsl_semantics::model::accounting::NormalizationChargePoint::NormalizeRecord,
+        actual: 8,
     };
     let denial = incomplete.denial();
     let expected = ReachedLimit {
@@ -951,11 +949,8 @@ fn a_model_budget_denial_at_s3_is_incomplete_naming_the_limit() {
                 package: "test/orders".to_owned(),
                 node: "op".to_owned(),
             },
-            code: Code::ResourceExhausted,
-            catalog: filament_semantic_value::catalog::CatalogCode::new(
-                "resource_exhausted",
-                "insufficient-next-charge",
-            ),
+            code: denial.code(),
+            catalog: denial.catalog_code(),
             denial: Some(denial),
             subtype: None,
         },

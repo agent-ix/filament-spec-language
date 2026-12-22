@@ -23,15 +23,14 @@ fn binding<'a>(
     field: &str,
     funding: &mut TaskFunding<'_, '_>,
 ) -> Result<&'a filament_contract_model::CheckedTerm, TaskInputRefusal> {
-    use crate::native_row::NativeChargeKind::Work;
     use filament_contract_model::CheckedTerm;
     let CheckedTerm::Aggregate { members, .. } = body else {
         return Err(PackageTaskRefusal::Shape.into());
     };
     for member in members {
-        funding.charge(Work, 1)?;
+        funding.poll()?;
         if let CheckedTerm::Binding { name, value, .. } = member {
-            funding.charge(Work, name.len() as u128 + field.len() as u128)?;
+            funding.poll()?;
             if name.as_ref() == field {
                 return Ok(value);
             }
@@ -75,7 +74,7 @@ pub(super) fn time_type<'a>(
     let CheckedTerm::Aggregate { members, .. } = binding(claim.body(), "tasks", funding)? else {
         return Err(PackageTaskRefusal::Shape.into());
     };
-    funding.charge(crate::native_row::NativeChargeKind::Work, 1)?;
+    funding.poll()?;
     let first = members.first().ok_or(PackageTaskRefusal::Shape)?;
     let CheckedTerm::Literal { type_id, .. } = binding(first, "deadline", funding)? else {
         return Err(PackageTaskRefusal::Shape.into());
@@ -95,7 +94,6 @@ pub(super) fn task_set(
     dimension_node: Option<NodeKey>,
     funding: &mut TaskFunding<'_, '_>,
 ) -> Result<CheckedTaskSet, TaskInputRefusal> {
-    use crate::native_row::NativeChargeKind::{Storage, Work};
     use filament_contract_model::CheckedTerm;
     let CheckedTerm::Aggregate {
         members: task_bodies,
@@ -106,8 +104,7 @@ pub(super) fn task_set(
     };
     let mut tasks = Vec::new();
     for (task, body) in claim.tasks().zip(task_bodies) {
-        funding.charge(Work, 1)?;
-        funding.charge(Storage, 1 + task.name().len() as u128)?;
+        funding.poll()?;
         let period = time(body, "period", funding)?;
         let lo = time(body, "wcet", funding)?;
         let high = binding(body, "wcet_hi", funding)?;
@@ -122,7 +119,7 @@ pub(super) fn task_set(
         let priority = match funding.literal(priority)? {
             None => None,
             Some(read) => {
-                funding.charge(Work, 1)?;
+                funding.poll()?;
                 Some(match read.value {
                     CheckedLiteralValue::Integer(value) => {
                         value.to_u64().ok_or(PackageTaskRefusal::Priority)?
@@ -135,8 +132,7 @@ pub(super) fn task_set(
         let bcet = time(body, "bcet", funding)?;
         let jitter = time(body, "jitter", funding)?;
         let blocking = time(body, "blocking", funding)?;
-        funding.charge(Work, 2 + task.name().len() as u128)?;
-        funding.charge(Storage, 1)?;
+        funding.poll()?;
         tasks.push(
             PackageTask {
                 name: task.name().to_owned(),
@@ -160,8 +156,7 @@ pub(super) fn task_set(
             .into(),
         );
     }
-    funding.charge(Work, claim.task_set().len() as u128)?;
-    funding.charge(Storage, 1 + claim.task_set().len() as u128)?;
+    funding.poll()?;
     Ok(package_task_set(
         claim.task_set().to_owned(),
         unit,
@@ -182,28 +177,25 @@ pub(super) fn schedule_claim(
     node: NodeKey,
     funding: &mut TaskFunding<'_, '_>,
 ) -> Result<CheckedScheduleClaim, TaskInputRefusal> {
-    use crate::native_row::NativeChargeKind::{Storage, Work};
-    funding.charge(Work, 1)?;
+    funding.poll()?;
     let policy = match claim.policy() {
         CheckedSchedulingPolicy::FixedPriority => SchedulingPolicy::FixedPriority,
         CheckedSchedulingPolicy::Edf => SchedulingPolicy::Edf,
         CheckedSchedulingPolicy::Amc => SchedulingPolicy::Amc,
     };
-    funding.charge(Work, 1)?;
+    funding.poll()?;
     let kind = match claim.kind() {
         CheckedSchedulabilityKind::Schedulable => ScheduleClaim::Schedulable(policy),
         CheckedSchedulabilityKind::Response => {
             let task = claim.response_task().ok_or(PackageTaskRefusal::Response)?;
-            funding.charge(Work, task.len() as u128)?;
-            funding.charge(Storage, 1 + task.len() as u128)?;
+            funding.poll()?;
             ScheduleClaim::Response {
                 task: task.to_owned(),
                 bound: time(claim.body(), "bound", funding)?,
             }
         }
     };
-    funding.charge(Work, claim.task_set().len() as u128)?;
-    funding.charge(Storage, 1 + claim.task_set().len() as u128)?;
+    funding.poll()?;
     Ok(package_schedule_claim(
         name,
         claim.task_set().to_owned(),

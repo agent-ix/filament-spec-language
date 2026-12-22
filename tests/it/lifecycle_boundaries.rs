@@ -293,7 +293,7 @@ fn assert_deadline_stops_check(text: &str) {
         (Setting::S1InputBytes, source_bytes),
         (Setting::S1Tokens, source_bytes + 1),
         (Setting::S1Nodes, source_bytes * 4),
-        (Setting::S1WorkUnits, 1_000_000_000),
+        (Setting::S1Steps, 1_000_000_000),
         (Setting::S3Nodes, 4_000_000),
         (Setting::S3InputBytes, source_bytes),
     ] {

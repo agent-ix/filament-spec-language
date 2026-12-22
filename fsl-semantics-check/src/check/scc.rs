@@ -3,32 +3,17 @@
 
 use std::collections::TryReserveError;
 
-#[derive(Clone, Copy)]
-pub(crate) enum ChargeKind {
-    WorkAdmission,
-    WorkRootLoop,
-    WorkRootVisit,
-    WorkTraversal,
-    WorkEdge,
-    WorkStack,
-    WorkOutput,
-    Storage,
-}
-
-pub(crate) trait Meter {
+pub(crate) trait VisitBound {
     type Error;
 
-    fn charge(
-        &mut self,
-        kind: ChargeKind,
-        amount: u128,
-        row: Option<usize>,
-    ) -> Result<(), Self::Error>;
+    fn poll(&mut self) -> Result<(), Self::Error>;
+    fn visit(&mut self, row: usize) -> Result<(), Self::Error>;
+    fn reserve_entries(&mut self, amount: u128) -> Result<(), Self::Error>;
 }
 
 #[derive(Debug)]
 pub(crate) enum Error<E> {
-    Meter(E),
+    Stopped(E),
     InvalidSuccessor {
         row: usize,
         index: usize,
@@ -37,18 +22,15 @@ pub(crate) enum Error<E> {
     Allocation(TryReserveError),
 }
 
-fn room<T, M: Meter>(
-    meter: &mut M,
+fn room<T, M: VisitBound>(
+    provision: &mut M,
     list: &mut Vec<T>,
     additional: usize,
-    row: Option<usize>,
 ) -> Result<(), Error<M::Error>> {
     let needed = list.len() as u128 + additional as u128;
     if needed > list.capacity() as u128 {
         let target = needed.max(list.capacity().saturating_mul(2) as u128);
-        meter
-            .charge(ChargeKind::Storage, target, row)
-            .map_err(Error::Meter)?;
+        provision.reserve_entries(target).map_err(Error::Stopped)?;
         let target = usize::try_from(target).unwrap_or(usize::MAX);
         list.try_reserve_exact(target.saturating_sub(list.len()))
             .map_err(Error::Allocation)?;
@@ -58,63 +40,49 @@ fn room<T, M: Meter>(
 
 /// Return all strongly connected components in Tarjan completion order, with
 /// each component's members in Tarjan stack-pop order.
-pub(crate) fn components<M: Meter>(
+pub(crate) fn components<M: VisitBound>(
     successors: &[Vec<usize>],
-    meter: &mut M,
+    provision: &mut M,
 ) -> Result<Vec<Vec<usize>>, Error<M::Error>> {
     let count = successors.len();
-    meter
-        .charge(ChargeKind::WorkAdmission, count as u128, None)
-        .map_err(Error::Meter)?;
-    meter
-        .charge(ChargeKind::Storage, 5, None)
-        .map_err(Error::Meter)?;
+    provision.poll().map_err(Error::Stopped)?;
+    provision.reserve_entries(5).map_err(Error::Stopped)?;
     let mut index: Vec<Option<usize>> = Vec::new();
-    room(meter, &mut index, count, None)?;
+    room(provision, &mut index, count)?;
     index.resize(count, None);
     let mut low: Vec<usize> = Vec::new();
-    room(meter, &mut low, count, None)?;
+    room(provision, &mut low, count)?;
     low.resize(count, 0);
     let mut on_stack: Vec<bool> = Vec::new();
-    room(meter, &mut on_stack, count, None)?;
+    room(provision, &mut on_stack, count)?;
     on_stack.resize(count, false);
     let mut stack: Vec<usize> = Vec::new();
     let mut next_index = 0usize;
     let mut components: Vec<Vec<usize>> = Vec::new();
     for root in 0..count {
-        meter
-            .charge(ChargeKind::WorkRootLoop, 1, Some(root))
-            .map_err(Error::Meter)?;
+        provision.poll().map_err(Error::Stopped)?;
         if index.get(root).copied().flatten().is_some() {
             continue;
         }
-        meter
-            .charge(ChargeKind::WorkRootVisit, 1, Some(root))
-            .map_err(Error::Meter)?;
-        meter
-            .charge(ChargeKind::Storage, 1, Some(root))
-            .map_err(Error::Meter)?;
+        provision.visit(root).map_err(Error::Stopped)?;
+        provision.reserve_entries(1).map_err(Error::Stopped)?;
         let mut work: Vec<(usize, usize)> = Vec::new();
-        room(meter, &mut work, 1, Some(root))?;
+        room(provision, &mut work, 1)?;
         work.push((root, 0));
-        room(meter, &mut stack, 1, Some(root))?;
+        room(provision, &mut stack, 1)?;
         index[root] = Some(next_index);
         low[root] = next_index;
         on_stack[root] = true;
         next_index += 1;
         stack.push(root);
         while let Some(&(node, edge)) = work.last() {
-            meter
-                .charge(ChargeKind::WorkTraversal, 1, Some(node))
-                .map_err(Error::Meter)?;
+            provision.poll().map_err(Error::Stopped)?;
             let next = successors
                 .get(node)
                 .and_then(|list| list.get(edge))
                 .copied();
             if let Some(next) = next {
-                meter
-                    .charge(ChargeKind::WorkEdge, 1, Some(node))
-                    .map_err(Error::Meter)?;
+                provision.visit(node).map_err(Error::Stopped)?;
                 if next >= count {
                     return Err(Error::InvalidSuccessor {
                         row: node,
@@ -127,8 +95,8 @@ pub(crate) fn components<M: Meter>(
                 }
                 match index.get(next).copied().flatten() {
                     None => {
-                        room(meter, &mut stack, 1, Some(next))?;
-                        room(meter, &mut work, 1, Some(next))?;
+                        room(provision, &mut stack, 1)?;
+                        room(provision, &mut work, 1)?;
                         index[next] = Some(next_index);
                         low[next] = next_index;
                         on_stack[next] = true;
@@ -149,15 +117,11 @@ pub(crate) fn components<M: Meter>(
                 low[parent] = low[parent].min(node_low);
             }
             if index[node] == Some(node_low) {
-                meter
-                    .charge(ChargeKind::Storage, 1, Some(node))
-                    .map_err(Error::Meter)?;
+                provision.reserve_entries(1).map_err(Error::Stopped)?;
                 let mut component = Vec::new();
                 while let Some(&member) = stack.last() {
-                    meter
-                        .charge(ChargeKind::WorkStack, 1, Some(member))
-                        .map_err(Error::Meter)?;
-                    room(meter, &mut component, 1, Some(member))?;
+                    provision.poll().map_err(Error::Stopped)?;
+                    room(provision, &mut component, 1)?;
                     stack.pop();
                     on_stack[member] = false;
                     component.push(member);
@@ -165,10 +129,8 @@ pub(crate) fn components<M: Meter>(
                         break;
                     }
                 }
-                meter
-                    .charge(ChargeKind::WorkOutput, component.len() as u128, Some(node))
-                    .map_err(Error::Meter)?;
-                room(meter, &mut components, 1, Some(node))?;
+                provision.poll().map_err(Error::Stopped)?;
+                room(provision, &mut components, 1)?;
                 components.push(component);
             }
         }
@@ -176,17 +138,20 @@ pub(crate) fn components<M: Meter>(
     Ok(components)
 }
 
-pub(crate) struct Unmetered;
+pub(crate) struct Unbounded;
 
-impl Meter for Unmetered {
+impl VisitBound for Unbounded {
     type Error = std::convert::Infallible;
 
-    fn charge(
-        &mut self,
-        _kind: ChargeKind,
-        _amount: u128,
-        _row: Option<usize>,
-    ) -> Result<(), Self::Error> {
+    fn poll(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    fn visit(&mut self, _row: usize) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    fn reserve_entries(&mut self, _amount: u128) -> Result<(), Self::Error> {
         Ok(())
     }
 }

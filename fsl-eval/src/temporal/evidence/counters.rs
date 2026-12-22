@@ -1,14 +1,11 @@
 //! FR-523: the per-call counters and the execution context they sit in front
 //! of.
 //!
-//! [`CallCounters`] is what a temporal evidence call charges: every unit of
-//! work names the counters it spends, each counter is charged before the
-//! context's step counter is dispatched, and a charge any counter refuses is
-//! not performed and raises nothing. One call has one [`CallCounters`], so
-//! the counters are per call; the [`EvalContext`] under it is the route's and
-//! its one step counter is shared by every call of the route. The thirteen
-//! counters are stage-owned discrete counts: they are not the step counter and
-//! no count of the step counter feeds a verdict or an identity.
+//! Each temporal evidence visit names the stage-owned counts it needs.
+//! All affected bounds are checked before the evaluator dispatch begins.
+//! A refused visit updates none of the counts. One call owns one
+//! [`CallCounters`]. The [`EvalContext`] belongs to the route and shares one
+//! diagnostic step counter across its calls.
 
 use filament_exact::Needed;
 use fsl_foundation::diagnostic::LimitKind;
@@ -24,7 +21,7 @@ use filament_checked::model::temporal::CheckedFormula;
 /// setting})` of FR-523 "Outputs".
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LimitReached {
-    /// The counter whose charge was refused.
+    /// The counter whose limit refused the visit or size.
     pub counter: EvidenceCounter,
     /// The limit kind of FR-255 for the counter's setting.
     pub limit: LimitKind,
@@ -58,12 +55,12 @@ impl LimitReached {
     }
 }
 
-/// Why a charge of the call was refused. Neither carries a truth value.
+/// Why the call stopped. Neither variant carries a truth value.
 #[derive(Clone, Debug, PartialEq)]
 pub enum EvidenceStop {
     /// One of the thirteen counters reached its ceiling.
     Limit(LimitReached),
-    /// Every counter admitted the charge and the execution context stopped at
+    /// Every addressed bound admitted the visit and the execution context stopped at
     /// a bound or an interruption.
     Stopped {
         /// The portable record of the stop.
@@ -73,8 +70,7 @@ pub enum EvidenceStop {
     },
 }
 
-/// One unit of work: one dispatch of the context under the counters it spends
-/// (FR-523 "Counters").
+/// One stage visit and its diagnostic dispatch (FR-523 "Counters").
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Visit {
     /// A visit of a temporal node at a position, or the resolution of one
@@ -94,7 +90,7 @@ pub enum Visit {
     Evicted,
     /// An atomic lookup at a silent sample (FR-504): `valuations` and
     /// `visited`, and a dispatch of the context. A silent sample is not
-    /// an observed position, so no charge made at one spends
+    /// an observed position, so no visit made at one increments
     /// `evaluation_steps` or `positions` (FR-523).
     SilentLookup,
     /// An operator node visited at a silent sample: a dispatch of the
@@ -106,7 +102,7 @@ pub enum Visit {
 }
 
 impl Visit {
-    /// The counters one unit of this kind spends, in counter-table order.
+    /// The counters a visit increments, in counter-table order.
     const fn spends(self) -> &'static [EvidenceCounter] {
         match self {
             Self::Step => &[EvidenceCounter::EvaluationSteps],
@@ -132,8 +128,7 @@ impl Visit {
     }
 }
 
-/// The thirteen counters of one temporal evidence call, with the ceilings they
-/// are charged against.
+/// The thirteen counters of one temporal evidence call and their ceilings.
 #[derive(Debug)]
 pub struct Counts {
     limits: TemporalEvidenceLimits,
@@ -152,14 +147,14 @@ impl Counts {
         }
     }
 
-    /// The usage after `charges`, or the first counter, in the order given,
-    /// whose ceiling a charge exceeds. Nothing is raised on a refusal.
+    /// The usage after `counts`, or the first counter, in the order given,
+    /// whose ceiling the proposed count exceeds. A refusal leaves usage intact.
     fn admit(
         &self,
-        charges: impl IntoIterator<Item = (EvidenceCounter, u64)>,
+        counts: impl IntoIterator<Item = (EvidenceCounter, u64)>,
     ) -> Result<EvidenceUsage, LimitReached> {
         let mut next = self.usage;
-        for (counter, amount) in charges {
+        for (counter, amount) in counts {
             let proposed = match counter.kind() {
                 CounterKind::Cumulative => next.get(counter).checked_add(amount),
                 CounterKind::Peak => Some(next.get(counter).max(amount)),
@@ -174,26 +169,24 @@ impl Counts {
         Ok(next)
     }
 
-    /// Charge `charges`, or refuse naming the first counter that cannot
-    /// take its charge.
+    /// Admit counts or refuse naming the first exceeded ceiling.
     ///
     /// # Errors
     ///
-    /// [`LimitReached`] for the first counter whose ceiling the charge
-    /// exceeds; no counter is raised.
-    pub fn charge(&mut self, charges: &[(EvidenceCounter, u64)]) -> Result<(), LimitReached> {
-        self.usage = self.admit(charges.iter().copied())?;
+    /// [`LimitReached`] for the first counter whose ceiling the count
+    /// exceeds. No counter is raised.
+    pub fn admit_counts(&mut self, counts: &[(EvidenceCounter, u64)]) -> Result<(), LimitReached> {
+        self.usage = self.admit(counts.iter().copied())?;
         Ok(())
     }
 
-    /// Charge the counters one unit of `visit` spends, and no dispatch of the
-    /// context.
+    /// Admit the discrete counts of `visit` without dispatching the context.
     ///
     /// # Errors
     ///
     /// [`LimitReached`] for the first counter that refuses, none raised.
     pub fn count(&mut self, visit: Visit) -> Result<(), LimitReached> {
-        self.charge(
+        self.admit_counts(
             &visit
                 .spends()
                 .iter()
@@ -270,19 +263,17 @@ impl<'m, 'c> CallCounters<'m, 'c> {
         self.counts.instance = Some(identity.into());
     }
 
-    /// Charge `charges`, or refuse naming the first counter that cannot
-    /// take its charge.
+    /// Admit counts or refuse naming the first exceeded ceiling.
     ///
     /// # Errors
     ///
-    /// [`LimitReached`] for the first counter whose ceiling the charge
-    /// exceeds; no counter is raised.
-    pub fn charge(&mut self, charges: &[(EvidenceCounter, u64)]) -> Result<(), LimitReached> {
-        self.counts.charge(charges)
+    /// [`LimitReached`] for the first counter whose ceiling the count
+    /// exceeds. No counter is raised.
+    pub fn admit_counts(&mut self, counts: &[(EvidenceCounter, u64)]) -> Result<(), LimitReached> {
+        self.counts.admit_counts(counts)
     }
 
-    /// Charge one unit of `visit`: the counters it spends, then one
-    /// dispatch of the context.
+    /// Admit a stage `visit` and begin its diagnostic dispatch.
     ///
     /// # Errors
     ///
@@ -343,12 +334,12 @@ impl<'m, 'c> CallCounters<'m, 'c> {
             }
             Err(fault) => return Err(ClauseStop::Unreadable(fault)),
         };
-        self.charge(&[
+        self.admit_counts(&[
             (EvidenceCounter::FormulaNodes, work.formula_nodes),
             (EvidenceCounter::Visited, work.formula_nodes),
         ])
         .map_err(ClauseStop::Limit)?;
-        self.charge(&[(EvidenceCounter::HistorySpan, work.history_span)])
+        self.admit_counts(&[(EvidenceCounter::HistorySpan, work.history_span)])
             .map_err(ClauseStop::Limit)?;
         let margin = match uncertainty {
             None => Some(0),

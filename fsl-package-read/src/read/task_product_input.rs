@@ -3,7 +3,6 @@
 
 use filament_checked::model::operation::OperationTable;
 use filament_checked::model::task::CheckedTaskSets;
-use crate::native_row::NativeChargeKind;
 use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
 use filament_exact::{Bounds, StorageBudget};
 use fsl_semantics::model::state::StateModel;
@@ -78,19 +77,6 @@ fn graph_failure(error: NativeWireGraphError<InputPreparationStop>) -> TaskInput
         NativeWireGraphError::Funding(original) => TaskInputRefusal::Preparation(original),
         original => TaskInputRefusal::Graph(original),
     }
-}
-
-#[implements("FR-940-AC-76", "FR-940-AC-67")]
-fn fund(
-    context: &mut InputPreparation<'_>,
-    kind: NativeChargeKind,
-    amount: u128,
-) -> Result<(), TaskInputRefusal> {
-    match kind {
-        NativeChargeKind::Work => context.work(amount)?,
-        NativeChargeKind::Storage => context.storage(amount, 0)?,
-    }
-    Ok(())
 }
 
 impl From<InputPreparationStop> for TaskInputRefusal {
@@ -181,10 +167,10 @@ impl BarePackage<'_> {
             return Ok((inputs, failures, identities));
         }
         for claim in self.package().schedulability_claims() {
-            context.work(1)?;
+            context.poll()?;
             let mut wanted = false;
             for (node, ordinal) in selected {
-                context.work(1)?;
+                context.poll()?;
                 if *ordinal == claim.occurrence().ordinal
                     && compare_node_ids_native(node, claim.declaration(), context)
                         .map_err(graph_failure)?
@@ -203,9 +189,9 @@ impl BarePackage<'_> {
             let result = self.task_product_claim(model, operations, claim, node, keys, context);
             match result {
                 Ok(input) => {
-                    context.storage(1, 0)?;
+                    context.reserve_bytes(0)?;
                     inputs.push(input);
-                    context.storage(1, 0)?;
+                    context.reserve_bytes(0)?;
                     identities.push((claim.declaration(), claim.occurrence().ordinal));
                 }
                 Err(
@@ -216,7 +202,7 @@ impl BarePackage<'_> {
                     | TaskInputRefusal::Codec(_)),
                 ) => return Err(stop),
                 Err(local) => {
-                    context.storage(1, 0)?;
+                    context.reserve_bytes(0)?;
                     failures.push(((claim.declaration(), claim.occurrence().ordinal), local));
                 }
             }
@@ -249,8 +235,8 @@ impl BarePackage<'_> {
                 },
             );
             for (node, ordinal) in selected {
-                context.work(1)?;
-                context.storage(1, 0)?;
+                context.poll()?;
+                context.reserve_bytes(0)?;
                 selection.push((node, *ordinal));
             }
         }
@@ -274,7 +260,7 @@ impl BarePackage<'_> {
     ) -> Result<CheckedTaskSets, TaskInputRefusal> {
         let mut name = None;
         for candidate in self.package().claim_names().unwrap_or_default() {
-            context.work(1)?;
+            context.poll()?;
             if candidate.occurrence == *claim.occurrence()
                 && compare_node_ids_native(&candidate.declaration, claim.declaration(), context)
                     .map_err(graph_failure)?
@@ -288,7 +274,7 @@ impl BarePackage<'_> {
         let time_type = decode::time_type(claim, &mut TaskFunding(context))?;
         let mut unit_node = None;
         for candidate in &self.package().resolved_graph().nodes {
-            context.work(1)?;
+            context.poll()?;
             if compare_node_ids_native(&candidate.node_id, time_type, context)
                 .map_err(graph_failure)?
                 .is_eq()
@@ -300,12 +286,12 @@ impl BarePackage<'_> {
         let unit_node = unit_node.ok_or(TaskInputRefusal::Missing("task-time-unit"))?;
         let unit = if let Some(declaration) = &unit_node.declaration {
             for part in &declaration.qualified_name {
-                context.work(1 + part.len() as u128)?;
-                context.storage(1 + part.len() as u128, part.len() as u128)?;
+                context.poll()?;
+                context.reserve_bytes(part.len() as u128)?;
             }
             let separators = 2 * declaration.qualified_name.len().saturating_sub(1) as u128;
-            context.work(separators)?;
-            context.storage(separators, separators)?;
+            context.poll()?;
+            context.reserve_bytes(separators)?;
             Some(declaration.qualified_name.join("::"))
         } else {
             None
@@ -323,8 +309,8 @@ impl BarePackage<'_> {
             Some(dimension),
             &mut TaskFunding(context),
         )?;
-        context.work(1 + name.name.len() as u128)?;
-        context.storage(1 + name.name.len() as u128, name.name.len() as u128)?;
+        context.poll()?;
+        context.reserve_bytes(name.name.len() as u128)?;
         let checked_claim = decode::schedule_claim(
             name.name.to_string(),
             claim,
@@ -333,7 +319,7 @@ impl BarePackage<'_> {
         )?;
         let mut releases: Vec<filament_checked::model::task::CheckedRelease> = Vec::new();
         for binding in claim.release_bindings() {
-            context.work(1)?;
+            context.poll()?;
             let operation = bound_operation(
                 model,
                 operations,
@@ -345,19 +331,13 @@ impl BarePackage<'_> {
                 ),
                 context,
             )?;
-            context.storage(
-                1 + claim.task_set().len() as u128 + binding.task_name().len() as u128,
+            context.reserve_bytes(
                 0,
             )?;
             let release = package_task_release(claim.task_set(), binding.task_name(), operation);
             let mut duplicate = false;
             for earlier in &releases {
-                context.work(
-                    1 + earlier.task_set().len() as u128
-                        + release.task_set().len() as u128
-                        + earlier.task().len() as u128
-                        + release.task().len() as u128,
-                )?;
+                context.poll()?;
                 operation_comparison(context, earlier.operation())?;
                 operation_comparison(context, release.operation())?;
                 if earlier == &release {
@@ -366,13 +346,13 @@ impl BarePackage<'_> {
                 }
             }
             if !duplicate {
-                context.storage(1, 0)?;
+                context.reserve_bytes(0)?;
                 releases.push(release);
             }
         }
         let mut switches: Vec<filament_checked::model::task::CheckedModeSwitch> = Vec::new();
         for binding in claim.mode_switch_bindings() {
-            context.work(1)?;
+            context.poll()?;
             let operation = bound_operation(
                 model,
                 operations,
@@ -384,12 +364,12 @@ impl BarePackage<'_> {
                 ),
                 context,
             )?;
-            context.storage(1 + claim.task_set().len() as u128, 0)?;
+            context.reserve_bytes(0)?;
             let switch = package_task_mode_switch(claim.task_set(), operation);
             let mut duplicate = false;
             for earlier in &switches {
                 context
-                    .work(1 + earlier.task_set().len() as u128 + switch.task_set().len() as u128)?;
+                    .poll()?;
                 operation_comparison(context, earlier.operation())?;
                 operation_comparison(context, switch.operation())?;
                 if earlier == &switch {
@@ -398,11 +378,11 @@ impl BarePackage<'_> {
                 }
             }
             if !duplicate {
-                context.storage(1, 0)?;
+                context.reserve_bytes(0)?;
                 switches.push(switch);
             }
         }
-        context.storage(2, 0)?;
+        context.reserve_bytes(0)?;
         Ok(package_task_sets(
             vec![set],
             vec![checked_claim],
@@ -431,9 +411,9 @@ fn bound_operation(
         member,
         context.bounds(),
         context.storage_owner(),
-        &mut |units| -> Result<(), TaskInputRefusal> { Ok(context.work(units)?) },
+        &mut |_| -> Result<(), TaskInputRefusal> { Ok(context.poll()?) },
     )?;
-    context.work(1 + operation.key().package.len() as u128 + selected_model.len() as u128)?;
+    context.poll()?;
     if operation.key().package != selected_model {
         return Err(TaskInputRefusal::ModelIdentity);
     }
@@ -445,22 +425,17 @@ fn operation_comparison(
     context: &mut InputPreparation<'_>,
     operation: &filament_checked::model::task::ProbabilisticOperation,
 ) -> Result<(), TaskInputRefusal> {
-    context.work(
-        1 + operation.model().len() as u128
-            + operation.name().len() as u128
-            + operation.key().package.len() as u128
-            + operation.key().node.len() as u128,
-    )?;
+    context.poll()?;
     let mut chain = operation.declaring().owner_chain().iter();
     loop {
-        context.work(1)?;
-        let Some(owner) = chain.next() else {
+        context.poll()?;
+        let Some(_) = chain.next() else {
             break;
         };
-        context.work(owner.package().len() as u128 + owner.node().len() as u128)?;
+        context.poll()?;
     }
-    if let Some(key) = operation.declaring_key() {
-        context.work(1 + key.package.len() as u128 + key.node.len() as u128)?;
+    if operation.declaring_key().is_some() {
+        context.poll()?;
     }
     Ok(())
 }
@@ -468,8 +443,8 @@ fn operation_comparison(
 struct TaskFunding<'a, 'b>(&'a mut InputPreparation<'b>);
 impl TaskFunding<'_, '_> {
     #[implements("FR-940-AC-76", "FR-940-AC-67")]
-    fn charge(&mut self, kind: NativeChargeKind, amount: u128) -> Result<(), TaskInputRefusal> {
-        fund(self.0, kind, amount)
+    fn poll(&mut self) -> Result<(), TaskInputRefusal> {
+        Ok(self.0.poll()?)
     }
     #[implements("FR-940-AC-76", "FR-940-AC-67")]
     fn literal<'a>(
@@ -487,7 +462,7 @@ impl TaskFunding<'_, '_> {
         use filament_contract_model::CheckedLiteralValue;
         let (numerator, denominator) = match read.value {
             CheckedLiteralValue::Integer(value) => {
-                self.0.work(1)?;
+                self.0.poll()?;
                 (value, filament_exact::Integer::one())
             }
             CheckedLiteralValue::Rational {

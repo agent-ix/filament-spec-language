@@ -164,8 +164,8 @@ impl Source<'_> {
             frame,
             reference_origins: origins,
             unavailable,
-            // The private diagnostic entry does not return the ordinary
-            // per-binder log. Actual unavailable identities remain above.
+            // This frame already uses local binder positions. Actual
+            // unavailable identities remain above.
             binder_slots: BTreeMap::new(),
         };
         let native = match points {

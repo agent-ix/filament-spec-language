@@ -580,16 +580,16 @@ impl CompileRefusal {
                 // Formatting, rendering, generation and backend prepare are never compile stages.
                 Setting::FormatOutputBytes
                 | Setting::GenerateOutputBytes
-                | Setting::GenerateWorkUnits
+                | Setting::GenerateSteps
                 | Setting::ExportOutputBytes
                 | Setting::ExportNodes
-                | Setting::ExportWorkUnits
+                | Setting::ExportSteps
                 | Setting::ExportEvidenceMaxWallTime
                 | Setting::ExportEvidenceMaxMemory
                 | Setting::ExportEvidenceMaxOutput
                 | Setting::ExportEvidenceMaxArtifact
                 | Setting::RenderOutputBytes
-                | Setting::PrepareCompileWorkUnits
+                | Setting::PrepareCompileSteps
                 | Setting::PrepareCodeBytes
                 // A lifecycle deadline is reported through CancelCause, never a compile limit.
                 | Setting::EvaluationDeadlineMs
@@ -614,29 +614,29 @@ impl CompileRefusal {
                     )
                 }
                 Setting::EmitOutputBytes
-                | Setting::EmitUseLocationWorkUnits
+                | Setting::EmitUseLocationSteps
                 | Setting::EmitUseLocationStorage => SpineStage::Emit,
                 Setting::S1InputBytes
                 | Setting::S1Tokens
                 | Setting::S1Nodes
-                | Setting::S1WorkUnits
+                | Setting::S1Steps
                 | Setting::S1Diagnostics => SpineStage::Source,
                 Setting::S3Nodes
                 | Setting::S3InputBytes
-                | Setting::S3WorkUnits
+                | Setting::S3Steps
                 | Setting::S3RationalBits
                 | Setting::S3DecimalLiteralScale
                 | Setting::S3DecimalLiteralScaleTotal => SpineStage::Check,
                 Setting::S3DecimalScale
                 | Setting::EnvironmentAncestorSteps
-                | Setting::EnvironmentWorkUnits
+                | Setting::EnvironmentSteps
                 | Setting::IdentityInputBytes => SpineStage::Assembly,
                 Setting::ModelDeclarationRecords
                 | Setting::ModelSequenceMaximum
                 | Setting::ModelDerivationFacts
                 | Setting::ModelEffectiveDeclarations
                 | Setting::ModelDispatchCandidates
-                | Setting::ModelWorkUnits
+                | Setting::ModelSteps
                 | Setting::ModelAncestorSteps
                 | Setting::ModelFamilySteps
                 | Setting::DependencyLibraries
@@ -652,7 +652,7 @@ impl CompileRefusal {
                 | Setting::I2Edges
                 | Setting::I2Occurrences
                 | Setting::I2Diagnostics
-                | Setting::I2WorkUnits
+                | Setting::I2Steps
                 | Setting::I2NativeJoinStorage
                 | Setting::I2ReadStorageBytes => SpineStage::Intake,
                 // Limits of operations outside the front-end compile: no
@@ -662,7 +662,7 @@ impl CompileRefusal {
                 // and the spec gives them no compile stage (FR-255), so the
                 // arm only completes this exhaustive match.
                 Setting::AdmissionPopulationMembers
-                | Setting::AdmissionWorkUnits
+                | Setting::AdmissionSteps
                 | Setting::AdmissionAncestorSteps
                 | Setting::ObservationInputBytes
                 | Setting::ObservationObjects
@@ -686,7 +686,7 @@ impl CompileRefusal {
                 | Setting::MonitorRetainedPositions
                 | Setting::MonitorRetainedIdentities
                 | Setting::MonitorMaxActivations
-                | Setting::MonitorPreparationWorkUnits
+                | Setting::MonitorPreparationSteps
                 | Setting::TaskProductMaxWork
                 | Setting::PlanSearchMaxWork
                 | Setting::PlanSearchMaxCheckWork

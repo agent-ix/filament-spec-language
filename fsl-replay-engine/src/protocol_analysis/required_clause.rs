@@ -206,7 +206,7 @@ pub(super) fn package_required_clauses(
         let selected = {
             let mut preparation = InputPreparation::new(bounds, storage, locus);
             (|| {
-                preparation.work(1)?;
+                preparation.poll()?;
                 let row = rows
                     .next()
                     .expect("the admitted iterator has exact size")
@@ -222,14 +222,8 @@ pub(super) fn package_required_clauses(
                 }
                 let bytes = (growth as u128) * core::mem::size_of::<PackageRequirement>() as u128
                     + (projection_bytes + core::mem::size_of::<CheckedTemporalClause>()) as u128;
-                preparation.storage(bytes, bytes)?;
-                preparation.work(
-                    1 + if growth == 0 {
-                        0
-                    } else {
-                        requirements.len() as u128
-                    },
-                )?;
+                preparation.reserve_bytes(bytes)?;
+                preparation.poll()?;
                 let key = model.prepare_local_node_key(&row.required_temporal, &mut preparation)?;
                 Ok(Some((row, key)))
             })()
@@ -307,7 +301,7 @@ fn canonical_order(
             }
         }
         if left < end {
-            preparation.work((end - left + 1) as u128)?;
+            preparation.poll()?;
             requirements[left..=end].rotate_right(1);
         }
     }

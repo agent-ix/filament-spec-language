@@ -35,7 +35,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::model::accounting::{
-    Charge, NormalizationChargePoint, NormalizationIncomplete, NormalizationMeter,
+    NormalizationStage, NormalizationStepLimit, NormalizationSteps, NormalizationVisitFailure,
+    StepVisit,
 };
 use crate::model::conformance::multiplicity_conforms;
 use crate::model::domain_package::{
@@ -179,8 +180,8 @@ fn dangling(cause: ModelRefusalCause, missing: &str, item: &str) -> ModelRefusal
     }
 }
 
-fn charge_kind(meter: &mut NormalizationMeter) -> Result<(), NormalizationIncomplete> {
-    meter.charge(Charge::new(NormalizationChargePoint::SystemsKind))
+fn charge_kind(meter: &mut NormalizationSteps) -> Result<(), NormalizationVisitFailure> {
+    meter.visit(StepVisit::new(NormalizationStage::SystemsKind))
 }
 
 /// Runs `filament.model.systems.kind-mapping/v1` over every interface, then
@@ -192,8 +193,8 @@ fn charge_kind(meter: &mut NormalizationMeter) -> Result<(), NormalizationIncomp
 /// stopping at the first.
 pub fn classify(
     domain_package: &DomainPackage,
-    meter: &mut NormalizationMeter,
-) -> Result<SystemsClassification, NormalizationIncomplete> {
+    meter: &mut NormalizationSteps,
+) -> Result<SystemsClassification, NormalizationVisitFailure> {
     let mut components: Vec<&ComponentRecord> = Vec::new();
     let mut endpoints: Vec<&EndpointRecord> = Vec::new();
     let mut relationships: Vec<&RelationshipRecord> = Vec::new();
@@ -494,7 +495,18 @@ pub enum ConnectionCheckOutcome {
     /// check outright.
     Refused(ModelRefusal),
     /// A `ModelNormalizationLimitsV1` counter was exhausted mid-check.
-    Incomplete(NormalizationIncomplete),
+    Incomplete(NormalizationStepLimit),
+    /// The caller's cancellation stopped the check.
+    Stopped(filament_exact::Stop),
+}
+
+impl From<NormalizationVisitFailure> for ConnectionCheckOutcome {
+    fn from(failure: NormalizationVisitFailure) -> Self {
+        match failure {
+            NormalizationVisitFailure::Limit(limit) => Self::Incomplete(limit),
+            NormalizationVisitFailure::Stopped(stop) => Self::Stopped(stop),
+        }
+    }
 }
 
 fn end_port<'a>(
@@ -514,7 +526,7 @@ pub fn check_connection(
     index: &ModelIndex,
     classification: &SystemsClassification,
     relationship_key: &DeclarationKey,
-    meter: &mut NormalizationMeter,
+    meter: &mut NormalizationSteps,
 ) -> ConnectionCheckOutcome {
     if classification.actual_kind(relationship_key) != Kind::Connection {
         return ConnectionCheckOutcome::Refused(ModelRefusal {
@@ -563,10 +575,10 @@ pub fn check_connection(
     let mut failures = Vec::new();
 
     // Condition 1: port-direction.
-    if let Err(incomplete) = meter.charge(Charge::new(
-        NormalizationChargePoint::SystemsConnectionCondition,
+    if let Err(incomplete) = meter.visit(StepVisit::new(
+        NormalizationStage::SystemsConnectionCondition,
     )) {
-        return ConnectionCheckOutcome::Incomplete(incomplete);
+        return incomplete.into();
     }
     let (flow_source, flow_target, direction_ok) = match relationship.direction {
         crate::model::domain_package::RelationshipDirection::SourceToTarget => (
@@ -618,10 +630,10 @@ pub fn check_connection(
 
     // Condition 2: flow-source interface type conforms to flow-target
     // interface type (bidirectional: the two interface types are equal).
-    if let Err(incomplete) = meter.charge(Charge::new(
-        NormalizationChargePoint::SystemsConnectionCondition,
+    if let Err(incomplete) = meter.visit(StepVisit::new(
+        NormalizationStage::SystemsConnectionCondition,
     )) {
-        return ConnectionCheckOutcome::Incomplete(incomplete);
+        return incomplete.into();
     }
     let interface_ok = if matches!(
         relationship.direction,
@@ -653,10 +665,10 @@ pub fn check_connection(
 
     // Condition 3: each relationship end's multiplicity conforms to its
     // port's multiplicity.
-    if let Err(incomplete) = meter.charge(Charge::new(
-        NormalizationChargePoint::SystemsConnectionCondition,
+    if let Err(incomplete) = meter.visit(StepVisit::new(
+        NormalizationStage::SystemsConnectionCondition,
     )) {
-        return ConnectionCheckOutcome::Incomplete(incomplete);
+        return incomplete.into();
     }
     for (end, port, label) in [
         (&relationship.source, source_port, "source"),
@@ -697,7 +709,18 @@ pub enum AllocationCheckOutcome {
     /// The allocation's target did not resolve as a Part.
     Refused(ModelRefusal),
     /// A `ModelNormalizationLimitsV1` counter was exhausted mid-check.
-    Incomplete(NormalizationIncomplete),
+    Incomplete(NormalizationStepLimit),
+    /// The caller's cancellation stopped the check.
+    Stopped(filament_exact::Stop),
+}
+
+impl From<NormalizationVisitFailure> for AllocationCheckOutcome {
+    fn from(failure: NormalizationVisitFailure) -> Self {
+        match failure {
+            NormalizationVisitFailure::Limit(limit) => Self::Incomplete(limit),
+            NormalizationVisitFailure::Stopped(stop) => Self::Stopped(stop),
+        }
+    }
 }
 
 /// Runs `filament.model.systems.allocation/v1` over `relationship_key`. Refuses
@@ -708,7 +731,7 @@ pub enum AllocationCheckOutcome {
 pub fn check_allocation(
     classification: &SystemsClassification,
     relationship_key: &DeclarationKey,
-    meter: &mut NormalizationMeter,
+    meter: &mut NormalizationSteps,
 ) -> AllocationCheckOutcome {
     if classification.actual_kind(relationship_key) != Kind::Allocation {
         return AllocationCheckOutcome::Refused(ModelRefusal {
@@ -720,9 +743,9 @@ pub fn check_allocation(
             ),
         });
     }
-    if let Err(incomplete) = meter.charge(Charge::new(NormalizationChargePoint::SystemsAllocation))
+    if let Err(incomplete) = meter.visit(StepVisit::new(NormalizationStage::SystemsAllocation))
     {
-        return AllocationCheckOutcome::Incomplete(incomplete);
+        return incomplete.into();
     }
     let Some(allocation) = classification.allocations.get(relationship_key) else {
         return AllocationCheckOutcome::Refused(ModelRefusal {

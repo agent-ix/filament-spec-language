@@ -1593,7 +1593,7 @@ mod worker_capacity_tests {
     /// A valid maximal worker count is bounded by the available frontier.
     #[trace("TC-1417", "FR-126-AC-20")]
     #[test]
-    fn usize_max_workers_on_a_one_state_frontier_exhausts_without_panicking() {
+    fn usize_max_stepsers_on_a_one_state_frontier_exhausts_without_panicking() {
         let bounds = crate::test_route::bounds();
         let mut ctx = crate::test_route::root(&bounds);
         let exploration = retain_reduced_with_key(

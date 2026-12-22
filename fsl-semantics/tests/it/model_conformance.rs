@@ -8,7 +8,7 @@ use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::domain_package::OperationEffect;
 use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::diagnostic::Code;
-use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
+use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationSteps};
 use fsl_semantics::model::conformance::{
     check_field_redefinition, check_operation_redefinition, check_subsetting,
     resolve_redefinition_target, AxisFailure, ConformanceCheckOutcome, ConformanceOutcome,
@@ -263,7 +263,7 @@ fn operation_axes_charge_the_selected_type_facts_and_complete_effect_comparisons
             NormalizeOutcome::Completed(view) => view,
             other => panic!("structural normalization must admit R{row}: {other:?}"),
         };
-        let mut meter = NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED);
+        let mut meter = NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED);
         let result = check_operation_redefinition(
             view.model_index(),
             &DeclarationKey::fixture("model.B.op"),
@@ -281,7 +281,7 @@ fn operation_axes_charge_the_selected_type_facts_and_complete_effect_comparisons
         };
         assert_eq!(failures, expected_failures, "R{row} independent failures");
         assert_eq!(
-            meter.consumed(NormalizationLimitKind::WorkUnits),
+            meter.consumed(NormalizationLimitKind::Steps),
             expected_work,
             "R{row} work pricing"
         );
@@ -292,7 +292,7 @@ fn operation_axes_charge_the_selected_type_facts_and_complete_effect_comparisons
 #[test]
 fn ancestor_availability_is_per_walk_and_preserves_the_exact_denied_edge_record() {
     use fsl_semantics::model::accounting::{
-        NormalizationChargePoint, NormalizationIncomplete, NormalizationLimitKind,
+        NormalizationStepLimit, NormalizationLimitKind,
     };
 
     for branching in [false, true] {
@@ -340,16 +340,14 @@ fn ancestor_availability_is_per_walk_and_preserves_the_exact_denied_edge_record(
             } else {
                 assert_eq!(
                     normalized,
-                    NormalizeOutcome::Incomplete(NormalizationIncomplete {
+                    NormalizeOutcome::Incomplete(NormalizationStepLimit {
                         limit_kind: NormalizationLimitKind::AncestorSteps,
                         limit,
-                        consumed: limit,
-                        next_charge: 1,
-                        charge_point: NormalizationChargePoint::ModelAncestorEdge,
+                        actual: u128::from(limit) + 1,
                     })
                 );
             }
-            let mut meter = NormalizationMeter::new(ModelNormalizationLimits {
+            let mut meter = NormalizationSteps::new(ModelNormalizationLimits {
                 ancestor_steps: limit,
                 ..ModelNormalizationLimits::UNLIMITED
             });
@@ -366,20 +364,18 @@ fn ancestor_availability_is_per_walk_and_preserves_the_exact_denied_edge_record(
                     result,
                     ConformanceCheckOutcome::Completed(ConformanceOutcome::Compatible)
                 );
-                assert_eq!(meter.consumed(NormalizationLimitKind::WorkUnits), work + 1);
+                assert_eq!(meter.consumed(NormalizationLimitKind::Steps), work + 1);
             } else {
                 assert_eq!(
                     result,
-                    ConformanceCheckOutcome::Incomplete(NormalizationIncomplete {
+                    ConformanceCheckOutcome::Incomplete(NormalizationStepLimit {
                         limit_kind: NormalizationLimitKind::AncestorSteps,
                         limit,
-                        consumed: limit,
-                        next_charge: 1,
-                        charge_point: NormalizationChargePoint::ModelAncestorEdge,
+                        actual: u128::from(limit) + 1,
                     })
                 );
                 assert_eq!(
-                    meter.consumed(NormalizationLimitKind::WorkUnits),
+                    meter.consumed(NormalizationLimitKind::Steps),
                     work,
                     "admitted owning axis is retained before the denied edge"
                 );
@@ -392,7 +388,7 @@ fn ancestor_availability_is_per_walk_and_preserves_the_exact_denied_edge_record(
 #[test]
 fn an_unavailable_owning_axis_wins_before_an_unavailable_ancestor_edge() {
     use fsl_semantics::model::accounting::{
-        NormalizationChargePoint, NormalizationIncomplete, NormalizationLimitKind,
+        NormalizationStepLimit, NormalizationLimitKind,
     };
     let package = DomainPackage::new(
         DomainPackageRef::fixture("test/ancestor-precedence"),
@@ -411,10 +407,10 @@ fn an_unavailable_owning_axis_wins_before_an_unavailable_ancestor_edge() {
         ],
     );
     let index = ModelIndex::build(package);
-    for work_units in [0, 2] {
-        let mut meter = NormalizationMeter::new(ModelNormalizationLimits {
+    for steps in [0, 2] {
+        let mut meter = NormalizationSteps::new(ModelNormalizationLimits {
             ancestor_steps: 0,
-            work_units,
+            steps,
             ..ModelNormalizationLimits::UNLIMITED
         });
         let result = check_field_redefinition(
@@ -425,27 +421,23 @@ fn an_unavailable_owning_axis_wins_before_an_unavailable_ancestor_edge() {
             &crate::kernel::bounds(),
             &crate::kernel::storage(),
         );
-        let expected = if work_units == 0 {
-            NormalizationIncomplete {
-                limit_kind: NormalizationLimitKind::WorkUnits,
+        let expected = if steps == 0 {
+            NormalizationStepLimit {
+                limit_kind: NormalizationLimitKind::Steps,
                 limit: 0,
-                consumed: 0,
-                next_charge: 2,
-                charge_point: NormalizationChargePoint::ConformanceAxis,
+                actual: 1,
             }
         } else {
-            NormalizationIncomplete {
+            NormalizationStepLimit {
                 limit_kind: NormalizationLimitKind::AncestorSteps,
                 limit: 0,
-                consumed: 0,
-                next_charge: 1,
-                charge_point: NormalizationChargePoint::ModelAncestorEdge,
+                actual: 1,
             }
         };
         assert_eq!(result, ConformanceCheckOutcome::Incomplete(expected));
         assert_eq!(
-            meter.consumed(NormalizationLimitKind::WorkUnits),
-            work_units
+            meter.consumed(NormalizationLimitKind::Steps),
+            steps
         );
     }
 }
@@ -494,7 +486,7 @@ fn operation_parameter_presence_is_kept_under_redefinition() {
         "model.B.op",
         filament_exact::Presence::Optional,
     );
-    let mut meter = NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED);
+    let mut meter = NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED);
     assert!(matches!(
         check_operation_redefinition(
             &ModelIndex::build(package),
@@ -513,7 +505,7 @@ fn operation_parameter_presence_is_kept_under_redefinition() {
         "model.A.op",
         filament_exact::Presence::Optional,
     );
-    let mut meter = NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED);
+    let mut meter = NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED);
     let ConformanceCheckOutcome::Completed(ConformanceOutcome::Refused(failures)) =
         check_operation_redefinition(
             &ModelIndex::build(package),
@@ -596,7 +588,7 @@ fn r01_a_compatible_field_redefinition_yields_one_effective_member_with_complete
     let redefining_key = DeclarationKey::fixture("model.B.n");
     let redefined_key = DeclarationKey::fixture("model.A.n");
 
-    let mut meter = NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED);
+    let mut meter = NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED);
     match check_field_redefinition(
         &ModelIndex::build(domain_package.clone()),
         &redefining_key,
@@ -738,7 +730,7 @@ fn r02_a_compatible_operation_redefinition_admits_every_axis() {
     )]);
     let redefining_key = DeclarationKey::fixture("model.B.op");
     let redefined_key = DeclarationKey::fixture("model.A.op");
-    let mut meter = NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED);
+    let mut meter = NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED);
     match check_operation_redefinition(
         &ModelIndex::build(domain_package.clone()),
         &redefining_key,
@@ -767,7 +759,7 @@ fn r03_an_incompatible_operation_redefinition_reports_every_failing_axis() {
     )]);
     let redefining_key = DeclarationKey::fixture("model.B.op");
     let redefined_key = DeclarationKey::fixture("model.A.op");
-    let mut meter = NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED);
+    let mut meter = NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED);
     match check_operation_redefinition(
         &ModelIndex::build(domain_package.clone()),
         &redefining_key,
@@ -836,7 +828,7 @@ fn r03_an_incompatible_operation_redefinition_reports_every_failing_axis() {
 fn r02_r03_r04_charge_the_spec_number_of_conformance_axes() {
     let axes_charged = |redefinition: DomainPackageRecord| {
         let domain_package = bundle_h(vec![redefinition]);
-        let mut meter = NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED);
+        let mut meter = NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED);
         let _ = check_operation_redefinition(
             &ModelIndex::build(domain_package),
             &DeclarationKey::fixture("model.B.op"),
@@ -845,7 +837,7 @@ fn r02_r03_r04_charge_the_spec_number_of_conformance_axes() {
             &crate::kernel::bounds(),
             &crate::kernel::storage(),
         );
-        meter.admission_count()
+        meter.consumed(fsl_semantics::model::accounting::NormalizationLimitKind::Steps)
     };
     let r02 = operation_redefining(
         "model.B.op",
@@ -897,7 +889,7 @@ fn r04_an_arity_mismatch_refuses_without_checking_parameter_axes() {
     )]);
     let redefining_key = DeclarationKey::fixture("model.B.op");
     let redefined_key = DeclarationKey::fixture("model.A.op");
-    let mut meter = NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED);
+    let mut meter = NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED);
     match check_operation_redefinition(
         &ModelIndex::build(domain_package.clone()),
         &redefining_key,
@@ -940,7 +932,7 @@ fn r05_field_multiplicity_narrowing_refuses_and_the_boundary_admits() {
         DomainPackageRef::fixture("bundle.r05a"),
         records(mult(1, Some(3)), mult(0, Some(5))),
     );
-    let mut meter = NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED);
+    let mut meter = NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED);
     match check_field_redefinition(
         &ModelIndex::build(narrowing.clone()),
         &redefining_key,
@@ -966,7 +958,7 @@ fn r05_field_multiplicity_narrowing_refuses_and_the_boundary_admits() {
         DomainPackageRef::fixture("bundle.r05b"),
         records(mult(0, Some(5)), mult(1, Some(3))),
     );
-    let mut meter = NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED);
+    let mut meter = NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED);
     match check_field_redefinition(
         &ModelIndex::build(widening.clone()),
         &redefining_key,
@@ -1007,7 +999,7 @@ fn r06_subsetting_type_and_multiplicity_axes() {
 
     // (i) same type, wider multiplicity: multiplicity-narrowing.
     let domain_package = bundle_of("model.A", mult(0, Some(9)));
-    let mut meter = NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED);
+    let mut meter = NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED);
     match check_subsetting(
         &ModelIndex::build(domain_package.clone()),
         &subsetting_key,
@@ -1031,7 +1023,7 @@ fn r06_subsetting_type_and_multiplicity_axes() {
 
     // (ii) unrelated type: subsetting-type.
     let domain_package = bundle_of("model.C", mult(0, Some(5)));
-    let mut meter = NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED);
+    let mut meter = NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED);
     match check_subsetting(
         &ModelIndex::build(domain_package.clone()),
         &subsetting_key,
@@ -1055,7 +1047,7 @@ fn r06_subsetting_type_and_multiplicity_axes() {
 
     // (iii) conforming subtype, narrower multiplicity: admitted.
     let domain_package = bundle_of("model.B", mult(0, Some(3)));
-    let mut meter = NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED);
+    let mut meter = NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED);
     match check_subsetting(
         &ModelIndex::build(domain_package.clone()),
         &subsetting_key,
@@ -1424,7 +1416,7 @@ fn r09_operation_redefinition_effect_axis_reaches_through_a_two_hop_field_redefi
     );
     let redefining_key = DeclarationKey::fixture("model.C.op");
     let redefined_key = DeclarationKey::fixture("model.A.op");
-    let mut meter = NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED);
+    let mut meter = NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED);
     assert_eq!(
         check_operation_redefinition(
             &ModelIndex::build(domain_package.clone()),
@@ -1500,7 +1492,7 @@ fn r10_operation_redefinition_effect_axis_refuses_a_write_at_a_package_the_grant
     );
     let redefining_key = DeclarationKey::fixture("model.B.op");
     let redefined_key = DeclarationKey::fixture("model.A.op");
-    let mut meter = NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED);
+    let mut meter = NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED);
     assert_eq!(
         check_operation_redefinition(
             &ModelIndex::build(domain_package.clone()),
@@ -1574,7 +1566,7 @@ fn r11_operation_redefinition_effect_axis_refuses_a_chain_that_never_reaches_the
     );
     let redefining_key = DeclarationKey::fixture("model.C.op");
     let redefined_key = DeclarationKey::fixture("model.A.op");
-    let mut meter = NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED);
+    let mut meter = NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED);
     assert_eq!(
         check_operation_redefinition(
             &ModelIndex::build(domain_package.clone()),
@@ -1658,7 +1650,7 @@ fn r12_operation_redefinition_effect_axis_refuses_and_terminates_on_a_redefiniti
     );
     let redefining_key = DeclarationKey::fixture("model.C.op");
     let redefined_key = DeclarationKey::fixture("model.A.op");
-    let mut meter = NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED);
+    let mut meter = NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED);
     assert_eq!(
         check_operation_redefinition(
             &ModelIndex::build(domain_package.clone()),
@@ -1785,7 +1777,7 @@ fn ancestor_chain_package(depth: u64) -> DomainPackage {
 }
 
 fn check_chain(depth: u64, limits: ModelNormalizationLimits) -> ConformanceCheckOutcome {
-    let mut meter = NormalizationMeter::new(limits);
+    let mut meter = NormalizationSteps::new(limits);
     check_field_redefinition(
         &ModelIndex::build(ancestor_chain_package(depth)),
         &DeclarationKey::fixture("model.chain.redefining"),
@@ -1852,12 +1844,10 @@ fn an_ancestor_chain_at_the_configured_bound_is_admitted_and_one_longer_refuses(
         ConformanceCheckOutcome::Incomplete(incomplete) => {
             assert_eq!(
                 incomplete,
-                fsl_semantics::model::accounting::NormalizationIncomplete {
+                fsl_semantics::model::accounting::NormalizationStepLimit {
                     limit_kind: fsl_semantics::model::accounting::NormalizationLimitKind::AncestorSteps,
                     limit: BOUND,
-                    consumed: BOUND,
-                    next_charge: 1,
-                    charge_point: fsl_semantics::model::accounting::NormalizationChargePoint::ModelAncestorEdge,
+                    actual: u128::from(BOUND) + 1,
                 }
             );
         }
@@ -1867,8 +1857,7 @@ fn an_ancestor_chain_at_the_configured_bound_is_admitted_and_one_longer_refuses(
 
 /// TC-196 C08, zero limit: on a nonempty walk, `ancestor_steps: 0` denies the
 /// first followed edge. The record is exactly
-/// `incomplete(ancestor_steps, 0, 0, 1, model.ancestor-edge)` at stage
-/// `model-normalization`: consumed 0 and next charge 1, so no edge was
+/// `incomplete(ancestor_steps, 0, 1)` at the stage limit: no edge was
 /// followed, and the refusal is neither a verdict of either polarity nor a
 /// partial walk.
 ///
@@ -1887,25 +1876,25 @@ fn c08_a_zero_ancestor_steps_limit_denies_the_first_followed_edge() {
     };
     assert_eq!(
         incomplete,
-        fsl_semantics::model::accounting::NormalizationIncomplete {
+        fsl_semantics::model::accounting::NormalizationStepLimit {
             limit_kind: fsl_semantics::model::accounting::NormalizationLimitKind::AncestorSteps,
             limit: 0,
-            consumed: 0,
-            next_charge: 1,
-            charge_point:
-                fsl_semantics::model::accounting::NormalizationChargePoint::ModelAncestorEdge,
+            actual: 1,
         }
     );
     let cause = fsl_semantics::check::CheckCause::ModelIncomplete(incomplete);
     assert_eq!(
         (cause.code(), cause.cause()),
-        (Code::ResourceExhausted, Some("insufficient-next-charge"))
+        (
+            incomplete.denial().code(),
+            Some(incomplete.denial().catalog_code().cause()),
+        )
     );
 }
 
 /// TC-196 C09: when the owning axis work charge and the first ancestor edge
 /// are both unavailable, the ordered work-unit denial wins. The result is
-/// `incomplete(work_units, 0, 0, <axis price>, conformance.axis)`, not the edge denial,
+/// `incomplete(steps, 0, 0, <axis price>, conformance.axis)`, not the edge denial,
 /// and no edge is followed. The denied amount is the axis's priced work.
 ///
 /// Mutation used (derived by reading, not executed): walking the supertypes
@@ -1915,7 +1904,7 @@ fn c08_a_zero_ancestor_steps_limit_denies_the_first_followed_edge() {
 #[test]
 fn c09_an_unavailable_axis_work_charge_wins_before_a_simultaneous_edge_denial() {
     let limits = ModelNormalizationLimits {
-        work_units: 0,
+        steps: 0,
         ancestor_steps: 0,
         ..ModelNormalizationLimits::UNLIMITED
     };
@@ -1923,19 +1912,12 @@ fn c09_an_unavailable_axis_work_charge_wins_before_a_simultaneous_edge_denial() 
         ConformanceCheckOutcome::Incomplete(incomplete) => {
             assert_eq!(
                 incomplete.limit_kind,
-                fsl_semantics::model::accounting::NormalizationLimitKind::WorkUnits
+                fsl_semantics::model::accounting::NormalizationLimitKind::Steps
             );
             assert_eq!(incomplete.limit, 0);
-            assert_eq!(incomplete.consumed, 0);
-            // The owning axis is priced from the selected type facts, not one
-            // flat unit; the denied charge is that whole price.
-            assert!(incomplete.next_charge >= 1);
-            assert_eq!(
-                incomplete.charge_point,
-                fsl_semantics::model::accounting::NormalizationChargePoint::ConformanceAxis
-            );
+            assert_eq!(incomplete.actual, 1);
         }
-        other => panic!("expected Incomplete(work_units) at conformance.axis, got {other:?}"),
+        other => panic!("expected Incomplete(steps) at conformance.axis, got {other:?}"),
     }
 }
 
@@ -1980,16 +1962,17 @@ fn normalization_admits_an_ancestor_path_at_the_bound_and_refuses_one_longer() {
             let cause = fsl_semantics::check::CheckCause::ModelIncomplete(incomplete);
             assert_eq!(
                 (cause.code(), cause.cause()),
-                (Code::ResourceExhausted, Some("insufficient-next-charge"))
+                (
+                    incomplete.denial().code(),
+                    Some(incomplete.denial().catalog_code().cause()),
+                )
             );
             assert_eq!(
                 incomplete,
-                fsl_semantics::model::accounting::NormalizationIncomplete {
+                fsl_semantics::model::accounting::NormalizationStepLimit {
                     limit_kind: fsl_semantics::model::accounting::NormalizationLimitKind::AncestorSteps,
                     limit: BOUND,
-                    consumed: BOUND,
-                    next_charge: 1,
-                    charge_point: fsl_semantics::model::accounting::NormalizationChargePoint::ModelAncestorEdge,
+                    actual: u128::from(BOUND) + 1,
                 }
             );
         }

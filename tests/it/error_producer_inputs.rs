@@ -900,7 +900,7 @@ fn population_view(
 fn real_population_inputs_reach_foreign_incomplete_and_cardinality_codes() {
     use fsl_semantics::model::dispatch::GeneralizationClosure;
     use fsl_semantics::model::population::{
-        admit_binding, all_instances, AdmissionMeter, AdmissionOutcome, AllInstancesOutcome,
+        admit_binding, all_instances, AdmissionSteps, AdmissionOutcome, AllInstancesOutcome,
         PopulationAdmissionLimits, PopulationDocument, PopulationMember,
     };
     let domain = population_domain();
@@ -910,7 +910,7 @@ fn real_population_inputs_reach_foreign_incomplete_and_cardinality_codes() {
         model_identity: population_fixture::PACKAGE.into(),
         members: Vec::new(),
     };
-    let meter = || AdmissionMeter::new(PopulationAdmissionLimits::default());
+    let meter = || AdmissionSteps::new(PopulationAdmissionLimits::default());
     let foreign = PopulationDocument {
         model_identity: "producer/foreign-model".into(),
         members: Vec::new(),
@@ -994,7 +994,7 @@ fn real_population_inputs_reach_foreign_incomplete_and_cardinality_codes() {
 fn population_member_ceiling_returns_a_typed_denial() {
     use fsl_semantics::model::dispatch::GeneralizationClosure;
     use fsl_semantics::model::population::{
-        admit_binding, AdmissionLimitKind, AdmissionMeter, AdmissionOutcome,
+        admit_binding, AdmissionLimitKind, AdmissionSteps, AdmissionOutcome,
         PopulationAdmissionLimits, PopulationDocument, PopulationMember,
     };
 
@@ -1010,7 +1010,7 @@ fn population_member_ceiling_returns_a_typed_denial() {
     };
 
     let mut meter =
-        AdmissionMeter::new(PopulationAdmissionLimits::default().with_population_members(0));
+        AdmissionSteps::new(PopulationAdmissionLimits::default().with_population_members(0));
     let AdmissionOutcome::Incomplete(stop) = admit_binding(
         &view,
         &document,
@@ -1024,12 +1024,11 @@ fn population_member_ceiling_returns_a_typed_denial() {
         panic!("population member ceiling must refuse the concrete member")
     };
     assert_eq!(stop.limit_kind, AdmissionLimitKind::PopulationMembers);
-    assert_eq!((stop.limit, stop.consumed, stop.next_charge), (0, 0, 1));
+    assert_eq!((stop.limit, stop.actual), (0, 1));
     assert_eq!(
         stop.denial().setting().name(),
         "admission.population_members"
     );
-    assert_eq!(stop.charge_point.as_str(), "binding.member");
 }
 
 #[test]
@@ -1038,7 +1037,7 @@ fn an_actual_abstract_instance_produces_invalid_runtime_input() {
     use fsl_semantics::model::dispatch::GeneralizationClosure;
     use fsl_semantics::model::domain_package::DomainPackageRecord;
     use fsl_semantics::model::population::{
-        admit_binding, AdmissionMeter, AdmissionOutcome, PopulationAdmissionLimits,
+        admit_binding, AdmissionSteps, AdmissionOutcome, PopulationAdmissionLimits,
         PopulationDocument, PopulationMember,
     };
     let mut domain = population_domain();
@@ -1064,7 +1063,7 @@ fn an_actual_abstract_instance_produces_invalid_runtime_input() {
             field_values: Vec::new(),
         }],
     };
-    let mut meter = AdmissionMeter::new(PopulationAdmissionLimits::default());
+    let mut meter = AdmissionSteps::new(PopulationAdmissionLimits::default());
     let AdmissionOutcome::Refused(refusal) = admit_binding(
         &view,
         &document,
@@ -1116,7 +1115,7 @@ fn real_invocations_distinguish_recorded_delta_from_frame_permission() {
     use filament_checked::model::domain_package::OperationEffect;
     use fsl_semantics::model::dispatch::GeneralizationClosure;
     use fsl_semantics::model::population::{
-        admit_invocation, AdmissionMeter, AdmissionOutcome, InvocationContext, InvocationDelta,
+        admit_invocation, AdmissionSteps, AdmissionOutcome, InvocationContext, InvocationDelta,
         PopulationAdmissionLimits, PopulationDocument, PopulationMember,
     };
     // FSpec FR-046-AC-3: complete pre/post inventories and frame permission are
@@ -1139,7 +1138,7 @@ fn real_invocations_distinguish_recorded_delta_from_frame_permission() {
         subtype_closure: GeneralizationClosure::Closed,
         declared_maximum: Some(2),
     };
-    let meter = || AdmissionMeter::new(PopulationAdmissionLimits::default());
+    let meter = || AdmissionSteps::new(PopulationAdmissionLimits::default());
     let invoke = |post: &PopulationDocument, declared_created: &[String]| {
         admit_invocation(
             context(),

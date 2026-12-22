@@ -20,7 +20,7 @@ pub(super) fn refusal<'input>(
         },
     );
     context
-        .work(1)
+        .poll()
         .map_err(|stop| input_refusal(PendingPackageForm::Preparation(Box::new(stop.into()))))?;
     let faults = if input
         .task_source_unavailable(declaration, ordinal, &mut context)
@@ -31,7 +31,7 @@ pub(super) fn refusal<'input>(
         input.task_input_refusals()
     };
     for ((node, held_ordinal), failure) in faults {
-        context.work(1).map_err(|stop| {
+        context.poll().map_err(|stop| {
             input_refusal(PendingPackageForm::Preparation(Box::new(stop.into())))
         })?;
         if *held_ordinal == ordinal

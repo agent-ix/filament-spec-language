@@ -337,7 +337,7 @@ fn project_native_cause<Where>(
             use fsl_semantics::model::observation::AdmissionFailure;
             let stop = match original {
                 AdmissionFailure::Refused(record) => DiagnosticStop::AdmissionRefused(record),
-                AdmissionFailure::Incomplete(record) => DiagnosticStop::AdmissionIncomplete(record),
+                AdmissionFailure::Incomplete(record) => DiagnosticStop::AdmissionStepLimit(record),
                 AdmissionFailure::Fault(original) => DiagnosticStop::Fault(original),
                 AdmissionFailure::Stopped(stop) => {
                     return project_budget_cause(BudgetStop::from(stop), point, grant, |stop| {
@@ -351,7 +351,7 @@ fn project_native_cause<Where>(
                         DiagnosticStop::AdmissionRefused(record) => {
                             AdmissionFailure::Refused(record)
                         }
-                        DiagnosticStop::AdmissionIncomplete(record) => {
+                        DiagnosticStop::AdmissionStepLimit(record) => {
                             AdmissionFailure::Incomplete(record)
                         }
                         DiagnosticStop::Fault(original) => AdmissionFailure::Fault(original),

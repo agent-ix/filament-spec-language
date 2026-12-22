@@ -10,7 +10,7 @@ use filament_checked::model::domain_package::OperationEffect;
 use filament_exact::Presence;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::model::accounting::{
-    ModelNormalizationLimits, NormalizationLimitKind, NormalizationMeter,
+    ModelNormalizationLimits, NormalizationLimitKind, NormalizationSteps,
 };
 use fsl_semantics::model::conformance::{
     self, ConformanceCheckOutcome, ConformanceOutcome, RedefinitionTargetOutcome,
@@ -134,7 +134,7 @@ fn operation_conformance_reports_each_independent_axis_and_all_three_together() 
             DomainPackageRecord::OperationMember(child),
         ]);
         let index = ModelIndex::build(input);
-        let mut meter = NormalizationMeter::new(ModelNormalizationLimits::default());
+        let mut meter = NormalizationSteps::new(ModelNormalizationLimits::default());
         let outcome = conformance::check_operation_redefinition(
             &index,
             &key("Child/update"),
@@ -273,7 +273,7 @@ fn chain_index(edges: usize) -> ModelIndex {
 fn conformance_ancestor_limit_denies_the_next_edge_then_accepts_the_exact_bound() {
     let index = chain_index(3);
     let mut short =
-        NormalizationMeter::new(ModelNormalizationLimits::default().with_ancestor_steps(2));
+        NormalizationSteps::new(ModelNormalizationLimits::default().with_ancestor_steps(2));
     let ConformanceCheckOutcome::Incomplete(stop) = conformance::check_field_redefinition(
         &index,
         &key("T0/specific"),
@@ -285,9 +285,9 @@ fn conformance_ancestor_limit_denies_the_next_edge_then_accepts_the_exact_bound(
         panic!("three-edge conformance must not return a verdict with only two edges")
     };
     assert_eq!(stop.limit_kind, NormalizationLimitKind::AncestorSteps);
-    assert_eq!((stop.limit, stop.consumed, stop.next_charge), (2, 2, 1));
+    assert_eq!((stop.limit, stop.actual), (2, 3));
     let mut exact =
-        NormalizationMeter::new(ModelNormalizationLimits::default().with_ancestor_steps(3));
+        NormalizationSteps::new(ModelNormalizationLimits::default().with_ancestor_steps(3));
     assert_eq!(
         conformance::check_field_redefinition(
             &index,
@@ -305,27 +305,24 @@ fn conformance_ancestor_limit_denies_the_next_edge_then_accepts_the_exact_bound(
 /// charge on a concrete declaration, without producing an effective view.
 #[trace("NFR-012-M-1", "NFR-012-M-2", "NFR-012-M-3")]
 #[test]
-fn normalization_size_ceilings_refuse_at_their_typed_charge_points() {
+fn normalization_size_ceilings_refuse_at_their_named_limits() {
     let input = package(vec![object("Bounded", &[])]);
     let cases = [
         (
             NormalizationLimitKind::DeclarationRecords,
             "model.declaration_records",
-            "normalize.record",
         ),
         (
             NormalizationLimitKind::DerivationFacts,
             "model.derivation_facts",
-            "normalize.fact",
         ),
         (
             NormalizationLimitKind::EffectiveDeclarations,
             "model.effective_declarations",
-            "normalize.declaration",
         ),
     ];
 
-    for (expected_kind, expected_setting, expected_charge_point) in cases {
+    for (expected_kind, expected_setting) in cases {
         let mut limits = ModelNormalizationLimits::default();
         match expected_kind {
             NormalizationLimitKind::DeclarationRecords => limits.declaration_records = 0,
@@ -342,9 +339,8 @@ fn normalization_size_ceilings_refuse_at_their_typed_charge_points() {
             panic!("{expected_setting} ceiling must refuse without an effective view")
         };
         assert_eq!(stop.limit_kind, expected_kind);
-        assert_eq!((stop.limit, stop.consumed, stop.next_charge), (0, 0, 1));
+        assert_eq!((stop.limit, stop.actual), (0, 1));
         assert_eq!(stop.denial().setting().name(), expected_setting);
-        assert_eq!(stop.charge_point.as_str(), expected_charge_point);
     }
 }
 
@@ -368,7 +364,7 @@ fn dispatch_candidate_and_family_edge_ceilings_return_their_typed_stops() {
     let view = completed(&domain);
 
     let mut candidates =
-        NormalizationMeter::new(ModelNormalizationLimits::default().with_dispatch_candidates(0));
+        NormalizationSteps::new(ModelNormalizationLimits::default().with_dispatch_candidates(0));
     let LinkCheckOutcome::Incomplete(candidate_stop) = dispatch::link_dispatch(
         &view,
         &key("Base/update"),
@@ -382,17 +378,12 @@ fn dispatch_candidate_and_family_edge_ceilings_return_their_typed_stops() {
         NormalizationLimitKind::DispatchCandidates
     );
     assert_eq!(
-        (
-            candidate_stop.limit,
-            candidate_stop.consumed,
-            candidate_stop.next_charge
-        ),
-        (0, 0, 1)
+        (candidate_stop.limit, candidate_stop.actual),
+        (0, 1)
     );
-    assert_eq!(candidate_stop.charge_point.as_str(), "dispatch.candidate");
 
     let mut family =
-        NormalizationMeter::new(ModelNormalizationLimits::default().with_family_steps(0));
+        NormalizationSteps::new(ModelNormalizationLimits::default().with_family_steps(0));
     let LinkCheckOutcome::Incomplete(family_stop) = dispatch::link_dispatch(
         &view,
         &key("Base/update"),
@@ -403,15 +394,10 @@ fn dispatch_candidate_and_family_edge_ceilings_return_their_typed_stops() {
     };
     assert_eq!(family_stop.limit_kind, NormalizationLimitKind::FamilySteps);
     assert_eq!(
-        (
-            family_stop.limit,
-            family_stop.consumed,
-            family_stop.next_charge
-        ),
-        (0, 0, 1)
+        (family_stop.limit, family_stop.actual),
+        (0, 1)
     );
     assert_eq!(family_stop.denial().setting().name(), "model.family_steps");
-    assert_eq!(family_stop.charge_point.as_str(), "model.family-edge");
 }
 
 #[trace("FR-082-AC-3", "TC-220")]
@@ -421,7 +407,7 @@ fn ten_thousand_conformance_edges_complete_on_a_small_stack() {
         .stack_size(512 * 1024)
         .spawn(|| {
             let index = chain_index(10_000);
-            let mut meter = NormalizationMeter::new(ModelNormalizationLimits::default());
+            let mut meter = NormalizationSteps::new(ModelNormalizationLimits::default());
             assert_eq!(
                 conformance::check_field_redefinition(
                     &index,

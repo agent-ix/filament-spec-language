@@ -29,7 +29,7 @@ use ix_trace_rs::implements;
 use super::callee::{kind_of, Callees};
 use super::cause::MalformedReason;
 use super::model::into_refusal;
-use super::term::{lower, ClaimNames, Env, Kind, Meter, Stop};
+use super::term::{lower, ClaimNames, Env, Kind, StepCounter, Stop};
 use super::{
     CheckedHybridClaim, CheckedHybridModel, HybridActivation, HybridCapture, HybridCause,
     HybridClock, HybridFairness, HybridFormula, HybridHorizon, HybridInterval, HybridModelIndex,
@@ -98,7 +98,7 @@ pub(in crate::check) fn check_claims(
         claims: Vec::new(),
         refusals: Vec::new(),
     };
-    let mut meter = Meter {
+    let mut meter = StepCounter {
         used: nodes_used,
         limit: inputs.node_limit,
         exact: Exact::new(inputs.bounds, inputs.storage),
@@ -172,7 +172,7 @@ fn typed(
     form: &ExpressionForm,
     kind: Kind,
     env: &Env<'_>,
-    meter: &mut Meter<'_>,
+    meter: &mut StepCounter<'_>,
     stops: &mut Vec<Stop>,
 ) -> Option<HybridTerm> {
     match lower(form, env, meter) {
@@ -203,7 +203,7 @@ fn typed(
 fn check_claim(
     declaration: &HybridClaimDeclaration,
     inputs: &ClaimInputs<'_>,
-    meter: &mut Meter<'_>,
+    meter: &mut StepCounter<'_>,
     stops: &mut Vec<Stop>,
 ) -> Result<Option<CheckedHybridClaim>, KernelStop> {
     let form = &declaration.form;
@@ -729,7 +729,7 @@ fn formula(
     form: &TemporalFormulaForm,
     reading: &Reading<'_>,
     env: &Env<'_>,
-    meter: &mut Meter<'_>,
+    meter: &mut StepCounter<'_>,
     stops: &mut Vec<Stop>,
 ) -> Result<Option<Lowered>, KernelStop> {
     let total = form.nodes().len();

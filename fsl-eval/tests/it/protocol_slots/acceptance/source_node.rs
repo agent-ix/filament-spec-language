@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-1407 fixture E-S (FR-383-AC-67): TC-1070's fixture E with `Node`
 //! declared by the unit's own source. The source route evaluates the
-//! protocol's slots from the checked package and gives the value and the
-//! charge log fixture E gives.
+//! protocol's slots from the checked package and gives the value fixture E
+//! gives.
 
 use super::*;
 use crate::support::route;
@@ -83,7 +83,7 @@ fn evaluated(
     format!("{:?}", completed(output))
 }
 
-/// E-S checks and its slots give fixture E's values and charge logs: the
+/// E-S checks and its slots give fixture E's values: the
 /// activation guard, the trigger guard, the retry relation and the recovery
 /// predicate of TC-1070's rows.
 #[test]

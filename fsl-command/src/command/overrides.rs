@@ -141,11 +141,11 @@ enum Family {
 #[implements("FR-255-AC-59", "FR-296-AC-10")]
 fn family(setting: Setting) -> Option<Family> {
     match setting {
-        Setting::PrepareCompileWorkUnits | Setting::PrepareCodeBytes => {
+        Setting::PrepareCompileSteps | Setting::PrepareCodeBytes => {
             return Some(Family::Prepare)
         }
         Setting::EmitOutputBytes
-        | Setting::EmitUseLocationWorkUnits
+        | Setting::EmitUseLocationSteps
         | Setting::EmitUseLocationStorage => return Some(Family::Emit),
         Setting::ExpansionMaxCandidates => return Some(Family::Expansion),
         Setting::IdentityInputBytes => return Some(Family::Identity),
@@ -481,7 +481,7 @@ pub(super) fn analyze_limits(
         base.subject.normalization.set_bound(*setting, *bound);
         match setting {
             Setting::EmitOutputBytes
-            | Setting::EmitUseLocationWorkUnits
+            | Setting::EmitUseLocationSteps
             | Setting::EmitUseLocationStorage => {
                 base.subject.emit.set_bound(*setting, *bound);
             }

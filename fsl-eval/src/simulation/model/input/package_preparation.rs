@@ -24,7 +24,7 @@ impl PackageModelInput<'_> {
         );
         let mut owner = None;
         for (index, candidate) in self.package.dependency_views().iter().enumerate() {
-            preparation.work(1).map_err(InputPreparationFailure::from)?;
+            preparation.poll().map_err(InputPreparationFailure::from)?;
             if std::ptr::eq(candidate, declaring) {
                 owner = Some(index);
                 break;
@@ -42,7 +42,7 @@ impl PackageModelInput<'_> {
         })?;
         let mut selected = None;
         for (index, (candidate, _)) in keys.iter().enumerate() {
-            preparation.work(1).map_err(InputPreparationFailure::from)?;
+            preparation.poll().map_err(InputPreparationFailure::from)?;
             if *candidate == owner {
                 selected = Some(index);
                 break;
@@ -52,8 +52,7 @@ impl PackageModelInput<'_> {
             Some(index) => index,
             None => {
                 preparation
-                    .storage(
-                        1,
+                    .reserve_bytes(
                         std::mem::size_of::<(usize, fsl_package_base::wire_id::WireGraph)>()
                             as u128,
                     )
@@ -122,7 +121,7 @@ pub(super) fn probability_claim_forms(
             },
         );
         preparation
-            .work(1)
+            .poll()
             .map_err(fsl_package_read::input_preparation::InputPreparationFailure::from)?;
         let kind = package
             .package()

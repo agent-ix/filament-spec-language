@@ -145,7 +145,7 @@ impl ReaderProtocolProjection {
                 additional: self.nodes.len() as u128,
                 source,
             })?;
-        crate::native_row::work(budget, locus, self.nodes.len() as u128)?;
+        crate::native_row::poll(budget, locus)?;
         crate::native_row::items(budget, locus, self.nodes.len())?;
         self.runtime_positions
             .try_reserve_exact(self.nodes.len())
@@ -159,7 +159,7 @@ impl ReaderProtocolProjection {
         let mut path = UsePathState::new(Location::root(owner));
         let mut visit = 0_usize;
         while let Some(position) = pending.pop() {
-            crate::native_row::work(budget, locus, 1)?;
+            crate::native_row::poll(budget, locus)?;
             *self
                 .runtime_positions
                 .get_mut(position)
@@ -177,7 +177,7 @@ impl ReaderProtocolProjection {
                 let Some(application) = application else {
                     continue;
                 };
-                crate::native_row::work(budget, locus, 1)?;
+                crate::native_row::poll(budget, locus)?;
                 let expected_visit =
                     u64::try_from(visit).map_err(|_| UseSourceRefusal::SizeOverflow)?;
                 let row = rows
@@ -1815,7 +1815,7 @@ impl<'wire> WireIndex<'wire> {
         );
         if native.is_none() {
             for node in &admitted.resolved_graph().nodes {
-                input.work(0)?;
+                input.poll()?;
                 input.reserve_bytes(2 * 8)?;
                 nodes.insert(&node.node_id, node);
                 let key = graph.try_key_with(&node.node_id, &mut input)?;

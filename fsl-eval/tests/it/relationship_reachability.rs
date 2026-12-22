@@ -3,7 +3,7 @@
 //! through a state clause against an observation's relationship extents and
 //! population manifest, reading only `complete`, `targets`, `sources` and
 //! `resolve`. One test per TC-1048 row; each asserts the Boolean or the typed
-//! outcome, the charged points in order, and the work units. Every expected
+//! outcome. Every expected
 //! value is the row's.
 
 use crate::support::route;

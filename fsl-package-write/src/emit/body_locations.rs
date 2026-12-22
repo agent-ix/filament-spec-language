@@ -121,7 +121,7 @@ pub(super) fn checked_body_locations(
     nodes: &[CheckedSemanticNodeV2],
     dispatch_tables: &[CheckedDispatchCandidateTable],
     source_keys: &super::SourceDeclarationKeys,
-    meter: &mut super::OutputMeter,
+    meter: &mut super::OutputSteps,
     admission: Admission<'_>,
 ) -> Result<
     (

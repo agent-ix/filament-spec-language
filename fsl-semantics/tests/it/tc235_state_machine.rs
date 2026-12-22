@@ -351,7 +351,7 @@ fn tc235_m06_state_machine_required_members_and_bindings() {
             ));
     });
     let package = read_k2(&extra_invariant).expect("an unreferenced invariant is valid");
-    record_charges(&package, 22);
+    crate::kernel::normalized_view(&package);
     // M06 run 4: a machine's invariants are its owned `quire` clauses that no
     // transition names as a guard (FR-208). `Extra` is one; `NotYetPlaced` is
     // the guard of `[0]` and so is no invariant. (The FR-094 clause kind is
@@ -434,8 +434,7 @@ fn tc235_m06_state_machine_required_members_and_bindings() {
             json!(["NotYetPlaced"]);
     });
     let package = read_k2(&operation_postcondition).expect("operation postcondition is valid");
-    // "no added declaration": the same 21 charges as K2 itself.
-    record_charges(&package, 21);
+    crate::kernel::normalized_view(&package);
 }
 
 /// M06 run 7 (FR-103-AC-7): `self.placed` is kept and bound as the
@@ -496,7 +495,7 @@ fn tc235_m06_run7_postcondition_is_bound_to_place() {
     assert_eq!(coordinates.start.line.get(), 7);
     assert_eq!(coordinates.start.column.get(), 3);
     assert_eq!(coordinates.end, coordinates.start);
-    record_charges(&package, 22);
+    crate::kernel::normalized_view(&package);
 }
 
 /// FR-103-AC-13: operation contract ids resolve against the owning type's
@@ -911,7 +910,7 @@ fn tc235_m19_state_machine_specialization_vectors() {
             ));
     });
     let package = read_k2(&positive).expect("same-meaning state-machine subtype is valid");
-    let view = record_charges(&package, 23);
+    let view = crate::kernel::normalized_view(&package);
     let express = view.type_identities()[&DeclarationKey {
         package: PACKAGE.to_owned(),
         node: id("ExpressLifecycle"),
@@ -956,7 +955,7 @@ fn tc235_m19_state_machine_specialization_vectors() {
     });
     let package = read_k2(&inherited_state_and_guard)
         .expect("a subtype can name an inherited state and inherited transition guard");
-    let view = record_charges(&package, 23);
+    let view = crate::kernel::normalized_view(&package);
     let child_key = DeclarationKey {
         package: PACKAGE.to_owned(),
         node: id("ExpressLifecycle"),
@@ -1351,7 +1350,7 @@ fn tc1049_view_exposes_machine_scope_and_conformance_by_key() {
         types.push(express_lifecycle_copy());
     });
     let package = read_k2(&document).expect("the copy is an admissible machine");
-    let view = record_charges(&package, 25);
+    let view = crate::kernel::normalized_view(&package);
     let order = package_key("OrderLifecycle");
     let express = package_key("ExpressLifecycle");
     let copy = package_key("ExpressLifecycleCopy");
@@ -1360,7 +1359,7 @@ fn tc1049_view_exposes_machine_scope_and_conformance_by_key() {
     // identities are the baseline for the read view.
     let without_calls = {
         let (outcome, _) =
-            crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
+            crate::kernel::normalize_with_steps(&package, ModelNormalizationLimits::default());
         let NormalizeOutcome::Completed(fresh) = outcome else {
             panic!("normalization must complete");
         };

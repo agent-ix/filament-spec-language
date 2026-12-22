@@ -446,12 +446,24 @@ impl ModelIndex {
         s: &DeclarationKey,
         t: &DeclarationKey,
         limit: u64,
-    ) -> Result<bool, crate::model::accounting::NormalizationIncomplete> {
+    ) -> Result<bool, crate::model::accounting::NormalizationStepLimit> {
+        self.conformance_walk_counted(s, t, limit, || Ok::<(), std::convert::Infallible>(()))
+            .unwrap_or_else(|never| match never {})
+    }
+
+    /// The same bounded walk, polling its caller before each actual edge.
+    pub(crate) fn conformance_walk_counted<E>(
+        &self,
+        s: &DeclarationKey,
+        t: &DeclarationKey,
+        limit: u64,
+        mut visit: impl FnMut() -> Result<(), E>,
+    ) -> Result<Result<bool, crate::model::accounting::NormalizationStepLimit>, E> {
         if s == t {
-            return Ok(true);
+            return Ok(Ok(true));
         }
         let Some(start) = self.records.position(s) else {
-            return Ok(false);
+            return Ok(Ok(false));
         };
         let mut stack = vec![start];
         let mut expanded = std::collections::HashSet::new();
@@ -462,23 +474,21 @@ impl ModelIndex {
             }
             for general in &self.records.generals[current.0] {
                 if consumed == limit {
-                    return Err(crate::model::accounting::NormalizationIncomplete {
+                    return Ok(Err(crate::model::accounting::NormalizationStepLimit {
                         limit_kind: crate::model::accounting::NormalizationLimitKind::AncestorSteps,
                         limit,
-                        consumed,
-                        next_charge: 1,
-                        charge_point:
-                            crate::model::accounting::NormalizationChargePoint::ModelAncestorEdge,
-                    });
+                        actual: u128::from(consumed) + 1,
+                    }));
                 }
+                visit()?;
                 consumed += 1;
                 if self.records.key(*general) == t {
-                    return Ok(true);
+                    return Ok(Ok(true));
                 }
                 stack.push(*general);
             }
         }
-        Ok(false)
+        Ok(Ok(false))
     }
 
     /// `owner`'s direct supertypes, ascending by key: the first edge of every
@@ -502,7 +512,7 @@ impl ModelIndex {
         s: &ValueTypeRef,
         t: &ValueTypeRef,
         limit: u64,
-    ) -> Result<bool, crate::model::accounting::NormalizationIncomplete> {
+    ) -> Result<bool, crate::model::accounting::NormalizationStepLimit> {
         match (s, t) {
             (ValueTypeRef::Resolved(a), ValueTypeRef::Resolved(b)) => {
                 self.resolved_conforms(a, b, limit)
@@ -537,7 +547,7 @@ impl ModelIndex {
         mut source: &ValueType,
         mut target: &ValueType,
         limit: u64,
-    ) -> Result<bool, crate::model::accounting::NormalizationIncomplete> {
+    ) -> Result<bool, crate::model::accounting::NormalizationStepLimit> {
         loop {
             if source == target {
                 return Ok(true);
@@ -585,7 +595,7 @@ impl ModelIndex {
         source: &DeclarationKey,
         target: &DeclarationKey,
         limit: u64,
-    ) -> Result<bool, crate::model::accounting::NormalizationIncomplete> {
+    ) -> Result<bool, crate::model::accounting::NormalizationStepLimit> {
         if source == target {
             return Ok(true);
         }
@@ -1451,7 +1461,7 @@ impl RecordIndex {
             return Ok(true);
         }
         let exceeded = || ModelRefusal {
-            code: Code::ResourceExhausted,
+            code: Code::StageLimitExceeded,
             cause: ModelRefusalCause::ancestor_steps(s.clone(), max_steps, setting),
             detail: format!(
                 "conformance check from {} exceeded the ancestor_steps limit of {max_steps}",
@@ -1707,6 +1717,34 @@ mod tests {
         )
     }
 
+    /// R8 (QSL-4936 §7): each actual ancestor edge checks cancellation.
+    #[trace("FSpec-FR-151-AC-4")]
+    #[test]
+    fn counted_conformance_walk_polls_at_each_actual_edge() {
+        use filament_exact::CancelCause;
+
+        let index = ModelIndex::build(package(&[("A", &["B"]), ("B", &["C"]), ("C", &[])]));
+        let mut visits = 0;
+        let result = index.conformance_walk_counted(&key("A"), &key("C"), 3, || {
+            visits += 1;
+            if visits == 2 {
+                Err(Stop::Cancelled {
+                    cause: CancelCause::Requested,
+                })
+            } else {
+                Ok(())
+            }
+        });
+
+        assert_eq!(
+            result,
+            Err(Stop::Cancelled {
+                cause: CancelCause::Requested,
+            })
+        );
+        assert_eq!(visits, 2);
+    }
+
     /// The reference edge-charging walk of FR-082, the oracle
     /// [`RecordIndex::conforms`] must match: a depth-first walk over the
     /// records with a visited set, charging each `supertypes` edge before it
@@ -1742,7 +1780,7 @@ mod tests {
                 for general in generals_by_specific.get(&current).into_iter().flatten() {
                     if steps >= max_steps {
                         return Err(ModelRefusal {
-                            code: Code::ResourceExhausted,
+                            code: Code::StageLimitExceeded,
                             cause: ModelRefusalCause::ancestor_steps(
                                 s.clone(),
                                 max_steps,

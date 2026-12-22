@@ -160,7 +160,7 @@ enum Exhausted {
     Original(Box<super::RequestRefusal>),
 }
 
-/// FSpec FR-492 `limits.max_work`: slot reads, pool comparisons, SCC groups,
+/// FSpec FR-492 `limits.max_steps`: slot reads, pool comparisons, SCC groups,
 /// local rounds and checked fixed-point results.
 struct SettlementWork<'a> {
     context: Option<&'a super::accounting::AccountingContext>,
@@ -332,7 +332,7 @@ fn work_limited(
     declaration: &PlannerDeclaration,
     request: &SettlementRequest,
     item: (super::declaration::ItemRole, filament_exact::NodeKey),
-    max_work: u64,
+    max_steps: u64,
     slots: Vec<SlotOutcome>,
     entries: Vec<DischargeEntry>,
 ) -> Result<PlannerResult, SettleRefusal> {
@@ -340,7 +340,7 @@ fn work_limited(
         item,
         request: request.result_request()?,
         value: PlannerValue::Incomplete,
-        cause: Some(PlannerCause::WorkLimit { value: max_work }.into()),
+        cause: Some(PlannerCause::StepLimit { value: max_steps }.into()),
         certification: None,
         slots,
         conclusion: None,
@@ -402,11 +402,11 @@ pub(super) fn settle_composition(
     // FSpec FR-492 "Interface mismatch" relaxes none of the limits: a declared
     // mismatch settles `refuted` with every slot only when the work limit
     // suffices, and `incomplete` with the slots read so far otherwise.
-    let max_work = request.effective_max_work(budget);
+    let max_steps = request.effective_max_steps(budget);
     let mut meter = SettlementWork {
         context: request.context.as_ref(),
         spent: 0,
-        max: max_work,
+        max: max_steps,
     };
     let mut slots = Vec::with_capacity(declaration.slots.len());
     let mut entries = Vec::new();
@@ -436,7 +436,7 @@ pub(super) fn settle_composition(
             item,
             request: request.result_request()?,
             value: PlannerValue::Incomplete,
-            cause: Some(PlannerCause::WorkLimit { value: max_work }.into()),
+            cause: Some(PlannerCause::StepLimit { value: max_steps }.into()),
             certification: None,
             slots,
             conclusion: None,
@@ -527,11 +527,11 @@ fn settle_fixed_point(
         request,
         supplies,
     };
-    let max_work = request.effective_max_work(budget);
+    let max_steps = request.effective_max_steps(budget);
     let mut meter = SettlementWork {
         context: request.context.as_ref(),
         spent: 0,
-        max: max_work,
+        max: max_steps,
     };
     let item = (declaration.role, declaration.node.clone());
     if meter.exhausted_n(request.fixed_point_comparisons)? || request.fixed_point_exhausted {
@@ -539,7 +539,7 @@ fn settle_fixed_point(
             item,
             request: request.result_request()?,
             value: PlannerValue::Incomplete,
-            cause: Some(PlannerCause::WorkLimit { value: max_work }.into()),
+            cause: Some(PlannerCause::StepLimit { value: max_steps }.into()),
             certification: None,
             slots: Vec::new(),
             conclusion: None,
@@ -563,7 +563,7 @@ fn settle_fixed_point(
             }
             Err(Exhausted::Original(error)) => return Err((*error).into()),
             Err(Exhausted::Planner) => {
-                return work_limited(declaration, request, item, max_work, slots, entries);
+                return work_limited(declaration, request, item, max_steps, slots, entries);
             }
         }
     }
@@ -598,7 +598,7 @@ fn settle_fixed_point(
         if meter.exhausted_n(1)? {
             terminal_outcome = Some((
                 PlannerValue::Incomplete,
-                Some(PlannerCause::WorkLimit { value: max_work }.into()),
+                Some(PlannerCause::StepLimit { value: max_steps }.into()),
             ));
             break;
         }
@@ -616,7 +616,7 @@ fn settle_fixed_point(
             if meter.exhausted_n(1)? {
                 terminal_outcome = Some((
                     PlannerValue::Incomplete,
-                    Some(PlannerCause::WorkLimit { value: max_work }.into()),
+                    Some(PlannerCause::StepLimit { value: max_steps }.into()),
                 ));
                 group_terminal = true;
                 break;
@@ -631,7 +631,7 @@ fn settle_fixed_point(
                 if meter.exhausted_n(1)? {
                     terminal_outcome = Some((
                         PlannerValue::Incomplete,
-                        Some(PlannerCause::WorkLimit { value: max_work }.into()),
+                        Some(PlannerCause::StepLimit { value: max_steps }.into()),
                     ));
                     group_terminal = true;
                     break;

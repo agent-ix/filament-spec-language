@@ -162,7 +162,7 @@ impl PackageModelInput<'_> {
         };
         let Some(owner) = self
             .model
-            .declaration_key_with_work(&declaring, &mut |units| preparation.work(units.into()))
+            .declaration_key_with_work(&declaring, &mut |_| preparation.poll())
             .map_err(InputPreparationFailure::from)?
         else {
             return Ok(None);

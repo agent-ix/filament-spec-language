@@ -15,46 +15,40 @@
 //! states one edge or one relation between original declarations; the path
 //! from `T` to an owner is the sequence of links, and the expansion into
 //! path form is [`crate::model::links::Links::expand`], never encoded here.
-//! So retained facts and work units are linear in
+//! So retained facts are linear in
 //! the effective types plus the direct edges, not in the number of ancestor
 //! paths, and a diamond lattice with exponentially many paths is walked once
 //! per edge.
 //!
 //! # Order of work
 //!
-//! `build` charges the meter inside each phase as it works, in
-//! `value-accounting.md`'s charge order, and stops at the first denied
-//! charge, so the limits bound the work normalization does, not only what it
-//! admits.
+//! `build` checks the model's named limits as each phase visits records,
+//! edges, facts and declarations.
 //!
-//! - Phase 2 charges one `normalize.fact` per qualify fact.
+//! - Phase 2 admits one derivation fact per qualifying declaration.
 //! - Phase 3 places the types by a topological pass over the direct
 //!   supertype edges (no recursion, so any chain depth runs on a small
-//!   stack). Each edge of a placed type charges one `normalize.cycle-check`
-//!   (`L = 1`) and one `normalize.fact`, and counts one step against
+//!   stack). Each edge of a placed type visits `normalize.cycle-check`
+//!   and admits one fact, and counts one step against
 //!   `ancestor_steps`, however many paths reach its target. Members follow:
 //!   each type's segment of rows is the linear merge of its parents'
-//!   segments and its directly declared members, parents first, charging one
-//!   `normalize.fact` per inherit fact.
+//!   segments and its directly declared members, parents first, admitting each
+//!   inherit fact.
 //! - A type on or below a supertype cycle is not placed. Only those types
-//!   are explored by path (`cycle_walk`), charging each extension its
-//!   path length, to report the cycles; an acyclic package never pays it. A
+//!   are explored by path (`cycle_walk`), visiting each extension to report
+//!   the cycles. A
 //!   closing edge (TC-196 R01) refuses `specialization-cycle` once at each
-//!   declaration on the cycle, deduplicated by edge set, once every phase 2/3
-//!   charge has admitted.
+//!   declaration on the cycle, deduplicated by edge set.
 //! - Phase 4 classifies each redefining property once, then walks each
 //!   type's ancestors for the ones that reach it; nothing is retained per
-//!   (type, redefiner) pair. It prices every redefinition and subset, charges every
-//!   `normalize.redefinition-check`, phase-4 `normalize.fact` and
-//!   `normalize.conflict-check` (`m + r` and `Σ (c − 1) × f(o)` work units,
-//!   `f(o)` the retained type facts of `o`), and only then resolves any
-//!   dominance contest. Dominance asks only whether one owner descends from
+//!   (type, redefiner) pair. The stage bounds the actual traversal and
+//!   dominance visits and admits derivation facts before retaining them.
+//!   Dominance asks only whether one owner descends from
 //!   another, answered on demand for the owners of a contested group by
 //!   `Lineage`; no ancestor closure is built for every type. Every
-//!   refusal a stage exposes is reported together, in charge order, when its
-//!   charges have admitted (`value-accounting.md:505-511`).
-//! - Phase 5 charges `normalize.declaration` for every declaration, by
-//!   count, then forms the object universes and the view. The view keeps one
+//!   refusal a stage exposes is reported together in canonical order.
+//! - Phase 5 admits every effective declaration, then forms the object
+//!   universes and the view. The view keeps one
 //!   compact row per declaration (`view_rows`): the rows are already in
 //!   effective-identity order, and an identity is read out of a row, not
 //!   stored in it.
@@ -79,15 +73,6 @@
 //! `binding.subset-value` check (`subsetting-violation`) by FR-153, not here.
 //! Phase 2 also qualifies relationship and systems members at their resolved
 //! owners; connections and allocations retain one fact per end, source first.
-//!
-//! `normalize.redefinition-check` charges `m + r` once per redefining member
-//! in the entire domain package, ascending by the member's key, where `m` is
-//! the number of the owning type's effective members and `r` the count of
-//! redefining members already checked. `normalize.conflict-check` charges
-//! `Σ (c − 1) × f(o)` per (effective type, redefined member) reached by
-//! `c >= 2` redefiners, summed once per redefining edge. Phase 4 runs only
-//! once every phase 2/3 charge is admitted, so a refusal never hides a
-//! charge a later stage owes.
 #![allow(
     clippy::large_enum_variant,
     reason = "cold refusal path; ModelRefusalCause carries DeclarationKeys inline"
@@ -104,8 +89,8 @@ use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::model::accounting::{
-    Charge, ModelNormalizationLimits, NormalizationChargePoint, NormalizationIncomplete,
-    NormalizationLimitKind, NormalizationMeter,
+    ModelNormalizationLimits, NormalizationLimitKind, NormalizationStage, NormalizationStepLimit,
+    NormalizationSteps, NormalizationVisitFailure, StepVisit,
 };
 use crate::model::domain_package::{
     DomainPackage, DomainPackageRecord, Multiplicity, NativeValueType, PopulationRecord,
@@ -129,7 +114,7 @@ pub use crate::model::refusal::{
 };
 
 /// A refusal FR-150 normalization returns for a real defect (never a
-/// resource limit; see [`NormalizationIncomplete`] for that).
+/// resource limit; see [`NormalizationStepLimit`] for that).
 ///
 /// filament:canonical
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -334,7 +319,7 @@ pub enum NormalizeOutcome {
     /// ([`Refusals`], L1 finding, PR #228 review).
     Refused(Refusals),
     /// A `ModelNormalizationLimitsV1` counter was exhausted; no effective view.
-    Incomplete(NormalizationIncomplete),
+    Incomplete(NormalizationStepLimit),
     /// The caller's bounds or storage owner stopped normalization:
     /// cancellation, a value limit or the storage bound. Never a verdict.
     Stopped(Stop),
@@ -910,27 +895,18 @@ fn specialization_cycle_refusals(cycle: &[DeclarationKey]) -> Vec<ModelRefusal> 
 }
 
 /// Every extension of `root_key`'s supertype paths, in DFS pre-order over
-/// ascending-key direct generalizations, charged as the walk finds it. Run
+/// ascending-key direct generalizations, visited as the walk finds it. Run
 /// only for a type the topological pass does not place (one on or below a
 /// supertype cycle): an acyclic package never reaches it.
 ///
-/// DFS pre-order over ascending keys is ascending path order, which is
-/// phase 3's `normalize.cycle-check`/`normalize.fact` charge order for one
-/// type. Each extension is charged its `normalize.cycle-check`
-/// (`work_units += L`, `L` the extension's edge count) and its
-/// `normalize.fact` before the walk extends it, and the first denied charge
-/// stops the walk. A closing extension is charged its `normalize.cycle-check`
-/// only (it derives no fact), and the walk keeps going past it -- to this
-/// frame's remaining siblings, every frame still on the stack and, in
-/// `build`'s own per-type loop, every remaining type -- so every closing
-/// extension is charged, not only the first. Explicit stack, not native
-/// recursion: domain package data is caller-supplied and may describe a
-/// cycle.
+/// The stage visits each extension once and admits its derivation fact before
+/// recording it. Closing extensions derive no fact. The walk records every
+/// cycle it closes and uses an explicit stack for caller-supplied cyclic data.
 ///
 /// `max_steps` is the caller's
 /// [`crate::model::accounting::ModelNormalizationLimits::ancestor_steps`],
 /// used as given: it bounds how many distinct `supertypes` edges this one
-/// walk follows, each charged before it is followed. Following one edge more
+/// walk follows, each admitted before it is followed. Following one edge more
 /// refuses [`ModelRefusalCause::AncestorSteps`] naming `root_key` and the
 /// bound. The result is the cycles the walk closed, one per closing
 /// extension.
@@ -938,7 +914,7 @@ fn cycle_walk(
     root_key: &DeclarationKey,
     index: &RecordIndex,
     max_steps: u64,
-    charges: &mut Charges<'_>,
+    visits: &mut NormalizationVisits<'_>,
 ) -> Result<Vec<ClosingCycle>, Denial> {
     struct Frame {
         directs: Vec<DeclarationKey>,
@@ -973,16 +949,14 @@ fn cycle_walk(
         // The owning cycle work admits first, so a simultaneous work denial
         // wins; the edge ceiling adds no work and refunds none. Each distinct
         // edge of the walk costs one step, however many paths reach it.
-        charges.cycle_check(frame.path.len().saturating_add(1))?;
+        visits.cycle_check()?;
         if followed.insert((specific_key, ancestor_key.clone()))
             && u64::try_from(followed.len()).unwrap_or(u64::MAX) > max_steps
         {
-            return Err(Denial::Incomplete(NormalizationIncomplete {
+            return Err(Denial::Incomplete(NormalizationStepLimit {
                 limit_kind: NormalizationLimitKind::AncestorSteps,
                 limit: max_steps,
-                consumed: max_steps,
-                next_charge: 1,
-                charge_point: NormalizationChargePoint::ModelAncestorEdge,
+                actual: u128::from(max_steps) + 1,
             }));
         }
         let mut new_path = frame.path.clone();
@@ -1022,7 +996,7 @@ fn cycle_walk(
             });
             continue;
         }
-        charges.fact()?;
+        visits.fact()?;
         let mut new_visited = frame.visited.clone();
         new_visited.push(ancestor_key.clone());
         stack.push(Frame {
@@ -2911,24 +2885,15 @@ fn topological_order(parents: &[Vec<usize>]) -> (Vec<usize>, Vec<bool>) {
 
 /// Every effective member, by type index and then ascending original key: one
 /// segment of the view's row store per type.
-struct MemberStore<'t> {
+struct MemberStore {
     segments: Vec<Segment>,
-    type_keys: &'t [DeclarationKey],
 }
 
-impl<'t> MemberStore<'t> {
-    fn new(type_keys: &'t [DeclarationKey]) -> Self {
+impl MemberStore {
+    fn new(type_count: usize) -> Self {
         Self {
-            segments: vec![Segment::default(); type_keys.len()],
-            type_keys,
+            segments: vec![Segment::default(); type_count],
         }
-    }
-
-    /// How many effective members `type_key` has.
-    fn member_count(&self, type_key: &DeclarationKey) -> u64 {
-        self.type_keys
-            .binary_search(type_key)
-            .map_or(0, |at| length_amount(self.segments[at].rows().len()))
     }
 
     /// Whether `member` is an effective member of the type at `at`.
@@ -2959,9 +2924,9 @@ impl MemberMerge {
         &mut self,
         direct: &[DeclIdx],
         parents: &[usize],
-        store: &MemberStore<'_>,
-        charges: &mut Charges<'_>,
-    ) -> Result<Segment, NormalizationIncomplete> {
+        store: &MemberStore,
+        visits: &mut NormalizationVisits<'_>,
+    ) -> Result<Segment, NormalizationVisitFailure> {
         self.rows.clear();
         self.facts.clear();
         self.cursors.clear();
@@ -2997,7 +2962,7 @@ impl MemberMerge {
                     continue;
                 }
                 work_step();
-                charges.fact()?;
+                visits.fact()?;
                 self.facts.push(StoredFact::Inherit {
                     parent,
                     position: *cursor,
@@ -3040,38 +3005,63 @@ impl<'t> Lineage<'t> {
     }
 
     /// Whether `descendant` is a proper descendant of `ancestor`.
-    fn dominates(&mut self, descendant: &DeclarationKey, ancestor: &DeclarationKey) -> bool {
+    fn dominates(
+        &mut self,
+        descendant: &DeclarationKey,
+        ancestor: &DeclarationKey,
+        visits: &mut NormalizationVisits<'_>,
+    ) -> Result<bool, NormalizationVisitFailure> {
+        visits.visit(StepVisit::new(NormalizationStage::NormalizeConflictCheck))?;
         let (Some(&descendant), Some(&ancestor)) =
             (self.type_ix.get(descendant), self.type_ix.get(ancestor))
         else {
-            return false;
+            return Ok(false);
         };
-        descendant != ancestor && self.proper_ancestors(descendant).contains(&ancestor)
+        if descendant == ancestor {
+            return Ok(false);
+        }
+        Ok(self.proper_ancestors(descendant, visits)?.contains(&ancestor))
     }
 
-    fn proper_ancestors(&mut self, at: usize) -> &HashSet<usize> {
+    fn proper_ancestors(
+        &mut self,
+        at: usize,
+        visits: &mut NormalizationVisits<'_>,
+    ) -> Result<&HashSet<usize>, NormalizationVisitFailure> {
+        use std::collections::hash_map::Entry;
         let parents = self.parents;
-        self.proper.entry(at).or_insert_with(|| {
-            let mut found: HashSet<usize> = HashSet::new();
-            let mut stack: Vec<usize> = parents[at].clone();
-            while let Some(next) = stack.pop() {
-                if found.insert(next) {
-                    stack.extend(parents[next].iter().copied());
+        match self.proper.entry(at) {
+            Entry::Occupied(entry) => Ok(entry.into_mut()),
+            Entry::Vacant(entry) => {
+                let mut found: HashSet<usize> = HashSet::new();
+                let mut stack = vec![at];
+                while let Some(next) = stack.pop() {
+                    for &parent in &parents[next] {
+                        visits.visit(StepVisit::new(NormalizationStage::NormalizeConflictCheck))?;
+                        if found.insert(parent) {
+                            stack.push(parent);
+                        }
+                    }
                 }
+                Ok(entry.insert(found))
             }
-            found
-        })
+        }
     }
 
     /// The types on the least path from `from` (exclusive) to `to`
     /// (inclusive): the first path in ascending-key depth-first order, empty
     /// when `from` is `to` or no path exists.
-    fn least_path(&self, from: &DeclarationKey, to: &DeclarationKey) -> Vec<DeclarationKey> {
+    fn least_path(
+        &self,
+        from: &DeclarationKey,
+        to: &DeclarationKey,
+        visits: &mut NormalizationVisits<'_>,
+    ) -> Result<Vec<DeclarationKey>, NormalizationVisitFailure> {
         let (Some(&from), Some(&to)) = (self.type_ix.get(from), self.type_ix.get(to)) else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         if from == to {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let mut dead: HashSet<usize> = HashSet::new();
         // Each frame is a type on the current path and the next parent to try.
@@ -3082,6 +3072,7 @@ impl<'t> Lineage<'t> {
                 stack.pop();
                 continue;
             };
+            visits.visit(StepVisit::new(NormalizationStage::NormalizeConflictCheck))?;
             if let Some(frame) = stack.last_mut() {
                 frame.1 += 1;
             }
@@ -3092,31 +3083,29 @@ impl<'t> Lineage<'t> {
                     .map(|(visited, _)| self.type_keys[*visited].clone())
                     .collect();
                 path.push(self.type_keys[to].clone());
-                return path;
+                return Ok(path);
             }
             if !dead.contains(&parent) {
                 stack.push((parent, 0));
             }
         }
-        Vec::new()
+        Ok(Vec::new())
     }
 }
 
-/// Normalize `domain_package`, charging `meter` inside each phase as the
-/// work happens (see the module docs). Every charge is made in
-/// `value-accounting.md`'s charge order before the work it prices grows any
-/// further, and the first denied charge stops normalization.
+/// Normalize `domain_package`, checking the size and discrete visit bounds
+/// inside each phase as the work happens.
 #[implements("FR-056-AC-2")]
 fn build(
     domain_package: &DomainPackage,
-    meter: &mut NormalizationMeter,
+    meter: &mut NormalizationSteps,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<(ViewBody, RecordIndex), Denial> {
     #[cfg(all(test, not(feature = "test-heavy")))]
     BUILD_CALLS.with(|calls| calls.set(calls.get() + 1));
     validate_selection(domain_package)?;
-    // `normalize.record` charges once per IR node, in node order
+    // `normalize.record` visits once per IR node, in node order
     // (`value-accounting.md`:489), before the index over those nodes is
     // built. Under FSpec's inline shape (`model-complete.md`:155/159/160,
     // :270/271) a supertype, redefinition or subsetting relationship is a
@@ -3128,7 +3117,7 @@ fn build(
         .unwrap_or(domain_package.records.len());
     let retained_records = meter.consumed(NormalizationLimitKind::DeclarationRecords);
     for position in 0..declared_record_count {
-        meter.charge(Charge::new(NormalizationChargePoint::NormalizeRecord).size(
+        meter.visit(StepVisit::new(NormalizationStage::NormalizeRecord).size(
             NormalizationLimitKind::DeclarationRecords,
             retained_records.saturating_add(length_amount(position + 1)),
         ))?;
@@ -3180,7 +3169,7 @@ fn build(
         return Err(Denial::Refused(refusals));
     }
     let limits = *meter.limits();
-    let mut charges = Charges::new(meter);
+    let mut visits = NormalizationVisits::new(meter);
     let type_keys: Vec<DeclarationKey> = index.normalizable_types().cloned().collect();
 
     // Phase 2: owner-less type facts first, then each owner's member facts
@@ -3230,17 +3219,17 @@ fn build(
         direct_members.push(members);
     }
     for _ in &type_keys {
-        charges.fact()?;
+        visits.fact()?;
     }
     for members in &direct_members {
         for _ in members {
-            charges.fact()?;
+            visits.fact()?;
         }
     }
 
     // Phase 3, type level. A type is placed by a topological pass over the
     // direct supertype edges; one on or below a cycle is not. A placed type
-    // charges one `normalize.cycle-check` (`L = 1`) and one `normalize.fact`
+    // visits one `normalize.cycle-check` (`L = 1`) and one `normalize.fact`
     // per direct edge, however many paths reach its target. An unplaced type
     // is explored by path (`cycle_walk`), only to report its cycles.
     let type_ix: HashMap<DeclarationKey, usize> = type_keys
@@ -3271,21 +3260,19 @@ fn build(
         if placed[at] {
             for _ in &parents[at] {
                 work_step();
-                charges.cycle_check(1)?;
+                visits.cycle_check()?;
                 edges_followed = edges_followed.saturating_add(1);
                 if edges_followed > limits.ancestor_steps {
-                    return Err(Denial::Incomplete(NormalizationIncomplete {
+                    return Err(Denial::Incomplete(NormalizationStepLimit {
                         limit_kind: NormalizationLimitKind::AncestorSteps,
                         limit: limits.ancestor_steps,
-                        consumed: limits.ancestor_steps,
-                        next_charge: 1,
-                        charge_point: NormalizationChargePoint::ModelAncestorEdge,
+                        actual: u128::from(limits.ancestor_steps) + 1,
                     }));
                 }
-                charges.fact()?;
+                visits.fact()?;
             }
         } else {
-            for closing in cycle_walk(type_key, &index, limits.ancestor_steps, &mut charges)? {
+            for closing in cycle_walk(type_key, &index, limits.ancestor_steps, &mut visits)? {
                 cycle_candidates.push(CycleCandidate {
                     type_key: type_key.clone(),
                     path: closing.path,
@@ -3307,16 +3294,16 @@ fn build(
     // declared members (their qualify facts were charged in phase 2) and the
     // members it inherits. An inherited effective member records one inherit
     // fact per direct parent that has the member, linked to that parent's
-    // member, and no qualify fact (TC-195 N01). The charges are all
+    // member, and no qualify fact (TC-195 N01). The visits are all
     // `normalize.fact`, so charging as each member forms is the charge order.
-    let mut store = MemberStore::new(&type_keys);
+    let mut store = MemberStore::new(type_keys.len());
     let mut merge = MemberMerge {
         rows: Vec::new(),
         facts: Vec::new(),
         cursors: Vec::new(),
     };
     for &at in &topological {
-        let segment = merge.run(&direct_members[at], &parents[at], &store, &mut charges)?;
+        let segment = merge.run(&direct_members[at], &parents[at], &store, &mut visits)?;
         store.segments[at] = segment;
     }
     drop(merge);
@@ -3325,7 +3312,7 @@ fn build(
     // FSL #193: keep each distinct cycle's own first (charge-order-earliest)
     // closing extension, refused at each declaration on it and reported once
     // every phase 2/3 charge is admitted; `value-accounting.md:509`: "a stage that
-    // reports a refusal ends checking: no later stage runs or charges".
+    // reports a refusal ends checking: no later stage runs or visits".
     cycle_candidates.sort_by(|a, b| {
         a.type_key
             .cmp(&b.type_key)
@@ -3347,86 +3334,23 @@ fn build(
         .zip(type_ids.iter().cloned())
         .collect();
 
-    // Phase 4: every type's own field-redefinition conflicts, run only now
-    // that every type's phase 2/3 has finished (see the module docs): a
-    // redefinition's owner can sort after `type_key` in `type_keys`'
-    // ascending order, and its own effective member count (`m`,
-    // `value-accounting.md:455`) and type derivation-fact count (`f(o)`,
-    // `:456`) must already exist regardless of which type's turn happens to
-    // reach it first.
+    // Phase 4: resolve each type's redefinition conflicts after inheritance
+    // has established the members available at every type.
     let mut reaching = Reaching::classify(&index, &type_keys, &parents, &topological, &store);
     let mut lineage = Lineage::new(&type_keys, &type_ix, &parents);
 
-    // `normalize.redefinition-check` (`value-accounting.md:455`) charges
-    // `m + r` once per redefining member in the *entire domain package* --
-    // field and operation alike -- ascending by the member's own key (there
-    // is no separate redefinition-record key under FSpec's inline
-    // `redefines` property), `r` the count of members already checked
-    // before it in this same domain-package-wide sequence. Each redefining
-    // member is the spec's own priced unit, tested once against its own
-    // owning type, never once per (member, effective type reaching it) pair.
-    let mut all_redefining_members: Vec<(&DeclarationKey, &DeclarationKey)> = domain_package
-        .records
-        .iter()
-        .filter_map(|record| match record {
-            DomainPackageRecord::FieldMember(member) if member.redefines.is_some() => {
-                Some((&member.key, &member.owner))
-            }
-            DomainPackageRecord::OperationMember(operation) if operation.redefines.is_some() => {
-                Some((&operation.key, &operation.owner))
-            }
-            _ => None,
-        })
-        .collect();
-    all_redefining_members.sort_by(|a, b| a.0.cmp(b.0));
-    for (r, (_key, owner)) in all_redefining_members.iter().enumerate() {
-        // `store` holds every effective field, clause and operation, so its
-        // count is the complete `m` used by redefinition accounting.
-        let m = store.member_count(owner);
-        charges.charge(
-            Charge::new(NormalizationChargePoint::NormalizeRedefinitionCheck)
-                .work(m.saturating_add(length_amount(r))),
-        )?;
-    }
-
-    // Phase-4 redefine facts are derivation facts too
-    // (`value-accounting.md:453`), charged as `normalize.fact`, continuing
-    // phase 2/3's running count, strictly between every
-    // `normalize.redefinition-check` ("before its first `normalize.fact`",
-    // `:455`) and every `normalize.conflict-check` ("after its last
-    // `normalize.fact`", `:456`). Their charges differ only in the running
-    // count, so each type's are charged as soon as that type's plan counts
-    // them. Nothing is resolved until every phase-4 charge is admitted:
-    // planning counts each type's facts and prices its contested groups, the
-    // charges run in charge order, and only then are each type's edges
-    // gathered again and resolved.
-    //
-    // Each `normalize.conflict-check` charge is `(type, target, work_units)`;
-    // type index order is effective-identity order and handle order is key
-    // order, so sorting by them is `value-accounting.md:456`'s "ascending by
-    // effective member key" (FSL #195).
-    let mut conflict_charges: Vec<(usize, DeclIdx, u64)> = Vec::new();
+    // Admit the phase-4 derivation facts before the resolution pass retains
+    // them. The stage counts the ancestry and redefinition visits it makes.
     let mut phase4_fact_count: u64 = 0;
-    let mut phase4_facts_charged: u64 = 0;
+    let mut phase4_facts_admitted: u64 = 0;
     for at in 0..type_keys.len() {
-        reaching.gather(at);
-        plan_redefinitions(
-            at,
-            &reaching,
-            &store,
-            &mut phase4_fact_count,
-            &mut conflict_charges,
-        );
-        while phase4_facts_charged < phase4_fact_count {
-            charges.fact()?;
-            phase4_facts_charged += 1;
+        reaching.gather(at, &mut visits)?;
+        plan_redefinitions(at, &reaching, &store, &mut phase4_fact_count);
+        while phase4_facts_admitted < phase4_fact_count {
+            visits.fact()?;
+            phase4_facts_admitted += 1;
         }
     }
-    conflict_charges.sort_by_key(|&(at, target, _)| (at, target));
-    for &(_, _, work) in &conflict_charges {
-        charges.charge(Charge::new(NormalizationChargePoint::NormalizeConflictCheck).work(work))?;
-    }
-    drop(conflict_charges);
     let types = TypeNames {
         index: &index,
         keys: &type_keys,
@@ -3434,7 +3358,7 @@ fn build(
     };
     let mut phase4_refusal_candidates: Vec<(Phase4Rank, ModelRefusal)> = Vec::new();
     for at in 0..type_keys.len() {
-        reaching.gather(at);
+        reaching.gather(at, &mut visits)?;
         resolve_redefinitions(
             at,
             &reaching,
@@ -3442,22 +3366,20 @@ fn build(
             &mut store,
             &mut lineage,
             &mut phase4_refusal_candidates,
-        );
+            &mut visits,
+        )?;
     }
     phase4_refusal_candidates.sort_by(|a, b| a.0.cmp(&b.0));
     // A `normalize.redefinition-check` refusal's rank is the redefining
-    // member's own key alone (`Phase4Rank::RedefinitionCheck`), matching its
-    // domain-package-wide, once-per-record charge above: every descendant
+    // member's own key alone (`Phase4Rank::RedefinitionCheck`): every descendant
     // type that independently reaches the same broken redefining member
     // derives the identical rank and an identical refusal, so a dedup by
     // rank keeps each reported exactly once. A `normalize.conflict-check`
     // refusal's rank also carries the resolving type's own effective
     // identity, so two different types' own conflicts never collapse here.
     phase4_refusal_candidates.dedup_by(|a, b| a.0 == b.0);
-    // `value-accounting.md:481`'s "checking is exhaustive within a stage":
-    // every phase-4 charge above is admitted before these refusals are
-    // reported, and `:482`'s "a stage that reports a refusal ends checking"
-    // keeps phase 5 from charging.
+    // Report all phase-4 semantic refusals together, after the stage has
+    // completed within its bounds.
     if let Ok(refusals) = Refusals::try_from(
         phase4_refusal_candidates
             .into_iter()
@@ -3472,7 +3394,7 @@ fn build(
     // member key" (`value-accounting.md:494`, FSL #195): `(owner effective
     // type identity, original declaration key)` (`model-complete.md`:206).
     for _ in &type_keys {
-        charges.declaration()?;
+        visits.declaration()?;
     }
     // Every `normalize.declaration` charge is the same unit, and the rows are
     // already in effective-identity order, so members are charged by count.
@@ -3482,7 +3404,7 @@ fn build(
         .map(|segment| segment.rows().len())
         .sum();
     for _ in 0..members {
-        charges.declaration()?;
+        visits.declaration()?;
         work_step();
     }
     let type_rows = type_segment(
@@ -3666,7 +3588,7 @@ impl<'t> Reaching<'t> {
         type_keys: &[DeclarationKey],
         parents: &'t [Vec<usize>],
         topological: &[usize],
-        store: &MemberStore<'_>,
+        store: &MemberStore,
     ) -> Self {
         let redefinitions: Vec<Vec<Redefinition>> = type_keys
             .iter()
@@ -3733,17 +3655,22 @@ impl<'t> Reaching<'t> {
 
     /// Gathers the redefinitions and subsetting entries of the type at `at`
     /// and each of its ancestors, each ancestor once, over an explicit stack.
-    fn gather(&mut self, at: usize) {
+    fn gather(
+        &mut self,
+        at: usize,
+        visits: &mut NormalizationVisits<'_>,
+    ) -> Result<(), NormalizationVisitFailure> {
         self.walk += 1;
         self.owners.clear();
         self.edges.clear();
         self.subsets.clear();
         if !self.reached[at] {
-            return;
+            return Ok(());
         }
         self.visited[at] = self.walk;
         self.stack.push(at);
         while let Some(next) = self.stack.pop() {
+            visits.visit(StepVisit::new(NormalizationStage::NormalizeRedefinitionCheck))?;
             self.owners.push(next);
             for &parent in &self.parents[next] {
                 if self.reached[parent] && self.visited[parent] != self.walk {
@@ -3754,12 +3681,19 @@ impl<'t> Reaching<'t> {
         }
         self.owners.sort_unstable();
         for &owner in &self.owners {
-            self.edges.extend_from_slice(&self.redefinitions[owner]);
-            self.subsets.extend_from_slice(&self.subsettings[owner]);
+            for &edge in &self.redefinitions[owner] {
+                visits.visit(StepVisit::new(NormalizationStage::NormalizeRedefinitionCheck))?;
+                self.edges.push(edge);
+            }
+            for &subset in &self.subsettings[owner] {
+                visits.visit(StepVisit::new(NormalizationStage::NormalizeRedefinitionCheck))?;
+                self.subsets.push(subset);
+            }
         }
         self.edges.sort_unstable_by_key(|edge| {
             (edge.is_operation, edge.target, edge.owner, edge.redefining)
         });
+        Ok(())
     }
 
     /// The gathered target groups: every redefinition of one member kind
@@ -3778,11 +3712,8 @@ struct TypeNames<'a> {
     ids: &'a [EffectiveId],
 }
 
-/// Charge-order rank of one phase-4 refusal candidate: lower sorts earlier.
-/// `normalize.redefinition-check` charges every redefining member before
-/// phase 4's own `normalize.fact` charges, which in turn precede every
-/// `normalize.conflict-check` charge (`value-accounting.md:455`, `:456`), so
-/// every `RedefinitionCheck` variant sorts ahead of every `ConflictCheck`
+/// Canonical rank of one phase-4 refusal candidate: lower sorts earlier.
+/// Every `RedefinitionCheck` variant sorts ahead of every `ConflictCheck`
 /// variant (`#[derive(Ord)]` on an enum ranks earlier-declared variants
 /// first). `RedefinitionCheck` carries the redefining member's own key alone
 /// (`:455`: "ascending by declaration key"); `ConflictCheck` carries the
@@ -3797,37 +3728,18 @@ enum Phase4Rank {
 }
 
 /// Counts the phase-4 facts of the type at `at`, whose edges `reaching` has
-/// gathered, and prices its contested target groups. Nothing about the type
-/// is retained beyond those.
-///
-/// `value-accounting.md:456`: a group of `c >= 2` redefinitions of one
-/// target charges `Σ (c − 1) × f(o)` over the `c` redefining owners `o` --
-/// once per edge, repeating a shared owner's own `f(o)` for every edge it
-/// owns -- reachable or not (PR #228 round 2 review). A single redefiner has
-/// nothing to contest and owes no charge (FSL #145). `model-complete.md:231`:
+/// gathered. `model-complete.md:231`:
 /// a reachable target derives one redefine fact on the redefining feature and
 /// one on the redefined feature per inherited edge, contested or not.
 fn plan_redefinitions(
     at: usize,
     reaching: &Reaching<'_>,
-    store: &MemberStore<'_>,
+    store: &MemberStore,
     facts: &mut u64,
-    conflict_charges: &mut Vec<(usize, DeclIdx, u64)>,
 ) {
     *facts += length_amount(reaching.subsets.len());
     for group in reaching.groups() {
         let target = group[0].target;
-        if group.len() >= 2 {
-            let fact_total: u64 = group
-                .iter()
-                .map(|edge| length_amount(reaching.parents[edge.owner].len() + 1))
-                .sum();
-            conflict_charges.push((
-                at,
-                target,
-                fact_total.saturating_mul(length_amount(group.len() - 1)),
-            ));
-        }
         // An unreachable target has no member for a redefinition to resolve
         // *to* (H1 finding, PR #228 round 2 review): it derives no fact.
         let inherited = group.iter().filter(|edge| edge.inherited).count();
@@ -3837,23 +3749,21 @@ fn plan_redefinitions(
     }
 }
 
-/// Resolves the phase-4 work of the type at `at`, whose edges `reaching` has
-/// gathered, once every phase-4 charge is admitted: each target group's
-/// dominance contest, its redefine facts and hidden members, and the type's
-/// subset facts. A group whose owners none dominates has no winner, still
-/// derives both facts per edge (`model-complete.md:231`), and is refused once
-/// phase 4's charges finish (`value-accounting.md:481`). Every refusal goes to
-/// `refusals`, ranked for charge order, and every remaining group is still
-/// resolved (see the module docs).
+/// Resolve the phase-4 work of the type at `at` after its derivation facts
+/// have been admitted: each target group's dominance contest and hidden
+/// members, and the type's subset facts. An unresolved conflict still
+/// derives both facts per edge (`model-complete.md:231`). Refusals are
+/// collected in canonical order across all groups.
 #[implements("FR-081-AC-3", "FR-081-AC-6")]
 fn resolve_redefinitions(
     at: usize,
     reaching: &Reaching<'_>,
     types: &TypeNames<'_>,
-    store: &mut MemberStore<'_>,
+    store: &mut MemberStore,
     lineage: &mut Lineage<'_>,
     refusals: &mut Vec<(Phase4Rank, ModelRefusal)>,
-) {
+    visits: &mut NormalizationVisits<'_>,
+) -> Result<(), NormalizationVisitFailure> {
     let mut added: Vec<(DeclIdx, StoredFact)> = Vec::new();
     for group in reaching.groups() {
         let target = group[0].target;
@@ -3887,7 +3797,8 @@ fn resolve_redefinitions(
                 &types.keys[at],
                 target_key,
                 &contenders,
-            ) {
+                visits,
+            )? {
                 Ok(position) => Some(position),
                 Err(refusal) => {
                     refusals.push(refusal);
@@ -3917,6 +3828,7 @@ fn resolve_redefinitions(
     // the type or an ancestor, and phase 3 formed it.
     added.sort_unstable_by_key(|(member, fact)| (*member, fact.phase4_order()));
     store.segments[at].append_facts(&added);
+    Ok(())
 }
 
 /// Record each original owner's unreachable redefinition claim once. Ranking
@@ -4005,7 +3917,8 @@ fn resolve_redefinition_contest(
     type_key: &DeclarationKey,
     target_key: &DeclarationKey,
     edges: &[RedefinitionEdge],
-) -> Result<usize, (Phase4Rank, ModelRefusal)> {
+    visits: &mut NormalizationVisits<'_>,
+) -> Result<Result<usize, (Phase4Rank, ModelRefusal)>, NormalizationVisitFailure> {
     let mut edges: Vec<&RedefinitionEdge> = edges.iter().collect();
     edges.sort_by(|a, b| {
         a.owner
@@ -4018,19 +3931,30 @@ fn resolve_redefinition_contest(
     // self-skip, comparing each edge's own identity (its slot in this
     // group), not its value -- two structurally identical edges at
     // different slots must still each get their own turn as `candidate`.
-    if let Some(winner) = edges.iter().position(|candidate| {
-        edges.iter().all(|other| {
-            std::ptr::eq(*candidate, *other) || lineage.dominates(&candidate.owner, &other.owner)
-        })
-    }) {
-        return Ok(winner);
+    for (winner, &candidate) in edges.iter().enumerate() {
+        let mut dominates_all = true;
+        for &other in &edges {
+            if !std::ptr::eq(candidate, other)
+                && !lineage.dominates(&candidate.owner, &other.owner, visits)?
+            {
+                dominates_all = false;
+                break;
+            }
+        }
+        if dominates_all {
+            return Ok(Ok(winner));
+        }
     }
 
     let mut most_derived: Vec<&RedefinitionEdge> = Vec::new();
     for edge in edges.iter().copied() {
-        let dominated_by_another = edges
-            .iter()
-            .any(|other| other.owner != edge.owner && lineage.dominates(&other.owner, &edge.owner));
+        let mut dominated_by_another = false;
+        for &other in &edges {
+            if other.owner != edge.owner && lineage.dominates(&other.owner, &edge.owner, visits)? {
+                dominated_by_another = true;
+                break;
+            }
+        }
         if !dominated_by_another {
             most_derived.push(edge);
         }
@@ -4040,7 +3964,7 @@ fn resolve_redefinition_contest(
             .iter()
             .all(|edge| edge.owner == most_derived[0].owner);
 
-    Err(if same_owner {
+    Ok(Err(if same_owner {
         let mut redefiners: Vec<String> = most_derived
             .iter()
             .map(|edge| edge.redefining.node.clone())
@@ -4092,17 +4016,17 @@ fn resolve_redefinition_contest(
     } else {
         let edge_paths: Vec<String> = edges
             .iter()
-            .map(|edge| {
+            .map(|edge| -> Result<String, NormalizationVisitFailure> {
                 let mut path: Vec<String> = lineage
-                    .least_path(type_key, &edge.owner)
+                    .least_path(type_key, &edge.owner, visits)?
                     .iter()
                     .map(|key| key.node.clone())
                     .collect();
                 path.push(edge.redefining.node.clone());
                 path.push(target_key.node.clone());
-                format!("[{}]", path.join(", "))
+                Ok(format!("[{}]", path.join(", ")))
             })
-            .collect();
+            .collect::<Result<_, _>>()?;
         // `:493`'s "ascending by effective member key"
         // (`model-complete.md:206`: owner effective type identity, then
         // original declaration key) -- this group's own resolving type's
@@ -4128,15 +4052,15 @@ fn resolve_redefinition_contest(
                 ),
             },
         )
-    })
+    }))
 }
 
 /// Why [`build`] stopped before completing: a counted limit ran out, or a
 /// stage exposed its refusals, each reported only once every charge its own
-/// stage admits (see the module docs). `From<NormalizationIncomplete>` lets
-/// `charges.fact()?` and friends propagate a denial directly.
+/// stage admits (see the module docs). `From<NormalizationVisitFailure>` lets
+/// `visits.fact()?` and friends propagate a denial directly.
 enum Denial {
-    Incomplete(NormalizationIncomplete),
+    Incomplete(NormalizationStepLimit),
     Refused(Refusals),
     Stopped(Stop),
 }
@@ -4147,9 +4071,18 @@ impl From<Stop> for Denial {
     }
 }
 
-impl From<NormalizationIncomplete> for Denial {
-    fn from(incomplete: NormalizationIncomplete) -> Self {
+impl From<NormalizationStepLimit> for Denial {
+    fn from(incomplete: NormalizationStepLimit) -> Self {
         Denial::Incomplete(incomplete)
+    }
+}
+
+impl From<NormalizationVisitFailure> for Denial {
+    fn from(failure: NormalizationVisitFailure) -> Self {
+        match failure {
+            NormalizationVisitFailure::Limit(limit) => Self::Incomplete(limit),
+            NormalizationVisitFailure::Stopped(stop) => Self::Stopped(stop),
+        }
     }
 }
 
@@ -4159,17 +4092,17 @@ impl From<ModelRefusal> for Denial {
     }
 }
 
-/// The meter one normalization charges as it works, with the running counts
-/// its high-water charges size: `normalize.fact`'s `derivation_facts` and
+/// A normalization's size and visit bounds with running sizes for
+/// `normalize.fact`'s `derivation_facts` and
 /// `normalize.declaration`'s `effective_declarations`.
-struct Charges<'m> {
-    meter: &'m mut NormalizationMeter,
+struct NormalizationVisits<'m> {
+    meter: &'m mut NormalizationSteps,
     facts: u64,
     declarations: u64,
 }
 
-impl<'m> Charges<'m> {
-    fn new(meter: &'m mut NormalizationMeter) -> Self {
+impl<'m> NormalizationVisits<'m> {
+    fn new(meter: &'m mut NormalizationSteps) -> Self {
         // A meter shared across selections already holds the earlier
         // selections' facts and declarations.
         let facts = meter.consumed(NormalizationLimitKind::DerivationFacts);
@@ -4181,35 +4114,31 @@ impl<'m> Charges<'m> {
         }
     }
 
-    fn charge(&mut self, charge: Charge) -> Result<(), NormalizationIncomplete> {
-        self.meter.charge(charge)
+    fn visit(&mut self, visit: StepVisit) -> Result<(), NormalizationVisitFailure> {
+        self.meter.visit(visit)
     }
 
     /// One `normalize.fact`: one more derivation fact.
-    fn fact(&mut self) -> Result<(), NormalizationIncomplete> {
+    fn fact(&mut self) -> Result<(), NormalizationVisitFailure> {
         let next = self.facts.saturating_add(1);
-        self.charge(
-            Charge::new(NormalizationChargePoint::NormalizeFact)
+        self.visit(
+            StepVisit::new(NormalizationStage::NormalizeFact)
                 .size(NormalizationLimitKind::DerivationFacts, next),
         )?;
         self.facts = next;
         Ok(())
     }
 
-    /// One `normalize.cycle-check` over an ancestor path of `path_len`
-    /// steps (`work_units += L`, `value-accounting.md:491`).
-    fn cycle_check(&mut self, path_len: usize) -> Result<(), NormalizationIncomplete> {
-        self.charge(
-            Charge::new(NormalizationChargePoint::NormalizeCycleCheck)
-                .work(length_amount(path_len)),
-        )
+    /// One ancestor-path extension inspected by the cycle check.
+    fn cycle_check(&mut self) -> Result<(), NormalizationVisitFailure> {
+        self.visit(StepVisit::new(NormalizationStage::NormalizeCycleCheck))
     }
 
     /// One `normalize.declaration`: one more effective declaration.
-    fn declaration(&mut self) -> Result<(), NormalizationIncomplete> {
+    fn declaration(&mut self) -> Result<(), NormalizationVisitFailure> {
         let next = self.declarations.saturating_add(1);
-        self.charge(
-            Charge::new(NormalizationChargePoint::NormalizeDeclaration)
+        self.visit(
+            StepVisit::new(NormalizationStage::NormalizeDeclaration)
                 .size(NormalizationLimitKind::EffectiveDeclarations, next),
         )?;
         self.declarations = next;
@@ -4239,8 +4168,8 @@ pub fn normalize(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> NormalizeOutcome {
-    let (body, meter) = normalize_body(domain_package, limits, bounds, storage);
-    into_outcome(body, &meter, || Arc::new(domain_package.clone()))
+    let (body, _) = normalize_body(domain_package, limits, bounds, storage);
+    into_outcome(body, || Arc::new(domain_package.clone()))
 }
 
 /// [`normalize`] over a package the caller already shares: a completed view
@@ -4251,25 +4180,21 @@ pub fn normalize_shared(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> NormalizeOutcome {
-    let (body, meter) = normalize_body(&domain_package, limits, bounds, storage);
-    into_outcome(body, &meter, || domain_package)
+    let (body, _) = normalize_body(&domain_package, limits, bounds, storage);
+    into_outcome(body, || domain_package)
 }
 
-/// [`normalize`], also returning the meter that ran `domain_package` under
-/// `limits`, for tests that assert the charges alongside the result.
-///
-/// Normalization charges the meter inside each phase as it works:
-/// the first denied charge stops it, so the counted limits bound the work
-/// done, not only what normalization admits.
-pub fn normalize_with_meter(
+/// [`normalize`], also returning the model stage's visit counters for
+/// diagnostics and named stage-bound reporting.
+pub fn normalize_with_steps(
     domain_package: &DomainPackage,
     limits: ModelNormalizationLimits,
     bounds: &Bounds,
     storage: &StorageBudget,
-) -> (NormalizeOutcome, NormalizationMeter) {
+) -> (NormalizeOutcome, NormalizationSteps) {
     let (body, meter) = normalize_body(domain_package, limits, bounds, storage);
     (
-        into_outcome(body, &meter, || Arc::new(domain_package.clone())),
+        into_outcome(body, || Arc::new(domain_package.clone())),
         meter,
     )
 }
@@ -4282,8 +4207,8 @@ fn normalize_body(
     limits: ModelNormalizationLimits,
     bounds: &Bounds,
     storage: &StorageBudget,
-) -> (Result<(ViewBody, RecordIndex), Denial>, NormalizationMeter) {
-    let mut meter = NormalizationMeter::new(limits).with_cancel(bounds.cancel().clone());
+) -> (Result<(ViewBody, RecordIndex), Denial>, NormalizationSteps) {
+    let mut meter = NormalizationSteps::new(limits).with_cancel(bounds.cancel().clone());
     let body = build(domain_package, &mut meter, bounds, storage);
     (body, meter)
 }
@@ -4316,27 +4241,21 @@ fn completed_view(
 /// unit's selections.
 pub fn normalize_on(
     domain_package: &DomainPackage,
-    meter: &mut NormalizationMeter,
+    meter: &mut NormalizationSteps,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> NormalizeOutcome {
     let body = build(domain_package, meter, bounds, storage);
-    into_outcome(body, meter, || Arc::new(domain_package.clone()))
+    into_outcome(body, || Arc::new(domain_package.clone()))
 }
 
 fn into_outcome(
     body: Result<(ViewBody, RecordIndex), Denial>,
-    meter: &NormalizationMeter,
     package: impl FnOnce() -> Arc<DomainPackage>,
 ) -> NormalizeOutcome {
     match body {
         Ok(body) => NormalizeOutcome::Completed(completed_view(body, package())),
-        // A charge interrupted by the caller's cancellation carries its
-        // observed cause on the meter. It is a kernel stop, not a denied bound.
-        Err(Denial::Incomplete(incomplete)) => match meter.cancelled() {
-            Some(cause) => NormalizeOutcome::Stopped(Stop::Cancelled { cause }),
-            None => NormalizeOutcome::Incomplete(incomplete),
-        },
+        Err(Denial::Incomplete(incomplete)) => NormalizeOutcome::Incomplete(incomplete),
         // `Denial::Refused` already carries `Refusals` (L1
         // finding, PR #228 round 2 review): every raise site builds it
         // directly from an already-checked non-empty source, so there is

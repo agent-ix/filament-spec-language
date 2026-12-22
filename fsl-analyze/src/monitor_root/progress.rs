@@ -87,21 +87,21 @@ pub(super) fn check_observation_selection(
     association: &progress::AssociationRef<'_>,
     subject: &SubjectSelection,
     clock: &clock::Selection,
-    charge: &mut charge::Charge<'_>,
+    selection_budget: &mut admission::SelectionBudget<'_>,
 ) -> Result<(), PlanAuthorityRefusal> {
-    if !charge.text(
+    if !selection_budget.text(
         association.scope_identity(),
         subject.scope_identity.as_str(),
-    )? || !charge.text(
+    )? || !selection_budget.text(
         association.population_identity(),
         subject.population_identity.as_str(),
     )? {
         return Err(ProgressSelectionRefusalCode::Subject.into());
     }
-    if !charge.text(
+    if !selection_budget.text(
         association.clock_identity(),
         clock.clock_identity().as_str(),
-    )? || !charge.text(
+    )? || !selection_budget.text(
         association.clock_revision(),
         clock.clock_revision().as_str(),
     )? {
@@ -118,23 +118,23 @@ pub(super) fn check_time_source_labels(
     row: &progress::AssociationRow,
     observation_source: &Identity,
     clock: &clock::Selection,
-    charge: &mut charge::Charge<'_>,
+    selection_budget: &mut admission::SelectionBudget<'_>,
 ) -> Result<(), PlanAuthorityRefusal> {
-    if !charge.text(&row.observation_source, observation_source.as_str())? {
+    if !selection_budget.text(&row.observation_source, observation_source.as_str())? {
         return Err(ProgressSelectionRefusalCode::Source.into());
     }
-    if !charge.text(&row.observation_clock, clock.clock_identity().as_str())?
-        || !charge.text(&row.observation_revision, clock.clock_revision().as_str())?
+    if !selection_budget.text(&row.observation_clock, clock.clock_identity().as_str())?
+        || !selection_budget.text(&row.observation_revision, clock.clock_revision().as_str())?
     {
         return Err(ProgressSelectionRefusalCode::Clock.into());
     }
-    if !charge.text(&row.model, &source.model)? {
+    if !selection_budget.text(&row.model, &source.model)? {
         return Err(ProgressSelectionRefusalCode::Model.into());
     }
-    if !charge.text(&row.unit, &source.unit)? {
+    if !selection_budget.text(&row.unit, &source.unit)? {
         return Err(ProgressSelectionRefusalCode::Unit.into());
     }
-    charge.poll()?;
+    selection_budget.poll()?;
     match (&source.source, &row.source) {
         (TimeSourceKind::Dense, progress::TimeSource::Dense) => Ok(()),
         (
@@ -143,7 +143,7 @@ pub(super) fn check_time_source_labels(
                 operation: selected_operation,
                 ..
             },
-        ) if charge.text(operation, selected_operation)? => Ok(()),
+        ) if selection_budget.text(operation, selected_operation)? => Ok(()),
         _ => Err(ProgressSelectionRefusalCode::TimeSource.into()),
     }
 }
@@ -151,7 +151,7 @@ pub(super) fn check_time_source_labels(
 #[cfg(test)]
 mod tests;
 
-pub(super) mod charge;
+pub(super) mod admission;
 mod time_source;
 
 use filament_contract_model::{
@@ -164,7 +164,7 @@ use filament_exact::{Bounds, StorageBudget};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::MonitorSubject;
 
-use super::{order::selected_time_source_charged, ModelStepOrder, ModelStepOrderRefusal, PlanRoot};
+use super::{order::selected_time_source_bounded, ModelStepOrder, ModelStepOrderRefusal, PlanRoot};
 
 /// Independent selections checked before a same-emission authority is issued.
 /// FSL source provenance and observation source identity are distinct domains.
@@ -429,47 +429,47 @@ impl PlanRoot {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<AdmittedPlanAuthority, PlanAuthorityRefusal> {
-        let mut charge = charge::Charge::new(bounds, storage);
-        charge.poll()?;
+        let mut selection_budget = admission::SelectionBudget::new(bounds, storage);
+        selection_budget.poll()?;
         let progress = progress.ok_or(PlanAuthorityRefusal::MissingProgress)?;
         let original_source = self.checked_unit().source().identity();
-        if !charge.text(&selection.source.authority, &original_source.authority)?
-            || !charge.text(&selection.source.identity, &original_source.identity)?
+        if !selection_budget.text(&selection.source.authority, &original_source.authority)?
+            || !selection_budget.text(&selection.source.identity, &original_source.identity)?
         {
             return Err(PlanAuthorityRefusal::Source);
         }
-        if !charge.subject(selection.claim, self.plan().subject())? {
+        if !selection_budget.subject(selection.claim, self.plan().subject())? {
             return Err(PlanAuthorityRefusal::Claim);
         }
         // Retain one index into the original immutable checked source slice.
-        charge.storage(std::mem::size_of::<usize>())?;
-        let (_, source, time_source_slot) = selected_time_source_charged(&self, &mut charge)?;
+        selection_budget.storage(std::mem::size_of::<usize>())?;
+        let (_, source, time_source_slot) = selected_time_source_bounded(&self, &mut selection_budget)?;
         let association = progress.association()?;
         check_observation_selection(
             &association,
             selection.observation_subject,
             selection.observation_clock,
-            &mut charge,
+            &mut selection_budget,
         )?;
         let claim = self.plan().subject();
         let mut selected_row = None;
         let mut claim_seen = false;
         for candidate in association.rows() {
-            charge.poll()?;
-            if !charge.node(candidate.claim.clause_node().key(), claim.clause_node())?
-                || !charge.text(
+            selection_budget.poll()?;
+            if !selection_budget.node(candidate.claim.clause_node().key(), claim.clause_node())?
+                || !selection_budget.text(
                     candidate.claim.role(),
                     claim.occurrence().origin().role().as_str(),
                 )?
             {
                 continue;
             }
-            charge.poll()?;
+            selection_budget.poll()?;
             if candidate.claim.ordinal() != claim.occurrence().origin().ordinal() {
                 continue;
             }
             claim_seen = true;
-            if !charge.text(
+            if !selection_budget.text(
                 &candidate.observation_source,
                 selection.observation_source.as_str(),
             )? {
@@ -490,11 +490,11 @@ impl PlanRoot {
             row,
             selection.observation_source,
             selection.observation_clock,
-            &mut charge,
+            &mut selection_budget,
         )?;
-        if !charge.node(row.model_node.key(), &source.model_node)?
-            || !charge.node(row.unit_node.key(), &source.unit_node)?
-            || !charge.node(row.time_dimension.key(), &source.time_dimension)?
+        if !selection_budget.node(row.model_node.key(), &source.model_node)?
+            || !selection_budget.node(row.unit_node.key(), &source.unit_node)?
+            || !selection_budget.node(row.time_dimension.key(), &source.time_dimension)?
         {
             return Err(ProgressSelectionRefusalCode::Node.into());
         }
@@ -502,17 +502,17 @@ impl PlanRoot {
             let Some(operation) = source.tick_operation_anchor.as_ref() else {
                 return Err(ProgressSelectionRefusalCode::Node.into());
             };
-            if !charge.node(operation_node.key(), operation)? {
+            if !selection_budget.node(operation_node.key(), operation)? {
                 return Err(ProgressSelectionRefusalCode::Node.into());
             }
         }
         let mut declaration = None;
         for (key, ordinal, admitted) in self.emission().temporal_binding_rows().declaration_rows() {
-            charge.poll()?;
-            if !charge.node(key, claim.clause_node())? {
+            selection_budget.poll()?;
+            if !selection_budget.node(key, claim.clause_node())? {
                 continue;
             }
-            charge.poll()?;
+            selection_budget.poll()?;
             if *ordinal == claim.occurrence().origin().ordinal() {
                 declaration = Some(admitted);
                 break;
@@ -543,18 +543,18 @@ impl PlanRoot {
         let checked_tick_period = {
             let mut plans = package.monitor_plans();
             let final_plan = plans.next().ok_or(PlanAuthorityRefusal::FinalEmission)?;
-            charge.poll()?;
-            if plans.next().is_some() || !charge.checked_node(final_plan.clause(), declaration)? {
+            selection_budget.poll()?;
+            if plans.next().is_some() || !selection_budget.checked_node(final_plan.clause(), declaration)? {
                 return Err(PlanAuthorityRefusal::FinalEmission);
             }
             let mut named = false;
             if let Some(rows) = package.temporal_clause_names() {
                 for row in rows {
-                    charge.poll()?;
-                    if !charge.checked_node(&row.declaration, declaration)? {
+                    selection_budget.poll()?;
+                    if !selection_budget.checked_node(&row.declaration, declaration)? {
                         continue;
                     }
-                    charge.poll()?;
+                    selection_budget.poll()?;
                     if row.occurrence == claim.occurrence().origin().ordinal() {
                         named = true;
                         break;
@@ -564,7 +564,7 @@ impl PlanRoot {
             if !named {
                 return Err(PlanAuthorityRefusal::FinalEmission);
             }
-            if !charge.text(claim.occurrence().origin().role().as_str(), "claim")? {
+            if !selection_budget.text(claim.occurrence().origin().role().as_str(), "claim")? {
                 return Err(PlanAuthorityRefusal::Claim);
             }
             let occurrence = CheckedOccurrence {
@@ -585,13 +585,13 @@ impl PlanRoot {
                     return Err(PlanAuthorityRefusal::Stopped(stop));
                 }
             };
-            time_source::checked_period(&package, clock.clock(), row, &mut charge)?
+            time_source::checked_period(&package, clock.clock(), row, &mut selection_budget)?
         };
         progress.association_canonical_bytes()?;
-        let order = self.model_step_order_with_period_charged(
+        let order = self.model_step_order_with_period_bounded(
             validation.order,
             checked_tick_period.as_ref(),
-            &mut charge,
+            &mut selection_budget,
         )?;
         Ok(AdmittedPlanAuthority {
             root: self,

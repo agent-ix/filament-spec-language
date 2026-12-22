@@ -376,8 +376,8 @@ fn retained_timed_projection_preserves_original_storage_and_cancellation() {
         let owner = prepare(bare, packages, &setup_bounds, &setup_storage, true).unwrap();
         let project = |bounds: &Bounds, storage: &StorageBudget| {
             let mut preparation = InputPreparation::new(bounds, storage, locus());
-            preparation.work(7)?;
-            preparation.storage(3, 0)?;
+            preparation.poll()?;
+            preparation.reserve_bytes(0)?;
             owner
                 .unavailable_sources
                 .direct_dense_tables(
@@ -475,9 +475,9 @@ fn timed_native_failure_conversion_keeps_the_original_source_input_and_stopped_p
         let storage = StorageBudget::new(StorageClass::Workspace, 2);
         let stop = {
             let mut preparation = InputPreparation::new(&bounds, &storage, locus());
-            preparation.work(7).unwrap();
-            preparation.storage(0, 2).unwrap();
-            preparation.storage(0, 1).unwrap_err()
+            preparation.poll().unwrap();
+            preparation.reserve_bytes(2).unwrap();
+            preparation.reserve_bytes(1).unwrap_err()
         };
         assert!(matches!(
             stop,

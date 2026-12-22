@@ -795,12 +795,12 @@ fn literal_admission_failure(
 }
 
 /// One literal resolution under the caller's policy ledger: every query is
-/// metered and every copy is bounded.
+/// cancellation-polled and every copy is bounded.
 struct Preparation<'b, 'm>(
     &'b fsl_eval_kernel::policy_budget::Budget<'m, crate::automaton::PolicyStateError>,
 );
 impl Preparation<'_, '_> {
-    fn work_units(&self, units: u64) -> Result<(), crate::automaton::PolicyStateError> {
+    fn steps(&self, units: u64) -> Result<(), crate::automaton::PolicyStateError> {
         self.work(usize::try_from(units).map_err(|_| crate::automaton::PolicyStateError::Invalid)?)
     }
     fn work(&self, units: usize) -> Result<(), crate::automaton::PolicyStateError> {
@@ -866,7 +866,7 @@ impl Preparation<'_, '_> {
         for member in &population.member_types {
             self.work(1)?;
             if let Some(member) =
-                model.type_identity_with_work(member, &mut |units| self.work_units(units))?
+                model.type_identity_with_work(member, &mut |units| self.steps(units))?
             {
                 if self.conforms(types, member, parameter)?
                     || self.conforms(types, parameter, member)?
@@ -901,7 +901,7 @@ fn resolve_literal(
         ))
     })?;
     model
-        .declaration_key_with_work(&literal.object_type, &mut |units| prep.work_units(units))?
+        .declaration_key_with_work(&literal.object_type, &mut |units| prep.steps(units))?
         .ok_or_else(|| {
             super::letters::LettersRefusal::ReferenceBindingsAdmission(super::fault(
                 "reference-literal-type-is-selected",
@@ -974,7 +974,7 @@ fn resolve_literal(
             };
             let Some(actual_type) = model
                 .type_identity_with_work(&object.type_identity, &mut |units| {
-                    prep.work_units(units)
+                    prep.steps(units)
                 })?
             else {
                 return Err(super::letters::LettersRefusal::ReferenceBindingsAdmission(

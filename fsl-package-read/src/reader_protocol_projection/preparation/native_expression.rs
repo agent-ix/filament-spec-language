@@ -150,19 +150,19 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
     #[implements("FR-940-AC-67")]
     fn permit_allocation(&self, requested: usize) -> Result<(), AdmissionStopped> {
         let _ = requested;
-        self.native(|input| Ok(input.work(0)?))
+        self.native(|input| Ok(input.poll()?))
     }
     #[implements("FR-940-AC-67")]
-    fn work(&self, units: usize) -> Result<(), AdmissionStopped> {
+    fn work(&self, _units: usize) -> Result<(), AdmissionStopped> {
         self.native(|input| {
-            input.work(units as u128)?;
+            input.poll()?;
             Ok(())
         })
     }
     #[implements("FR-940-AC-67")]
     fn storage(&self, bytes: usize) -> Result<(), AdmissionStopped> {
         self.native(|input| {
-            input.storage(bytes as u128, bytes as u128)?;
+            input.reserve_bytes(bytes as u128)?;
             Ok(())
         })
     }
@@ -235,7 +235,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
     #[implements("FR-940-AC-67")]
     fn admit_unit_copy(&self, unit: &UnitId) -> Result<(), AdmissionStopped> {
         self.native(|input| {
-            input.storage(1, std::mem::size_of::<UnitId>() as u128)?;
+            input.reserve_bytes(std::mem::size_of::<UnitId>() as u128)?;
             fsl_package_base::internal::native_row::unit(input, locus(), unit)?;
             Ok(())
         })
@@ -250,7 +250,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
     #[implements("FR-940-AC-67")]
     fn admit_type_copy(&self, value: &ValueType) -> Result<(), AdmissionStopped> {
         self.native(|input| {
-            input.storage(1, std::mem::size_of::<ValueType>() as u128)?;
+            input.reserve_bytes(std::mem::size_of::<ValueType>() as u128)?;
             fsl_package_base::internal::native_row::value_type(input, locus(), value)?;
             Ok(())
         })

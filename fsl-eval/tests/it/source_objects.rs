@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-569-AC-9 and AC-10 (TC-1408 steps 7 and 8): a snapshot names a source
 //! declaration by its source identity, and every evaluation over a
-//! source-declared object type gives the outcome and the ordered charge log
-//! its model twin gives. Fixture S declares the object types in the unit;
+//! source-declared object type gives the outcome its model twin gives.
+//! Fixture S declares the object types in the unit;
 //! fixture D, its twin, is the domain package `test/orders` selected as `M`.
 
 mod imported_dispatch_locations;

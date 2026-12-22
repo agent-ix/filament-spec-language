@@ -19,12 +19,12 @@ mod stage;
 mod value_spelling;
 mod warning;
 pub use admission_path::AdmissionPath;
-pub use budget::{BudgetDenial, BudgetOwner, DeniedCharge};
+pub use budget::BudgetDenial;
 pub use evaluation::{DiagnosticEvaluation, DiagnosticFrameError, ProtocolFrame};
 pub use fault::FaultEnvelope;
 pub use locus::{InvalidJsonPointer, JsonPointer, Locus, UnresolvedLocus};
 pub use stage::{
-    LimitExceeded, LimitKind, RenderedLimit, RequestKind, StageFailure, StageWork, Staged, Stopped,
+    LimitExceeded, LimitKind, RenderedLimit, RequestKind, StageFailure, Staged, Stopped,
 };
 pub use warning::LoadBufferingWarning;
 
@@ -506,7 +506,7 @@ impl SyntaxLimit {
         match self {
             Self::Tokens { .. } => LimitKind::TokenCount,
             Self::Nodes { .. } => LimitKind::NodeCount,
-            Self::Work { .. } => LimitKind::WorkBudget,
+            Self::Work { .. } => LimitKind::StepBudget,
             Self::SourceBytes { .. } => LimitKind::InputBytes,
         }
     }

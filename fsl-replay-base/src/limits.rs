@@ -752,21 +752,21 @@ mod tests {
 
     const OUTSIDE_CALLER_LIMITS: [Setting; 16] = [
         Setting::EvaluationDeadlineMs,
-        Setting::S3WorkUnits,
-        Setting::I2WorkUnits,
-        Setting::S1WorkUnits,
+        Setting::S3Steps,
+        Setting::I2Steps,
+        Setting::S1Steps,
         Setting::ExtractionSourceBytes,
         Setting::ExtractionLines,
         Setting::GenerateOutputBytes,
-        Setting::GenerateWorkUnits,
-        Setting::EmitUseLocationWorkUnits,
+        Setting::GenerateSteps,
+        Setting::EmitUseLocationSteps,
         Setting::MonitorMaxWindowValues,
         Setting::MonitorRetainedPositions,
         Setting::MonitorRetainedIdentities,
         Setting::MonitorMaxActivations,
-        Setting::MonitorPreparationWorkUnits,
+        Setting::MonitorPreparationSteps,
         Setting::MonitorPreparationStorage,
-        Setting::PrepareCompileWorkUnits,
+        Setting::PrepareCompileSteps,
     ];
 
     /// FR-255-AC-3: the session occurrence counter is deliberately not a

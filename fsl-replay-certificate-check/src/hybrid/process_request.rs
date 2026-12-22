@@ -273,7 +273,7 @@ impl ProcessValidation<'_> {
     }
 
     fn decode(text: &str, input: &mut InputPreparation<'_>) -> Result<Vec<u8>, HybridProcessRequestRefusal> {
-        input.storage(text.len() as u128, text.len() as u128)?;
+        input.reserve_bytes(text.len() as u128)?;
         decode_wire_package(text)
     }
 }
@@ -366,7 +366,7 @@ impl HybridProcessRequest {
         }
         let fund_payload = |input: &mut InputPreparation<'_>, len: usize| {
             let encoded = (len as u128).div_ceil(3) * 4;
-            input.storage(encoded, encoded)
+            input.reserve_bytes(encoded)
         };
         fund_payload(&mut input, package.len())?;
         for dependency in dependencies {
@@ -375,7 +375,7 @@ impl HybridProcessRequest {
         let dependency_index =
             (dependencies.len() as u128) * (std::mem::size_of::<(&str, &[u8])>() as u128);
         if dependency_index != 0 {
-            input.storage(dependency_index, dependency_index)?;
+            input.reserve_bytes(dependency_index)?;
         }
         let dependency_bytes = dependencies
             .iter()
@@ -388,7 +388,7 @@ impl HybridProcessRequest {
             dependency_bytes,
         )?;
         let bytes = composed.bytes();
-        input.storage(bytes.len() as u128, bytes.len() as u128)?;
+        input.reserve_bytes(bytes.len() as u128)?;
         let (request, _) = read_frame(bytes)?;
         let mut previous: Option<&str> = None;
         for dependency in &request.dependencies {
@@ -424,7 +424,7 @@ impl HybridProcessRequest {
                 SelectedHybridReadError::Read(_) => HybridProcessRequestRefusal::PackageRefused,
             })?
             .ok_or(HybridProcessRequestRefusal::ClaimMismatch)?;
-        input.work(1)?;
+        input.poll()?;
         let id: filament_contract_model::CheckedNodeId = serde_json::from_value(node.clone())
             .map_err(|_| HybridProcessRequestRefusal::MalformedRequest)?;
         let comparison =
@@ -447,7 +447,7 @@ impl HybridProcessRequest {
         if !same.is_eq() {
             return Err(HybridProcessRequestRefusal::ClaimMismatch);
         }
-        input.work(0)?;
+        input.poll()?;
         Ok(composed)
     }
 

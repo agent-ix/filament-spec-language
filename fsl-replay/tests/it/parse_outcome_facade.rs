@@ -204,9 +204,9 @@ fn a_driver_serializes_each_reached_parse_limit() {
             },
         ),
         (
-            "work_units",
+            "steps",
             fsl_cst::SyntaxLimits {
-                work_units: 0,
+                steps: 0,
                 ..defaults
             },
         ),

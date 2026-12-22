@@ -18,7 +18,7 @@ use fsl_semantics::model::domain_package::{
     DomainPackageRecord, OperationMemberRecord, ValueTypeRef,
 };
 use fsl_semantics::model::population::{
-    admit_binding, all_instances, AdmissionMeter, AdmissionOutcome, AllInstancesOutcome,
+    admit_binding, all_instances, AdmissionSteps, AdmissionOutcome, AllInstancesOutcome,
     PopulationAdmissionLimits, PopulationDocument, PopulationMember, ReferenceKey,
 };
 use ix_trace_rs::trace;
@@ -139,10 +139,10 @@ fn assert_intake_refused(document: &Value, expected: &[Seen]) {
     assert_eq!(actual, expected);
 }
 
-/// `document` admits and normalizes after exactly `charges` charges.
-fn admitted(document: &Value, charges: usize) -> DomainPackage {
+/// `document` admits and normalizes to a package.
+fn admitted(document: &Value) -> DomainPackage {
     let package = read_k2(document).expect("the run's package reads");
-    record_charges(&package, charges);
+    crate::kernel::normalized_view(&package);
     package
 }
 
@@ -305,7 +305,7 @@ fn tc235_m07_process_operation_and_invariant_bind_to_the_process() {
         .as_array_mut()
         .unwrap()
         .push(operation("Fulfilment", "restart"));
-    let package = admitted(&document, 22);
+    let package = admitted(&document);
     assert_eq!(
         operation_of(&package, "Fulfilment/restart").owner,
         key("Fulfilment")
@@ -317,7 +317,7 @@ fn tc235_m07_process_operation_and_invariant_bind_to_the_process() {
         "Bounded",
         "self.correlation_id = self.correlation_id"
     )]);
-    let package = admitted(&document, 22);
+    let package = admitted(&document);
     let bounded = package
         .records
         .iter()
@@ -372,7 +372,7 @@ fn tc235_m10_field_and_supertype_references_name_object_or_value_types_only() {
             .unwrap()
             .push(field("Order", "ref", &id("Money")));
     });
-    let package = admitted(&document, 22);
+    let package = admitted(&document);
     let field = package
         .records
         .iter()
@@ -441,7 +441,7 @@ fn tc235_m10_population_members_and_frame_creates_name_object_types_only() {
     let document = mutate_k2(|document| {
         document["populations"] = json!([population("PA", &["Fulfilment"])]);
     });
-    let package = admitted(&document, 22);
+    let package = admitted(&document);
     let record = package
         .records
         .iter()
@@ -470,7 +470,7 @@ fn tc235_m10_population_members_and_frame_creates_name_object_types_only() {
             type_named_mut(document, "Order")["operations"] = json!([open]);
         })
     };
-    let package = admitted(&creating("Fulfilment"), 22);
+    let package = admitted(&creating("Fulfilment"));
     assert_eq!(
         operation_of(&package, "Order/open").effect.creates,
         [key("Fulfilment")]
@@ -524,7 +524,7 @@ fn tc235_m20_run1_a_subtype_run_is_a_member_of_the_supertype_population() {
         document["populations"] = json!([population("PF", &["Fulfilment"])]);
     });
     let package = read_k2(&document).expect("M20 run 1 package reads");
-    let view = record_charges(&package, 23);
+    let view = crate::kernel::normalized_view(&package);
     let universe = view
         .object_universe_of(&key("Fulfilment"))
         .expect("Fulfilment has an object universe")
@@ -540,7 +540,7 @@ fn tc235_m20_run1_a_subtype_run_is_a_member_of_the_supertype_population() {
     );
     let express = view.type_identities()[&key("ExpressFulfilment")].clone();
 
-    let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let binding = match admit_binding(
         &view,
         &PopulationDocument {

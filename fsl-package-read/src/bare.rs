@@ -896,7 +896,7 @@ impl<'p> BarePackage<'p> {
                     crate::native_row::items(budget, locus, declarations.tuples().len())?;
                     let mut tuples = Vec::new();
                     for tuple in declarations.tuples() {
-                        crate::native_row::work(budget, locus, 1)?;
+                        crate::native_row::poll(budget, locus)?;
                         crate::native_row::text(budget, locus, tuple.original_identity())?;
                         crate::native_row::items(budget, locus, tuple.positions().len())?;
                         for position in tuple.positions() {
@@ -912,7 +912,7 @@ impl<'p> BarePackage<'p> {
                     crate::native_row::items(budget, locus, declarations.records().len())?;
                     let mut records = BTreeMap::new();
                     for record in declarations.records() {
-                        crate::native_row::work(budget, locus, 1)?;
+                        crate::native_row::poll(budget, locus)?;
                         crate::native_row::items(budget, locus, record.supertypes().len())?;
                         if !record.supertypes().is_empty() {
                             records.insert(
@@ -2273,7 +2273,7 @@ impl ReadIdentityRows {
         let locus = crate::native_row::start(budget, "source_enum_coverage")?;
         let mut required = 0_usize;
         for node in &package.resolved_graph().nodes {
-            crate::native_row::work(budget, locus, 1)?;
+            crate::native_row::poll(budget, locus)?;
             if package.node_kind(&node.node_id)
                 == Some(filament_contract_model::CheckedNodeKind::ScalarType(
                     filament_contract_model::ScalarTypeForm::Enum,

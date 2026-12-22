@@ -39,7 +39,7 @@ impl<'m> ReferenceCodec<'_, 'm, '_> {
         form: Arguments,
         value: &Value,
         restore: bool,
-        scope: &mut Scope<'_, 'm>,
+        scope: &mut Scope<'_>,
     ) -> Result<Value, ReferenceCodecError> {
         if let Arguments::Source = form {
             match scope.source_kind(value)? {
@@ -64,7 +64,7 @@ impl<'m> ReferenceCodec<'_, 'm, '_> {
     }
 }
 
-impl Scope<'_, '_> {
+impl Scope<'_> {
     #[implements("FSpec-FR-418-AC-23")]
     fn source_kind<'v>(&mut self, value: &'v Value) -> Result<&'v str, ReferenceCodecError> {
         self.member("type", |s| {

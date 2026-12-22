@@ -39,7 +39,7 @@ use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::key::EffectiveId;
 use fsl_semantics::model::normalize::{EffectiveView, ModelRefusalCause, NormalizeOutcome};
 use fsl_semantics::model::population::{
-    admit_binding, lookup, AdmissionMeter, AdmissionOutcome, LookupKey, LookupOutcome,
+    admit_binding, lookup, AdmissionSteps, AdmissionOutcome, LookupKey, LookupOutcome,
     PopulationAdmissionLimits, PopulationBinding, PopulationDocument,
 };
 use fsl_semantics::value::environment_stage::stage_failure;
@@ -128,7 +128,7 @@ fn environment_of(view: &EffectiveView, ancestor_steps: u64) -> Admission<TypeEn
 /// An empty binding of `view`'s closed population, admitted under
 /// `ancestor_steps`: `lookup` walks conformance under that same ceiling.
 fn binding(view: &EffectiveView, ancestor_steps: u64) -> PopulationBinding {
-    let mut meter = AdmissionMeter::new(PopulationAdmissionLimits {
+    let mut meter = AdmissionSteps::new(PopulationAdmissionLimits {
         ancestor_steps,
         ..PopulationAdmissionLimits::UNLIMITED
     });

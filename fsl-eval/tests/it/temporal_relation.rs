@@ -304,7 +304,7 @@ fn another_obligation_trigger_or_correspondence_is_not_the_predecessors() {
 
 #[trace("FR-526-AC-16", "TC-1321")]
 #[test]
-fn equal_requests_give_equal_results_ledgers_and_charge_logs() {
+fn equal_requests_give_equal_results_and_ledgers() {
     let (env, p) = setup();
     let r1 = run(&env, &asking(&env, p, Valuation::True)).expect("a result");
     let asked = correct(&env, p, Valuation::False, &r1, Relation::Superseding);

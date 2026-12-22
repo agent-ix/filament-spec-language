@@ -450,8 +450,7 @@ impl PortGraph {
     /// The strongly connected components of more than one port, by
     /// Tarjan's algorithm on an explicit stack.
     fn cycles(&self) -> Vec<Vec<usize>> {
-        let mut meter = super::super::scc::Unmetered;
-        super::super::scc::components(&self.next, &mut meter)
+        super::super::scc::components(&self.next, &mut super::super::scc::Unbounded)
             .expect("protocol graph adjacency names existing ports")
             .into_iter()
             .filter(|component| component.len() > 1)

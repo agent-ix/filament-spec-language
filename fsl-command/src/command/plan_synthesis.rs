@@ -325,7 +325,7 @@ pub(super) fn run(
             observation: effective.observation,
             expansion: ExpansionLimits { max_candidates: 0 },
             emit: fsl_package_base::EmitLimits::new(emit_output_bytes).with_use_location_limits(
-                effective.spine.package.use_location_work_units,
+                effective.spine.package.use_location_steps,
                 effective.spine.package.use_location_storage,
             ),
         },
@@ -635,7 +635,7 @@ pub(super) fn run_package(
                 expansion: ExpansionLimits { max_candidates: 0 },
                 emit: fsl_package_base::EmitLimits::new(emit_output_bytes)
                     .with_use_location_limits(
-                        effective.spine.package.use_location_work_units,
+                        effective.spine.package.use_location_steps,
                         effective.spine.package.use_location_storage,
                     ),
             },

@@ -35,7 +35,7 @@ impl<'p> Graph<'p> {
         let mut positions = BTreeMap::new();
         crate::native_row::items(budget, locus, package.resolved_graph().nodes.len())?;
         for (at, node) in package.resolved_graph().nodes.iter().enumerate() {
-            crate::native_row::work(budget, locus, 1)?;
+            crate::native_row::poll(budget, locus)?;
             positions.insert(&node.node_id, at);
         }
         Ok(Self { package, positions })

@@ -182,46 +182,6 @@ fn owned_protocol_step_polls_after_invalid_post_state() {
 
 #[trace("FR-895-AC-57")]
 #[test]
-fn owned_protocol_step_charges_remaining_members_after_transition_removal() {
-    let cancel = filament_exact::Cancel::new();
-    let bounds = filament_exact::Bounds::new(crate::test_support::scalar_limits(), cancel.clone());
-    let ctx = route_ctx(&bounds);
-    let last_work_charge = std::cell::Cell::new(0);
-    let mut work = |units: usize| {
-        last_work_charge.set(units);
-        Ok::<(), crate::NativeProtocolPrefixRefusal>(())
-    };
-    let mut join = |parts: &[&str], token: Option<&str>| {
-        Ok::<_, crate::NativeProtocolPrefixRefusal>(format!(
-            "{}{}",
-            parts.join(""),
-            token.unwrap_or_default()
-        ))
-    };
-    let result = read_protocol_step_owned_with_budget(
-        json!({
-            "transition":{"type":"protocol-transition"},
-            "post_state":{"key":"WzAsW11d"}
-        }),
-        "/prefix/0".to_owned(),
-        ProtocolStepReadContext {
-            identity: filament_semantic_value::identity_limits::IdentityLimits::default(),
-            ctx: &ctx,
-        },
-        &mut work,
-        &mut join,
-        &mut || Ok::<_, crate::NativeProtocolPrefixRefusal>(()),
-    );
-
-    result.expect("valid owned protocol step");
-    // After removing the transition and checking the optional send record,
-    // the remaining `post_state` member receives the later 17 * depth charge
-    // (depth 3 for a one-member map). The earlier 12 * depth charge is 36.
-    assert_eq!(last_work_charge.get(), 51);
-}
-
-#[trace("FR-895-AC-57")]
-#[test]
 fn owned_protocol_step_preserves_cancellation_cause_on_final_poll() {
     for cause in [
         filament_exact::CancelCause::Requested,

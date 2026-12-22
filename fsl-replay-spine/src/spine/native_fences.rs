@@ -4,7 +4,7 @@
 pub(crate) use crate::outcome::front_end_values::FenceCheckCause;
 use filament_semantic_value::catalog::Category;
 use fsl_eval::context::EvalContext;
-use fsl_foundation::diagnostic::{StageFailure, StageWork, Staged};
+use fsl_foundation::diagnostic::{StageFailure, Staged};
 use fsl_foundation::{Code, Source, SourceIdentity};
 use ix_trace_rs::implements;
 
@@ -166,7 +166,6 @@ pub fn check_native_fences<W: super::SourceWriter>(
     let fences = fsl_source::extract_native_fences(request.original, limits.extraction)
         .map_err(|cause| StageFailure::Refused(extraction_cause(request.original, cause)))?;
     let mut results = Vec::with_capacity(fences.len());
-    let mut work = StageWork::default();
     for fence in fences {
         if cancel.poll() {
             if let Some(cause) = cancel.cause() {
@@ -231,7 +230,6 @@ pub fn check_native_fences<W: super::SourceWriter>(
                 } else {
                     super::parse(&parse, limits.spine.source, cancel)?
                 };
-                add_work(&mut work, parsed.work());
                 let parsed = parsed.into_value();
                 let models = super::select(
                     &parsed,
@@ -240,7 +238,6 @@ pub fn check_native_fences<W: super::SourceWriter>(
                     ctx.bounds(),
                     ctx.builder(),
                 )?;
-                add_work(&mut work, models.work());
                 let models = models.into_value();
                 let name = body.identity().identity.clone();
                 match request.integer_division {
@@ -271,9 +268,6 @@ pub fn check_native_fences<W: super::SourceWriter>(
                     ),
                 }
             })();
-            if let Ok(checked) = &checked {
-                add_work(&mut work, checked.work());
-            }
             if let Err(failure) = &checked {
                 if let StageFailure::Cancelled(cause) = failure {
                     return Err(StageFailure::Cancelled(*cause));
@@ -304,7 +298,7 @@ pub fn check_native_fences<W: super::SourceWriter>(
         }
         results.push(result);
     }
-    Ok(Staged::new(NativeFenceReport { fences: results }).with_work(work))
+    Ok(Staged::new(NativeFenceReport { fences: results }))
 }
 
 fn original_regions(
@@ -326,13 +320,4 @@ fn original_regions(
             },
         })
         .collect()
-}
-
-fn add_work(total: &mut StageWork, stage: StageWork) {
-    total.s1 = total.s1.saturating_add(stage.s1);
-    total.s2 = total.s2.saturating_add(stage.s2);
-    total.i1 = total.i1.saturating_add(stage.i1);
-    total.s3 = total.s3.saturating_add(stage.s3);
-    total.s4 = total.s4.saturating_add(stage.s4);
-    total.e4 = total.e4.saturating_add(stage.e4);
 }

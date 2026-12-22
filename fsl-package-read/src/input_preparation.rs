@@ -182,22 +182,13 @@ impl<'a> InputPreparation<'a> {
 
     /// Observe cancellation before the next traversal or comparison step.
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
-    pub fn work(&mut self, _units: u128) -> Result<(), InputPreparationStop> {
+    pub fn poll(&mut self) -> Result<(), InputPreparationStop> {
         self.admit(|this| this.bounds.poll())
     }
 
-    /// Reserve the bytes the caller will own from the live storage owner.
+    /// Reserve `bytes` more for this phase from the caller's live storage owner.
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
-    pub fn storage(
-        &mut self,
-        _logical_units: u128,
-        owned_bytes: u128,
-    ) -> Result<(), InputPreparationStop> {
-        self.reserve_bytes(owned_bytes)
-    }
-
-    /// Reserve `bytes` more for this phase.
-    pub(crate) fn reserve_bytes(&mut self, bytes: u128) -> Result<(), InputPreparationStop> {
+    pub fn reserve_bytes(&mut self, bytes: u128) -> Result<(), InputPreparationStop> {
         self.admit(|this| {
             this.bounds.poll()?;
             let held = match this.held.take() {
@@ -266,7 +257,7 @@ impl<'a> InputPreparation<'a> {
         &mut self,
         identity: &filament_exact::EffectiveId,
     ) -> Result<filament_exact::EffectiveId, InputPreparationFailure> {
-        self.work(0)?;
+        self.poll()?;
         Ok(identity.clone())
     }
 }
@@ -287,15 +278,16 @@ impl crate::native_row::NativeRowFunding for InputPreparation<'_> {
     type Error = InputPreparationStop;
 
     #[implements("FR-940-AC-67", "FR-940-AC-76", "FR-940-AC-77")]
-    fn row_charge(
+    fn row_poll(&mut self, _locus: NativeJoinLocus) -> Result<(), Self::Error> {
+        self.poll()
+    }
+
+    #[implements("FR-940-AC-67", "FR-940-AC-76", "FR-940-AC-77")]
+    fn row_reserve(
         &mut self,
         _locus: NativeJoinLocus,
-        kind: crate::native_row::NativeChargeKind,
-        amount: u128,
+        bytes: u128,
     ) -> Result<(), Self::Error> {
-        match kind {
-            crate::native_row::NativeChargeKind::Work => self.work(amount),
-            crate::native_row::NativeChargeKind::Storage => self.reserve_bytes(amount),
-        }
+        self.reserve_bytes(bytes)
     }
 }

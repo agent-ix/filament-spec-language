@@ -607,14 +607,14 @@ fn the_synthesis_member_writes_the_synthesis_outcome() {
     assert_eq!(maximum["synthesis"]["lineage"]["index"], 0, "{maximum}");
     let (exit, last_unit) = run(
         &pick("Pick >= 3", "minimize Pick"),
-        json!({"declaration": "Pick", "limits": {"max_work": 4}}),
+        json!({"declaration": "Pick", "limits": {"max_steps": 4}}),
     );
-    assert_eq!(exit, 0, "the check is not charged to max_work: {last_unit}");
+    assert_eq!(exit, 0, "the check is not charged to max_steps: {last_unit}");
     assert_eq!(last_unit["synthesis"]["check"], "validated", "{last_unit}");
     assert_eq!(last_unit["synthesis"]["explored"]["work"], 4, "{last_unit}");
     let (exit, limited_objective) = run(
         &pick("Pick >= 3", "minimize Pick"),
-        json!({"declaration": "Pick", "limits": {"max_work": 3}}),
+        json!({"declaration": "Pick", "limits": {"max_steps": 3}}),
     );
     assert_eq!(exit, 22, "{limited_objective}");
     assert_eq!(limited_objective["synthesis"]["status"], "incomplete");
@@ -622,7 +622,7 @@ fn the_synthesis_member_writes_the_synthesis_outcome() {
     assert_eq!(limited_objective["synthesis"]["explored"]["work"], 3);
     names(
         &limited_objective["synthesis"]["cause"],
-        "synthesis.max_work",
+        "synthesis.max_steps",
     );
     let (exit, limited) = run(
         &pick("Pick * Pick = 50", ""),
@@ -695,10 +695,10 @@ fn the_synthesis_member_selects_one_declaration_or_refuses() {
         ),
         (
             only.clone(),
-            json!({"declaration": "Pick", "limits": {"max_work": 0}}),
+            json!({"declaration": "Pick", "limits": {"max_steps": 0}}),
             "invalid_runtime_input",
             "invalid-value",
-            "/request/synthesis/limits/max_work",
+            "/request/synthesis/limits/max_steps",
         ),
         (
             only.clone(),

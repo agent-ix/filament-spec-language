@@ -126,14 +126,14 @@ impl<'a, 'b> Funding<'a, 'b> {
         }
     }
     #[implements("FR-940-AC-39", "FR-940-AC-67")]
-    pub(super) fn work(&self, units: u128) -> Result<(), TimedModelError> {
-        self.run(|preparation| preparation.work(units).map_err(Into::into))
+    pub(super) fn work(&self, _units: u128) -> Result<(), TimedModelError> {
+        self.run(|preparation| preparation.poll().map_err(Into::into))
             .map(|_| ())
     }
     #[implements("FR-940-AC-39", "FR-940-AC-67")]
-    pub(super) fn storage(&self, units: u128, bytes: usize) -> Result<(), TimedModelError> {
+    pub(super) fn storage(&self, _units: u128, bytes: usize) -> Result<(), TimedModelError> {
         self.run(|preparation| {
-            preparation.storage(units, bytes as u128)?;
+            preparation.reserve_bytes(bytes as u128)?;
             Ok(())
         })
         .map(|_| ())

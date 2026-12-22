@@ -849,7 +849,7 @@ fn admit_protocol_clock_seed(
 /// [`admit_current_snapshot`] call successfully read (FR-109 Outputs'
 /// "the admission work", distinct from `filament_exact::LimitKind`, which
 /// counts `filament-exact`'s own value-family scalar charges: admission has
-/// no analogue of `integer_bits`/`work_units`, so reusing that enum would
+/// no analogue of `integer_bits`/`steps`, so reusing that enum would
 /// misreport kinds admission never touches, SR-751 FND-002 round 2).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct AdmissionUsage {
@@ -2531,7 +2531,7 @@ fn normalize_model_view(
             )
             .map_err(|cause| match cause {
                 UnitIntakeCause::Limit(incomplete) => {
-                    caller_budget_refusal(&incomplete.denial(), INSUFFICIENT_NEXT_CHARGE)
+                    caller_budget_refusal(&incomplete.denial())
                 }
                 UnitIntakeCause::Invariant => fault("model-reconsistent-normalize"),
                 UnitIntakeCause::Stopped(stop) => AdmissionFailure::Stopped(stop),
@@ -2539,10 +2539,7 @@ fn normalize_model_view(
                     .iter()
                     .find_map(|refusal| {
                         let denial = refusal.cause.denial()?;
-                        Some(caller_budget_refusal(
-                            &denial,
-                            refusal.cause.catalog_code().cause(),
-                        ))
+                        Some(caller_budget_refusal(&denial))
                     })
                     .unwrap_or_else(|| fault("model-reconsistent-normalize")),
             })?;
@@ -2568,18 +2565,12 @@ fn normalize_view(
     match normalize(package, limits, bounds, storage) {
         NormalizeOutcome::Completed(view) => Ok(view),
         NormalizeOutcome::Stopped(stop) => Err(AdmissionFailure::Stopped(stop)),
-        NormalizeOutcome::Incomplete(incomplete) => Err(caller_budget_refusal(
-            &incomplete.denial(),
-            INSUFFICIENT_NEXT_CHARGE,
-        )),
+        NormalizeOutcome::Incomplete(incomplete) => Err(caller_budget_refusal(&incomplete.denial())),
         NormalizeOutcome::Refused(refusals) => Err(refusals
             .iter()
             .find_map(|refusal| {
                 let denial = refusal.cause.denial()?;
-                Some(caller_budget_refusal(
-                    &denial,
-                    refusal.cause.catalog_code().cause(),
-                ))
+                Some(caller_budget_refusal(&denial))
             })
             .unwrap_or_else(|| fault("model-reconsistent-normalize"))),
     }
@@ -2735,17 +2726,15 @@ fn input_bytes_record(bound: u64, actual: u128) -> AdmissionRecord {
     ))
 }
 
-/// A reached ceiling of a caller's budget (`ModelNormalizationLimitsV1` or
-/// `PopulationAdmissionLimitsV1`, ADR-014 B-2) as an admission refusal: the compile path's
-/// `resource_exhausted` with its `cause`, carrying FR-255 Behavior 1's
+/// A reached caller limit as an admission refusal, carrying its named bound
 /// record from [`BudgetDenial::catalog_fields`].
-fn caller_budget_refusal(denial: &BudgetDenial, cause: &'static str) -> AdmissionFailure {
-    refuse(caller_budget_record(denial, cause))
+fn caller_budget_refusal(denial: &BudgetDenial) -> AdmissionFailure {
+    refuse(caller_budget_record(denial))
 }
 
 /// [`caller_budget_refusal`]'s record.
-fn caller_budget_record(denial: &BudgetDenial, cause: &'static str) -> AdmissionRecord {
-    let mut record = admission_record(Code::ResourceExhausted, cause);
+fn caller_budget_record(denial: &BudgetDenial) -> AdmissionRecord {
+    let mut record = admission_record(denial.code(), denial.catalog_code().cause());
     record.fields.extend(denial.catalog_fields());
     record
 }
@@ -2753,9 +2742,9 @@ fn caller_budget_record(denial: &BudgetDenial, cause: &'static str) -> Admission
 /// Project the normalization owner's original denial into the shared
 /// admission record without assigning an argument or another budget.
 pub fn normalization_limit_record(
-    incomplete: &super::accounting::NormalizationIncomplete,
+    incomplete: &super::accounting::NormalizationStepLimit,
 ) -> AdmissionRecord {
-    caller_budget_record(&incomplete.denial(), INSUFFICIENT_NEXT_CHARGE)
+    caller_budget_record(&incomplete.denial())
 }
 
 /// `limit` as an admission refusal: `stage_limit_exceeded` with the limit's
@@ -2776,13 +2765,13 @@ fn limit_record(limit: &LimitExceeded) -> AdmissionRecord {
 /// FR-261 Behavior 4: the object and value counts of one document, charged
 /// as the reader's tree is walked. `values` counts every value form of the
 /// document, nested ones included.
-struct ReadMeter {
+struct ReadSteps {
     limits: ObservationLimits,
     objects: u64,
     values: u64,
 }
 
-impl ReadMeter {
+impl ReadSteps {
     fn new(limits: ObservationLimits) -> Self {
         Self {
             limits,
@@ -2791,7 +2780,7 @@ impl ReadMeter {
         }
     }
 
-    /// Charge one object: `observation.objects`.
+    /// StepVisit one object: `observation.objects`.
     fn object(&mut self) -> Result<(), AdmissionFailure> {
         self.objects = self.objects.saturating_add(1);
         if self.objects > self.limits.objects_per_document {
@@ -2804,7 +2793,7 @@ impl ReadMeter {
         Ok(())
     }
 
-    /// Charge one value form: `observation.values`.
+    /// StepVisit one value form: `observation.values`.
     fn value(&mut self) -> Result<(), AdmissionFailure> {
         self.values = self.values.saturating_add(1);
         if self.values > self.limits.values_per_document {
@@ -2817,9 +2806,6 @@ impl ReadMeter {
         Ok(())
     }
 }
-
-/// The catalog cause of a denied accounting charge.
-const INSUFFICIENT_NEXT_CHARGE: &str = "insufficient-next-charge";
 
 /// FR-259 B6: reading or encoding the document could not reserve
 /// `requested` bytes of memory.
@@ -5210,9 +5196,7 @@ pub enum FrameVerdict {
     /// The frame cannot be evaluated over the invocation: check 11's step 4
     /// found a declared delta that disagrees
     /// (`population_delta_mismatch`/`delta-disagreement`), the
-    /// conformance walk reached its ceiling, or a `frame.write` or
-    /// `frame.redefines-link` charge was denied (`resource_exhausted`/
-    /// `insufficient-next-charge`).
+    /// conformance walk or frame traversal reached its named limit.
     Refused(AdmissionRecord),
 }
 

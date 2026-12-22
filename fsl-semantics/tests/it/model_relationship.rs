@@ -7,7 +7,7 @@
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use fsl_foundation::diagnostic::Code;
-use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
+use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationSteps};
 use fsl_semantics::model::admitted::{AdmittedModelPackage, DeclarationKind};
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, Multiplicity, ObjectTypeRecord, RelationshipDirection,
@@ -144,7 +144,7 @@ fn a_resolved_end_retains_its_declared_role_and_multiplicity() {
             object_type("ix://test/orders/Order"),
             places("ix://test/orders/Customer", "ix://test/orders/Order"),
         ]),
-        &mut NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED),
+        &mut NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED),
     )
     .expect("a fully resolved relationship admits");
     let declaration = admitted
@@ -183,7 +183,7 @@ fn a_relationship_between_object_types_carries_no_systems_kind() {
             object_type("ix://test/orders/Order"),
             places("ix://test/orders/Customer", "ix://test/orders/Order"),
         ]),
-        &mut NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED),
+        &mut NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED),
     )
     .expect("a fully resolved relationship admits");
     let declaration = admitted

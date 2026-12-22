@@ -164,7 +164,7 @@ impl Transfer<'_> {
                     .premises
                     .as_ref()
                     .map(|premises| &premises.claims),
-                self.member.limits.max_work,
+                self.member.limits.max_steps,
                 &self.limits,
                 self.settle.engines,
                 CertificationPolicy::for_profile_selected(

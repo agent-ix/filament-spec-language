@@ -100,7 +100,7 @@ impl<B: CheckedTraversalBudget + ?Sized> KeyProvision for Native<'_, B> {
         self.poll()
     }
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
-    fn work_units(&mut self, _units: u128) -> Result<(), Self::Error> {
+    fn steps(&mut self, _units: u128) -> Result<(), Self::Error> {
         self.poll()
     }
     #[implements("FR-940-AC-67", "FR-940-AC-76")]

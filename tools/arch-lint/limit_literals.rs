@@ -511,7 +511,7 @@ const CEILING: u64 = u64::MAX;
 fn production(read: Option<u64>) {
     let limits = ExpansionLimits { max_candidates: u64::MAX };
     let reader = Reader::new(u64::MAX);
-    let meter = Meter::new(ScalarLimits::UNLIMITED);
+    let meter = StepCounter::new(ScalarLimits::UNLIMITED);
     let all = AnalyzeLimits::unbounded();
     let count = read.unwrap_or(u64::MAX).min(u64::MAX);
 }

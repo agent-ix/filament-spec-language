@@ -520,7 +520,7 @@ struct NodeIdMaps<'a> {
 ///
 /// Charging encodes a section a second time, which costs about 3 percent of an
 /// emission.
-struct OutputMeter {
+struct OutputSteps {
     bound: u64,
     charged: u64,
 }
@@ -538,7 +538,7 @@ impl Section<'_> {
     }
 }
 
-impl OutputMeter {
+impl OutputSteps {
     fn new(limits: EmitLimits) -> Self {
         Self {
             bound: fsl_package_base::internal::emit_limit_values(&limits).0,
@@ -4638,7 +4638,7 @@ fn checked_term_data(
     timed_substitutions: &[(NodeKey, NodeKey)],
     omitted_use_keys: &[&NodeKey],
     regions: &impl Fn(&Location) -> Option<SourceRegion>,
-    meter: &mut OutputMeter,
+    meter: &mut OutputSteps,
     use_budget: &mut impl use_locations::UseProducerBudget,
     bounds: &Bounds,
     storage: &StorageBudget,
@@ -5703,7 +5703,7 @@ fn emit_checked_protocol_results_impl<'a>(
                 .first()
                 .ok_or(fsl_package_base::EmitRefusal::ProtocolResultInvariant)?;
             if let fsl_semantics::check::CheckCause::ResourceExhausted(limit) = &*refusal.cause {
-                if limit.kind == fsl_semantics::check::CheckingLimitKind::WorkBudget {
+                if limit.kind == fsl_semantics::check::CheckingLimitKind::StepBudget {
                     first_incomplete.get_or_insert_with(|| (**limit).clone());
                     results.push(ProtocolEmissionResult::Incomplete {
                         declaration: declaration.clone(),
@@ -8953,7 +8953,7 @@ fn emit_package_nodes_with(
         &mut source_map,
     )?;
     // The meter charges the canonical rows that are written below.
-    let mut meter = OutputMeter::new(limits);
+    let mut meter = OutputSteps::new(limits);
     let correspondence_nodes = model_correspondence::append(
         ids,
         graph,
@@ -13210,8 +13210,8 @@ pub(crate) fn document_nodes(
             for id in reachable_ids(node) {
                 #[cfg(feature = "test-support")]
                 {
-                    diagnostics.linear_work_units = diagnostics
-                        .linear_work_units
+                    diagnostics.linear_steps = diagnostics
+                        .linear_steps
                         .saturating_add(1 + id.path.len());
                 }
                 let old = id.clone();
@@ -13221,8 +13221,8 @@ pub(crate) fn document_nodes(
                         {
                             diagnostics.operand_row_lookups =
                                 diagnostics.operand_row_lookups.saturating_add(1);
-                            diagnostics.linear_work_units =
-                                diagnostics.linear_work_units.saturating_add(1);
+                            diagnostics.linear_steps =
+                                diagnostics.linear_steps.saturating_add(1);
                         }
                         let entry = usize::try_from(*slot)
                             .ok()
@@ -13258,11 +13258,11 @@ pub(crate) fn document_nodes(
                 diagnostics.one_pass_id_slots =
                     diagnostics.one_pass_id_slots.saturating_add(node_id_slots);
                 let one_pass_slot_work = node_id_slots.saturating_add(node_path_units);
-                diagnostics.linear_work_units = diagnostics
-                    .linear_work_units
+                diagnostics.linear_steps = diagnostics
+                    .linear_steps
                     .saturating_add(one_pass_slot_work);
-                diagnostics.repeated_scan_work_units = diagnostics
-                    .repeated_scan_work_units
+                diagnostics.repeated_scan_steps = diagnostics
+                    .repeated_scan_steps
                     .saturating_add(one_pass_slot_work.saturating_mul(change_count));
                 diagnostics.changed_ids = diagnostics.changed_ids.saturating_add(change_count);
             }
@@ -13276,8 +13276,8 @@ pub(crate) fn document_nodes(
                 #[cfg(feature = "test-support")]
                 {
                     node_id_slots = node_id_slots.saturating_add(1);
-                    diagnostics.linear_work_units = diagnostics
-                        .linear_work_units
+                    diagnostics.linear_steps = diagnostics
+                        .linear_steps
                         .saturating_add(1 + id.path.len());
                 }
                 let mut replacement = id.clone();
@@ -13287,8 +13287,8 @@ pub(crate) fn document_nodes(
                         {
                             diagnostics.operand_row_lookups =
                                 diagnostics.operand_row_lookups.saturating_add(1);
-                            diagnostics.linear_work_units =
-                                diagnostics.linear_work_units.saturating_add(1);
+                            diagnostics.linear_steps =
+                                diagnostics.linear_steps.saturating_add(1);
                         }
                         let Some(entry) =
                             usize::try_from(*slot).ok().and_then(|slot| row.get(slot))
@@ -14082,8 +14082,8 @@ fn write_index_segments(
                 for id in reachable_ids(node) {
                     #[cfg(feature = "test-support")]
                     {
-                        diagnostics.linear_work_units = diagnostics
-                            .linear_work_units
+                        diagnostics.linear_steps = diagnostics
+                            .linear_steps
                             .saturating_add(1 + id.path.len());
                     }
                     if is_preindexed_foreign(id, &holder) {
@@ -14098,8 +14098,8 @@ fn write_index_segments(
                         }) {
                             diagnostics.structural_key_lookups =
                                 diagnostics.structural_key_lookups.saturating_add(2);
-                            diagnostics.linear_work_units = diagnostics
-                                .linear_work_units
+                            diagnostics.linear_steps = diagnostics
+                                .linear_steps
                                 .saturating_add(2 + 2 * operand.path.len());
                         }
                         let new = wire_of(
@@ -14132,11 +14132,11 @@ fn write_index_segments(
                     diagnostics.one_pass_id_slots =
                         diagnostics.one_pass_id_slots.saturating_add(node_id_slots);
                     let one_pass_slot_work = node_id_slots.saturating_add(node_path_units);
-                    diagnostics.linear_work_units = diagnostics
-                        .linear_work_units
+                    diagnostics.linear_steps = diagnostics
+                        .linear_steps
                         .saturating_add(one_pass_slot_work);
-                    diagnostics.repeated_scan_work_units = diagnostics
-                        .repeated_scan_work_units
+                    diagnostics.repeated_scan_steps = diagnostics
+                        .repeated_scan_steps
                         .saturating_add(one_pass_slot_work.saturating_mul(changes.len()));
                     diagnostics.changed_ids = diagnostics.changed_ids.saturating_add(changes.len());
                 }
@@ -14151,8 +14151,8 @@ fn write_index_segments(
                 #[cfg(feature = "test-support")]
                 {
                     node_id_slots = node_id_slots.saturating_add(1);
-                    diagnostics.linear_work_units = diagnostics
-                        .linear_work_units
+                    diagnostics.linear_steps = diagnostics
+                        .linear_steps
                         .saturating_add(1 + id.path.len());
                 }
                 if is_preindexed_foreign(id, &holder) {
@@ -14178,8 +14178,8 @@ fn write_index_segments(
                 }) {
                     diagnostics.structural_key_lookups =
                         diagnostics.structural_key_lookups.saturating_add(2);
-                    diagnostics.linear_work_units = diagnostics
-                        .linear_work_units
+                    diagnostics.linear_steps = diagnostics
+                        .linear_steps
                         .saturating_add(2 + 2 * operand.path.len());
                 }
                 match wire_of(
@@ -14218,8 +14218,8 @@ fn write_index_segments(
         let mut sidecar = |id: &mut CheckedNodeId| -> Result<(), EmitRefusal> {
             #[cfg(feature = "test-support")]
             {
-                diagnostics.linear_work_units = diagnostics
-                    .linear_work_units
+                diagnostics.linear_steps = diagnostics
+                    .linear_steps
                     .saturating_add(1 + id.path.len());
             }
             if holds_segment(id, is_operand) {
@@ -14227,8 +14227,8 @@ fn write_index_segments(
                 {
                     diagnostics.structural_key_lookups =
                         diagnostics.structural_key_lookups.saturating_add(2);
-                    diagnostics.linear_work_units = diagnostics
-                        .linear_work_units
+                    diagnostics.linear_steps = diagnostics
+                        .linear_steps
                         .saturating_add(2 + 2 * id.path.len());
                 }
                 let key = keys.key(id, bounds, storage).map_err(invariant)?;

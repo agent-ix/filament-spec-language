@@ -31,7 +31,7 @@ use filament_exact::{
 use filament_semantic_value::declaration::CheckedEquality;
 use filament_semantic_value::declaration::EqualityOperand;
 use filament_semantic_value::location::ExpressionLocation;
-use fsl_eval::execution::{PrepareFailure, PrepareMeter};
+use fsl_eval::execution::{PrepareFailure, PrepareSteps};
 use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
@@ -489,7 +489,7 @@ pub(crate) struct Compiler<'a, 'g, 'm> {
     graph: &'g SourceCheckedGraph,
     coverage: &'a fsl_eval::execution::BackendCoverage,
     ops: &'a mut Vec<Op<'g>>,
-    meter: &'a mut PrepareMeter<'m>,
+    meter: &'a mut PrepareSteps<'m>,
     state: HashMap<usize, State>,
     recursive_group: HashMap<usize, usize>,
     analyzed_functions: HashSet<usize>,
@@ -519,7 +519,7 @@ struct Emitter<'a, 'b, 'g, 'm> {
     /// Direct child values supplied by a suspended parent continuation.
     resume_values: Vec<(filament_checked::node::NodeId, Clif, Ty, bool)>,
     last_emitted: Option<(filament_checked::node::NodeId, bool)>,
-    meter: &'a mut PrepareMeter<'m>,
+    meter: &'a mut PrepareSteps<'m>,
     terminated: bool,
     /// A backend invariant a code-generation step could not uphold.
     refused: Option<&'static str>,
@@ -532,7 +532,7 @@ impl<'a, 'g, 'm> Compiler<'a, 'g, 'm> {
         graph: &'g SourceCheckedGraph,
         coverage: &'a fsl_eval::execution::BackendCoverage,
         ops: &'a mut Vec<Op<'g>>,
-        meter: &'a mut PrepareMeter<'m>,
+        meter: &'a mut PrepareSteps<'m>,
     ) -> Self {
         Self {
             module,
@@ -846,7 +846,7 @@ impl<'a, 'g, 'm> Compiler<'a, 'g, 'm> {
             'calls: for &(target, site) in &sites.peers {
                 pending.push(target);
                 while let Some(index) = pending.pop() {
-                    self.meter.charge_node()?;
+                    self.meter.visit_node()?;
                     if !visited.insert(index) {
                         continue;
                     }
@@ -889,7 +889,7 @@ impl<'a, 'g, 'm> Compiler<'a, 'g, 'm> {
             let mut calls = Vec::new();
             let mut body_pending = vec![function.body()];
             while let Some(node) = body_pending.pop() {
-                self.meter.charge_node()?;
+                self.meter.visit_node()?;
                 if let NodeKind::Call {
                     function: callee, ..
                 } = node.kind()
@@ -1263,7 +1263,7 @@ impl<'a, 'g, 'm> Compiler<'a, 'g, 'm> {
             None => return Err(fault("jit-code-missing").into()),
         };
         module.clear_context(&mut context);
-        self.meter.charge_block(code_bytes)?;
+        self.meter.visit_block(code_bytes)?;
         Ok(ty)
     }
 }
@@ -1517,9 +1517,9 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
         steps: Vec<ArithmeticContinuationStep<'g>>,
         depth: usize,
     ) -> Result<(Clif, Ty), Failure> {
-        self.meter.charge_node()?;
+        self.meter.visit_node()?;
         for _ in steps.iter().take(steps.len().saturating_sub(1)) {
-            self.meter.charge_node()?;
+            self.meter.visit_node()?;
         }
         let NodeKind::Call {
             function,
@@ -1822,7 +1822,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             .map(|code| code.code_buffer().len())
             .ok_or_else(|| fault("jit-code-missing"))?;
         self.meter
-            .charge_block(u64::try_from(code_bytes).map_err(|_| fault("jit-code-size"))?)?;
+            .visit_block(u64::try_from(code_bytes).map_err(|_| fault("jit-code-size"))?)?;
         module.clear_context(&mut context);
         Ok(id)
     }
@@ -1944,7 +1944,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             .map(|code| code.code_buffer().len())
             .ok_or_else(|| fault("jit-code-missing"))?;
         self.meter
-            .charge_block(u64::try_from(code_bytes).map_err(|_| fault("jit-code-size"))?)?;
+            .visit_block(u64::try_from(code_bytes).map_err(|_| fault("jit-code-size"))?)?;
         module.clear_context(&mut context);
         Ok(id)
     }
@@ -2097,7 +2097,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             .map(|code| code.code_buffer().len())
             .ok_or_else(|| fault("jit-code-missing"))?;
         self.meter
-            .charge_block(u64::try_from(code_bytes).map_err(|_| fault("jit-code-size"))?)?;
+            .visit_block(u64::try_from(code_bytes).map_err(|_| fault("jit-code-size"))?)?;
         module.clear_context(&mut context);
         Ok(id)
     }
@@ -2326,7 +2326,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             .map(|code| code.code_buffer().len())
             .ok_or_else(|| fault("jit-code-missing"))?;
         self.meter
-            .charge_block(u64::try_from(code_bytes).map_err(|_| fault("jit-code-size"))?)?;
+            .visit_block(u64::try_from(code_bytes).map_err(|_| fault("jit-code-size"))?)?;
         module.clear_context(&mut context);
         Ok(id)
     }
@@ -2755,8 +2755,8 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
         right_call: CheckedNode<'g>,
         depth: usize,
     ) -> Result<(Clif, Ty), Failure> {
-        self.meter.charge_node()?;
-        self.meter.charge_node()?;
+        self.meter.visit_node()?;
+        self.meter.visit_node()?;
         let NodeKind::Call {
             function: left_function,
             arguments: left_arguments,
@@ -3107,7 +3107,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             .map(|code| code.code_buffer().len())
             .ok_or_else(|| fault("jit-code-missing"))?;
         self.meter
-            .charge_block(u64::try_from(code_bytes).map_err(|_| fault("jit-code-size"))?)?;
+            .visit_block(u64::try_from(code_bytes).map_err(|_| fault("jit-code-size"))?)?;
         module.clear_context(&mut context);
         let _ = right_result_ty;
         Ok(id)
@@ -3257,7 +3257,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             .map(|code| code.code_buffer().len())
             .ok_or_else(|| fault("jit-code-missing"))?;
         self.meter
-            .charge_block(u64::try_from(code_bytes).map_err(|_| fault("jit-code-size"))?)?;
+            .visit_block(u64::try_from(code_bytes).map_err(|_| fault("jit-code-size"))?)?;
         module.clear_context(&mut context);
         Ok(id)
     }
@@ -3272,7 +3272,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
         call_is_right: bool,
         depth: usize,
     ) -> Result<(Clif, Ty), Failure> {
-        self.meter.charge_node()?;
+        self.meter.visit_node()?;
         let NodeKind::Call {
             function,
             arguments,
@@ -3545,7 +3545,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             .map(|code| code.code_buffer().len())
             .ok_or_else(|| fault("jit-code-missing"))?;
         self.meter
-            .charge_block(u64::try_from(code_bytes).map_err(|_| fault("jit-code-size"))?)?;
+            .visit_block(u64::try_from(code_bytes).map_err(|_| fault("jit-code-size"))?)?;
         module.clear_context(&mut context);
         Ok(id)
     }
@@ -3614,7 +3614,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
         if depth > MAX_DEPTH {
             return Err(self.unsupported(node));
         }
-        self.meter.charge_node()?;
+        self.meter.visit_node()?;
         match node.kind() {
             NodeKind::Literal(literal) => match &literal.0 {
                 Value::Boolean(value) => {

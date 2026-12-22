@@ -99,7 +99,7 @@ pub enum LimitKind {
     /// Diagnostic count: the I2 reader's diagnostic entries.
     DiagnosticCount,
     /// Work budget: a stage's cumulative work units.
-    WorkBudget,
+    StepBudget,
     /// Logical storage units owned during native identity joins.
     LogicalStorage,
     /// Rational bits: the bit length of an exact rational's numerator or
@@ -130,7 +130,7 @@ impl LimitKind {
         Self::EdgeCount,
         Self::OccurrenceCount,
         Self::DiagnosticCount,
-        Self::WorkBudget,
+        Self::StepBudget,
         Self::LogicalStorage,
         Self::RationalBits,
     ];
@@ -147,7 +147,7 @@ impl LimitKind {
             Self::EdgeCount => "edge-count-exceeded",
             Self::OccurrenceCount => "occurrence-count-exceeded",
             Self::DiagnosticCount => "diagnostic-count-exceeded",
-            Self::WorkBudget => "work-budget-exceeded",
+            Self::StepBudget => "work-budget-exceeded",
             Self::LogicalStorage => "logical-storage-exceeded",
             Self::RationalBits => "rational-bits-exceeded",
             Self::LineCount => "line-count-exceeded",
@@ -166,7 +166,7 @@ impl LimitKind {
             Self::EdgeCount => "edge",
             Self::OccurrenceCount => "occurrence",
             Self::DiagnosticCount => "diagnostic",
-            Self::WorkBudget => "work",
+            Self::StepBudget => "work",
             Self::LogicalStorage => "logical storage",
             Self::RationalBits => "rational bit",
             Self::LineCount => "line",
@@ -438,7 +438,7 @@ mod tests {
         );
         assert_eq!(with_payload.payload(), Some(&vec!["emitted", "refused"]));
 
-        let limit = LimitExceeded::new(Setting::S3WorkUnits, 10, 11);
+        let limit = LimitExceeded::new(Setting::S3Steps, 10, 11);
         let plain: StageFailure<Cause> = StageFailure::Limit(limit.clone());
         let with_payload: StageFailure<Cause, Vec<&str>> =
             StageFailure::LimitWithPayload(limit, vec!["emitted", "incomplete"]);
@@ -557,30 +557,6 @@ mod tests {
     }
 }
 
-/// The work each stage did for one operation, as the number of meter
-/// charges it made (FR-275-AC-5). S2 and S4 charge no meter, so their
-/// counters stay zero.
-///
-/// The counts are exact only when one operation counts at a time on a
-/// `Cancel` handle. Operations that run at once on a shared handle get an
-/// unspecified split of the shared count; use one handle per concurrent
-/// operation for exact counts.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct StageWork {
-    /// S1, reading source bytes into syntax.
-    pub s1: u64,
-    /// S2, building forms.
-    pub s2: u64,
-    /// I1, admitting domain packages.
-    pub i1: u64,
-    /// S3, assembling and checking.
-    pub s3: u64,
-    /// S4, linking.
-    pub s4: u64,
-    /// E4, emitting the package.
-    pub e4: u64,
-}
-
 /// ADR-013 T-4: a stage's successful output.
 ///
 /// T-4 also gives `Staged<T>` the warnings the stage raised. No stage
@@ -588,35 +564,12 @@ pub struct StageWork {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Staged<T> {
     value: T,
-    work: StageWork,
 }
 
 impl<T> Staged<T> {
-    /// A stage's output, with no work counted.
+    /// A stage's output.
     pub const fn new(value: T) -> Self {
-        Self {
-            value,
-            work: StageWork {
-                s1: 0,
-                s2: 0,
-                i1: 0,
-                s3: 0,
-                s4: 0,
-                e4: 0,
-            },
-        }
-    }
-
-    /// This output, with the work the operation did (FR-275-AC-5).
-    #[must_use]
-    pub fn with_work(mut self, work: StageWork) -> Self {
-        self.work = work;
-        self
-    }
-
-    /// The work the operation did, by stage.
-    pub const fn work(&self) -> StageWork {
-        self.work
+        Self { value }
     }
 
     /// The stage's output, borrowed.
@@ -650,7 +603,7 @@ pub enum StageFailure<C, P = ()> {
     /// layout niche, which would grow every `StageFailure<C>`.
     RefusedWithPayload(Box<C>, P),
     /// The caller's [`filament_exact::Cancel`] handle was cancelled, and the
-    /// stage stopped at its next charge (ADR-029 LC-3, FR-276).
+    /// stage observed cancellation (ADR-029 LC-3, FR-276).
     Cancelled(CancelCause),
     /// A bounded kernel operation stopped. The kernel stop remains intact so
     /// callers can distinguish limits, cancellation, semantic stops and

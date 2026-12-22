@@ -52,8 +52,8 @@ pub fn serve_request(
     let expansion = simulation.limits.expansion;
     match check_statistical(request, ctx) {
         Ok(outcome) => {
-            let meter = ctx.bounds().limits();
-            settle_statistical(outcome, SubjectLimits { expansion, meter }, ctx.route())
+            let value_limits = ctx.bounds().limits();
+            settle_statistical(outcome, SubjectLimits { expansion, meter: value_limits }, ctx.route())
         }
         Err(refusal) => settle_statistical_refusal(refusal, ctx.route()),
     }

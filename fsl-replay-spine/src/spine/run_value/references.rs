@@ -1,31 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Canonical conversion borrows the invocation's actual route resources.
 
-use crate::reference_budget::{NormalizationReferenceBudget, ReferenceResources};
+use crate::reference_budget::ReferenceResources;
 use crate::reference_codec::ReferenceCodecError;
 
 pub(crate) fn catalog_refusal(
     cause: fsl_package_read::reference_catalog::ReferenceCatalogError,
 ) -> Box<super::super::RunRefusal> {
-    Box::new(match cause {
-        fsl_package_read::reference_catalog::ReferenceCatalogError::Normalization(cause) => {
-            super::super::RunRefusal::ObjectEnvironment(Box::new(
-                fsl_semantics::model::observation::normalization_limit_record(&cause),
-            ))
-        }
-        cause => super::super::RunRefusal::ReferenceCatalog(Box::new(cause)),
-    })
+    Box::new(super::super::RunRefusal::ReferenceCatalog(Box::new(cause)))
 }
 
 pub(crate) fn reference_refusal(cause: ReferenceCodecError) -> Box<super::super::RunRefusal> {
-    Box::new(match cause {
-        ReferenceCodecError::Normalization { cause, .. } => {
-            super::super::RunRefusal::ObjectEnvironment(Box::new(
-                fsl_semantics::model::observation::normalization_limit_record(&cause),
-            ))
-        }
-        cause => super::super::RunRefusal::Reference(Box::new(cause)),
-    })
+    Box::new(super::super::RunRefusal::Reference(Box::new(cause)))
 }
 
 type RunValueDeclarations<'a> = (
@@ -41,7 +27,6 @@ pub(crate) fn write_run_value(
     value: &filament_exact::Value,
     declarations: RunValueDeclarations<'_>,
     codec: Option<&crate::reference_codec::ReferenceCodec<'_, '_, '_>>,
-    admission: Option<NormalizationReferenceBudget<'_>>,
     ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<serde_json::Value, super::WriteStop> {
     let (types, enums, variants, enum_members) = declarations;
@@ -66,10 +51,7 @@ pub(crate) fn write_run_value(
             },
         ))))
     })?;
-    let mut resources = ReferenceResources::new(ctx.bounds(), ctx.builder());
-    if let Some(owner) = admission {
-        resources = resources.charging(owner);
-    }
+    let resources = ReferenceResources::new(ctx.bounds(), ctx.builder());
     match codec {
         Some(codec) => codec.encode_value_bytes(&written, resources, usize::MAX),
         None => crate::reference_codec::admit_native_value_bytes(&written, resources, usize::MAX),
