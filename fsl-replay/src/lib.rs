@@ -633,7 +633,6 @@ mod refinement_cas;
 use fsl_replay_base::reference_budget;
 use fsl_replay_base::reference_codec;
 use fsl_replay_spine::admitted;
-pub use reference_budget::NormalizationReferenceBudget;
 #[cfg(test)]
 #[path = "../../examples/config-version/spine_unit_data.rs"]
 mod reference_fixture;

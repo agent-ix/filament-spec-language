@@ -32,7 +32,7 @@ pub use coverage::{overlapping_population_candidates, population_candidates, pop
 pub use mutation::StateMutationAdmission;
 pub use storage::{visit_state_objects_storage, StateStorageSink};
 
-use crate::model::accounting::{ModelNormalizationLimits, NormalizationVisitFailure};
+use crate::model::accounting::ModelNormalizationLimits;
 use crate::model::domain_package::{
     DomainPackageRecord, FieldMemberRecord, PopulationRecord, ValueTypeRef,
 };
@@ -1190,25 +1190,6 @@ pub enum RetainedModelFailure {
     Allocation,
 }
 
-fn retained_visit_failure(owner: usize, failure: NormalizationVisitFailure) -> RetainedModelFailure {
-    match failure {
-        NormalizationVisitFailure::Limit(incomplete) => RetainedModelFailure::Normalization {
-            owner,
-            incomplete,
-        },
-        NormalizationVisitFailure::Stopped(stop) => RetainedModelFailure::Stopped(stop),
-    }
-}
-
-fn admission_visit_failure(failure: NormalizationVisitFailure) -> AdmissionFailure {
-    match failure {
-        NormalizationVisitFailure::Limit(incomplete) => AdmissionFailure::Refused(Box::new(
-            crate::model::observation::normalization_limit_record(&incomplete),
-        )),
-        NormalizationVisitFailure::Stopped(stop) => AdmissionFailure::Stopped(stop),
-    }
-}
-
 impl StateModel {
     /// The type environment admitted with this model and its selected packages.
     pub fn type_environment(&self) -> &TypeEnvironment {
@@ -1460,27 +1441,10 @@ impl StateModel {
         for (selection, requested) in selections.iter().enumerate() {
             poll()?;
             let mut selected = None;
-            for (index, owner) in owners.iter().enumerate() {
+            for owner in owners.iter() {
                 poll()?;
                 let actual = owner.view().model_selection();
-                let mut work = |units| {
-                    owner.charge_reference_work(
-                        crate::model::accounting::NormalizationStage::ReferenceCatalog,
-                        units,
-                    )
-                };
-                owner
-                    .charge_reference_work(
-                        crate::model::accounting::NormalizationStage::ReferenceCatalog,
-                        1,
-                    )
-                    .map_err(|failure| retained_visit_failure(index, failure))?;
-                if crate::model::key::text_equal_with_work(
-                    &actual.identity,
-                    &requested.identity,
-                    &mut work,
-                )
-                .map_err(|failure| retained_visit_failure(index, failure))? {
+                if actual.identity == requested.identity {
                     if selected.is_some() {
                         return Err(RetainedModelFailure::Selection { selection });
                     }
@@ -1540,14 +1504,6 @@ impl StateModel {
         let models = crate::model::observation::normalized_model_owners(
             selections, packages, limits, bounds, storage,
         )?;
-        for owner in &models {
-            owner
-                .charge_reference_work(
-                    crate::model::accounting::NormalizationStage::ReferenceCatalog,
-                    1,
-                )
-                .map_err(admission_visit_failure)?;
-        }
         Ok(Arc::new(models))
     }
 
@@ -1612,17 +1568,7 @@ impl StateModel {
             let actual = owner.view().model_selection();
             let mut included = false;
             for selection in &selected {
-                if crate::model::key::text_equal_with_work(
-                    &selection.identity,
-                    &actual.identity,
-                    &mut |units| {
-                        owner.charge_reference_work(
-                            crate::model::accounting::NormalizationStage::ReferenceCatalog,
-                            units,
-                        )
-                    },
-                )
-                .map_err(admission_visit_failure)? {
+                if selection.identity == actual.identity {
                     included = true;
                     break;
                 }

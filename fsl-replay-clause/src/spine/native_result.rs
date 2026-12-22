@@ -311,13 +311,6 @@ impl ClauseDispositionWire for Disposition {
                     }
                     RunRefusal::Reference(error) => {
                         let fields = match error.as_ref() {
-                            fsl_replay_base::reference_codec::ReferenceCodecError::Normalization {
-                                cause,
-                                ..
-                            } => {
-                                fsl_semantics::model::observation::normalization_limit_record(cause)
-                                    .fields
-                            }
                             fsl_replay_base::reference_codec::ReferenceCodecError::Native {
                                 cause, ..
                             } => match cause {

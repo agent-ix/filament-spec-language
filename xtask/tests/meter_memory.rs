@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Production accounting meters keep fixed-size state.
+//! Production bound counters keep fixed-size state.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -18,13 +18,13 @@ fn succeeded(output: &Output, operation: &str) {
 }
 
 /// Build only the production library's default feature closure. The outer
-/// xtask test links dev-dependencies that enable meter charge logs, so its
+/// xtask test links dev-dependencies that enable additional test support, so its
 /// own types cannot establish the production layout, even without xtask's
 /// `test-support` feature. Compile the assertions against Cargo's actual
 /// production artifact instead.
 #[test]
 #[trace("NFR-012-M-10")]
-fn production_accounting_meters_have_no_per_charge_heap_state() {
+fn production_bound_counters_have_no_per_visit_heap_state() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("workspace root");
@@ -110,8 +110,8 @@ fn production_accounting_meters_have_no_per_charge_heap_state() {
             })
         })
         .expect("production semantics rlib");
-    let directory = tempfile::tempdir().expect("meter assertion source");
-    let source = directory.path().join("meters.rs");
+    let directory = tempfile::tempdir().expect("counter assertion source");
+    let source = directory.path().join("counters.rs");
     std::fs::write(
         &source,
         r#"use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationSteps};
@@ -120,15 +120,13 @@ fn main() {
     assert!(!std::mem::needs_drop::<AdmissionSteps>());
     let normalization = NormalizationSteps::new(ModelNormalizationLimits::default());
     let admission = AdmissionSteps::new(PopulationAdmissionLimits::default());
-    assert_eq!(normalization.admission_count(), 0);
-    assert_eq!(admission.admission_count(), 0);
     assert!(std::mem::size_of_val(&normalization) < 256);
     assert!(std::mem::size_of_val(&admission) < 256);
 }
 "#,
     )
-    .expect("write production meter assertions");
-    let executable = directory.path().join("meters");
+    .expect("write production counter assertions");
+    let executable = directory.path().join("counters");
     let mut compiler = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()));
     compiler
         .arg(&source)
@@ -160,10 +158,10 @@ fn main() {
         .arg("-o")
         .arg(&executable)
         .output()
-        .expect("compile production meter assertions");
-    succeeded(&compile, "compile production meter assertions");
+        .expect("compile production counter assertions");
+    succeeded(&compile, "compile production counter assertions");
     let assertions = Command::new(executable)
         .output()
-        .expect("run production meter assertions");
-    succeeded(&assertions, "production meter assertions");
+        .expect("run production counter assertions");
+    succeeded(&assertions, "production counter assertions");
 }

@@ -632,37 +632,7 @@ fn operation_redefinition(
     // ([`ModelIndex::redefinition_reaches`]; FSL #171) -- not just one hop, since
     // model-complete.md:56/:64 make a multi-hop chain like `C.x -> B.x ->
     // A.x` legal with no direct `C.x -> A.x` record.
-    let mut effect_work = 0_u64;
-    for write in redefining
-        .effect
-        .modifies
-        .iter()
-        .chain(&redefining.effect.receiver_modifies)
-    {
-        let path = index.field_lineage(write);
-        let links = path.len().saturating_sub(1);
-        effect_work = effect_work.saturating_add(
-            filament_exact::length_amount(redefined.effect.modifies.len())
-                .saturating_mul(filament_exact::length_amount(links).saturating_add(1)),
-        );
-    }
-    for (entries, grants) in [
-        (&redefining.effect.creates, &redefined.effect.creates),
-        (&redefining.effect.deletes, &redefined.effect.deletes),
-    ] {
-        for entry in entries {
-            effect_work = effect_work.saturating_add(
-                index
-                    .type_fact_count(&crate::model::domain_package::ValueTypeRef::Package(
-                        entry.clone(),
-                    ))
-                    .saturating_mul(filament_exact::length_amount(grants.len())),
-            );
-        }
-    }
-    if let Err(incomplete) = meter
-        .visit(StepVisit::new(NormalizationStage::ConformanceAxis).steps(effect_work.max(1)))
-    {
+    if let Err(incomplete) = charge_axis(meter) {
         return Ok(incomplete.into());
     }
     // An every-object write must be granted to every object by the redefined
@@ -681,10 +651,26 @@ fn operation_redefinition(
                 .map(|write| (write, true)),
         );
     for (write, receiver_only) in writes {
-        let covered = index.redefinition_reaches(write, |candidate| {
-            redefined.effect.modifies.contains(candidate)
-                || (receiver_only && redefined.effect.receiver_modifies.contains(candidate))
-        });
+        if let Err(failure) = charge_axis(meter) {
+            return Ok(failure.into());
+        }
+        let covered = index.redefinition_walk(
+            write,
+            |candidate| {
+                redefined.effect.modifies.contains(candidate)
+                    || (receiver_only && redefined.effect.receiver_modifies.contains(candidate))
+            },
+            || meter.visit(StepVisit::new(NormalizationStage::ConformanceAxis)),
+        );
+        let covered = match covered {
+            Ok(covered) => covered,
+            Err(NormalizationVisitFailure::Limit(limit)) => {
+                return Ok(ConformanceCheckOutcome::Incomplete(limit))
+            }
+            Err(NormalizationVisitFailure::Stopped(stop)) => {
+                return Ok(ConformanceCheckOutcome::Stopped(stop))
+            }
+        };
         if !covered {
             failures.push(AxisFailure {
                 axis: "effect",
@@ -706,7 +692,25 @@ fn operation_redefinition(
         for entry in create {
             let mut covered = false;
             for grant in grants {
-                match index.conformance_walk(entry, grant, meter.limits().ancestor_steps) {
+                if let Err(failure) = charge_axis(meter) {
+                    return Ok(failure.into());
+                }
+                let result = index.conformance_walk_counted(
+                    entry,
+                    grant,
+                    meter.limits().ancestor_steps,
+                    || meter.visit(StepVisit::new(NormalizationStage::ConformanceAxis)),
+                );
+                let result = match result {
+                    Ok(result) => result,
+                    Err(NormalizationVisitFailure::Limit(limit)) => {
+                        return Ok(ConformanceCheckOutcome::Incomplete(limit))
+                    }
+                    Err(NormalizationVisitFailure::Stopped(stop)) => {
+                        return Ok(ConformanceCheckOutcome::Stopped(stop))
+                    }
+                };
+                match result {
                     Ok(true) => {
                         covered = true;
                     }

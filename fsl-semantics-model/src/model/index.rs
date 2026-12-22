@@ -447,11 +447,23 @@ impl ModelIndex {
         t: &DeclarationKey,
         limit: u64,
     ) -> Result<bool, crate::model::accounting::NormalizationStepLimit> {
+        self.conformance_walk_counted(s, t, limit, || Ok::<(), std::convert::Infallible>(()))
+            .unwrap_or_else(|never| match never {})
+    }
+
+    /// The same bounded walk, polling its caller before each actual edge.
+    pub(crate) fn conformance_walk_counted<E>(
+        &self,
+        s: &DeclarationKey,
+        t: &DeclarationKey,
+        limit: u64,
+        mut visit: impl FnMut() -> Result<(), E>,
+    ) -> Result<Result<bool, crate::model::accounting::NormalizationStepLimit>, E> {
         if s == t {
-            return Ok(true);
+            return Ok(Ok(true));
         }
         let Some(start) = self.records.position(s) else {
-            return Ok(false);
+            return Ok(Ok(false));
         };
         let mut stack = vec![start];
         let mut expanded = std::collections::HashSet::new();
@@ -462,20 +474,21 @@ impl ModelIndex {
             }
             for general in &self.records.generals[current.0] {
                 if consumed == limit {
-                    return Err(crate::model::accounting::NormalizationStepLimit {
+                    return Ok(Err(crate::model::accounting::NormalizationStepLimit {
                         limit_kind: crate::model::accounting::NormalizationLimitKind::AncestorSteps,
                         limit,
                         actual: u128::from(consumed) + 1,
-                    });
+                    }));
                 }
+                visit()?;
                 consumed += 1;
                 if self.records.key(*general) == t {
-                    return Ok(true);
+                    return Ok(Ok(true));
                 }
                 stack.push(*general);
             }
         }
-        Ok(false)
+        Ok(Ok(false))
     }
 
     /// `owner`'s direct supertypes, ascending by key: the first edge of every
@@ -1702,6 +1715,34 @@ mod tests {
                 })
                 .collect(),
         )
+    }
+
+    /// R8 (QSL-4936 §7): each actual ancestor edge checks cancellation.
+    #[trace("FSpec-FR-151-AC-4")]
+    #[test]
+    fn counted_conformance_walk_polls_at_each_actual_edge() {
+        use filament_exact::CancelCause;
+
+        let index = ModelIndex::build(package(&[("A", &["B"]), ("B", &["C"]), ("C", &[])]));
+        let mut visits = 0;
+        let result = index.conformance_walk_counted(&key("A"), &key("C"), 3, || {
+            visits += 1;
+            if visits == 2 {
+                Err(Stop::Cancelled {
+                    cause: CancelCause::Requested,
+                })
+            } else {
+                Ok(())
+            }
+        });
+
+        assert_eq!(
+            result,
+            Err(Stop::Cancelled {
+                cause: CancelCause::Requested,
+            })
+        );
+        assert_eq!(visits, 2);
     }
 
     /// The reference edge-charging walk of FR-082, the oracle

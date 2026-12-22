@@ -652,10 +652,8 @@ fn limits_with_family_steps(family_steps: u64) -> SpineLimits {
 
 /// FR-302-AC-5 (TC-795): a called family with `n = 3` `redefines` edges
 /// compiles at `family_steps = 3`, and at `family_steps = 2` refuses at S3
-/// with `resource_exhausted`/`insufficient-next-charge` and the retained
-/// charge, naming the setting that raises the limit and its value 2, with no
-/// checked package.
-#[trace("TC-795", "FR-302-AC-5")]
+/// with FR-255 AC-1/9's common named limit record, with no checked package.
+#[trace("TC-795", "FR-302-AC-5", "FR-255-AC-1", "FR-255-AC-9")]
 #[test]
 fn unit_compile_refuses_a_family_past_the_callers_family_steps() {
     let (document, declarations) = chain();
@@ -673,29 +671,21 @@ fn unit_compile_refuses_a_family_past_the_callers_family_steps() {
     let CheckCause::DispatchLink(cause) = &*failed.cause else {
         panic!("a dispatch link refusal, got {:?}", failed.cause);
     };
-    assert_eq!(cause.code, Code::ResourceExhausted);
-    assert_eq!(cause.catalog.code(), "resource_exhausted");
-    assert_eq!(cause.catalog.cause(), "insufficient-next-charge");
+    assert_eq!(cause.code, Code::StageLimitExceeded);
+    assert_eq!(cause.catalog.code(), "stage_limit_exceeded");
+    assert_eq!(cause.catalog.cause(), "node-count-exceeded");
     assert_eq!(
         cause.operation.node,
         operation_name("ConfigVersion", "size")
     );
-    // The charge record reaches the report through the refusal's fields.
+    // The common named limit reaches the report through the refusal's fields.
     assert_eq!(
-        refusal.fields().expect("the retained charge"),
+        refusal.fields().expect("the retained named limit"),
         BTreeMap::from([
             ("setting", "model.family_steps".to_owned()),
-            ("limit", "2".to_owned()),
+            ("bound", "2".to_owned()),
             ("actual", "3".to_owned()),
-            ("stage", "model-normalization".to_owned()),
-            (
-                "accounting_contract",
-                "ModelNormalizationLimitsV1".to_owned()
-            ),
-            ("limit_kind", "family_steps".to_owned()),
-            ("consumed", "2".to_owned()),
-            ("next_steps", "1".to_owned()),
-            ("step_stage", "model.family-edge".to_owned()),
+            ("kind", "node-count-exceeded".to_owned()),
         ])
     );
 }

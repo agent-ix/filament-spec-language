@@ -114,7 +114,6 @@ use fsl_replay_base::{
 use model_check::counterexample::{ClauseRunCounterexample, ModelClauseCounterexample, ModelStep};
 use outcome::label::undefined_reason;
 use proof_result::axes::{ActivationAxis, ExecutionAxis, OutcomeAxes, TruthAxis};
-use reference_budget::NormalizationReferenceBudget;
 use reference_codec::ReferenceHelper;
 use replay_model_input::PackageWindowEvaluation;
 use result::runtime_value_path_json;

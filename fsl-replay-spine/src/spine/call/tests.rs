@@ -1845,7 +1845,7 @@ fn convert_outcome_returns_typed_projection_exhaustion() {
 /// FR-100-AC-9 (TC-452 step 4): the outcome mapping converts every S6a
 /// outcome category the mapping table names, over the literal fixture unit
 /// `F`.
-#[trace("TC-452", "FR-100-AC-9")]
+#[trace("TC-452", "FR-100-AC-9", "FR-255-AC-1", "FR-255-AC-9")]
 #[test]
 fn tc_452_step_4_outcome_mapping_covers_every_category() {
     let compiled = compose(
@@ -2351,28 +2351,20 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
     )))
     .unwrap()
     {
-        // QSL-745 (b): a reached walk ceiling is a denied charge carrying the
-        // charge record of FR-255 Behavior 1, so it is a record.
+        // FR-255 AC-1/9: a reached named model limit uses the common
+        // BudgetDenial payload and catalog code.
         CallOutcome::Refused(CallRefusal::Record { code, fields, .. }) => {
             assert_eq!(
                 code,
-                CatalogCode::new("resource_exhausted", "insufficient-next-charge")
+                CatalogCode::new("stage_limit_exceeded", "node-count-exceeded")
             );
             assert_eq!(
                 fields,
                 BTreeMap::from([
                     ("setting", "model.ancestor_steps".to_owned()),
-                    ("limit", "5".to_owned()),
+                    ("bound", "5".to_owned()),
                     ("actual", "6".to_owned()),
-                    ("stage", "model-normalization".to_owned()),
-                    (
-                        "accounting_contract",
-                        "ModelNormalizationLimitsV1".to_owned()
-                    ),
-                    ("limit_kind", "ancestor_steps".to_owned()),
-                    ("consumed", "5".to_owned()),
-                    ("next_steps", "1".to_owned()),
-                    ("step_stage", "model.ancestor-edge".to_owned()),
+                    ("kind", "node-count-exceeded".to_owned()),
                 ])
             );
         }
@@ -2394,23 +2386,15 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
         CallOutcome::Refused(CallRefusal::Record { code, fields, .. }) => {
             assert_eq!(
                 code,
-                CatalogCode::new("resource_exhausted", "insufficient-next-charge")
+                CatalogCode::new("stage_limit_exceeded", "node-count-exceeded")
             );
             assert_eq!(
                 fields,
                 BTreeMap::from([
                     ("setting", "model.family_steps".to_owned()),
-                    ("limit", "3".to_owned()),
+                    ("bound", "3".to_owned()),
                     ("actual", "4".to_owned()),
-                    ("stage", "model-normalization".to_owned()),
-                    (
-                        "accounting_contract",
-                        "ModelNormalizationLimitsV1".to_owned()
-                    ),
-                    ("limit_kind", "family_steps".to_owned()),
-                    ("consumed", "3".to_owned()),
-                    ("next_steps", "1".to_owned()),
-                    ("step_stage", "model.family-edge".to_owned()),
+                    ("kind", "node-count-exceeded".to_owned()),
                 ])
             );
         }

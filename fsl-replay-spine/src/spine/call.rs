@@ -1604,12 +1604,6 @@ fn with_admitted_call<'b, T>(
     };
     let ctx: CallContext<'_, 'b> = std::cell::RefCell::new(ctx);
     let encode_value = |value: &Value| {
-        let admission = reference_catalog.as_ref().map(|_| {
-            super::run_value::NormalizationReferenceBudget::source(
-                models.selected_models(),
-                fsl_semantics::model::accounting::NormalizationStage::ReferenceResult,
-            )
-        });
         super::run_value::write_run_value(
             value,
             (
@@ -1619,7 +1613,6 @@ fn with_admitted_call<'b, T>(
                 None,
             ),
             references.as_ref(),
-            admission,
             &ctx.borrow(),
         )
     };

@@ -912,15 +912,13 @@ fn a_family_at_the_configured_bound_links_and_one_step_more_stops_incomplete() {
 }
 
 /// TC-196 C10, zero limit: on a nonempty family, `family_steps: 0` denies the
-/// first followed `redefines` edge. The record is exactly
-/// `incomplete(family_steps, 0, 0, 1, model.family-edge)` at stage
-/// `model-normalization`, with consumed 0 and no linked table or ambiguity
-/// result.
+/// first followed `redefines` edge. FR-255 AC-1/9 require the typed denial to
+/// name its setting, bound and needed count; charge counters are diagnostic.
 ///
 /// Mutation used (derived by reading, not executed): treating a zero limit as
 /// "unlimited", or admitting the first edge before comparing, links the
 /// family and fails the `Incomplete` match.
-#[trace("FSpec-TC-196", "FSpec-FR-150-AC-18")]
+#[trace("FSpec-TC-196", "FSpec-FR-150-AC-18", "FR-255-AC-1", "FR-255-AC-9")]
 #[test]
 fn c10_a_zero_family_steps_limit_denies_the_first_followed_edge() {
     let limits = ModelNormalizationLimits {
@@ -930,21 +928,13 @@ fn c10_a_zero_family_steps_limit_denies_the_first_followed_edge() {
     let LinkCheckOutcome::Incomplete(stop) = link_chain(&chain_package(3), limits) else {
         panic!("a nonempty family at family_steps 0 must be denied at its first edge");
     };
-    let fields = stop.denial().catalog_fields();
-    for (name, expected) in [
-        ("stage", "model-normalization"),
-        ("limit_kind", "family_steps"),
-        ("limit", "0"),
-        ("consumed", "0"),
-        ("next_steps", "1"),
-        ("step_stage", "model.family-edge"),
-    ] {
-        assert_eq!(
-            fields.get(name).map(String::as_str),
-            Some(expected),
-            "{name} in {fields:?}"
-        );
-    }
+    let denial = stop.denial();
+    let catalog = denial.catalog_code();
+    assert_eq!(catalog.code(), "stage_limit_exceeded");
+    assert_eq!(catalog.cause(), "node-count-exceeded");
+    assert_eq!(denial.setting(), fsl_foundation::Setting::ModelFamilySteps);
+    assert_eq!(denial.limit(), 0);
+    assert_eq!(denial.actual(), 1);
 }
 
 /// FR-083-AC-5: every published normalization default, the chain's own size.

@@ -205,19 +205,18 @@ impl NormalizedModel {
         self.provenance.meter.consumed(kind)
     }
 
-    /// StepVisit reference inspection before its work or storage against this
-    /// model's original ceiling, counter and cancellation handle.
-    pub fn charge_reference_work(
+    /// Record discrete visits performed by a later model-normalization pass.
+    pub fn visit_normalization(
         &self,
-        point: NormalizationStage,
-        units: u64,
+        stage: NormalizationStage,
+        visits: u64,
     ) -> Result<(), NormalizationVisitFailure> {
         self.provenance
             .meter
             .0
             .lock()
             .expect("normalization owner operations do not unwind")
-            .visit(StepVisit::new(point).steps(units))
+            .visit(StepVisit::new(stage).steps(visits))
     }
 }
 
@@ -397,20 +396,6 @@ impl SelectedModels {
     /// The work the operation has consumed so far, for one limit kind.
     pub fn consumed(&self, kind: crate::model::accounting::NormalizationLimitKind) -> u64 {
         self.meter.consumed(kind)
-    }
-
-    /// StepVisit catalog or result identity work to this admission's original
-    /// normalization meter, retaining its ceiling, counter and cancellation.
-    pub fn charge_reference_work(
-        &self,
-        point: NormalizationStage,
-        units: u64,
-    ) -> Result<(), NormalizationVisitFailure> {
-        self.meter
-            .0
-            .lock()
-            .expect("normalization owner operations do not unwind")
-            .visit(StepVisit::new(point).steps(units))
     }
 
     /// The source package version of a selected package identity, when it

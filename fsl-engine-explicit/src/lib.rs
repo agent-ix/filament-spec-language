@@ -32,7 +32,7 @@
 //! # use ix_trace_rs::trace;
 //! #[trace("FR-059-AC-25")]
 //! fn physical_only() {
-//!     use fsl_replay_base::reference_budget::*;
+//!     use fsl_replay_base::reference_budget::NormalizationReferenceBudget;
 //!     let _ = NormalizationReferenceBudget::physical();
 //! }
 //! ```

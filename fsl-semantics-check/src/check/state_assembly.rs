@@ -153,7 +153,7 @@ impl StateModelAssembly for StateModel {
                     ))
                 })?;
             owner
-                .charge_reference_work(
+                .visit_normalization(
                     NormalizationStage::NormalizeDeclaration,
                     u64::try_from(dense_declaration_count(view)).unwrap_or(u64::MAX)
                         .saturating_add(original_union_key_work(types)),
@@ -218,7 +218,7 @@ impl StateModelAssembly for StateModel {
                 continue;
             }
             owner
-                .charge_reference_work(
+                .visit_normalization(
                     NormalizationStage::NormalizeDeclaration,
                     u64::try_from(declarations).unwrap_or(u64::MAX)
                         .saturating_add(original_union_key_work(types)),

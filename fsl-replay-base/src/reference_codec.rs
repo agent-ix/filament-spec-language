@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The package-bound boundary between native and backend reference identities.
 
-use crate::reference_budget::{NormalizationReferenceBudget, ReferenceResources};
+use crate::reference_budget::ReferenceResources;
 use crate::shared_wire::{
     identity_digits, identity_octets, write_reference_identities, TransitionIdentity,
 };
@@ -108,14 +108,6 @@ pub enum ReferenceCodecError {
         /// The provider tracking reference.
         tracking: &'static str,
         /// The scalar member that requires the helper.
-        pointer: String,
-    },
-    /// The actual normalized declaration owner's cumulative work stopped.
-    #[error("reference normalization stopped at {pointer}: {cause:?}")]
-    Normalization {
-        /// Original normalization work denial and real charge point.
-        cause: fsl_semantics::model::accounting::NormalizationStepLimit,
-        /// The reference being encoded.
         pointer: String,
     },
     /// A complete native identity copy stopped under the caller's bounds.
@@ -507,7 +499,7 @@ pub trait ReferenceScopeExt: Sized {
         right: &Integer,
     ) -> Result<std::cmp::Ordering, ReferenceCodecError>;
     /// Finish only the outer carrier through the caller's canonical writer.
-    /// Nested builders retain the original work/storage budget without emitting
+    /// Nested builders retain the caller's bounds and storage owner without emitting
     /// a second root. Reusing the scope starts another independent byte check.
     fn carrier<E: From<ReferenceCodecError>>(
         &mut self,
@@ -746,10 +738,8 @@ struct Scope<'a, 'n> {
     bounds: &'a Bounds,
     storage: &'a StorageBudget,
     held: RefCell<Option<StorageLease>>,
-    charge: Option<NormalizationReferenceBudget<'a>>,
     path: String,
     max_depth: usize,
-    normalization_owner: Option<&'n fsl_semantics::model::intake::NormalizedModel>,
 }
 );
 
@@ -861,37 +851,7 @@ impl Scope<'_, '_> {
     }
 
     fn work(&mut self, units: usize) -> Result<(), ReferenceCodecError> {
-        self.poll()?;
-        let units = u64::try_from(units).map_err(|_| self.stopped(ModelKeyError::SizeOverflow))?;
-        if let Some(owner) = self.normalization_owner {
-            if let Err(failure) = owner
-                .charge_reference_work(
-                    fsl_semantics::model::accounting::NormalizationStage::ReferenceResult,
-                    units,
-                )
-            {
-                let pointer = std::mem::take(&mut self.path);
-                return Err(match failure {
-                    fsl_semantics::model::accounting::NormalizationVisitFailure::Limit(cause) => {
-                        ReferenceCodecError::Normalization { cause, pointer }
-                    }
-                    fsl_semantics::model::accounting::NormalizationVisitFailure::Stopped(stop) => {
-                        ReferenceCodecError::Key {
-                            source: ModelKeyError::Stopped(stop),
-                            pointer,
-                        }
-                    }
-                });
-            }
-        }
-        if let Some(charge) = self.charge {
-            charge
-                .charge(units)
-                .map_err(|cause| ReferenceCodecError::Normalization {
-                    cause,
-                    pointer: std::mem::take(&mut self.path),
-                })?;
-        }
+        let _ = units;
         self.poll()
     }
 
@@ -903,26 +863,9 @@ impl Scope<'_, '_> {
             self.bounds,
             self.storage,
             &self.held,
-            self.normalization_owner,
-            self.charge,
         );
         let result = action(&admission);
-        let normalization = admission.normalization_failure.borrow_mut().take();
         let result = admission.finish(result);
-        if let Some(cause) = normalization {
-            let pointer = std::mem::take(&mut self.path);
-            return Err(match cause {
-                fsl_semantics::model::accounting::NormalizationVisitFailure::Limit(cause) => {
-                    ReferenceCodecError::Normalization { cause, pointer }
-                }
-                fsl_semantics::model::accounting::NormalizationVisitFailure::Stopped(stop) => {
-                    ReferenceCodecError::Key {
-                        source: ModelKeyError::Stopped(stop),
-                        pointer,
-                    }
-                }
-            });
-        }
         result.map_err(|error| self.stopped(error))
     }
 
@@ -1187,8 +1130,6 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
                 bounds: resources.bounds,
                 storage: resources.storage,
                 held: RefCell::new(None),
-                charge: resources.charge,
-                normalization_owner: None,
                 path: String::new(),
                 max_depth,
             },
@@ -1575,17 +1516,14 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
     }
 
     test_support_public!(pub(crate),
-    /// Convert a reference while restoring the original normalization owner.
+    /// Convert a reference under the caller's bounds and storage owner.
     fn reference_for(
         &self,
         value: &Value,
         purpose: ReferencePurpose,
         scope: &mut Scope<'_, 'm>,
     ) -> Result<Value, ReferenceCodecError> {
-        let owner = scope.normalization_owner;
-        let result = self.reference_in(value, purpose, scope);
-        scope.normalization_owner = owner;
-        result
+        self.reference_in(value, purpose, scope)
     }
     );
 
@@ -1611,20 +1549,11 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
                 s.validate_effective(&map["object_type"])?;
             }
             for declaration in self.catalog.declarations() {
-                let previous = s.normalization_owner;
-                if let Some(owner) = declaration.normalization_owner() {
-                    s.normalization_owner = Some(owner);
-                    s.validate_effective(&map["object_type"])?;
-                }
                 s.work(1)?;
                 let matches = s.effective_matches(&map["object_type"], declaration.effective())?;
                 if matches {
-                    if let Some(owner) = declaration.normalization_owner() {
-                        s.normalization_owner = Some(owner);
-                    }
                     return Ok(declaration);
                 }
-                s.normalization_owner = previous;
             }
             Err(s.fail(ReferenceFailure::UnknownDeclaration))
         })?;
@@ -1644,8 +1573,8 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         // restoration additionally checks the consuming observation below.
         let native = self.native_reference(declaration, &object, scope)?;
         let expected = native.universe().root_type();
-        // Shared NodeId codec receives a shape already bounded and charged by
-        // `node`; budget the encoded temporary before the owner codec allocates.
+        // Shared NodeId codec receives a shape already bounded by `node`; reserve
+        // the encoded temporary before the owner codec allocates.
         let expected_json = scope.with_admission(|admission| admission.node_json(expected))?;
         if !scope.same_json(&universe, &expected_json)? {
             return scope.member("universe", |s| {
@@ -1691,8 +1620,6 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
                 bounds: resources.bounds,
                 storage: resources.storage,
                 held: RefCell::new(None),
-                charge: resources.charge,
-                normalization_owner: None,
                 path: String::new(),
                 max_depth,
             },
@@ -1704,7 +1631,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
     /// `max_depth` is the caller's limit; `usize::MAX` means no depth limit.
     ///
     /// # Errors
-    /// Original typed wire, authority, normalization and caller failures.
+    /// Original typed wire, authority and caller failures.
     pub fn encode_value_bytes(
         &self,
         written: &[u8],
@@ -1715,8 +1642,6 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
             bounds: resources.bounds,
             storage: resources.storage,
             held: RefCell::new(None),
-            charge: resources.charge,
-            normalization_owner: None,
             path: String::new(),
             max_depth,
         };
@@ -1749,8 +1674,6 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
                 bounds: resources.bounds,
                 storage: resources.storage,
                 held: RefCell::new(None),
-                charge: resources.charge,
-                normalization_owner: None,
                 path: String::new(),
                 max_depth,
             },
@@ -1771,32 +1694,9 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
             bounds: resources.bounds,
             storage: resources.storage,
             held: RefCell::new(None),
-            charge: resources.charge,
-            normalization_owner: None,
             path: String::new(),
             max_depth,
         };
-        if self.catalog.snapshot_models().is_some() {
-            scope.normalization_owner = Some(
-                self.catalog
-                    .normalization_owner_for(reference)
-                    .map_err(|failure| match failure {
-                        fsl_semantics::model::accounting::NormalizationVisitFailure::Limit(cause) => {
-                            ReferenceCodecError::Normalization {
-                                cause,
-                                pointer: String::new(),
-                            }
-                        }
-                        fsl_semantics::model::accounting::NormalizationVisitFailure::Stopped(stop) => {
-                            ReferenceCodecError::Key {
-                                source: ModelKeyError::Stopped(stop),
-                                pointer: String::new(),
-                            }
-                        }
-                    })?
-                    .ok_or_else(|| scope.fail(ReferenceFailure::UnknownDeclaration))?,
-            );
-        }
         let native = scope.with_admission(|admission| {
             admission.encoded(filament_canonical::Limits::new(u64::MAX), |writer| {
                 fsl_eval::simulation::model::encode_reference(reference, writer)
@@ -1822,8 +1722,6 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
             bounds: resources.bounds,
             storage: resources.storage,
             held: RefCell::new(None),
-            charge: resources.charge,
-            normalization_owner: None,
             path: String::new(),
             max_depth,
         };
@@ -1853,8 +1751,6 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
             bounds: resources.bounds,
             storage: resources.storage,
             held: RefCell::new(None),
-            charge: resources.charge,
-            normalization_owner: None,
             path: String::new(),
             max_depth,
         };
@@ -1964,8 +1860,6 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
             bounds: resources.bounds,
             storage: resources.storage,
             held: RefCell::new(None),
-            charge: resources.charge,
-            normalization_owner: None,
             path: String::new(),
             max_depth,
         };
@@ -2040,8 +1934,6 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
             bounds: resources.bounds,
             storage: resources.storage,
             held: RefCell::new(None),
-            charge: resources.charge,
-            normalization_owner: None,
             path: String::new(),
             max_depth,
         };
@@ -2205,8 +2097,6 @@ pub fn admit_native_value_bytes(
         bounds: resources.bounds,
         storage: resources.storage,
         held: RefCell::new(None),
-        charge: resources.charge,
-        normalization_owner: None,
         path: String::new(),
         max_depth,
     };
@@ -2255,8 +2145,8 @@ fn sort_values(
             canonical_text(key, scope, filament_canonical::Limits::new(u64::MAX))?.into_bytes();
         keyed.push((bytes, value));
     }
-    // Fallible insertion sort permits charging every compared byte before the
-    // comparison; no comparator hides a denied work charge.
+    // Fallible insertion sort polls cancellation before each comparison; no
+    // comparator hides a denied stop.
     for index in 1..keyed.len() {
         let mut at = index;
         while at > 0 {
@@ -2292,17 +2182,7 @@ struct Admission<'a> {
     storage: &'a StorageBudget,
     held: &'a RefCell<Option<StorageLease>>,
     failure: RefCell<Option<ModelKeyError>>,
-    charge: Option<NormalizationReferenceBudget<'a>>,
-    normalization_owner: Option<&'a fsl_semantics::model::intake::NormalizedModel>,
-    normalization_failure:
-        RefCell<Option<fsl_semantics::model::accounting::NormalizationVisitFailure>>,
 }
-
-/// The marker a refused normalization charge leaves in the codec's error
-/// slot; the retained [`NormalizationStepLimit`] is what is reported.
-///
-/// [`NormalizationStepLimit`]: fsl_semantics::model::accounting::NormalizationStepLimit
-const NORMALIZATION_STOPPED: &str = "reference normalization stopped";
 
 /// Reserve `bytes` more on `held`, creating the lease on `storage` first.
 fn hold(
@@ -2334,17 +2214,12 @@ impl<'a> Admission<'a> {
         bounds: &'a Bounds,
         storage: &'a StorageBudget,
         held: &'a RefCell<Option<StorageLease>>,
-        normalization_owner: Option<&'a fsl_semantics::model::intake::NormalizedModel>,
-        charge: Option<NormalizationReferenceBudget<'a>>,
     ) -> Self {
         Self {
             bounds,
             storage,
             held,
-            charge,
             failure: RefCell::new(None),
-            normalization_owner,
-            normalization_failure: RefCell::new(None),
         }
     }
 
@@ -2352,30 +2227,7 @@ impl<'a> Admission<'a> {
         self.bounds.poll().map_err(ModelKeyError::Stopped)
     }
 
-    fn work(&self, units: usize) -> Result<(), ModelKeyError> {
-        self.poll()?;
-        let units = u64::try_from(units).map_err(|_| ModelKeyError::SizeOverflow)?;
-        if let Some(owner) = self.normalization_owner {
-            owner
-                .charge_reference_work(
-                    fsl_semantics::model::accounting::NormalizationStage::ReferenceResult,
-                    units,
-                )
-                .map_err(|failure| {
-                    if self.normalization_failure.borrow().is_none() {
-                        *self.normalization_failure.borrow_mut() = Some(failure);
-                    }
-                    ModelKeyError::Unsupported(NORMALIZATION_STOPPED)
-                })?;
-        }
-        if let Some(charge) = self.charge {
-            charge.charge(units).map_err(|failure| {
-                if self.normalization_failure.borrow().is_none() {
-                    *self.normalization_failure.borrow_mut() = Some(failure);
-                }
-                ModelKeyError::Unsupported(NORMALIZATION_STOPPED)
-            })?;
-        }
+    fn work(&self, _units: usize) -> Result<(), ModelKeyError> {
         self.poll()
     }
 
@@ -2511,8 +2363,6 @@ pub fn written_native_json_with_budget(
         resources.bounds,
         resources.storage,
         &held,
-        None,
-        resources.charge,
     );
     let result = admission.written_json_value(bytes);
     admission.finish(result)
@@ -2532,8 +2382,6 @@ pub fn clone_recording_json_with_budget(
         resources.bounds,
         resources.storage,
         &held,
-        None,
-        resources.charge,
     );
     let result = admission.borrowed_json(value, usize::MAX);
     admission.finish(result)
@@ -2554,8 +2402,6 @@ pub fn materialize_recording_document_with_budget(
         resources.bounds,
         resources.storage,
         &held,
-        None,
-        resources.charge,
     );
     let result = admission.recording_json_document(document, original, identity);
     if let Some(error) = admission.failure.into_inner() {
@@ -2581,8 +2427,6 @@ pub fn materialize_recording_document_with_ordinary_items(
         resources.bounds,
         resources.storage,
         &held,
-        None,
-        resources.charge,
     );
     let result = admission.recording_json_document_with_ordinary_items(
         document,
@@ -2654,8 +2498,6 @@ mod identity_tests {
             bounds: &budget.bounds,
             storage: &budget.storage,
             held: RefCell::new(None),
-            charge: None,
-            normalization_owner: None,
             path: path.to_owned(),
             max_depth: 64,
         }

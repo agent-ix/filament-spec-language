@@ -8,7 +8,6 @@ use filament_contract_model::{
     SelectedExactFieldRow, SelectedExactIdentities, SelectedExactIdentity,
 };
 use filament_exact::{EffectiveId, StorageLease};
-use fsl_semantics::model::accounting::NormalizationVisitFailure;
 use fsl_semantics::model::domain_package::DomainPackageRecord;
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::normalize::ObjectUniverse;
@@ -20,9 +19,6 @@ use crate::{AdmittedPackageRead, BarePackage, CheckedPackage};
 /// A catalog could not establish a complete authoritative reference mapping.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ReferenceCatalogError {
-    /// The actual normalized model owner's cumulative allowance stopped.
-    #[error("reference normalization stopped: {0:?}")]
-    Normalization(fsl_semantics::model::accounting::NormalizationStepLimit),
     /// Structural package admission rejected the genuine producer rows.
     #[error(transparent)]
     Projection(#[from] ExactTypeProjectionError),
@@ -41,15 +37,6 @@ pub enum ReferenceCatalogError {
     /// A platform size or fallible allocation cannot be satisfied.
     #[error("reference catalog storage cannot be represented or allocated")]
     Allocation,
-}
-
-impl From<NormalizationVisitFailure> for ReferenceCatalogError {
-    fn from(failure: NormalizationVisitFailure) -> Self {
-        match failure {
-            NormalizationVisitFailure::Limit(limit) => Self::Normalization(limit),
-            NormalizationVisitFailure::Stopped(stop) => Self::Denied(stop),
-        }
-    }
 }
 
 /// One admitted object-type mapping. Fields cannot be supplied by consumers.
@@ -162,20 +149,23 @@ impl<'a> CallModels<'a> {
     }
 }
 
-struct SnapshotCatalogBudget<'a>(&'a fsl_semantics::model::intake::NormalizedModel);
-impl CatalogBudget for SnapshotCatalogBudget<'_> {
-    fn visit(&mut self, count: u64) -> Result<(), ReferenceCatalogError> {
-        self.0
-            .charge_reference_work(
-                fsl_semantics::model::accounting::NormalizationStage::ReferenceCatalog,
-                count,
-            )
-            .map_err(ReferenceCatalogError::from)
+struct CallerCatalogBudget<'a> {
+    bounds: &'a filament_exact::Bounds,
+    storage: &'a filament_exact::StorageBudget,
+}
+
+impl CatalogBudget for CallerCatalogBudget<'_> {
+    fn visit(&mut self, _count: u64) -> Result<(), ReferenceCatalogError> {
+        self.bounds.poll().map_err(ReferenceCatalogError::Denied)
     }
 
-    fn reserve(&mut self, _bytes: usize) -> Result<Option<StorageLease>, ReferenceCatalogError> {
-        // Physical reservations remain fallible at their actual allocation.
-        Ok(None)
+    fn reserve(&mut self, bytes: usize) -> Result<Option<StorageLease>, ReferenceCatalogError> {
+        self.bounds.poll().map_err(ReferenceCatalogError::Denied)?;
+        let bytes = u64::try_from(bytes).map_err(|_| ReferenceCatalogError::Allocation)?;
+        self.storage
+            .reserve(bytes)
+            .map(Some)
+            .map_err(ReferenceCatalogError::Denied)
     }
 }
 
@@ -307,8 +297,19 @@ fn text_equal(
     right: &str,
     budget: &mut dyn CatalogBudget,
 ) -> Result<bool, ReferenceCatalogError> {
-    work_len(budget, left.len().max(right.len()))?;
-    Ok(left == right)
+    let (left, right) = (left.as_bytes(), right.as_bytes());
+    let shared = left.len().min(right.len());
+    let mut at = 0;
+    while at < shared {
+        work(budget, 1)?;
+        let end = at.saturating_add(256).min(shared);
+        if left[at..end] != right[at..end] {
+            return Ok(false);
+        }
+        at = end;
+    }
+    work(budget, 1)?;
+    Ok(left.len() == right.len())
 }
 
 #[implements("FR-940-AC-61")]
@@ -576,12 +577,12 @@ fn insert_declaration<'a>(
 
 impl<'a> ReferenceCatalog<'a> {
     /// Authenticate a checked-source runtime directly against its real
-    /// checker and retained normalization owners. Strict whole-package
+    /// checker and retained model owners. Strict whole-package
     /// emission is not required to use an available model declaration.
     ///
     /// # Errors
-    /// Refuses foreign runtime payloads, conflicting mappings and the original
-    /// normalization or caller-native allowance denial.
+    /// Refuses foreign runtime payloads, conflicting mappings and caller
+    /// bounds or storage denials.
     #[implements("FR-940-AC-61", "FR-621-AC-31", "FR-628-AC-4")]
     pub fn from_checked_model(
         source: &'a CheckedPackage,
@@ -611,7 +612,7 @@ impl<'a> ReferenceCatalog<'a> {
             }
             let mut found = false;
             for owner in owners {
-                let mut owner_budget = SnapshotCatalogBudget(owner);
+                let mut owner_budget = CallerCatalogBudget { bounds, storage };
                 work(&mut owner_budget, 1)?;
                 if !text_equal(
                     &owner.view().model_selection().identity,
@@ -673,7 +674,7 @@ impl<'a> ReferenceCatalog<'a> {
     /// owners, using the same structural join as direct admitted calls.
     ///
     /// # Errors
-    /// Preserves structural, owner-normalization and native allowance refusals.
+    /// Preserves structural and caller bounds or storage refusals.
     #[implements("FR-940-AC-61")]
     pub fn from_admitted_model(
         package: &'a CheckedPackageV2,
@@ -693,7 +694,7 @@ impl<'a> ReferenceCatalog<'a> {
     /// their cumulative meters are borrowed from the consuming runtime.
     ///
     /// # Errors
-    /// Preserves identity admission, original normalization and caller denials.
+    /// Preserves identity admission and caller bounds or storage denials.
     #[implements("FR-940-AC-61", "FR-628-AC-4")]
     pub fn from_bare_model(
         package: &BarePackage<'a>,
@@ -732,7 +733,10 @@ impl<'a> ReferenceCatalog<'a> {
         ) -> Result<bool, ReferenceCatalogError>,
     ) -> Result<(), ReferenceCatalogError> {
         for owner in owners {
-            let mut budget = SnapshotCatalogBudget(owner);
+            let mut budget = CallerCatalogBudget {
+                bounds: core.bounds,
+                storage: core.storage,
+            };
             for row in owner.exact_declaration_rows() {
                 work(&mut budget, 1)?;
                 if row.form != SelectedExactDeclarationForm::ObjectType
@@ -829,25 +833,15 @@ impl<'a> ReferenceCatalog<'a> {
     /// model-admission rows, without constructing a state simulator.
     ///
     /// # Errors
-    /// Preserves the strict structural join and charged identity refusals.
+    /// Preserves the strict structural join and caller bounds or storage refusals.
     pub fn from_admitted_call(
         package: &'a CheckedPackageV2,
         models: &'a [fsl_semantics::model::intake::NormalizedModel],
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<Self, ReferenceCatalogError> {
-        for model in models {
+        for _ in models {
             bounds.poll().map_err(ReferenceCatalogError::Denied)?;
-            let rows = model
-                .exact_declaration_rows()
-                .len()
-                .saturating_add(model.exact_field_rows().len());
-            model
-                .charge_reference_work(
-                    fsl_semantics::model::accounting::NormalizationStage::ReferenceCatalog,
-                    u64::try_from(rows).map_err(|_| ReferenceCatalogError::Allocation)?,
-                )
-                .map_err(ReferenceCatalogError::from)?;
         }
         let identities = join_catalog_rows(
             package,
@@ -862,7 +856,7 @@ impl<'a> ReferenceCatalog<'a> {
         for admitted in identities.declaration_rows() {
             // Borrow the genuine producer row, not the join's owned copy.
             for model in models {
-                let mut owner = SnapshotCatalogBudget(model);
+                let mut owner = CallerCatalogBudget { bounds, storage };
                 for row in model.exact_declaration_rows() {
                     bounds.poll().map_err(ReferenceCatalogError::Denied)?;
                     work(&mut owner, 1)?;
@@ -1120,40 +1114,6 @@ impl<'a> ReferenceCatalog<'a> {
     /// The exact per-package snapshot-normalization owners of a package call.
     pub fn snapshot_models(&self) -> Option<&[fsl_semantics::model::intake::NormalizedModel]> {
         self.snapshot_models
-    }
-
-    /// Resolve the actual declaration's normalization owner, charging each
-    /// inspected identity before comparison. Catalog construction has already
-    /// refused duplicate complete identities with different owners.
-    pub fn normalization_owner_for(
-        &self,
-        reference: &filament_exact::ObjectReference,
-    ) -> Result<
-        Option<&'a fsl_semantics::model::intake::NormalizedModel>,
-        NormalizationVisitFailure,
-    > {
-        for declaration in &self.declarations.items {
-            let Some(owner) = declaration.normalization_owner else {
-                return Ok(None);
-            };
-            owner.charge_reference_work(
-                fsl_semantics::model::accounting::NormalizationStage::ReferenceResult,
-                1,
-            )?;
-            if StateModel::reference_identity_equal_with_work(
-                declaration.effective,
-                reference.object_type(),
-                &mut |units| {
-                    owner.charge_reference_work(
-                        fsl_semantics::model::accounting::NormalizationStage::ReferenceResult,
-                        units,
-                    )
-                },
-            )? {
-                return Ok(Some(owner));
-            }
-        }
-        Ok(None)
     }
 
     /// Borrow the admitted declarations; no unchecked insertion is exposed.
