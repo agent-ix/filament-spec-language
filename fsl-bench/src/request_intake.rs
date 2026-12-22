@@ -192,16 +192,16 @@ impl RequestIntake {
                     Err(error) => error_exit(error),
                 }
             }
-            Verb::Run => run_exit(command::run(&fsl_command::command::RunRequest {
+            Verb::Run => run_exit(command::run(&mut fsl_command::command::RunRequest {
                 limits,
                 overrides,
-                ..fsl_command::command::RunRequest::new(&path, &SingleCandidate)
+                ..fsl_command::command::RunRequest::new(&path, &mut SingleCandidate)
             })),
             Verb::Analyze => run_exit(command::analyze_with_limits(
                 &path,
                 limits,
                 &CommandLimits::analyze(),
-                &SingleCandidate,
+                &mut SingleCandidate,
                 &Cancel::new(),
             )),
             Verb::Replay => run_exit(command::replay_with_limits(
@@ -210,11 +210,11 @@ impl RequestIntake {
                 &CommandLimits::replay(),
             )),
             Verb::Export | Verb::Evidence => {
-                run_exit(command::run(&fsl_command::command::RunRequest {
+                run_exit(command::run(&mut fsl_command::command::RunRequest {
                     export: Some(verb.selection().expect("export selection")),
                     limits,
                     overrides,
-                    ..fsl_command::command::RunRequest::new(&path, &SingleCandidate)
+                    ..fsl_command::command::RunRequest::new(&path, &mut SingleCandidate)
                 }))
             }
             Verb::Monitor => monitor(&path, limits),
@@ -264,7 +264,7 @@ fn monitor(path: &Path, limits: RunLimits) -> u8 {
         std::iter::empty(),
         &mut |_| {},
         command::MonitorProviders {
-            negotiate: &SingleCandidate,
+            negotiate: &mut SingleCandidate,
             providers: Vec::new(),
             options: &options,
         },

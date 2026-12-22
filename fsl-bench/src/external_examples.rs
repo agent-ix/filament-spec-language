@@ -190,11 +190,11 @@ pub fn run_resolved(case: &ResolvedCase, system: &str, id: &str) -> Result<Durat
     let start = Instant::now();
     let outcome = match case.command {
         CommandKind::Analyze => {
-            fsl_command::command::analyze(&case.request, &Supported, &Cancel::new())
+            fsl_command::command::analyze(&case.request, &mut Supported, &Cancel::new())
         }
-        CommandKind::Run => fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        CommandKind::Run => fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
             &case.request,
-            &Supported,
+            &mut Supported,
         )),
     }
     .map_err(|error| format!("{system}/{id} request failed: {error}"))?;

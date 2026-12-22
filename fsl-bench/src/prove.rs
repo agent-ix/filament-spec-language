@@ -49,7 +49,7 @@ impl Case {
     /// certificate check and outcome reread.
     pub fn run(&self) -> Result<Duration, String> {
         let start = Instant::now();
-        let result = fsl_command::command::prove(&self.request, &Supported, &Cancel::new())
+        let result = fsl_command::command::prove(&self.request, &mut Supported, &Cancel::new())
             .map_err(|error| format!("prove request failed: {error}"))?;
         let elapsed = start.elapsed();
         if result.exit_code != 0 {
