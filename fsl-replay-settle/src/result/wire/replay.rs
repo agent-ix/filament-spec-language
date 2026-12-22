@@ -235,7 +235,7 @@ impl From<&SuppliedStop> for SuppliedWire {
                 limit_kind: limit.field(),
                 field: limit.field(),
                 limit: limit.limit.to_string(),
-                next_steps: limit.next_steps.to_string(),
+                next_steps: limit.next_charge.to_string(),
                 counter: match limit.counter {
                     AttemptedCount::Count(count) => CounterWire::Count(count.to_string()),
                     AttemptedCount::Overflow => CounterWire::Overflow { overflow: true },
@@ -451,7 +451,7 @@ mod tests {
                 SuppliedCause::Limit(SuppliedLimit {
                     limit_kind: SuppliedLimitKind::ConversionSteps,
                     limit: 17,
-                    next_steps: 1,
+                    next_charge: 1,
                     counter: AttemptedCount::Overflow,
                     operand: None,
                 }),
