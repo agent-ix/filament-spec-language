@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-174/184: canonical finite prefixes. Group bookkeeping uses the run's
-//! graph-visit count (`model_check.max_transitions`), independently of the joint-move and stored-state limits.
+//! FR-174/184: canonical finite prefixes. Group bookkeeping polls route stops
+//! without consuming the transition allowance; `max_transitions` counts actual
+//! admitted joint moves.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -15,7 +16,6 @@ use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use super::super::lift::permute_refusal;
 use super::super::{fault, reduce, widen, Run, Totals};
 use crate::model_check::check::key_refusal;
-use crate::model_check::exec;
 use crate::model_check::refusal::ModelCheckRefusal;
 
 type Position = (Vec<u8>, Option<(Vec<u8>, bool)>);
@@ -40,11 +40,10 @@ impl From<ModelCheckRefusal> for Stop {
 }
 
 impl Run<'_, '_> {
-    /// One graph traversal or permutation step: observe cancellation and
-    /// admit the visit against `max_transitions`.
-    pub(super) fn charge(&self, ctx: &EvalContext<'_>) -> Result<(), Stop> {
-        let bound = widen(self.request.limits.limits.max_transitions);
-        exec::visit(ctx.route(), bound).map_err(Stop::Stopped)
+    /// Poll cancellation/deadline while doing group bookkeeping. This work is
+    /// not an admitted joint move and does not consume `max_transitions`.
+    pub(super) fn poll(&self, ctx: &EvalContext<'_>) -> Result<(), Stop> {
+        ctx.route().poll().map_err(Stop::Stopped)
     }
 }
 #[derive(Clone, Eq, PartialEq)]
@@ -105,13 +104,13 @@ impl Run<'_, '_> {
         while let Some(member) = members.get(next).cloned() {
             let mut following = Vec::new();
             for generator in self.copy.generators() {
-                self.charge(ctx)?;
+                self.poll(ctx)?;
                 let mut image = member.clone();
                 image.positions.swap(generator.first(), generator.second());
                 following.push(image);
             }
             for (_, generator) in &generators {
-                self.charge(ctx)?;
+                self.poll(ctx)?;
                 following.push(ClosedOrderMember {
                     positions: member.positions.clone(),
                     renaming: generator.compose(&member.renaming),
@@ -120,7 +119,7 @@ impl Run<'_, '_> {
             for image in following {
                 let mut known = false;
                 for existing in &members {
-                    self.charge(ctx)?;
+                    self.poll(ctx)?;
                     if *existing == image {
                         known = true;
                         break;
@@ -155,7 +154,7 @@ impl Run<'_, '_> {
                     let system = &self.systems[self.slots[component]];
                     let mut steps = Vec::with_capacity(path.steps.len());
                     for step in &path.steps {
-                        self.charge(ctx)?;
+                        self.poll(ctx)?;
                         steps.push((
                             system
                                 .transition_key(&step.transition)
@@ -163,7 +162,7 @@ impl Run<'_, '_> {
                             step.post_state.as_bytes().to_vec(),
                         ));
                     }
-                    self.charge(ctx)?;
+                    self.poll(ctx)?;
                     let key = (path.initial, steps);
                     if least.as_ref().is_none_or(|known| key < *known) {
                         least = Some(key);
@@ -175,7 +174,7 @@ impl Run<'_, '_> {
         }
         let mut least = None;
         for member in members {
-            self.charge(ctx)?;
+            self.poll(ctx)?;
             let mut components = Vec::with_capacity(choices.len());
             for (component, original) in member.positions.iter().copied().enumerate() {
                 let mut minimum = None;
@@ -289,7 +288,7 @@ impl Run<'_, '_> {
         while let Some(member) = orbit.get(next) {
             let mut found = Vec::new();
             for generator in self.copy.generators() {
-                self.charge(ctx)?;
+                self.poll(ctx)?;
                 let mut positions = member.positions.clone();
                 let (Some(_), Some(_)) = (
                     positions.get(generator.first()),
@@ -311,7 +310,7 @@ impl Run<'_, '_> {
                 }
             }
             for (_, generator) in &generators {
-                self.charge(ctx)?;
+                self.poll(ctx)?;
                 let renamed = ClosedOrderMember {
                     positions: member.positions.clone(),
                     renaming: generator.compose(&member.renaming),
@@ -360,7 +359,7 @@ impl Run<'_, '_> {
             .ok_or_else(|| fault("a-closed-image-has-a-component-system"))?;
         let mut positions = Vec::with_capacity(path.states.len());
         for (position, state) in path.states.iter().enumerate() {
-            self.charge(ctx)?;
+            self.poll(ctx)?;
             let state = system
                 .permute(state, renaming, ctx.bounds(), ctx.builder())
                 .map_err(|stop| {
