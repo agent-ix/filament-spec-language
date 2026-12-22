@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
 #[cfg(test)]
+use crate::model_check::state_graph::RunEnd;
+#[cfg(test)]
 use crate::proof_result::refinement_values::RetainedRefinementReplayParityExt as _;
 
 #[test]
@@ -90,7 +92,7 @@ fn run_end_retains_observed_cancellation_and_propagates_storage_stop() {
         panic!("expected the original cancellation to be shared");
     };
     assert!(matches!(
-        cause.as_ref(),
+        cause.as_ref().as_ref(),
         IncompleteCause::Cancelled {
             source: filament_exact::CancelCause::Deadline
         }
