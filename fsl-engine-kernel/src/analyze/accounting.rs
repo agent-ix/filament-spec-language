@@ -39,7 +39,7 @@ pub fn zone_checker(
     for (name, value) in [
         ("max_certificate_edges", limits.max_certificate_edges),
         ("max_certificate_bytes", limits.max_certificate_bytes),
-        ("max_check_work", limits.max_check_work),
+        ("max_automaton_states", limits.max_automaton_states),
     ] {
         accounting.set_limit(name, value)?;
     }
