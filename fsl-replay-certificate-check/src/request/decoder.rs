@@ -83,18 +83,38 @@ impl ReplayRequestWire {
     #[track_caller]
     pub fn fixture_copy(&self) -> Self {
         let context = fsl_replay_base::test_support::FixtureContext::new();
-        let declared_domains = self
-            .declared_domains
-            .iter()
-            .map(|domain| {
-                domain
-                    .checked_copy(context.bounds(), context.storage())
-                    .unwrap_or_else(|stop| {
-                        panic!("fixture replay request proof bounds copy within limits: {stop:?}")
-                    })
+        self.checked_copy(context.bounds(), context.storage())
+            .unwrap_or_else(|stop| {
+                panic!("fixture replay request proof bounds copy within limits: {stop:?}")
             })
-            .collect();
-        Self {
+    }
+
+    /// Copy this request while checking each declared proof domain against
+    /// the caller's bounds and shared storage ledger.
+    pub fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        let mut declared_domains = Vec::new();
+        declared_domains
+            .try_reserve_exact(self.declared_domains.len())
+            .map_err(|_| {
+                filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                    requested: filament_exact::Needed::from_size(
+                        (self.declared_domains.len() as u128).saturating_mul(std::mem::size_of::<
+                            DeclaredDomain,
+                        >(
+                        )
+                            as u128),
+                    ),
+                })
+            })?;
+        for domain in &self.declared_domains {
+            bounds.poll()?;
+            declared_domains.push(domain.checked_copy(bounds, storage)?);
+        }
+        Ok(Self {
             package: self.package.clone(),
             profile_selections: self.profile_selections.clone(),
             dependencies: self.dependencies.clone(),
@@ -114,7 +134,7 @@ impl ReplayRequestWire {
             declared_domains,
             byte_provision: self.byte_provision.clone(),
             documents: self.documents.clone(),
-        }
+        })
     }
 
     /// The checked package's identity and document-type contract version.

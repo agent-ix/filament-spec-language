@@ -342,7 +342,7 @@ fn derive_state_clause_witness(
     let packages = crate::replay_packages::package_input_for_wire(&wire);
     let fixture = fsl_replay_base::test_support::FixtureContext::new();
     crate::derive_state_clause_witness(
-        wire,
+        &wire,
         &packages,
         envelope,
         limits,
