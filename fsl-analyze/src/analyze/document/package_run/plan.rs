@@ -157,7 +157,7 @@ pub(crate) fn settle_plan_step(
         );
         resolved.item.candidates = candidate_list(&resolved.candidates);
     }
-    let (disposition, diagnostic) = negotiate.negotiate(&resolved.item, &resolved.candidates);
+    let (disposition, diagnostic) = negotiate.negotiate(&resolved.item, &resolved.candidates, &exec);
     let negotiated = NegotiatedItem {
         item: resolved.item,
         disposition,

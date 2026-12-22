@@ -392,6 +392,7 @@ fn a_later_blocked_absent_local_domain_refuses_before_any_step_effect() {
             &self,
             _: &ClaimItem,
             _: &CandidateOutcome,
+            _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
         ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
             self.0.set(self.0.get() + 1);
             (RouteDisposition::Unsupported, None)
@@ -576,6 +577,7 @@ fn negotiated_steps_keep_original_zero_and_nonzero_indices_once() {
             &self,
             item: &ClaimItem,
             candidates: &CandidateOutcome,
+            _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
         ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
             self.0.borrow_mut().push((item.request_index.get(), item.claim.clone()));
             assert_eq!(item.backend.as_ref().unwrap().as_str(), fsl_route::tie::EN1);
@@ -601,7 +603,7 @@ fn negotiated_steps_keep_original_zero_and_nonzero_indices_once() {
                 if set.candidates().iter().any(|candidate| candidate.id().as_str() == fsl_route::tie::EN1)),
                 "the published digital-clocks option must admit the named backend"
             );
-            crate::negotiation::Fr290.negotiate(item, candidates)
+            crate::negotiation::Fr290.negotiate(item, candidates, _owner)
         }
     }
     let declarations = PROGRAM.split("verify Release").next().unwrap();

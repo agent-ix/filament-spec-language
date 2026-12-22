@@ -69,6 +69,7 @@ impl Negotiate for SingleCandidate {
         &self,
         item: &ClaimItem,
         candidates: &CandidateOutcome,
+        _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
     ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
         match candidates {
             CandidateOutcome::UnknownBackend(backend) => (

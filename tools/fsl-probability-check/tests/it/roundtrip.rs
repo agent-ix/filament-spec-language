@@ -41,6 +41,7 @@ impl Negotiate for SupportedCandidate {
         &self,
         _item: &ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
+        _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
     ) -> (
         fsl_route::routing::RouteDisposition,
         Option<DispositionDiagnostic>,

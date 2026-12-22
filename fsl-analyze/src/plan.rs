@@ -1061,7 +1061,7 @@ impl Execution<'_> {
         if let CandidateOutcome::Candidates(set) = &candidates {
             item.candidates = set.candidates().to_vec();
         }
-        let (disposition, diagnostic) = negotiate.negotiate(&item, &candidates);
+        let (disposition, diagnostic) = negotiate.negotiate(&item, &candidates, &exec);
         let request = AnalyzeRequest {
             binding: binding.clone(),
             provision: inputs.provision.clone(),

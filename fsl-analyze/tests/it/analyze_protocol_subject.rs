@@ -354,12 +354,13 @@ fn a_constrained_store_buffer_run_settles_constraint_reached() {
             &self,
             item: &fsl_analyze::analyze::ClaimItem,
             candidates: &fsl_route::CandidateOutcome,
+            _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
         ) -> (
             fsl_route::routing::RouteDisposition,
             Option<fsl_analyze::analyze::DispositionDiagnostic>,
         ) {
             let negotiated = fsl_analyze::analyze::document::Negotiate::negotiate(
-                &crate::analyze_cli_support::Fr290, item, candidates,
+                &crate::analyze_cli_support::Fr290, item, candidates, _owner,
             );
             self.0.cancel(filament_exact::CancelCause::Requested);
             negotiated
