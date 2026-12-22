@@ -26,7 +26,7 @@ pub(crate) fn unit_text() -> String {
          (result implies convert<Integer>(self.versionNumber) = pre(self.versionNumber) + 1) \
          and (not result implies self.versionNumber = pre(self.versionNumber)) }}\n\
          invariant ValueLimitProbe using v on Config::ConfigVersion at current {{ \
-         advance(convert<Integer>(self.versionNumber)) != convert<Integer>(self.versionNumber) }}\n\
+         advance(65535) != 65535 }}\n\
          function advance using v(candidate: Integer): Integer pure {{ candidate + 1 }}\n\
          function sameIdentity using v(a: Config::ConfigVersion, b: Config::ConfigVersion): \
          Boolean pure {{ a = b }}\n",

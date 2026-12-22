@@ -159,8 +159,9 @@ cases! {
             other: None,
         },
         // The generic integer function keeps static range analysis unbounded;
-        // its 1 + 1 result exceeds this one-bit runtime value limit.
-        integer_bits: Some(1),
+        // its 65535 + 1 result exceeds this 16-bit runtime value limit. The
+        // model's Int[0, 1000] declaration still fits during compilation.
+        integer_bits: Some(16),
         ..PARENT_CASE
     },
     Unchanged => CaseSpec {
