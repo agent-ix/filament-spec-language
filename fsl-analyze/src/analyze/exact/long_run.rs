@@ -890,9 +890,9 @@ fn every_scheduler(
         }
         reached_count += usize::from(*is_reached);
     }
-    if let Err(error) = candidate
-        .reserve(reached_count.saturating_mul(std::mem::size_of::<ExactProbabilityValue>()))
-    {
+    if let Err(error) = candidate.reserve(
+        reached_count.saturating_mul(std::mem::size_of::<ExactProbabilityValue>()),
+    ) {
         return document_failure(error, subject, exec);
     }
     for (state, model) in product.states.iter().enumerate() {
@@ -1107,7 +1107,8 @@ fn worst_initial_value<'a>(
 > {
     let mut initial_values = Vec::with_capacity(product.initial.len());
     for (_, _, initial) in &product.initial {
-        exec.poll()
+        exec
+            .poll()
             .map_err(crate::exact_probabilistic::Fail::Stopped)?;
         if let Some(value) = values.get(initial.index()) {
             initial_values.push((initial, value));
@@ -1118,7 +1119,8 @@ fn worst_initial_value<'a>(
     }
     let mut worst = initial_values.first().copied();
     for candidate in initial_values.iter().skip(1).copied() {
-        exec.poll()
+        exec
+            .poll()
             .map_err(crate::exact_probabilistic::Fail::Stopped)?;
         let Some((_, previous)) = worst else {
             worst = Some(candidate);
@@ -1358,9 +1360,9 @@ fn fair_randomized_refutation(
                 Ok(schedule) => schedule,
                 Err(fsl_replay::ProductActionError::Stopped(stop)) => {
                     return document_failure(
-                        ProbabilityDocumentError::Build(Box::new(ExactProbBuildIssue::Expansion(
-                            stop,
-                        ))),
+                        ProbabilityDocumentError::Build(Box::new(
+                            ExactProbBuildIssue::Expansion(stop),
+                        )),
                         subject,
                         exec,
                     )
@@ -1665,16 +1667,17 @@ fn components(
                                 let action = match action {
                                     ProductAction::Identity(identity) => {
                                         fsl_replay::ProductAction::Identity(
-                                            fsl_replay::Schedule::of(system, &identity).map_err(
-                                                |error| match error {
+                                            fsl_replay::Schedule::of(system, &identity)
+                                                .map_err(|error| match error {
                                                     fsl_replay::ProductActionError::Stopped(
                                                         stop,
-                                                    ) => ProbabilityDocumentError::Build(Box::new(
-                                                        ExactProbBuildIssue::Expansion(stop),
-                                                    )),
+                                                    ) => ProbabilityDocumentError::Build(
+                                                        Box::new(ExactProbBuildIssue::Expansion(
+                                                            stop,
+                                                        )),
+                                                    ),
                                                     _ => ProbabilityDocumentError::Unsupported,
-                                                },
-                                            )?,
+                                                })?,
                                         )
                                     }
                                     ProductAction::TerminalStutter => {
@@ -1743,7 +1746,11 @@ fn components(
             zero_weight,
         });
     }
-    sort(&mut components, |component| &component.bias[0].state, exec)?;
+    sort(
+        &mut components,
+        |component| &component.bias[0].state,
+        exec,
+    )?;
     Ok(components)
 }
 

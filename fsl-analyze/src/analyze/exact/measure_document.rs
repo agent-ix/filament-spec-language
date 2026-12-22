@@ -600,7 +600,9 @@ mod tests {
             },
             &Accumulator::Steps {
                 activated: true,
-                amount: Amount::Exact(fsl_replay_base::test_support::fixture_boxed_rational(1, 1)),
+                amount: Amount::Exact(
+                    fsl_replay_base::test_support::fixture_boxed_rational(1, 1),
+                ),
             },
         )
         .unwrap_or_else(|error| std::panic::panic_any(error));
@@ -637,7 +639,9 @@ mod tests {
         let exec = crate::exact_probabilistic::ItemExec::new(root.exec(), u64::MAX);
         let steps = Accumulator::Steps {
             activated: false,
-            amount: Amount::Exact(fsl_replay_base::test_support::fixture_boxed_rational(0, 1)),
+            amount: Amount::Exact(
+                fsl_replay_base::test_support::fixture_boxed_rational(0, 1),
+            ),
         };
         let spaced = br#"{ "bounds":[]}"#;
         match measure_product_key(

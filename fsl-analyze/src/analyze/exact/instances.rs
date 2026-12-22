@@ -1033,9 +1033,7 @@ mod tests {
                 },
             })
             .collect();
-        let terminal = (0..6)
-            .map(|index| (index == 5).then_some(()))
-            .collect::<Vec<_>>();
+        let terminal = (0..6).map(|index| (index == 5).then_some(())).collect::<Vec<_>>();
         let choices = (0..6)
             .map(|index| (index < 5).then_some(0))
             .collect::<Vec<_>>();

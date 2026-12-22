@@ -188,11 +188,12 @@ fn predicate_states(
         storage_bytes: question.storage_bytes,
         cancel,
     };
-    let graph =
-        model_graph::build(system, question, &mut reading, scope).map_err(|stop| match stop {
+    let graph = model_graph::build(system, question, &mut reading, scope).map_err(
+        |stop| match stop {
             Built::Refused(error) => error,
             Built::Graph(error) => graph_stop(error, &question),
-        })?;
+        },
+    )?;
     let mut keys = Vec::new();
     for (key, node) in graph.states {
         model_graph::poll(cancel)?;

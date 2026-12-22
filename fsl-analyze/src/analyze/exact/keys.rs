@@ -458,8 +458,9 @@ mod tests {
     /// The key with `binding` as its second member; the triple's own octets
     /// are B-6's FR-181 reference encoding.
     fn bound_vector(reference: &ObjectReference, monitor: Option<&str>) -> String {
-        let triple = fsl_eval::simulation::model::reference_canonical_text(reference)
-            .unwrap_or_else(|error| std::panic::panic_any(error));
+        let triple =
+            fsl_eval::simulation::model::reference_canonical_text(reference)
+                .unwrap_or_else(|error| std::panic::panic_any(error));
         let monitor = monitor.map_or("null".to_owned(), |key| format!(r#"["formula",{key}]"#));
         format!(
             r#"["filament.probability-product-key/v1",{triple},null,null,["filament.simulation.state-key/v1",{MODEL}],{monitor},null,null]"#
@@ -555,12 +556,10 @@ mod tests {
         let bounds = bounds(&cancel);
         let exec = route(&bounds, ROOMY);
         let bound_reference = binding();
-        let bound = model_state_key(Some(&bound_reference), MODEL.as_bytes(), limits(), &cancel)
-            .unwrap_or_else(|error| std::panic::panic_any(error));
-        assert_eq!(
-            bound.as_bytes(),
-            bound_vector(&bound_reference, None).as_bytes()
-        );
+        let bound =
+            model_state_key(Some(&bound_reference), MODEL.as_bytes(), limits(), &cancel)
+                .unwrap_or_else(|error| std::panic::panic_any(error));
+        assert_eq!(bound.as_bytes(), bound_vector(&bound_reference, None).as_bytes());
         let other = reference("d");
         let rebound = model_state_key(Some(&other), MODEL.as_bytes(), limits(), &cancel)
             .unwrap_or_else(|error| std::panic::panic_any(error));
@@ -591,8 +590,12 @@ mod tests {
             Err(other) => std::panic::panic_any(other),
             Ok(_) => panic!("a noncanonical model key is refused"),
         }
-        match model_state_key_with_budget(None, spaced.as_bytes(), IdentityLimits::default(), &exec)
-        {
+        match model_state_key_with_budget(
+            None,
+            spaced.as_bytes(),
+            IdentityLimits::default(),
+            &exec,
+        ) {
             Err(ModelKeyError::Unsupported("canonical raw model identity")) => {}
             Err(other) => std::panic::panic_any(other),
             Ok(_) => panic!("a noncanonical budgeted model key is refused"),
@@ -659,7 +662,7 @@ mod tests {
             &closed,
         ) {
             Err(ModelKeyError::Stopped(filament_exact::Stop::Physical(
-                filament_exact::PhysicalStop::WorkspaceLimit { bound: 0, .. },
+                filament_exact::PhysicalStop::WorkspaceLimit { bound: 0, .. }
             ))) => {}
             Err(other) => std::panic::panic_any(other),
             Ok(_) => panic!("closed builder storage rejects the model key"),
@@ -681,7 +684,7 @@ mod tests {
             &stopped_exec,
         ) {
             Err(ModelKeyError::Stopped(filament_exact::Stop::Cancelled {
-                cause: CancelCause::Deadline,
+                cause: CancelCause::Deadline
             })) => {}
             Err(other) => std::panic::panic_any(other),
             Ok(_) => panic!("a cancelled budgeted key build remains cancelled"),
