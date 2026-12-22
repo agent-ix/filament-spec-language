@@ -502,20 +502,6 @@ impl PreparedEntries for PreparedJit<'_> {
             };
             clause_arguments.push(value);
         }
-        let initial_live_occurrences = match frame_occurrences(&clause_arguments, exec) {
-            Ok(count) => count.unwrap_or(u64::MAX),
-            Err(stop) => return stopped_before_entry(stop, &compiled.site, exec, 0),
-        };
-        let live = match crate::kernel::admit_live_frame(
-            limits.session.held,
-            Some(initial_live_occurrences),
-            limits.session.live_occurrences,
-        ) {
-            Ok(live) => live,
-            Err(stop) => {
-                return stopped_before_entry(stop, &compiled.site, exec, limits.session.held)
-            }
-        };
         let environment = input
             .current
             .as_ref()
@@ -524,7 +510,7 @@ impl PreparedEntries for PreparedJit<'_> {
             compiled,
             &clause_arguments,
             environment,
-            (live, limits.session.live_occurrences),
+            (limits.session.held, limits.session.live_occurrences),
             exec,
         )
     }

@@ -613,9 +613,9 @@ fn source_state_clause_retains_false_selected_precondition_as_model_undefined() 
     }
 }
 
-/// FR-107-AC-23 / NFR-130-AC-3: request-scoped clause evaluation carries the
-/// caller's live-occurrence limit into nested applications.
-#[trace("FR-107-AC-23", "NFR-130-AC-3")]
+/// NFR-130-AC-3: request-scoped clause evaluation carries the caller's
+/// live-occurrence limit into nested applications.
+#[trace("NFR-130-AC-3")]
 #[test]
 fn execute_clause_uses_the_callers_live_occurrence_limit() {
     let (graph, view) = graph("pre F using v on M::A::ready { self.ready() }", true);
