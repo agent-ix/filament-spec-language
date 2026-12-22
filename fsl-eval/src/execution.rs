@@ -436,6 +436,7 @@ pub trait PreparedEntries {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
+        limits: &CallLimits,
         ctx: &mut EvalContext<'_>,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure>;
@@ -692,13 +693,22 @@ impl PreparedEntries for InterpreterPrepared<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
+        limits: &CallLimits,
         ctx: &mut EvalContext<'_>,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
         if let Some(cause) = cancel.cause() {
             return Err(CallFailure::Cancelled(cause));
         }
-        let evaluated = self.package.evaluate_clause(clause, input, ctx);
+        let evaluated = crate::value::evaluate_source_clause_with_observation(
+            self.package,
+            clause,
+            input,
+            None,
+            limits.session,
+            ctx,
+            None,
+        );
         if let Some(cause) = cancel.tripped() {
             return Err(CallFailure::Cancelled(cause));
         }
@@ -888,7 +898,15 @@ pub fn execute(
             run,
             cancel,
         }),
-        ExecuteSelection::Clause { clause, input } => prepared.evaluate(clause, input, ctx, cancel),
+        ExecuteSelection::Clause { clause, input } => prepared.evaluate(
+            clause,
+            input,
+            &CallLimits {
+                session: limits.session,
+            },
+            ctx,
+            cancel,
+        ),
         ExecuteSelection::Expression {
             expression,
             arguments,

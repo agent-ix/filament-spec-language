@@ -4042,6 +4042,7 @@ impl ModelEvaluator for CheckedPackage {
             clause,
             observations,
             Some(types),
+            filament_eval::SessionLimits::default(),
             ctx,
             None,
         )

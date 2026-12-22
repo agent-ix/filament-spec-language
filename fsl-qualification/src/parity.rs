@@ -1463,7 +1463,15 @@ fn evaluate_clause(
     let bounds = fsl_replay_spine::route::route_bounds(value_limits, cancel);
     let mut ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-    prepared.evaluate(clause, observations, &mut ctx, cancel)
+    prepared.evaluate(
+        clause,
+        observations,
+        &CallLimits {
+            session: Default::default(),
+        },
+        &mut ctx,
+        cancel,
+    )
 }
 
 fn copy_values(
@@ -2838,10 +2846,11 @@ mod generator_tests {
             &self,
             clause: &QualifiedName,
             input: &AdmittedObservations,
+            limits: &CallLimits,
             ctx: &mut fsl_eval::context::EvalContext<'_>,
             cancel: &Cancel,
         ) -> Result<Evaluation, CallFailure> {
-            self.inner.evaluate(clause, input, ctx, cancel)
+            self.inner.evaluate(clause, input, limits, ctx, cancel)
         }
 
         fn evaluate_expression(

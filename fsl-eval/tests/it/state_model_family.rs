@@ -613,6 +613,61 @@ fn source_state_clause_retains_false_selected_precondition_as_model_undefined() 
     }
 }
 
+/// FR-107-AC-23 / NFR-130-AC-3: request-scoped clause evaluation carries the
+/// caller's live-occurrence limit into nested applications.
+#[trace("FR-107-AC-23", "NFR-130-AC-3")]
+#[test]
+fn execute_clause_uses_the_callers_live_occurrence_limit() {
+    let (graph, view) = graph("pre F using v on M::A::ready { self.ready() }", true);
+    let observations = observations(&graph, &view);
+    let package = CheckedPackage::link(graph);
+    let request = ExecuteRequest {
+        selection: ExecuteSelection::Clause {
+            clause: QualifiedName::unqualified(
+                "F",
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("clause name"),
+            input: observations,
+        },
+        backend: ExecutionBackendChoice::Interpreter,
+    };
+    let limits = ExecuteLimits {
+        prepare: fsl_eval::execution::PrepareLimits::default(),
+        session: SessionLimits {
+            live_occurrences: 0,
+            held: 0,
+            held_frames: 0,
+        },
+    };
+    let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(
+        filament_semantic_value::supplied_stop::SuppliedLimits::default(),
+        route::bounds(),
+        route::builder(route::STORAGE_BYTES),
+    )
+    .expect("supplied run initializes");
+    let evaluated = fsl_eval::execution::execute(
+        &package,
+        &request,
+        &SuppliedBackends::default(),
+        &limits,
+        &mut route::root(&route::bounds()),
+        &mut run,
+        &filament_exact::Cancel::new(),
+    )
+    .expect("the clause reaches the evaluator")
+    .evaluation;
+    assert!(matches!(
+        evaluated.outcome,
+        FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::ValueLimit {
+            limit: filament_exact::LimitKind::LiveOccurrences,
+            bound: 0,
+            ..
+        }))
+    ));
+}
+
 /// FR-107-AC-19/-20: the first precondition that is not `Completed(true)`,
 /// an undefined one included, ends the preconditions, so a later one has no
 /// entry; postconditions are skipped unless every precondition completes
