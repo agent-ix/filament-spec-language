@@ -1335,30 +1335,34 @@ fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
 
     let mut subject = world.subject(&["a"]);
     subject.simulation.input.source_read = Some(held);
-    let resolve = |simulation: &_| {
+    let resolve = |simulation: &_, bounds: &filament_exact::Bounds| {
         ClauseIdentity::resolve_for_run(
             fsl_package::provide_package,
             simulation,
             package,
             temporal,
             &selections,
-            fixture_bounds(),
+            bounds,
             fixture_storage(),
         )
     };
     subject.simulation.limits.emit = emit;
     let reads = fsl_package::test_support::strict_read_count();
-    assert_eq!(resolve(&subject.simulation), Ok(clause_read_back));
+    let bounds = fixture_bounds();
+    assert_eq!(resolve(&subject.simulation, &bounds), Ok(clause_read_back));
     assert_eq!(fsl_package::test_support::strict_read_count(), reads);
     let cancelled = Cancel::new();
     cancelled.cancel(CancelCause::Requested);
+    let cancelled_bounds = filament_exact::Bounds::new(*bounds.limits(), cancelled.clone());
     assert!(matches!(
-        resolve(&subject.simulation),
-        Err(ClauseRootRefusal::Cancelled(_))
+        resolve(&subject.simulation, &cancelled_bounds),
+        Err(ClauseRootRefusal::Stopped(filament_exact::Stop::Cancelled {
+            cause: CancelCause::Requested
+        }))
     ));
     subject.simulation.limits.emit = under;
     assert!(matches!(
-        resolve(&subject.simulation),
+        resolve(&subject.simulation, &bounds),
         Err(ClauseRootRefusal::Limit(limit))
             if limit.setting() == fsl_foundation::Setting::I2InputBytes
     ));
