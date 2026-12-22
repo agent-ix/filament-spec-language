@@ -1122,7 +1122,7 @@ fn a_plan_synthesis_applies_the_callers_observation_setting() {
 /// naming the limit, never `no-candidate`.
 #[test]
 #[trace("FSpec-TC-1602", "FSpec-FR-194-AC-10")]
-fn a_work_limited_synthesis_is_incomplete() {
+fn a_max_steps_limited_synthesis_is_incomplete() {
     let (_, value) = run(
         &pick("Pick * Pick = 50", ""),
         false,
@@ -5693,8 +5693,7 @@ fn run_member(
     }
 }
 
-/// A value predicate true of every argument, whose evaluation charges more
-/// than five work units.
+/// A value predicate true of every argument, with six addition operations.
 fn costly_predicate() -> (String, Value) {
     (
         format!(

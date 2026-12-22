@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Bracket nesting, chain lengths, work budget and stack safety for the
+//! Bracket nesting, chain lengths, parser-step bounds and stack safety for the
 //! complete-V1 parser. Every parse runs on a 512 KiB thread at the default
 //! ceilings; see `tests/it/nesting_levels.rs` in the root crate for the
 //! native parser.
@@ -192,7 +192,7 @@ fn deepest_options(limits: SyntaxLimits) -> usize {
 }
 
 /// `fsl_cst::SyntaxLimits` holds source bytes, tokens, nodes and parser work
-/// units, each set through its builder method; the work units bound the
+/// steps, each set through its builder method; parser steps bound the
 /// parse; and brackets nested 10,000 deep parse at the default limits.
 #[trace("TC-723", "FR-256-AC-3")]
 #[test]
@@ -221,9 +221,9 @@ fn ten_thousand_nested_brackets_parse_at_the_default_limits() {
         text.as_bytes(),
         SyntaxLimits::default().with_steps(1),
     )
-    .expect_err("one work unit per token is too few to parse");
+    .expect_err("one parser step per token is too few to parse");
     assert!(
-        matches!(refused_limit(&starved), SyntaxLimit::Work { .. }),
+        matches!(refused_limit(&starved), SyntaxLimit::Steps { .. }),
         "{starved:?}"
     );
     on_bounded_stack(|| {
@@ -332,11 +332,11 @@ fn nested_trailing_comma_typo_recovery_points_at_the_offending_comma() {
     });
 }
 
-// NFR-001 and FR-255: a caller-selected work budget is honored independently
+// NFR-001 and FR-255: a caller-selected parser-step bound is honored independently
 // of the parser's memoization and the default allowance per source token.
 #[trace("TC-012")]
 #[test]
-fn a_work_budget_refusal_names_the_work_limit() {
+fn a_parser_step_bound_refusal_names_the_step_limit() {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     on_bounded_stack(move || {
         let text = function("not not not not true");
@@ -350,9 +350,9 @@ fn a_work_budget_refusal_names_the_work_limit() {
             text.as_bytes(),
             SyntaxLimits::default().with_steps(1),
         )
-        .expect_err("the selected work budget is exhausted");
+        .expect_err("the selected parser-step bound is exhausted");
         assert!(
-            matches!(refused_limit(&error), SyntaxLimit::Work { .. }),
+            matches!(refused_limit(&error), SyntaxLimit::Steps { .. }),
             "{error:?}"
         );
         assert_eq!(error.phase, Phase::Parse);

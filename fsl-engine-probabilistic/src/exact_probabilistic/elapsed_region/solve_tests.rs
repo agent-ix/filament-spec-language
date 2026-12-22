@@ -24,8 +24,8 @@ pub(super) fn run_scenario<'model, S: Scenario<'model>>(name: &str, scenario: &m
         "finite_paths_reserves_working_storage_before_materializing_a_tree" => {
             finite_paths_reserves_working_storage_before_materializing_a_tree(scenario)
         }
-        "finite_paths_preserves_cancellation_and_work_limits" => {
-            finite_paths_preserves_cancellation_and_work_limits(scenario)
+        "finite_paths_preserves_cancellation_and_search_limits" => {
+            finite_paths_preserves_cancellation_and_search_limits(scenario)
         }
         _ => return false,
     }
@@ -176,7 +176,7 @@ fn finite_paths_reserves_working_storage_before_materializing_a_tree<
 
 #[trace("FR-877-AC-10")]
 #[cfg(feature = "test-support")]
-fn finite_paths_preserves_cancellation_and_work_limits<'model, S: Scenario<'model>>(
+fn finite_paths_preserves_cancellation_and_search_limits<'model, S: Scenario<'model>>(
     scenario: &mut S,
 ) {
     let item = fixture::shared(Cancel::new());

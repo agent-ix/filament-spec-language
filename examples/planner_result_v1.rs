@@ -491,8 +491,8 @@ pub fn produce_unsupported() -> Result<Value, Box<dyn std::error::Error>> {
     Ok(pair.to_wire())
 }
 
-/// Emit a genuine work-limited result with a nonempty visited-slot prefix.
-pub fn produce_work_limited_prefix() -> Result<Value, Box<dyn std::error::Error>> {
+/// Emit a genuine `planner.max_steps`-limited result with a visited-slot prefix.
+pub fn produce_step_limited_prefix() -> Result<Value, Box<dyn std::error::Error>> {
     let context = FixtureContext::new();
     let exec = context.exec();
     let (package, request_bytes, dependencies) = producer_input(true, MEMBERS, &exec)?;
@@ -548,7 +548,7 @@ pub fn produce_work_limited_prefix() -> Result<Value, Box<dyn std::error::Error>
             return Ok(document);
         }
     }
-    Err("no work limit produced a nonempty incomplete prefix with discharges".into())
+    Err("no planner.max_steps bound produced an incomplete prefix with discharges".into())
 }
 
 /// Emit a real proof result downgraded by the `RequireCertified` policy.

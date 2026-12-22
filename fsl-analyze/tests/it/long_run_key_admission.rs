@@ -298,6 +298,21 @@ fn model_representation_bits_are_distinct_from_probability_value_bits() {
     );
     assert!(matches!(result, Err(ProbabilityDocumentError::Stopped(ref record))
         if record.cause == StopCause::ValueLimit && record.setting == Some("value.integer_bits")));
+    let equal_bounds = ProbabilityBounds::new(&ceiling, &cancel);
+    let equal_check = ProbabilityCheck::start(&equal_bounds);
+    let equal_result = subject.check_document_as_with_work_scope(
+        world.package.checked().probabilistic_model().claims(),
+        &item,
+        &bytes,
+        fsl_replay::CertificateRole::Claim,
+        ceiling,
+        &cancel,
+        &equal_check,
+    );
+    assert!(matches!(equal_result, Err(ProbabilityDocumentError::Stopped(ref record))
+        if record.cause == StopCause::ValueLimit
+            && record.setting == Some("value.integer_bits")
+            && record.bound == Some(ceiling.scalar_bits)));
 }
 
 #[trace("TC-1401", "FR-201-AC-30")]

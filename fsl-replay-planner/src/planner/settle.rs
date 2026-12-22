@@ -35,21 +35,21 @@ use fsl_replay_base::result::terminal_data::IncompleteCause;
 use super::compose::{settle_composition, DischargeRecord};
 use super::entry::LimitFacts;
 use super::{InterfaceMismatch, InterfaceMismatchWire};
-use super::request::DEFAULT_MAX_WORK;
+use super::request::DEFAULT_MAX_STEPS;
 
-/// The planner's work budget (FSpec FR-492 `limits.max_steps`, FR-461 setting
-/// `planner.max_steps`): one unit per slot read, per pool entry compared and
-/// per fixed-point iteration checked.
+/// The planner's search-step bound (FSpec FR-492 `limits.max_steps`, FR-461
+/// setting `planner.max_steps`): one visit per slot read, pool entry compared
+/// and fixed-point iteration checked.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Budget {
-    /// The units the planner may spend when the request sets none.
+    /// The `planner.max_steps` visits allowed when the request sets no bound.
     pub max_steps: u64,
 }
 
 impl Default for Budget {
     fn default() -> Self {
         Self {
-            max_steps: DEFAULT_MAX_WORK,
+            max_steps: DEFAULT_MAX_STEPS,
         }
     }
 }
@@ -146,7 +146,7 @@ pub enum PlannerCause {
         /// The limit a `limit-reached` cause names.
         limit: Option<LimitFacts>,
     },
-    /// The planner's own work budget stopped it: `limit-reached{limit:
+    /// The planner's own search-step bound stopped it: `limit-reached{limit:
     /// max_steps, value, setting: planner.max_steps}`.
     StepLimit {
         /// The budget.
@@ -454,7 +454,7 @@ pub(crate) fn settle_declared(
     for (index, (derived, request_slot)) in declaration.slots.iter().zip(&request.slots).enumerate()
     {
         request.account_step("planner_slot_settlement")?;
-        // One work unit per slot read.
+        // FR-492: one search-step visit per slot read.
         if u64::try_from(index).unwrap_or(u64::MAX) >= max_steps {
             return Ok(PlannerResult {
                 item,

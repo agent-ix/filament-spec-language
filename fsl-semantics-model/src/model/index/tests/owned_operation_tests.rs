@@ -12,7 +12,6 @@ use super::*;
 struct Derived<'a> {
     package: &'a Arc<DomainPackage>,
     records: &'a RecordIndex,
-    type_fact_counts: &'a BTreeMap<DeclarationKey, u64>,
     reference_models: Vec<Derived<'a>>,
     source_spellings: &'a Arc<crate::model::spelling::SourceSpellings>,
 }
@@ -21,7 +20,6 @@ fn derived(index: &ModelIndex) -> Derived<'_> {
     Derived {
         package: &index.package,
         records: &index.records,
-        type_fact_counts: &index.type_fact_counts,
         reference_models: index
             .reference_models
             .iter()
@@ -34,7 +32,6 @@ fn derived(index: &ModelIndex) -> Derived<'_> {
 fn prior_eq(left: &ModelIndex, right: &ModelIndex) -> bool {
     left.package == right.package
         && left.records == right.records
-        && left.type_fact_counts == right.type_fact_counts
         && left.reference_models.len() == right.reference_models.len()
         && left
             .reference_models
@@ -65,10 +62,6 @@ fn model_reference_pairs_and_all_debug_modes_preserve_the_prior_contract() {
         ] {
             assert_eq!(actual, expected.replace("Derived {", "ModelIndex {"));
         }
-        right.type_fact_counts.insert(key("Different"), 1);
-        assert_eq!(left == right, prior_eq(&left, &right));
-        assert_ne!(left, right);
-        right.type_fact_counts.clear();
         right.reference_models.pop();
         assert_eq!(left == right, prior_eq(&left, &right));
         assert_ne!(left, right);

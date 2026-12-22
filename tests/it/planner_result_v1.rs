@@ -123,7 +123,7 @@ fn pair_shape_and_request_identity_use_the_complete_canonical_value() {
     unknown_slot_value["result"]["slots"][0]["value"] = json!("almost-proved");
     assert!(PlannerResultPair::read(unknown_slot_value, &fixture.exec()).is_err());
 
-    let mut incomplete_without_cause = runtime_example::produce_work_limited_prefix()
+    let mut incomplete_without_cause = runtime_example::produce_step_limited_prefix()
         .expect("the producer emits a real incomplete result");
     incomplete_without_cause["result"]
         .as_object_mut()
@@ -143,7 +143,7 @@ fn pair_shape_and_request_identity_use_the_complete_canonical_value() {
     empty_mismatch["result"]["mismatch"] = json!({});
     assert!(PlannerResultPair::read(empty_mismatch, &fixture.exec()).is_err());
 
-    let incomplete = runtime_example::produce_work_limited_prefix()
+    let incomplete = runtime_example::produce_step_limited_prefix()
         .expect("the producer emits a real incomplete result");
     let mut invented_cause = incomplete.clone();
     invented_cause["result"]["cause"] = json!({"type": "invented-cause"});
@@ -202,8 +202,8 @@ fn changed_premises_pool_discharge_and_effective_limit_invalidate_prior_evidence
 #[test]
 fn incomplete_result_slots_may_be_a_contiguous_visited_prefix() {
     let fixture = FixtureContext::new();
-    let prefix = runtime_example::produce_work_limited_prefix()
-        .expect("a real planner work limit emits an incomplete prefix");
+    let prefix = runtime_example::produce_step_limited_prefix()
+        .expect("a real planner.max_steps bound emits an incomplete prefix");
     let pair = PlannerResultPair::read(prefix.clone(), &fixture.exec())
         .expect("the genuine prefix is valid");
     assert_eq!(pair.result()["value"], "incomplete");
@@ -219,13 +219,13 @@ fn incomplete_result_slots_may_be_a_contiguous_visited_prefix() {
     assert!(visited > 0 && visited < requested);
     let rows = pair.result()["discharge"]["discharges"]
         .as_array()
-        .expect("work-limited discharge rows");
+        .expect("step-limited discharge rows");
     assert!(!rows.is_empty());
     assert!(rows.iter().all(|row| row["slot"]
         .as_u64()
         .is_some_and(|slot| slot < visited as u64)));
     runtime_example::validate_pair(prefix.clone())
-        .expect("the current request admits its matching work-limited result");
+        .expect("the current request admits its matching step-limited result");
 
     let full = pair_document();
     let unvisited = full["result"]["discharge"]["discharges"]

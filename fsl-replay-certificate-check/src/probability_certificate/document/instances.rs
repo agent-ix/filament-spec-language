@@ -541,20 +541,19 @@ fn holds<P: StatePredicate>(
     meter: &ProbabilityCheck<'_>,
 ) -> Result<bool, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::PredicateReading;
-    let readings = system.state_predicates_bound(
-        state,
-        &[(
-            predicate,
-            over,
-            vec![filament_exact::Value::Reference(instance.clone())],
-        )],
-        &mut meter.ctx_mut(),
-    );
+    let mut readings = system
+        .state_predicates_bound(
+            state,
+            &[(
+                predicate,
+                over,
+                vec![filament_exact::Value::Reference(instance.clone())],
+            )],
+            &mut meter.ctx_mut(),
+        )
+        .map_err(|stop| super::timed::expansion_stop(meter, stop))?;
     poll(cancel)?;
-    let reading = readings
-        .map_err(|stop| expansion_error(meter, stop))?
-        .pop()
-        .ok_or(ProbabilityDocumentError::Malformed)?;
+    let reading = readings.pop().ok_or(ProbabilityDocumentError::Malformed)?;
     match reading {
         PredicateReading::True => Ok(true),
         PredicateReading::False => Ok(false),
@@ -663,21 +662,22 @@ fn moves(
 ) -> Result<Vec<WeightedStep>, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::Unsteppable;
     let steps = if let Some(workload) = workload {
-        let stepped = system.weighted_steps(state, workload, &mut meter.ctx_mut());
+        let stepped = system
+            .weighted_steps(state, workload, &mut meter.ctx_mut())
+            .map_err(|stop| super::timed::expansion_stop(meter, stop))?;
         poll(cancel)?;
-        stepped.map_err(|stop| expansion_error(meter, stop))?
-            .map_err(|stop| {
-                ProbabilityDocumentError::Build(Box::new(match stop {
-                    Unsteppable::NotMarkov(cause) => crate::ExactProbBuildIssue::NotMarkov(cause),
-                    Unsteppable::UndecidedSuccessor(_) => {
-                        crate::ExactProbBuildIssue::UndecidedSuccessor
-                    }
-                }))
-            })?
+        stepped.map_err(|stop| {
+            ProbabilityDocumentError::Build(Box::new(match stop {
+                Unsteppable::NotMarkov(cause) => crate::ExactProbBuildIssue::NotMarkov(cause),
+                Unsteppable::UndecidedSuccessor(_) => {
+                    crate::ExactProbBuildIssue::UndecidedSuccessor
+                }
+            }))
+        })?
     } else {
         let actions = system
             .actions(state, &mut meter.ctx_mut())
-            .map_err(|stop| expansion_error(meter, stop))?
+            .map_err(|stop| super::timed::expansion_stop(meter, stop))?
             .map_err(|_| ProbabilityDocumentError::Unsupported)?;
         let mut steps = Vec::new();
         for action in actions {
@@ -718,20 +718,6 @@ fn moves(
         .into_iter()
         .filter(|step| !step.probability.is_zero())
         .collect())
-}
-
-/// Preserve kernel storage and value stops produced while expanding a model
-/// input; only non-kernel expansion refusals remain build issues.
-fn expansion_error(
-    meter: &ProbabilityCheck<'_>,
-    mut stop: fsl_eval::simulation::ExpansionStop,
-) -> ProbabilityDocumentError {
-    match stop.kernel.take() {
-        Some(kernel) => meter.stop_error(*kernel),
-        None => ProbabilityDocumentError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(
-            stop,
-        ))),
-    }
 }
 
 #[implements("FR-875-AC-9", "FR-875-AC-10")]
@@ -1105,7 +1091,7 @@ fn canonical_initials(
     let mut storage = 0_u64;
     let initials = system
         .try_initial(&mut meter.ctx_mut())
-        .map_err(|stop| expansion_error(meter, stop))?;
+        .map_err(|stop| super::timed::expansion_stop(meter, stop))?;
     for state in initials {
         poll(cancel)?;
         let (key, _) = system
@@ -1155,7 +1141,7 @@ impl Instances {
         Ok(Self {
             initials: system
                 .try_initial(&mut meter.ctx_mut())
-                .map_err(|stop| expansion_error(meter, stop))?,
+                .map_err(|stop| super::timed::expansion_stop(meter, stop))?,
             overs,
             each: instances_of(system, value_type, meter)?,
         })
@@ -3342,7 +3328,7 @@ pub(in crate::probability_certificate) fn replay_on_each_undefined_witness_with_
         };
         let initial = system
             .try_initial(&mut meter.ctx_mut())
-            .map_err(|stop| expansion_error(meter, stop))?;
+            .map_err(|stop| super::timed::expansion_stop(meter, stop))?;
         let named_initial = model_bytes(system, &evidence.initial, meter)?;
         let mut start = None;
         for state in &initial {
@@ -3659,7 +3645,7 @@ fn replay_on_each_window_subsystem(
         })?;
         let initials = timed
             .initial(&meter.ctx())
-            .map_err(|stop| expansion_error(meter, stop))?;
+            .map_err(|stop| super::timed::expansion_stop(meter, stop))?;
         let Some(initial) = initials.get(root.initial_index as usize) else {
             return Ok(Replay::Parity);
         };
@@ -5995,7 +5981,7 @@ fn check_timed_windows_mode(
         let scale = super::timed::window_digital_scale(system, &timed, claim, limits, cancel)?;
         let starts = timed
             .initial(&meter.ctx())
-            .map_err(|stop| expansion_error(meter, stop))?;
+            .map_err(|stop| super::timed::expansion_stop(meter, stop))?;
         let instances = Instances::of(system, claim, meter)?;
         if starts.len() != instances.initials.len() {
             return Err(ProbabilityDocumentError::Malformed);

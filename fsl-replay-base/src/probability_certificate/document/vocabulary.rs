@@ -152,6 +152,24 @@ impl ProbabilityDocumentLimits {
             )
         }
     }
+
+    /// Project a scalar bit requirement onto the active interval precision
+    /// bound, preserving whether the raw requirement was exact or a lower
+    /// bound. An unrepresentable scalar requirement remains a conservative
+    /// lower bound after scaling.
+    pub fn interval_scalar_needed(needed: filament_exact::Needed) -> filament_exact::Needed {
+        match needed {
+            filament_exact::Needed::Exact(bits) => {
+                filament_exact::Needed::Exact(bits.div_ceil(INTERVAL_BITS_PER_PRECISION_BIT))
+            }
+            filament_exact::Needed::AtLeast(bits) => {
+                filament_exact::Needed::AtLeast(bits.div_ceil(INTERVAL_BITS_PER_PRECISION_BIT))
+            }
+            filament_exact::Needed::Unrepresentable => filament_exact::Needed::AtLeast(
+                u64::MAX / INTERVAL_BITS_PER_PRECISION_BIT + 1,
+            ),
+        }
+    }
 }
 
 /// The two workload states EN-5 refuses until the standard rules between FR-204's

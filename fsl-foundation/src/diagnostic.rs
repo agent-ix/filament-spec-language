@@ -474,9 +474,9 @@ pub enum SyntaxLimit {
         /// Selected syntax-node ceiling.
         bound: usize,
     },
-    /// Parser work budget, in interpreter steps.
-    Work {
-        /// Step budget: a fixed number of steps per significant token of
+    /// Parser-step bound, in interpreter steps.
+    Steps {
+        /// Step bound: a fixed number of steps per significant token of
         /// the unit, plus one token's worth for the end of input.
         bound: usize,
     },
@@ -492,7 +492,7 @@ impl core::fmt::Display for SyntaxLimit {
         match self {
             Self::Tokens { bound } => write!(f, "token ceiling of {bound} tokens exhausted"),
             Self::Nodes { bound } => write!(f, "syntax node ceiling of {bound} nodes exhausted"),
-            Self::Work { bound } => write!(f, "parser work budget of {bound} steps exhausted"),
+            Self::Steps { bound } => write!(f, "parser-step bound of {bound} steps exhausted"),
             Self::SourceBytes { bound } => {
                 write!(f, "source byte ceiling of {bound} bytes exhausted")
             }
@@ -506,7 +506,7 @@ impl SyntaxLimit {
         match self {
             Self::Tokens { .. } => LimitKind::TokenCount,
             Self::Nodes { .. } => LimitKind::NodeCount,
-            Self::Work { .. } => LimitKind::StepBudget,
+            Self::Steps { .. } => LimitKind::StepBudget,
             Self::SourceBytes { .. } => LimitKind::InputBytes,
         }
     }
@@ -1293,7 +1293,7 @@ mod foundation_tests {
         let span = Span { start: 0, end: 1 };
         let cases = [
             (SyntaxLimit::Nodes { bound: 4 }, Code::StageLimitExceeded),
-            (SyntaxLimit::Work { bound: 4 }, Code::StageLimitExceeded),
+            (SyntaxLimit::Steps { bound: 4 }, Code::StageLimitExceeded),
             (
                 SyntaxLimit::SourceBytes { bound: 4 },
                 Code::StageLimitExceeded,

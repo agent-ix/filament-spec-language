@@ -138,6 +138,35 @@ fn cyclic_and_native_preserve_raw_post_and_full_key_identity_causes() {
         ),
         "one-bit representation admission result: {result:?}"
     );
+    let pending_root = TestRoot::new();
+    let pending_exec = fsl_replay_spine::route::route_ctx(
+        pending_root.bounds(),
+        filament_eval::StorageLimits {
+            pending_bytes: 0,
+            builder_bytes: crate::route::STORAGE_BYTES,
+        },
+    );
+    let pending_item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(
+        pending_exec,
+        limits().state_edge_visits,
+    );
+    let pending_storage = admit_cyclic_eventual_subject_with_identity(
+        &system,
+        world.claim("Growth"),
+        limits(),
+        &cancel,
+        &pending_item,
+        IdentityLimits::default(),
+    );
+    assert!(
+        matches!(
+            &pending_storage,
+            Err(ProbabilityDocumentError::Stopped(record))
+                if record.cause == StopCause::StorageLimit
+                    && record.setting == Some("storage.pending_bytes")
+        ),
+        "pending storage admission result: {pending_storage:?}"
+    );
     identity_error(
         admit(
             &world,
