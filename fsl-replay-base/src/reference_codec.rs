@@ -1870,7 +1870,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
     fn encode_transition_in(
         &self,
         transition: &ModelTransition,
-        scope: &mut Scope<'_, 'm>,
+        scope: &mut Scope<'_>,
         form: Arguments,
     ) -> Result<Value, ReferenceCodecError> {
         let identity = scope.member("operation", |s| parse_text(transition.operation(), s))?;
