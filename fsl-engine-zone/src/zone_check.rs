@@ -55,7 +55,7 @@ pub use task_certificate::{
     no_release_task_product_certificate, task_product_certificate, TaskCertificateRefusal,
 };
 pub use task_product::{
-    check_task_product, TaskProductSearchFrontier,
+    check_task_product, TaskProductSearchFrontier, TaskProductSearchLimits,
     TaskProductSearchOutcome, TaskProductSearchRefusal, TaskProductSearchRefutation,
     TaskProductSearchStop,
 };
