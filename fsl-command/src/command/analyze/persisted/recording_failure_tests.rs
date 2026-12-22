@@ -115,7 +115,7 @@ fn genuine_source_and_package_acquisition_failure_retains_original_rows_in_both_
             &directory.path().join("analyze.json"),
             RunLimits::default(),
             &caller_limits(),
-            &NativeOnly,
+            &mut NativeOnly,
             Vec::new(),
             &ProviderOptions::default(),
             &cancel,

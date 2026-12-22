@@ -1803,8 +1803,9 @@ mod tests {
         let cancel = Cancel::new();
         let engines =
             super::super::analyze::engines_with(Vec::new(), &ProviderOptions::default()).unwrap();
+        let mut negotiator = NoNegotiation;
         let settle = Settle {
-            negotiator: std::cell::RefCell::new(&mut NoNegotiation),
+            negotiator: std::cell::RefCell::new(&mut negotiator),
             engines: &engines,
             cancel: &cancel,
             deadline: None,

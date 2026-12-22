@@ -164,7 +164,7 @@ pub(super) mod outcome_read_tests {
             &path,
             crate::command::RunLimits::default(),
             &crate::command::CommandLimits::prove(),
-            &NativeOnly,
+            &mut NativeOnly,
             Vec::new(),
             &ProviderOptions::default(),
             &filament_exact::Cancel::new(),

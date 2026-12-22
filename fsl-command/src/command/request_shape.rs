@@ -1379,7 +1379,7 @@ mod tests {
                 .all(|name| std::env::var_os(name).is_none()),
             "the evidence oracle assumes a host with neither FSL_TOOL_JAVA nor FSL_TOOL_TLA2TOOLS"
         );
-        let result = super::super::run(&crate::command::RunRequest {
+        let result = super::super::run(&mut crate::command::RunRequest {
             export: Some(ExportSelection::Evidence),
             limits: RunLimits::default(),
             overrides: RequestOverrides::default(),

@@ -821,7 +821,8 @@ mod tests {
             ..RequestOverrides::default()
         };
         let cancel = Cancel::new();
-        let mut run = RunRequest::new(&path, &mut NoNegotiation);
+        let mut negotiator = NoNegotiation;
+        let mut run = RunRequest::new(&path, &mut negotiator);
         run.overrides = overrides;
         let selection = super::with_fake_elapsed(
             Duration::from_millis(super::DEFAULT_DEADLINE_MS + 1),
@@ -967,7 +968,7 @@ mod tests {
         }});
         std::fs::write(&path, request.to_string()).unwrap();
         let control = command::run_trusted_local(
-            &RunRequest::new(&path, &mut NoNegotiation),
+            &mut RunRequest::new(&path, &mut NoNegotiation),
             DeadlineSupply::Unbounded,
         )
         .unwrap();
@@ -975,7 +976,7 @@ mod tests {
         request["request"]["deadline_ms"] = serde_json::json!(0);
         std::fs::write(&path, request.to_string()).unwrap();
         let error = command::run_trusted_local(
-            &RunRequest::new(&path, &mut NoNegotiation),
+            &mut RunRequest::new(&path, &mut NoNegotiation),
             DeadlineSupply::Unbounded,
         )
         .unwrap_err();
@@ -986,7 +987,7 @@ mod tests {
         ] {
             std::fs::write(&path, external).unwrap();
             let error = command::run_trusted_local(
-                &RunRequest::new(&path, &mut NoNegotiation),
+                &mut RunRequest::new(&path, &mut NoNegotiation),
                 DeadlineSupply::Unbounded,
             )
             .unwrap_err();

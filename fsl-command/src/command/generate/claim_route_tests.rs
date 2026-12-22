@@ -825,7 +825,7 @@ fn analyze_text(directory: &Path, extensions: Option<Value>) -> (Option<u8>, Str
         json!({"format":"native-analyze/1","request":request}).to_string(),
     )
     .unwrap();
-    match crate::command::analyze::analyze(&path, &NoProvider, &Cancel::new()) {
+    match crate::command::analyze::analyze(&path, &mut NoProvider, &Cancel::new()) {
         Err(error) => (None, format!("{error:?}")),
         Ok(result) => (Some(result.exit_code), format!("{:?}", result.value)),
     }

@@ -606,7 +606,7 @@ mod tests {
             &directory.path().join("analyze.json"),
             RunLimits::default(),
             &caller,
-            &NativeOnly,
+            &mut NativeOnly,
             Vec::new(),
             &Default::default(),
             &cancel,

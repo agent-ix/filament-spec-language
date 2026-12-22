@@ -201,7 +201,7 @@ fn finite(case: &Case, records: &[Value]) -> (Value, u8) {
         "items": [{"claim": "Flow", "kind": "global-conformance",
             "recording": recording_identity(), "execution_instance": key()}]}});
     let path = case.write("analyze.json", analyze.to_string().as_bytes());
-    let result = command::analyze(&path, &crate::negotiation::Fr290, &Cancel::new())
+    let result = command::analyze(&path, &mut crate::negotiation::Fr290, &Cancel::new())
         .expect("the finite package request settles");
     (
         result.value.as_value()["items"][0].clone(),
