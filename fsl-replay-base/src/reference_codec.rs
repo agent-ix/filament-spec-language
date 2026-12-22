@@ -171,7 +171,7 @@ pub struct ReferenceCodec<'c, 'm, 'r> {
 /// Nested carrier writers share this budget rather than creating fresh limits.
 pub struct ReferenceScope<'s, 'c, 'm, 'r> {
     codec: &'s ReferenceCodec<'c, 'm, 'r>,
-    pub(crate) scope: Scope<'s, 'm>,
+    pub(crate) scope: Scope<'s>,
     limits: filament_canonical::Limits,
     carrier_depth: usize,
 }
@@ -734,7 +734,7 @@ enum ReferencePurpose {
 
 test_support_public!(pub(crate),
 /// Original scalar resources and member locus shared by nested conversion.
-struct Scope<'a, 'n> {
+struct Scope<'a> {
     bounds: &'a Bounds,
     storage: &'a StorageBudget,
     held: RefCell<Option<StorageLease>>,
@@ -743,7 +743,7 @@ struct Scope<'a, 'n> {
 }
 );
 
-impl Scope<'_, '_> {
+impl Scope<'_> {
     fn count(&mut self, number: u64) -> Result<(), ReferenceCodecError> {
         self.work(1)?;
         if number > 9_007_199_254_740_991 {
@@ -1141,7 +1141,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         &self,
         declaration: &ReferenceDeclaration<'_>,
         object: &str,
-        scope: &mut Scope<'_, '_>,
+        scope: &mut Scope<'_>,
     ) -> Result<ObjectReference, ReferenceCodecError> {
         // Validate the model-owned type and poll bounds before and after the
         // lookup and the allocating reference constructor.
@@ -1230,7 +1230,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         value: &Value,
         purpose: ReferencePurpose,
         _depth: usize,
-        scope: &mut Scope<'_, 'm>,
+        scope: &mut Scope<'_>,
         children: &mut impl Iterator<Item = Value>,
     ) -> Result<Value, ReferenceCodecError> {
         let kind = value
@@ -1469,7 +1469,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         object: &str,
         object_type: &Value,
         universe: &Value,
-        scope: &mut Scope<'_, '_>,
+        scope: &mut Scope<'_>,
     ) -> Result<(), ReferenceCodecError> {
         let objects = match &self.runtime {
             ReferenceRuntime::Model(system) => {
@@ -1502,7 +1502,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         &self,
         value: &Value,
         restore: bool,
-        scope: &mut Scope<'_, 'm>,
+        scope: &mut Scope<'_>,
     ) -> Result<Value, ReferenceCodecError> {
         self.reference_for(
             value,
@@ -1521,7 +1521,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         &self,
         value: &Value,
         purpose: ReferencePurpose,
-        scope: &mut Scope<'_, 'm>,
+        scope: &mut Scope<'_>,
     ) -> Result<Value, ReferenceCodecError> {
         self.reference_in(value, purpose, scope)
     }
@@ -1532,7 +1532,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         &self,
         value: &Value,
         purpose: ReferencePurpose,
-        scope: &mut Scope<'_, 'm>,
+        scope: &mut Scope<'_>,
     ) -> Result<Value, ReferenceCodecError> {
         let (native_output, hex_input, membership) = match purpose {
             ReferencePurpose::Encode => (false, false, false),
@@ -1761,7 +1761,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
     fn restore_transition_in(
         &self,
         value: &Value,
-        scope: &mut Scope<'_, 'm>,
+        scope: &mut Scope<'_>,
         limits: filament_canonical::Limits,
         form: Arguments,
     ) -> Result<ModelTransition, ReferenceCodecError> {
@@ -2105,7 +2105,7 @@ pub fn admit_native_value_bytes(
     parse_text(text, &mut scope)
 }
 
-fn parse_text(text: &str, scope: &mut Scope<'_, '_>) -> Result<Value, ReferenceCodecError> {
+fn parse_text(text: &str, scope: &mut Scope<'_>) -> Result<Value, ReferenceCodecError> {
     match scope.with_admission(|admission| admission.json_value(text.as_bytes())) {
         Err(ReferenceCodecError::Key {
             source: ModelKeyError::Unsupported(json::MALFORMED),
@@ -2117,7 +2117,7 @@ fn parse_text(text: &str, scope: &mut Scope<'_, '_>) -> Result<Value, ReferenceC
 
 fn canonical_text(
     value: &Value,
-    scope: &mut Scope<'_, '_>,
+    scope: &mut Scope<'_>,
     limits: filament_canonical::Limits,
 ) -> Result<String, ReferenceCodecError> {
     let bytes = scope.with_admission(|admission| admission.canonical(value, limits))?;
@@ -2128,7 +2128,7 @@ fn sort_values(
     values: &mut Vec<Value>,
     map: bool,
     unique: bool,
-    scope: &mut Scope<'_, '_>,
+    scope: &mut Scope<'_>,
 ) -> Result<(), ReferenceCodecError> {
     let capacity = values
         .len()
@@ -2457,7 +2457,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
 #[cfg(feature = "test-support")]
 impl<'s, 'c, 'm, 'r> ReferenceScope<'s, 'c, 'm, 'r> {
     /// The resource scope shared by the conversion and its test oracle.
-    pub fn fixture_scope(&mut self) -> &mut Scope<'s, 'm> {
+    pub fn fixture_scope(&mut self) -> &mut Scope<'s> {
         &mut self.scope
     }
 }
@@ -2493,7 +2493,7 @@ mod identity_tests {
         }
     }
 
-    fn scope<'a>(budget: &'a Budget, path: &str) -> Scope<'a, 'static> {
+    fn scope<'a>(budget: &'a Budget, path: &str) -> Scope<'a> {
         Scope {
             bounds: &budget.bounds,
             storage: &budget.storage,
