@@ -2344,7 +2344,7 @@ impl ReadIdentityRows {
         if self.model_tuples.is_empty() && self.model_unions.is_empty() {
             return Ok(identities);
         }
-        identities.with_model_union_rows_bounded(
+        identities.with_model_union_rows(
             package,
             &self.model_tuples,
             &self.model_unions,
