@@ -464,7 +464,7 @@ pub fn read_unit_table(
         requested.push(row.structural_node.clone());
     }
     let read = package
-        .read_unit_definition_bounded(&requested, &declared, bounds, storage)
+        .read_unit_definition(&requested, &declared, bounds, storage)
         .map_err(|failure| match failure {
             NominalReadBoundedError::Stopped(stop) => UnitTableReadFailure::Stopped(stop),
             NominalReadBoundedError::Refused(refusal) => Read(refusal.code).into(),
