@@ -495,7 +495,7 @@ pub struct TransferRouteInput<'a> {
     supplied_refinement: Option<&'a Value>,
     /// Optional supplied claim premise results by clause name.
     supplied_claims: Option<&'a std::collections::BTreeMap<String, Value>>,
-    /// Optional planner work limit from the request.
+    /// Optional `planner.max_steps` search-step bound from the request.
     max_steps: Option<u64>,
     /// Effective caller limits.
     limits: &'a fsl_replay::CallerLimits,
@@ -642,7 +642,7 @@ pub struct TransferExecutionInput<'a> {
     supplied_refinement: Option<&'a Value>,
     /// Optional supplied claim premise results by clause name.
     supplied_claims: Option<&'a std::collections::BTreeMap<String, Value>>,
-    /// Optional planner work limit from the request.
+    /// Optional `planner.max_steps` search-step bound from the request.
     max_steps: Option<u64>,
     /// Registered analyzers for premise settlement.
     engines: &'a Engines,
@@ -994,7 +994,7 @@ pub fn execute_transfer(
     let mut analyzed = analyzed.into_iter();
 
     let budget = fsl_replay::planner::Budget {
-        max_steps: max_steps.unwrap_or(fsl_replay::planner::DEFAULT_MAX_WORK),
+        max_steps: max_steps.unwrap_or(fsl_replay::planner::DEFAULT_MAX_STEPS),
     };
     let mut transfers = Vec::new();
     let mut values = Vec::new();

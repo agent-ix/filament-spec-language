@@ -65,7 +65,7 @@ All seven new near-miss functions passed in the integration segment. Its
 - `complete_grammar::contextual_complete_words_remain_eligible_identifiers`
 - `complete_grammar::every_named_production_has_positive_boundary_and_located_negative_vectors`
 - `decimal_constructor::a_numeric_token_that_is_no_signed_int_or_uint_is_an_invalid_token`
-- `nesting_levels::a_work_budget_refusal_names_the_work_limit`
+- `nesting_levels::a_parser_step_bound_refusal_names_the_step_limit`
 - `nesting_levels::nested_trailing_comma_typo_recovery_points_at_the_offending_comma`
 - `protocol_memory_refinement::a_history_row_refuses_a_non_literal_initial_value_at_its_first_token`
 - `readme_snippets::readme_protocol_excerpt_parses_and_native_fences_parse`

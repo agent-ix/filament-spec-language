@@ -531,7 +531,7 @@ fn plan_search_limits_have_published_defaults_and_refuse_invalid_values() {
 #[test]
 #[trace("TC-2861", "FR-1011-AC-2")]
 #[trace("FSpec-TC-1951", "FSpec-FR-801-AC-2")]
-fn a_bounded_plan_search_names_its_work_limit() {
+fn a_bounded_plan_search_names_its_max_steps_limit() {
     let (_, value) = plan(
         &plan_unit("Int[0, 3]", "", "Reach.length >= 3"),
         json!({"limits": {"max_steps": 1}}),
@@ -1094,7 +1094,7 @@ fn the_reference_rollout_plans_with_its_published_request() {
 #[test]
 #[trace("TC-2861", "FR-1011-AC-2", "NFR-009-AC-1")]
 #[trace("FSpec-TC-1951", "FSpec-FR-801-AC-2")]
-fn a_rollout_request_uses_bounded_search_work_limits() {
+fn a_rollout_request_uses_bounded_search_step_limits() {
     let mut explored = Vec::new();
     for bound in [1_u64, 1_000_001, 10_000_000] {
         let (_directory, path) = fixture_request("o1-rollout", &|unit| unit, json!({}));
@@ -1931,7 +1931,7 @@ fn a_hybrid_model_plans_through_its_provider() {
 /// states and candidate evaluations to the request's named limits.
 #[test]
 #[trace("FR-1011-AC-1", "FR-1021-AC-1")]
-fn hybrid_plan_search_enforces_actual_state_and_work_limits() {
+fn hybrid_plan_search_enforces_actual_state_and_step_limits() {
     let unit = tank_unit("Reach.final.mode = Tank::Mode::Drain");
 
     let mut member = tank_member(Some(rational("1", "1")));
@@ -6173,7 +6173,7 @@ fn an_unknown_later_policy_refuses_before_no_instance() {
 /// its explored prefix when the second instance would decide the result.
 #[test]
 #[trace("TC-2862", "FR-1012-AC-10", "FSpec-TC-1953", "FSpec-FR-803-AC-8")]
-fn policy_work_limit_preserves_ordered_instance_visits() {
+fn policy_max_steps_preserves_ordered_instance_visits() {
     let directory = tempfile::tempdir().unwrap();
     spine::write(directory.path(), Case::Healthy).unwrap();
     const MODEL: &str = r#"language "ix:native" edition "1-draft";

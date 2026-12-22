@@ -540,7 +540,7 @@ fn a_selected_cycle_converges_synchronously_with_exact_prior_round_keys() {
 }
 
 /// Pool-key admission stops at the caller's fallback budget when the request
-/// omits `limits.max_steps`, and settlement reports that work as incomplete.
+/// omits `limits.max_steps`, and settlement reports the reached step bound.
 #[trace("TC-1330", "FR-530-AC-13")]
 #[test]
 fn a_selected_cycle_stops_pool_key_admission_at_caller_budget() {
@@ -1164,7 +1164,7 @@ fn mismatch(premise: usize, reason: MismatchReason) -> InterfaceMismatch {
 /// conclusion, the complete slot list, and the mismatch member.
 #[trace("TC-1330", "FR-530-AC-9")]
 #[test]
-fn a_mismatch_settles_refuted_with_every_slot_when_the_work_limit_suffices() {
+fn a_mismatch_settles_refuted_with_every_slot_when_the_step_bound_suffices() {
     let mut declaration = declaration();
     declaration.mismatch = Some(mismatch(LIVENESS, MismatchReason::Weaker));
     // Every premise is supplied and proved: the declaration alone decides.
@@ -1190,12 +1190,12 @@ fn a_mismatch_settles_refuted_with_every_slot_when_the_work_limit_suffices() {
 }
 
 /// FSpec FR-492 "Interface mismatch" relaxes none of the limits: the same
-/// declaration under a work limit below its slot count settles `incomplete`
+/// declaration under a step bound below its slot count settles `incomplete`
 /// naming `max_steps`, with the slots read so far, no mismatch and no
 /// refutation.
 #[trace("TC-1330", "FR-530-AC-9")]
 #[test]
-fn a_declaration_with_a_mismatch_honours_an_exhausted_work_limit() {
+fn a_declaration_with_a_mismatch_honours_an_exhausted_step_bound() {
     let mut declaration = declaration();
     declaration.mismatch = Some(mismatch(LIVENESS, MismatchReason::Weaker));
     let mut tight = request(&declaration, &positive_pool());

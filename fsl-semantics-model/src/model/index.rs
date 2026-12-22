@@ -717,15 +717,6 @@ impl ModelIndex {
         self.records.redefinition_walk(field, admits, before_link)
     }
 
-    /// See [`RecordIndex::redefinition_reaches`].
-    pub(crate) fn redefinition_reaches(
-        &self,
-        field: &DeclarationKey,
-        admits: impl Fn(&DeclarationKey) -> bool,
-    ) -> bool {
-        self.records.redefinition_reaches(field, admits)
-    }
-
     /// See [`RecordIndex::conforms`].
     pub(crate) fn conforms(
         &self,
@@ -1347,25 +1338,6 @@ impl RecordIndex {
         self.position(owner)
             .and_then(|owner| self.subsetters_by_owner.get(&owner))
             .map_or(&[], Vec::as_slice)
-    }
-
-    /// Walks `field`'s redefinition chain one member's own `redefines` hop
-    /// at a time (`model-complete.md`:162), returning `true` as soon as
-    /// `admits` accepts `field` or a member the chain reaches, and `false`
-    /// once the chain ends. A chain (`C.x -> B.x -> A.x`, with no direct
-    /// `C.x -> A.x` edge) is legal (`model-complete.md`:56/:64), so this
-    /// follows every hop, not only the first.
-    ///
-    /// Bounded by the package's record count, since an acyclic chain visits
-    /// no more members than there are records: past that bound the chain is
-    /// a cycle and the walk returns `false` rather than looping.
-    pub(crate) fn redefinition_reaches(
-        &self,
-        field: &DeclarationKey,
-        admits: impl Fn(&DeclarationKey) -> bool,
-    ) -> bool {
-        self.redefinition_walk(field, admits, || Ok::<(), std::convert::Infallible>(()))
-            .unwrap_or_else(|never| match never {})
     }
 
     /// [`Self::redefinition_reaches`], calling `before_link` before each

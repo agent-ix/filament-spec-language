@@ -35,7 +35,7 @@ pub struct SyntaxLimits {
     /// node already charged, so these three ceilings and the parser's work
     /// budget bound them (NFR-001, FR-256).
     pub nodes: usize,
-    /// Parser work units per significant token: the complete-V1 parser
+    /// Parser steps per significant token: the complete-V1 parser
     /// stops once it has taken this many steps per token, plus this many
     /// for the end of input. Defaults to 288.
     pub steps: usize,
@@ -50,7 +50,7 @@ impl Default for SyntaxLimits {
             source_bytes: fsl_foundation::source::MAX_SOURCE_BYTES,
             tokens: 100_000,
             nodes: 50_000,
-            steps: crate::parser::DEFAULT_WORK_UNITS,
+            steps: crate::parser::DEFAULT_STEPS_PER_TOKEN,
             diagnostics: crate::parser::DEFAULT_SYNTAX_DIAGNOSTICS,
         }
     }
@@ -85,7 +85,7 @@ impl SyntaxLimits {
         self
     }
 
-    /// These limits with the parser's work units per token set to
+    /// These limits with the parser's steps per token set to
     /// `steps`.
     #[must_use]
     pub fn with_steps(mut self, steps: usize) -> Self {

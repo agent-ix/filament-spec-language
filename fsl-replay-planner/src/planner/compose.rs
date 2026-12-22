@@ -154,56 +154,47 @@ pub struct FixedPointResultRecord {
     pub pair: Value,
 }
 
-/// The planner's work budget ran out.
-enum Exhausted {
-    Planner,
+/// The planner's named search-step bound ran out.
+enum StepExhaustion {
+    Bound,
     Original(Box<super::RequestRefusal>),
 }
 
 /// FSpec FR-492 `limits.max_steps`: slot reads, pool comparisons, SCC groups,
 /// local rounds and checked fixed-point results.
-struct SettlementWork<'a> {
+struct SettlementSteps<'a> {
     context: Option<&'a super::accounting::AccountingContext>,
-    spent: u64,
-    max: u64,
+    visits: u64,
+    bound: u64,
 }
 
-impl SettlementWork<'_> {
+impl SettlementSteps<'_> {
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
-    fn exhausted_n(&mut self, units: u64) -> Result<bool, SettleRefusal> {
-        match self.charge_n(units) {
+    fn would_exceed_by(&mut self, visits: u64) -> Result<bool, SettleRefusal> {
+        match self.visit_n(visits) {
             Ok(()) => Ok(false),
-            Err(Exhausted::Planner) => Ok(true),
-            Err(Exhausted::Original(error)) => Err((*error).into()),
+            Err(StepExhaustion::Bound) => Ok(true),
+            Err(StepExhaustion::Original(error)) => Err((*error).into()),
         }
     }
 
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
-    fn charge(&mut self) -> Result<(), Exhausted> {
-        if self.spent >= self.max {
-            return Err(Exhausted::Planner);
-        }
-        if let Some(context) = self.context {
-            context
-                .charge(1, 0, "planner_settlement_work")
-                .map_err(|error| Exhausted::Original(Box::new(error)))?;
-        }
-        self.spent += 1;
-        Ok(())
+    fn visit(&mut self) -> Result<(), StepExhaustion> {
+        self.visit_n(1)
     }
 
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
-    fn charge_n(&mut self, units: u64) -> Result<(), Exhausted> {
-        let remaining = self.max.saturating_sub(self.spent);
-        if units > remaining {
-            return Err(Exhausted::Planner);
+    fn visit_n(&mut self, visits: u64) -> Result<(), StepExhaustion> {
+        let next = self.visits.saturating_add(visits);
+        if next > self.bound {
+            return Err(StepExhaustion::Bound);
         }
         if let Some(context) = self.context {
             context
-                .charge(u128::from(units), 0, "planner_settlement_work")
-                .map_err(|error| Exhausted::Original(Box::new(error)))?;
+                .poll()
+                .map_err(|error| StepExhaustion::Original(Box::new(error)))?;
         }
-        self.spent += units;
+        self.visits = next;
         Ok(())
     }
 }
@@ -327,8 +318,8 @@ pub(super) fn selected_guarantee(
     Ok(None)
 }
 
-/// The `incomplete` result of a settlement that exhausted its work limit.
-fn work_limited(
+/// The `incomplete` result of a settlement that reached `planner.max_steps`.
+fn step_limited(
     declaration: &PlannerDeclaration,
     request: &SettlementRequest,
     item: (super::declaration::ItemRole, filament_exact::NodeKey),
@@ -400,25 +391,25 @@ pub(super) fn settle_composition(
         supplies,
     };
     // FSpec FR-492 "Interface mismatch" relaxes none of the limits: a declared
-    // mismatch settles `refuted` with every slot only when the work limit
+    // mismatch settles `refuted` with every slot only when `planner.max_steps`
     // suffices, and `incomplete` with the slots read so far otherwise.
     let max_steps = request.effective_max_steps(budget);
-    let mut meter = SettlementWork {
+    let mut steps = SettlementSteps {
         context: request.context.as_ref(),
-        spent: 0,
-        max: max_steps,
+        visits: 0,
+        bound: max_steps,
     };
     let mut slots = Vec::with_capacity(declaration.slots.len());
     let mut entries = Vec::new();
     let mut exhausted = false;
     for (index, derived) in declaration.slots.iter().enumerate() {
-        match composition.settle_slot(index, derived, &mut meter) {
+        match composition.settle_slot(index, derived, &mut steps) {
             Ok(Settled { outcome, entry }) => {
                 slots.push(outcome);
                 entries.extend(entry);
             }
-            Err(Exhausted::Original(error)) => return Err((*error).into()),
-            Err(Exhausted::Planner) => {
+            Err(StepExhaustion::Original(error)) => return Err((*error).into()),
+            Err(StepExhaustion::Bound) => {
                 exhausted = true;
                 break;
             }
@@ -528,13 +519,13 @@ fn settle_fixed_point(
         supplies,
     };
     let max_steps = request.effective_max_steps(budget);
-    let mut meter = SettlementWork {
+    let mut steps = SettlementSteps {
         context: request.context.as_ref(),
-        spent: 0,
-        max: max_steps,
+        visits: 0,
+        bound: max_steps,
     };
     let item = (declaration.role, declaration.node.clone());
-    if meter.exhausted_n(request.fixed_point_comparisons)? || request.fixed_point_exhausted {
+    if steps.would_exceed_by(request.fixed_point_comparisons)? || request.fixed_point_exhausted {
         return Ok(PlannerResult {
             item,
             request: request.result_request()?,
@@ -556,14 +547,14 @@ fn settle_fixed_point(
     let mut slots = Vec::with_capacity(declaration.slots.len());
     let mut entries = Vec::new();
     for (index, derived) in declaration.slots.iter().enumerate() {
-        match composition.settle_slot(index, derived, &mut meter) {
+        match composition.settle_slot(index, derived, &mut steps) {
             Ok(Settled { outcome, entry }) => {
                 slots.push(outcome);
                 entries.extend(entry);
             }
-            Err(Exhausted::Original(error)) => return Err((*error).into()),
-            Err(Exhausted::Planner) => {
-                return work_limited(declaration, request, item, max_steps, slots, entries);
+            Err(StepExhaustion::Original(error)) => return Err((*error).into()),
+            Err(StepExhaustion::Bound) => {
+                return step_limited(declaration, request, item, max_steps, slots, entries);
             }
         }
     }
@@ -595,7 +586,7 @@ fn settle_fixed_point(
     let mut terminal_outcome: Option<(PlannerValue, Option<std::sync::Arc<PlannerCause>>)> = None;
     let mut refutation = None;
     for group in groups {
-        if meter.exhausted_n(1)? {
+        if steps.would_exceed_by(1)? {
             terminal_outcome = Some((
                 PlannerValue::Incomplete,
                 Some(PlannerCause::StepLimit { value: max_steps }.into()),
@@ -613,7 +604,7 @@ fn settle_fixed_point(
         let mut local_prior = std::collections::BTreeSet::new();
         let mut group_terminal = false;
         for round in &group.rounds {
-            if meter.exhausted_n(1)? {
+            if steps.would_exceed_by(1)? {
                 terminal_outcome = Some((
                     PlannerValue::Incomplete,
                     Some(PlannerCause::StepLimit { value: max_steps }.into()),
@@ -628,7 +619,7 @@ fn settle_fixed_point(
             let mut outcomes = Vec::with_capacity(round.results.len());
             let mut labels = Vec::with_capacity(round.results.len());
             for result_ref in &round.results {
-                if meter.exhausted_n(1)? {
+                if steps.would_exceed_by(1)? {
                     terminal_outcome = Some((
                         PlannerValue::Incomplete,
                         Some(PlannerCause::StepLimit { value: max_steps }.into()),
@@ -972,16 +963,16 @@ impl Composition<'_> {
         &self,
         index: usize,
         derived: &DerivedSlot,
-        meter: &mut SettlementWork,
-    ) -> Result<Settled, Exhausted> {
-        // One work unit per slot read.
-        meter.charge()?;
+        steps: &mut SettlementSteps,
+    ) -> Result<Settled, StepExhaustion> {
+        // FR-492: one search-step visit per slot read.
+        steps.visit()?;
         if let SlotFill::Result(result) = &self.request.slots[index].fill {
             if let Some(wire) = &result.wire {
-                if let Some(context) = meter.context {
+                if let Some(context) = steps.context {
                     context
                         .json(wire, "planner_result_copy")
-                        .map_err(|error| Exhausted::Original(Box::new(error)))?;
+                        .map_err(|error| StepExhaustion::Original(Box::new(error)))?;
                 }
             }
         }
@@ -1002,7 +993,7 @@ impl Composition<'_> {
                 self.own_result(index, derived, result)
             }
             (SlotRole::Rely | SlotRole::LivenessDependency, _, _) => {
-                self.discharge_from_pool(index, derived, meter)?
+                self.discharge_from_pool(index, derived, steps)?
             }
             (SlotRole::Fairness, _, _) => self.discharge_from_supplies(index, derived),
             (
@@ -1157,12 +1148,12 @@ impl Composition<'_> {
         &self,
         index: usize,
         derived: &DerivedSlot,
-        meter: &mut SettlementWork,
-    ) -> Result<Settled, Exhausted> {
+        steps: &mut SettlementSteps,
+    ) -> Result<Settled, StepExhaustion> {
         if let Some(peer) =
             ag1::peer_slot(self.declaration, index).filter(|_| !self.declaration.cyclic)
         {
-            meter.charge()?;
+            steps.visit()?;
             return Ok(self.discharge_from_peer(index, derived, peer));
         }
         let pool = &self.request.guarantees;
@@ -1172,13 +1163,13 @@ impl Composition<'_> {
             .copied()
             .chain((0..pool.len()).filter(|at| !named.contains(at)))
         {
-            meter.charge()?;
+            steps.visit()?;
             let entry = &pool[at];
-            if let Some(context) = meter.context {
+            if let Some(context) = steps.context {
                 if let Some(wire) = &entry.wire {
                     context
                         .json(wire, "planner_pool_comparison")
-                        .map_err(|error| Exhausted::Original(Box::new(error)))?;
+                        .map_err(|error| StepExhaustion::Original(Box::new(error)))?;
                 }
             }
             if !self.discharges(derived, entry) {
