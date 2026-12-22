@@ -515,6 +515,29 @@ fn an_input_arm_envelope_reproduces_without_a_witness() {
     assert_eq!(result.documents(), &read[..]);
 }
 
+/// FR-122-AC-1: a state-clause envelope yields its owned FR-072 result when consumed.
+#[trace("TC-517", "FR-122-AC-1")]
+#[test]
+fn a_state_clause_result_can_be_consumed_for_its_owned_replay_result() {
+    let result = replay(case_with_comparison_witness(
+        config_version_unit(),
+        "VersionUnchanged",
+        changed_version(),
+        witness_source(),
+    ))
+    .expect("the replay settles");
+    assert!(matches!(result.result(), ReplayResult::Witness(_)));
+
+    let ReplayResult::Witness(arm) = result.into_result() else {
+        panic!("expected the consumed witness result");
+    };
+    assert_eq!(
+        arm.settlement(),
+        WitnessSettlement::ReproducedWithEvaluatedWitness
+    );
+    assert_eq!(arm.category(), Category::Violation);
+}
+
 /// TC-517 step 1 (FR-122-AC-1): `ParentOrder` over violating-parent's
 /// current snapshot (anchor `handler validate`, self `child`) reproduces,
 /// keeping the one snapshot.

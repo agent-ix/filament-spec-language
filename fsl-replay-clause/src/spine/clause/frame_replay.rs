@@ -72,6 +72,11 @@ impl FrameReplayResult {
     pub fn result(&self) -> &ReplayResult {
         &self.result
     }
+    /// Consumes the envelope and returns its FR-072 result.
+    #[implements("FR-116-AC-1")]
+    pub fn into_result(self) -> ReplayResult {
+        self.result
+    }
     /// The recompiled source unit's caller-named reference.
     pub fn source(&self) -> &DefinitionSourceRef {
         &self.source
