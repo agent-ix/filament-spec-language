@@ -143,15 +143,21 @@ pub fn charge_refinement_axis(
     charge_axis(meter)
 }
 
-fn charge_type_axis(
+fn value_conformance_walk(
     index: &ModelIndex,
-    value_type: &crate::model::domain_package::ValueTypeRef,
+    source: &ValueTypeRef,
+    target: &ValueTypeRef,
     meter: &mut NormalizationSteps,
-) -> Result<(), NormalizationVisitFailure> {
-    meter.visit(
-        StepVisit::new(NormalizationStage::ConformanceAxis)
-            .steps(index.type_fact_count(value_type)),
-    )
+) -> Result<bool, NormalizationVisitFailure> {
+    match index.value_conformance_walk_counted(
+        source,
+        target,
+        meter.limits().ancestor_steps,
+        || meter.visit(StepVisit::new(NormalizationStage::ConformanceAxis)),
+    )? {
+        Ok(conforms) => Ok(conforms),
+        Err(limit) => Err(NormalizationVisitFailure::Limit(limit)),
+    }
 }
 
 /// The type a parameter's `typeRef` and presence give (FSpec FR-322 step 4),
@@ -231,14 +237,10 @@ fn field_redefinition(
 
     let mut failures = Vec::new();
 
-    if let Err(incomplete) = charge_type_axis(index, &redefining.value_type, meter) {
-        return Ok(incomplete.into());
+    if let Err(failure) = charge_axis(meter) {
+        return Ok(failure.into());
     }
-    match index.value_conformance_walk(
-        &redefining.value_type,
-        &redefined.value_type,
-        meter.limits().ancestor_steps,
-    ) {
+    match value_conformance_walk(index, &redefining.value_type, &redefined.value_type, meter) {
         Ok(true) => {}
         Ok(false) => failures.push(AxisFailure {
             axis: "value-type",
@@ -260,7 +262,7 @@ fn field_redefinition(
                 )?
             ),
         }),
-        Err(incomplete) => return Ok(ConformanceCheckOutcome::Incomplete(incomplete)),
+        Err(failure) => return Ok(failure.into()),
     }
 
     if let Err(incomplete) = charge_axis(meter) {
@@ -334,14 +336,10 @@ fn subsetting(
 
     let mut failures = Vec::new();
 
-    if let Err(incomplete) = charge_type_axis(index, &subsetting.value_type, meter) {
-        return Ok(incomplete.into());
+    if let Err(failure) = charge_axis(meter) {
+        return Ok(failure.into());
     }
-    match index.value_conformance_walk(
-        &subsetting.value_type,
-        &subsetted.value_type,
-        meter.limits().ancestor_steps,
-    ) {
+    match value_conformance_walk(index, &subsetting.value_type, &subsetted.value_type, meter) {
         Ok(true) => {}
         Ok(false) => failures.push(AxisFailure {
             axis: "subsetting-type",
@@ -366,7 +364,7 @@ fn subsetting(
                 )?
             ),
         }),
-        Err(incomplete) => return Ok(ConformanceCheckOutcome::Incomplete(incomplete)),
+        Err(failure) => return Ok(failure.into()),
     }
 
     if let Err(incomplete) = charge_axis(meter) {
@@ -471,15 +469,16 @@ fn operation_redefinition(
 
             let (declared_optional, declared_inner) = parameter_type(index, dp);
             let (redefining_optional, redefining_inner) = parameter_type(index, rp);
-            if let Err(incomplete) = charge_type_axis(index, declared_inner, meter) {
-                return Ok(incomplete.into());
+            if let Err(failure) = charge_axis(meter) {
+                return Ok(failure.into());
             }
             // `Option<X>` and `X` never conform, in either direction.
             let conforms = if declared_optional == redefining_optional {
-                index.value_conformance_walk(
+                value_conformance_walk(
+                    index,
                     declared_inner,
                     redefining_inner,
-                    meter.limits().ancestor_steps,
+                    meter,
                 )
             } else {
                 Ok(false)
@@ -533,7 +532,7 @@ fn operation_redefinition(
                         )
                     },
                 }),
-                Err(incomplete) => return Ok(ConformanceCheckOutcome::Incomplete(incomplete)),
+                Err(failure) => return Ok(failure.into()),
             }
 
             if let Err(incomplete) = charge_axis(meter) {
@@ -557,21 +556,16 @@ fn operation_redefinition(
     }
 
     // Result type.
-    let result_work = match (&redefining.result, &redefined.result) {
-        (Some(result), Some(_)) => index.type_fact_count(&result.value_type),
-        _ => 1,
-    };
-    if let Err(incomplete) =
-        meter.visit(StepVisit::new(NormalizationStage::ConformanceAxis).steps(result_work))
-    {
-        return Ok(incomplete.into());
+    if let Err(failure) = charge_axis(meter) {
+        return Ok(failure.into());
     }
     match (&redefining.result, &redefined.result) {
         (Some(rr), Some(dr)) => {
-            match index.value_conformance_walk(
+            match value_conformance_walk(
+                index,
                 &rr.value_type,
                 &dr.value_type,
-                meter.limits().ancestor_steps,
+                meter,
             ) {
                 Ok(true) => {}
                 Ok(false) => failures.push(AxisFailure {
@@ -594,7 +588,7 @@ fn operation_redefinition(
                         )?
                     ),
                 }),
-                Err(incomplete) => return Ok(ConformanceCheckOutcome::Incomplete(incomplete)),
+                Err(failure) => return Ok(failure.into()),
             }
         }
         (None, None) => {}

@@ -4219,19 +4219,8 @@ fn completed_view(
     (body, records): (ViewBody, RecordIndex),
     package: Arc<DomainPackage>,
 ) -> EffectiveView {
-    let type_fact_counts = body
-        .declarations
-        .view()
-        .types()
-        .map(|declaration| {
-            (
-                declaration.original().clone(),
-                length_amount(declaration.facts().count()),
-            )
-        })
-        .collect();
     EffectiveView {
-        index: Arc::new(ModelIndex::from_parts(package, records, type_fact_counts)),
+        index: Arc::new(ModelIndex::from_parts(package, records)),
         body,
     }
 }
