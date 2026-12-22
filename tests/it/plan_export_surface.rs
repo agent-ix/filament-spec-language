@@ -912,15 +912,6 @@ fn the_six_reference_planning_examples_plan_as_specified() {
         assert!(envelope.is_file(), "missing example {}", envelope.display());
         let request = directory.path().join("request.json");
         std::fs::copy(&envelope, &request).unwrap();
-        if case == "o1-rollout" {
-            let mut request_value: Value =
-                serde_json::from_slice(&std::fs::read(&request).unwrap()).unwrap();
-            let synthesis = request_value["request"]["synthesis"]
-                .as_object_mut()
-                .expect("published synthesis request");
-            synthesis.remove("accounting");
-            std::fs::write(&request, serde_json::to_vec(&request_value).unwrap()).unwrap();
-        }
         let (exit, value) = match fsl_command::command::run(&fsl_command::command::RunRequest::new(
             &request,
             &crate::negotiation::Fr290,
@@ -974,16 +965,11 @@ fn the_reference_rollout_plans_with_its_published_request() {
         include_bytes!("../../examples/planning/o1-rollout/request.json"),
     )
     .unwrap();
-    let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     let published: Value =
         serde_json::from_slice(&std::fs::read(directory.path().join("plan.json")).unwrap())
             .unwrap();
     assert_eq!(request["request"]["synthesis"], published);
-    let synthesis = request["request"]["synthesis"]
-        .as_object_mut()
-        .expect("synthesis request");
-    synthesis.remove("accounting");
-    std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
     eprintln!("bounded rollout request: {request}");
     let (exit, value) = run_plan_path(&path);
     let outcome = &value["synthesis"];
@@ -1106,7 +1092,6 @@ fn a_rollout_request_uses_bounded_search_work_limits() {
         let synthesis = request["request"]["synthesis"]
             .as_object_mut()
             .expect("synthesis request");
-        synthesis.remove("accounting");
         synthesis.insert("limits".to_owned(), json!({"max_work": bound}));
         std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
         let actual: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
@@ -3113,7 +3098,8 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
     let subject_limits = limits.subject;
     let fixture = FixtureContext::new();
     let wire_exec = fixture.exec();
-    let bounds = fsl_replay_spine::route::route_bounds(limits.value, &filament_exact::Cancel::new());
+    let bounds =
+        fsl_replay_spine::route::route_bounds(limits.value, &filament_exact::Cancel::new());
     let route_exec = || fsl_replay_spine::route::route_ctx(&bounds, Default::default());
     let admitted_subjects = fsl_replay::planner::admit_transfer_subjects(
         package,
@@ -3158,8 +3144,8 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
                 .request_item_wire(subject, &bounds, &wire_storage)
                 .unwrap_or_else(|stop| panic!("bounded request item wire: {stop:?}")),
         )
-            .unwrap()
-            .key
+        .unwrap()
+        .key
     };
     let refinement_key = key(&resolved[0], concrete);
     let claim_key = key(&resolved_claim[0], abstract_subject);
@@ -3193,7 +3179,9 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
     )
     .unwrap();
     let supply = fsl_package::source_supply(&read, fixture.bounds(), fixture.storage()).unwrap();
-    let bare = supply.bare(&read, fixture.bounds(), fixture.storage()).unwrap();
+    let bare = supply
+        .bare(&read, fixture.bounds(), fixture.storage())
+        .unwrap();
     let equality = supply
         .equality_bytes(&read, fixture.bounds(), fixture.storage())
         .unwrap();
@@ -4767,7 +4755,8 @@ fn checked_transfer_refuses_provider_records_without_original_obligation_custody
     let limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    let bounds = fsl_replay_spine::route::route_bounds(limits.value, &filament_exact::Cancel::new());
+    let bounds =
+        fsl_replay_spine::route::route_bounds(limits.value, &filament_exact::Cancel::new());
     let mut exec = fsl_replay_spine::route::route_ctx(&bounds, Default::default());
     let admitted_subjects = fsl_replay::planner::admit_transfer_subjects(
         checked.package(),
@@ -6393,6 +6382,7 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
     assert_eq!(outcome["explored"]["states"], 1, "{value}");
     assert_eq!(outcome["explored"]["work"], 1, "{value}");
     assert!(outcome["plan"].is_null(), "{value}");
+    assert!(value.get("synthesis").is_none(), "{value}");
 }
 
 /// An unbounded result constrained only by a lower bound is refused before
@@ -6968,16 +6958,14 @@ fn autoscaling_reads_step_arguments_at_their_own_type() {
 #[test]
 #[trace("FSpec-TC-1955", "FSpec-FR-805-AC-13")]
 fn a_malformed_i2_member_refuses_under_the_host_synthesis_member() {
-    for (i2, pointer, cause) in [(
-        json!({"nodes": 1}),
-        "/request/synthesis/i2/nodes",
-        "unknown-member",
-    )] {
-        let (exit, value) = fixture("o3-production-schedule", &|unit| unit, json!({"i2": i2}));
-        assert_eq!(exit, 20, "{value}");
-        names(&value, pointer);
-        names(&value, cause);
-    }
+    let (exit, value) = fixture(
+        "o3-production-schedule",
+        &|unit| unit,
+        json!({"i2": {"nodes": 1}}),
+    );
+    assert_eq!(exit, 20, "{value}");
+    names(&value, "/request/synthesis/i2/nodes");
+    names(&value, "unknown-member");
 }
 
 /// FSpec FR-810-AC-2 and FR-120-AC-43 (FR-120 "Directly solved assignments"): an operation

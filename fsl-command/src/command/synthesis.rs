@@ -1080,6 +1080,8 @@ struct Selection {
 /// (FSpec FR-805).
 struct Requested {
     declaration: Option<String>,
+    /// The `i2.work_units` bound a plan request states (FSpec FR-805-AC-13).
+    i2_work_units: Option<std::num::NonZeroU64>,
     member: Value,
 }
 
@@ -1089,8 +1091,9 @@ impl Requested {
             return Err(wrong_kind("/request/synthesis", "an object"));
         };
         let declaration = read_declaration(object)?;
-        let requested = Self {
+        let mut requested = Self {
             declaration,
+            i2_work_units: None,
             member,
         };
         // Validate the closed union of request members before source intake.
@@ -1103,7 +1106,7 @@ impl Requested {
                 limits.remove("max_candidates");
             }
         }
-        super::plan_request::PlanRequest::read(
+        let parsed = super::plan_request::PlanRequest::read(
             &early,
             "/request/synthesis",
             ctx.bounds(),
@@ -1121,12 +1124,21 @@ impl Requested {
             }
             super::plan_request::PlanRequestReadError::Stopped(stop) => super::ctx_stop(ctx, stop),
         })?;
+        requested.i2_work_units = parsed.i2_work_units;
         Ok(requested)
     }
 
     /// Whether the member names an initial snapshot, a plan request's file.
     fn has_initial(&self) -> bool {
         self.member.get("initial").is_some()
+    }
+
+    /// Apply the request's I2 reader work bound; absent, use its published default.
+    #[implements("FSpec-FR-805-AC-13")]
+    fn apply_i2_work_units(&self, spine: &mut fsl_replay::spine::SpineLimits) {
+        if let Some(work) = self.i2_work_units {
+            spine.imports.work = work.get();
+        }
     }
 
     /// The members of a value synthesis under the original route handle.
@@ -1207,6 +1219,7 @@ pub(super) fn run_bytes(
     }
     let mut spine =
         effective_limits(RunRoute::Synthesis, RequestLimits::default(), overrides)?.spine;
+    requested.apply_i2_work_units(&mut spine);
     exclusive_member(&request)?;
     if request.integer_division.is_some()
         || request.libraries.iter().any(|library| {
@@ -1466,19 +1479,27 @@ pub(super) fn run_bytes(
     let node = serde_json::to_value(&claim.declaration).map_err(super::RunCause::Output)?;
     let emission = compiled.emitted.emission();
     let (bounds, storage) = (request_context.bounds(), request_context.builder());
-    let identities = fsl_package::identity_rows(emission, &admitted, bounds, storage)
-        .map_err(|failure| match failure {
-            fsl_package::IdentityFileRefusal::Stopped(stop) => super::RunCause::NativeStop(stop),
-            fsl_package::IdentityFileRefusal::Rows(rows) => match rows.into_stop() {
-                Ok(stop) => super::RunCause::NativeStop(stop),
-                Err(rows) => refused("/request/synthesis", format!("identity rows: {rows:?}")),
-            },
-            failure => refused("/request/synthesis", format!("identity rows: {failure:?}")),
+    let identities =
+        fsl_package::identity_rows(emission, &admitted, bounds, storage).map_err(|failure| {
+            match failure {
+                fsl_package::IdentityFileRefusal::Stopped(stop) => {
+                    super::RunCause::NativeStop(stop)
+                }
+                fsl_package::IdentityFileRefusal::Rows(rows) => match rows.into_stop() {
+                    Ok(stop) => super::RunCause::NativeStop(stop),
+                    Err(rows) => refused("/request/synthesis", format!("identity rows: {rows:?}")),
+                },
+                failure => refused("/request/synthesis", format!("identity rows: {failure:?}")),
+            }
         })?;
-    let equality = fsl_package::equality_witness(emission, &admitted, bounds, storage)
-        .map_err(|failure| match failure.into_stop() {
-            Ok(stop) => super::RunCause::NativeStop(stop),
-            Err(failure) => refused("/request/synthesis", format!("equality rows: {failure:?}")),
+    let equality =
+        fsl_package::equality_witness(emission, &admitted, bounds, storage).map_err(|failure| {
+            match failure.into_stop() {
+                Ok(stop) => super::RunCause::NativeStop(stop),
+                Err(failure) => {
+                    refused("/request/synthesis", format!("equality rows: {failure:?}"))
+                }
+            }
         })?;
     let bare = fsl_package::BarePackage::new(&admitted)
         .with_canonical_bytes(emission.package().bytes())
@@ -1614,7 +1635,8 @@ fn run_package_synthesis(
         .as_ref()
         .ok_or_else(|| refused("/request/package", "expected a package selection"))?;
     super::package_run::validate_request(request)?;
-    let spine = overrides.spine_limits();
+    let mut spine = overrides.spine_limits();
+    requested.apply_i2_work_units(&mut spine);
     let (admitted, mut intake) = super::package_run::admit_files_retaining_intake(
         directory,
         request,
@@ -2106,7 +2128,7 @@ mod tests {
             fixture.bounds(),
             fixture.storage(),
         )
-            .expect("digit range")
+        .expect("digit range")
     }
 
     fn claim_row(scope: &str) -> filament_contract_model::ClaimNameRow {
@@ -2587,19 +2609,25 @@ mod tests {
     #[trace("FSpec-FR-823-AC-1")]
     fn candidate_outcome_serializes_every_fr823_member() {
         let outcome = SynthesisOutcomeDocument::new(
-            "pkg", "Pick", "candidate", 8, 12, 10_000_000, 20_000_000,
+            "pkg",
+            "Pick",
+            "candidate",
+            8,
+            12,
+            10_000_000,
+            20_000_000,
         )
-            .with_candidate(
-                serde_json::json!({"type": "integer", "value": "7"}),
-                "validated",
-                None,
-            )
-            .with_lineage(
-                serde_json::json!({"package": "pkg", "path": ["Pick"], "ordinal": 0}),
-                7,
-                "identity",
-            )
-            .into_value();
+        .with_candidate(
+            serde_json::json!({"type": "integer", "value": "7"}),
+            "validated",
+            None,
+        )
+        .with_lineage(
+            serde_json::json!({"package": "pkg", "path": ["Pick"], "ordinal": 0}),
+            7,
+            "identity",
+        )
+        .into_value();
         assert_eq!(
             outcome
                 .as_object()
@@ -2624,7 +2652,10 @@ mod tests {
             ]
         );
         assert_eq!(outcome["format"], "filament.synthesis-outcome/v1");
-        assert_eq!(outcome["explored"], serde_json::json!({"visited": 8, "work": 12}));
+        assert_eq!(
+            outcome["explored"],
+            serde_json::json!({"visited": 8, "work": 12})
+        );
         assert_eq!(
             outcome["limits"],
             serde_json::json!({
