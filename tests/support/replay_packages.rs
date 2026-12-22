@@ -35,7 +35,7 @@ pub(crate) fn replay_with_temporal_selections(
     let storage = ctx.builder().clone();
     replay(ReplayJob {
         route: ReplayRoute::Source { temporal_selections },
-        ..ReplayJob::new(
+        ..ReplayJob::new_with_owner(
             Ok(request),
             &packages,
             limits,

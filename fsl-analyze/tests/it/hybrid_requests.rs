@@ -68,7 +68,7 @@ fn replay(
     );
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
-    fsl_replay::replay(fsl_replay::ReplayJob::new(
+    fsl_replay::replay(fsl_replay::ReplayJob::new_with_owner(
         fsl_replay::decode_replay_request(wire, limits),
         &packages,
         limits,

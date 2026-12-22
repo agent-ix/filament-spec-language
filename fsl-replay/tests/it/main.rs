@@ -20,7 +20,7 @@ pub(crate) fn replay_with_model_input(
     );
     let mut ctx =
         fsl_replay_spine::route::route_ctx(route.bounds(), filament_eval::StorageLimits::default());
-    fsl_replay::replay(fsl_replay::ReplayJob::new(
+    fsl_replay::replay(fsl_replay::ReplayJob::new_with_owner(
         fsl_replay::decode_replay_request(wire, limits),
         &packages,
         limits,

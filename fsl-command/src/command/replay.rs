@@ -335,7 +335,7 @@ pub(super) fn run_bytes(
     let mut output_owner = super::package_run::output_owner();
     let request = fsl_replay::decode_replay_request(request, limits);
     poll()?;
-    let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
+    let result = fsl_replay::replay(fsl_replay::ReplayJob::new_with_owner(
         request,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         limits,

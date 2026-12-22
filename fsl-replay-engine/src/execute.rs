@@ -282,7 +282,7 @@ fn producer_native_join_refusal(
 /// #         projected_nodes: u64::MAX,
 /// #     },
 /// # );
-/// let replayed = replay(ReplayJob::new(
+/// let replayed = replay(ReplayJob::new_with_owner(
 ///     decode(wire, ReplayLimits::default()),
 ///     &fsl_semantics::model::intake::ModelPackageInput::new(),
 ///     ReplayLimits::default(),
@@ -384,7 +384,7 @@ fn producer_native_join_refusal(
 /// #         projected_nodes: u64::MAX,
 /// #     },
 /// # );
-/// let replayed = replay(ReplayJob::new(
+/// let replayed = replay(ReplayJob::new_with_owner(
 ///     decode(wire, ReplayLimits::default()),
 ///     &fsl_semantics::model::intake::ModelPackageInput::new(),
 ///     ReplayLimits::default(),
@@ -660,7 +660,8 @@ pub struct ReplayJob<'job, 'ctx> {
     /// The request's bounded execution context. Its bounds carry the value
     /// limits and cancellation handle for the complete route.
     pub ctx: &'job mut EvalContext<'ctx>,
-    /// Storage used for copies of selected source observation documents.
+    /// The caller's shared storage ledger, also used by `ctx` for builder and
+    /// pending work. Source observation copies charge the same ledger.
     pub storage: &'job filament_exact::StorageBudget,
     /// The counts a hybrid trace replay and its certificate check run under.
     pub hybrid: HybridLimits,
@@ -706,9 +707,12 @@ pub const DEFAULT_HYBRID_COUNT: u64 = 1_000_000;
 pub const DEFAULT_HYBRID_COEFFICIENT_BITS: u64 = 1 << 20;
 
 impl<'job, 'ctx> ReplayJob<'job, 'ctx> {
-    /// A source-route replay with no clock selections, under the caller's
-    /// bounded context and the published storage and hybrid defaults.
-    pub fn new(
+    /// A source-route replay with no clock selections, using the caller's
+    /// existing bounded context and storage ledger. The context may have been
+    /// created by [`EvalContext::route_root_with_storage`]. `storage` must
+    /// refer to that context's same budget. Replay creates no second builder
+    /// or route storage ledger beneath this entry.
+    pub fn new_with_owner(
         request: Result<ReplayRequest, ReplayRequestRefusal>,
         packages: &'job fsl_semantics::model::intake::ModelPackageInput,
         limits: ReplayLimits,

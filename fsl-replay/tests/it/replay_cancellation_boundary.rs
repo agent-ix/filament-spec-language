@@ -98,7 +98,7 @@ fn replay_denies_a_pre_cancelled_request_before_evaluation() {
                 projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             },
         );
-        let refusal = replay(fsl_replay::ReplayJob::new(
+        let refusal = replay(fsl_replay::ReplayJob::new_with_owner(
             fsl_replay::decode_replay_request(wire.fixture_copy(), ReplayLimits::default()),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             ReplayLimits::default(),
@@ -132,7 +132,7 @@ fn replay_denies_a_pre_cancelled_request_before_evaluation() {
             projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
     );
-    let refusal = replay(fsl_replay::ReplayJob::new(
+    let refusal = replay(fsl_replay::ReplayJob::new_with_owner(
         admission,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         ReplayLimits::default(),

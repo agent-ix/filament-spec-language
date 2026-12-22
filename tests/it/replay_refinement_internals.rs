@@ -271,7 +271,7 @@ fn replay_fixture(wire: ReplayRequestWire) -> Result<ReplayResult, ReplayRefusal
             projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
     );
-    fsl_replay::replay(fsl_replay::ReplayJob::new(
+    fsl_replay::replay(fsl_replay::ReplayJob::new_with_owner(
         fsl_replay::decode_replay_request(wire, ReplayLimits::default()),
         &packages,
         ReplayLimits::default(),

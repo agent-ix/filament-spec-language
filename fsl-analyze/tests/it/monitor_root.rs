@@ -1775,7 +1775,7 @@ fn reach_model_type(reached: ReachedModelType) {
         .iter()
         .enumerate()
         .map(|(index, row)| {
-            fsl_package::test_support::selected_source_collection_row_to_ir(
+            fsl_package::selected_source_collection_row_to_ir(
                 row,
                 bounds,
                 &storage,

@@ -35,7 +35,7 @@ fn replay_source_fixture(
         route: fsl_replay_engine::execute::ReplayRoute::Source {
             temporal_selections: selections,
         },
-        ..fsl_replay_engine::execute::ReplayJob::new(
+        ..fsl_replay_engine::execute::ReplayJob::new_with_owner(
             Ok(request), &packages, limits, &mut ctx, &mut owner, fixture.storage(),
         )
     })

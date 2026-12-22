@@ -115,6 +115,26 @@ impl<'b> EvalContext<'b> {
         }
     }
 
+    /// Create a route root using the caller's existing builder-storage ledger.
+    ///
+    /// Builder operations, pending-frame accounting, and the route's storage
+    /// owner all clone the same `StorageBudget`, so every charge contributes
+    /// to the one caller-owned ledger. No storage budget is created here.
+    #[must_use]
+    pub fn route_root_with_storage(
+        bounds: &'b Bounds,
+        storage: filament_exact::StorageBudget,
+        settings: StorageSettings,
+    ) -> Self {
+        let eval = Exec::new_with_storage(bounds, &NO_ORIGINS, storage.clone());
+        let owner = StorageOwner::new(storage, settings.builder);
+        Self {
+            route: RouteExec::route_root(bounds, owner),
+            eval,
+            settings,
+        }
+    }
+
     /// Run `body` over a context that borrows the evaluator's `exec` of an
     /// enclosing session instead of creating a root: the counter, frame stack
     /// and budgets stay the session's, so a nested evaluation shares them. The
@@ -297,7 +317,7 @@ mod tests {
     use super::*;
     use core::num::NonZeroU64;
 
-    use filament_exact::{Cancel, CancelCause, ValueLimits};
+    use filament_exact::{Cancel, CancelCause, Stop, ValueLimits};
     use fsl_foundation::stop_record::StopCause;
     use ix_trace_rs::trace;
 
@@ -390,6 +410,32 @@ mod tests {
         let record = ctx.portable_stop(stop, None).expect("a stop");
         assert_eq!(record.setting, Some(SETTINGS.builder));
         assert_eq!(ctx.pending().bound(), 1024);
+    }
+
+    #[test]
+    #[trace("FR-286-AC-5")]
+    fn a_caller_storage_budget_is_shared_by_builder_pending_and_route_owners() {
+        let bounds = bounds(Cancel::new());
+        let storage =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 100);
+        let ctx = EvalContext::route_root_with_storage(&bounds, storage.clone(), SETTINGS);
+
+        let builder = ctx.builder().reserve(40).expect("builder reserves");
+        let pending = ctx
+            .pending()
+            .reserve(40)
+            .expect("pending shares the ledger");
+        let route_stop = ctx
+            .route()
+            .storage()
+            .budget()
+            .reserve(21)
+            .expect_err("route storage shares the same ledger");
+
+        assert!(matches!(route_stop, Stop::Physical(_)));
+        assert_eq!(storage.live(), 80);
+        drop((builder, pending));
+        assert_eq!(storage.live(), 0);
     }
 
     #[test]

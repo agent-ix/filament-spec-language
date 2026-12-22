@@ -39,16 +39,6 @@ pub fn selected_ir_model_enum_shape_rows(
     crate::read::selected_rows::selected_ir_model_enum_shape_rows(emission, &mut ledger)
 }
 
-/// Convert one selected collection row for an integration-test assertion.
-pub fn selected_source_collection_row_to_ir(
-    row: &fsl_package_base::SelectedSourceCollectionRow,
-    bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
-    locus: filament_contract_model::NativeJoinLocus,
-) -> Result<filament_contract_model::SelectedSourceCollectionRow, crate::NativeRowError> {
-    fsl_package_base::selected_source_collection_row_to_ir(row, bounds, storage, locus)
-}
-
 /// One explicit observer supplied for one emission. Production entrypoints
 /// use a no-op observer; test-support callers own accumulated state.
 #[allow(missing_docs)]

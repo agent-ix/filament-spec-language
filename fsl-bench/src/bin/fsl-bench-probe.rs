@@ -481,7 +481,7 @@ fn replay_probe_worker(count: usize, path: &std::path::Path) -> ExitCode {
         let mut context = fsl_bench::route::root(&bounds);
         let storage = fsl_bench::route::builder();
         (
-            fsl_replay::replay(fsl_replay::ReplayJob::new(
+            fsl_replay::replay(fsl_replay::ReplayJob::new_with_owner(
                 decoded,
                 &packages,
                 limits,

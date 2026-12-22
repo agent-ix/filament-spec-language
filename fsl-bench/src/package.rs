@@ -704,7 +704,7 @@ mod tests {
             let bounds = crate::route::bounds(crate::world::AMPLE);
             let mut context = crate::route::root(&bounds);
             let storage = crate::route::builder();
-            let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
+            let result = fsl_replay::replay(fsl_replay::ReplayJob::new_with_owner(
                 fsl_replay::decode_replay_request(request, limits),
                 &fixture.packages,
                 limits,
@@ -746,7 +746,7 @@ mod tests {
                 projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             },
         );
-        let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
+        let result = fsl_replay::replay(fsl_replay::ReplayJob::new_with_owner(
             fsl_replay::decode_replay_request(request, fsl_replay::ReplayLimits::default()),
             &fixture.packages,
             fsl_replay::ReplayLimits::default(),

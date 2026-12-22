@@ -61,7 +61,7 @@ fn run(mut wire: ReplayRequestWire, package: bool) -> Result<ReplayResult, Repla
             equality: None,
             definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog::default(),
         }),
-        ..ReplayJob::new(
+        ..ReplayJob::new_with_owner(
             fsl_replay::decode_replay_request_package_route(wire, limits),
             &packages,
             limits,

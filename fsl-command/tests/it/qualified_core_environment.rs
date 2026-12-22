@@ -267,7 +267,7 @@ fn replay_outcome() -> JsonValue {
     let mut output_owner = OutputAdmission::new(OutputAdmissionLimits {
         projected_nodes: DEFAULT_OUTPUT_PROJECTED_NODES,
     });
-    let replayed = fsl_replay::replay(fsl_replay::ReplayJob::new(
+    let replayed = fsl_replay::replay(fsl_replay::ReplayJob::new_with_owner(
         fsl_replay::decode_replay_request(wire, ReplayLimits::default()),
         &ModelPackageInput::new(),
         ReplayLimits::default(),

@@ -102,7 +102,7 @@ fn package_axes(criterion: &mut Criterion) {
                 projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             },
         );
-        let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
+        let result = fsl_replay::replay(fsl_replay::ReplayJob::new_with_owner(
             decoded,
             &fixture.packages,
             limits,
@@ -132,7 +132,7 @@ fn package_axes(criterion: &mut Criterion) {
                                 fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
                         },
                     );
-                    black_box(fsl_replay::replay(fsl_replay::ReplayJob::new(
+                    black_box(fsl_replay::replay(fsl_replay::ReplayJob::new_with_owner(
                         decoded,
                         &fixture.packages,
                         limits,
