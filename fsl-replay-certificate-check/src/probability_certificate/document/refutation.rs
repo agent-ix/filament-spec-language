@@ -44,7 +44,9 @@ pub(super) fn timed_refusal(
 ) -> Result<fsl_eval::simulation::model::TimedSubjectRefusal, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::TimedSubjectRefusal;
     match refusal {
-        TimedSubjectRefusal::Construction(stop) => Err(stop.into()),
+        TimedSubjectRefusal::Construction(stop) => {
+            Err(super::timed::expansion_stop(meter, stop))
+        }
         TimedSubjectRefusal::Cancelled(cause) => Err(ProbabilityDocumentError::Cancelled(cause)),
         TimedSubjectRefusal::NotSimulated(fsl_eval::simulation::NotSimulated::Stopped(stop)) => {
             Err(meter.stop_error(stop))
@@ -423,7 +425,9 @@ fn subject(input: SubjectInput<'_, '_, '_>) -> Result<Subject, ProbabilityDocume
     let timed = TimedSystem::for_subject(system, claim.subject(), &meter.ctx());
     match timed {
         Err(TimedSubjectRefusal::NoTimedModel { .. }) => {}
-        Err(TimedSubjectRefusal::Construction(stop)) => return Err(stop.into()),
+        Err(TimedSubjectRefusal::Construction(stop)) => {
+            return Err(super::timed::expansion_stop(meter, stop));
+        }
         Err(TimedSubjectRefusal::Cancelled(cause)) => {
             return Err(ProbabilityDocumentError::Cancelled(cause));
         }

@@ -307,8 +307,11 @@ fn route_stop(
     }
 }
 
-fn expansion(error: fsl_eval::simulation::ExpansionStop) -> ProbabilityDocumentError {
-    ProbabilityDocumentError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(error)))
+fn expansion(
+    error: fsl_eval::simulation::ExpansionStop,
+    meter: &ProbabilityCheck<'_>,
+) -> ProbabilityDocumentError {
+    super::timed::expansion_stop(meter, error)
 }
 
 fn action_raw(action: &ProductAction) -> Result<Box<RawValue>, ProbabilityDocumentError> {
@@ -1015,9 +1018,7 @@ pub(super) fn timed_stop(
     use fsl_eval::simulation::model::{guard_stop, GuardSite, GuardStop};
 
     match error {
-        TimedStop::Expansion(error) => {
-            ProbabilityDocumentError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(error)))
-        }
+        TimedStop::Expansion(error) => expansion(error, meter),
         TimedStop::MaxClocks { max_clocks } => {
             ProbabilityDocumentError::Build(Box::new(crate::ExactProbBuildIssue::Limit {
                 limit: crate::ModelCheckLimit::MaxClocks,
@@ -1366,7 +1367,7 @@ fn read_held(
     }
     let mut readings = system
         .state_predicates(state, &[(predicate, binding)], &mut cx.meter.ctx_mut())
-        .map_err(expansion)?
+        .map_err(|stop| expansion(stop, cx.meter))?
         .into_iter();
     let (Some(reading), None) = (readings.next(), readings.next()) else {
         return Err(ProbabilityDocumentError::Malformed);
@@ -1468,7 +1469,7 @@ fn key(
         let cap = *caps.get(index).ok_or_else(general_route)?;
         let live = timed
             .live(place, state.discrete(), &cx.meter.ctx())
-            .map_err(expansion)?;
+            .map_err(|stop| expansion(stop, cx.meter))?;
         let end = if live { endpoint } else { 0 };
         let approach = match control {
             ResetLongRunControl::Endpoint { interval, side, .. } => match side {
@@ -1848,7 +1849,7 @@ fn law_at(
                         .ok_or_else(general_route)?
                         && timed
                             .live(place, reached.discrete(), &meter.ctx())
-                            .map_err(expansion)?
+                            .map_err(|stop| expansion(stop, meter))?
                         && !value.is_zero()
                     {
                         return Err(general_route());
@@ -2030,14 +2031,16 @@ fn source_graph(
     let mut queue = VecDeque::new();
     let mut scheduled = BTreeSet::new();
     let meter = cx.meter;
-    let initial = timed.initial(&meter.ctx()).map_err(expansion)?;
+    let initial = timed
+        .initial(&meter.ctx())
+        .map_err(|stop| expansion(stop, meter))?;
     for (position, state) in initial.into_iter().enumerate() {
         for binding in &bindings {
             cx.work(1)?;
             for (place, value) in timed.places().iter().zip(state.clocks().values()) {
                 if timed
                     .live(place, state.discrete(), &meter.ctx())
-                    .map_err(expansion)?
+                    .map_err(|stop| expansion(stop, meter))?
                     && !value.is_zero()
                 {
                     return Err(general_route());
@@ -3282,7 +3285,7 @@ pub(super) fn worker_failure(
 ) -> ProbabilityDocumentError {
     let failure = match failure {
         fsl_eval::simulation::model::ProbabilityAdmissionFailure::NativeConstruction(stop) => {
-            return expansion(stop);
+            return expansion(stop, meter);
         }
         other => other,
     };
@@ -3292,7 +3295,7 @@ pub(super) fn worker_failure(
     }
     match failure {
         fsl_eval::simulation::model::ProbabilityAdmissionFailure::NativeConstruction(stop) => {
-            ProbabilityDocumentError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(stop)))
+            expansion(stop, meter)
         }
         fsl_eval::simulation::model::ProbabilityAdmissionFailure::Admission(failure) => {
             ProbabilityDocumentError::Subject(Box::new(failure))

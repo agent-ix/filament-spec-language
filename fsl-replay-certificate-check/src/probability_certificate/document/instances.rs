@@ -552,9 +552,7 @@ fn holds<P: StatePredicate>(
     );
     poll(cancel)?;
     let reading = readings
-        .map_err(|stop| {
-            ProbabilityDocumentError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(stop)))
-        })?
+        .map_err(|stop| super::timed::expansion_stop(meter, stop))?
         .pop()
         .ok_or(ProbabilityDocumentError::Malformed)?;
     match reading {
@@ -668,11 +666,7 @@ fn moves(
         let stepped = system.weighted_steps(state, workload, &mut meter.ctx_mut());
         poll(cancel)?;
         stepped
-            .map_err(|stop| {
-                ProbabilityDocumentError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(
-                    stop,
-                )))
-            })?
+            .map_err(|stop| super::timed::expansion_stop(meter, stop))?
             .map_err(|stop| {
                 ProbabilityDocumentError::Build(Box::new(match stop {
                     Unsteppable::NotMarkov(cause) => crate::ExactProbBuildIssue::NotMarkov(cause),
@@ -684,11 +678,7 @@ fn moves(
     } else {
         let actions = system
             .actions(state, &mut meter.ctx_mut())
-            .map_err(|stop| {
-                ProbabilityDocumentError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(
-                    stop,
-                )))
-            })?
+            .map_err(|stop| super::timed::expansion_stop(meter, stop))?
             .map_err(|_| ProbabilityDocumentError::Unsupported)?;
         let mut steps = Vec::new();
         for action in actions {
@@ -3648,9 +3638,9 @@ fn replay_on_each_window_subsystem(
             super::refutation::timed_refusal(refusal, meter)
                 .map_or_else(|error| error, |_| ProbabilityDocumentError::Unsupported)
         })?;
-        let initials = timed.initial(&meter.ctx()).map_err(|stop| {
-            ProbabilityDocumentError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(stop)))
-        })?;
+        let initials = timed
+            .initial(&meter.ctx())
+            .map_err(|stop| super::timed::expansion_stop(meter, stop))?;
         let Some(initial) = initials.get(root.initial_index as usize) else {
             return Ok(Replay::Parity);
         };
@@ -5984,9 +5974,9 @@ fn check_timed_windows_mode(
                 .map_or_else(|error| error, |_| ProbabilityDocumentError::Unsupported)
         })?;
         let scale = super::timed::window_digital_scale(system, &timed, claim, limits, cancel)?;
-        let starts = timed.initial(&meter.ctx()).map_err(|stop| {
-            ProbabilityDocumentError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(stop)))
-        })?;
+        let starts = timed
+            .initial(&meter.ctx())
+            .map_err(|stop| super::timed::expansion_stop(meter, stop))?;
         let instances = Instances::of(system, claim, meter)?;
         if starts.len() != instances.initials.len() {
             return Err(ProbabilityDocumentError::Malformed);
