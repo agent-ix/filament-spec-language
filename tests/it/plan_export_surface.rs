@@ -694,8 +694,8 @@ fn a_rational_step_sum_and_its_offset_are_exact_and_certified() {
 }
 
 #[test]
-#[trace("FSpec-FR-802-AC-2")]
-fn a_step_sum_integer_intermediate_obeys_its_accounting_limit() {
+#[trace("FSpec-FR-1037-AC-2")]
+fn a_step_sum_rejects_the_retired_accounting_member() {
     let (exit, value) = plan(
         &plan_unit(
             "Int[0, 2]",
@@ -704,12 +704,10 @@ fn a_step_sum_integer_intermediate_obeys_its_accounting_limit() {
         ),
         json!({"accounting": {"integer_bits": 12}}),
     );
-    assert_eq!(exit, 22, "{value}");
-    assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
-    assert_eq!(
-        value["synthesis"]["cause"]["setting"], "accounting.integer_bits",
-        "{value}"
-    );
+    assert_eq!(exit, 20, "{value}");
+    assert_eq!(value["code"], "invalid-request", "{value}");
+    names(&value, "/request/synthesis/accounting");
+    names(&value, "unknown-member");
 }
 
 #[test]
@@ -753,11 +751,10 @@ fn decimal_step_objectives_refuse_untyped_primaries_and_constructors() {
     }
 }
 
-/// Coefficients beyond 10^4096 are governed by the declared decimal domain
-/// and the named evaluation budget, with no manufactured semantic ceiling.
+/// A request cannot restore the retired decimal digit accounting setting.
 #[test]
-#[trace("FSpec-FR-802-AC-2", "FSpec-FR-801-AC-2")]
-fn a_large_step_sum_coefficient_obeys_the_named_decimal_budget() {
+#[trace("FSpec-FR-1037-AC-2")]
+fn a_large_step_sum_rejects_the_retired_accounting_member() {
     let coefficient = format!("9{}", "0".repeat(4095));
     let upper = format!("1{}", "0".repeat(4098));
     let unit = plan_unit(
@@ -770,24 +767,10 @@ fn a_large_step_sum_coefficient_obeys_the_named_decimal_budget() {
         &format!("type Cost = Decimal[0,{upper};0,0;exact];\ntype Lengths"),
     );
     let (exit, value) = plan(&unit, json!({"accounting": {"decimal_digits": 4096}}));
-    assert_eq!(exit, 22, "{value}");
-    assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
-    assert_eq!(
-        value["synthesis"]["cause"]["setting"], "accounting.decimal_digits",
-        "{value}"
-    );
-    let (exit, value) = plan(&unit, json!({"accounting": {"decimal_digits": 5000}}));
-    assert_eq!(exit, 0, "{value}");
-    assert_eq!(value["synthesis"]["status"], "optimal", "{value}");
-    assert_eq!(
-        value["synthesis"]["objective"]["value"],
-        json!({"type": "decimal", "coefficient": format!("18{}", "0".repeat(4095)), "scale": "0"}),
-        "{value}"
-    );
-    assert_eq!(
-        value["synthesis"]["certificate"]["type"], "potential",
-        "{value}"
-    );
+    assert_eq!(exit, 20, "{value}");
+    assert_eq!(value["code"], "invalid-request", "{value}");
+    names(&value, "/request/synthesis/accounting");
+    names(&value, "unknown-member");
 }
 
 #[test]
@@ -912,15 +895,6 @@ fn the_six_reference_planning_examples_plan_as_specified() {
         assert!(envelope.is_file(), "missing example {}", envelope.display());
         let request = directory.path().join("request.json");
         std::fs::copy(&envelope, &request).unwrap();
-        if case == "o1-rollout" {
-            let mut request_value: Value =
-                serde_json::from_slice(&std::fs::read(&request).unwrap()).unwrap();
-            let synthesis = request_value["request"]["synthesis"]
-                .as_object_mut()
-                .expect("published synthesis request");
-            synthesis.remove("accounting");
-            std::fs::write(&request, serde_json::to_vec(&request_value).unwrap()).unwrap();
-        }
         let (exit, value) = match fsl_command::command::run(&fsl_command::command::RunRequest::new(
             &request,
             &crate::negotiation::Fr290,
@@ -974,16 +948,11 @@ fn the_reference_rollout_plans_with_its_published_request() {
         include_bytes!("../../examples/planning/o1-rollout/request.json"),
     )
     .unwrap();
-    let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     let published: Value =
         serde_json::from_slice(&std::fs::read(directory.path().join("plan.json")).unwrap())
             .unwrap();
     assert_eq!(request["request"]["synthesis"], published);
-    let synthesis = request["request"]["synthesis"]
-        .as_object_mut()
-        .expect("synthesis request");
-    synthesis.remove("accounting");
-    std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
     eprintln!("bounded rollout request: {request}");
     let (exit, value) = run_plan_path(&path);
     let outcome = &value["synthesis"];
@@ -1106,7 +1075,6 @@ fn a_rollout_request_uses_bounded_search_work_limits() {
         let synthesis = request["request"]["synthesis"]
             .as_object_mut()
             .expect("synthesis request");
-        synthesis.remove("accounting");
         synthesis.insert("limits".to_owned(), json!({"max_work": bound}));
         std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
         let actual: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
@@ -6339,11 +6307,10 @@ fn source_step_expansion_preserves_the_canonical_work_prefix() {
     }
 }
 
-/// The retained native outcome sequence has its own per-value size bound;
-/// it is denied before a partial invocation can admit search nodes.
+/// A request cannot set the retired value occurrence accounting member.
 #[test]
-#[trace("FR-1011-AC-2", "FSpec-FR-801-AC-2")]
-fn a_native_outcome_collection_stop_names_its_evaluation_limit() {
+#[trace("FSpec-FR-1037-AC-2")]
+fn a_native_outcome_collection_rejects_the_retired_accounting_member() {
     let directory = tempfile::tempdir().unwrap();
     crate::support::plan_model::write(directory.path());
     let model = r#"language "ix:native" edition "1-draft";
@@ -6382,17 +6349,11 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
         "planning-initial.json",
         json!({"accounting":{"value_occurrences":6}}),
     );
-    assert_eq!(exit, 22, "{value}");
-    let outcome = &value["synthesis"];
-    assert_eq!(outcome["status"], "incomplete", "{value}");
-    assert_eq!(
-        outcome["cause"],
-        json!({"type":"limit-reached", "limit":"value_occurrences", "value":6, "setting":"accounting.value_occurrences"}),
-        "{value}"
-    );
-    assert_eq!(outcome["explored"]["states"], 1, "{value}");
-    assert_eq!(outcome["explored"]["work"], 1, "{value}");
-    assert!(outcome["plan"].is_null(), "{value}");
+    assert_eq!(exit, 20, "{value}");
+    assert_eq!(value["code"], "invalid-request", "{value}");
+    names(&value, "/request/synthesis/accounting");
+    names(&value, "unknown-member");
+    assert!(value.get("synthesis").is_none(), "{value}");
 }
 
 /// An unbounded result constrained only by a lower bound is refused before
@@ -6827,11 +6788,10 @@ fn float32_and_float64_native_result_order_uses_bit_identity() {
     }
 }
 
-/// Exhaustion partway through a finite native result set exposes no partial
-/// outcome ordinal, plan, or completeness certificate.
+/// A request cannot set the retired value occurrence accounting member.
 #[test]
-#[trace("FSpec-FR-804-AC-8")]
-fn finite_native_result_enumeration_exhaustion_exposes_no_partial_plan() {
+#[trace("FSpec-FR-1037-AC-2")]
+fn finite_native_result_rejects_the_retired_accounting_member() {
     let directory = tempfile::tempdir().unwrap();
     single_version_plan(directory.path());
     let model_path = directory.path().join("planning-model.semantic-ir.json");
@@ -6863,23 +6823,10 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths
         "planning-initial.json",
         json!({"accounting":{"value_occurrences":6}}),
     );
-    assert_eq!(exit, 22, "{value}");
-    let outcome = &value["synthesis"];
-    assert_eq!(outcome["status"], "incomplete", "{value}");
-    assert_eq!(
-        outcome["cause"],
-        json!({
-            "type":"limit-reached",
-            "limit":"value_occurrences",
-            "value":6,
-            "setting":"accounting.value_occurrences"
-        }),
-        "{value}"
-    );
-    assert_eq!(outcome["explored"]["states"], 1, "{value}");
-    assert_eq!(outcome["explored"]["work"], 1, "{value}");
-    assert!(outcome["plan"].is_null(), "{value}");
-    assert!(outcome["certificate"].is_null(), "{value}");
+    assert_eq!(exit, 20, "{value}");
+    assert_eq!(value["code"], "invalid-request", "{value}");
+    names(&value, "/request/synthesis/accounting");
+    names(&value, "unknown-member");
 }
 
 /// The real host request enables a canonical bounded policy at positive
@@ -6963,21 +6910,19 @@ fn autoscaling_reads_step_arguments_at_their_own_type() {
     );
 }
 
-/// FSpec FR-805-AC-13: a malformed `i2` member refuses at its pointer under
-/// the host `synthesis` member, exit 20.
+/// FSpec FR-1037-AC-2: value synthesis refuses an `initial` member at its
+/// pointer under the host `synthesis` member, exit 20.
 #[test]
-#[trace("FSpec-TC-1955", "FSpec-FR-805-AC-13")]
-fn a_malformed_i2_member_refuses_under_the_host_synthesis_member() {
-    for (i2, pointer, cause) in [(
-        json!({"nodes": 1}),
-        "/request/synthesis/i2/nodes",
-        "unknown-member",
-    )] {
-        let (exit, value) = fixture("o3-production-schedule", &|unit| unit, json!({"i2": i2}));
-        assert_eq!(exit, 20, "{value}");
-        names(&value, pointer);
-        names(&value, cause);
-    }
+#[trace("FSpec-FR-1037-AC-2")]
+fn a_value_synthesis_initial_member_refuses_under_the_host_synthesis_member() {
+    let (exit, value) = fixture(
+        "o3-production-schedule",
+        &|unit| unit,
+        json!({"initial": "snapshot.json"}),
+    );
+    assert_eq!(exit, 20, "{value}");
+    names(&value, "/request/synthesis/initial");
+    names(&value, "unknown-member");
 }
 
 /// FSpec FR-810-AC-2 and FR-120-AC-43 (FR-120 "Directly solved assignments"): an operation
