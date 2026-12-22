@@ -417,19 +417,28 @@ pub(super) fn prepared_item_selected<'a>(
                         certificate: None,
                         native_certificate: None,
                     },
-                    crate::zone_check::TaskProductSearchOutcome::Stopped { .. } => prove(
-                        &product,
-                        certificate_simulation,
-                        TaskProofClaim {
-                            model,
-                            checked_claim,
-                            claim: &claim,
-                        },
-                        bounds,
-                        cancel,
-                        &mut exec,
-                        &mut accounting,
-                    ),
+                    crate::zone_check::TaskProductSearchOutcome::Stopped { .. } => {
+                        match prove(
+                            &product,
+                            certificate_simulation,
+                            TaskProofClaim {
+                                model,
+                                checked_claim,
+                                claim: &claim,
+                            },
+                            bounds,
+                            cancel,
+                            &mut exec,
+                            &mut accounting,
+                        ) {
+                            Ok(proof) => proof,
+                            Err(stop) => {
+                                return EngineReport::Refused(
+                                    super::items::kernel_stop_refusal(stop),
+                                )
+                            }
+                        }
+                    }
                 };
                 if let ProofVerdict::Stopped(cause)
                 | ProofVerdict::Checked(fsl_replay::ZoneCertificateVerdict::Stopped(cause)) =
@@ -1030,6 +1039,7 @@ fn task_search_evidence(
     }
     let mut constants = Vec::new();
     for node in &nodes {
+        exec.bounds().poll().map_err(stopped)?;
         for value in &node.clocks {
             exec.bounds().poll().map_err(stopped)?;
             constants.push(value.checked_copy(exec.bounds(), exec.builder()).map_err(stopped)?);
@@ -1197,7 +1207,7 @@ fn prove<'a>(
     cancel: &filament_exact::Cancel,
     exec: &mut EvalContext<'_>,
     accounting: &mut Result<ItemAccounting, AccountingError>,
-) -> TaskProof {
+) -> Result<TaskProof, filament_exact::Stop> {
     use crate::zone_check::{SymbolicStop, TaskCertificateRefusal};
     let TaskProofClaim {
         model,
@@ -1225,16 +1235,7 @@ fn prove<'a>(
     let budget = Budget::from_settings(&bounds, cancel);
     let automaton = match fsl_eval::simulation::model::TaskAutomaton::new(product, exec) {
         Ok(automaton) => automaton,
-        Err(stop) => {
-            return TaskProof {
-                verdict: match exec.portable_stop(stop, None) {
-                    Ok(record) => ProofVerdict::Stopped(crate::analyze::stop_cause(&record)),
-                    Err(_) => ProofVerdict::Fault,
-                },
-                certificate: None,
-                native_certificate: None,
-            }
-        }
+        Err(stop) => return Err(stop),
     };
     let source = match crate::zone_check::no_release_task_product_certificate(
         product,
@@ -1244,7 +1245,7 @@ fn prove<'a>(
     ) {
         Ok(certificate) => certificate,
         Err(crate::zone_check::ZoneCheckRefusal::Stopped(stop)) => {
-            return TaskProof {
+            return Ok(TaskProof {
                 verdict: ProofVerdict::Stopped(match stop {
                     crate::zone_check::ZoneStop::Cancelled => {
                         fsl_replay::IncompleteCause::Cancelled {
@@ -1284,9 +1285,9 @@ fn prove<'a>(
                 }),
                 certificate: None,
                 native_certificate: None,
-            }
+            });
         }
-        Err(_) => return fault(),
+        Err(_) => return Ok(fault()),
     };
     let built = if let Some(certificate) = source {
         certificate
@@ -1307,20 +1308,20 @@ fn prove<'a>(
         ) {
             Ok(graph) => graph,
             Err(SymbolicStop::Uncertified | SymbolicStop::Missed) => {
-                return TaskProof {
+                return Ok(TaskProof {
                     verdict: ProofVerdict::Uncertified,
                     certificate: None,
                     native_certificate: None,
-                }
+                });
             }
             Err(SymbolicStop::Stopped(stop)) => {
-                return TaskProof {
+                return Ok(TaskProof {
                     verdict: ProofVerdict::Stopped(crate::analyze::stop_cause(&stop)),
                     certificate: None,
                     native_certificate: None,
-                }
+                });
             }
-            Err(SymbolicStop::Refused(_) | SymbolicStop::Fault(_)) => return fault(),
+            Err(SymbolicStop::Refused(_) | SymbolicStop::Fault(_)) => return Ok(fault()),
         };
         match crate::zone_check::task_product_certificate(&automaton, &graph, claim.clone(), exec) {
             Ok(built) => built,
@@ -1329,29 +1330,18 @@ fn prove<'a>(
                 | TaskCertificateRefusal::NoDivergence
                 | TaskCertificateRefusal::NoMember,
             ) => {
-                return TaskProof {
+                return Ok(TaskProof {
                     verdict: ProofVerdict::Uncertified,
                     certificate: None,
                     native_certificate: None,
-                }
+                });
             }
-            Err(TaskCertificateRefusal::Shape) => return fault(),
-            Err(TaskCertificateRefusal::Stopped(stop)) => {
-                return TaskProof {
-                    verdict: match exec.portable_stop(stop, None) {
-                        Ok(record) => {
-                            ProofVerdict::Stopped(crate::analyze::stop_cause(&record))
-                        }
-                        Err(_) => ProofVerdict::Fault,
-                    },
-                    certificate: None,
-                    native_certificate: None,
-                }
-            }
+            Err(TaskCertificateRefusal::Shape) => return Ok(fault()),
+            Err(TaskCertificateRefusal::Stopped(stop)) => return Err(stop),
         }
     };
     let Ok(identity) = fsl_replay::certificate_identity_wire(claim, model) else {
-        return fault();
+        return Ok(fault());
     };
     // Finite products have no source LU rows, but their task templates and
     // subtraction rows still bind arguments to checked source signatures.
@@ -1362,11 +1352,13 @@ fn prove<'a>(
         product.source(),
         exec,
     );
-    let Some((wire, read)) = transported else {
-        return fault();
+    let (wire, read) = match transported {
+        Ok(Some(read_back)) => read_back,
+        Ok(None) => return Ok(fault()),
+        Err(stop) => return Err(stop),
     };
     let Some(subject) = fsl_replay::checked_subject(&simulation, Vec::new()) else {
-        return fault();
+        return Ok(fault());
     };
     accounting::update(accounting, |record| {
         accounting::zone_checker(record, limits)
@@ -1386,21 +1378,84 @@ fn prove<'a>(
         cancel,
     ) {
         Ok(provision) => provision,
-        Err(_) => return fault(),
+        Err(refusal) => match import_view_stop(refusal) {
+            Some(stop) => return Err(stop),
+            None => return Ok(fault()),
+        },
     };
     let certificate_request = fsl_replay::ZoneCertificateRequest {
         package_provision: Ok(package_provision.as_ref()),
         ..certificate_request
     };
-    let verdict =
-        fsl_replay::check_zone_certificate(certificate_request, claim, &read, limits, exec);
-    TaskProof {
-        verdict: match verdict {
-            Ok(verdict) => ProofVerdict::Checked(verdict),
-            Err(_) => ProofVerdict::Fault,
+    let verdict = match fsl_replay::check_zone_certificate(
+        certificate_request,
+        claim,
+        &read,
+        limits,
+        exec,
+    ) {
+        Ok(verdict) => ProofVerdict::Checked(verdict),
+        Err(fsl_replay::ZoneCertificateRefusal::NativeConstruction(expansion)) => {
+            if let Some(stop) = expansion.kernel {
+                return Err(*stop);
+            }
+            ProofVerdict::Fault
+        }
+        Err(fsl_replay::ZoneCertificateRefusal::Admission(failure)) => match *failure {
+            fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
+                return Err(stop)
+            }
+            _ => ProofVerdict::Fault,
         },
+        Err(fsl_replay::ZoneCertificateRefusal::Provision(refusal)) => {
+            if let Some(stop) = import_view_stop(*refusal) {
+                return Err(stop);
+            }
+            ProofVerdict::Fault
+        }
+        Err(fsl_replay::ZoneCertificateRefusal::TimedSubject(refusal)) => match *refusal {
+            fsl_eval::simulation::model::TimedSubjectRefusal::Construction(expansion) => {
+                if let Some(stop) = expansion.kernel {
+                    return Err(*stop);
+                }
+                ProofVerdict::Fault
+            }
+            fsl_eval::simulation::model::TimedSubjectRefusal::Cancelled(cause) => {
+                return Err(filament_exact::Stop::Cancelled { cause })
+            }
+            fsl_eval::simulation::model::TimedSubjectRefusal::NotSimulated(
+                fsl_eval::simulation::NotSimulated::Stopped(stop),
+            ) => return Err(stop),
+            _ => ProofVerdict::Fault,
+        },
+        Err(fsl_replay::ZoneCertificateRefusal::SourceKey(
+            fsl_eval::simulation::model::ModelKeyError::Stopped(stop),
+        )) => return Err(stop),
+        Err(fsl_replay::ZoneCertificateRefusal::TaskProductPlan(refusal)) => match *refusal {
+            fsl_eval::simulation::model::TaskProductPlanRefusal::Stopped(
+                fsl_eval::simulation::model::ModelKeyError::Stopped(stop),
+            ) => return Err(stop),
+            _ => ProofVerdict::Fault,
+        },
+        Err(_) => ProofVerdict::Fault,
+    };
+    Ok(TaskProof {
+        verdict,
         certificate: Some(wire),
         native_certificate: Some(Box::new(read)),
+    })
+}
+
+fn import_view_stop(refusal: fsl_package::ImportViewRefusal) -> Option<filament_exact::Stop> {
+    match refusal {
+        fsl_package::ImportViewRefusal::Read { refusal, .. } => match *refusal {
+            fsl_foundation::diagnostic::StageFailure::Stopped(stop) => Some(stop),
+            fsl_foundation::diagnostic::StageFailure::Cancelled(cause) => {
+                Some(filament_exact::Stop::Cancelled { cause })
+            }
+            _ => None,
+        },
+        _ => None,
     }
 }
 

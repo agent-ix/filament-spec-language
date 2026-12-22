@@ -124,15 +124,16 @@ impl PlanRequest {
         let Value::Object(object) = member else {
             return Err(refuse("", PlanRequestCause::MalformedJson));
         };
-        if let Some(unknown) = object.keys().find(|key| !MEMBERS.contains(&key.as_str())) {
-            return Err(refuse(
-                &format!("/{}", escape(unknown)),
-                PlanRequestCause::UnknownMember,
-            ));
+        for key in object.keys() {
+            bounds.poll().map_err(PlanRequestReadError::Stopped)?;
+            if !MEMBERS.contains(&key.as_str()) {
+                let key = escape_bounded(key, bounds)?;
+                return Err(refuse(&format!("/{key}"), PlanRequestCause::UnknownMember));
+            }
         }
         let string = |name: &str| match object.get(name) {
             None => Ok(None),
-            Some(Value::String(text)) => Ok(Some(text.clone())),
+            Some(Value::String(text)) => Ok(Some(copy_text(text, bounds)?)),
             Some(_) => Err(refuse(
                 &format!("/{name}"),
                 PlanRequestCause::WrongValueKind,
@@ -146,19 +147,22 @@ impl PlanRequest {
                 let mut seen = BTreeSet::new();
                 let mut policy = Vec::with_capacity(names.len());
                 for (index, name) in names.iter().enumerate() {
+                    bounds.poll().map_err(PlanRequestReadError::Stopped)?;
                     let Value::String(name) = name else {
                         return Err(refuse(
                             &format!("/policy/{index}"),
                             PlanRequestCause::WrongValueKind,
                         ));
                     };
-                    if !seen.insert(name.clone()) {
+                    let name = copy_text(name, bounds)?;
+                    let policy_name = copy_text(&name, bounds)?;
+                    if !seen.insert(name) {
                         return Err(refuse(
                             &format!("/policy/{index}"),
                             PlanRequestCause::InvalidValue,
                         ));
                     }
-                    policy.push(name.clone());
+                    policy.push(policy_name);
                 }
                 policy
             }
@@ -169,7 +173,8 @@ impl PlanRequest {
             None => {}
             Some(Value::Object(members)) => {
                 for (name, value) in members {
-                    let path = format!("/limits/{}", escape(name));
+                    bounds.poll().map_err(PlanRequestReadError::Stopped)?;
+                    let path = format!("/limits/{}", escape_bounded(name, bounds)?);
                     let Some(limit) = PlanLimit::from_member(name) else {
                         return Err(refuse(&path, PlanRequestCause::UnknownMember));
                     };
@@ -235,9 +240,26 @@ impl PlanRequest {
     }
 }
 
-/// An RFC 6901 reference token.
-fn escape(token: &str) -> String {
-    token.replace('~', "~0").replace('/', "~1")
+fn escape_bounded(token: &str, bounds: &Bounds) -> Result<String, PlanRequestReadError> {
+    let mut escaped = String::with_capacity(token.len());
+    for character in token.chars() {
+        bounds.poll().map_err(PlanRequestReadError::Stopped)?;
+        match character {
+            '~' => escaped.push_str("~0"),
+            '/' => escaped.push_str("~1"),
+            character => escaped.push(character),
+        }
+    }
+    Ok(escaped)
+}
+
+fn copy_text(text: &str, bounds: &Bounds) -> Result<String, PlanRequestReadError> {
+    let mut copied = String::with_capacity(text.len());
+    for character in text.chars() {
+        bounds.poll().map_err(PlanRequestReadError::Stopped)?;
+        copied.push(character);
+    }
+    Ok(copied)
 }
 
 /// A limit value: an unsigned 64-bit integer of at least 1 (FSpec FR-801
@@ -276,56 +298,60 @@ fn exact_positive(
             _ => Ok(None),
         }
     };
-    let closed = |names: &[&str]| object.keys().all(|key| names.contains(&key.as_str()));
-    let rational = match object.get("type").and_then(Value::as_str) {
-        Some("rational") if closed(&["type", "numerator", "denominator"]) => {
-            let (Some(numerator), Some(denominator)) = (text("numerator")?, text("denominator")?)
-            else {
-                return Err(PlanRequestRefusal {
-                    pointer: String::new(),
-                    cause: PlanRequestCause::InvalidValue,
-                }
-                .into());
-            };
-            if denominator.is_zero() || denominator.is_negative() {
-                return Err(PlanRequestRefusal {
-                    pointer: String::new(),
-                    cause: PlanRequestCause::InvalidValue,
-                }
-                .into());
+    let closed = |names: &[&str]| -> Result<bool, PlanRequestReadError> {
+        for key in object.keys() {
+            bounds.poll().map_err(PlanRequestReadError::Stopped)?;
+            if !names.contains(&key.as_str()) {
+                return Ok(false);
             }
-            Rational::from_parts(&numerator, &denominator, bounds, storage)
-                .map_err(PlanRequestReadError::Stopped)?
         }
-        Some("decimal") if closed(&["type", "coefficient", "scale"]) => {
-            let (Some(coefficient), Some(scale)) = (text("coefficient")?, text("scale")?) else {
-                return Err(PlanRequestRefusal {
-                    pointer: String::new(),
-                    cause: PlanRequestCause::InvalidValue,
-                }
-                .into());
-            };
-            let scale: u64 = scale
-                .to_decimal_text(bounds, storage)
-                .map_err(PlanRequestReadError::Stopped)?
-                .as_str()
-                .parse()
-                .map_err(|_| PlanRequestRefusal {
-                    pointer: String::new(),
-                    cause: PlanRequestCause::InvalidValue,
-                })?;
-            let denominator = Integer::power_of_ten(scale, bounds, storage)
-                .map_err(PlanRequestReadError::Stopped)?;
-            Rational::from_parts(&coefficient, &denominator, bounds, storage)
-                .map_err(PlanRequestReadError::Stopped)?
-        }
-        _ => {
+        Ok(true)
+    };
+    let kind = object.get("type").and_then(Value::as_str);
+    let is_rational = kind.is_some_and(|kind| kind.len() == 8 && kind == "rational")
+        && closed(&["type", "numerator", "denominator"])?;
+    let is_decimal = kind.is_some_and(|kind| kind.len() == 7 && kind == "decimal")
+        && closed(&["type", "coefficient", "scale"])?;
+    let rational = if is_rational {
+        let (Some(numerator), Some(denominator)) = (text("numerator")?, text("denominator")?)
+        else {
             return Err(PlanRequestRefusal {
                 pointer: String::new(),
-                cause: PlanRequestCause::WrongValueKind,
+                cause: PlanRequestCause::InvalidValue,
             }
-            .into())
+            .into());
+        };
+        if denominator.is_zero() || denominator.is_negative() {
+            return Err(PlanRequestRefusal {
+                pointer: String::new(),
+                cause: PlanRequestCause::InvalidValue,
+            }
+            .into());
         }
+        Rational::from_parts(&numerator, &denominator, bounds, storage)
+            .map_err(PlanRequestReadError::Stopped)?
+    } else if is_decimal {
+        let (Some(coefficient), Some(scale)) = (text("coefficient")?, text("scale")?) else {
+            return Err(PlanRequestRefusal {
+                pointer: String::new(),
+                cause: PlanRequestCause::InvalidValue,
+            }
+            .into());
+        };
+        let scale = scale.to_u64().ok_or_else(|| PlanRequestRefusal {
+            pointer: String::new(),
+            cause: PlanRequestCause::InvalidValue,
+        })?;
+        let denominator =
+            Integer::power_of_ten(scale, bounds, storage).map_err(PlanRequestReadError::Stopped)?;
+        Rational::from_parts(&coefficient, &denominator, bounds, storage)
+            .map_err(PlanRequestReadError::Stopped)?
+    } else {
+        return Err(PlanRequestRefusal {
+            pointer: String::new(),
+            cause: PlanRequestCause::WrongValueKind,
+        }
+        .into());
     };
     if rational.is_zero() || rational.numerator().is_negative() {
         return Err(PlanRequestRefusal {
@@ -355,6 +381,65 @@ fn rational(
         "numerator": numerator.as_str(),
         "denominator": denominator.as_str()
     }))
+}
+
+fn copy_text_for_output(
+    text: &str,
+    bounds: &Bounds,
+) -> Result<String, fsl_analyze::plan_search::PlanSearchError<RuleStop>> {
+    let mut copied = String::with_capacity(text.len());
+    for character in text.chars() {
+        bounds.poll().map_err(|record| {
+            fsl_analyze::plan_search::PlanSearchError::RuleStopped(Box::new(RuleStop::from(record)))
+        })?;
+        copied.push(character);
+    }
+    Ok(copied)
+}
+
+fn copy_json_values_for_output(
+    values: &[Value],
+    bounds: &Bounds,
+) -> Result<Vec<Value>, fsl_analyze::plan_search::PlanSearchError<RuleStop>> {
+    let mut copied = Vec::with_capacity(values.len());
+    for value in values {
+        bounds.poll().map_err(|record| {
+            fsl_analyze::plan_search::PlanSearchError::RuleStopped(Box::new(RuleStop::from(record)))
+        })?;
+        copied.push(copy_json_for_output(value, bounds)?);
+    }
+    Ok(copied)
+}
+
+fn copy_json_for_output(
+    value: &Value,
+    bounds: &Bounds,
+) -> Result<Value, fsl_analyze::plan_search::PlanSearchError<RuleStop>> {
+    bounds.poll().map_err(|record| {
+        fsl_analyze::plan_search::PlanSearchError::RuleStopped(Box::new(RuleStop::from(record)))
+    })?;
+    Ok(match value {
+        Value::Null => Value::Null,
+        Value::Bool(value) => Value::Bool(*value),
+        Value::Number(value) => Value::Number(value.clone()),
+        Value::String(value) => Value::String(copy_text_for_output(value, bounds)?),
+        Value::Array(values) => Value::Array(copy_json_values_for_output(values, bounds)?),
+        Value::Object(values) => {
+            let mut copied = Map::new();
+            for (key, value) in values {
+                bounds.poll().map_err(|record| {
+                    fsl_analyze::plan_search::PlanSearchError::RuleStopped(Box::new(
+                        RuleStop::from(record),
+                    ))
+                })?;
+                copied.insert(
+                    copy_text_for_output(key, bounds)?,
+                    copy_json_for_output(value, bounds)?,
+                );
+            }
+            Value::Object(copied)
+        }
+    })
 }
 
 /// One plan step as the outcome writes it.
@@ -480,23 +565,42 @@ pub fn plan_outcome(
         (false, true) => json!("uncertified"),
         (false, false) => Value::Null,
     };
-    let plan_member = match plan.filter(|_| reported) {
-        Some(plan) => json!({
-            "length": plan.steps.len(),
-            "steps": plan.steps.iter().enumerate().map(|(index, step)| {
-                let mut written = json!({"index": index, "operation": step.operation,
-                    "arguments": step.arguments.iter().map(|(parameter, value)|
-                        json!({"parameter": parameter, "value": value})).collect::<Vec<_>>()});
-                if let Some(receiver) = &step.receiver { written["receiver"] = receiver.clone(); }
-                if let Some(ordinal) = step.outcome_ordinal { written["outcome_ordinal"] = json!(ordinal); }
-                if let Some(delay) = &step.delay {
-                    written["delay"] = delay.clone();
-                }
-                written
-            }).collect::<Vec<_>>(),
-            "states": plan.states,
-        }),
-        None => Value::Null,
+    let plan_member = if let Some(plan) = plan.filter(|_| reported) {
+        let mut steps = Vec::with_capacity(plan.steps.len());
+        for (index, step) in plan.steps.iter().enumerate() {
+            bounds.poll().map_err(|stop| {
+                fsl_analyze::plan_search::PlanSearchError::Kernel(Box::new(stop))
+            })?;
+            let mut arguments = Vec::with_capacity(step.arguments.len());
+            for (parameter, value) in &step.arguments {
+                bounds.poll().map_err(|stop| {
+                    fsl_analyze::plan_search::PlanSearchError::Kernel(Box::new(stop))
+                })?;
+                arguments.push(json!({
+                    "parameter": copy_text_for_output(parameter, bounds)?,
+                    "value": copy_json_for_output(value, bounds)?,
+                }));
+            }
+            let mut written = json!({
+                "index": index,
+                "operation": copy_text_for_output(&step.operation, bounds)?,
+                "arguments": arguments,
+            });
+            if let Some(receiver) = &step.receiver {
+                written["receiver"] = copy_json_for_output(receiver, bounds)?;
+            }
+            if let Some(ordinal) = step.outcome_ordinal {
+                written["outcome_ordinal"] = json!(ordinal);
+            }
+            if let Some(delay) = &step.delay {
+                written["delay"] = copy_json_for_output(delay, bounds)?;
+            }
+            steps.push(written);
+        }
+        let states = Value::Array(copy_json_values_for_output(&plan.states, bounds)?);
+        json!({"length": plan.steps.len(), "steps": steps, "states": states})
+    } else {
+        Value::Null
     };
     let replay = match plan.filter(|_| reported) {
         Some(plan) => json!({"outcome": "reproduced", "steps": plan.steps.len()}),

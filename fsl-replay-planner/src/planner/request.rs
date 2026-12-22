@@ -547,7 +547,9 @@ impl PlannerDeclaration {
         }
         let mut originals = BTreeMap::new();
         for (index, slot) in self.slots.iter_mut().enumerate() {
-            bounds.poll()?;
+            bounds
+                .poll()
+                .map_err(|stop| RequestRefusal::stopped(stop, None))?;
             if slot.role != SlotRole::ComponentGuarantee {
                 continue;
             }
@@ -582,7 +584,9 @@ impl PlannerDeclaration {
             slot.key = SlotKey::Item(item.key);
         }
         for slot in &mut self.slots {
-            bounds.poll()?;
+            bounds
+                .poll()
+                .map_err(|stop| RequestRefusal::stopped(stop, None))?;
             let Some(occurrence) = &slot.peer_occurrence else {
                 continue;
             };

@@ -251,26 +251,30 @@ pub fn admit_plan_model<'a>(
         .ok_or(PlanModelError::MissingModel)?;
     let system = ModelSystem::over_model(request, model_identity, exec)
         .map_err(PlanModelError::Admission)?;
-    for bound in package
-        .checked()
-        .population_bounds()
-        .iter()
-        .filter(|bound| bound.model() == model_alias)
-    {
+    for bound in package.checked().population_bounds() {
+        poll_plan_model(exec)?;
+        if bound.model() != model_alias {
+            continue;
+        }
         let shape = synthesis
             .plan()
             .ok_or(PlanModelError::InvalidCheckedPlan("plan shape missing"))?
             .shape();
-        let population = shape
-            .populations()
-            .iter()
-            .find(|population| population.field() == bound.population().as_str())
-            .ok_or(PlanModelError::InvalidCheckedPlan(
-                "the checked population bound has no admitted plan population",
-            ))?;
+        let mut population = None;
+        for candidate in shape.populations() {
+            poll_plan_model(exec)?;
+            if candidate.field() == bound.population().as_str() {
+                population = Some(candidate);
+                break;
+            }
+        }
+        let population = population.ok_or(PlanModelError::InvalidCheckedPlan(
+            "the checked population bound has no admitted plan population",
+        ))?;
         for state in system.try_initial(exec).map_err(|stop| {
             PlanModelError::InitialExpansion(PlanSearchError::Expansion(Box::new(stop)))
         })? {
+            poll_plan_model(exec)?;
             let count = state
                 .state()
                 .populations
@@ -316,6 +320,7 @@ fn select_plan_policies_with<'a>(
             .map_err(policy_selection_stop)?;
     }
     for (position, name) in names.iter().enumerate() {
+        poll_policy_selection(exec)?;
         let refuse = |code, cause, reason| PlanExecutionError::Policy {
             position,
             name: name.clone(),
@@ -406,6 +411,7 @@ pub fn check_plan_policy_populations(
     exec: &EvalContext<'_>,
 ) -> Result<(), PlanExecutionError> {
     for policy in policies {
+        poll_policy_selection(exec)?;
         if let Some(population) = system
             .unlisted_population_overlapping(
                 &policy.clause().over().1,
@@ -428,6 +434,14 @@ pub fn check_plan_policy_populations(
         }
     }
     Ok(())
+}
+
+fn poll_plan_model(exec: &EvalContext<'_>) -> Result<(), PlanModelError> {
+    exec.poll().map_err(|record| {
+        PlanModelError::InitialExpansion(PlanSearchError::RuleStopped(Box::new(RuleStop::from(
+            record,
+        ))))
+    })
 }
 
 /// Convert the checked synthesis domain to the search's bounded length range.
@@ -934,23 +948,27 @@ pub fn execute_package_plan_with<'a, T, E>(
     fsl_eval::automaton::grow_policy_storage(&mut policies, policy_names.len(), exec)
         .map_err(state_stop)?;
     for (position, name) in policy_names.iter().enumerate() {
-        let mut matches = package
-            .temporal_clause_names()
-            .into_iter()
-            .flatten()
-            .filter(|row| row.name.as_ref() == name);
-        let row = matches
-            .next()
-            .filter(|_| matches.next().is_none())
-            .ok_or_else(|| {
-                PlanRenderFailure::analysis(PlanExecutionError::Policy {
-                    position,
-                    name: name.clone(),
-                    code: fsl_foundation::Code::MissingDeclaration,
-                    cause: "missing-name",
-                    reason: format!("no temporal clause is named `{name}`"),
-                })
-            })?;
+        poll_policy_selection(exec).map_err(PlanRenderFailure::analysis)?;
+        let mut matching = None;
+        for row in package.temporal_clause_names().into_iter().flatten() {
+            poll_policy_selection(exec).map_err(PlanRenderFailure::analysis)?;
+            if row.name.as_ref() == name {
+                if matching.is_some() {
+                    matching = None;
+                    break;
+                }
+                matching = Some(row);
+            }
+        }
+        let row = matching.ok_or_else(|| {
+            PlanRenderFailure::analysis(PlanExecutionError::Policy {
+                position,
+                name: name.clone(),
+                code: fsl_foundation::Code::MissingDeclaration,
+                cause: "missing-name",
+                reason: format!("no temporal clause is named `{name}`"),
+            })
+        })?;
         let key = owner
             .prepare_node_key(bare, &row.declaration, exec.bounds(), exec.builder())
             .map_err(pending)?;
@@ -1001,6 +1019,7 @@ pub fn execute_package_plan_with<'a, T, E>(
         clauses.push((clause, parameter));
     }
     for (clause, _) in &clauses {
+        poll_policy_selection(exec).map_err(PlanRenderFailure::analysis)?;
         if let Some(population) = system
             .unlisted_population_overlapping(&clause.over().1, exec.bounds(), exec.builder())
             .map_err(|stop| PlanRenderFailure::analysis(kernel_stop(exec, stop)))?
@@ -1012,17 +1031,15 @@ pub fn execute_package_plan_with<'a, T, E>(
             ));
         }
     }
-    policies.extend(
-        selected
-            .iter()
-            .zip(&clauses)
-            .map(|((_, claim), (clause, parameter))| ClauseSource::Package {
-                clause,
-                key: claim.node(),
-                use_claim: Some(claim),
-                parameter: Some(parameter),
-            }),
-    );
+    for ((_, claim), (clause, parameter)) in selected.iter().zip(&clauses) {
+        poll_policy_selection(exec).map_err(PlanRenderFailure::analysis)?;
+        policies.push(ClauseSource::Package {
+            clause,
+            key: claim.node(),
+            use_claim: Some(claim),
+            parameter: Some(parameter),
+        });
+    }
     let mut rules = CheckedPlanReader::in_package(
         owner, projected, name, plan, &system, policies, time, exec,
     )

@@ -842,6 +842,7 @@ fn with_package_settlement<R>(
     let mut facts: BTreeMap<RequestIndex, super::composition_item::CompositionFacts> =
         BTreeMap::new();
     for item in &named {
+        poll_package(&exec)?;
         if let Named::Composition {
             index, declaration, ..
         } = item
@@ -852,14 +853,16 @@ fn with_package_settlement<R>(
             );
         }
     }
-    let runnable = named
-        .iter()
-        .any(|named| !matches!(named, Named::Settled(_) | Named::Hybrid { .. }));
-    let whole_package_observation = named
-        .iter()
-        .any(|item| matches!(item, Named::Simulation(_)));
+    let mut runnable = false;
+    let mut whole_package_observation = false;
+    for item in &named {
+        poll_package(&exec)?;
+        runnable |= !matches!(item, Named::Settled(_) | Named::Hybrid { .. });
+        whole_package_observation |= matches!(item, Named::Simulation(_));
+    }
     let mut protocol_refinements = Vec::new();
     for selected in &named {
+        poll_package(&exec)?;
         let Named::Refinement {
             index,
             declaration,
@@ -937,21 +940,30 @@ fn with_package_settlement<R>(
     let reference_identity = super::super::reference_output::identity_limits(&limits);
     input = input
         .map(|input| input.with_reference_budget(reference_budget.clone(), reference_identity));
-    let needed: Vec<&str> = facts
-        .values()
-        .flat_map(super::composition_item::CompositionFacts::guarantee_packages)
-        .collect();
+    let mut needed = Vec::new();
+    for fact in facts.values() {
+        poll_package(&exec)?;
+        for identity in fact.guarantee_packages() {
+            poll_package(&exec)?;
+            needed.push(identity);
+        }
+    }
     let mut component_packages = Vec::new();
     for (at, artifact) in supply.dependencies.iter().enumerate() {
+        poll_package(&exec)?;
         if !needed.contains(&artifact.identity.as_str()) {
             continue;
         }
         let admitted_before = &supply.dependencies[..at];
-        let component = package
-            .dependency_views()
-            .iter()
-            .find(|view| view.package().name() == artifact.identity)
-            .ok_or(PackageRunError::from(AnalyzeDocumentError::Fault))?;
+        let mut component = None;
+        for view in package.dependency_views() {
+            poll_package(&exec)?;
+            if view.package().name() == artifact.identity {
+                component = Some(view);
+                break;
+            }
+        }
+        let component = component.ok_or(PackageRunError::from(AnalyzeDocumentError::Fault))?;
         component_packages.push(ComponentPackage {
             artifact,
             admitted_before,
@@ -960,6 +972,7 @@ fn with_package_settlement<R>(
     }
     let mut component_inputs = Vec::with_capacity(component_packages.len());
     for component in &component_packages {
+        poll_package(&exec)?;
         let input = PackageModelInput::of_item_inputs_cancellable(
             component.package,
             None,
@@ -975,6 +988,7 @@ fn with_package_settlement<R>(
     }
     let mut registry = Registry::new();
     for descriptor in engines.registrations() {
+        poll_package(&exec)?;
         registry
             .register(descriptor.clone())
             .map_err(|_| AnalyzeDocumentError::Fault)?;
@@ -1049,6 +1063,7 @@ fn with_package_settlement<R>(
     let mut probability_claims: Vec<OccurrenceKey> = Vec::new();
     let mut hybrid_items = BTreeMap::new();
     for item in named {
+        poll_package(&exec)?;
         match item {
             Named::Hybrid {
                 index,
@@ -1148,6 +1163,7 @@ fn with_package_settlement<R>(
     // distinct model subject the hyper items name, after every other item and
     // in alias order, as the source route does.
     for identity in hyper_subjects.values() {
+        poll_package(&exec)?;
         let index = RequestIndex::new(resolved.len());
         match reads.hyper_subject_deadlock(index, identity, &resolved)? {
             None => {}
@@ -1687,17 +1703,22 @@ fn owner_of_graph(
 
 /// Whether the package node `node` is a `claim`/`state_graph` node (FR-410).
 #[ix_trace_rs::string_edge]
-fn is_state_graph(view: &dyn AnalysisView, node: &CheckedNodeId) -> bool {
-    view.package()
-        .resolved_graph()
-        .nodes
-        .iter()
-        .find(|candidate| candidate.node_id == *node)
-        .is_some_and(|candidate| {
+fn is_state_graph(
+    view: &dyn AnalysisView,
+    node: &CheckedNodeId,
+    exec: &EvalContext<'_>,
+) -> Result<bool, PackageRunError> {
+    for candidate in &view.package().resolved_graph().nodes {
+        poll_package(exec)?;
+        if candidate.node_id == *node {
+            return Ok(
             &*candidate.node_tag == filament_contract_model::CheckedNodeTag::Claim.as_wire()
                 && candidate.semantic_form.as_ref()
-                    == filament_contract_model::ClaimForm::StateGraph.as_wire()
-        })
+                    == filament_contract_model::ClaimForm::StateGraph.as_wire(),
+            );
+        }
+    }
+    Ok(false)
 }
 
 /// The package's one model selection, when it has exactly one.
@@ -1706,6 +1727,12 @@ fn sole_model(package: &BarePackage<'_>) -> Option<String> {
         [selection] => Some(selection.identity.clone()),
         _ => None,
     }
+}
+
+fn poll_package(exec: &EvalContext<'_>) -> Result<(), PackageRunError> {
+    exec.bounds()
+        .poll()
+        .map_err(|stop| PackageRunError::from(super::stopped(exec, stop)))
 }
 
 /// FR-850 "Building the analysis input": each item resolved by name against
@@ -1743,6 +1770,7 @@ fn resolve_names<'s>(
         .collect();
     let mut named = Vec::with_capacity(selections.len());
     for selection in selections {
+        poll_package(exec)?;
         let index = RequestIndex::new(named.len());
         let unknown_kind = selection
             .kind
@@ -1927,7 +1955,15 @@ fn resolve_names<'s>(
                     };
                 }
             }
-            if let Some(row) = clauses.iter().find(|row| row.name.as_ref() == name) {
+            let mut clause = None;
+            for row in &clauses {
+                poll_package(exec)?;
+                if row.name.as_ref() == name {
+                    clause = Some(row);
+                    break;
+                }
+            }
+            if let Some(row) = clause {
                 if derived && !loop_item {
                     return Ok(Named::Settled(unknown_claim(index, name)));
                 }
@@ -1947,7 +1983,15 @@ fn resolve_names<'s>(
                     selection,
                 });
             }
-            if loop_item && !models.iter().any(|identity| identity == name) {
+            let mut model_selected = false;
+            for identity in &models {
+                poll_package(exec)?;
+                if identity == name {
+                    model_selected = true;
+                    break;
+                }
+            }
+            if loop_item && !model_selected {
                 return Ok(Named::Settled(unknown_claim(index, name)));
             }
             // FR-850-AC-7, FR-940-AC-7: any other claim by its `claim_names`
@@ -1992,11 +2036,18 @@ fn resolve_names<'s>(
                 if derived {
                     return Err(pending(PendingFamily::Derived));
                 }
-                if view.package().resolved_graph().nodes.iter().any(|node| {
-                    node.node_id == found.declaration
+                let mut probabilistic = false;
+                for node in &view.package().resolved_graph().nodes {
+                    poll_package(exec)?;
+                    if node.node_id == found.declaration
                         && node.semantic_form.as_ref()
                             == filament_contract_model::ClaimForm::ProbabilisticClaim.as_wire()
-                }) {
+                    {
+                        probabilistic = true;
+                        break;
+                    }
+                }
+                if probabilistic {
                     if composition_kind {
                         return Ok(inapplicable(DeclarationFamily::Probabilistic));
                     }
@@ -2008,9 +2059,15 @@ fn resolve_names<'s>(
                         selection,
                     });
                 }
-                if view.package().resolved_graph().nodes.iter().any(|node| {
-                    node.node_id == found.declaration && node.step_relation_body().is_some()
-                }) {
+                let mut relation = false;
+                for node in &view.package().resolved_graph().nodes {
+                    poll_package(exec)?;
+                    if node.node_id == found.declaration && node.step_relation_body().is_some() {
+                        relation = true;
+                        break;
+                    }
+                }
+                if relation {
                     if composition_kind {
                         return Ok(inapplicable(DeclarationFamily::RelationClaim));
                     }
@@ -2022,13 +2079,20 @@ fn resolve_names<'s>(
                         selection,
                     });
                 }
-                if view.package().resolved_graph().nodes.iter().any(|node| {
-                    node.node_id == found.declaration
+                let mut hyperproperty = false;
+                for node in &view.package().resolved_graph().nodes {
+                    poll_package(exec)?;
+                    if node.node_id == found.declaration
                         && &*node.node_tag
                             == filament_contract_model::CheckedNodeTag::Claim.as_wire()
                         && node.semantic_form.as_ref()
                             == filament_contract_model::ClaimForm::Hyperproperty.as_wire()
-                }) {
+                    {
+                        hyperproperty = true;
+                        break;
+                    }
+                }
+                if hyperproperty {
                     if composition_kind {
                         return Ok(inapplicable(DeclarationFamily::TemporalTrace));
                     }
@@ -2040,7 +2104,7 @@ fn resolve_names<'s>(
                         selection,
                     });
                 }
-                if is_schedulability(view, &found.declaration) {
+                if is_schedulability(view, &found.declaration, exec)? {
                     if composition_kind {
                         // The source route settles a schedulability claim without a family.
                         return Ok(Named::Settled(invalid_kind(
@@ -2057,7 +2121,7 @@ fn resolve_names<'s>(
                         selection,
                     });
                 }
-                if is_state_graph(view, &found.declaration) {
+                if is_state_graph(view, &found.declaration, exec)? {
                     if composition_kind {
                         return Ok(inapplicable(DeclarationFamily::TemporalTrace));
                     }
@@ -2069,7 +2133,7 @@ fn resolve_names<'s>(
                         selection,
                     });
                 }
-                if !is_state_clause(view, &found.declaration) {
+                if !is_state_clause(view, &found.declaration, exec)? {
                     return Err(pending(declaration_pending_family(
                         view,
                         &found.declaration,
@@ -2087,12 +2151,15 @@ fn resolve_names<'s>(
                 });
             }
             let function = view.value_function(name).map(|function| function.node);
-            if let Some(declaration) = function.as_ref().or_else(|| {
-                declared
-                    .iter()
-                    .find(|(declared, _)| declared == name)
-                    .map(|(_, declaration)| *declaration)
-            }) {
+            let mut declared_declaration = None;
+            for (declared_name, declaration) in &declared {
+                poll_package(exec)?;
+                if declared_name == name {
+                    declared_declaration = Some(*declaration);
+                    break;
+                }
+            }
+            if let Some(declaration) = function.as_ref().or(declared_declaration) {
                 if !derived
                     && selection.kind.as_deref() == Some(capability_wire(Capability::ValueValidity))
                 {
@@ -2108,7 +2175,14 @@ fn resolve_names<'s>(
                 return Err(pending(declaration_pending_family(view, declaration)));
             }
             if derived {
-                let selected = models.iter().any(|identity| identity == name);
+                let mut selected = false;
+                for identity in &models {
+                    poll_package(exec)?;
+                    if identity == name {
+                        selected = true;
+                        break;
+                    }
+                }
                 return match (item_kind, selected) {
                     (
                         Some(
@@ -2303,16 +2377,21 @@ fn protocol_binding(
 /// Whether the package node `node` names a state clause. The kind determines
 /// whether FR-489 routes it to `contract-checker` or EN-1.
 #[ix_trace_rs::string_edge]
-fn is_state_clause(view: &dyn AnalysisView, node: &CheckedNodeId) -> bool {
-    view.package()
-        .resolved_graph()
-        .nodes
-        .iter()
-        .find(|candidate| candidate.node_id == *node)
-        .is_some_and(|candidate| {
+fn is_state_clause(
+    view: &dyn AnalysisView,
+    node: &CheckedNodeId,
+    exec: &EvalContext<'_>,
+) -> Result<bool, PackageRunError> {
+    for candidate in &view.package().resolved_graph().nodes {
+        poll_package(exec)?;
+        if candidate.node_id == *node {
+            return Ok(
             candidate.semantic_form.as_ref()
-                == filament_contract_model::StateForm::StateClause.as_wire()
-        })
+                == filament_contract_model::StateForm::StateClause.as_wire(),
+            );
+        }
+    }
+    Ok(false)
 }
 
 /// FR-850: a derived item whose `claim` names no claim row and no model
@@ -5463,7 +5542,7 @@ fn default_selections(
         declarations.push(&row.declaration);
         let name = row.qualified_name.join("::");
         let at = span(&row.declaration_region);
-        if is_schedulability(view, &row.declaration) {
+        if is_schedulability(view, &row.declaration, exec)? {
             schedulability.push((at, name));
             continue;
         }
@@ -5490,9 +5569,9 @@ fn default_selections(
                 continue;
             }
             vec![Capability::Composition]
-        } else if is_state_graph(view, &row.declaration) {
+        } else if is_state_graph(view, &row.declaration, exec)? {
             vec![Capability::TemporalSatisfaction]
-        } else if is_state_clause(view, &row.declaration) {
+        } else if is_state_clause(view, &row.declaration, exec)? {
             vec![Capability::OperationContract]
         } else {
             Vec::new()
@@ -5735,17 +5814,22 @@ fn model_deadlock_claim(
 
 /// Whether the package node `node` is a `claim`/`schedulability` node (FR-246).
 #[ix_trace_rs::string_edge]
-fn is_schedulability(view: &dyn AnalysisView, node: &CheckedNodeId) -> bool {
-    view.package()
-        .resolved_graph()
-        .nodes
-        .iter()
-        .find(|candidate| candidate.node_id == *node)
-        .is_some_and(|candidate| {
+fn is_schedulability(
+    view: &dyn AnalysisView,
+    node: &CheckedNodeId,
+    exec: &EvalContext<'_>,
+) -> Result<bool, PackageRunError> {
+    for candidate in &view.package().resolved_graph().nodes {
+        poll_package(exec)?;
+        if candidate.node_id == *node {
+            return Ok(
             &*candidate.node_tag == filament_contract_model::CheckedNodeTag::Claim.as_wire()
                 && candidate.semantic_form.as_ref()
-                    == filament_contract_model::ClaimForm::Schedulability.as_wire()
-        })
+                    == filament_contract_model::ClaimForm::Schedulability.as_wire(),
+            );
+        }
+    }
+    Ok(false)
 }
 
 /// The refusal of a declaration whose package rows the route cannot read as

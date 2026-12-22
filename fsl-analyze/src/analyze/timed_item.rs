@@ -176,8 +176,14 @@ fn run(
         }
         Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
     };
-    let Ok(name) = clause_name(node, exec.bounds(), exec.builder()) else {
-        return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+    let name = match clause_name(node, exec.bounds(), exec.builder()) {
+        Ok(name) => name,
+        Err(super::clause_item::ClauseItemRefusal::Stopped(stop)) => {
+            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                stop,
+            )));
+        }
+        Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
     };
     let replay_exploration = fsl_eval::simulation::ExplorationLimits::default();
     let inputs = ReplayInputs {

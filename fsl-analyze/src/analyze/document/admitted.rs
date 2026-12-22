@@ -79,6 +79,16 @@ impl From<fsl_replay::planner::RequestRefusal> for CompositionSettlementRefusal 
     }
 }
 
+fn stopped_composition(stop: filament_exact::Stop) -> CompositionSettlementRefusal {
+    let refusal = match stop {
+        filament_exact::Stop::Cancelled { cause } => {
+            fsl_replay::planner::RequestRefusal::Cancelled(cause)
+        }
+        stop => fsl_replay::planner::RequestRefusal::Stopped { stop, locus: None },
+    };
+    CompositionSettlementRefusal::Request(Box::new(refusal))
+}
+
 impl CompositionSettlementRefusal {
     /// The unchanged original cancellation or deadline cause.
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
@@ -567,15 +577,18 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
             fsl_replay::planner::charge_original_json(request, bounds, None)
                 .map_err(|error| CompositionSettlementRefusal::Request(Box::new(error)))?;
         }
-        let mut requests = self
-            .selection
-            .requests
-            .iter()
-            .filter(|request| request["request_index"].as_u64() == Some(request_index));
-        let request = requests
-            .next()
-            .ok_or(CompositionSettlementRefusal::Selection)?;
-        if requests.next().is_some() || request["kind"] != "composition" {
+        let mut selected = None;
+        for request in &self.selection.requests {
+            bounds.poll().map_err(stopped_composition)?;
+            if request["request_index"].as_u64() == Some(request_index) {
+                if selected.is_some() {
+                    return Err(CompositionSettlementRefusal::Selection);
+                }
+                selected = Some(request);
+            }
+        }
+        let request = selected.ok_or(CompositionSettlementRefusal::Selection)?;
+        if request["kind"] != "composition" {
             return Err(CompositionSettlementRefusal::Selection);
         }
         let premise = fsl_replay::planner::read_premise_item(request)

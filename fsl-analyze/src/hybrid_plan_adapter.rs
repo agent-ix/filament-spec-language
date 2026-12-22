@@ -771,6 +771,9 @@ pub fn validate_final_mode_candidate(
     let mut dwells = Vec::with_capacity(schedule.len());
     let mut target_modes = Vec::with_capacity(schedule.len());
     for step in schedule {
+        bounds
+            .poll()
+            .map_err(HybridCandidateValidationFailure::Stopped)?;
         let Some(source_mode) = model.modes.get(mode.get()) else {
             return Ok(FinalModeCandidateValidation::NotApplicable);
         };
@@ -798,12 +801,17 @@ pub fn validate_final_mode_candidate(
     if (terminal.name.as_str() == expected_name) != equal {
         return Ok(FinalModeCandidateValidation::NotApplicable);
     }
-    let Some(claim_node) = graph
-        .hybrid_claim_sites()
-        .iter()
-        .find(|site| site.name == claim_name)
-        .map(|site| site.identity.clone())
-    else {
+    let mut claim_node = None;
+    for site in graph.hybrid_claim_sites() {
+        bounds
+            .poll()
+            .map_err(HybridCandidateValidationFailure::Stopped)?;
+        if site.name == claim_name {
+            claim_node = Some(site.identity.clone());
+            break;
+        }
+    }
+    let Some(claim_node) = claim_node else {
         return Ok(FinalModeCandidateValidation::NotApplicable);
     };
     use fsl_package_base::wire_id::{BoundedWireGraphError, WireGraph};
@@ -849,10 +857,11 @@ pub fn validate_final_mode_candidate(
         }
         Ok(Ok(())) => {}
     }
-    let certificate_check = matches!(
-        answer.check_exact_certificate(&provider_request),
-        Ok(Ok(()))
-    );
+    let certificate_check = match answer.check_exact_certificate(&provider_request) {
+        Ok(Ok(())) => true,
+        Ok(Err(_)) => false,
+        Err(stop) => return Err(HybridCandidateValidationFailure::Stopped(stop)),
+    };
     drop(provider_request);
     Ok(
         if answer.verdict == fsl_replay::HybridPlanVerdict::Validated && certificate_check {
@@ -1019,25 +1028,35 @@ pub fn execute_hybrid_plan(
         .ok_or(HybridPlanExecutionFailure::Invariant(
             "the checked hybrid grammar has no model name",
         ))?;
-    let model = package
-        .checker_record()
-        .hybrid_models()
-        .iter()
-        .find(|model| model.name.as_str() == model_name)
-        .ok_or(HybridPlanExecutionFailure::Invariant(
-            "the checked hybrid plan model is missing",
-        ))?;
+    let mut selected_model = None;
+    for model in package.checker_record().hybrid_models() {
+        exec.bounds()
+            .poll()
+            .map_err(HybridPlanExecutionFailure::Stopped)?;
+        if model.name.as_str() == model_name {
+            selected_model = Some(model);
+            break;
+        }
+    }
+    let model = selected_model.ok_or(HybridPlanExecutionFailure::Invariant(
+        "the checked hybrid plan model is missing",
+    ))?;
     let Some(goal_name) = checked.hybrid_goal_mode() else {
         return Ok(HybridPlanExecution::Unsupported {
             reason: serde_json::json!({"type": "unsupported_construct", "construct": "hybrid-plan-goal"}),
         });
     };
-    let Some(goal_mode) = model
-        .modes
-        .iter()
-        .position(|mode| mode.name.as_str() == goal_name)
-        .map(ModeIndex::new)
-    else {
+    let mut selected_goal = None;
+    for (index, mode) in model.modes.iter().enumerate() {
+        exec.bounds()
+            .poll()
+            .map_err(HybridPlanExecutionFailure::Stopped)?;
+        if mode.name.as_str() == goal_name {
+            selected_goal = Some(ModeIndex::new(index));
+            break;
+        }
+    }
+    let Some(goal_mode) = selected_goal else {
         return Ok(HybridPlanExecution::Unsupported {
             reason: serde_json::json!({"type": "unsupported_construct", "construct": "hybrid-plan-goal"}),
         });
@@ -1142,12 +1161,13 @@ pub fn execute_hybrid_plan(
         }
     };
     let validated = match answer.verdict {
-        fsl_replay::HybridPlanVerdict::Validated => {
-            matches!(
-                answer.check_exact_certificate(&provider_request),
-                Ok(Ok(()))
-            )
-        }
+        fsl_replay::HybridPlanVerdict::Validated => match answer
+            .check_exact_certificate(&provider_request)
+        {
+            Ok(Ok(())) => true,
+            Ok(Err(_)) => false,
+            Err(stop) => return Err(HybridPlanExecutionFailure::Stopped(stop)),
+        },
         fsl_replay::HybridPlanVerdict::Infeasible
         | fsl_replay::HybridPlanVerdict::Inconclusive
         | fsl_replay::HybridPlanVerdict::Unsupported(_) => false,
@@ -1180,24 +1200,23 @@ pub fn execute_hybrid_plan(
             "the hybrid schedule has mismatched dwell and target mode counts",
         ));
     }
-    let steps = schedule
-        .dwells
-        .iter()
-        .zip(&schedule.target_modes)
-        .map(|(delay, target)| {
-            let operation = model
-                .modes
-                .get(target.get())
-                .map(|mode| mode.name.as_str().to_owned())
-                .ok_or(HybridPlanExecutionFailure::Invariant(
-                    "the hybrid schedule target mode is out of range",
-                ))?;
-            Ok(HybridPlanStep {
-                operation,
-                delay: copy_rational(delay, exec).map_err(HybridPlanExecutionFailure::Stopped)?,
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut steps = Vec::with_capacity(schedule.dwells.len());
+    for (delay, target) in schedule.dwells.iter().zip(&schedule.target_modes) {
+        exec.bounds()
+            .poll()
+            .map_err(HybridPlanExecutionFailure::Stopped)?;
+        let operation = model
+            .modes
+            .get(target.get())
+            .map(|mode| mode.name.as_str().to_owned())
+            .ok_or(HybridPlanExecutionFailure::Invariant(
+                "the hybrid schedule target mode is out of range",
+            ))?;
+        steps.push(HybridPlanStep {
+            operation,
+            delay: copy_rational(delay, exec).map_err(HybridPlanExecutionFailure::Stopped)?,
+        });
+    }
     let length = u64::try_from(schedule.dwells.len()).unwrap_or(u64::MAX);
     let objective = match whole(length, exec) {
         Ok(objective) => objective,

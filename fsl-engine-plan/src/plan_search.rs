@@ -2765,10 +2765,13 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
 
     /// The best goal node in FSpec FR-804's plan order: objective, then
     /// length, then the steps.
-    pub(crate) fn best(&mut self) -> Result<Option<usize>, KernelStop> {
+    pub(crate) fn best(&mut self) -> Result<Option<usize>, PlanSearchError<O::Stop>> {
         let mut best: Option<usize> = None;
         for index in 0..self.nodes.len() {
-            self.ctx.bounds().poll()?;
+            self.ctx
+                .bounds()
+                .poll()
+                .map_err(|stop| PlanSearchError::Kernel(Box::new(stop)))?;
             if self.nodes[index].goal.is_none() {
                 continue;
             }
@@ -2789,12 +2792,13 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         &mut self,
         left: usize,
         right: usize,
-    ) -> Result<Option<std::cmp::Ordering>, KernelStop> {
+    ) -> Result<Option<std::cmp::Ordering>, PlanSearchError<O::Stop>> {
         let route = route::RouteParts::of(self.ctx);
         let (left, right) = (&self.nodes[left], &self.nodes[right]);
         if let (Some(left), Some(right)) = (&left.timed_witness, &right.timed_witness) {
             if self.ops.minimizes_elapsed(self.rules) {
-                let bound = route::compare(&left.objective_bound, &right.objective_bound, &route)?
+                let bound = route::compare(&left.objective_bound, &right.objective_bound, &route)
+                    .map_err(|stop| PlanSearchError::Kernel(Box::new(stop)))?
                     .then_with(|| right.attained.cmp(&left.attained));
                 if !bound.is_eq() {
                     return Ok(Some(bound));
@@ -2803,8 +2807,10 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         }
         let by_value = match (&left.goal, &right.goal) {
             (Some(left), Some(right)) => match self.ops.direction(self.rules) {
-                Direction::Minimize => route::compare(left, right, &route)?,
-                Direction::Maximize => route::compare(right, left, &route)?,
+                Direction::Minimize => route::compare(left, right, &route)
+                    .map_err(|stop| PlanSearchError::Kernel(Box::new(stop)))?,
+                Direction::Maximize => route::compare(right, left, &route)
+                    .map_err(|stop| PlanSearchError::Kernel(Box::new(stop)))?,
             },
             (None, None) => std::cmp::Ordering::Equal,
             (None, Some(_)) => match self.ops.direction(self.rules) {
@@ -2828,7 +2834,9 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             .timed_witness
             .as_ref()
             .map_or(&right.prefix, |witness| &witness.keys);
-        Ok(compare_key_prefix(self.ops, self.rules, self.ctx, left_keys, right_keys).ok())
+        compare_key_prefix(self.ops, self.rules, self.ctx, left_keys, right_keys)
+            .map(Some)
+            .map_err(PlanSearchError::rule_stopped)
     }
 
     /// The best plan found so far, replayed, for an `incomplete` result.
@@ -2842,7 +2850,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         }
         // A stop while ordering the candidates leaves the stop already in
         // hand as the cause; no best plan is then reported.
-        let best = self.best().unwrap_or(None);
+        let best = self.best()?;
         // A conjunction with no value on the way refutes (ADR-018 UE-6): no
         // plan is a claim, so none is reported.
         let best = best.filter(|_| !matches!(cause, PlanStopCause::ContractUndefined { .. }));

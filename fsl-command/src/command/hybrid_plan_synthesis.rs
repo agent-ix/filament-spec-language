@@ -476,10 +476,11 @@ fn provider_validates_final_mode_candidate(
         },
         settle.cancel,
     )
-    .map_err(|_| {
-        super::poll_cancel(settle.cancel)
+    .map_err(|error| match error {
+        crate::package_inputs::Error::Stopped(stop) => super::RunCause::NativeStop(stop),
+        _ => super::poll_cancel(settle.cancel)
             .err()
-            .unwrap_or(super::RunCause::AnalyzeFault)
+            .unwrap_or(super::RunCause::AnalyzeFault),
     })?;
     adapter::validate_final_mode_candidate(adapter::ValidateFinalModeCandidateRequest {
         graph: compiled.checked.package().checker_record(),

@@ -11,6 +11,7 @@ use fsl_eval::simulation::model::{
     TaskProductMoveRefusal, TaskProductState, TaskProductStateKeyRefusal, TaskProductSystem,
     TaskProductTrace, TaskProductTraceStep, TimedStop,
 };
+use fsl_foundation::task_transition::TaskProductTransition;
 
 use crate::numbers::Numbers;
 
@@ -337,10 +338,22 @@ pub fn check_task_product(
                             stop: TaskProductSearchStop::UnresolvedChoice,
                         });
                     }
-                    let identities = step.transitions();
-                    if !identities.is_empty() {
-                        let mut trace = pending.trace.clone();
-                        for (index, identity) in identities.iter().cloned().enumerate() {
+                    let identity_count = if step.activations.is_empty() {
+                        1
+                    } else {
+                        u64::try_from(step.activations.len()).unwrap_or(u64::MAX)
+                    };
+                    let mut trace = pending.trace.clone();
+                    if step.activations.is_empty() {
+                        ctx.poll().map_err(TaskProductSearchRefusal::Stopped)?;
+                        trace.steps.push(TaskProductTraceStep {
+                            delay: pending.delay_since_step.clone(),
+                            transition: TaskProductTransition::Source(
+                                step.source.transition().clone(),
+                            ),
+                        });
+                    } else {
+                        for (index, identity) in step.activations.iter().enumerate() {
                             ctx.poll().map_err(TaskProductSearchRefusal::Stopped)?;
                             trace.steps.push(TaskProductTraceStep {
                                 delay: if index == 0 {
@@ -348,22 +361,21 @@ pub fn check_task_product(
                                 } else {
                                     zero.clone()
                                 },
-                                transition: identity,
+                                transition: TaskProductTransition::Task(Box::new(identity.clone())),
                             });
                         }
-                        let identity_count = u64::try_from(identities.len()).unwrap_or(u64::MAX);
-                        queue.push(
-                            &num,
-                            Pending {
-                                state: step.state.clone(),
-                                trace,
-                                delay_since_step: zero.clone(),
-                                depth: pending.depth.saturating_add(identity_count),
-                                lasso_history: pending.lasso_history.clone(),
-                            },
-                        )?;
-                        transitions = transitions.saturating_add(identity_count);
                     }
+                    queue.push(
+                        &num,
+                        Pending {
+                            state: step.state.clone(),
+                            trace,
+                            delay_since_step: zero.clone(),
+                            depth: pending.depth.saturating_add(identity_count),
+                            lasso_history: pending.lasso_history.clone(),
+                        },
+                    )?;
+                    transitions = transitions.saturating_add(identity_count);
                 }
             }
             Err(TaskProductMoveRefusal::VariableJitter) => {
@@ -642,8 +654,7 @@ fn canonical_refutation(
                 }
             }
             if let Some(step) = activating {
-                let identities = step.transitions();
-                for (index, identity) in identities.into_iter().enumerate() {
+                for (index, identity) in step.activations.iter().enumerate() {
                     ctx.poll().map_err(TaskProductSearchRefusal::Stopped)?;
                     trace.steps.push(TaskProductTraceStep {
                         delay: if index == 0 {
@@ -651,7 +662,7 @@ fn canonical_refutation(
                         } else {
                             zero.clone()
                         },
-                        transition: identity,
+                        transition: TaskProductTransition::Task(Box::new(identity.clone())),
                     });
                 }
                 state = step.state.clone();

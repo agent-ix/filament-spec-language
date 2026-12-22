@@ -331,17 +331,25 @@ pub fn settle(
     if request.package != package.checked().package_name() {
         return Err(SettleRefusal::Mismatch);
     }
-    if !package
-        .checker_record()
-        .compositions()
-        .iter()
-        .any(|item| item.node() == &request.item.node)
-        && !package
-            .checker_record()
-            .implementation_guarantees()
-            .iter()
-            .any(|item| item.node() == &request.item.node)
-    {
+    let checker = package.checker_record();
+    let mut belongs = false;
+    for item in checker.compositions() {
+        request.account_step("planner_package_composition_membership")?;
+        if item.node() == &request.item.node {
+            belongs = true;
+            break;
+        }
+    }
+    if !belongs {
+        for item in checker.implementation_guarantees() {
+            request.account_step("planner_package_guarantee_membership")?;
+            if item.node() == &request.item.node {
+                belongs = true;
+                break;
+            }
+        }
+    }
+    if !belongs {
         return Err(SettleRefusal::Mismatch);
     }
     request.settle_bound(policy)
@@ -436,8 +444,12 @@ pub(crate) fn settle_declared(
         )?);
     }
 
-    let (value, cause) = decide(&slots);
-    let certification = (value == PlannerValue::Proved).then(|| fold_certification(&slots));
+    let (value, cause) = decide_with_request(request, &slots)?;
+    let certification = if value == PlannerValue::Proved {
+        Some(fold_certification_with_request(request, &slots)?)
+    } else {
+        None
+    };
     let conclusion = if value == PlannerValue::Proved {
         Some(conclusion(declaration, request, &slots)?)
     } else {
@@ -461,6 +473,25 @@ pub(crate) fn settle_declared(
 /// outcome is neither `proved` nor `supplied` decides the item.
 pub(super) fn decide(slots: &[SlotOutcome]) -> (PlannerValue, Option<Arc<PlannerCause>>) {
     let deciding = slots.iter().find(|outcome| !outcome.value.settles());
+    decide_from(deciding)
+}
+
+fn decide_with_request(
+    request: &SettlementRequest,
+    slots: &[SlotOutcome],
+) -> Result<(PlannerValue, Option<Arc<PlannerCause>>), SettleRefusal> {
+    let mut deciding = None;
+    for outcome in slots {
+        request.account_step("planner_decision_slot")?;
+        if !outcome.value.settles() {
+            deciding = Some(outcome);
+            break;
+        }
+    }
+    Ok(decide_from(deciding))
+}
+
+fn decide_from(deciding: Option<&SlotOutcome>) -> (PlannerValue, Option<Arc<PlannerCause>>) {
     let Some(outcome) = deciding else {
         return (PlannerValue::Proved, None);
     };
@@ -507,6 +538,31 @@ pub(super) fn fold_certification(slots: &[SlotOutcome]) -> Certification {
     )
 }
 
+fn fold_certification_with_request(
+    request: &SettlementRequest,
+    slots: &[SlotOutcome],
+) -> Result<Certification, SettleRefusal> {
+    let mut current = Certification::Certified;
+    for slot in slots {
+        request.account_step("planner_certification_slot")?;
+        if slot.value != SlotValue::Label(ItemLabel::Proved) {
+            continue;
+        }
+        if let Some(next) = slot.certification {
+            current = match (current, next) {
+                (Certification::Trusted, _) | (_, Certification::Trusted) => {
+                    Certification::Trusted
+                }
+                (Certification::Uncertified, _) | (_, Certification::Uncertified) => {
+                    Certification::Uncertified
+                }
+                _ => Certification::Certified,
+            };
+        }
+    }
+    Ok(current)
+}
+
 /// [`fold_certification`] over the certifications of the proved premises.
 pub(super) fn fold_certifications(
     certifications: impl IntoIterator<Item = Certification>,
@@ -545,7 +601,7 @@ fn slot_outcome(
     };
     Ok(match (&derived.backing, fill) {
         (SlotBacking::Item, SlotFill::Result(result)) => {
-            item_outcome(index, derived, result, supplied)
+            item_outcome_with_request(request, index, derived, result, supplied)?
         }
         (SlotBacking::PlannerLocal, _) => {
             let constraint = derived
@@ -591,14 +647,57 @@ pub(super) fn item_outcome(
     result: &PremiseResult,
     supplied: &BTreeSet<&str>,
 ) -> SlotOutcome {
+    let assumptions_supplied = if derived.role == SlotRole::ModelClaim
+        && ItemLabel::of(result.record.value()) == ItemLabel::Proved
+    {
+        result
+            .model_claim_assumptions
+            .iter()
+            .all(|name| supplied.contains(name.as_str()))
+    } else {
+        true
+    };
+    item_outcome_with_assumption_status(index, derived, result, assumptions_supplied)
+}
+
+fn item_outcome_with_request(
+    request: &SettlementRequest,
+    index: usize,
+    derived: &DerivedSlot,
+    result: &PremiseResult,
+    supplied: &BTreeSet<&str>,
+) -> Result<SlotOutcome, SettleRefusal> {
+    let mut assumptions_supplied = true;
+    if derived.role == SlotRole::ModelClaim
+        && ItemLabel::of(result.record.value()) == ItemLabel::Proved
+    {
+        for name in &result.model_claim_assumptions {
+            request.account_step("planner_model_claim_assumption")?;
+            if !supplied.contains(name.as_str()) {
+                assumptions_supplied = false;
+                break;
+            }
+        }
+    }
+    Ok(item_outcome_with_assumption_status(
+        index,
+        derived,
+        result,
+        assumptions_supplied,
+    ))
+}
+
+fn item_outcome_with_assumption_status(
+    index: usize,
+    derived: &DerivedSlot,
+    result: &PremiseResult,
+    assumptions_supplied: bool,
+) -> SlotOutcome {
     let value = result.record.value();
     let mut label = ItemLabel::of(value);
     if derived.role == SlotRole::ModelClaim
         && label == ItemLabel::Proved
-        && result
-            .model_claim_assumptions
-            .iter()
-            .any(|name| !supplied.contains(name.as_str()))
+        && !assumptions_supplied
     {
         label = ItemLabel::Inconclusive;
     }

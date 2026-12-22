@@ -37,7 +37,7 @@ pub(crate) fn read_back_unchanged(
     built: &StoredZoneCertificate<OccurrenceKey>,
     identity: serde_json::Value,
     claim: &OccurrenceKey,
-) -> Option<(serde_json::Value, ZoneCertificate<OccurrenceKey>)> {
+) -> Result<Option<(serde_json::Value, ZoneCertificate<OccurrenceKey>)>, filament_exact::Stop> {
     let root = crate::test_context::TestRoot::new();
     let ctx = root.exec();
     read_back(built, identity, claim, None, &ctx)
@@ -53,7 +53,7 @@ pub(crate) fn read_back_unchanged_with_source(
     claim: &OccurrenceKey,
     source: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
     ctx: &fsl_eval::context::EvalContext<'_>,
-) -> Option<(serde_json::Value, ZoneCertificate<OccurrenceKey>)> {
+) -> Result<Option<(serde_json::Value, ZoneCertificate<OccurrenceKey>)>, filament_exact::Stop> {
     read_back(built, identity, claim, Some(source), ctx)
 }
 
@@ -64,55 +64,150 @@ fn read_back(
     claim: &OccurrenceKey,
     source: Option<&fsl_eval::simulation::model::TimedSystem<'_, '_>>,
     ctx: &fsl_eval::context::EvalContext<'_>,
-) -> Option<(serde_json::Value, ZoneCertificate<OccurrenceKey>)> {
-    let checked = read_stored_certificate(built, ctx).ok()?;
+) -> Result<Option<(serde_json::Value, ZoneCertificate<OccurrenceKey>)>, filament_exact::Stop> {
+    let checked = match read_stored_certificate(built, ctx) {
+        Ok(checked) => checked,
+        Err(fsl_replay::ZoneError::Stopped(stop)) => return Err(stop),
+        Err(_) => return Ok(None),
+    };
     let wire = match source {
         Some(source) => checked.to_wire_with_source(identity.clone(), source, ctx),
         None => checked.to_wire(identity.clone()),
-    }
-    .ok()?;
+    };
+    let wire = match wire {
+        Ok(wire) => wire,
+        Err(error) => return match wire_stop(error) {
+            Some(stop) => Err(stop),
+            None => Ok(None),
+        },
+    };
     let (read, read_identity) = match source {
         Some(source) => ZoneCertificate::from_wire_with_source(&wire, claim.clone(), source, ctx),
         None => ZoneCertificate::from_wire(&wire, claim.clone()),
-    }
-    .ok()?;
+    };
+    let (read, read_identity) = match read {
+        Ok(read) => read,
+        Err(error) => return match wire_stop(error) {
+            Some(stop) => Err(stop),
+            None => Ok(None),
+        },
+    };
     let written = match source {
         Some(source) => read.to_wire_with_source(read_identity.clone(), source, ctx),
         None => read.to_wire(read_identity.clone()),
+    };
+    let written = match written {
+        Ok(written) => written,
+        Err(error) => return match wire_stop(error) {
+            Some(stop) => Err(stop),
+            None => Ok(None),
+        },
+    };
+    if read_identity != identity
+        || read.admitted != built.admitted
+        || read.lu_bounds != built.lu_bounds
+        || read.edges.len() != built.edges.len()
+    {
+        return Ok(None);
     }
-    .ok()?;
-    (read_identity == identity
-        && read.admitted == built.admitted
-        && read.lu_bounds == built.lu_bounds
-        && read.edges.len() == built.edges.len()
-        && read.edges.iter().zip(&built.edges).all(|(read, built)| {
-            read.from == built.from
-                && read.to == built.to
-                && read.part == built.part
-                && same_place_constraints(read.horizon.as_deref(), built.horizon.as_deref())
-                && read.silent == built.silent
-        })
-        && written == wire)
-        .then_some((wire, read))
+    for (read_edge, built_edge) in read.edges.iter().zip(&built.edges) {
+        ctx.bounds().poll()?;
+        if read_edge.from != built_edge.from
+            || read_edge.to != built_edge.to
+            || read_edge.part != built_edge.part
+            || read_edge.silent != built_edge.silent
+            || !same_place_constraints(
+                read_edge.horizon.as_deref(),
+                built_edge.horizon.as_deref(),
+                ctx,
+            )?
+        {
+            return Ok(None);
+        }
+    }
+    if !same_json_with_poll(&written, &wire, ctx)? {
+        return Ok(None);
+    }
+    Ok(Some((wire, read)))
+}
+
+fn wire_stop(error: fsl_replay::ZoneCertificateWireError) -> Option<filament_exact::Stop> {
+    match error {
+        fsl_replay::ZoneCertificateWireError::ClockLayout { source, .. } => match *source {
+            fsl_eval::simulation::model::ModelRestoreError::Key(
+                fsl_eval::simulation::model::ModelKeyError::Stopped(stop),
+            ) => Some(stop),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 fn same_place_constraints(
     left: Option<&[fsl_eval::simulation::model::PlaceConstraint]>,
     right: Option<&[fsl_eval::simulation::model::PlaceConstraint]>,
-) -> bool {
+    ctx: &fsl_eval::context::EvalContext<'_>,
+) -> Result<bool, filament_exact::Stop> {
     match (left, right) {
-        (None, None) => true,
+        (None, None) => Ok(true),
         (Some(left), Some(right)) => {
-            left.len() == right.len()
-                && left.iter().zip(right).all(|(left, right)| {
-                    left.place() == right.place()
-                        && left.op() == right.op()
-                        && left.bound().numerator() == right.bound().numerator()
-                        && left.bound().denominator() == right.bound().denominator()
-                })
+            if left.len() != right.len() {
+                return Ok(false);
+            }
+            for (left, right) in left.iter().zip(right) {
+                ctx.bounds().poll()?;
+                if left.place() != right.place()
+                    || left.op() != right.op()
+                    || left.bound().numerator() != right.bound().numerator()
+                    || left.bound().denominator() != right.bound().denominator()
+                {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
         }
-        _ => false,
+        _ => Ok(false),
     }
+}
+
+fn same_json_with_poll(
+    left: &serde_json::Value,
+    right: &serde_json::Value,
+    ctx: &fsl_eval::context::EvalContext<'_>,
+) -> Result<bool, filament_exact::Stop> {
+    let mut pending = vec![(left, right)];
+    while let Some((left, right)) = pending.pop() {
+        ctx.bounds().poll()?;
+        match (left, right) {
+            (serde_json::Value::Null, serde_json::Value::Null) => {}
+            (serde_json::Value::Bool(left), serde_json::Value::Bool(right)) if left == right => {}
+            (serde_json::Value::Number(left), serde_json::Value::Number(right)) if left == right => {}
+            (serde_json::Value::String(left), serde_json::Value::String(right)) if left == right => {}
+            (serde_json::Value::Array(left), serde_json::Value::Array(right)) => {
+                if left.len() != right.len() {
+                    return Ok(false);
+                }
+                for (left, right) in left.iter().zip(right) {
+                    ctx.bounds().poll()?;
+                    pending.push((left, right));
+                }
+            }
+            (serde_json::Value::Object(left), serde_json::Value::Object(right)) => {
+                if left.len() != right.len() {
+                    return Ok(false);
+                }
+                for (key, left_value) in left {
+                    ctx.bounds().poll()?;
+                    let Some(right_value) = right.get(key) else {
+                        return Ok(false);
+                    };
+                    pending.push((left_value, right_value));
+                }
+            }
+            _ => return Ok(false),
+        }
+    }
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -163,6 +258,7 @@ mod transport_tests {
             task_product: None,
         };
         let (honest_wire, _) = super::read_back_unchanged(&certificate, json!({}), &occurrence)
+            .expect("read operation did not stop")
             .expect("the honest witness reads back unchanged");
         certificate.admitted.as_mut().expect("witness").target = DivergentTarget::Quiescent(1);
         let root = crate::test_context::TestRoot::new();
@@ -175,6 +271,8 @@ mod transport_tests {
             forged_wire, honest_wire,
             "only the unwritten target changed"
         );
-        assert!(super::read_back_unchanged(&certificate, json!({}), &occurrence).is_none());
+        assert!(super::read_back_unchanged(&certificate, json!({}), &occurrence)
+            .expect("read operation did not stop")
+            .is_none());
     }
 }

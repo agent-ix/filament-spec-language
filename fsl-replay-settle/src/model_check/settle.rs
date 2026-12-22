@@ -1021,11 +1021,10 @@ fn prepare_model_certificate<'r, 'p: 'r>(
             ctx,
         ) {
             Ok(()) => {}
-            Err(error) if missing_source_root(request, &error) => {}
             Err(error) => {
-                return Err(ModelCheckSettlementError::ReplayMaterialization(Box::new(
-                    error,
-                )))
+                if !missing_source_root(request, &error, ctx)? {
+                    return Err(ModelCheckSettlementError::ReplayMaterialization(Box::new(error)));
+                }
             }
         }
     }
@@ -1046,7 +1045,11 @@ fn prepare_model_certificate<'r, 'p: 'r>(
 /// a bad clock on a present declaration. Only the former belongs to the
 /// certificate checker's own unlisted-clause refusal (FR-338).
 #[implements("FR-338-AC-8", "FR-1030-AC-11")]
-fn missing_source_root(request: &CertificateRequest<'_>, error: &ReplayRefusal) -> bool {
+fn missing_source_root(
+    request: &CertificateRequest<'_>,
+    error: &ReplayRefusal,
+    ctx: &EvalContext<'_>,
+) -> Result<bool, ModelCheckSettlementError> {
     use fsl_replay_base::certificate::subject::vocabulary::SubjectPackage;
     use fsl_replay_base::model_check::item::CheckItem;
 
@@ -1056,14 +1059,20 @@ fn missing_source_root(request: &CertificateRequest<'_>, error: &ReplayRefusal) 
         ReplayRefusal::ModelTrace(trace),
     ) = (request.subject.package, request.item, error)
     else {
-        return false;
+        return Ok(false);
     };
-    matches!(trace.as_ref(), ModelTraceRefusal::ClockSelection(root) if &root.root == claim)
-        && !package
-            .checked()
-            .temporal_clauses()
-            .iter()
-            .any(|node| node.identity() == claim.node() && node.claim() == claim.origin())
+    if !matches!(trace.as_ref(), ModelTraceRefusal::ClockSelection(root) if &root.root == claim) {
+        return Ok(false);
+    }
+    for node in package.checked().temporal_clauses() {
+        ctx.bounds()
+            .poll()
+            .map_err(|stop| settlement_stop(ctx, stop))?;
+        if node.identity() == claim.node() && node.claim() == claim.origin() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// A native acquisition denial remains the checker's original refusal.

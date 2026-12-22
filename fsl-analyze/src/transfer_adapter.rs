@@ -111,60 +111,64 @@ pub(crate) fn select_transfer<'g>(
     concrete_model: &str,
     refinement_name: &str,
     clause_names: &[String],
-) -> Result<SelectedTransfer<'g>, TransferSelectionRefusal> {
+    bounds: &filament_exact::Bounds,
+) -> Result<SelectedTransfer<'g>, TransferExecutionFailure> {
     for (side, model) in [("abstract", abstract_model), ("concrete", concrete_model)] {
+        bounds.poll().map_err(TransferExecutionFailure::Stopped)?;
         if graph.checked().model_package_identity(model).is_none() {
-            return Err(selection_refusal(
+            return Err(TransferExecutionFailure::Selection(selection_refusal(
                 format!("/refinement_transfer/{side}/model"),
                 "missing-name",
                 Code::MissingDeclaration,
                 format!("no declaration named {model}"),
-            ));
+            )));
         }
     }
-    let refinement = graph
-        .checked()
-        .refinements()
-        .iter()
-        .find(|refinement| refinement.name() == refinement_name)
-        .ok_or_else(|| {
-            selection_refusal(
-                "/refinement_transfer/refinement",
-                "missing-name",
-                Code::MissingDeclaration,
-                format!("no declaration named {refinement_name}"),
-            )
-        })?;
+    let mut refinement = None;
+    for candidate in graph.checked().refinements() {
+        bounds.poll().map_err(TransferExecutionFailure::Stopped)?;
+        if candidate.name() == refinement_name {
+            refinement = Some(candidate);
+            break;
+        }
+    }
+    let refinement = refinement.ok_or_else(|| {
+        TransferExecutionFailure::Selection(selection_refusal(
+            "/refinement_transfer/refinement",
+            "missing-name",
+            Code::MissingDeclaration,
+            format!("no declaration named {refinement_name}"),
+        ))
+    })?;
     let facts = graph.refinement_facts_of(refinement).ok_or_else(|| {
-        selection_refusal(
+        TransferExecutionFailure::Selection(selection_refusal(
             "/refinement_transfer/refinement",
             "missing-facts",
             Code::InvalidRuntimeInput,
             "refinement source facts are unavailable",
-        )
+        ))
     })?;
-    let named = clause_names
-        .iter()
-        .enumerate()
-        .map(|(index, name)| {
-            let pointer = format!("/refinement_transfer/clauses/{index}");
-            match graph
-                .checked()
-                .temporal_clauses()
-                .iter()
-                .find(|node| node.clause().name() == name)
-            {
-                Some(node) => Ok(Some(node)),
-                None if declaration_kind(graph, name).is_some() => Ok(None),
-                None => Err(selection_refusal(
-                    pointer,
-                    "missing-name",
-                    Code::MissingDeclaration,
-                    format!("no declaration named {name}"),
-                )),
+    let mut named = Vec::with_capacity(clause_names.len());
+    for (index, name) in clause_names.iter().enumerate() {
+        bounds.poll().map_err(TransferExecutionFailure::Stopped)?;
+        let mut node = None;
+        for candidate in graph.checked().temporal_clauses() {
+            bounds.poll().map_err(TransferExecutionFailure::Stopped)?;
+            if candidate.clause().name() == name {
+                node = Some(candidate);
+                break;
             }
-        })
-        .collect::<Result<Vec<_>, TransferSelectionRefusal>>()?;
+        }
+        if node.is_none() && declaration_kind(graph, name, bounds)?.is_none() {
+            return Err(TransferExecutionFailure::Selection(selection_refusal(
+                format!("/refinement_transfer/clauses/{index}"),
+                "missing-name",
+                Code::MissingDeclaration,
+                format!("no declaration named {name}"),
+            )));
+        }
+        named.push(node);
+    }
     let declared_abstract = match facts.abstract_side() {
         AbstractSide::Model => refinement.abstract_model().to_owned(),
         AbstractSide::Protocol { clause, .. } => {
@@ -187,24 +191,24 @@ pub(crate) fn select_transfer<'g>(
                 ("declared".to_owned(), serde_json::json!(declared)),
                 ("given".to_owned(), serde_json::json!(selected)),
             ]);
-            return Err(refusal);
+            return Err(TransferExecutionFailure::Selection(refusal));
         }
     }
     let mut clauses = Vec::with_capacity(named.len());
     for (index, (name, node)) in clause_names.iter().zip(named).enumerate() {
         let pointer = format!("/refinement_transfer/clauses/{index}");
         let Some(node) = node else {
-            let kind = declaration_kind(graph, name).unwrap_or("declaration");
-            return Err(selection_refusal(
+            let kind = declaration_kind(graph, name, bounds)?.unwrap_or("declaration");
+            return Err(TransferExecutionFailure::Selection(selection_refusal(
                 pointer,
                 "type-mismatch",
                 Code::IllTyped,
                 format!("{kind} is not an infinite-trace temporal clause"),
-            ));
+            )));
         };
         let profile = node.clause().profile();
         if profile != TemporalProfile::InfiniteTrace {
-            return Err(selection_refusal(
+            return Err(TransferExecutionFailure::Selection(selection_refusal(
                 pointer,
                 "type-mismatch",
                 Code::IllTyped,
@@ -212,18 +216,19 @@ pub(crate) fn select_transfer<'g>(
                     "temporal clause with profile {} is not an infinite-trace clause",
                     profile.identity()
                 ),
-            ));
+            )));
         }
         clauses.push(node);
     }
     let abstract_package = facts.abstract_model_selection().identity.as_str();
     for (index, node) in clauses.iter().enumerate() {
+        bounds.poll().map_err(TransferExecutionFailure::Stopped)?;
         let over_abstract = matches!(
             &node.clause().over().1,
             ValueType::Reference(object) if object.original().package() == abstract_package
         );
         if !over_abstract {
-            return Err(selection_refusal(
+            return Err(TransferExecutionFailure::Selection(selection_refusal(
                 format!("/refinement_transfer/clauses/{index}"),
                 "invalid-value",
                 Code::InvalidRuntimeInput,
@@ -231,7 +236,7 @@ pub(crate) fn select_transfer<'g>(
                     "clause {} is not over the abstract model {abstract_package}",
                     node.clause().name()
                 ),
-            ));
+            )));
         }
     }
     Ok(SelectedTransfer {
@@ -244,30 +249,33 @@ pub(crate) fn select_transfer<'g>(
 fn declaration_kind(
     graph: &fsl_semantics::check::SourceCheckedGraph,
     name: &str,
-) -> Option<&'static str> {
+    bounds: &filament_exact::Bounds,
+) -> Result<Option<&'static str>, TransferExecutionFailure> {
+    bounds.poll().map_err(TransferExecutionFailure::Stopped)?;
     if graph.checked().state_clause(name).is_some() {
-        Some("state clause")
+        return Ok(Some("state clause"));
     } else if graph.checked().protocol(name).is_some() {
-        Some("protocol clause")
-    } else if graph
-        .checked()
-        .hyper_clauses()
-        .iter()
-        .any(|clause| clause.name() == name)
-        || graph
-            .finite_hyper_clauses()
-            .iter()
-            .any(|clause| clause.name() == name)
-    {
-        Some("hyper clause")
-    } else {
-        graph
-            .checked()
-            .temporal_clauses()
-            .iter()
-            .any(|node| node.clause().name() == name)
-            .then_some("temporal clause")
+        return Ok(Some("protocol clause"));
     }
+    for clause in graph.checked().hyper_clauses() {
+        bounds.poll().map_err(TransferExecutionFailure::Stopped)?;
+        if clause.name() == name {
+            return Ok(Some("hyper clause"));
+        }
+    }
+    for clause in graph.finite_hyper_clauses() {
+        bounds.poll().map_err(TransferExecutionFailure::Stopped)?;
+        if clause.name() == name {
+            return Ok(Some("hyper clause"));
+        }
+    }
+    for node in graph.checked().temporal_clauses() {
+        bounds.poll().map_err(TransferExecutionFailure::Stopped)?;
+        if node.clause().name() == name {
+            return Ok(Some("temporal clause"));
+        }
+    }
+    Ok(None)
 }
 
 /// A missing or repeated initial snapshot reference while forming a transfer subject.
@@ -764,6 +772,15 @@ pub enum TransferExecutionFailure {
     InvalidSelection(String),
 }
 
+impl From<SuppliedPremiseFailure> for TransferExecutionFailure {
+    fn from(failure: SuppliedPremiseFailure) -> Self {
+        match failure {
+            SuppliedPremiseFailure::Refused(refusal) => Self::SuppliedPremise(refusal),
+            SuppliedPremiseFailure::Stopped(stop) => Self::Stopped(stop),
+        }
+    }
+}
+
 struct ResolvedTransferPremise {
     resolved: Option<ResolvedItem>,
     key: ItemKey,
@@ -805,8 +822,8 @@ pub fn execute_transfer(
         concrete_model,
         refinement_name,
         clauses,
-    )
-    .map_err(TransferExecutionFailure::Selection)?;
+        exec.bounds(),
+    )?;
     let refinement = selected.refinement;
     let refinement_node = refinement
         .identity()
@@ -916,7 +933,7 @@ pub fn execute_transfer(
             )
         })
         .transpose()
-        .map_err(TransferExecutionFailure::SuppliedPremise)?;
+        .map_err(TransferExecutionFailure::from)?;
     let mut supplied_claim_results = Vec::with_capacity(selected.clauses.len());
     for (node, premise) in selected.clauses.iter().zip(&claim_premises) {
         exec.bounds()
@@ -943,7 +960,7 @@ pub fn execute_transfer(
     let supplied_claim_results = supplied_claim_results
         .into_iter()
         .collect::<Result<Vec<_>, _>>()
-        .map_err(TransferExecutionFailure::SuppliedPremise)?;
+        .map_err(TransferExecutionFailure::from)?;
 
     let settled_refinement = match &supplied_refinement {
         Some(_) => None,
@@ -1224,6 +1241,11 @@ pub struct SuppliedPremiseRefusal {
     message: String,
 }
 
+enum SuppliedPremiseFailure {
+    Refused(SuppliedPremiseRefusal),
+    Stopped(filament_exact::Stop),
+}
+
 impl SuppliedPremiseRefusal {
     /// Request member to report.
     pub fn member(&self) -> &str {
@@ -1251,7 +1273,7 @@ pub(crate) fn admit_supplied_premise(
     expected_wire: &Value,
     pointer: &str,
     exec: &fsl_foundation::exec::Exec<'_>,
-) -> Result<SuppliedTransferPremise, SuppliedPremiseRefusal> {
+) -> Result<SuppliedTransferPremise, SuppliedPremiseFailure> {
     let refused = |member: String, message: &str| SuppliedPremiseRefusal {
         member,
         code: "invalid_runtime_input",
@@ -1259,18 +1281,26 @@ pub(crate) fn admit_supplied_premise(
         message: message.to_owned(),
     };
     let request = value.get("request").ok_or_else(|| {
-        refused(
+        SuppliedPremiseFailure::Refused(refused(
             pointer.to_owned(),
             "premise result is missing its request item",
-        )
+        ))
     })?;
     let pair: SuppliedTransferPremise =
         fsl_replay::planner::read_supplied_transfer_premise(value, exec).map_err(|fault| {
-            SuppliedPremiseRefusal {
-                member: format!("{pointer}{}", fault.pointer()),
-                code: fault.code(),
-                cause: fault.cause(),
-                message: fault.to_string(),
+            match fault {
+                fsl_replay::planner::RequestRefusal::Stopped { stop, .. } => {
+                    SuppliedPremiseFailure::Stopped(stop)
+                }
+                fsl_replay::planner::RequestRefusal::Cancelled(cause) => {
+                    SuppliedPremiseFailure::Stopped(filament_exact::Stop::Cancelled { cause })
+                }
+                fault => SuppliedPremiseFailure::Refused(SuppliedPremiseRefusal {
+                    member: format!("{pointer}{}", fault.pointer()),
+                    code: fault.code(),
+                    cause: fault.cause(),
+                    message: fault.to_string(),
+                }),
             }
         })?;
     let slot_key = |mut key: ItemKey| {
@@ -1280,16 +1310,16 @@ pub(crate) fn admit_supplied_premise(
         key
     };
     if slot_key(pair.key().clone()) != slot_key(expected_key.clone()) {
-        return Err(refused(
+        return Err(SuppliedPremiseFailure::Refused(refused(
             pointer.to_owned(),
             "premise item identity does not match its slot",
-        ));
+        )));
     }
     if request.pointer("/temporal/subject") != expected_wire.pointer("/temporal/subject") {
-        return Err(refused(
+        return Err(SuppliedPremiseFailure::Refused(refused(
             pointer.to_owned(),
             "premise item subject does not match the selected subject",
-        ));
+        )));
     }
     Ok(pair)
 }

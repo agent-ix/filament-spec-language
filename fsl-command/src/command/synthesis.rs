@@ -567,14 +567,14 @@ fn search_domain(
         let Some(candidate) = candidate else {
             break;
         };
-        if let Some(cause) = stop {
-            return result(SearchDisposition::Incomplete(cause), visited);
-        }
         let (candidate, objective) = match candidate {
             Ok(candidate) => candidate,
             Err(Halt::Stop(cause)) => return result(SearchDisposition::Incomplete(cause), visited),
             Err(Halt::Refuse(refusal)) => return Err(*refusal),
         };
+        if let Some(cause) = stop {
+            return result(SearchDisposition::Incomplete(cause), visited);
+        }
         visited = visited.saturating_add(1);
         let evaluated = satisfies(&candidate);
         if let Some(cause) = limits.cancellation() {
@@ -636,14 +636,14 @@ fn rank_by_objective(
         let Some(candidate) = candidate else {
             break;
         };
-        if let Some(cause) = stop {
-            return Ok(Ranking::Stopped { cause });
-        }
         let (candidate, _) = match candidate {
             Ok(candidate) => candidate,
             Err(Halt::Stop(cause)) => return Ok(Ranking::Stopped { cause }),
             Err(Halt::Refuse(refusal)) => return Err(*refusal),
         };
+        if let Some(cause) = stop {
+            return Ok(Ranking::Stopped { cause });
+        }
         let evaluated = evaluator.objective(&candidate);
         if let Some(cause) = limits.cancellation() {
             return Ok(Ranking::Stopped {
