@@ -8,6 +8,7 @@ use filament_contract_model::{
     SelectedExactFieldRow, SelectedExactIdentities, SelectedExactIdentity,
 };
 use filament_exact::{EffectiveId, StorageLease};
+use fsl_semantics::model::accounting::NormalizationVisitFailure;
 use fsl_semantics::model::domain_package::DomainPackageRecord;
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::normalize::ObjectUniverse;
@@ -40,6 +41,15 @@ pub enum ReferenceCatalogError {
     /// A platform size or fallible allocation cannot be satisfied.
     #[error("reference catalog storage cannot be represented or allocated")]
     Allocation,
+}
+
+impl From<NormalizationVisitFailure> for ReferenceCatalogError {
+    fn from(failure: NormalizationVisitFailure) -> Self {
+        match failure {
+            NormalizationVisitFailure::Limit(limit) => Self::Normalization(limit),
+            NormalizationVisitFailure::Stopped(stop) => Self::Denied(stop),
+        }
+    }
 }
 
 /// One admitted object-type mapping. Fields cannot be supplied by consumers.
@@ -160,7 +170,7 @@ impl CatalogBudget for SnapshotCatalogBudget<'_> {
                 fsl_semantics::model::accounting::NormalizationStage::ReferenceCatalog,
                 count,
             )
-            .map_err(ReferenceCatalogError::Normalization)
+            .map_err(ReferenceCatalogError::from)
     }
 
     fn reserve(&mut self, _bytes: usize) -> Result<Option<StorageLease>, ReferenceCatalogError> {
@@ -837,7 +847,7 @@ impl<'a> ReferenceCatalog<'a> {
                     fsl_semantics::model::accounting::NormalizationStage::ReferenceCatalog,
                     u64::try_from(rows).map_err(|_| ReferenceCatalogError::Allocation)?,
                 )
-                .map_err(ReferenceCatalogError::Normalization)?;
+                .map_err(ReferenceCatalogError::from)?;
         }
         let identities = join_catalog_rows(
             package,
@@ -1120,7 +1130,7 @@ impl<'a> ReferenceCatalog<'a> {
         reference: &filament_exact::ObjectReference,
     ) -> Result<
         Option<&'a fsl_semantics::model::intake::NormalizedModel>,
-        fsl_semantics::model::accounting::NormalizationStepLimit,
+        NormalizationVisitFailure,
     > {
         for declaration in &self.declarations.items {
             let Some(owner) = declaration.normalization_owner else {

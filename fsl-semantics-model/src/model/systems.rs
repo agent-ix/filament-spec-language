@@ -35,7 +35,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::model::accounting::{
-    StepVisit, NormalizationStage, NormalizationStepLimit, NormalizationSteps,
+    NormalizationStage, NormalizationStepLimit, NormalizationSteps, NormalizationVisitFailure,
+    StepVisit,
 };
 use crate::model::conformance::multiplicity_conforms;
 use crate::model::domain_package::{
@@ -179,7 +180,7 @@ fn dangling(cause: ModelRefusalCause, missing: &str, item: &str) -> ModelRefusal
     }
 }
 
-fn charge_kind(meter: &mut NormalizationSteps) -> Result<(), NormalizationStepLimit> {
+fn charge_kind(meter: &mut NormalizationSteps) -> Result<(), NormalizationVisitFailure> {
     meter.visit(StepVisit::new(NormalizationStage::SystemsKind))
 }
 
@@ -193,7 +194,7 @@ fn charge_kind(meter: &mut NormalizationSteps) -> Result<(), NormalizationStepLi
 pub fn classify(
     domain_package: &DomainPackage,
     meter: &mut NormalizationSteps,
-) -> Result<SystemsClassification, NormalizationStepLimit> {
+) -> Result<SystemsClassification, NormalizationVisitFailure> {
     let mut components: Vec<&ComponentRecord> = Vec::new();
     let mut endpoints: Vec<&EndpointRecord> = Vec::new();
     let mut relationships: Vec<&RelationshipRecord> = Vec::new();
@@ -495,6 +496,17 @@ pub enum ConnectionCheckOutcome {
     Refused(ModelRefusal),
     /// A `ModelNormalizationLimitsV1` counter was exhausted mid-check.
     Incomplete(NormalizationStepLimit),
+    /// The caller's cancellation stopped the check.
+    Stopped(filament_exact::Stop),
+}
+
+impl From<NormalizationVisitFailure> for ConnectionCheckOutcome {
+    fn from(failure: NormalizationVisitFailure) -> Self {
+        match failure {
+            NormalizationVisitFailure::Limit(limit) => Self::Incomplete(limit),
+            NormalizationVisitFailure::Stopped(stop) => Self::Stopped(stop),
+        }
+    }
 }
 
 fn end_port<'a>(
@@ -566,7 +578,7 @@ pub fn check_connection(
     if let Err(incomplete) = meter.visit(StepVisit::new(
         NormalizationStage::SystemsConnectionCondition,
     )) {
-        return ConnectionCheckOutcome::Incomplete(incomplete);
+        return incomplete.into();
     }
     let (flow_source, flow_target, direction_ok) = match relationship.direction {
         crate::model::domain_package::RelationshipDirection::SourceToTarget => (
@@ -621,7 +633,7 @@ pub fn check_connection(
     if let Err(incomplete) = meter.visit(StepVisit::new(
         NormalizationStage::SystemsConnectionCondition,
     )) {
-        return ConnectionCheckOutcome::Incomplete(incomplete);
+        return incomplete.into();
     }
     let interface_ok = if matches!(
         relationship.direction,
@@ -656,7 +668,7 @@ pub fn check_connection(
     if let Err(incomplete) = meter.visit(StepVisit::new(
         NormalizationStage::SystemsConnectionCondition,
     )) {
-        return ConnectionCheckOutcome::Incomplete(incomplete);
+        return incomplete.into();
     }
     for (end, port, label) in [
         (&relationship.source, source_port, "source"),
@@ -698,6 +710,17 @@ pub enum AllocationCheckOutcome {
     Refused(ModelRefusal),
     /// A `ModelNormalizationLimitsV1` counter was exhausted mid-check.
     Incomplete(NormalizationStepLimit),
+    /// The caller's cancellation stopped the check.
+    Stopped(filament_exact::Stop),
+}
+
+impl From<NormalizationVisitFailure> for AllocationCheckOutcome {
+    fn from(failure: NormalizationVisitFailure) -> Self {
+        match failure {
+            NormalizationVisitFailure::Limit(limit) => Self::Incomplete(limit),
+            NormalizationVisitFailure::Stopped(stop) => Self::Stopped(stop),
+        }
+    }
 }
 
 /// Runs `filament.model.systems.allocation/v1` over `relationship_key`. Refuses
@@ -722,7 +745,7 @@ pub fn check_allocation(
     }
     if let Err(incomplete) = meter.visit(StepVisit::new(NormalizationStage::SystemsAllocation))
     {
-        return AllocationCheckOutcome::Incomplete(incomplete);
+        return incomplete.into();
     }
     let Some(allocation) = classification.allocations.get(relationship_key) else {
         return AllocationCheckOutcome::Refused(ModelRefusal {

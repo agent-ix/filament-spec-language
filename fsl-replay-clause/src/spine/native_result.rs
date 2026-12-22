@@ -260,7 +260,9 @@ impl ClauseDispositionWire for Disposition {
                     RunRefusal::Unsupported(entry) => Some(entry.catalog_code().cause()),
                     RunRefusal::Supplied(stop) => fsl_eval::value::supplied_stop_cause(stop),
                     RunRefusal::ObjectEnvironment(record) => Some(record.catalog.cause()),
-                    RunRefusal::PopulationIncomplete { .. } => Some("insufficient-next-charge"),
+                    RunRefusal::PopulationIncomplete { incomplete, .. } => {
+                        Some(incomplete.denial().catalog_code().cause())
+                    }
                     // A storage refusal is an environment failure, never a
                     // stop: it names no allocation cause.
                     RunRefusal::Storage { .. } => None,

@@ -5,7 +5,9 @@
 use super::field_refinement::{checked_refinement_failures, RefinementObligation};
 use super::lowering::{AdmittedModel, ParentSlotFailure};
 use super::state_clause::{StateClauseDeclaration, TypedStateClause};
-use crate::model::accounting::{NormalizationStepLimit, NormalizationSteps};
+use crate::model::accounting::{
+    NormalizationStepLimit, NormalizationSteps, NormalizationVisitFailure,
+};
 use crate::model::conformance::{self, ConformanceCheckOutcome, ConformanceOutcome};
 use crate::model::domain_package::DomainPackageRecord;
 use crate::model::intake::SelectedModel;
@@ -68,6 +70,15 @@ pub(crate) enum StageDenial {
 impl From<NormalizationStepLimit> for StageDenial {
     fn from(incomplete: NormalizationStepLimit) -> Self {
         Self::Incomplete(incomplete)
+    }
+}
+
+impl From<NormalizationVisitFailure> for StageDenial {
+    fn from(failure: NormalizationVisitFailure) -> Self {
+        match failure {
+            NormalizationVisitFailure::Limit(limit) => Self::Incomplete(limit),
+            NormalizationVisitFailure::Stopped(stop) => Self::Stopped(stop),
+        }
     }
 }
 
@@ -216,8 +227,7 @@ pub(crate) fn check(
                                 parent,
                                 &mut failures,
                             )?;
-                            conformance::charge_refinement_axis(meter)
-                                .map_err(StageDenial::Incomplete)?;
+                            conformance::charge_refinement_axis(meter)?;
                             failures.extend(checked_refinement_failures(model, &field.key, parent, forms, checked)
                                     .into_iter().map(|failure| ModelConformanceFailure {
                                         member_origin: origin(selection, &failure.member),

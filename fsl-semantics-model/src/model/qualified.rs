@@ -24,7 +24,8 @@
 use std::collections::HashMap;
 
 use crate::model::accounting::{
-    StepVisit, NormalizationStage, NormalizationStepLimit, NormalizationSteps,
+    NormalizationStage, NormalizationStepLimit, NormalizationSteps, NormalizationVisitFailure,
+    StepVisit,
 };
 use crate::model::admitted::AdmittedModelPackage;
 use crate::model::domain_package::DomainPackageRecord;
@@ -87,6 +88,8 @@ pub enum ResolveFailure {
     Connection(Vec<ConditionFailure>),
     /// A charge was denied.
     Incomplete(NormalizationStepLimit),
+    /// The caller's cancellation stopped resolution.
+    Stopped(Stop),
 }
 
 fn unresolved(name: &str, segment: usize, reason: &str) -> ResolveFailure {
@@ -142,7 +145,10 @@ pub fn resolve_systems(
         position += 1;
         meter
             .visit(StepVisit::new(NormalizationStage::SystemsResolve))
-            .map_err(ResolveFailure::Incomplete)?;
+            .map_err(|failure| match failure {
+                NormalizationVisitFailure::Limit(limit) => ResolveFailure::Incomplete(limit),
+                NormalizationVisitFailure::Stopped(stop) => ResolveFailure::Stopped(stop),
+            })?;
         if construct.is_some() {
             return Err(unresolved(
                 name,
@@ -205,6 +211,7 @@ fn admit_construct(
                 ConnectionCheckOutcome::Incomplete(incomplete) => {
                     Err(ResolveFailure::Incomplete(incomplete))
                 }
+                ConnectionCheckOutcome::Stopped(stop) => Err(ResolveFailure::Stopped(stop)),
             }
         }
         Kind::Allocation => match check_allocation(admitted.systems(), &resolved.key, meter) {
@@ -215,6 +222,7 @@ fn admit_construct(
             AllocationCheckOutcome::Incomplete(incomplete) => {
                 Err(ResolveFailure::Incomplete(incomplete))
             }
+            AllocationCheckOutcome::Stopped(stop) => Err(ResolveFailure::Stopped(stop)),
         },
         Kind::Part | Kind::Port | Kind::Interface | Kind::None => Ok(()),
     }

@@ -4,7 +4,9 @@
 //! Storage and cancellation come from the caller's route bounds; this owner
 //! only carries the normalization work counters a reference result pays.
 
-use fsl_semantics::model::accounting::{NormalizationStage, NormalizationStepLimit};
+use fsl_semantics::model::accounting::{
+    NormalizationStage, NormalizationVisitFailure,
+};
 
 #[derive(Clone, Copy)]
 enum ResultOwner<'a> {
@@ -47,7 +49,7 @@ impl<'a> NormalizationReferenceBudget<'a> {
     /// # Errors
     /// The owner's normalization refusal; its counters keep every earlier
     /// charge.
-    pub fn charge(&self, units: u64) -> Result<(), NormalizationStepLimit> {
+    pub fn charge(&self, units: u64) -> Result<(), NormalizationVisitFailure> {
         match self.owner {
             ResultOwner::Source(owner) => owner.charge_reference_work(self.point, units),
             ResultOwner::Snapshot(_) => Ok(()),
@@ -62,7 +64,10 @@ impl<'a> NormalizationReferenceBudget<'a> {
     pub fn owner_for(
         &self,
         reference: &filament_exact::ObjectReference,
-    ) -> Result<Option<&'a fsl_semantics::model::intake::NormalizedModel>, NormalizationStepLimit>
+    ) -> Result<
+        Option<&'a fsl_semantics::model::intake::NormalizedModel>,
+        NormalizationVisitFailure,
+    >
     {
         match self.owner {
             ResultOwner::Source(_) => Ok(None),

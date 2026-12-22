@@ -664,7 +664,7 @@ impl RunRefusal {
             Self::ObjectEnvironment(record) => {
                 Code::from_code(record.catalog.code()).unwrap_or(Code::InvalidRuntimeInput)
             }
-            Self::PopulationIncomplete { .. } => Code::ResourceExhausted,
+            Self::PopulationIncomplete { incomplete, .. } => incomplete.denial().code(),
         }
     }
 

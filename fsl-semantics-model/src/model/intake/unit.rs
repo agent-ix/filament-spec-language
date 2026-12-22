@@ -22,7 +22,7 @@ use fsl_foundation::{Code, Span};
 use super::{admit_located, read_domain_package, ModelPackageInput};
 use crate::model::accounting::{
     StepVisit, ModelNormalizationLimits, NormalizationStage, NormalizationStepLimit,
-    NormalizationSteps,
+    NormalizationSteps, NormalizationVisitFailure,
 };
 use crate::model::domain_package::{
     DomainPackage, DomainPackageRecord, ParsedOperationClause, ParsedTypeInvariant,
@@ -211,7 +211,7 @@ impl NormalizedModel {
         &self,
         point: NormalizationStage,
         units: u64,
-    ) -> Result<(), NormalizationStepLimit> {
+    ) -> Result<(), NormalizationVisitFailure> {
         self.provenance
             .meter
             .0
@@ -405,7 +405,7 @@ impl SelectedModels {
         &self,
         point: NormalizationStage,
         units: u64,
-    ) -> Result<(), NormalizationStepLimit> {
+    ) -> Result<(), NormalizationVisitFailure> {
         self.meter
             .0
             .lock()
@@ -458,7 +458,7 @@ impl SelectedModels {
                 return Err(refuse(UnitIntakeCause::Refused(refusals)))
             }
             NormalizeOutcome::Incomplete(incomplete) => {
-                return Err(refuse(normalization_denial(incomplete, &meter)))
+                return Err(refuse(UnitIntakeCause::Limit(incomplete)))
             }
             NormalizeOutcome::Stopped(stop) => return Err(refuse(UnitIntakeCause::Stopped(stop))),
         };
@@ -744,14 +744,21 @@ impl From<Stop> for SelectedExactRowsError {
     }
 }
 
-/// Keep the observed cancellation of a normalization charge as a kernel stop.
-fn normalization_denial(
-    incomplete: NormalizationStepLimit,
-    meter: &NormalizationSteps,
-) -> UnitIntakeCause {
-    match meter.cancelled() {
-        Some(cause) => UnitIntakeCause::Stopped(Stop::Cancelled { cause }),
-        None => UnitIntakeCause::Limit(incomplete),
+impl From<NormalizationVisitFailure> for UnitIntakeCause {
+    fn from(failure: NormalizationVisitFailure) -> Self {
+        match failure {
+            NormalizationVisitFailure::Limit(limit) => Self::Limit(limit),
+            NormalizationVisitFailure::Stopped(stop) => Self::Stopped(stop),
+        }
+    }
+}
+
+impl From<NormalizationVisitFailure> for SelectedExactRowsError {
+    fn from(failure: NormalizationVisitFailure) -> Self {
+        match failure {
+            NormalizationVisitFailure::Limit(limit) => Self::Limit(limit),
+            NormalizationVisitFailure::Stopped(stop) => Self::Stopped(stop),
+        }
     }
 }
 
@@ -767,17 +774,17 @@ fn normalize_with_exact_rows(
         NormalizeOutcome::Completed(view) => view,
         NormalizeOutcome::Refused(refusals) => return Err(UnitIntakeCause::Refused(refusals)),
         NormalizeOutcome::Incomplete(incomplete) => {
-            return Err(normalization_denial(incomplete, meter));
+            return Err(UnitIntakeCause::Limit(incomplete));
         }
         NormalizeOutcome::Stopped(stop) => return Err(UnitIntakeCause::Stopped(stop)),
     };
     let systems = crate::model::systems::classify(package, meter)
-        .map_err(|incomplete| normalization_denial(incomplete, meter))?;
+        .map_err(UnitIntakeCause::from)?;
     if let Ok(refusals) = Refusals::try_from(systems.refusals) {
         return Err(UnitIntakeCause::Refused(refusals));
     }
     let rows = selected_exact_rows(package, &view, meter, bounds, storage).map_err(|error| match error {
-        SelectedExactRowsError::Limit(incomplete) => normalization_denial(incomplete, meter),
+        SelectedExactRowsError::Limit(incomplete) => UnitIntakeCause::Limit(incomplete),
         SelectedExactRowsError::Stopped(stop) => UnitIntakeCause::Stopped(stop),
         SelectedExactRowsError::Invariant => UnitIntakeCause::Invariant,
     })?;
@@ -807,7 +814,7 @@ fn charge_selected_row_inspection(
 ) -> Result<(), SelectedExactRowsError> {
     meter
         .visit(StepVisit::new(NormalizationStage::NormalizeDeclaration))
-        .map_err(SelectedExactRowsError::Limit)
+        .map_err(SelectedExactRowsError::from)
 }
 
 fn selected_exact_rows(
@@ -1294,6 +1301,38 @@ mod selected_exact_identity_tests {
                     if actual == cause
             ));
         }
+    }
+
+    #[trace("FR-086-AC-6", "FR-276-AC-7")]
+    #[test]
+    fn cancelled_model_visits_stop_conformance_and_projection_directly() {
+        use crate::model::conformance::{check_field_redefinition, ConformanceCheckOutcome};
+        use filament_exact::CancelCause;
+
+        let package = flat_record_package(1);
+        let (bounds, storage) = context();
+        let mut steps = NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED)
+            .with_cancel(bounds.cancel().clone());
+        let NormalizeOutcome::Completed(view) =
+            normalize_on(&package, &mut steps, &bounds, &storage)
+        else {
+            panic!("the field fixture must normalize");
+        };
+        let field = key("ix://acme/orders/R00000/f");
+        let before = steps.step_count();
+        let cause = CancelCause::Requested;
+        bounds.cancel().cancel(cause);
+        assert_eq!(
+            check_field_redefinition(
+                view.model_index(), &field, &field, &mut steps, &bounds, &storage,
+            ),
+            ConformanceCheckOutcome::Stopped(Stop::Cancelled { cause })
+        );
+        assert!(matches!(
+            selected_exact_rows(&package, &view, &mut steps, &bounds, &storage),
+            Err(SelectedExactRowsError::Stopped(Stop::Cancelled { cause: actual })) if actual == cause
+        ));
+        assert_eq!(steps.step_count(), before);
     }
 
     #[trace("FR-086-AC-6")]

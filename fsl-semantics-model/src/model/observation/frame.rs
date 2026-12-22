@@ -32,7 +32,7 @@ use super::{
 };
 use crate::model::accounting::{
     StepVisit, ModelNormalizationLimits, NormalizationStage, NormalizationStepLimit,
-    NormalizationSteps,
+    NormalizationSteps, NormalizationVisitFailure,
 };
 use crate::model::normalize::{ModelRefusal, ModelRefusalCause};
 use crate::model::population::{
@@ -259,6 +259,15 @@ enum FrameDenial {
     Stopped(Stop),
 }
 
+impl From<NormalizationVisitFailure> for FrameDenial {
+    fn from(failure: NormalizationVisitFailure) -> Self {
+        match failure {
+            NormalizationVisitFailure::Limit(limit) => Self::StepVisit(limit),
+            NormalizationVisitFailure::Stopped(stop) => Self::Stopped(stop),
+        }
+    }
+}
+
 /// Where check 11 stopped short of the admitted delta.
 enum FrameStop<'a> {
     /// A wire object check 6 should already have admitted did not resolve,
@@ -338,7 +347,8 @@ fn run<'a>(
         context.storage,
     )
     .map_err(|stop| FrameStop::Admission(Box::new(AdmissionFailure::Stopped(stop))))?;
-    let mut meter = NormalizationSteps::new(context.limits);
+    let mut meter = NormalizationSteps::new(context.limits)
+        .with_cancel(context.bounds.cancel().clone());
     let mut created = Vec::new();
     let mut deleted = Vec::new();
     for name in order {
@@ -377,7 +387,7 @@ fn run<'a>(
                 };
                 meter
                     .visit(StepVisit::new(point))
-                    .map_err(FrameDenial::StepVisit)
+                    .map_err(FrameDenial::from)
             },
         ) {
             Ok(delta) => delta,
@@ -529,7 +539,8 @@ pub(super) fn enforce_contexts<'a>(
         receiver: Some(RECEIVER),
         arguments: &[],
     };
-    let mut meter = NormalizationSteps::new(context.limits);
+    let mut meter = NormalizationSteps::new(context.limits)
+        .with_cancel(context.bounds.cancel().clone());
     match decide_frame(
         &frame,
         &[pre_object],
@@ -551,7 +562,7 @@ pub(super) fn enforce_contexts<'a>(
             };
             meter
                 .visit(StepVisit::new(point))
-                .map_err(FrameDenial::StepVisit)
+                .map_err(FrameDenial::from)
         },
     ) {
         Ok(_) => Ok(()),

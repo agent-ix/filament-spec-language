@@ -32,7 +32,7 @@ pub use coverage::{overlapping_population_candidates, population_candidates, pop
 pub use mutation::StateMutationAdmission;
 pub use storage::{visit_state_objects_storage, StateStorageSink};
 
-use crate::model::accounting::ModelNormalizationLimits;
+use crate::model::accounting::{ModelNormalizationLimits, NormalizationVisitFailure};
 use crate::model::domain_package::{
     DomainPackageRecord, FieldMemberRecord, PopulationRecord, ValueTypeRef,
 };
@@ -1190,6 +1190,25 @@ pub enum RetainedModelFailure {
     Allocation,
 }
 
+fn retained_visit_failure(owner: usize, failure: NormalizationVisitFailure) -> RetainedModelFailure {
+    match failure {
+        NormalizationVisitFailure::Limit(incomplete) => RetainedModelFailure::Normalization {
+            owner,
+            incomplete,
+        },
+        NormalizationVisitFailure::Stopped(stop) => RetainedModelFailure::Stopped(stop),
+    }
+}
+
+fn admission_visit_failure(failure: NormalizationVisitFailure) -> AdmissionFailure {
+    match failure {
+        NormalizationVisitFailure::Limit(incomplete) => AdmissionFailure::Refused(Box::new(
+            crate::model::observation::normalization_limit_record(&incomplete),
+        )),
+        NormalizationVisitFailure::Stopped(stop) => AdmissionFailure::Stopped(stop),
+    }
+}
+
 impl StateModel {
     /// The type environment admitted with this model and its selected packages.
     pub fn type_environment(&self) -> &TypeEnvironment {
@@ -1455,19 +1474,13 @@ impl StateModel {
                         crate::model::accounting::NormalizationStage::ReferenceCatalog,
                         1,
                     )
-                    .map_err(|incomplete| RetainedModelFailure::Normalization {
-                        owner: index,
-                        incomplete,
-                    })?;
+                    .map_err(|failure| retained_visit_failure(index, failure))?;
                 if crate::model::key::text_equal_with_work(
                     &actual.identity,
                     &requested.identity,
                     &mut work,
                 )
-                .map_err(|incomplete| RetainedModelFailure::Normalization {
-                    owner: index,
-                    incomplete,
-                })? {
+                .map_err(|failure| retained_visit_failure(index, failure))? {
                     if selected.is_some() {
                         return Err(RetainedModelFailure::Selection { selection });
                     }
@@ -1533,11 +1546,7 @@ impl StateModel {
                     crate::model::accounting::NormalizationStage::ReferenceCatalog,
                     1,
                 )
-                .map_err(|incomplete| {
-                    AdmissionFailure::Refused(Box::new(
-                        crate::model::observation::normalization_limit_record(&incomplete),
-                    ))
-                })?;
+                .map_err(admission_visit_failure)?;
         }
         Ok(Arc::new(models))
     }
@@ -1613,11 +1622,7 @@ impl StateModel {
                         )
                     },
                 )
-                .map_err(|incomplete| {
-                    AdmissionFailure::Refused(Box::new(
-                        crate::model::observation::normalization_limit_record(&incomplete),
-                    ))
-                })? {
+                .map_err(admission_visit_failure)? {
                     included = true;
                     break;
                 }

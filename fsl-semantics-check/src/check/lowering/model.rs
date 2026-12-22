@@ -774,6 +774,7 @@ impl AdmittedModel {
     pub(crate) fn connection_admission(
         &self,
         key: &DeclarationKey,
+        cancel: &filament_exact::Cancel,
     ) -> Option<crate::model::systems::ConnectionCheckOutcome> {
         use crate::model::accounting::NormalizationSteps;
         use crate::model::systems::{check_connection, Kind};
@@ -781,7 +782,8 @@ impl AdmittedModel {
         if systems.actual_kind(key) != Kind::Connection {
             return None;
         }
-        let mut meter = NormalizationSteps::new(self.normalization_limits);
+        let mut meter =
+            NormalizationSteps::new(self.normalization_limits).with_cancel(cancel.clone());
         Some(check_connection(&self.index, systems, key, &mut meter))
     }
 
@@ -1328,13 +1330,20 @@ impl AdmittedModel {
         view: &EffectiveView,
         exact: Exact<'_>,
     ) -> Result<Self, Stop> {
+        use crate::model::accounting::{NormalizationSteps, NormalizationVisitFailure};
+        let mut steps = NormalizationSteps::new(*view.effective_limits())
+            .with_cancel(exact.bounds().cancel().clone());
+        let systems = match crate::model::systems::classify(
+            view.shared_model_index().package(),
+            &mut steps,
+        ) {
+            Ok(systems) => Some(systems),
+            Err(NormalizationVisitFailure::Limit(_)) => None,
+            Err(NormalizationVisitFailure::Stopped(stop)) => return Err(stop),
+        };
         Self {
             index: view.shared_model_index().clone(),
-            systems: crate::model::systems::classify(
-                view.shared_model_index().package(),
-                &mut crate::model::accounting::NormalizationSteps::new(*view.effective_limits()),
-            )
-            .ok(),
+            systems,
             normalization_limits: *view.effective_limits(),
             supertypes: view
                 .declarations()

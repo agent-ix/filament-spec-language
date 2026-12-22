@@ -89,8 +89,8 @@ use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::model::accounting::{
-    StepVisit, ModelNormalizationLimits, NormalizationStage, NormalizationStepLimit,
-    NormalizationLimitKind, NormalizationSteps,
+    ModelNormalizationLimits, NormalizationLimitKind, NormalizationStage, NormalizationStepLimit,
+    NormalizationSteps, NormalizationVisitFailure, StepVisit,
 };
 use crate::model::domain_package::{
     DomainPackage, DomainPackageRecord, Multiplicity, NativeValueType, PopulationRecord,
@@ -2926,7 +2926,7 @@ impl MemberMerge {
         parents: &[usize],
         store: &MemberStore,
         visits: &mut NormalizationVisits<'_>,
-    ) -> Result<Segment, NormalizationStepLimit> {
+    ) -> Result<Segment, NormalizationVisitFailure> {
         self.rows.clear();
         self.facts.clear();
         self.cursors.clear();
@@ -3010,7 +3010,7 @@ impl<'t> Lineage<'t> {
         descendant: &DeclarationKey,
         ancestor: &DeclarationKey,
         visits: &mut NormalizationVisits<'_>,
-    ) -> Result<bool, NormalizationStepLimit> {
+    ) -> Result<bool, NormalizationVisitFailure> {
         visits.visit(StepVisit::new(NormalizationStage::NormalizeConflictCheck))?;
         let (Some(&descendant), Some(&ancestor)) =
             (self.type_ix.get(descendant), self.type_ix.get(ancestor))
@@ -3027,7 +3027,7 @@ impl<'t> Lineage<'t> {
         &mut self,
         at: usize,
         visits: &mut NormalizationVisits<'_>,
-    ) -> Result<&HashSet<usize>, NormalizationStepLimit> {
+    ) -> Result<&HashSet<usize>, NormalizationVisitFailure> {
         use std::collections::hash_map::Entry;
         let parents = self.parents;
         match self.proper.entry(at) {
@@ -3056,7 +3056,7 @@ impl<'t> Lineage<'t> {
         from: &DeclarationKey,
         to: &DeclarationKey,
         visits: &mut NormalizationVisits<'_>,
-    ) -> Result<Vec<DeclarationKey>, NormalizationStepLimit> {
+    ) -> Result<Vec<DeclarationKey>, NormalizationVisitFailure> {
         let (Some(&from), Some(&to)) = (self.type_ix.get(from), self.type_ix.get(to)) else {
             return Ok(Vec::new());
         };
@@ -3659,7 +3659,7 @@ impl<'t> Reaching<'t> {
         &mut self,
         at: usize,
         visits: &mut NormalizationVisits<'_>,
-    ) -> Result<(), NormalizationStepLimit> {
+    ) -> Result<(), NormalizationVisitFailure> {
         self.walk += 1;
         self.owners.clear();
         self.edges.clear();
@@ -3763,7 +3763,7 @@ fn resolve_redefinitions(
     lineage: &mut Lineage<'_>,
     refusals: &mut Vec<(Phase4Rank, ModelRefusal)>,
     visits: &mut NormalizationVisits<'_>,
-) -> Result<(), NormalizationStepLimit> {
+) -> Result<(), NormalizationVisitFailure> {
     let mut added: Vec<(DeclIdx, StoredFact)> = Vec::new();
     for group in reaching.groups() {
         let target = group[0].target;
@@ -3918,7 +3918,7 @@ fn resolve_redefinition_contest(
     target_key: &DeclarationKey,
     edges: &[RedefinitionEdge],
     visits: &mut NormalizationVisits<'_>,
-) -> Result<Result<usize, (Phase4Rank, ModelRefusal)>, NormalizationStepLimit> {
+) -> Result<Result<usize, (Phase4Rank, ModelRefusal)>, NormalizationVisitFailure> {
     let mut edges: Vec<&RedefinitionEdge> = edges.iter().collect();
     edges.sort_by(|a, b| {
         a.owner
@@ -4016,7 +4016,7 @@ fn resolve_redefinition_contest(
     } else {
         let edge_paths: Vec<String> = edges
             .iter()
-            .map(|edge| -> Result<String, NormalizationStepLimit> {
+            .map(|edge| -> Result<String, NormalizationVisitFailure> {
                 let mut path: Vec<String> = lineage
                     .least_path(type_key, &edge.owner, visits)?
                     .iter()
@@ -4057,7 +4057,7 @@ fn resolve_redefinition_contest(
 
 /// Why [`build`] stopped before completing: a counted limit ran out, or a
 /// stage exposed its refusals, each reported only once every charge its own
-/// stage admits (see the module docs). `From<NormalizationStepLimit>` lets
+/// stage admits (see the module docs). `From<NormalizationVisitFailure>` lets
 /// `visits.fact()?` and friends propagate a denial directly.
 enum Denial {
     Incomplete(NormalizationStepLimit),
@@ -4074,6 +4074,15 @@ impl From<Stop> for Denial {
 impl From<NormalizationStepLimit> for Denial {
     fn from(incomplete: NormalizationStepLimit) -> Self {
         Denial::Incomplete(incomplete)
+    }
+}
+
+impl From<NormalizationVisitFailure> for Denial {
+    fn from(failure: NormalizationVisitFailure) -> Self {
+        match failure {
+            NormalizationVisitFailure::Limit(limit) => Self::Incomplete(limit),
+            NormalizationVisitFailure::Stopped(stop) => Self::Stopped(stop),
+        }
     }
 }
 
@@ -4105,12 +4114,12 @@ impl<'m> NormalizationVisits<'m> {
         }
     }
 
-    fn visit(&mut self, visit: StepVisit) -> Result<(), NormalizationStepLimit> {
+    fn visit(&mut self, visit: StepVisit) -> Result<(), NormalizationVisitFailure> {
         self.meter.visit(visit)
     }
 
     /// One `normalize.fact`: one more derivation fact.
-    fn fact(&mut self) -> Result<(), NormalizationStepLimit> {
+    fn fact(&mut self) -> Result<(), NormalizationVisitFailure> {
         let next = self.facts.saturating_add(1);
         self.visit(
             StepVisit::new(NormalizationStage::NormalizeFact)
@@ -4121,12 +4130,12 @@ impl<'m> NormalizationVisits<'m> {
     }
 
     /// One ancestor-path extension inspected by the cycle check.
-    fn cycle_check(&mut self) -> Result<(), NormalizationStepLimit> {
+    fn cycle_check(&mut self) -> Result<(), NormalizationVisitFailure> {
         self.visit(StepVisit::new(NormalizationStage::NormalizeCycleCheck))
     }
 
     /// One `normalize.declaration`: one more effective declaration.
-    fn declaration(&mut self) -> Result<(), NormalizationStepLimit> {
+    fn declaration(&mut self) -> Result<(), NormalizationVisitFailure> {
         let next = self.declarations.saturating_add(1);
         self.visit(
             StepVisit::new(NormalizationStage::NormalizeDeclaration)
@@ -4159,8 +4168,8 @@ pub fn normalize(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> NormalizeOutcome {
-    let (body, meter) = normalize_body(domain_package, limits, bounds, storage);
-    into_outcome(body, &meter, || Arc::new(domain_package.clone()))
+    let (body, _) = normalize_body(domain_package, limits, bounds, storage);
+    into_outcome(body, || Arc::new(domain_package.clone()))
 }
 
 /// [`normalize`] over a package the caller already shares: a completed view
@@ -4171,8 +4180,8 @@ pub fn normalize_shared(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> NormalizeOutcome {
-    let (body, meter) = normalize_body(&domain_package, limits, bounds, storage);
-    into_outcome(body, &meter, || domain_package)
+    let (body, _) = normalize_body(&domain_package, limits, bounds, storage);
+    into_outcome(body, || domain_package)
 }
 
 /// [`normalize`], also returning the model stage's visit counters for
@@ -4185,7 +4194,7 @@ pub fn normalize_with_steps(
 ) -> (NormalizeOutcome, NormalizationSteps) {
     let (body, meter) = normalize_body(domain_package, limits, bounds, storage);
     (
-        into_outcome(body, &meter, || Arc::new(domain_package.clone())),
+        into_outcome(body, || Arc::new(domain_package.clone())),
         meter,
     )
 }
@@ -4237,22 +4246,16 @@ pub fn normalize_on(
     storage: &StorageBudget,
 ) -> NormalizeOutcome {
     let body = build(domain_package, meter, bounds, storage);
-    into_outcome(body, meter, || Arc::new(domain_package.clone()))
+    into_outcome(body, || Arc::new(domain_package.clone()))
 }
 
 fn into_outcome(
     body: Result<(ViewBody, RecordIndex), Denial>,
-    meter: &NormalizationSteps,
     package: impl FnOnce() -> Arc<DomainPackage>,
 ) -> NormalizeOutcome {
     match body {
         Ok(body) => NormalizeOutcome::Completed(completed_view(body, package())),
-        // A charge interrupted by the caller's cancellation carries its
-        // observed cause on the meter. It is a kernel stop, not a denied bound.
-        Err(Denial::Incomplete(incomplete)) => match meter.cancelled() {
-            Some(cause) => NormalizeOutcome::Stopped(Stop::Cancelled { cause }),
-            None => NormalizeOutcome::Incomplete(incomplete),
-        },
+        Err(Denial::Incomplete(incomplete)) => NormalizeOutcome::Incomplete(incomplete),
         // `Denial::Refused` already carries `Refusals` (L1
         // finding, PR #228 round 2 review): every raise site builds it
         // directly from an already-checked non-empty source, so there is

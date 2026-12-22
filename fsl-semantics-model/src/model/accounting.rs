@@ -3,7 +3,7 @@
 //! incomplete record for FR-150 normalization. These bounds belong to model
 //! normalization and are independent of the kernel's value limits.
 
-use filament_exact::{Cancel, CancelCause};
+use filament_exact::{Cancel, Stop};
 
 /// `ModelNormalizationLimitsV1`. Every member is required; zero is a real
 /// limit and never means unlimited.
@@ -405,6 +405,15 @@ impl NormalizationStepLimit {
     }
 }
 
+/// The reason a model visit could not proceed.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum NormalizationVisitFailure {
+    /// A named model bound was reached.
+    Limit(NormalizationStepLimit),
+    /// The caller's cancellation was observed at this visit.
+    Stopped(Stop),
+}
+
 /// One discrete model visit, optionally sizing one model-owned bound.
 pub(super) struct StepVisit {
     stage: NormalizationStage,
@@ -439,8 +448,6 @@ impl StepVisit {
 pub struct NormalizationSteps {
     counters: Counters,
     cancel: Option<Cancel>,
-    /// The cause observed when cancellation stopped a visit.
-    cancelled: Option<CancelCause>,
 }
 
 /// The fixed-size state a [`NormalizationSteps`] enforces.
@@ -464,7 +471,6 @@ impl NormalizationSteps {
                 consumed: [0; 5],
             },
             cancel: None,
-            cancelled: None,
         }
     }
 
@@ -478,12 +484,6 @@ impl NormalizationSteps {
     /// The configured limits.
     pub fn limits(&self) -> &ModelNormalizationLimits {
         &self.counters.limits
-    }
-
-    /// The cause observed when cancellation stopped a visit.
-    #[must_use]
-    pub fn cancelled(&self) -> Option<CancelCause> {
-        self.cancelled
     }
 
     /// Consumed value of one retained counter. `AncestorSteps` belongs to
@@ -519,15 +519,14 @@ impl NormalizationSteps {
     /// `ModelNormalizationLimitsV1` field order. Every counter's resulting
     /// value is computed before any counter is mutated, so a denial leaves
     /// every counter exactly as it was.
-    pub(super) fn visit(&mut self, visit: StepVisit) -> Result<(), NormalizationStepLimit> {
+    pub(super) fn visit(&mut self, visit: StepVisit) -> Result<(), NormalizationVisitFailure> {
         let stage = visit.stage;
-        if self.cancel.as_ref().is_some_and(Cancel::poll) {
-            self.cancelled = self.cancel.as_ref().and_then(Cancel::tripped);
-            return Err(self.limit_stop(
-                NormalizationLimitKind::Steps,
-                visit.steps,
-                stage,
-            ));
+        if let Some(cancel) = &self.cancel {
+            if cancel.poll() {
+                if let Some(cause) = cancel.cause() {
+                    return Err(NormalizationVisitFailure::Stopped(Stop::Cancelled { cause }));
+                }
+            }
         }
         let sized = match visit.size {
             None => None,
@@ -541,7 +540,11 @@ impl NormalizationSteps {
                     Some(value) if value <= kind.limit(&self.counters.limits) => {
                         Some((kind, value))
                     }
-                    _ => return Err(self.limit_stop(kind, amount, stage)),
+                    _ => {
+                        return Err(NormalizationVisitFailure::Limit(self.limit_stop(
+                            kind, amount, stage,
+                        )))
+                    }
                 }
             }
         };
@@ -551,11 +554,11 @@ impl NormalizationSteps {
         {
             Some(total) if total <= self.counters.limits.steps => total,
             _ => {
-                return Err(self.limit_stop(
+                return Err(NormalizationVisitFailure::Limit(self.limit_stop(
                     NormalizationLimitKind::Steps,
                     visit.steps,
                     stage,
-                ))
+                )))
             }
         };
         if let Some((kind, value)) = sized {
@@ -570,6 +573,7 @@ impl NormalizationSteps {
 
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
+    use filament_exact::CancelCause;
     use ix_trace_rs::trace;
 
     use super::*;
@@ -596,11 +600,11 @@ mod tests {
             .expect_err("11 of 10 declarations is denied");
         assert_eq!(
             denied,
-            NormalizationStepLimit {
+            NormalizationVisitFailure::Limit(NormalizationStepLimit {
                 limit_kind: NormalizationLimitKind::EffectiveDeclarations,
                 limit: 10,
                 actual: 11,
-            }
+            })
         );
         assert_eq!(
             meter.consumed(NormalizationLimitKind::EffectiveDeclarations),
@@ -608,28 +612,33 @@ mod tests {
         );
     }
 
-    /// A charge denied by the polled handle records the handle's cause, and a
-    /// denial by a bound records none (R8).
+    /// Cancellation preserves the observed cause, distinct from a bound (R8).
     #[test]
-    fn a_cancelled_charge_names_the_cancel_cause_and_a_bound_denial_none() {
+    fn a_cancelled_visit_returns_the_observed_cause() {
         let cancel = Cancel::new();
         let mut meter = NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED)
             .with_cancel(cancel.clone());
         meter
             .visit(StepVisit::new(NormalizationStage::ConformanceAxis))
             .expect("a live handle admits the charge");
-        assert_eq!(meter.cancelled(), None);
         cancel.cancel(CancelCause::Deadline);
-        meter
-            .visit(StepVisit::new(NormalizationStage::ConformanceAxis))
-            .expect_err("a cancelled handle denies the charge");
-        assert_eq!(meter.cancelled(), Some(CancelCause::Deadline));
+        assert_eq!(
+            meter.visit(StepVisit::new(NormalizationStage::ConformanceAxis)),
+            Err(NormalizationVisitFailure::Stopped(Stop::Cancelled {
+                cause: CancelCause::Deadline,
+            }))
+        );
+        assert_eq!(meter.step_count(), 1);
 
         let mut bounded =
             NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED.with_steps(0));
-        bounded
-            .visit(StepVisit::new(NormalizationStage::ConformanceAxis))
-            .expect_err("a spent bound denies the charge");
-        assert_eq!(bounded.cancelled(), None);
+        assert_eq!(
+            bounded.visit(StepVisit::new(NormalizationStage::ConformanceAxis)),
+            Err(NormalizationVisitFailure::Limit(NormalizationStepLimit {
+                limit_kind: NormalizationLimitKind::Steps,
+                limit: 0,
+                actual: 1,
+            }))
+        );
     }
 }

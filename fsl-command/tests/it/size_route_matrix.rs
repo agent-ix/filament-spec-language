@@ -738,7 +738,7 @@ fn compile_admits_one_thousand_enum_declarations_at_the_model_record_bound() {
     assert_eq!(limit.limit_kind.setting(), Setting::ModelDeclarationRecords);
     assert_eq!(limit.limit, 999);
     assert_eq!(limit.actual, 1_000);
-    assert_eq!(refusal.cause.cause(), Some("insufficient-next-charge"));
+    assert_eq!(refusal.cause.cause(), Some("node-count-exceeded"));
 }
 
 /// The two 1,000-edge model link variants retain their distinct exact

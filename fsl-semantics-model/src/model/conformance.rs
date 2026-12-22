@@ -31,7 +31,8 @@
 )]
 
 use crate::model::accounting::{
-    StepVisit, NormalizationStage, NormalizationStepLimit, NormalizationSteps,
+    NormalizationStage, NormalizationStepLimit, NormalizationSteps, NormalizationVisitFailure,
+    StepVisit,
 };
 use crate::model::domain_package::{
     unaliased, DomainPackageRecord, Multiplicity, OperationParameterRecord, ValueTypeRef,
@@ -81,6 +82,15 @@ pub enum ConformanceCheckOutcome {
     Stopped(Stop),
 }
 
+impl From<NormalizationVisitFailure> for ConformanceCheckOutcome {
+    fn from(failure: NormalizationVisitFailure) -> Self {
+        match failure {
+            NormalizationVisitFailure::Limit(limit) => Self::Incomplete(limit),
+            NormalizationVisitFailure::Stopped(stop) => Self::Stopped(stop),
+        }
+    }
+}
+
 /// The outcome of resolving which inherited member a redefining member's
 /// own inline `redefines` property (`model-complete.md`:162) actually
 /// targets.
@@ -122,14 +132,14 @@ pub(super) fn multiplicity_conforms(from: &Multiplicity, to: &Multiplicity) -> b
     }
 }
 
-fn charge_axis(meter: &mut NormalizationSteps) -> Result<(), NormalizationStepLimit> {
+fn charge_axis(meter: &mut NormalizationSteps) -> Result<(), NormalizationVisitFailure> {
     meter.visit(StepVisit::new(NormalizationStage::ConformanceAxis))
 }
 
 /// Refinement follows a field pair's multiplicity axis exactly once.
 pub fn charge_refinement_axis(
     meter: &mut NormalizationSteps,
-) -> Result<(), NormalizationStepLimit> {
+) -> Result<(), NormalizationVisitFailure> {
     charge_axis(meter)
 }
 
@@ -137,7 +147,7 @@ fn charge_type_axis(
     index: &ModelIndex,
     value_type: &crate::model::domain_package::ValueTypeRef,
     meter: &mut NormalizationSteps,
-) -> Result<(), NormalizationStepLimit> {
+) -> Result<(), NormalizationVisitFailure> {
     meter.visit(
         StepVisit::new(NormalizationStage::ConformanceAxis)
             .steps(index.type_fact_count(value_type)),
@@ -222,7 +232,7 @@ fn field_redefinition(
     let mut failures = Vec::new();
 
     if let Err(incomplete) = charge_type_axis(index, &redefining.value_type, meter) {
-        return Ok(ConformanceCheckOutcome::Incomplete(incomplete));
+        return Ok(incomplete.into());
     }
     match index.value_conformance_walk(
         &redefining.value_type,
@@ -254,7 +264,7 @@ fn field_redefinition(
     }
 
     if let Err(incomplete) = charge_axis(meter) {
-        return Ok(ConformanceCheckOutcome::Incomplete(incomplete));
+        return Ok(incomplete.into());
     }
     if !multiplicity_conforms(&redefining.multiplicity, &redefined.multiplicity) {
         failures.push(AxisFailure {
@@ -325,7 +335,7 @@ fn subsetting(
     let mut failures = Vec::new();
 
     if let Err(incomplete) = charge_type_axis(index, &subsetting.value_type, meter) {
-        return Ok(ConformanceCheckOutcome::Incomplete(incomplete));
+        return Ok(incomplete.into());
     }
     match index.value_conformance_walk(
         &subsetting.value_type,
@@ -360,7 +370,7 @@ fn subsetting(
     }
 
     if let Err(incomplete) = charge_axis(meter) {
-        return Ok(ConformanceCheckOutcome::Incomplete(incomplete));
+        return Ok(incomplete.into());
     }
     if !multiplicity_conforms(&subsetting.multiplicity, &subsetted.multiplicity) {
         failures.push(AxisFailure {
@@ -436,7 +446,7 @@ fn operation_redefinition(
 
     // Arity.
     if let Err(incomplete) = charge_axis(meter) {
-        return Ok(ConformanceCheckOutcome::Incomplete(incomplete));
+        return Ok(incomplete.into());
     }
     let arity_matches = redefining.parameters.len() == redefined.parameters.len();
     if !arity_matches {
@@ -462,7 +472,7 @@ fn operation_redefinition(
             let (declared_optional, declared_inner) = parameter_type(index, dp);
             let (redefining_optional, redefining_inner) = parameter_type(index, rp);
             if let Err(incomplete) = charge_type_axis(index, declared_inner, meter) {
-                return Ok(ConformanceCheckOutcome::Incomplete(incomplete));
+                return Ok(incomplete.into());
             }
             // `Option<X>` and `X` never conform, in either direction.
             let conforms = if declared_optional == redefining_optional {
@@ -527,7 +537,7 @@ fn operation_redefinition(
             }
 
             if let Err(incomplete) = charge_axis(meter) {
-                return Ok(ConformanceCheckOutcome::Incomplete(incomplete));
+                return Ok(incomplete.into());
             }
             if !multiplicity_conforms(&dp.multiplicity, &rp.multiplicity) {
                 failures.push(AxisFailure {
@@ -554,7 +564,7 @@ fn operation_redefinition(
     if let Err(incomplete) =
         meter.visit(StepVisit::new(NormalizationStage::ConformanceAxis).steps(result_work))
     {
-        return Ok(ConformanceCheckOutcome::Incomplete(incomplete));
+        return Ok(incomplete.into());
     }
     match (&redefining.result, &redefined.result) {
         (Some(rr), Some(dr)) => {
@@ -598,7 +608,7 @@ fn operation_redefinition(
 
     // Result multiplicity.
     if let Err(incomplete) = charge_axis(meter) {
-        return Ok(ConformanceCheckOutcome::Incomplete(incomplete));
+        return Ok(incomplete.into());
     }
     if let (Some(rr), Some(dr)) = (&redefining.result, &redefined.result) {
         if !multiplicity_conforms(&rr.multiplicity, &dr.multiplicity) {
@@ -653,7 +663,7 @@ fn operation_redefinition(
     if let Err(incomplete) = meter
         .visit(StepVisit::new(NormalizationStage::ConformanceAxis).steps(effect_work.max(1)))
     {
-        return Ok(ConformanceCheckOutcome::Incomplete(incomplete));
+        return Ok(incomplete.into());
     }
     // An every-object write must be granted to every object by the redefined
     // effect; a receiver-scoped write is also covered by a receiver-scoped
@@ -719,10 +729,10 @@ fn operation_redefinition(
 
     // Precondition/postcondition: checked by construction, never refuses.
     if let Err(incomplete) = charge_axis(meter) {
-        return Ok(ConformanceCheckOutcome::Incomplete(incomplete));
+        return Ok(incomplete.into());
     }
     if let Err(incomplete) = charge_axis(meter) {
-        return Ok(ConformanceCheckOutcome::Incomplete(incomplete));
+        return Ok(incomplete.into());
     }
 
     Ok(if failures.is_empty() {

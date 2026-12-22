@@ -16,7 +16,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::model::accounting::{NormalizationStepLimit, NormalizationSteps};
+use crate::model::accounting::{
+    NormalizationStepLimit, NormalizationSteps, NormalizationVisitFailure,
+};
 use crate::model::domain_package::{DomainPackage, DomainPackageRecord, OriginalDeclaration};
 use crate::model::intake::{member_identity_name, type_identity_segment};
 use crate::model::normalize::{MemberPath, MemberRoot, ModelRefusal, ModelRefusalCause};
@@ -80,6 +82,8 @@ pub enum DeclarationKind {
 pub enum AdmitFailure {
     /// The FR-152 kind mapping ran out of its `systems.kind` budget.
     Incomplete(NormalizationStepLimit),
+    /// The caller's cancellation stopped admission.
+    Stopped(filament_exact::Stop),
     /// Declaration refusals, in FR-152 kind-mapping order after any
     /// identity refusal; the package admits no declaration.
     Refused(Vec<ModelRefusal>),
@@ -336,7 +340,10 @@ impl AdmittedModelPackage {
                 .or_default()
                 .insert(name.to_owned(), index);
         }
-        let systems = classify(&package, meter).map_err(AdmitFailure::Incomplete)?;
+        let systems = classify(&package, meter).map_err(|failure| match failure {
+            NormalizationVisitFailure::Limit(limit) => AdmitFailure::Incomplete(limit),
+            NormalizationVisitFailure::Stopped(stop) => AdmitFailure::Stopped(stop),
+        })?;
         refusals.extend(systems.refusals.iter().cloned());
         if !refusals.is_empty() {
             return Err(AdmitFailure::Refused(refusals));

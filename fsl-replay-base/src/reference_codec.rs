@@ -864,15 +864,25 @@ impl Scope<'_, '_> {
         self.poll()?;
         let units = u64::try_from(units).map_err(|_| self.stopped(ModelKeyError::SizeOverflow))?;
         if let Some(owner) = self.normalization_owner {
-            owner
+            if let Err(failure) = owner
                 .charge_reference_work(
                     fsl_semantics::model::accounting::NormalizationStage::ReferenceResult,
                     units,
                 )
-                .map_err(|cause| ReferenceCodecError::Normalization {
-                    cause,
-                    pointer: std::mem::take(&mut self.path),
-                })?;
+            {
+                let pointer = std::mem::take(&mut self.path);
+                return Err(match failure {
+                    fsl_semantics::model::accounting::NormalizationVisitFailure::Limit(cause) => {
+                        ReferenceCodecError::Normalization { cause, pointer }
+                    }
+                    fsl_semantics::model::accounting::NormalizationVisitFailure::Stopped(stop) => {
+                        ReferenceCodecError::Key {
+                            source: ModelKeyError::Stopped(stop),
+                            pointer,
+                        }
+                    }
+                });
+            }
         }
         if let Some(charge) = self.charge {
             charge
@@ -900,9 +910,17 @@ impl Scope<'_, '_> {
         let normalization = admission.normalization_failure.borrow_mut().take();
         let result = admission.finish(result);
         if let Some(cause) = normalization {
-            return Err(ReferenceCodecError::Normalization {
-                cause,
-                pointer: std::mem::take(&mut self.path),
+            let pointer = std::mem::take(&mut self.path);
+            return Err(match cause {
+                fsl_semantics::model::accounting::NormalizationVisitFailure::Limit(cause) => {
+                    ReferenceCodecError::Normalization { cause, pointer }
+                }
+                fsl_semantics::model::accounting::NormalizationVisitFailure::Stopped(stop) => {
+                    ReferenceCodecError::Key {
+                        source: ModelKeyError::Stopped(stop),
+                        pointer,
+                    }
+                }
             });
         }
         result.map_err(|error| self.stopped(error))
@@ -1762,9 +1780,19 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
             scope.normalization_owner = Some(
                 self.catalog
                     .normalization_owner_for(reference)
-                    .map_err(|cause| ReferenceCodecError::Normalization {
-                        cause,
-                        pointer: String::new(),
+                    .map_err(|failure| match failure {
+                        fsl_semantics::model::accounting::NormalizationVisitFailure::Limit(cause) => {
+                            ReferenceCodecError::Normalization {
+                                cause,
+                                pointer: String::new(),
+                            }
+                        }
+                        fsl_semantics::model::accounting::NormalizationVisitFailure::Stopped(stop) => {
+                            ReferenceCodecError::Key {
+                                source: ModelKeyError::Stopped(stop),
+                                pointer: String::new(),
+                            }
+                        }
                     })?
                     .ok_or_else(|| scope.fail(ReferenceFailure::UnknownDeclaration))?,
             );
@@ -2267,7 +2295,7 @@ struct Admission<'a> {
     charge: Option<NormalizationReferenceBudget<'a>>,
     normalization_owner: Option<&'a fsl_semantics::model::intake::NormalizedModel>,
     normalization_failure:
-        RefCell<Option<fsl_semantics::model::accounting::NormalizationStepLimit>>,
+        RefCell<Option<fsl_semantics::model::accounting::NormalizationVisitFailure>>,
 }
 
 /// The marker a refused normalization charge leaves in the codec's error
@@ -2333,17 +2361,17 @@ impl<'a> Admission<'a> {
                     fsl_semantics::model::accounting::NormalizationStage::ReferenceResult,
                     units,
                 )
-                .map_err(|cause| {
+                .map_err(|failure| {
                     if self.normalization_failure.borrow().is_none() {
-                        *self.normalization_failure.borrow_mut() = Some(cause);
+                        *self.normalization_failure.borrow_mut() = Some(failure);
                     }
                     ModelKeyError::Unsupported(NORMALIZATION_STOPPED)
                 })?;
         }
         if let Some(charge) = self.charge {
-            charge.charge(units).map_err(|cause| {
+            charge.charge(units).map_err(|failure| {
                 if self.normalization_failure.borrow().is_none() {
-                    *self.normalization_failure.borrow_mut() = Some(cause);
+                    *self.normalization_failure.borrow_mut() = Some(failure);
                 }
                 ModelKeyError::Unsupported(NORMALIZATION_STOPPED)
             })?;

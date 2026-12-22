@@ -4,8 +4,8 @@
 /// Model-normalization limits and named limit stops.
 pub mod accounting {
     pub use fsl_semantics_model::model::accounting::{
-        ModelNormalizationLimits, NormalizationStage, NormalizationStepLimit,
-        NormalizationLimitKind, NormalizationSteps,
+        ModelNormalizationLimits, NormalizationLimitKind, NormalizationStage,
+        NormalizationStepLimit, NormalizationSteps, NormalizationVisitFailure,
     };
 }
 /// Admitted domain-package declarations indexed for native model linking.

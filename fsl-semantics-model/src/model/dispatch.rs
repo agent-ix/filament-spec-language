@@ -44,7 +44,7 @@ use std::collections::HashSet;
 
 use crate::model::accounting::{
     StepVisit, NormalizationStage, NormalizationStepLimit, NormalizationLimitKind,
-    NormalizationSteps,
+    NormalizationSteps, NormalizationVisitFailure,
 };
 use crate::model::index::ModelIndex;
 use crate::model::normalize::{EffectiveView, ModelRefusal, ModelRefusalCause};
@@ -155,8 +155,19 @@ pub enum LinkCheckOutcome {
     /// A `ModelNormalizationLimitsV1` ceiling denied a charge mid-link: a
     /// meter counter, or `family_steps` in the family walk.
     Incomplete(NormalizationStepLimit),
+    /// The caller's cancellation stopped linking.
+    Stopped(filament_exact::Stop),
     /// The generalization closure was not [`GeneralizationClosure::Closed`].
     OpenClosure(UnclosedMethodSet),
+}
+
+impl From<NormalizationVisitFailure> for LinkCheckOutcome {
+    fn from(failure: NormalizationVisitFailure) -> Self {
+        match failure {
+            NormalizationVisitFailure::Limit(limit) => Self::Incomplete(limit),
+            NormalizationVisitFailure::Stopped(stop) => Self::Stopped(stop),
+        }
+    }
 }
 
 /// The `family_steps` count of one dispatch-family link: every `redefines`
@@ -365,7 +376,7 @@ pub fn link_dispatch_counted(
         if let Err(incomplete) =
             meter.visit(StepVisit::new(NormalizationStage::DispatchSubtype))
         {
-            return LinkCheckOutcome::Incomplete(incomplete);
+            return incomplete.into();
         }
 
         let mut applicable: Vec<DeclarationKey> = Vec::new();
@@ -377,7 +388,7 @@ pub fn link_dispatch_counted(
                     candidate_charges,
                 ),
             ) {
-                return LinkCheckOutcome::Incomplete(incomplete);
+                return incomplete.into();
             }
             let Some(candidate_record) = index.operation(candidate) else {
                 return LinkCheckOutcome::Refused(ModelRefusal {
@@ -420,7 +431,7 @@ pub fn link_dispatch_counted(
         if let Err(incomplete) =
             meter.visit(StepVisit::new(NormalizationStage::DispatchDominance))
         {
-            return LinkCheckOutcome::Incomplete(incomplete);
+            return incomplete.into();
         }
         let mut dominance_pairs: Vec<DominancePair> = Vec::new();
         let mut dominated: HashSet<DeclarationKey> = HashSet::new();

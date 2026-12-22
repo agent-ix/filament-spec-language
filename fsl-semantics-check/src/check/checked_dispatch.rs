@@ -1054,6 +1054,7 @@ pub(crate) fn checked_dispatch_core(
     let type_identities = view.type_identities();
     let table = match outcome {
         LinkCheckOutcome::Completed(DispatchLinkOutcome::Linked(table)) => table,
+        LinkCheckOutcome::Stopped(stop) => return Err(DispatchBridgeRefusal::Stopped(stop)),
         other => return Err(DispatchBridgeRefusal::Unlinked(Box::new(other))),
     };
 
