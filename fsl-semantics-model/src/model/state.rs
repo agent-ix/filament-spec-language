@@ -1441,7 +1441,7 @@ impl StateModel {
         for (selection, requested) in selections.iter().enumerate() {
             poll()?;
             let mut selected = None;
-            for owner in owners.iter() {
+            for (index, owner) in owners.iter().enumerate() {
                 poll()?;
                 let actual = owner.view().model_selection();
                 if actual.identity == requested.identity {
