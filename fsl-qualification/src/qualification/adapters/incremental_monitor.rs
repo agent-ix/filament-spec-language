@@ -154,7 +154,7 @@ pub(super) fn execute(
             }
         },
         MonitorProviders {
-            negotiate: &negotiation,
+            negotiate: &mut negotiation,
             providers: Vec::new(),
             options: &fsl_analyze::provider::ProviderOptions::default(),
         },

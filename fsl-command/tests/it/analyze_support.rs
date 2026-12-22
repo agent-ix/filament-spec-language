@@ -217,7 +217,7 @@ pub(super) fn analyze_with_request_bound(
             ..RunLimits::default()
         },
         &analyze_size_limits(),
-        &FslNegotiate,
+        &mut FslNegotiate,
         Vec::new(),
         &ProviderOptions::default(),
         &Cancel::new(),

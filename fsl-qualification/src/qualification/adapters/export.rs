@@ -48,7 +48,7 @@ pub(super) fn execute(
         overrides,
         ..fsl_command::command::RunRequest::new(
             &directory.path().join(&file.path),
-            &super::native_run::NoAnalysis(std::cell::Cell::new(false)),
+            &mut super::native_run::NoAnalysis(std::cell::Cell::new(false)),
         )
     }) {
         Ok(result) => result

@@ -107,10 +107,10 @@ pub(super) fn execute(
         ..RequestOverrides::default()
     };
     let negotiation = NoAnalysis(Cell::new(false));
-    let result = command::run(&fsl_command::command::RunRequest {
+    let result = command::run(&mut fsl_command::command::RunRequest {
         cancel: Some(cancel),
         overrides,
-        ..fsl_command::command::RunRequest::new(&directory.path().join(&file.path), &negotiation)
+        ..fsl_command::command::RunRequest::new(&directory.path().join(&file.path), &mut negotiation)
     });
     if negotiation.0.get() {
         return Err(Failure::decode(

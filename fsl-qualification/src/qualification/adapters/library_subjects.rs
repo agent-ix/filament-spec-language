@@ -264,7 +264,7 @@ fn prove(
         &directory.path().join(&request_path),
         RunLimits::default(),
         &limits,
-        &negotiation,
+        &mut negotiation,
         cancel,
     );
     if negotiation.0.get() {

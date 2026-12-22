@@ -74,7 +74,7 @@ pub(super) fn execute(
         &path.path().join(&request.path),
         RunLimits::default(),
         &native_limits,
-        &LinkedRecording,
+        &mut LinkedRecording,
         Vec::new(),
         &Default::default(),
         cancel,
