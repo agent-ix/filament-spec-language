@@ -180,6 +180,25 @@ fn initial_target_stops_query_and_real_reward_phases_preserve_cancellation() {
                 ),
                 "quota {which}: {result:?}"
             );
+        } else if which == 4 {
+            // FR-255-AC-1 requires the common stop record for configured value limits.
+            assert!(
+                matches!(
+                    &result,
+                    Err(ProbabilityDocumentError::Stopped(record))
+                        if record.cause == fsl_foundation::stop_record::StopCause::ValueLimit
+                            && record.setting == Some("value.integer_bits")
+                            && record.bound == Some(1)
+                            && record.needed.is_some_and(|needed|
+                                needed.unit == fsl_foundation::stop_record::StopUnit::Bits
+                                    && matches!(
+                                        needed.amount,
+                                        filament_exact::Needed::Exact(n)
+                                            | filament_exact::Needed::AtLeast(n) if n > 1
+                                    ))
+                ),
+                "quota {which}: {result:?}"
+            );
         } else {
             let (expected_limit, expected_bound) = match which {
                 1 => (fsl_replay::ProbabilityDocumentLimit::Bytes, 1),

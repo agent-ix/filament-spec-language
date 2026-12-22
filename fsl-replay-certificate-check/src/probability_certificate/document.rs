@@ -2362,8 +2362,9 @@ fn check_document_with_control(
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let own_bounds = ProbabilityBounds::new(&limits, cancel);
     let own_check = ProbabilityCheck::start(&own_bounds);
-    mdp::storage_admission_stop(
+    mdp::checker_admission_error(
         &own_check,
+        limits,
         (|| {
             let bound = match value_bounds::unwrap(bytes, limits, cancel) {
                 Ok(bound) => bound,
