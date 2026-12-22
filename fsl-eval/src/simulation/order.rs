@@ -8,8 +8,8 @@ use crate::simulation::expansion::ExpansionFailure;
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::{StateKey, StateKeyError};
 use filament_semantic_value::catalog::CatalogCode;
-use fsl_foundation::diagnostic::EncodingRefusal;
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_foundation::diagnostic::EncodingRefusal;
 use ix_trace_rs::implements;
 
 /// One initial state, keyed before admission.
@@ -128,7 +128,11 @@ pub(crate) fn expand<S: TransitionSystem>(
     let mut items = match items {
         Ok(items) => items,
         Err(StateKeyError::Encoding(refusal)) => return Err(refusal),
-        Err(StateKeyError::Stopped(stop)) => return Ok(Expanded::Stopped(stop.into())),
+        Err(StateKeyError::Stopped(stop)) => {
+            return Ok(Expanded::Stopped(
+                crate::simulation::ExpansionFailure::Stopped(stop),
+            ));
+        }
     };
     items.sort_by(|(a_bytes, a_item), (b_bytes, b_item)| {
         a_bytes
@@ -145,10 +149,9 @@ pub(crate) fn expand<S: TransitionSystem>(
                 {
                     continue;
                 }
-                return Ok(Expanded::Stopped(ExpansionFailure::fault(CatalogCode::new(
-                    "runtime_invariant",
-                    "established-invariant-broken",
-                ))));
+                return Ok(Expanded::Stopped(ExpansionFailure::fault(
+                    CatalogCode::new("runtime_invariant", "established-invariant-broken"),
+                )));
             }
         }
         distinct.push((bytes, item));

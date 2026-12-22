@@ -459,11 +459,27 @@ pub enum PackageProgramRefusal {
     /// A non-stop kernel failure while reading the package's admitted form.
     #[error("package protocol construction fault: {0:?}")]
     Fault(InternalFault),
+    /// A semantic expansion fault whose catalog code must remain observable.
+    #[error("package protocol construction fault: {0:?}")]
+    CatalogFault(filament_semantic_value::catalog::CatalogCode),
 }
 
 impl From<StopRecord> for PackageProgramRefusal {
     fn from(stop: StopRecord) -> Self {
         Self::Stopped(stop)
+    }
+}
+
+impl From<crate::simulation::expansion::ExpansionFailure> for PackageProgramRefusal {
+    fn from(failure: crate::simulation::expansion::ExpansionFailure) -> Self {
+        use crate::simulation::expansion::ExpansionFailure;
+        match failure {
+            ExpansionFailure::Stopped(stop) => Self::Stopped(stop),
+            ExpansionFailure::Allocation { requested_bytes } => {
+                Self::Allocation { requested_bytes }
+            }
+            ExpansionFailure::Fault(code) => Self::CatalogFault(code),
+        }
     }
 }
 

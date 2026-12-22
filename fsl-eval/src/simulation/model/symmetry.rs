@@ -88,7 +88,7 @@ impl ModelSystem<'_> {
             declaration_bytes: u64::try_from(text.len()).unwrap_or(u64::MAX),
             universes: self
                 .universes_of(population, bounds, storage)
-                .map_err(ModelKeyError::from)?,
+                .map_err(ModelKeyExpansionError::Expansion)?,
             placeholder: Enc::Object(vec![
                 ("type", Enc::text("symmetric")),
                 ("population", Enc::text(text)),
@@ -437,7 +437,7 @@ impl ModelSystem<'_> {
         population: &DeclarationKey,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<Vec<UniverseId>, fsl_foundation::stop_record::StopRecord> {
+    ) -> Result<Vec<UniverseId>, super::ExpansionFailure> {
         let mut universes = Vec::new();
         let Some(declared) = self
             .populations
@@ -452,15 +452,13 @@ impl ModelSystem<'_> {
             let reference = match self.model.object_reference(member, "k", bounds, storage) {
                 Ok(reference) => reference,
                 Err(fsl_semantics::model::observation::AdmissionFailure::Stopped(stopped)) => {
-                    return Err(stopped)
+                    return Err(super::ExpansionFailure::Stopped(stopped))
                 }
                 Err(_) => continue,
             };
             if !universes.contains(reference.universe()) {
                 universes.try_reserve(1).map_err(|_| {
-                    Stop::Physical(filament_exact::PhysicalStop::Allocation {
-                        requested_bytes: std::mem::size_of::<UniverseId>(),
-                    })
+                    super::ExpansionFailure::allocation(std::mem::size_of::<UniverseId>())
                 })?;
                 universes.push(reference.universe().clone());
             }
@@ -473,7 +471,7 @@ impl ModelSystem<'_> {
         permutation: &'p Permutation,
         bounds: &'c Bounds,
         storage: &'c StorageBudget,
-    ) -> Result<Renaming<'p, 'c>, fsl_foundation::stop_record::StopRecord> {
+    ) -> Result<Renaming<'p, 'c>, super::ExpansionFailure> {
         Ok(Renaming {
             moved: permutation
                 .maps()
@@ -485,7 +483,7 @@ impl ModelSystem<'_> {
                         map,
                     ))
                 })
-                .collect::<Result<_, Stop>>()?,
+                .collect::<Result<_, super::ExpansionFailure>>()?,
             bounds,
             storage,
         })
@@ -626,7 +624,7 @@ impl ModelSystem<'_> {
         }
         let renaming = self
             .renaming(permutation, bounds, storage)
-            .map_err(ModelKeyError::Stopped)?;
+            .map_err(ModelKeyExpansionError::Expansion)?;
         let limits = Limits::new(identity.input_bytes);
         let text = |enc: Enc| -> Result<String, ModelKeyExpansionError> {
             enc.canonical_text(limits).map_err(|error| {

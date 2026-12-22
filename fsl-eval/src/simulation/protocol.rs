@@ -284,6 +284,9 @@ pub enum ProtocolRefusal {
     /// An invariant of the checked protocol broke.
     #[error("the protocol system broke invariant {0:?}")]
     Fault(InternalFault),
+    /// A catalogued expansion fault, preserved from its owner.
+    #[error("protocol construction fault: {0:?}")]
+    CatalogFault(filament_semantic_value::catalog::CatalogCode),
 }
 
 impl ProtocolRefusal {
@@ -341,7 +344,7 @@ impl ProtocolRefusal {
                 | StopCause::InputLimit => Code::ResourceExhausted,
             },
             Self::Allocation { .. } => Code::ResourceExhausted,
-            Self::Fault(_) => Code::RuntimeInvariant,
+            Self::Fault(_) | Self::CatalogFault(_) => Code::RuntimeInvariant,
         }
     }
 
@@ -367,6 +370,7 @@ impl ProtocolRefusal {
             Self::Stopped(stop) => stop.cause.as_str(),
             Self::Allocation { .. } => "allocation-failed",
             Self::Fault(_) => "established-invariant-broken",
+            Self::CatalogFault(code) => code.cause(),
         }
     }
 }
@@ -398,6 +402,7 @@ impl From<ProtocolRefusal> for ExpansionFailure {
             ProtocolRefusal::Stopped(record) => Self::Stopped(record),
             ProtocolRefusal::Allocation { requested_bytes } => Self::Allocation { requested_bytes },
             ProtocolRefusal::Fault(_) => broken(),
+            ProtocolRefusal::CatalogFault(code) => Self::Fault(code),
             _ => broken(),
         }
     }
@@ -412,7 +417,7 @@ impl From<ExpansionFailure> for ProtocolRefusal {
             ExpansionFailure::Allocation { requested_bytes } => {
                 Self::Allocation { requested_bytes }
             }
-            ExpansionFailure::Fault(_) => Self::fault("a-protocol-expansion-succeeds"),
+            ExpansionFailure::Fault(code) => Self::CatalogFault(code),
         }
     }
 }
@@ -4612,6 +4617,7 @@ fn program_stop(refusal: PackageProgramRefusal) -> ExpansionFailure {
             ExpansionFailure::Allocation { requested_bytes }
         }
         PackageProgramRefusal::Fault(_) => broken(),
+        PackageProgramRefusal::CatalogFault(code) => ExpansionFailure::Fault(code),
         _ => broken(),
     }
 }
@@ -6145,6 +6151,7 @@ impl PackageProgramRefusal {
                 failure,
             },
             PackageProgramRefusal::Fault(fault) => ProtocolRefusal::Fault(fault),
+            PackageProgramRefusal::CatalogFault(code) => ProtocolRefusal::CatalogFault(code),
             PackageProgramRefusal::Stopped(stop) => ProtocolRefusal::Stopped(stop),
             PackageProgramRefusal::Allocation { requested_bytes } => {
                 ProtocolRefusal::Allocation { requested_bytes }

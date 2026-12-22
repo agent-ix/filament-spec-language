@@ -111,9 +111,7 @@ pub(super) fn stopped(record: StopRecord) -> ExpansionFailure {
 ///
 /// The expansion stop carrying the observed cancel or deadline cause.
 pub(super) fn poll(ctx: &EvalContext<'_>) -> Result<(), ExpansionFailure> {
-    ctx.bounds()
-        .poll()
-        .map_err(|record| ExpansionFailure::Stopped(record))
+    ctx.bounds().poll().map_err(ExpansionFailure::from_stop)
 }
 
 /// The candidates one expansion has generated, against its bound

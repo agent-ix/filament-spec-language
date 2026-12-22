@@ -309,6 +309,12 @@ impl From<Stop> for ProtocolFootprintError {
     }
 }
 
+impl From<ExpansionFailure> for ProtocolFootprintError {
+    fn from(failure: ExpansionFailure) -> Self {
+        Self::Expansion(failure)
+    }
+}
+
 impl From<FootprintError> for ProtocolFootprintError {
     fn from(error: FootprintError) -> Self {
         match error {

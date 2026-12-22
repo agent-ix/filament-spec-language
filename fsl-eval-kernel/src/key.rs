@@ -10,6 +10,7 @@
 use filament_canonical::{Encode, Limits};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::diagnostic::EncodingRefusal;
+use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -441,13 +442,7 @@ pub enum StateKeyError {
     /// The kernel stopped encoding the state: a value limit, the builder
     /// storage bound, a cancellation or deadline, or a physical failure.
     #[error("state key encoding stopped")]
-    Stopped(filament_exact::Stop),
-}
-
-impl From<filament_exact::Stop> for StateKeyError {
-    fn from(stop: filament_exact::Stop) -> Self {
-        Self::Stopped(stop)
-    }
+    Stopped(StopRecord),
 }
 
 /// `value`'s RFC 8785 canonical state-key bytes and full key identity.

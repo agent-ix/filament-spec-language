@@ -146,6 +146,22 @@ impl From<fsl_foundation::stop_record::StopRecord> for AtomStop {
     }
 }
 
+impl From<filament_eval::CallFailure> for AtomStop {
+    fn from(failure: filament_eval::CallFailure) -> Self {
+        match failure {
+            filament_eval::CallFailure::Stopped(record) => Self::Stopped(*record),
+            filament_eval::CallFailure::Fault(fault) => Self::Fault(fault),
+            filament_eval::CallFailure::Cancelled(cause) => {
+                Self::Stopped(fsl_foundation::stop_record::StopRecord::interruption(cause))
+            }
+            _ => Self::Fault(InternalFault::new(
+                "model-letters",
+                "call-failure-is-not-a-canonical-stop",
+            )),
+        }
+    }
+}
+
 /// The invariant a refused `holds` atom breaks where the atom may not be
 /// refused, named by the kind of outcome so that the diagnostic keeps it.
 #[implements("FR-090-AC-27")]

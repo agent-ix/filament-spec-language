@@ -213,7 +213,7 @@ where
                 ReplayError::KeyEncoding(refusal)
             }
             crate::simulation::StateKeyError::Stopped(stop) => {
-                ReplayError::Initial(NotSimulated::from(stop))
+                ReplayError::Initial(NotSimulated::Stopped(stop))
             }
         })?
         .into_iter()

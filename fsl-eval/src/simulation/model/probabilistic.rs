@@ -512,11 +512,7 @@ impl<'a> Tables<'a> {
                     .value_type()
                     .ok_or_else(|| super::fault("reward-type"))?;
                 let zero = zero_of(value_type, bounds, storage)
-                    .map_err(|stop| {
-                        super::ProbabilityAdmissionFailure::NativeConstruction(
-                            ExpansionFailure::from_stop(stop),
-                        )
-                    })?
+                    .map_err(AdmissionFailure::from)?
                     .ok_or_else(|| super::fault("reward-type"))?;
                 names.insert(reward.name().to_owned(), zero);
             }
@@ -526,11 +522,7 @@ impl<'a> Tables<'a> {
             .map(|(name, zero)| {
                 Identifier::construct(name, bounds, storage)
                     .map(|name| (name, zero))
-                    .map_err(|stop| {
-                        super::ProbabilityAdmissionFailure::NativeConstruction(
-                            ExpansionFailure::from_stop(stop),
-                        )
-                    })
+                    .map_err(AdmissionFailure::from)
             })
             .collect::<Result<_, _>>()?;
         Ok(Self {

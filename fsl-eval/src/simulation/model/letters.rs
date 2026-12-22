@@ -1551,6 +1551,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
                             bound,
                             ctx,
                         )
+                        .map_err(AtomStop::Fault)
                 }
             }
             None => {
@@ -1576,10 +1577,10 @@ impl ModelLetters for ClauseLetters<'_, '_> {
                             instance.population.node.clone(),
                             ctx,
                         )
+                        .map_err(AtomStop::Fault)
                 }
             }
-        }
-        .map_err(AtomStop::from)?;
+        }?;
         reading(evaluation.outcome, evaluation.location.as_ref())
     }
 

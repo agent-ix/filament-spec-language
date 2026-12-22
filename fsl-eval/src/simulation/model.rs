@@ -197,6 +197,7 @@ use fsl_foundation::bound::DomainKind;
 use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::budget::OutputAdmission;
 use fsl_foundation::diagnostic::Code;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_package_base::internal::output_admission_limits;
 use fsl_package_base::CheckedPackage;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -3721,7 +3722,7 @@ impl<'a> ModelSystem<'a> {
             .map(Some)
             .map_err(|error| match error {
                 crate::simulation::StateKeyError::Stopped(stop) => {
-                    ModelKeyExpansionError::from(stop)
+                    ModelKeyExpansionError::from(ExpansionFailure::Stopped(stop))
                 }
                 crate::simulation::StateKeyError::Encoding(refusal) => {
                     ModelKeyError::Encoding(refusal).into()
@@ -6333,7 +6334,7 @@ impl From<ModelKeyExpansionError> for NotSimulated {
 /// key is a broken invariant.
 pub(crate) fn state_key_stop(error: crate::simulation::StateKeyError) -> ExpansionFailure {
     match error {
-        crate::simulation::StateKeyError::Stopped(stop) => stop.into(),
+        crate::simulation::StateKeyError::Stopped(stop) => ExpansionFailure::Stopped(stop),
         crate::simulation::StateKeyError::Encoding(_) => walk::stop(BROKEN),
     }
 }
@@ -6550,7 +6551,7 @@ impl TransitionSystem for ModelSystem<'_> {
         state: &Self::State,
         ctx: &EvalContext<'_>,
     ) -> Result<Option<crate::simulation::PackedPayload>, ExpansionFailure> {
-        if let Some(layout) = self.packed_layout(ctx).map_err(walk::stopped)? {
+        if let Some(layout) = self.packed_layout(ctx)? {
             if let Some(snapshot) =
                 PackedModelSnapshot::pack(layout, state, ctx.bounds(), ctx.builder())
                     .map_err(ExpansionFailure::from_stop)?
@@ -6563,7 +6564,9 @@ impl TransitionSystem for ModelSystem<'_> {
         let key = match self.state_key(state, identity_limits(), ctx) {
             Ok((key, _)) => key,
             Err(crate::simulation::StateKeyError::Encoding(_)) => return Ok(None),
-            Err(crate::simulation::StateKeyError::Stopped(stop)) => return Err(stop.into()),
+            Err(crate::simulation::StateKeyError::Stopped(stop)) => {
+                return Err(ExpansionFailure::Stopped(stop));
+            }
         };
         Ok(Some(crate::simulation::PackedPayload::new(
             CanonicalModelSnapshot::new(key, state.provenance().clone()),
@@ -7789,7 +7792,9 @@ impl WalkMemo {
             Err(crate::simulation::StateKeyError::Encoding(_)) => {
                 return system.successors(state, ctx).map(std::sync::Arc::new);
             }
-            Err(crate::simulation::StateKeyError::Stopped(stop)) => return Err(stop.into()),
+            Err(crate::simulation::StateKeyError::Stopped(stop)) => {
+                return Err(ExpansionFailure::Stopped(stop));
+            }
         };
         if let Some(anchors) = self.expansions.borrow().get(key) {
             if let Some((_, found)) = anchors

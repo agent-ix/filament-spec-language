@@ -741,7 +741,10 @@ pub(super) fn package_templates<'a>(
                 };
                 match package.slot_binders(slot, ctx) {
                     Ok(reads) => Ok(reads.contains(&key)),
-                    Err(PackageProgramRefusal::Stopped(stop)) => Err(stop),
+                    Err(refusal @ PackageProgramRefusal::Stopped(_))
+                    | Err(refusal @ PackageProgramRefusal::Allocation { .. })
+                    | Err(refusal @ PackageProgramRefusal::Fault(_))
+                    | Err(refusal @ PackageProgramRefusal::CatalogFault(_)) => Err(refusal),
                     Err(_) => Ok(false),
                 }
             }
@@ -1859,10 +1862,7 @@ impl<'a> Program<'a> {
         {
             for binder in package
                 .slot_binders(slot, ctx)
-                .map_err(|refusal| match refusal {
-                    super::PackageProgramRefusal::Stopped(stop) => ProtocolRefusal::from(stop),
-                    _ => ProtocolRefusal::fault("a-package-slot-has-admitted-binder-reads"),
-                })?
+                .map_err(super::PackageProgramRefusal::into_protocol)?
             {
                 let mut found = false;
                 for (position, key) in binder_keys.iter().enumerate() {
@@ -2128,7 +2128,18 @@ impl<'a> Program<'a> {
                 let reads = |expression: &Expression<'_>| match expression {
                     Expression::Package { slot, .. } => match package.slot_binders(slot, ctx) {
                         Ok(reads) => Ok(reads.contains(&key)),
-                        Err(super::PackageProgramRefusal::Stopped(stop)) => Err(stop),
+                        Err(super::PackageProgramRefusal::Stopped(stop)) => {
+                            Err(ProtocolRefusal::Stopped(stop))
+                        }
+                        Err(super::PackageProgramRefusal::Allocation { requested_bytes }) => {
+                            Err(ProtocolRefusal::Allocation { requested_bytes })
+                        }
+                        Err(super::PackageProgramRefusal::Fault(fault)) => {
+                            Err(ProtocolRefusal::Fault(fault))
+                        }
+                        Err(super::PackageProgramRefusal::CatalogFault(code)) => {
+                            Err(ProtocolRefusal::CatalogFault(code))
+                        }
                         Err(_) => Ok(false),
                     },
                     Expression::Source(_) => Ok(false),

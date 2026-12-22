@@ -4532,7 +4532,10 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         state: &'t ModelSimState,
         object: &ObjectReference,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<&'t fsl_semantics::model::state::StateObject>, Stop> {
+    ) -> Result<
+        Option<&'t fsl_semantics::model::state::StateObject>,
+        fsl_foundation::stop_record::StopRecord,
+    > {
         let model = &self.system.model;
         let key = object.object().as_str();
         for objects in state.state().populations.values() {

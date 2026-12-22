@@ -495,7 +495,7 @@ impl<'s, 'a> ProbabilisticSampler<'s, 'a> {
             .canonical_state_key(&state, ctx)
             .map_err(|error| match error {
                 crate::simulation::StateKeyError::Stopped(stop) => {
-                    SampleStop::Expansion(stop.into())
+                    SampleStop::Expansion(crate::simulation::ExpansionFailure::Stopped(stop))
                 }
                 crate::simulation::StateKeyError::Encoding(_) => broken(),
             })?;

@@ -4191,7 +4191,7 @@ impl ModelEvaluator for CheckedPackage {
             ..
         } = found.form()
         else {
-            return Err(PACKAGE_FORM);
+            return Err(CallFailure::Fault(PACKAGE_FORM));
         };
         crate::value::evaluate_state_predicate(self, predicate, objects, over, ctx)
             .map_err(CallFailure::Fault)
@@ -4697,7 +4697,7 @@ impl ModelEvaluator for CheckedPackage {
                 )
                 .map_err(CallFailure::Fault)
             }
-            TerminalWhen::Package(_) => Err(PACKAGE_FORM),
+            TerminalWhen::Package(_) => Err(CallFailure::Fault(PACKAGE_FORM)),
         }
     }
 

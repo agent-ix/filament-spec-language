@@ -1407,7 +1407,7 @@ fn outcome_key(
         &ctx,
     ) {
         Ok((bytes, _)) => Ok(bytes),
-        Err(key::StateKeyError::Stopped(stopped)) => Err(stopped.into()),
+        Err(key::StateKeyError::Stopped(stopped)) => Err(ExpansionFailure::Stopped(stopped)),
         Err(key::StateKeyError::Encoding(_)) => Err(stop(BROKEN)),
     }
 }
@@ -2277,8 +2277,8 @@ fn preparation_stop(
     use fsl_semantics::model::object_environment::ReferenceOriginProjectionError;
     use fsl_semantics::model::observation::{AdmissionFailure, ObservationPreparationError};
     match error {
-        ObservationPreparationError::Stopped(stopped)
-        | ObservationPreparationError::Native(AdmissionFailure::Stopped(stopped)) => {
+        ObservationPreparationError::Stopped(stopped) => ExpansionFailure::from_stop(stopped),
+        ObservationPreparationError::Native(AdmissionFailure::Stopped(stopped)) => {
             ExpansionFailure::Stopped(stopped)
         }
         ObservationPreparationError::ClockIdentity(IdentityError::Stopped(stopped)) => {
