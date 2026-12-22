@@ -148,6 +148,15 @@ pub(crate) fn normalize_with_steps(
     )
 }
 
+pub(crate) fn normalized_view(
+    domain_package: &DomainPackage,
+) -> fsl_semantics::model::normalize::EffectiveView {
+    match normalize_with_steps(domain_package, ModelNormalizationLimits::default()).0 {
+        NormalizeOutcome::Completed(view) => view,
+        other => panic!("test package must normalize: {other:?}"),
+    }
+}
+
 pub(crate) fn read_domain_package(
     selection: DomainPackageRef,
     document: &ModelPackageDocument,

@@ -12,7 +12,7 @@ use fsl_semantics::check::{
     CheckCause, ModelConformanceFailure, RefinementObligation, SemanticCheckRefusal,
 };
 use fsl_semantics::model::accounting::{
-    ModelNormalizationLimits, NormalizationStage, NormalizationStepLimit,
+    ModelNormalizationLimits, NormalizationStepLimit,
     NormalizationLimitKind,
 };
 use fsl_semantics::model::domain_package::ValueTypeRef;
@@ -335,7 +335,10 @@ fn assert_complete_at_total_and_exact_denial_one_less(
     let actual = denial(&refusals);
     assert_eq!(
         (refusals[0].cause.code(), refusals[0].cause.cause()),
-        (actual.denial().code(), actual.denial().catalog_code().cause())
+        (
+            actual.denial().code(),
+            Some(actual.denial().catalog_code().cause()),
+        )
     );
     assert_eq!(
         actual,

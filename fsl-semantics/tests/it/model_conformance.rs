@@ -292,7 +292,7 @@ fn operation_axes_charge_the_selected_type_facts_and_complete_effect_comparisons
 #[test]
 fn ancestor_availability_is_per_walk_and_preserves_the_exact_denied_edge_record() {
     use fsl_semantics::model::accounting::{
-        NormalizationStage, NormalizationStepLimit, NormalizationLimitKind,
+        NormalizationStepLimit, NormalizationLimitKind,
     };
 
     for branching in [false, true] {
@@ -388,7 +388,7 @@ fn ancestor_availability_is_per_walk_and_preserves_the_exact_denied_edge_record(
 #[test]
 fn an_unavailable_owning_axis_wins_before_an_unavailable_ancestor_edge() {
     use fsl_semantics::model::accounting::{
-        NormalizationStage, NormalizationStepLimit, NormalizationLimitKind,
+        NormalizationStepLimit, NormalizationLimitKind,
     };
     let package = DomainPackage::new(
         DomainPackageRef::fixture("test/ancestor-precedence"),
@@ -837,7 +837,7 @@ fn r02_r03_r04_charge_the_spec_number_of_conformance_axes() {
             &crate::kernel::bounds(),
             &crate::kernel::storage(),
         );
-        meter.admission_count()
+        meter.consumed(fsl_semantics::model::accounting::NormalizationLimitKind::Steps)
     };
     let r02 = operation_redefining(
         "model.B.op",
@@ -1887,7 +1887,7 @@ fn c08_a_zero_ancestor_steps_limit_denies_the_first_followed_edge() {
         (cause.code(), cause.cause()),
         (
             incomplete.denial().code(),
-            incomplete.denial().catalog_code().cause(),
+            Some(incomplete.denial().catalog_code().cause()),
         )
     );
 }
@@ -1964,7 +1964,7 @@ fn normalization_admits_an_ancestor_path_at_the_bound_and_refuses_one_longer() {
                 (cause.code(), cause.cause()),
                 (
                     incomplete.denial().code(),
-                    incomplete.denial().catalog_code().cause(),
+                    Some(incomplete.denial().catalog_code().cause()),
                 )
             );
             assert_eq!(

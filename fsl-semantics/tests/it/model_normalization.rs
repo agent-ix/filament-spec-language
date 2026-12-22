@@ -7,7 +7,7 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::domain_package::OperationEffect;
 use fsl_semantics::model::accounting::{
-    ModelNormalizationLimits, NormalizationStage, NormalizationStepLimit,
+    ModelNormalizationLimits, NormalizationStepLimit,
     NormalizationLimitKind,
 };
 use fsl_semantics::model::domain_package::{

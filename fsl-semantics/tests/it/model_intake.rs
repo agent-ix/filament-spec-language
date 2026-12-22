@@ -7,7 +7,7 @@ use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::selection::ModelSelection;
 use fsl_foundation::{Code, Span};
 use fsl_semantics::model::accounting::{
-    ModelNormalizationLimits, NormalizationStage, NormalizationLimitKind, NormalizationSteps,
+    ModelNormalizationLimits, NormalizationLimitKind, NormalizationSteps,
 };
 use fsl_semantics::model::domain_package::DomainPackage;
 use fsl_semantics::model::index::ModelIndex;

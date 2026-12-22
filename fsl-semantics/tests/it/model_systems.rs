@@ -14,7 +14,7 @@ use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::domain_package::OperationEffect;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::model::accounting::{
-    ModelNormalizationLimits, NormalizationStage, NormalizationSteps,
+    ModelNormalizationLimits, NormalizationSteps,
 };
 use fsl_semantics::model::domain_package::{
     AllocationRecord, ComponentRecord, DomainPackage, DomainPackageRecord, EndpointRecord,

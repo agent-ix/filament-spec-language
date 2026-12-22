@@ -21,7 +21,7 @@ use fsl_semantics::check::{
     checked_dispatch_operation, DispatchBridgeRefusal, DispatchRoot, OperationClauses,
 };
 use fsl_semantics::model::accounting::{
-    ModelNormalizationLimits, NormalizationStage, NormalizationLimitKind, NormalizationSteps,
+    ModelNormalizationLimits, NormalizationLimitKind, NormalizationSteps,
 };
 use fsl_semantics::model::dispatch::{
     link_dispatch, DispatchLinkOutcome, GeneralizationClosure, LinkCheckOutcome,
